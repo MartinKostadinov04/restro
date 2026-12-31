@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -73,6 +73,21 @@ describe('the command', { timeout: 30_000 }, () => {
     const grew = runAgainst({ [`${HERE}/index.ts`]: '', [`${HERE}/not-moved.json`]: '{}' })
     expect(grew.status).toBe(1)
     expect(grew.stderr).toContain('may only get shorter')
+  })
+
+  it('compares the writers of core that ask for no proof the same way', () => {
+    const ACCESS = 'packages/core/src/access'
+    const gone = runAgainst({ [`${ACCESS}/without-proof.test.ts`]: '' })
+    expect(gone.status).toBe(1)
+    expect(gone.stderr).toContain('the list is gone')
+    const grew = runAgainst({ [`${ACCESS}/without-proof.json`]: '{}' })
+    expect(grew.status).toBe(1)
+    expect(grew.stderr).toContain(`${ACCESS}/without-proof.json may only get shorter`)
+    const same = readFileSync(
+      fileURLToPath(new URL(`../${ACCESS}/without-proof.json`, import.meta.url)),
+      'utf8',
+    )
+    expect(runAgainst({ [`${ACCESS}/without-proof.json`]: same })).toMatchObject({ status: 0 })
   })
 
   it('fails when it cannot compare', () => {
