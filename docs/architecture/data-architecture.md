@@ -293,7 +293,14 @@ The reads of the Tables page take a proof too: the tables, areas and routes, the
 - **A fill run:** `fillAuthority`, and `fillUndoAuthority` for its Undo.
 - **The worker:** the reason `sync` stores the pictures from the POS and records which languages the POS fills; `upkeep` records a picture's phone-sized copies.
 
-Their reads take a proof too: the menu list needs `menu.see` (or `tables.see`, for the Tables page), the tags `menu.see`, the languages `venue.features`, the uploads `menu.fill_from_file`. What the publish bar and publishing read for themselves (`listMenusForPublishing`, `areaNamesByMenu`, `loadTagVocabulary`) takes none yet. Nor does `venueLanguagesIn`, the languages inside a transaction its caller owns; only `readVenueLanguages` calls it, after its own proof.
+Their reads take a proof too: the menu list needs `menu.see` (or `tables.see`, for the Tables page), the tags `menu.see`, the languages `venue.features`, the uploads `menu.fill_from_file`. Two reads take none, because each runs inside a transaction its caller owns: `venueLanguagesIn`, which only `readVenueLanguages` calls, after its own proof, and `loadTagVocabulary`, which only building a menu's snapshot calls, for a draft or a publish.
+
+**Who may publish (D212).** A tap and the job that follows it are two steps, and the person is asked at the first.
+
+- **Asking for a publish** (`requestPublish`) needs `publish.now`; approving a held one, `publish.held`. The check and the queue entry are one transaction, so nothing is queued for somebody who may not, and the entry names the person the version will name. Choosing the live menu queues its publish in its own transaction (`setLiveMenu`), under the one check it already made; when the queue fails, the menu is live all the same and the answer says that nothing is queued.
+- **Returning to a version** (`rollbackTo`) needs `publish.back` and **rejecting a held one** (`rejectHeld`) `publish.held`. Both write at once, with no job.
+- **The worker:** `systemAuthority` with the reason `publish` opens `publishMenu`, and nothing else. It does not ask the person again, because the job runs within seconds of the tap. Automatic publishing belongs to the system, not to whoever switched it on.
+- **The reads:** the versions, the history and one version's content need `publish.see`. How the menus stand, their held publishes and how a publish is getting on need `publish.see` or `bookings.see`, because the publish header is drawn on Reservations too. A menu's draft takes either of those or `menu.see`. The version being served, as the worker reads it to write the published files and ordering reads it to check an order, takes none (`loadSnapshotToServe`).
 
 Service data is not the menu and has its own writer. `applyService(command)` in `core/service`, beside `apply()`, with its form for the organisation `applyOrganization(command)`, is the only writer of the service tables (sittings, orders and sent orders, readings, the Log and the rest, see Outbound: orders and tables). It never writes `field_values`, `events`, resolved documents or snapshots, and `apply()` never writes the service tables.
 

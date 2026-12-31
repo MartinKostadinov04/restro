@@ -34,7 +34,7 @@ import {
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, desc, eq, getTableColumns, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
 import { z } from 'zod'
-
+import type { Authority, Can } from '../access'
 import { parseAssetVariants } from '../asset-variants'
 import type { DesignValues } from '../design/contract'
 import { designThemeOf, hasInvalidDesign, readDesign } from '../design/record'
@@ -75,6 +75,9 @@ import {
   type VenueTheme,
 } from '../theme'
 import { readMenuDocument } from './load-document'
+import { placeOf, requireAt, requireJob } from './place-check'
+import { type DraftProof, type PublishStateProof, placeOfPublishing } from './publish-proof'
+import { type QueueExecutor, queueExecutorOf } from './queue-executor'
 import { loadTagVocabulary } from './tags'
 import { readUnplacedItems } from './unplaced'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
@@ -736,14 +739,18 @@ async function prepareSnapshot(
  * With `approveHold` (manual only), the held snapshot is approved: if the document still gives
  * exactly its content, it moves from `held` to `published` and becomes current; if the document
  * changed since, `held_outdated` is thrown and a person reviews the current state instead.
+ *
+ * Only the publish job may: a person's tap is `requestPublish`, which asks them and queues it.
  */
 export async function publishMenu(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'publish'>,
   input: PublishMenuInput,
   options: PublishOptions = {},
 ): Promise<PublishResult> {
   const { menuId, venueId, reason, actor, approveHold } = parsed(PublishMenuInputSchema, input)
+  requireJob(authority, 'publish', venueId)
+  const { tenantId } = authority
   const now = options.now ?? new Date()
   return withTenantWrite(pool, tenantId, async (tx) => {
     await lockPublish(tx, tenantId, menuId, venueId)
@@ -851,6 +858,58 @@ function rowValues(tenantId: string, snapshot: MenuSnapshot, reason: PublishReas
   }
 }
 
+const RequestInputSchema = ScopeSchema.extend({
+  /** The held snapshot (`sn_` id) the publish approves. */
+  approveHold: idSchema('sn').optional(),
+})
+
+/** What `requestPublish` needs. */
+export type RequestPublishInput = z.input<typeof RequestInputSchema>
+
+/**
+ * The publish a tap owes, queued in the transaction that asked for it (the outbox pattern, #592):
+ * the caller's job insert, on `queue`. A throw leaves nothing queued.
+ */
+export type PublishOwedJobs = (queue: QueueExecutor) => Promise<void>
+
+/**
+ * Asks whether this person may publish the menu, and queues it in the same transaction. The publish
+ * itself is the worker's (`publishMenu`), seconds later, and asks nobody again. Approving a held
+ * publish (`approveHold`) is a permission of its own.
+ */
+export async function requestPublish(
+  pool: DbPool,
+  authority: Authority<'edit'>,
+  input: RequestPublishInput,
+  owed: PublishOwedJobs,
+): Promise<void> {
+  const { menuId, venueId, approveHold } = parsed(RequestInputSchema, input)
+  await withTenantWrite(pool, authority.tenantId, async (tx) => {
+    await refuseArchivedVenue(tx, venueId)
+    await requireAt(
+      tx,
+      authority,
+      approveHold === undefined ? 'publish.now' : 'publish.held',
+      venueId,
+    )
+    const [menu] = await tx
+      .select({ deletedAt: menus.deletedAt })
+      .from(menus)
+      .where(and(eq(menus.id, menuId), eq(menus.venueId, venueId)))
+    // A menu in the bin is not published anew; a publish held before it went there can be decided.
+    if (menu === undefined || (approveHold === undefined && menu.deletedAt !== null)) {
+      throw new PublishError('menu_not_found', `${menuId} is no menu of ${venueId}`)
+    }
+    if (approveHold !== undefined) {
+      const held = await snapshotRow(tx, menuId, venueId, approveHold)
+      if (held?.status !== 'held') {
+        throw new PublishError('held_not_found', `no held snapshot ${approveHold} for this menu`)
+      }
+    }
+    await owed(queueExecutorOf(tx))
+  })
+}
+
 /**
  * Moves the pointer of a menu + venue back to an earlier published snapshot (one with a body),
  * and records that in a `rollback` row of its own (no new body). The next publish compares with
@@ -858,15 +917,17 @@ function rowValues(tenantId: string, snapshot: MenuSnapshot, reason: PublishReas
  */
 export async function rollbackTo(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: SnapshotDecisionInput,
   options: Pick<PublishOptions, 'now'> = {},
 ): Promise<RollbackResult> {
   const { menuId, venueId, snapshotId, actor } = parsed(DecisionInputSchema, input)
+  const { tenantId } = authority
   const now = options.now ?? new Date()
   return withTenantWrite(pool, tenantId, async (tx) => {
     await lockPublish(tx, tenantId, menuId, venueId)
     await refuseArchivedVenue(tx, venueId)
+    await requireAt(tx, authority, 'publish.back', venueId)
     const current = await currentRow(tx, menuId, venueId)
     if (current === undefined) {
       throw new PublishError('nothing_published', 'this menu has never been published here')
@@ -910,15 +971,17 @@ export async function rollbackTo(
 /** Turns down a held snapshot: it stays in the history as `rejected`; the pointer never moves. */
 export async function rejectHeld(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: SnapshotDecisionInput,
   options: Pick<PublishOptions, 'now'> = {},
 ): Promise<SnapshotRecord> {
   const { menuId, venueId, snapshotId, actor } = parsed(DecisionInputSchema, input)
+  const { tenantId } = authority
   const now = options.now ?? new Date()
   return withTenantWrite(pool, tenantId, async (tx) => {
     await lockPublish(tx, tenantId, menuId, venueId)
     await refuseArchivedVenue(tx, venueId)
+    await requireAt(tx, authority, 'publish.held', venueId)
     const held = await snapshotRow(tx, menuId, venueId, snapshotId)
     if (held === undefined || held.status !== 'held') {
       throw new PublishError('held_not_found', `no held snapshot ${snapshotId} for this menu`)
@@ -933,8 +996,21 @@ export async function rejectHeld(
   })
 }
 
-/** The snapshot a menu + venue shows now, with its body; null before the first publish. */
+/** The snapshot a menu shows now at the proof's venue, with its body; null before the first publish. */
 export async function loadCurrentSnapshot(
+  pool: DbPool,
+  can: PublishStateProof,
+  menuId: string,
+): Promise<SnapshotWithBody | null> {
+  const { tenantId, venueId } = placeOfPublishing(can)
+  return loadSnapshotToServe(pool, tenantId, { menuId, venueId })
+}
+
+/**
+ * The same, for Restro's own work on what guests already see: the worker writing the published files
+ * and the guest's order read against them. Never for a screen, which has somebody to ask.
+ */
+export async function loadSnapshotToServe(
   pool: DbPool,
   tenantId: string,
   scope: { readonly menuId: string; readonly venueId: string },
@@ -944,15 +1020,19 @@ export async function loadCurrentSnapshot(
   return row === undefined ? null : withBody(row)
 }
 
-/** One snapshot of this tenant, with its body (null for a rollback row); null if unknown. */
+/** One snapshot of the proof's venue, with its body (null for a rollback row); null if unknown. */
 export async function loadSnapshot(
   pool: DbPool,
-  tenantId: string,
+  can: Can<'publish.see'>,
   snapshotId: string,
 ): Promise<SnapshotWithBody | null> {
+  const { tenantId, venueId } = placeOf(can, 'publish.see')
   const id = parsed(idSchema('sn'), snapshotId)
   const [row] = await withTenant(pool, tenantId, (tx) =>
-    tx.select().from(snapshots).where(eq(snapshots.id, id)),
+    tx
+      .select()
+      .from(snapshots)
+      .where(and(eq(snapshots.id, id), eq(snapshots.venueId, venueId))),
   )
   return row === undefined ? null : withBody(row)
 }
@@ -1055,7 +1135,7 @@ export interface Draft {
 }
 
 /**
- * The draft of a menu + venue: the document resolved and built exactly as `publishMenu` would,
+ * The draft of a menu at the proof's venue: the document resolved and built exactly as `publishMenu` would,
  * without writing anything (the Publish tab's preview and its "changes waiting"). Throws the same
  * `PublishError`s a publish would (`menu_not_found`, `menu_blocked`, `no_visible_items`,
  * `unsafe_snapshot`), except `invalid_design`: it draws an invalid stored design as Basic. V11 is
@@ -1063,11 +1143,13 @@ export interface Draft {
  */
 export async function loadDraft(
   pool: DbPool,
-  tenantId: string,
-  scope: { readonly menuId: string; readonly venueId: string },
+  can: DraftProof,
+  menu: string,
   options: PublishOptions = {},
 ): Promise<Draft> {
-  const { menuId, venueId } = parsed(ScopeSchema, scope)
+  const place = placeOfPublishing(can)
+  const { tenantId } = place
+  const { menuId, venueId } = parsed(ScopeSchema, { menuId: menu, venueId: place.venueId })
   const now = options.now ?? new Date()
   return withTenant(pool, tenantId, async (tx) => {
     const version = await nextVersion(tx, menuId, venueId)
@@ -1096,18 +1178,23 @@ export async function loadDraft(
   })
 }
 
-const ListInputSchema = ScopeSchema.extend({
+const ListInputSchema = z.strictObject({
+  menuId: idSchema('nd'),
   limit: z.int().min(1).max(100).default(20),
   beforeVersion: z.int().min(1).optional(),
 })
 
-/** The history of a menu + venue, newest first, without bodies; page with `beforeVersion`. */
+/**
+ * The history of a menu at the proof's venue, newest first, without bodies; page with
+ * `beforeVersion`.
+ */
 export async function listSnapshots(
   pool: DbPool,
-  tenantId: string,
+  can: Can<'publish.see'>,
   input: z.input<typeof ListInputSchema>,
 ): Promise<SnapshotPage> {
-  const { menuId, venueId, limit, beforeVersion } = parsed(ListInputSchema, input)
+  const { tenantId, venueId } = placeOf(can, 'publish.see')
+  const { menuId, limit, beforeVersion } = parsed(ListInputSchema, input)
   const { body: _body, ...withoutBody } = getTableColumns(snapshots)
   const rows = await withTenant(pool, tenantId, (tx) =>
     tx

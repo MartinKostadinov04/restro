@@ -233,7 +233,7 @@ async function main(): Promise<void> {
     seedAuthority(tenantId),
   )
   if (look.rejected.length > 0) throw new Error('the guest e2e look was refused')
-  const published = await publishMenu(pool, tenantId, {
+  const published = await publishMenu(pool, seedAuthority(tenantId, 'publish'), {
     menuId: menu.id,
     venueId: venue.id as never,
     reason: 'manual',

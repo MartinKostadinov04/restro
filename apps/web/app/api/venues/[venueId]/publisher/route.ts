@@ -13,6 +13,7 @@ import { idSchema } from '@restro/core'
 
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
+import { publishReadsOf } from '@/server/publish/access'
 import { loadPublisherState } from '@/server/publish/publisher-state'
 import { getAccess } from '@/server/session'
 import { mayWatchPublisherAt, venuePersonOf } from '@/server/venue-viewer'
@@ -36,7 +37,10 @@ export async function GET(
     if (!(await mayWatchPublisherAt(person, parsedId.data))) {
       return new Response('Not found', { status: 404, headers: NO_STORE })
     }
-    const state = await loadPublisherState(getPool(), organization.id, parsedId.data)
+    // The proof the read itself takes; a person the header is drawn for holds it.
+    const reads = await publishReadsOf({ ...person, venueId: parsedId.data })
+    if (reads.state === null) return new Response('Not found', { status: 404, headers: NO_STORE })
+    const state = await loadPublisherState(getPool(), reads.state)
     return Response.json(state, { headers: NO_STORE })
   } catch (error) {
     logError('publisher_state_failed', error)

@@ -5,7 +5,7 @@
 import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -114,15 +114,25 @@ describe.skipIf(!hasDatabase)('the draft’s stamp (as the restro_app role)', ()
   }
 
   it('reads every table the draft reads', async () => {
-    const draft = await tablesOf(() => loadDraft(app, tenant, scope))
-    const stamp = await tablesOf(() => loadDraftStamp(app, tenant, scope))
+    const draft = await tablesOf(() =>
+      loadDraft(app, seedCan('publish.see', tenant, scope.venueId), scope.menuId),
+    )
+    const stamp = await tablesOf(() =>
+      loadDraftStamp(app, seedCan('publish.see', tenant, scope.venueId), scope.menuId),
+    )
     expect(draft).toEqual(expect.arrayContaining(['assets', 'source_links', 'tags', 'venues']))
     expect(draft.filter((table) => !stamp.includes(table))).toEqual([])
   })
 
   it('is the same until something the draft hangs on moves', async () => {
-    const first = await loadDraftStamp(app, tenant, scope)
-    expect(await loadDraftStamp(app, tenant, scope)).toEqual(first)
+    const first = await loadDraftStamp(
+      app,
+      seedCan('publish.see', tenant, scope.venueId),
+      scope.menuId,
+    )
+    expect(
+      await loadDraftStamp(app, seedCan('publish.see', tenant, scope.venueId), scope.menuId),
+    ).toEqual(first)
     expect(first).toMatchObject({ published: null, held: null })
   })
 })

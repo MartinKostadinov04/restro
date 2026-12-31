@@ -290,7 +290,7 @@ export async function seedDemoBarTable(
     await setStyle(pool, tenantId, demo.venueId, options.style)
     await setGuestFeatures(pool, tenantId, { venueId: demo.venueId, features: options.features })
     const menu = await provisionMenu(pool, tenantId, demo.venueId)
-    await publishMenu(pool, tenantId, {
+    await publishMenu(pool, seedAuthority(tenantId, 'publish'), {
       menuId: menu.id,
       venueId: demo.venueId,
       reason: 'manual',

@@ -1,8 +1,8 @@
 // The checks of the writers that always need the same permission (the permissions plan, §4): tables,
-// areas, codes, menu routes, the floor, the menu list, tags, languages, stored pictures. Each runs
-// inside the write's own transaction, with the venue of the row the writer loaded and locked, before
-// its first write. A failed one throws, so the transaction ends with nothing written; a refusal is
-// never a quiet success.
+// areas, codes, menu routes, the floor, the menu list, tags, languages, stored pictures, publishing.
+// Each runs inside the write's own transaction, with the venue of the row the writer loaded and
+// locked, before its first write. A failed one throws, so the transaction ends with nothing written;
+// a refusal is never a quiet success.
 //
 // The person's reader takes no lock on the staff rows, as in `check.ts`: a write that began a moment
 // before somebody lost a right may still finish, and their next one is refused.

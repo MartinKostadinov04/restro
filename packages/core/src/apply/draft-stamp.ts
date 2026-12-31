@@ -14,6 +14,7 @@ import { z } from 'zod'
 
 import { idSchema } from '../ids'
 import { menuDocumentSql } from './load-document'
+import { type PublishStateProof, placeOfPublishing } from './publish-proof'
 import { unplacedItemsSql } from './unplaced'
 
 const ScopeSchema = z.object({ menuId: idSchema('nd'), venueId: idSchema('vn') })
@@ -30,10 +31,12 @@ export interface DraftStamp {
 
 export async function loadDraftStamp(
   pool: DbPool,
-  tenantId: string,
-  scope: { readonly menuId: string; readonly venueId: string },
+  can: PublishStateProof,
+  menu: string,
 ): Promise<DraftStamp> {
-  const { menuId, venueId } = ScopeSchema.parse(scope)
+  const place = placeOfPublishing(can)
+  const { tenantId } = place
+  const { menuId, venueId } = ScopeSchema.parse({ menuId: menu, venueId: place.venueId })
   const result = await withTenant(pool, tenantId, (tx) =>
     tx.execute<Record<keyof DraftStamp, string | null>>(sql`
       with doc as materialized (select * from (${menuDocumentSql(menuId)}) q),

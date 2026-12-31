@@ -33,7 +33,7 @@ import {
   venueIndexPath,
 } from '@restro/assets'
 import type { NodeId, VenueId } from '@restro/core'
-import { loadCurrentSnapshot, loadLiveOverlay, PublishError } from '@restro/core/apply'
+import { loadLiveOverlay, loadSnapshotToServe, PublishError } from '@restro/core/apply'
 import { authOrganization, type DbPool, publishPointers, venues, withTenant } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 
@@ -256,7 +256,7 @@ export async function writePublishFiles(
     const deletedBefore = await withdrawnCodeOf(deps, scope)
     if (deletedBefore !== null) return withdrawVenueIndex(deps, scope, deletedBefore)
 
-    const current = await loadCurrentSnapshot(deps.pool, scope.tenantId, {
+    const current = await loadSnapshotToServe(deps.pool, scope.tenantId, {
       menuId: scope.menuId,
       venueId: scope.venueId,
     })

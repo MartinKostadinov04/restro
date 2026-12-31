@@ -543,7 +543,12 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
       const missing = async () =>
         (await readLanguageList(app, seedCan('venue.features', tenant, venueId))).missing.en_US
       expect(await missing()).toBe(1)
-      await publishMenu(app, tenant, { menuId, venueId, reason: 'manual', actor: 'user:us_test' })
+      await publishMenu(app, seedAuthority(tenant, 'publish'), {
+        menuId,
+        venueId,
+        reason: 'manual',
+        actor: 'user:us_test',
+      })
       expect(await missing()).toBe(1)
       const area = await createArea(app, seedAuthority(tenant), venueId, 'Градина')
       if (!area.ok) throw new Error(area.reason)
@@ -574,15 +579,24 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
       type Scope = { readonly venueId: string; readonly menuId: string }
 
       const published = async ({ venueId, menuId }: Scope): Promise<MenuSnapshot> => {
-        const row = await loadCurrentSnapshot(app, tenant, { venueId, menuId })
+        const row = await loadCurrentSnapshot(app, seedCan('publish.see', tenant, venueId), menuId)
         if (row?.body == null) throw new Error('nothing published')
         return row.body
       }
       const publish = ({ venueId, menuId }: Scope, reason: 'manual' | 'auto_sync' = 'manual') =>
-        publishMenu(app, tenant, { venueId, menuId, reason, actor: 'user:us_test' })
+        publishMenu(app, seedAuthority(tenant, 'publish'), {
+          venueId,
+          menuId,
+          reason,
+          actor: 'user:us_test',
+        })
       /** The changes the header says are waiting for Publish. */
       const waiting = async (scope: Scope) => {
-        const draft = await loadDraft(app, tenant, scope)
+        const draft = await loadDraft(
+          app,
+          seedCan('publish.see', tenant, scope.venueId),
+          scope.menuId,
+        )
         const live = await published(scope)
         return {
           total: diffSnapshots(live, draft.snapshot).total,

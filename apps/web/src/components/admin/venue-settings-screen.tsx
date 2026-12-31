@@ -262,11 +262,7 @@ export function VenueSettingsScreen({
             : {}),
           versioning: open('versioning') ? (
             <Suspense fallback={skeleton}>
-              <VersioningSection
-                tenantId={organization.id}
-                role={organization.role}
-                venue={venue}
-              />
+              <VersioningSection role={organization.role} venue={venue} />
             </Suspense>
           ) : (
             skeleton

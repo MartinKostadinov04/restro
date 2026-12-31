@@ -107,7 +107,7 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
         seedAuthority(tenantId),
       )
       expect(result.rejected).toEqual([])
-      await publishMenu(getPool(), tenantId, {
+      await publishMenu(getPool(), seedAuthority(tenantId, 'publish'), {
         menuId: menu.id,
         venueId: venue.id,
         reason: 'manual',
