@@ -598,14 +598,18 @@ export const moveItemsAction = action(
     refused,
     event: 'composer_action_failed',
   },
-  async ({ input }): Promise<ActionResult> => {
+  async ({ input, access }): Promise<ActionResult> => {
     const { venueId, menuId, ...move } = input
-    return perform({ venueId, menuId }, async (context) => {
-      if (!(await inMenu(context, move.fromSectionId, move.toSectionId))) return null
-      const itemIds = [...move.place.map((entry) => entry.id), ...move.remove]
-      if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
-      return moveItemsOps(move)
-    })
+    return perform(
+      { venueId, menuId },
+      async (context) => {
+        if (!(await inMenu(context, move.fromSectionId, move.toSectionId))) return null
+        const itemIds = [...move.place.map((entry) => entry.id), ...move.remove]
+        if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
+        return moveItemsOps(move)
+      },
+      { access },
+    )
   },
 )
 
