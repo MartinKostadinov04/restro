@@ -127,6 +127,7 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
     ...proofs(tenant, venue.id),
     venue: await current(),
     canManage: true,
+    signedInAt: new Date(),
     trace: undefined,
     ...overrides,
   })
@@ -142,6 +143,7 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
     ...proofs(tenant, hand.id),
     venue: { id: hand.id, name: hand.name },
     canManage: true,
+    signedInAt: new Date(),
     trace: undefined,
     ...overrides,
   })
@@ -735,6 +737,13 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
         ),
       ).toEqual({ ok: false, error: 'failed' })
       expect(errors.join('\n')).toContain('table_code_seal_key_missing')
+      expect(await hashOf(table.id)).toBe(before)
+
+      // Nor without a recent sign-in, which the write asks for itself.
+      const longAgo = new Date(Date.now() - 60 * 60_000)
+      expect(
+        await issueCode(await scope({ actor, signedInAt: longAgo }), services, table.id),
+      ).toEqual({ ok: false, error: 'sign_in_again' })
       expect(await hashOf(table.id)).toBe(before)
 
       const renewed = await issueCode(await scope({ actor }), services, table.id)

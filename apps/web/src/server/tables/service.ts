@@ -118,6 +118,8 @@ export interface TablesScope {
   readonly canManage: boolean
   /** The signed-in person and their session, for a re-issue's Log entry; null when not known. */
   readonly actor?: RevealActor | null
+  /** When they last entered their password: a re-issue needs it to be recent. */
+  readonly signedInAt?: Date | undefined
   /**
    * The signed-in person, for payment tables: whether they hold `settings.payment_tables` (and are
    * not on a shared device, the page decides) and their email for the password again.
@@ -598,6 +600,8 @@ function serviceRefusal(code: RefusalCode | (string & {})): TablesErrorCode {
     case 'own_sign_in_required':
     case 'actor_unknown':
       return 'forbidden'
+    case 'sign_in_again':
+      return 'sign_in_again'
     case 'venue_missing':
     case 'venue_archived':
     case 'table_missing':
@@ -723,6 +727,7 @@ export async function issueCode(
       origin: 'staff',
       actor: actorOfSignIn(scope.actor, scope.actor.operator),
       jobId: newId('jb'),
+      signedInAt: scope.signedInAt,
     },
     { sealPublicKey },
   )

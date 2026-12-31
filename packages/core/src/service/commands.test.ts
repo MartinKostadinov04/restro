@@ -31,7 +31,8 @@ describe('the service commands', () => {
 
   it('hands a writer the proof of the permission it checked, and of no other (D212)', () => {
     // Which permission of the new list each command's own check stands for. A new line is a decision:
-    // the two must open the same thing.
+    // the two must open the same thing, or the command asks for the second one too (`asked`).
+    // `access/command-proofs.test.ts` tries them on every role.
     const proofs = Object.entries(SERVICE_COMMANDS).flatMap(([type, definition]) =>
       'proves' in definition ? [[type, definition.permission, definition.proves]] : [],
     )
@@ -40,7 +41,7 @@ describe('the service commands', () => {
       ['table.set_tag', 'settings.payment_tables', { key: 'tables.payment_table' }],
       ['tables.remove_gone', 'settings.payment_tables', { key: 'tables.pos_tables' }],
       ['table.link', 'settings.payment_tables', { key: 'tables.pos_tables' }],
-      ['table_code.reissue', 'settings.codes', { key: 'codes.replace' }],
+      ['table_code.reissue', 'settings.codes', { key: 'codes.replace', asked: true }],
       ['floor.archive_gone', null, { key: 'tables.pos_tables', reason: 'floor' }],
     ])
   })

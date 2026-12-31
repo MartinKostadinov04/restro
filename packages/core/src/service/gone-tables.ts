@@ -222,7 +222,7 @@ export function linkPosTable() {
       await stx.tx
         .select({ id: venueTables.id })
         .from(venueTables)
-        .where(inArray(venueTables.id, both))
+        .where(and(inArray(venueTables.id, both), eq(venueTables.venueId, stx.venueId)))
         .orderBy(asc(venueTables.id))
         .for('update')
       const result = await linkPosTableIn(stx.tx, stx.proof('tables.pos_tables'), {

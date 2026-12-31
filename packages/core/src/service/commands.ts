@@ -586,7 +586,8 @@ export const SERVICE_COMMANDS = {
     schema: z.strictObject({ type: z.literal('table_code.reissue'), tableId }),
     origins: ['staff'],
     permission: 'settings.codes',
-    proves: { key: 'codes.replace' },
+    // Fewer people may replace a code than hold `settings.codes`, and only just signed in.
+    proves: { key: 'codes.replace', asked: true },
     idempotency: 'by_nature',
     handle: reissueTableCode,
   }),

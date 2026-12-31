@@ -10,8 +10,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
 
 import { archivedCodeFiles } from '../apply/pos-tables'
-import { createTable } from '../apply/tables'
-import { hasDatabase } from '../apply/test-database'
+import { provisionVenue } from '../apply/provision'
+import { createArea, createTable } from '../apply/tables'
+import { hasDatabase, testSlug } from '../apply/test-database'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import { applyService, type ServiceCommand } from './index'
@@ -305,6 +306,37 @@ describe.skipIf(!hasDatabase)('gone tables and the link (as the restro_app role)
         ),
       ).toMatchObject({ code: 'permission_denied' })
       expect((await rowOf(table(6)))?.archived).toBe(false)
+    })
+
+    it('never waits for another venue’s table, which it does not have', async () => {
+      const authority = seedAuthority(world.tenantId)
+      const venue = await provisionVenue(world.app, world.tenantId, {
+        name: 'Terrace',
+        slug: testSlug('gone-tables-other'),
+      })
+      const area = await createArea(world.app, authority, venue.id, 'Hall')
+      if (!area.ok) throw new Error('area refused')
+      const areaId = area.area.id
+      const made = await createTable(world.app, authority, { areaId, name: null, number: '1' })
+      if (!made.ok) throw new Error('table refused')
+      const theirs = made.table.id as `tb_${string}`
+      const busy = await world.owner.connect()
+      try {
+        await busy.query('begin')
+        await busy.query('select id from restro.tables where id = $1 for update', [theirs])
+        for (const [tableId, toTableId] of [
+          [table(5), theirs],
+          [theirs, table(6)],
+        ] as const) {
+          expect(await run({ type: 'table.link', tableId, toTableId })).toMatchObject({
+            status: 'refused',
+            code: 'table_missing',
+          })
+        }
+      } finally {
+        await busy.query('rollback')
+        busy.release()
+      }
     })
 
     it('moves the POS table’s place under the Guest table, which keeps its code; the mirror’s row is archived', async () => {

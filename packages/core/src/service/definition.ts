@@ -161,8 +161,9 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
    */
   readonly alsoNeeds?: readonly Permission[]
   /**
-   * The permission of the new list (D212) that this command's check stands for, for a command that
-   * calls a writer of `core/apply` which asks for its proof. Left out: it calls none.
+   * The permission of the new list (D212) that this command checks, for a command that calls a writer
+   * of `core/apply` which asks for its proof. Whoever `permission` lets through must hold it; where
+   * they may not, `asked` has the engine ask the person for it. Left out: it calls none.
    */
   readonly proves?: CommandProof
   /**
