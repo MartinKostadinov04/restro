@@ -3,9 +3,13 @@
 //
 // Something writes when it, or anything it names, opens a writable transaction, hands a table to
 // `insert`, `update` or `delete`, or holds SQL that does. A name counts as a call wherever it
-// stands, so this may take something for a writer that isn't. Where it can't follow (a file imported
-// or exported whole under one name, a file it can't find, a name taken out of an object), it stops
-// with an error instead of missing a writer.
+// stands, so this may take something for a writer that isn't. Something that only takes a writable
+// transaction from its caller is reported too, as one that `takes` it: the test names the few that
+// write nothing with it.
+//
+// Where it can't follow, it stops with an error instead of missing a writer: a file imported or
+// exported whole under one name, a default import or export, a file loaded while the code runs, a
+// file it can't find, names taken out of an object, and any statement it doesn't know.
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import ts from 'typescript'
@@ -18,14 +22,20 @@ const WRITE_CALLS = new Map([
   ['update', 'set'],
   ['delete', 'where'],
 ])
+/** An `update` may give its table another name, with or without `as`. */
 const WRITE_SQL =
-  /\b(insert\s+into|update\s+(only\s+)?["$\w.{}]+\s+set|delete\s+from|merge\s+into|truncate)\b/i
-/** The types of a proof only `access` can make. */
+  /\b(insert\s+into|update\s+(only\s+)?\S+(\s+(as\s+)?\S+)?\s+set|delete\s+from|merge\s+into|truncate)\b/i
+/** The writable transaction `withTenantWrite` hands to its work. */
+const WRITE_TX = 'WriteTx'
+/** The types of a proof only `access` can make, and the one file that declares them. */
 const PROOFS = new Set(['Authority', 'Can'])
+const PROOFS_FILE = 'access/closed.ts'
 
 export interface Writer {
   readonly name: string
   readonly file: string
+  /** What was found: that it writes, or only that its caller hands it a writable transaction. */
+  readonly by: 'writes' | 'takes'
   readonly proof: boolean
 }
 
@@ -35,10 +45,14 @@ interface Place {
 }
 
 interface Module {
-  /** The names it imports from the db package: its tables are among them. */
-  readonly tables: ReadonlySet<string>
-  /** What a file declares at its top level, by name. */
+  /** What it imports from the db package, by its name here: the tables are among them. */
+  readonly db: ReadonlyMap<string, string>
+  /** The values a file declares at its top level, by name. */
   readonly declared: ReadonlyMap<string, ts.Node>
+  /** The types it declares there, which may share a value's name. */
+  readonly types: ReadonlyMap<string, ts.Node>
+  /** Every way to call a function written more than once. */
+  readonly overloads: ReadonlyMap<string, readonly ts.FunctionDeclaration[]>
   /** What it imports from another file of core: the local name, the file and its name there. */
   readonly imported: ReadonlyMap<string, Place>
   readonly exported: ReadonlyMap<string, Place>
@@ -51,9 +65,13 @@ export type ReadText = (file: string) => string | undefined
 
 const fromDisk: ReadText = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : undefined)
 
-const isExported = (node: ts.Statement) =>
-  ts.canHaveModifiers(node) &&
-  ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword) === true
+const hasModifier = (node: ts.Node, modifier: ts.SyntaxKind) =>
+  ts.canHaveModifiers(node) && ts.getModifiers(node)?.some(({ kind }) => kind === modifier) === true
+
+/** Whether a file loads another while it runs (`import()`), at any depth. */
+const loadsLater = (node: ts.Node): boolean =>
+  (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) ||
+  ts.forEachChild(node, (child) => loadsLater(child) || undefined) === true
 
 /** The names a node uses, its own children included. */
 function namesIn(node: ts.Node): Set<string> {
@@ -67,7 +85,7 @@ function namesIn(node: ts.Node): Set<string> {
 }
 
 /** Whether a declaration writes by itself, apart from what it calls. */
-function writesItself(node: ts.Node, tables: ReadonlySet<string>): boolean {
+function writesItself(node: ts.Node, tables: ReadonlyMap<string, string>): boolean {
   if (ts.isIdentifier(node) && node.text === OPENS_WRITE) return true
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const follows = WRITE_CALLS.get(node.expression.name.text)
@@ -97,11 +115,18 @@ function functionOf(node: ts.Node | undefined): ts.SignatureDeclaration | undefi
   return undefined
 }
 
-/** A proof the caller must hand over: not optional, not one of several, with no default. */
-function asksProof(node: ts.SignatureDeclaration): boolean {
+/**
+ * A proof the caller must hand over: not optional, not one of several, with no default. `isOne`
+ * tells whether a type's name stands for a proof where the function is.
+ */
+function asksProof(node: ts.SignatureDeclaration, isOne: (name: string) => boolean): boolean {
+  const own = new Set(node.typeParameters?.map(({ name }) => name.text))
   const isProof = (type: ts.TypeNode | undefined): boolean => {
     if (type === undefined) return false
-    if (ts.isTypeReferenceNode(type)) return PROOFS.has(type.typeName.getText())
+    if (ts.isTypeReferenceNode(type)) {
+      const name = type.typeName.getText()
+      return !own.has(name) && isOne(name)
+    }
     if (ts.isIntersectionTypeNode(type)) return type.types.some(isProof)
     if (!ts.isTypeLiteralNode(type)) return false
     return type.members.some(
@@ -117,11 +142,15 @@ function asksProof(node: ts.SignatureDeclaration): boolean {
   )
 }
 
-/** Everything that leaves core through `entry` and writes. */
-export function writersOf(entry: string, read: ReadText = fromDisk): readonly Writer[] {
+/** Everything that leaves core, whose files are in `src`, through `door` and writes. */
+export function writersOf(src: string, door: string, read: ReadText = fromDisk): readonly Writer[] {
+  const entry = `${src}${door}`
   const modules = new Map<string, Module>()
 
   const fileOf = (from: string, specifier: string): string | undefined => {
+    if (specifier.startsWith('@restro/core')) {
+      throw new Error(`${from} names core by its package: name the file`)
+    }
     if (!specifier.startsWith('.')) return undefined
     const base = join(dirname(from), specifier).replaceAll('\\', '/')
     const found = [`${base}.ts`, `${base}/index.ts`].find((file) => read(file) !== undefined)
@@ -132,15 +161,28 @@ export function writersOf(entry: string, read: ReadText = fromDisk): readonly Wr
   const moduleOf = (file: string): Module => {
     const known = modules.get(file)
     if (known !== undefined) return known
-    const tables = new Set<string>()
+    const db = new Map<string, string>()
     const declared = new Map<string, ts.Node>()
+    const types = new Map<string, ts.Node>()
+    const overloads = new Map<string, ts.FunctionDeclaration[]>()
     const imported = new Map<string, Place>()
     const exported = new Map<string, Place>()
     const passedOn: string[] = []
     const source = ts.createSourceFile(file, read(file) ?? '', ts.ScriptTarget.Latest, true)
+    if (loadsLater(source)) throw new Error(`${file} loads a file while it runs: import it`)
     for (const statement of source.statements) {
+      if (
+        ts.isExportAssignment(statement) ||
+        hasModifier(statement, ts.SyntaxKind.DefaultKeyword)
+      ) {
+        throw new Error(`${file} has a default export: export it by name`)
+      }
       if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
         const target = fileOf(file, statement.moduleSpecifier.text)
+        const ours = target !== undefined || statement.moduleSpecifier.text.startsWith('@restro/')
+        if (ours && statement.importClause?.name !== undefined) {
+          throw new Error(`${file} has a default import: import it by name`)
+        }
         const named = statement.importClause?.namedBindings
         if (named === undefined) continue
         if (target === undefined) {
@@ -149,7 +191,7 @@ export function writersOf(entry: string, read: ReadText = fromDisk): readonly Wr
           for (const { name, propertyName } of named.elements) {
             if (propertyName?.getText() === OPENS_WRITE)
               throw new Error(`${file} gives ${OPENS_WRITE} another name`)
-            tables.add(name.text)
+            db.set(name.text, (propertyName ?? name).text)
           }
           continue
         }
@@ -163,7 +205,19 @@ export function writersOf(entry: string, read: ReadText = fromDisk): readonly Wr
           statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)
             ? fileOf(file, statement.moduleSpecifier.text)
             : file
-        if (target === undefined) continue
+        if (target === undefined) {
+          const clause = statement.exportClause
+          const passes =
+            clause === undefined ||
+            !ts.isNamedExports(clause) ||
+            clause.elements.some(({ name, propertyName }) =>
+              [OPENS_WRITE, WRITE_TX].includes((propertyName ?? name).text),
+            )
+          if (passes && statement.moduleSpecifier?.getText().includes('@restro/db')) {
+            throw new Error(`${file} passes on ${OPENS_WRITE}, ${WRITE_TX} or the db package whole`)
+          }
+          continue
+        }
         if (statement.exportClause === undefined) passedOn.push(target)
         else if (ts.isNamedExports(statement.exportClause)) {
           for (const { name, propertyName } of statement.exportClause.elements) {
@@ -171,40 +225,60 @@ export function writersOf(entry: string, read: ReadText = fromDisk): readonly Wr
           }
         } else throw new Error(`${file} exports a whole file under one name: name what leaves it`)
       } else {
+        const isType =
+          ts.isTypeAliasDeclaration(statement) ||
+          ts.isInterfaceDeclaration(statement) ||
+          ts.isEnumDeclaration(statement)
         const made = ts.isVariableStatement(statement)
           ? [...statement.declarationList.declarations]
-          : ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)
+          : isType || ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)
             ? [statement]
-            : []
+            : undefined
+        if (made === undefined) {
+          const start = statement.getText().split('\n')[0]
+          throw new Error(`${file} has a statement this does not know: ${start}`)
+        }
         for (const one of made) {
           if (one.name === undefined) continue
-          if (!ts.isIdentifier(one.name)) {
-            if (isExported(statement)) throw new Error(`${file} exports names out of an object`)
-            continue
-          }
+          if (!ts.isIdentifier(one.name)) throw new Error(`${file} takes names out of an object`)
+          const name = one.name.text
+          if (isType || ts.isClassDeclaration(one)) types.set(name, one)
           // An overloaded function is written several times: the one with the body comes last.
-          declared.set(one.name.text, one)
-          if (isExported(statement)) exported.set(one.name.text, { file, name: one.name.text })
+          if (!isType) declared.set(name, one)
+          if (ts.isFunctionDeclaration(one)) {
+            overloads.set(name, [...(overloads.get(name) ?? []), one])
+          }
+          if (hasModifier(statement, ts.SyntaxKind.ExportKeyword)) {
+            exported.set(name, { file, name })
+          }
         }
       }
     }
-    const found = { tables, declared, imported, exported, passedOn }
+    const found = { db, declared, types, overloads, imported, exported, passedOn }
     modules.set(file, found)
     return found
   }
 
-  /** Where a name of a file is declared, through imports and the files that pass it on. */
-  const placeOf = (file: string, name: string, outside: boolean): Place | undefined => {
+  /**
+   * Where a name of a file is declared, as a value or as a type, through imports and the files that
+   * pass it on.
+   */
+  const placeOf = (
+    file: string,
+    name: string,
+    outside: boolean,
+    as: 'declared' | 'types' = 'declared',
+  ): Place | undefined => {
     const at = moduleOf(file)
-    if (!outside && at.declared.has(name)) return { file, name }
+    if (!outside && at[as].has(name)) return { file, name }
     const next = outside ? at.exported.get(name) : at.imported.get(name)
     if (next !== undefined) {
-      if (next.file === file && next.name === name && at.declared.has(name)) return next
-      return placeOf(next.file, next.name, next.file !== file)
+      if (next.file === file && next.name === name && at[as].has(name)) return next
+      return placeOf(next.file, next.name, next.file !== file, as)
     }
     if (!outside) return undefined
     for (const passed of at.passedOn) {
-      const found = placeOf(passed, name, true)
+      const found = placeOf(passed, name, true, as)
       if (found !== undefined) return found
     }
     return undefined
@@ -225,7 +299,7 @@ export function writersOf(entry: string, read: ReadText = fromDisk): readonly Wr
       seen.add(key)
       const node = moduleOf(at.file).declared.get(at.name)
       if (node === undefined) continue
-      if (writesItself(node, moduleOf(at.file).tables)) return true
+      if (writesItself(node, moduleOf(at.file).db)) return true
       for (const name of namesIn(node)) {
         const next = placeOf(at.file, name, false)
         if (next !== undefined) open.push(next)
@@ -234,13 +308,47 @@ export function writersOf(entry: string, read: ReadText = fromDisk): readonly Wr
     return false
   }
 
+  /**
+   * Whether a declaration names a writable transaction, by itself or through a type it names. Only
+   * its reads (`Pick<WriteTx, 'select'>`) don't count.
+   */
+  const namesWriteTx = (start: Place, as: 'declared' | 'types', seen = new Set<string>()) => {
+    const key = `${start.file} ${start.name}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    const { db, [as]: here } = moduleOf(start.file)
+    const visit = (node: ts.Node): boolean => {
+      if (ts.isImportTypeNode(node) && node.qualifier?.getText() === WRITE_TX) return true
+      if (ts.isTypeReferenceNode(node)) {
+        if (/^Pick<\w+, 'select'>$/.test(node.getText())) return false
+        const name = node.typeName.getText()
+        if (name === WRITE_TX || db.get(name) === WRITE_TX) return true
+        const next = placeOf(start.file, name, false, 'types')
+        if (next !== undefined && namesWriteTx(next, 'types', seen)) return true
+      }
+      return ts.forEachChild(node, (child) => visit(child) || undefined) === true
+    }
+    const node = here.get(start.name)
+    return node !== undefined && visit(node)
+  }
+
+  const isProofIn = (file: string) => (name: string) => {
+    const place = placeOf(file, name, false, 'types')
+    return place?.file === `${src}${PROOFS_FILE}` && PROOFS.has(place.name)
+  }
+
   return leaving(entry)
-    .flatMap((name) => {
+    .flatMap((name): Writer[] => {
       const place = placeOf(entry, name, true)
       if (place === undefined) return []
-      if (!canWrite(place)) return []
-      const made = functionOf(moduleOf(place.file).declared.get(place.name))
-      return [{ name, file: place.file, proof: made !== undefined && asksProof(made) }]
+      const by = canWrite(place) ? 'writes' : namesWriteTx(place, 'declared') ? 'takes' : undefined
+      if (by === undefined) return []
+      const { declared, overloads } = moduleOf(place.file)
+      const made = functionOf(declared.get(place.name))
+      const calls = overloads.get(place.name) ?? (made === undefined ? [] : [made])
+      const proof =
+        calls.length > 0 && calls.every((call) => asksProof(call, isProofIn(place.file)))
+      return [{ name, file: place.file, by, proof }]
     })
     .sort((a, b) => (a.file + a.name < b.file + b.name ? -1 : 1))
 }
