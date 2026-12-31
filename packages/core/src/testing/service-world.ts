@@ -4,9 +4,9 @@
 // a venue with an area and tables, and helpers that seed what #72 and the commands will write
 // later (people, roles, shared devices, sittings, sent orders). Seeds go in through the owner pool:
 // they stand in for writers that don't exist yet, never for the service path under test.
-import { seedAuthority } from '../access/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
+import { seedAuthority } from '../access/seed-authority'
 
 import { upsertBarsyVenues } from '../apply/barsy-venues'
 import { setModules, setOpenedModules } from '../apply/modules'
@@ -114,7 +114,11 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
   if (!area.ok) throw new Error(`area refused: ${JSON.stringify(area)}`)
   const tables: string[] = []
   for (const number of ['1', '2', '3', '4']) {
-    const table = await createTable(app, seedAuthority(tenantId), { areaId: area.area.id, name: null, number })
+    const table = await createTable(app, seedAuthority(tenantId), {
+      areaId: area.area.id,
+      name: null,
+      number,
+    })
     if (!table.ok) throw new Error(`table refused: ${JSON.stringify(table)}`)
     tables.push(table.table.id)
   }

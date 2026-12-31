@@ -7,7 +7,7 @@
 // database (like the other integration tests here).
 
 import { generateKeyPairSync } from 'node:crypto'
-import { createPool, type DbPool, places, venues, venueTables, withTenant } from '@restro/db'
+import { createPool, type DbPool, places, venueTables, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import fc from 'fast-check'
 import type pg from 'pg'
@@ -15,10 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import { newId } from '../ids'
-import { qrAddress, readVenueQr } from '../qr'
-import { DEFAULT_GUEST_FEATURES } from '../theme'
 import { mapBarsyVenue, type PlaceInput, upsertBarsyVenues, upsertPlaces } from './barsy-venues'
-import { setGuestFeatures } from './guest-features'
 import { provisionTenant, provisionVenue } from './provision'
 import { createIntegration } from './sources'
 import {
@@ -54,7 +51,6 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
   const otherTenant = newId('tn')
   let app: DbPool
   let owner: pg.Pool
-  let venueId: string
   let otherVenueId: string
   let integrationId: string
   let bid = 100
@@ -64,9 +60,7 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-tables-tests' })
     await provisionTenant(app, { tenantId: tenant, name: 'Tables club' })
     await provisionTenant(app, { tenantId: otherTenant, name: 'Other tables club' })
-    venueId = (
-      await provisionVenue(app, tenant, { name: 'Tables Club', slug: testSlug('tables-club') })
-    ).id
+    await provisionVenue(app, tenant, { name: 'Tables Club', slug: testSlug('tables-club') })
     otherVenueId = (
       await provisionVenue(app, otherTenant, { name: 'Other', slug: testSlug('other-club') })
     ).id
