@@ -15,7 +15,7 @@ import {
   setOpenedModules,
 } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import type { Permission } from '@restro/core/service'
 import type { DbPool, Venue } from '@restro/db'
 import type pg from 'pg'
@@ -75,6 +75,7 @@ describe.skipIf(!hasDatabase)('card payments that stopped, on each staff panel (
       {
         pool: app,
         tenantId,
+        see: seedCan('tables.see', tenantId, venue.id),
         venue,
         canManage: true,
         person: {

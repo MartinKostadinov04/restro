@@ -10,7 +10,7 @@ import { withTenantWrite } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import { type ChangeSet, tillSource } from '../change-set'
 import { newId } from '../ids'
@@ -233,7 +233,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       await upsertPlaces(app, tenant, integrationId, till, [place('p1', '1'), place('p2', '2')], {
         pagesOk: [true],
       })
-      const tables = await listVenueTables(app, tenant, venueId)
+      const tables = await listVenueTables(app, seedCan('tables.see', tenant, venueId))
       const codes: string[] = []
       for (const table of tables) {
         const issued = await issueTableToken(app, seedAuthority(tenant), table.id, publicKey)
@@ -262,7 +262,9 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         [venueId],
       )
       expect(stored.rows.map((row) => row.qr_code_hash).sort()).toEqual([...codes].sort())
-      expect(await listVenueTables(app, tenant, venueId)).toHaveLength(codes.length)
+      expect(await listVenueTables(app, seedCan('tables.see', tenant, venueId))).toHaveLength(
+        codes.length,
+      )
       // The token job sees a deleted venue.
       await expect(loadTokenFiles(app, tenant, venueId)).resolves.toMatchObject({
         archived: true,
@@ -365,7 +367,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       const { venueId, publicId, slug } = await liveVenue('Back again')
       const till = await linkTill(venueId)
       await upsertPlaces(app, tenant, integrationId, till, [place('r1', '1')], { pagesOk: [true] })
-      const [table] = await listVenueTables(app, tenant, venueId)
+      const [table] = await listVenueTables(app, seedCan('tables.see', tenant, venueId))
       const issued = await issueTableToken(app, seedAuthority(tenant), table?.id ?? '', publicKey)
       if (!issued.ok) throw new Error(issued.reason)
       await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
@@ -387,7 +389,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       // Linked again, the memory of it gone, and the same table code back; nothing was published.
       expect((await linkOf(till))?.venueId).toBe(venueId)
       expect((await settingsOf(venueId))?.till_before_delete).toBeUndefined()
-      const back = await listVenueTables(app, tenant, venueId)
+      const back = await listVenueTables(app, seedCan('tables.see', tenant, venueId))
       expect(back.map((row) => row.codeHash)).toEqual([issued.table.codeHash])
       // The venue is live for the writers again.
       await expect(renameVenue(app, tenant, venueId, 'Renamed after')).resolves.toMatchObject({
@@ -493,7 +495,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         pagesOk: [true],
       })
       const tokens: string[] = []
-      for (const table of await listVenueTables(app, tenant, venueId)) {
+      for (const table of await listVenueTables(app, seedCan('tables.see', tenant, venueId))) {
         const issued = await issueTableToken(app, seedAuthority(tenant), table.id, publicKey)
         if (!issued.ok) throw new Error(issued.reason)
         tokens.push(issued.table.codeHash ?? '')
@@ -506,7 +508,9 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       expect([...first.tableTokens].sort()).toEqual([...tokens].sort())
       // The tokens stay on the tables: the next publish brings the files back.
       expect(
-        (await listVenueTables(app, tenant, venueId)).map((row) => row.codeHash).sort(),
+        (await listVenueTables(app, seedCan('tables.see', tenant, venueId)))
+          .map((row) => row.codeHash)
+          .sort(),
       ).toEqual([...tokens].sort())
 
       const again = await unpublishVenue(app, tenant, venueId)
@@ -756,7 +760,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       const { venueId } = await liveVenue('Tables guarded')
       const till = await linkTill(venueId)
       await upsertPlaces(app, tenant, integrationId, till, [place('g1', '1')], { pagesOk: [true] })
-      const [table] = await listVenueTables(app, tenant, venueId)
+      const [table] = await listVenueTables(app, seedCan('tables.see', tenant, venueId))
       const tableId = table?.id ?? ''
       const issued = await issueTableToken(app, seedAuthority(tenant), tableId, publicKey)
       if (!issued.ok) throw new Error(issued.reason)

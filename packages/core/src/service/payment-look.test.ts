@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { PAYMENT_FINAL_STATES } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 import { setModules, setOpenedModules } from '../apply/modules'
 import { provisionVenue } from '../apply/provision'
 import { createArea, createTable } from '../apply/tables'
@@ -47,7 +47,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
   const run = (text: string, values: unknown[] = []) => world.owner.query(text, values)
   const input = () => ({ tenantId: world.tenantId, venueId: world.venueId, actor: owner, now: NOW })
   const tablesPaying = (at: ServiceWorld = world) =>
-    readTablesPaying(at.app, at.tenantId, at.venueId, NOW)
+    readTablesPaying(at.app, seedCan('tables.see', at.tenantId, at.venueId), NOW)
   const table = (number: number, at: ServiceWorld = world) => at.tables[number - 1] as string
 
   async function addAccount(at: ServiceWorld, ref: string) {

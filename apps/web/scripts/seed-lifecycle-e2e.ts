@@ -27,7 +27,7 @@ import {
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { authOrganization } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
@@ -230,7 +230,7 @@ async function seed(): Promise<void> {
     [{ placeId: 'lifecycle-table', placeNum: TABLE_LABEL, salonName: 'Hall', isPublic: true }],
     { pagesOk: [true] },
   )
-  const [table] = await listVenueTables(pool, organizationId, bar.id)
+  const [table] = await listVenueTables(pool, seedCan('tables.see', organizationId, bar.id))
   if (!table) throw new Error('the table was not stored')
   const token = await giveKnownCode(table.id)
 

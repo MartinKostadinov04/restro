@@ -12,7 +12,7 @@ import { eq } from 'drizzle-orm'
 import fc from 'fast-check'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import { newId } from '../ids'
 import { qrAddress, readVenueQr } from '../qr'
@@ -116,8 +116,8 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       pagesOk: [true],
       ...(now === undefined ? {} : { now }),
     })
-  const tablesOf = (venue: string) => listVenueTables(app, tenant, venue)
-  const areasOf = (venue: string) => listVenueAreas(app, tenant, venue)
+  const tablesOf = (venue: string) => listVenueTables(app, seedCan('tables.see', tenant, venue))
+  const areasOf = (venue: string) => listVenueAreas(app, seedCan('tables.see', tenant, venue))
   const byNum = async (venue: string, num: string | null) => {
     const found = (await tablesOf(venue)).find((table) => table.number === num)
     if (!found) throw new Error(`no table ${num}`)
@@ -351,8 +351,8 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
         error: 'unknown_table',
       })
       expect((await byNum(venue, '1')).name).toBeNull()
-      expect(await listVenueTables(app, otherTenant, venue)).toEqual([])
-      expect(await listVenueAreas(app, otherTenant, venue)).toEqual([])
+      expect(await listVenueTables(app, seedCan('tables.see', otherTenant, venue))).toEqual([])
+      expect(await listVenueAreas(app, seedCan('tables.see', otherTenant, venue))).toEqual([])
     })
   })
 
@@ -721,6 +721,6 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       tx.select().from(venueTables).where(eq(venueTables.venueId, venue)),
     )
     expect(other).toEqual([])
-    expect(await listVenueAreas(app, otherTenant, venue)).toEqual([])
+    expect(await listVenueAreas(app, seedCan('tables.see', otherTenant, venue))).toEqual([])
   })
 })

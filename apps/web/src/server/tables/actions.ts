@@ -3,12 +3,13 @@
 // The Table manager's server actions (briefs S3-07 and S5): thin wrappers. Each checks who is
 // asking (`requireTenant`: the tenant is the person's organisation, never the request's), that
 // the venue is theirs and whether their role may change codes, areas, tables and menus (owners
-// and admins), checks the input with Zod and calls service.ts. After a change the venue page and
+// and admins), checks the input with Zod and calls service.ts. Core asks for the permission again
+// inside each write (`placeAuthorityOf`), and that answer is the one that counts. After a change the venue page and
 // its print sheet are revalidated, so the client gets the fresh tab in the same round trip. The
 // one action that changes nothing, `revealCodesAction`, refreshes nothing: the tab asks it for its
 // codes once the page is up (#70).
 import { idSchema } from '@restro/core'
-import { findVenueTable } from '@restro/core/apply'
+import { venueOfTable } from '@restro/core/apply'
 import { z } from 'zod'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
@@ -17,6 +18,7 @@ import { defaultQrBaseUrl, serverEnv } from '../env'
 import { signInTooOld } from '../fresh-sign-in'
 import { enqueueJob, enqueueJobIn } from '../jobs'
 import { logError } from '../log'
+import { placeAuthorityOf, refusedPermission } from '../menu-authority'
 import { personRecord } from '../restro-record'
 import { revealConfig, revealFor } from '../reveal'
 import { canManageIntegration } from '../roles'
@@ -24,6 +26,7 @@ import { requireTenant } from '../session'
 import { isRestroTeam } from '../staff/acting'
 import { onSharedDevice } from '../staff/shared-device'
 import { getVenue } from '../venues'
+import { tablesReadsOf } from './access'
 import {
   addArea,
   addTable,
@@ -115,15 +118,20 @@ async function perform(
     const venueOfAction =
       'venue' in target
         ? target.venue
-        : (await findVenueTable(getPool(), organization.id, target.table))?.venueId
-    if (venueOfAction === undefined) return NOT_FOUND
+        : await venueOfTable(getPool(), organization.id, target.table)
+    if (venueOfAction === null) return NOT_FOUND
     // Another tenant's venue and a made-up id both come back as null (row-level security).
     const found = await getVenue(organization.id, venueOfAction)
     if (!found) return NOT_FOUND
+    const signIn = { tenantId: organization.id, venueId: found.id, userId: user.id, sessionId }
+    const { see } = await tablesReadsOf(signIn)
+    if (see === null) return FORBIDDEN
     const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     const result = await run({
       pool: getPool(),
       tenantId: organization.id,
+      see,
+      authority: await placeAuthorityOf({ ...signIn, signedInAt }),
       venue: found,
       canManage: canManageIntegration(organization.role),
       actor: { userId: user.id, sessionId, operator: trace !== undefined },
@@ -137,6 +145,7 @@ async function perform(
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error
+    if (refusedPermission(error)) return FORBIDDEN
     logError('tables_action_failed', error)
     return { ok: false, error: 'failed' }
   }
@@ -158,23 +167,23 @@ export async function revealCodesAction(input: unknown): Promise<RevealCodesResu
     // Another tenant's venue and a made-up id both come back as null (row-level security).
     const found = await getVenue(organization.id, parsed.data.venueId)
     if (!found) return { ok: false, error: 'not_found' }
-    const operator = await isRestroTeam({
-      tenantId: organization.id,
-      userId: user.id,
-      sessionId,
-    })
+    const signIn = { tenantId: organization.id, venueId: found.id, userId: user.id, sessionId }
+    const { see, codes } = await tablesReadsOf(signIn)
+    if (see === null || codes === null) return { ok: false, error: 'forbidden' }
+    const operator = await isRestroTeam(signIn)
     const actor = { userId: user.id, sessionId, operator }
     return await revealCodes(
       {
         pool: getPool(),
         tenantId: organization.id,
+        see,
         venue: found,
         canManage: canManageIntegration(organization.role),
         actor,
       },
       defaultQrBaseUrl(),
       parsed.data.tableIds,
-      revealFor(revealConfig(), { tenantId: organization.id, venueId: found.id, actor }),
+      revealFor(revealConfig(), { codes, actor }),
     )
   } catch (error) {
     if (error instanceof Error && 'digest' in error) throw error

@@ -32,6 +32,19 @@ export function requireProof<K extends VenueKey>(
   if (!proves(can, key, row as Parameters<typeof proves<K>>[2])) throw notAllowed(`it needs ${key}`)
 }
 
+/**
+ * The place a read may answer for: the proof's own, never a venue named beside it. A read asks no
+ * permission itself; the proof says somebody did, for this key at this venue.
+ */
+export function placeOf<K extends VenueKey>(
+  can: Can<K>,
+  key: K,
+): { readonly tenantId: string; readonly venueId: string } {
+  const { tenantId, venueId } = can
+  requireProof(can, key, { tenantId, venueId: venueId ?? '' })
+  return { tenantId, venueId: venueId ?? '' }
+}
+
 /** A writer only one of Restro's own jobs may use. */
 export function requireJob<P extends JobPurpose>(
   authority: Authority<P>,

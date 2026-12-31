@@ -41,7 +41,7 @@ import {
   publishMenu,
   upsertPlaces,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import type { Job } from 'pg-boss'
@@ -251,9 +251,9 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
       world.venueId,
       world.publicKeyText,
     )
-    const tokens = (await listVenueTables(world.pool, world.tenantId, world.venueId)).map(
-      (table) => table.codeHash as string,
-    )
+    const tokens = (
+      await listVenueTables(world.pool, seedCan('tables.see', world.tenantId, world.venueId))
+    ).map((table) => table.codeHash as string)
     expect(tokens).toHaveLength(2)
     await publish(world.menuId, world.venueId)
     await runJob(JOB_NAMES.publishTableTokens, {
@@ -447,7 +447,10 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
       venueId,
       world.publicKeyText,
     )
-    const [coded] = await listVenueTables(world.pool, world.tenantId, venueId)
+    const [coded] = await listVenueTables(
+      world.pool,
+      seedCan('tables.see', world.tenantId, venueId),
+    )
     const token = coded?.codeHash as string
     expect(
       await deleteTable(world.pool, seedAuthority(world.tenantId), table.table.id),

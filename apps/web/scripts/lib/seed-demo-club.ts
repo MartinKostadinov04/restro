@@ -56,7 +56,7 @@ import {
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import {
   type DbPool,
   floorPlans,
@@ -687,7 +687,7 @@ export async function seedDemoClub(
   if (!('ok' in issued) || !issued.ok) {
     throw new Error(`the club's table codes were refused: ${JSON.stringify(issued)}`)
   }
-  const tables = await listVenueTables(pool, tenantId, venueId)
+  const tables = await listVenueTables(pool, seedCan('tables.see', tenantId, venueId))
   const tableIds = new Map<string, string>()
   const codeHashes = new Map<string, string>()
   for (const table of tables) {

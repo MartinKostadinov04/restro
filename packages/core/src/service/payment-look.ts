@@ -18,7 +18,9 @@ import {
 } from '@restro/db'
 import { and, eq, inArray, isNotNull, isNull, or, type SQL, sql } from 'drizzle-orm'
 
+import type { Can } from '../access'
 import { isAccountRefusal } from '../account-refusals'
+import { placeOf } from '../apply/place-check'
 import { CAPTURE_STOPPED_STEP, isFinalPaymentState } from './capture-state'
 import type { AccountRow } from './capture-stop-rule'
 import { accountStopOf, BEFORE_THE_CARD, billClosed } from './guest-stopped'
@@ -256,13 +258,13 @@ export interface TablesPaying {
   readonly looks: ReadonlyMap<string, readonly PaymentLook[]>
 }
 
-/** What Tables reads where the venue has a payment account: two statements, whatever its size. */
+/** What Tables reads of the proof's venue where it has a payment account: two statements, whatever its size. */
 export async function readTablesPaying(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: Can<'tables.see'>,
   now: Date = new Date(),
 ): Promise<TablesPaying> {
+  const { tenantId, venueId } = placeOf(can, 'tables.see')
   return withTenant(pool, tenantId, async (tx) => {
     const paying = await readPayingNow(tx, venueId, now)
     if (paying === null) return { cardsStopped: null, looks: new Map() }

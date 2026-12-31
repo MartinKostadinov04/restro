@@ -11,7 +11,9 @@ import { areas, type DbPool, integrations, places, venueTables, withTenant } fro
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Can } from '../access'
 import { PayFirstSettingsError, patchPayFirstSettingsIn } from '../apply/pay-first-settings'
+import { placeOf } from '../apply/place-check'
 import { idSchema } from '../ids'
 import { type PayFirstSettings, readPayFirstSettings } from '../pay-first-settings'
 import { readServiceCapabilities } from '../service-capabilities-config'
@@ -157,13 +159,13 @@ export interface PayFirstTablesBoard {
   readonly settings: PayFirstSettings
 }
 
-/** Which tables of the venue can be paid first, and the venue's pay-first settings. Reads only. */
+/** Which tables of the proof's venue can be paid first, and the venue's pay-first settings. Reads only. */
 export async function readPayFirstTablesBoard(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: Can<'tables.see'>,
   venueSettings: Readonly<Record<string, unknown>>,
 ): Promise<PayFirstTablesBoard> {
+  const { tenantId, venueId } = placeOf(can, 'tables.see')
   const settings = readPayFirstSettings(venueSettings)
   return withTenant(pool, tenantId, async (tx) => {
     const possible = await payFirstPossibleAt(tx, venueId)

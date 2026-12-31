@@ -18,14 +18,14 @@ import {
   withTenant,
 } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 
-import type { Authority } from '../access'
+import type { Authority, Can } from '../access'
 import { type AreaId, idSchema, type NodeId, type TableId } from '../ids'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
-import { requireAt } from './place-check'
+import { placeOf, requireAt } from './place-check'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** An area or a table of the venue. */
@@ -75,12 +75,9 @@ function toRoute(row: {
   return { target, menuId: (row.menuId as NodeId | null) ?? null }
 }
 
-/** The venue's routes that name a menu, areas first. */
-export async function listMenuRoutes(
-  pool: DbPool,
-  tenantId: string,
-  venueId: string,
-): Promise<MenuRoute[]> {
+/** The routes of the proof's venue that name a menu, areas first. */
+export async function listMenuRoutes(pool: DbPool, can: Can<'tables.see'>): Promise<MenuRoute[]> {
+  const { tenantId, venueId } = placeOf(can, 'tables.see')
   if (!idSchema('vn').safeParse(venueId).success) return []
   const rows = await withTenant(pool, tenantId, (tx) =>
     tx.select().from(menuRoutes).where(eq(menuRoutes.venueId, venueId)),
@@ -246,11 +243,41 @@ export async function resolveRoutesIn(
   return { live, areas: areaMenus, tables: tableMenus }
 }
 
-/** `resolveRoutesIn` in a read transaction of its own. */
-export function resolveRoutes(
+/** `resolveRoutesIn` for the proof's venue, in a read transaction of its own. */
+export async function resolveRoutes(pool: DbPool, can: Can<'tables.see'>): Promise<ResolvedRoutes> {
+  const { tenantId, venueId } = placeOf(can, 'tables.see')
+  return withTenant(pool, tenantId, (tx) => resolveRoutesIn(tx, venueId))
+}
+
+/**
+ * The names of the areas routed to each menu, in the areas' order: the one thing of the Tables page
+ * the publish bar says ("this menu is shown in Terrace"). It belongs to publishing, so it takes no
+ * `tables.see`.
+ */
+export async function areaNamesByMenu(
   pool: DbPool,
   tenantId: string,
   venueId: string,
-): Promise<ResolvedRoutes> {
-  return withTenant(pool, tenantId, (tx) => resolveRoutesIn(tx, venueId))
+): Promise<ReadonlyMap<string, string[]>> {
+  if (!idSchema('vn').safeParse(venueId).success) return new Map()
+  const rows = await withTenant(pool, tenantId, (tx) =>
+    tx
+      .select({ menuId: menuRoutes.menuId, name: areas.name })
+      .from(menuRoutes)
+      .innerJoin(areas, eq(areas.id, menuRoutes.areaId))
+      .where(
+        and(
+          eq(menuRoutes.venueId, venueId),
+          eq(areas.venueId, venueId),
+          isNull(areas.archivedAt),
+          isNotNull(menuRoutes.menuId),
+        ),
+      )
+      .orderBy(asc(areas.sortKey), asc(areas.id)),
+  )
+  const byMenu = new Map<string, string[]>()
+  for (const { menuId, name } of rows) {
+    if (menuId !== null) byMenu.set(menuId, [...(byMenu.get(menuId) ?? []), name])
+  }
+  return byMenu
 }

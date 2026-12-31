@@ -9,6 +9,7 @@ import {
   fillAuthority,
   fillUndoAuthority,
   menuAuthority,
+  placeAuthority,
   putBackAsNewAuthority,
   stylesAuthority,
 } from '@restro/core/service'
@@ -33,6 +34,16 @@ async function personAt(signIn: SignInAt) {
 /** For editing a menu by hand. */
 export async function menuAuthorityOf(signIn: SignInAt): Promise<Authority<'edit'>> {
   return menuAuthority(await personAt(signIn))
+}
+
+/**
+ * For the writes that need one permission each: tables, areas, codes, menu routes. Some ask for a
+ * password entered lately, so it says when that was (undefined counts as long ago).
+ */
+export async function placeAuthorityOf(
+  signIn: SignInAt & { readonly signedInAt: Date | undefined },
+): Promise<Authority<'edit'>> {
+  return placeAuthority({ ...(await personAt(signIn)), signedInAt: signIn.signedInAt })
 }
 
 /** For putting an item back as new, which is recorded as Restro's own hiding. */

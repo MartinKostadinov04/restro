@@ -27,7 +27,7 @@ import {
   setTableName,
   tableLabel,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import type { Job } from 'pg-boss'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -107,7 +107,8 @@ describe.skipIf(!hasDatabase)('the table code files', () => {
       integrationId: world.integrationId,
       venueId: world.venueId,
     })
-  const tables = () => listVenueTables(world.pool, world.tenantId, world.venueId)
+  const tables = () =>
+    listVenueTables(world.pool, seedCan('tables.see', world.tenantId, world.venueId))
   const tableJobs = () => world.enqueued.filter((job) => job.name === JOB_NAMES.publishTableTokens)
 
   /** Runs `publish-table-tokens` through its registered handler, like the queue would. */

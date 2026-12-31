@@ -32,7 +32,7 @@ import {
   startJobRun,
   updateIntegration,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { integrations, venues, withTenant } from '@restro/db'
 import { styleCases } from '@restro/shell/testing'
 import { and, eq, isNull } from 'drizzle-orm'
@@ -196,7 +196,7 @@ export async function seedDemoBarTable(
     })
     await finishJobRun(pool, tenantId, run.id, { status: 'completed', venueId: demo.venueId })
     if (floor.kind !== 'applied') throw new Error(`the floor was not written: ${floor.kind}`)
-    const table = (await listVenueTables(pool, tenantId, demo.venueId)).find(
+    const table = (await listVenueTables(pool, seedCan('tables.see', tenantId, demo.venueId))).find(
       (one) => one.number === TABLE_NUMBER,
     )
     if (table === undefined) throw new Error(`Demo Bar has no table ${TABLE_NUMBER}`)

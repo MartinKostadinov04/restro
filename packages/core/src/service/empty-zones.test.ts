@@ -149,7 +149,9 @@ describe.skipIf(!hasDatabase)(
         )
       ).filter((table) => table.archivedAt === null)
     const shown = async (venueId: string) =>
-      (await listVenueAreas(app, tenant, venueId)).map((zone) => zone.name).sort()
+      (await listVenueAreas(app, seedCan('tables.see', tenant, venueId)))
+        .map((zone) => zone.name)
+        .sort()
 
     const removeNow = async (at: At, tableIds: readonly string[]) => {
       const context: ServiceContext = {

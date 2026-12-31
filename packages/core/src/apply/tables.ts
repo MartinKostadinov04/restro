@@ -55,7 +55,7 @@ import { sortKeyBetween } from '../sort-keys'
 import type { ChangeTrace } from './change-trace'
 import { codeFileNames } from './code-files'
 import { resolveRoutesIn } from './menu-routes'
-import { requireAt, requireJob, requireProof } from './place-check'
+import { placeOf, requireAt, requireJob, requireProof } from './place-check'
 import { type QueueExecutor, queueExecutorOf } from './queue-executor'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -220,12 +220,9 @@ function lastSortKey(rows: readonly { readonly sortKey: string }[]): string | nu
 
 // --- reading ------------------------------------------------------------------------------------
 
-/** The venue's areas that are not deleted, in their order. */
-export async function listVenueAreas(
-  pool: DbPool,
-  tenantId: string,
-  venueId: string,
-): Promise<VenueArea[]> {
+/** The areas of the proof's venue that are not deleted, in their order. */
+export async function listVenueAreas(pool: DbPool, can: Can<'tables.see'>): Promise<VenueArea[]> {
+  const { tenantId, venueId } = placeOf(can, 'tables.see')
   if (!isId('vn', venueId)) return []
   const rows = await withTenant(pool, tenantId, (tx) =>
     tx
@@ -238,14 +235,11 @@ export async function listVenueAreas(
 }
 
 /**
- * The venue's tables that are not deleted, by area (in the areas' order) and then in their own
+ * The tables of the proof's venue that are not deleted, by area (in the areas' order) and then in their own
  * order. Tables of a deleted area are left out.
  */
-export async function listVenueTables(
-  pool: DbPool,
-  tenantId: string,
-  venueId: string,
-): Promise<VenueTable[]> {
+export async function listVenueTables(pool: DbPool, can: Can<'tables.see'>): Promise<VenueTable[]> {
+  const { tenantId, venueId } = placeOf(can, 'tables.see')
   if (!isId('vn', venueId)) return []
   const rows = await withTenant(pool, tenantId, (tx) =>
     tx
@@ -264,18 +258,46 @@ export async function listVenueTables(
   return rows.map((row) => toTable(row.table))
 }
 
-/** One table with the venue it belongs to, or null (also for a table of another tenant). */
+/** One table of the proof's venue, or null (also for a deleted one or another venue's). */
 export async function findVenueTable(
+  pool: DbPool,
+  can: Can<'tables.see'>,
+  tableId: string,
+): Promise<VenueTable | null> {
+  const { tenantId, venueId } = placeOf(can, 'tables.see')
+  if (!isId('tb', tableId)) return null
+  const [row] = await withTenant(pool, tenantId, (tx) =>
+    tx
+      .select()
+      .from(venueTables)
+      .where(
+        and(
+          eq(venueTables.id, tableId),
+          eq(venueTables.venueId, venueId),
+          isNull(venueTables.archivedAt),
+        ),
+      ),
+  )
+  return row === undefined ? null : toTable(row)
+}
+
+/**
+ * Which venue of the organisation a table belongs to, or null: what a request that names only a
+ * table needs before anybody can be asked for a permission there. It says nothing else of the table.
+ */
+export async function venueOfTable(
   pool: DbPool,
   tenantId: string,
   tableId: string,
-): Promise<{ readonly venueId: VenueId; readonly table: VenueTable } | null> {
+): Promise<VenueId | null> {
   if (!isId('tb', tableId)) return null
   const [row] = await withTenant(pool, tenantId, (tx) =>
-    tx.select().from(venueTables).where(eq(venueTables.id, tableId)),
+    tx
+      .select({ venueId: venueTables.venueId })
+      .from(venueTables)
+      .where(and(eq(venueTables.id, tableId), isNull(venueTables.archivedAt))),
   )
-  if (row === undefined || row.archivedAt !== null) return null
-  return { venueId: row.venueId as VenueId, table: toTable(row) }
+  return row === undefined ? null : (row.venueId as VenueId)
 }
 
 /**

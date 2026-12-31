@@ -43,7 +43,7 @@ import {
   unpublishVenue,
   upsertPlaces,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import type { Job } from 'pg-boss'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -391,7 +391,10 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
         { pagesOk: [true] },
       )
       const tokens: string[] = []
-      for (const table of await listVenueTables(world.pool, world.tenantId, world.venueId)) {
+      for (const table of await listVenueTables(
+        world.pool,
+        seedCan('tables.see', world.tenantId, world.venueId),
+      )) {
         const issued = await issueTableToken(
           world.pool,
           seedAuthority(world.tenantId),
@@ -472,7 +475,9 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
         world.venueId,
       )
       expect(linked.ok).toBe(true)
-      expect(await listVenueTables(world.pool, world.tenantId, world.venueId)).toHaveLength(2)
+      expect(
+        await listVenueTables(world.pool, seedCan('tables.see', world.tenantId, world.venueId)),
+      ).toHaveLength(2)
       await runJob(JOB_NAMES.publishTableTokens, {
         tenantId: world.tenantId,
         venueId: world.venueId,

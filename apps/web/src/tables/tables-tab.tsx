@@ -7,11 +7,13 @@
 // one) are added to the view where a connector can take payments; the person's right is read here
 // (`settings.payment_tables`, never on a shared device) and checked again by the command.
 import type { Venue } from '@restro/db'
+import { notFound } from 'next/navigation'
 
 import { getPool } from '@/server/db'
 import { defaultQrBaseUrl } from '@/server/env'
 import { canManageIntegration } from '@/server/roles'
 import { loadSettingsAccess } from '@/server/settings/access'
+import { tablesReadsOf } from '@/server/tables/access'
 import { loadTablesView } from '@/server/tables/service'
 
 import { TablesPanel } from './tables-panel'
@@ -32,11 +34,14 @@ export async function TablesTab({
   /** The signed-in person's email, for the password again. */
   email: string
 }) {
-  const access = await loadSettingsAccess({ tenantId, venueId: venue.id, userId, sessionId })
+  const signIn = { tenantId, venueId: venue.id, userId, sessionId }
+  const [access, { see }] = await Promise.all([loadSettingsAccess(signIn), tablesReadsOf(signIn)])
+  if (see === null) notFound()
   const view = await loadTablesView(
     {
       pool: getPool(),
       tenantId,
+      see,
       venue,
       canManage: canManageIntegration(role),
       person: {

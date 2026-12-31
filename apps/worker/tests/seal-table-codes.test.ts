@@ -15,7 +15,7 @@ import { LocalPublishStore, readTableTokenFile, tableTokenPath } from '@restro/a
 import { JOB_NAMES, newId } from '@restro/core'
 import { issueAllTableTokens, listVenueTables, sealPlainTableCodes } from '@restro/core/apply'
 import { openTableCode } from '@restro/core/seal-open'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { applyService } from '@restro/core/service'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -88,9 +88,9 @@ describe.skipIf(!hasDatabase)('table codes stored in plain before #70', () => {
    * (the migration's backfill), no sealed copy, and a file named by the plain code.
    */
   async function legacyCodes(count: number): Promise<{ tableId: string; code: string }[]> {
-    const tables = (await listVenueTables(world.pool, world.tenantId, world.venueId)).filter(
-      (table) => table.codeHash !== null,
-    )
+    const tables = (
+      await listVenueTables(world.pool, seedCan('tables.see', world.tenantId, world.venueId))
+    ).filter((table) => table.codeHash !== null)
     const legacy = tables.slice(0, count).map((table, index) => ({
       tableId: table.id,
       code: `Legacy${String(index).padStart(2, '0')}${randomUUID().replace(/-/g, '').slice(0, 14)}`,
@@ -210,9 +210,9 @@ describe.skipIf(!hasDatabase)('table codes stored in plain before #70', () => {
     it('opens the codes for the venue’s owner, a plain one too, and writes one record entry', async () => {
       const [legacy] = await legacyCodes(1)
       if (!legacy) throw new Error('no legacy code')
-      const tables = (await listVenueTables(world.pool, world.tenantId, world.venueId)).filter(
-        (table) => table.codeHash !== null,
-      )
+      const tables = (
+        await listVenueTables(world.pool, seedCan('tables.see', world.tenantId, world.venueId))
+      ).filter((table) => table.codeHash !== null)
       const userId = await addOwner()
       try {
         const answer = await revealTableCodes(
@@ -246,7 +246,10 @@ describe.skipIf(!hasDatabase)('table codes stored in plain before #70', () => {
     })
 
     it('refuses an account that is not the organisation’s and a table it does not have', async () => {
-      const [table] = await listVenueTables(world.pool, world.tenantId, world.venueId)
+      const [table] = await listVenueTables(
+        world.pool,
+        seedCan('tables.see', world.tenantId, world.venueId),
+      )
       if (!table) throw new Error('no table')
       const stranger = `reveal-${randomUUID()}`
       await world.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [

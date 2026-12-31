@@ -2,8 +2,13 @@
 // request: each runs a service command as the signed-in person (`runSettingsCommand`) and queues
 // the worker's `publish-table-tokens` job for the codes that came or went. The server actions
 // (tag-actions.ts) say who is asking; the tests call these with a pool.
-import { JOB_NAMES, MAX_RETIRED_TOKENS, type TenantId, type VenueId } from '@restro/core'
-import { archivedCodeFiles, type ChangeTrace, findVenueTable } from '@restro/core/apply'
+import { type Can, JOB_NAMES, MAX_RETIRED_TOKENS, type TenantId, type VenueId } from '@restro/core'
+import {
+  type Authority,
+  archivedCodeFiles,
+  type ChangeTrace,
+  findVenueTable,
+} from '@restro/core/apply'
 import { MAX_GONE_TABLES, type ServiceOptions } from '@restro/core/service'
 
 import { logError } from '../log'
@@ -33,6 +38,10 @@ function bookingFileIfZonesWent(
 /** Who acts at which venue. */
 export interface TagContext {
   readonly scope: SettingsScope
+  /** The person may open Tables at this venue. */
+  readonly see: Can<'tables.see'>
+  /** Who writes, at this venue: core asks what the change needs. */
+  readonly authority: Authority<'edit'>
   /** The same person as an owner or admin of the organisation: may show a hidden table. */
   readonly canManage: boolean
   /** Records in the Log that a hidden table was shown, for Restro's team only (`personRecord`). */
@@ -72,6 +81,8 @@ export async function tagTable(
   const filesOwed = {
     pool: scope.pool,
     tenantId: scope.tenantId,
+    see: context.see,
+    authority: context.authority,
     venue: { id: scope.venueId, name: '' },
     canManage: context.canManage,
     actor: { userId: scope.userId, sessionId: scope.sessionId, operator: scope.operator },
@@ -83,8 +94,8 @@ export async function tagTable(
   }
   // A Guest table is a real table in the room: a hidden one is shown in the same step.
   if (input.tag === 'guest' && context.canManage) {
-    const found = await findVenueTable(scope.pool, scope.tenantId, input.tableId)
-    if (found?.table.hidden === true) {
+    const found = await findVenueTable(scope.pool, context.see, input.tableId)
+    if (found?.hidden === true) {
       const shown = await hideTable(filesOwed, services, input.tableId, false)
       if (!shown.ok) return { ok: false, error: shown.error }
       queued = queued && shown.queued
@@ -139,7 +150,7 @@ export async function removeGone(
   let queued = true
   if (archived > 0) {
     // The rows keep their codes (D83); the files of the archived tables' codes go.
-    const retired = await archivedCodeFiles(scope.pool, scope.tenantId, {
+    const retired = await archivedCodeFiles(scope.pool, context.see, {
       venueId: scope.venueId,
       tableIds: ids,
     })

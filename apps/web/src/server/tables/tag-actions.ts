@@ -15,11 +15,13 @@ import { getPool } from '../db'
 import { serverEnv } from '../env'
 import { enqueueJob, enqueueJobIn } from '../jobs'
 import { logError } from '../log'
+import { placeAuthorityOf, refusedPermission } from '../menu-authority'
 import { personRecord } from '../restro-record'
 import { canManageIntegration } from '../roles'
 import { requireTenant } from '../session'
 import { onSharedDevice } from '../staff/shared-device'
 import { getVenue } from '../venues'
+import { tablesReadsOf } from './access'
 import type { TablesServices } from './service'
 import { linkTable, removeGone, type TagContext, tagTable } from './tagging'
 import type { TagActionResult } from './view'
@@ -59,8 +61,13 @@ async function perform(
     // Another tenant's venue and a made-up id both come back as null (row-level security).
     const found = await getVenue(organization.id, venue)
     if (!found) return NOT_FOUND
+    const signIn = { tenantId: organization.id, venueId: found.id, userId: user.id, sessionId }
+    const { see } = await tablesReadsOf(signIn)
+    if (see === null) return FORBIDDEN
     const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     const result = await work({
+      see,
+      authority: await placeAuthorityOf({ ...signIn, signedInAt }),
       scope: {
         pool: getPool(),
         tenantId: organization.id,
@@ -78,6 +85,7 @@ async function perform(
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error
+    if (refusedPermission(error)) return FORBIDDEN
     logError('table_tag_action_failed', error)
     return { ok: false, error: 'failed' }
   }
