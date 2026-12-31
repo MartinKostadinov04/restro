@@ -919,6 +919,24 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     expect([calls('closeEmptyBill'), await askedStaff()]).toEqual([0, []])
   })
 
+  it('a bill the guests before emptied and paid is not closed in the next visit', async () => {
+    await emptied()
+    // Staff end the visit before a reading could close the bill, and the next guests sit down.
+    await query(
+      `update restro.sittings set ended_at = now(), end_reason = 'staff_closed'
+       where table_id = $1 and ended_at is null`,
+      [tableId('1')],
+    )
+    await query(
+      `insert into restro.sittings (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, 'one', 'staff', 'system', 'test')`,
+      [newId('st'), tenantId, demo.venueId, tableId('1'), new Date().toISOString().slice(0, 10)],
+    )
+    expect(await read('1')).toMatchObject({ ended: false })
+    expect(openBills(POS_TABLES['1'])).toHaveLength(1)
+    expect([calls('closeEmptyBill'), await askedStaff()]).toEqual([0, []])
+  })
+
   it('a bill opened empty for the next guests is never closed', async () => {
     await emptied()
     // The order keeps the visit open past Restro's close; a waiter then opens a bill at the table.
