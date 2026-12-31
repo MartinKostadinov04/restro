@@ -2,10 +2,11 @@
 // the composer's menu list, and the readers those screens share.
 //
 // The `menus` rows are a side table like the tags: which menus a venue has, their names, order
-// and bin (their layout moved to the venue's design record, D129). Nothing of the menu document is here, so these writers do not go through
-// apply() (only this folder may import the write side of the database). What goes through apply()
-// is `importMenu`: the one-time copy of a hand-made menu into another hand-made venue is one
-// atomic change set of createNode, setField and setPlacement ops.
+// and bin (their layout moved to the venue's design record, D129). Nothing of the menu document is
+// here, so these writers do not go through apply() (only this folder may import the write side of
+// the database). What goes through apply() is `importMenu`: the one-time copy of a hand-made menu
+// into another hand-made venue is one atomic change set of createNode, setField and setPlacement
+// ops.
 //
 // Rules the writers keep:
 // - a venue fed by a till gets its menus from the till (D88): `createMenu`, `deleteMenu`,
@@ -16,14 +17,16 @@
 //   `setLiveMenu` only moves the pointer: the caller publishes the newly live menu (D90);
 // - a binned menu (`deleted_at`) leaves every list and is purged after 30 days (D83, D91);
 // - the order is a fractional sort key (`sortKeyBetween`), so moving a menu writes one row;
-// - every writer takes the tenant's document lock and the venue's row lock.
+// - every writer takes the tenant's document lock and the venue's row lock, then asks its
+//   permission at that venue before it reads a menu (`requireAt`). `importMenu` is the exception:
+//   it asks for both venues at once, after it has read the menu it copies and before its first write.
 
-import { type DbPool, type Menu, menus, nodes, type ReadTx, venues, withTenant } from '@restro/db'
+import { type DbPool, type Menu, menus, type ReadTx, venues, withTenant } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
-import type { Authority } from '../access'
+import type { Authority, Can, VenueKey } from '../access'
 import {
   ActorSchema,
   type ChangeSet,
@@ -35,13 +38,14 @@ import { tillVenueLinks } from '../connectors/till-venues'
 import { idSchema, type NodeId, newId, type VenueId } from '../ids'
 import { checkMenuName } from '../menus'
 import { sortKeyBetween } from '../sort-keys'
-import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
 import { type ApplyResult, applyInTransaction, notAllowed, requireVenue } from './apply'
 import type { ChangeTrace } from './change-trace'
 import { copyAsks } from './check'
 import { readMenuDocument } from './load-document'
 import { lockTenantDocument } from './lock'
+import { adoptLiveMenu, insertMenuRow, venueMenuOrder } from './menu-rows'
 import { NOT_COPIED_FIELDS } from './needs'
+import { placeOf, requireAt } from './place-check'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why a menu writer refused. Nothing is written when one is returned. */
@@ -138,15 +142,32 @@ async function readMenus(
   return rows.map((row) => toSummary(row, venue.liveMenuId))
 }
 
-/** The venue's menus in order, the live one marked. Binned ones only when asked for. */
+/**
+ * The menus of the proof's venue in order, the live one marked. Binned ones only when asked for.
+ * The Tables page lists them beside its routes, so its proof opens them too.
+ */
 export async function listMenus(
+  pool: DbPool,
+  can: Can<'menu.see'> | Can<'tables.see'>,
+  options: ListMenusOptions = {},
+): Promise<MenuSummary[]> {
+  const { tenantId, venueId } =
+    can.key === 'tables.see' ? placeOf(can, 'tables.see') : placeOf(can, 'menu.see')
+  return withTenant(pool, tenantId, (tx) => readMenus(tx, venueId, options.includeDeleted === true))
+}
+
+/**
+ * The same list without the bin, for what publishing reads about itself. No proof yet: the publish
+ * bar is also drawn where the menu is not shown, so what opens it is settled with publishing's own
+ * writers (#1273).
+ */
+export async function listMenusForPublishing(
   pool: DbPool,
   tenantId: string,
   venueId: string,
-  options: ListMenusOptions = {},
 ): Promise<MenuSummary[]> {
   if (!idSchema('vn').safeParse(venueId).success) return []
-  return withTenant(pool, tenantId, (tx) => readMenus(tx, venueId, options.includeDeleted === true))
+  return withTenant(pool, tenantId, (tx) => readMenus(tx, venueId, false))
 }
 
 // --- writing ------------------------------------------------------------------------------------
@@ -167,8 +188,28 @@ async function isTillFed(tx: WriteTx | ReadTx, venueId: string): Promise<boolean
   return link !== undefined
 }
 
-/** Runs one writer for a venue of the tenant, under the document lock and the venue's row lock. */
-async function inVenue<T>(
+/** Whoever chooses the live menu publishes it with the same tap, so they need that right too. */
+const LIVE_MENU_ASKS: readonly VenueKey[] = ['menu.menu_live', 'publish.now']
+
+/** Runs one writer for a venue once every permission in `asks` is held there. */
+function inVenue<T>(
+  pool: DbPool,
+  authority: Authority<'edit'>,
+  asks: readonly VenueKey[],
+  venueId: string,
+  run: (tx: WriteTx, venue: VenueContext) => Promise<T | MenuFailure>,
+): Promise<T | MenuFailure> {
+  return underLock(pool, authority.tenantId, venueId, async (tx, venue) => {
+    for (const key of asks) await requireAt(tx, authority, key, venueId)
+    return run(tx, venue)
+  })
+}
+
+/**
+ * Runs one writer under the tenant's document lock and the venue's row lock. It asks no permission:
+ * `inVenue` does, and so does `importMenu`, of its own kind of authority.
+ */
+async function underLock<T>(
   pool: DbPool,
   tenantId: string,
   venueId: string,
@@ -205,15 +246,6 @@ const unknownMenu = (id: string) => failure('unknown_menu', `the venue has no me
 const tillVenue = () =>
   failure('till_venue', 'a venue fed by a till gets its menus from the till (D88)')
 
-/** The venue's menus in use, in order. Shared with the integration layer's till-menus writer. */
-export async function venueMenuOrder(tx: WriteTx, venueId: string) {
-  return tx
-    .select({ id: menus.id, sortKey: menus.sortKey })
-    .from(menus)
-    .where(and(eq(menus.venueId, venueId), isNull(menus.deletedAt)))
-    .orderBy(asc(menus.sortKey), asc(menus.id))
-}
-
 /** The sort key that puts a menu at `position` among `ordered`; null when `before` names no menu. */
 function keyAt(
   ordered: readonly { readonly id: string; readonly sortKey: string }[],
@@ -226,49 +258,6 @@ function keyAt(
   const next = others[index]
   if (next === undefined) return null
   return sortKeyBetween(others[index - 1]?.sortKey ?? null, next.sortKey)
-}
-
-/**
- * Makes `menuId` the venue's live menu when it has none (a venue's first menu is live). Shared
- * with the integration layer's till-menus writer.
- */
-export async function adoptLiveMenu(tx: WriteTx, venueId: string, menuId: string): Promise<string> {
-  const [row] = await tx
-    .update(venues)
-    .set({ liveMenuId: menuId })
-    .where(and(eq(venues.id, venueId), isNull(venues.liveMenuId)))
-    .returning({ liveMenuId: venues.liveMenuId })
-  return row?.liveMenuId ?? menuId
-}
-
-/**
- * Inserts a menu's root node and its row; returns the row. Shared with the integration layer's
- * till-menus writer (the caller holds the locks).
- */
-export async function insertMenuRow(
-  tx: WriteTx,
-  tenantId: string,
-  venueId: string,
-  name: string | null,
-  sortKey: string,
-): Promise<Menu> {
-  const id = newId('nd')
-  await tx.insert(nodes).values({ id, tenantId, nodeType: 'menu', parentId: null })
-  const [row] = await tx
-    .insert(menus)
-    .values({
-      id,
-      tenantId,
-      venueId,
-      templateKey: VENUE_MENU_TEMPLATE.key,
-      templateVersion: VENUE_MENU_TEMPLATE.version,
-      rootNodeId: id,
-      name,
-      sortKey,
-    })
-    .returning()
-  if (row === undefined) throw new Error('the menu row was not created')
-  return row
 }
 
 /** What `createMenu` takes. */
@@ -286,7 +275,7 @@ export interface CreateMenuInput {
  */
 export async function createMenu(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: CreateMenuInput,
   trace?: ChangeTrace,
 ): Promise<MenuWriteResult> {
@@ -294,11 +283,11 @@ export async function createMenu(
   if (!name.ok) return failure('invalid_input', name.reason)
   const position = MenuPositionSchema.safeParse(input.position ?? 'end')
   if (!position.success) return failure('invalid_input', 'position is not valid')
-  return inVenue(pool, tenantId, input.venueId, async (tx, venue) => {
+  return inVenue(pool, authority, ['menu.menu_edit'], input.venueId, async (tx, venue) => {
     if (venue.tillFed) return tillVenue()
     const sortKey = keyAt(await venueMenuOrder(tx, input.venueId), position.data, null)
     if (sortKey === null) return unknownMenu(positionId(position.data))
-    const row = await insertMenuRow(tx, tenantId, input.venueId, name.name, sortKey)
+    const row = await insertMenuRow(tx, authority.tenantId, input.venueId, name.name, sortKey)
     const liveMenuId =
       venue.liveMenuId === null ? await adoptLiveMenu(tx, input.venueId, row.id) : venue.liveMenuId
     await trace?.(tx, { venueId: input.venueId, what: 'menus' })
@@ -312,7 +301,7 @@ const positionId = (position: MenuPosition): string => (position === 'end' ? '' 
 /** Sets a menu's header name (null or blank = the venue's name). Saying what it already is writes nothing. */
 export async function renameMenu(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly venueId: string; readonly menuId: string; readonly name: unknown },
   trace?: ChangeTrace,
 ): Promise<MenuWriteResult> {
@@ -321,7 +310,7 @@ export async function renameMenu(
   if (!idSchema('nd').safeParse(input.menuId).success) {
     return failure('invalid_input', 'menuId must be an nd_ id')
   }
-  return inVenue(pool, tenantId, input.venueId, async (tx, venue) => {
+  return inVenue(pool, authority, ['menu.menu_edit'], input.venueId, async (tx, venue) => {
     const row = await menuOf(tx, input.venueId, input.menuId)
     if (row === undefined) return unknownMenu(input.menuId)
     if (row.deletedAt !== null) return failure('menu_deleted', 'the menu is in the bin')
@@ -341,7 +330,7 @@ export async function renameMenu(
 /** Moves a menu to another place in the venue's order. */
 export async function moveMenu(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly venueId: string; readonly menuId: string; readonly position: unknown },
   trace?: ChangeTrace,
 ): Promise<MenuWriteResult> {
@@ -350,7 +339,7 @@ export async function moveMenu(
     return failure('invalid_input', 'menuId must be an nd_ id')
   }
   if (!position.success) return failure('invalid_input', 'position is not valid')
-  return inVenue(pool, tenantId, input.venueId, async (tx, venue) => {
+  return inVenue(pool, authority, ['menu.menu_edit'], input.venueId, async (tx, venue) => {
     const row = await menuOf(tx, input.venueId, input.menuId)
     if (row === undefined) return unknownMenu(input.menuId)
     if (row.deletedAt !== null) return failure('menu_deleted', 'the menu is in the bin')
@@ -378,14 +367,14 @@ export async function moveMenu(
  */
 export async function deleteMenu(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly venueId: string; readonly menuId: string },
   trace?: ChangeTrace,
 ): Promise<MenuWriteResult> {
   if (!idSchema('nd').safeParse(input.menuId).success) {
     return failure('invalid_input', 'menuId must be an nd_ id')
   }
-  return inVenue(pool, tenantId, input.venueId, async (tx, venue) => {
+  return inVenue(pool, authority, ['menu.menu_delete'], input.venueId, async (tx, venue) => {
     if (venue.tillFed) return tillVenue()
     const row = await menuOf(tx, input.venueId, input.menuId)
     if (row === undefined) return unknownMenu(input.menuId)
@@ -408,14 +397,14 @@ export async function deleteMenu(
 /** Brings a binned menu back (hand-made venues). A menu in use stays as it is. */
 export async function restoreMenu(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly venueId: string; readonly menuId: string },
   trace?: ChangeTrace,
 ): Promise<MenuWriteResult> {
   if (!idSchema('nd').safeParse(input.menuId).success) {
     return failure('invalid_input', 'menuId must be an nd_ id')
   }
-  return inVenue(pool, tenantId, input.venueId, async (tx, venue) => {
+  return inVenue(pool, authority, ['menu.menu_delete'], input.venueId, async (tx, venue) => {
     if (venue.tillFed) return tillVenue()
     const row = await menuOf(tx, input.venueId, input.menuId)
     if (row === undefined) return unknownMenu(input.menuId)
@@ -450,7 +439,7 @@ export type SetLiveMenuResult =
  */
 export async function setLiveMenu(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly venueId: string; readonly menuId: string },
   trace?: ChangeTrace,
 ): Promise<SetLiveMenuResult> {
@@ -459,7 +448,8 @@ export async function setLiveMenu(
   }
   return inVenue<Extract<SetLiveMenuResult, { ok: true }>>(
     pool,
-    tenantId,
+    authority,
+    LIVE_MENU_ASKS,
     input.venueId,
     async (tx, venue) => {
       const row = await menuOf(tx, input.venueId, input.menuId)
@@ -539,7 +529,7 @@ export async function importMenu(
   if (input.fromVenueId === input.toVenueId) {
     return failure('invalid_input', 'a menu is imported into another venue')
   }
-  return inVenue<Extract<ImportMenuResult, { ok: true }>>(
+  return underLock<Extract<ImportMenuResult, { ok: true }>>(
     pool,
     tenantId,
     input.toVenueId,

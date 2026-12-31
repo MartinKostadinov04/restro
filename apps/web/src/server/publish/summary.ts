@@ -10,7 +10,7 @@
 import { guestMenuPath, type NodeId, serviceDate } from '@restro/core'
 import {
   areaNamesByMenu,
-  listMenus,
+  listMenusForPublishing,
   loadCurrentSnapshot,
   loadDraftStamp,
   organizationAddress,
@@ -190,7 +190,7 @@ export async function loadVenuePublishState(
     return { venueId, menus: [], paused: false, addressServed: true, lastRun: null }
   }
   const [menus, areas, paused, lastRun] = await Promise.all([
-    listMenus(pool, tenantId, venueId),
+    listMenusForPublishing(pool, tenantId, venueId),
     areaNamesByMenu(pool, tenantId, venueId),
     readPaused(pool, tenantId, venueId),
     readLastRun(pool, tenantId),

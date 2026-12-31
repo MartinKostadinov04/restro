@@ -8,6 +8,8 @@ import { getAssetStore } from '@/server/assets'
 import { handleUpload } from '@/server/assets/upload-handler'
 import { getPool } from '@/server/db'
 import { enqueueJob } from '@/server/jobs'
+import { pictureAuthorityOf } from '@/server/menu-authority'
+import { personRecord } from '@/server/restro-record'
 import { canEditMenu } from '@/server/roles'
 import { getAccess } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
@@ -19,6 +21,12 @@ export async function POST(request: Request): Promise<Response> {
     sharedDevice: async (tenantId) =>
       access !== null && (await onSharedDevice({ tenantId, sessionId: access.sessionId })),
     editsMenu: () => canEditMenu(access?.organization?.role),
+    author: async (tenantId) => {
+      if (access === null) throw new Error('an upload needs a signed-in person')
+      const signIn = { tenantId, userId: access.user.id, sessionId: access.sessionId }
+      const { actor } = await personRecord(signIn)
+      return { actor, authority: await pictureAuthorityOf(signIn) }
+    },
     pool: getPool(),
     store: getAssetStore,
     // The phone-sized webp variants are made by the worker.

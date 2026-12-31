@@ -409,7 +409,8 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
 
     // A person adds a picture to an item that stays.
     const assetId = newId('as')
-    await createAsset(pool, tenantId, {
+    await createAsset(pool, seedAuthority(tenantId), {
+      actor: 'system',
       id: assetId,
       origin: 'upload',
       contentType: 'image/png',
@@ -540,7 +541,8 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     const posSection = (await placementsOf([moved as string]))[0]?.section_id as NodeId
     const ownSection = newId('nd') as NodeId
     const assetId = newId('as')
-    await createAsset(pool, tenantId, {
+    await createAsset(pool, seedAuthority(tenantId), {
+      actor: 'system',
       id: assetId,
       origin: 'upload',
       contentType: 'image/png',

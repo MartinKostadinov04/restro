@@ -32,11 +32,12 @@ export async function readLanguagesCard(
   const tenantId = organization.id
   const actor = await signedInActor({ tenantId, userId: user.id, sessionId })
   const { access } = await readStanding(getPool(), { tenantId, actor, signedInAt })
-  if (access.check('venue.features', { venueId: venue.id }) === null) {
+  const can = access.check('venue.features', { venueId: venue.id })
+  if (can === null) {
     // What is missing is only asked of the menus for those who can do something about it here.
     return { rows: rowsOf(venueLanguages(venue), {}), canChange: false }
   }
-  const { languages, missing } = await readLanguageList(getPool(), tenantId, venue.id, {
+  const { languages, missing } = await readLanguageList(getPool(), can, {
     tillOwnNames: readNameFallbackNodeIds,
   })
   return { rows: rowsOf(languages, missing), canChange: true }

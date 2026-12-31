@@ -5,7 +5,7 @@
 import type { AssetStore } from '@restro/assets'
 import { type ChangeSet, newId } from '@restro/core'
 import { apply, provisionMenu, provisionTenant, provisionVenue } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool, withTenant } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -103,6 +103,7 @@ describe.skipIf(!hasDatabase)('names that are the till’s own, against Postgres
     tenantId: tenant,
     venueId,
     itemId,
+    see: seedCan('menu.see', tenant, venueId),
   })
   const sheetOf = async (itemId: string) => {
     const data = await loadItemSheet(scopeOf(itemId), { store: noStore })

@@ -1,6 +1,7 @@
 // The publisher's small state against a real Postgres as restro_app (#1203): what it says, and
 // that reading it costs a handful of small statements and never touches a menu's contents or its
 // snapshots, which is the whole point of asking it instead of reloading the page.
+
 import { type NodeId, newId } from '@restro/core'
 import {
   createMenu,
@@ -10,6 +11,7 @@ import {
   provisionVenue,
   startJobRun,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -43,7 +45,7 @@ describe.skipIf(!hasDatabase)('loadPublisherState (as the restro_app role)', () 
     await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
     venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
     const first = await provisionMenu(app, tenant, venueId)
-    const second = await createMenu(app, tenant, { venueId, name: 'Brunch' })
+    const second = await createMenu(app, seedAuthority(tenant), { venueId, name: 'Brunch' })
     if (!second.ok) throw new Error('the second menu was not made')
     menus = [first.id, second.menu.id]
   }, 60_000)

@@ -9,21 +9,8 @@
     "upsertBarsyVenues",
     "upsertPlaces"
   ],
-  "apply/create-asset.ts": ["claimStoredAssets", "createAsset", "setAssetVariants"],
-  "apply/enrichment-runs.ts": ["finishEnrichmentRun", "startEnrichmentRun"],
   "apply/guest-features.ts": ["setGuestFeatures"],
   "apply/job-runs.ts": ["failStuckJobRuns", "finishJobRun", "startJobRun"],
-  "apply/languages.ts": ["changeVenueLanguages", "recordLanguageReport"],
-  "apply/menus.ts": [
-    "adoptLiveMenu",
-    "createMenu",
-    "deleteMenu",
-    "insertMenuRow",
-    "moveMenu",
-    "renameMenu",
-    "restoreMenu",
-    "setLiveMenu"
-  ],
   "apply/modules.ts": ["setModules", "setOpenedModules"],
   "apply/ordering-settings.ts": [
     "dropAlertRecipientIn",
@@ -55,7 +42,6 @@
     "storeCachedTree",
     "updateSyncState"
   ],
-  "apply/tags.ts": ["archiveTag", "createTag", "moveTag", "restoreTag", "updateTag"],
   "apply/till-tables.ts": ["mirrorTillTables"],
   "apply/venue-lifecycle.ts": ["archiveVenue", "renameVenue", "restoreVenue", "unpublishVenue"],
   "apply/venue-publish-rules.ts": [

@@ -495,7 +495,8 @@ describe.skipIf(!hasDatabase)('the sync settings (D59)', () => {
       const assetId = newId('as')
       const storageKey = `tenants/${world.tenantId}/assets/${assetId}/original.png`
       world.stored.set(storageKey, makePng(800, 600))
-      await createAsset(world.pool, world.tenantId, {
+      await createAsset(world.pool, seedAuthority(world.tenantId), {
+        actor: 'system',
         id: assetId,
         origin: 'upload',
         contentType: 'image/png',

@@ -508,7 +508,8 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
   })
 
   it('shows a stored image only once its variants exist (assets.variants), never a broken link', async () => {
-    const asset = await createAsset(app, tenant, {
+    const asset = await createAsset(app, seedAuthority(tenant), {
+      actor: 'system',
       origin: 'upload',
       contentType: 'image/png',
       checksum: sha256Hex('publish-test-image'),
@@ -525,7 +526,11 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     expect(without.snapshot.body?.items[item]?.image).toBeNull()
 
     expect(
-      await setAssetVariants(app, tenant, asset.id, { thumb: 320, card: 640, full: 800 }),
+      await setAssetVariants(app, seedAuthority(tenant, 'upkeep'), asset.id, {
+        thumb: 320,
+        card: 640,
+        full: 800,
+      }),
     ).toBe(true)
     const withVariants = await publish('manual', 81)
     expect(withVariants.status).toBe('published')
@@ -558,11 +563,19 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     expect(hooked.snapshot.body?.assets[asset.id]?.variants.card).toBe(`/a/${asset.id}/w200.webp`)
 
     // Unknown asset, wrong tenant, malformed widths: nothing is recorded.
-    expect(await setAssetVariants(app, otherTenant, asset.id, { thumb: 1, card: 2, full: 3 })).toBe(
-      false,
-    )
+    expect(
+      await setAssetVariants(app, seedAuthority(otherTenant, 'upkeep'), asset.id, {
+        thumb: 1,
+        card: 2,
+        full: 3,
+      }),
+    ).toBe(false)
     await expect(
-      setAssetVariants(app, tenant, asset.id, { thumb: 640, card: 320, full: 1280 }),
+      setAssetVariants(app, seedAuthority(tenant, 'upkeep'), asset.id, {
+        thumb: 640,
+        card: 320,
+        full: 1280,
+      }),
     ).rejects.toMatchObject({ code: 'invalid_input' })
   })
 

@@ -5,8 +5,8 @@
 // attached leaves an unused asset, not a half-edited item.
 import { createHash } from 'node:crypto'
 import { type AssetStore, assetStorageKey, type ImageRefusal, inspectImage } from '@restro/assets'
-import { type AssetImageType, newId } from '@restro/core'
-import { createAsset } from '@restro/core/apply'
+import { type Actor, type AssetImageType, newId } from '@restro/core'
+import { type Authority, createAsset } from '@restro/core/apply'
 import type { DbPool } from '@restro/db'
 
 /** An upload that was refused; `code` says why (see `ImageRefusal`). */
@@ -43,8 +43,11 @@ export async function storeImage(input: {
   readonly tenantId: string
   readonly store: AssetStore
   readonly bytes: Uint8Array
+  /** Who stores it, as the record names them, and what core asks whether they may. */
+  readonly actor: Actor
+  readonly authority: Authority<'edit'>
 }): Promise<StoredImage> {
-  const { pool, tenantId, store, bytes } = input
+  const { pool, tenantId, store, bytes, actor, authority } = input
   const inspected = inspectImage(bytes)
   if (!inspected.ok) throw new UploadError(inspected.reason)
 
@@ -52,7 +55,8 @@ export async function storeImage(input: {
   const checksum = checksumOf(bytes)
   const storageKey = assetStorageKey(tenantId, id, inspected.contentType)
   await store.put(storageKey, bytes, inspected.contentType)
-  const asset = await createAsset(pool, tenantId, {
+  const asset = await createAsset(pool, authority, {
+    actor,
     id,
     origin: 'upload',
     contentType: inspected.contentType,

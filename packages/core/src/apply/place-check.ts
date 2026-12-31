@@ -1,7 +1,8 @@
-// The checks of the writers that always need the same one permission (the permissions plan, §4):
-// tables, areas, codes, menu routes, the floor. Each runs inside the write's own transaction, with
-// the venue of the row the writer loaded and locked, before its first write. A failed one throws, so
-// the transaction ends with nothing written; a refusal is never a quiet success.
+// The checks of the writers that always need the same permission (the permissions plan, §4): tables,
+// areas, codes, menu routes, the floor, the menu list, tags, languages, stored pictures. Each runs
+// inside the write's own transaction, with the venue of the row the writer loaded and locked, before
+// its first write. A failed one throws, so the transaction ends with nothing written; a refusal is
+// never a quiet success.
 //
 // The person's reader takes no lock on the staff rows, as in `check.ts`: a write that began a moment
 // before somebody lost a right may still finish, and their next one is refused.
@@ -10,7 +11,16 @@ import { venues } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
 
-import { type Authority, type Can, type JobPurpose, proves, type VenueKey } from '../access'
+import {
+  type AnyOf,
+  type Authority,
+  type Can,
+  type JobPurpose,
+  proves,
+  type Signed,
+  type VenueKey,
+} from '../access'
+import type { Actor } from '../change-set'
 import { ApplyError } from './apply'
 
 const notAllowed = (why: string) => new ApplyError('not_allowed', `not allowed: ${why}`)
@@ -72,4 +82,48 @@ export function requireJob<P extends JobPurpose>(
   venueId: string | null,
 ): void {
   if (!authority.isJob(purpose, venueId)) throw notAllowed(`only the ${purpose} job may`)
+}
+
+/** What Restro itself writes because of what the POS sent: the sync signs it as this author. */
+const AS_RESTRO = { source: 'manual', actor: 'system' } as const
+
+/** The sync's own signature. Another job's is no proof here, whatever else it may write. */
+function isSync(signed: Signed | null): boolean {
+  const who = signed?.who
+  return who?.kind === 'system' && (who.reason === 'sync' || who.reason === 'seed')
+}
+
+/** A writer only the sync may use, for something that is no menu change. */
+export async function requireSync(tx: WriteTx, authority: Authority<'edit'>): Promise<void> {
+  const stated = { tenantId: authority.tenantId, ...AS_RESTRO }
+  if (!isSync(await authority.check(tx, stated, []))) throw notAllowed('only the sync may')
+}
+
+/** The permissions whose work puts a picture somewhere. */
+const PICTURE_KEYS = ['menu.item_photo', 'menu.section_layout', 'design.edit'] as const
+
+/**
+ * Asks for a permission that uses pictures. A picture belongs to the organisation and to no venue,
+ * so one of them at any venue is enough; an authority for one venue answers for that venue only.
+ * Filling in from a file has its own permission. The sync stores the pictures from the POS.
+ */
+export async function requirePictures(
+  tx: WriteTx,
+  authority: Authority<'edit' | 'fill'>,
+  actor: Actor,
+): Promise<void> {
+  const stated = { tenantId: authority.tenantId, source: AS_RESTRO.source, actor }
+  if (authority.isSystem) {
+    if (!isSync(await authority.check(tx, stated, []))) throw notAllowed('only the sync may')
+    return
+  }
+  const venueIds =
+    authority.venueId === null
+      ? (await tx.select({ id: venues.id }).from(venues)).map(({ id }) => id)
+      : [authority.venueId]
+  const keys = authority.purpose === 'fill' ? (['menu.fill_from_file'] as const) : PICTURE_KEYS
+  const anyOf: AnyOf = venueIds.flatMap((venueId) => keys.map((key) => ({ key, venueId })))
+  if ((await authority.check(tx, stated, [anyOf])) === null) {
+    throw notAllowed('it needs a permission that uses pictures')
+  }
 }

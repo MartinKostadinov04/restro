@@ -13,7 +13,7 @@ import {
   provisionVenue,
   publishMenu,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -230,7 +230,14 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
 
   describe('the item sheet reads the same state', () => {
     const sheet = (itemId: string, canMarkSoldOut: boolean): [SheetScope, SheetServices] => [
-      { pool: app, tenantId: tenant, venueId, itemId, canMarkSoldOut },
+      {
+        pool: app,
+        tenantId: tenant,
+        venueId,
+        itemId,
+        canMarkSoldOut,
+        see: seedCan('menu.see', tenant, venueId),
+      },
       { store: undefined as never },
     ]
 

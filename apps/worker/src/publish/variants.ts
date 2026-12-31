@@ -16,6 +16,7 @@ import {
   planAssetVariants,
 } from '@restro/core'
 import { setAssetVariants } from '@restro/core/apply'
+import { systemAuthority } from '@restro/core/system-authority'
 import { assets, type DbPool, withTenant } from '@restro/db'
 import { and, asc, eq, gt, isNull } from 'drizzle-orm'
 import sharp from 'sharp'
@@ -95,7 +96,12 @@ export async function runAssetVariants(
     await deps.store.put(file, bytes, publishPutOptions(file))
   }
   // Recorded only after every file is in place: a snapshot names these files.
-  await setAssetVariants(deps.pool, job.tenantId, asset.id, plan.variants)
+  await setAssetVariants(
+    deps.pool,
+    systemAuthority({ tenantId: job.tenantId, reason: 'upkeep' }),
+    asset.id,
+    plan.variants,
+  )
   return { status: 'made', variants: plan.variants, files: [...plan.files] }
 }
 

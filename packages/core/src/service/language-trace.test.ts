@@ -1,6 +1,8 @@
 // Who changed the venue's menu languages (D218), on Postgres: one line in the venue's Log for each
 // change, whoever made it, saved with the change or neither is. Skipped without a database.
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import { changeVenueLanguages, readVenueLanguages } from '../apply'
 import { hasDatabase } from '../apply/test-database'
@@ -30,7 +32,12 @@ describe.skipIf(!hasDatabase)('who changed the languages (as the restro_app role
       )
     ).rows
   const change = (step: LanguageChange, trace: Parameters<typeof changeVenueLanguages>[3]) =>
-    changeVenueLanguages(world.app, world.tenantId, { venueId: world.venueId, change: step }, trace)
+    changeVenueLanguages(
+      world.app,
+      seedAuthority(world.tenantId),
+      { venueId: world.venueId, change: step },
+      trace,
+    )
 
   it('one line per change, with the person, or as Restro’s team; none when nothing changed', async () => {
     // 03:00 in Sofia is still the night before.
@@ -65,14 +72,15 @@ describe.skipIf(!hasDatabase)('who changed the languages (as the restro_app role
 
   it('a change whose line cannot be written is not made', async () => {
     const { app, tenantId, venueId } = world
-    const [before, written] = [await readVenueLanguages(app, tenantId, venueId), await lines()]
+    const may = seedCan('venue.features', tenantId, venueId)
+    const [before, written] = [await readVenueLanguages(app, may), await lines()]
     const trace = async () => {
       throw new Error('the record could not be written')
     }
     await expect(change({ kind: 'add', language: 'it_IT' }, { trace })).rejects.toThrow(
       'the record could not be written',
     )
-    expect(await readVenueLanguages(app, tenantId, venueId)).toEqual(before)
+    expect(await readVenueLanguages(app, may)).toEqual(before)
     expect(await lines()).toEqual(written)
   })
 })
