@@ -58,6 +58,8 @@ export const POS_CODES = [
   'line_refused',
   'amount_mismatch',
   'already_done',
+  'bill_changed',
+  'bill_not_empty',
   'busy',
   'read_failed',
   'credentials',

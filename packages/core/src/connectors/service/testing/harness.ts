@@ -76,6 +76,32 @@ export interface ReadHarness {
   readonly now?: () => Date
 }
 
+/**
+ * A change staff make to an open bill that leaves its total alone, so comparing totals is not
+ * enough. Each one shows in another part of the bill as read (`billAsRead`):
+ *
+ *   - `free_line`: a line added at 0.00 (one line more);
+ *   - `swapped_line`: one line taken off, another put on for the same amount (a line's id);
+ *   - `same_line`: the first line's quantity changes, its id and its amount stay (a quantity);
+ *   - `payment`: staff take a payment for less than half of what is due, so the bill stays open
+ *     (what is paid); on a bill with no lines, a payment of any amount above 0.
+ *
+ * What the kit does not set up, because not every front end can make it on request: a line's
+ * amount or the bill's total changed alone, a charge of the bill's own, a line waiting for staff,
+ * and a bill held by another device. A connector that declares `closeRefusesChangedBill` or
+ * `closeEmptyBill` tests those itself, in its own package.
+ */
+export type BillChange = 'free_line' | 'swapped_line' | 'same_line' | 'payment'
+
+/** A change set to land just before one of the connector's writes. */
+export interface ArmedChange {
+  /**
+   * True once the change is on the bill. False where that write never came, or the bill was closed
+   * by then: staff then had nothing to change, and the close is held to an unchanged bill's.
+   */
+  landed(): boolean
+}
+
 /** A waiter at the POS's front end, setting up what each write check needs. */
 export interface WaiterDriver {
   /** A table with no open POS bill. */
@@ -89,8 +115,27 @@ export interface WaiterDriver {
   ): Promise<PosRef>
   /** A payment table, where the POS isolates by moving lines to a table (`moveLinesToTable`); else null. */
   paymentTable(): Promise<PosRef | null>
+  /**
+   * Staff take the payment of an open bill and close it, now. A harness whose connector declares
+   * `closeEmptyBill` but takes no payment itself (`closeWithPaymentType`) must have it: the check of
+   * a bill already closed fails without it.
+   */
+  closeBill?(bill: PosRef): Promise<void>
   /** Closes the bill right before the connector's next write lands, where the harness can. */
   closeBillBeforeNextWrite?(bill: PosRef): void
+  /**
+   * Staff change the bill right before the connector's `nth` write from now (1-based) lands. The
+   * checks land it before each write of a close in turn, so an earlier write cannot use the change
+   * up and leave the last one unchecked. A harness whose connector declares
+   * `closeRefusesChangedBill` or `closeEmptyBill` must have it: those checks fail without it.
+   */
+  changeBillBeforeWrite?(bill: PosRef, change: BillChange, nth: number): ArmedChange
+  /**
+   * The changes this POS's front end cannot make, each with the reason. The suite then lists that
+   * check as not run, with the reason, and the connector's own package tests the case where the POS
+   * has it. `free_line` and `swapped_line` are every waiter's work, so neither can be left out.
+   */
+  readonly cannotMake?: Readonly<Partial<Record<'same_line' | 'payment', string>>>
   /**
    * A closed POS bill as the till shows it: its lines and its total, null where it is not closed.
    * The tip check needs it where `recordTipOnClose` is declared (D127); the interface reads no
@@ -100,7 +145,8 @@ export interface WaiterDriver {
   /**
    * The card payments a closed POS bill's receipt lists, as the till shows them: each one's amount
    * and the reference it carries, null where the bill is not closed. The several-payments check
-   * needs it where `closeWithSeveralPayments` is declared (D160 §3, #541).
+   * needs it where `closeWithSeveralPayments` is declared (D160 §3, #541), and the check that an
+   * empty bill closes with no payment fails without it where `closeEmptyBill` is (D221).
    */
   closedPayments?(
     bill: PosRef,

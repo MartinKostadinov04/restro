@@ -53,10 +53,32 @@ export function closeBill(
     readonly receiptEmail?: string
     /** A booking's advance taken off the bill (D181): the part-payment article and the amount. */
     readonly advance?: { readonly article: string; readonly amount: string }
+    /** The bill as it was read (D221): the POS closes that bill, or refuses. */
+    readonly asRead?: {
+      readonly total: string
+      readonly paid: string
+      readonly rows: readonly {
+        readonly id: string
+        readonly quantity: string
+        readonly amount: string
+      }[]
+    }
+    /** The tip's row, in the same step as a close that carries `asRead` (D127, D221). */
+    readonly tip?: { readonly article: string; readonly amount: string; readonly ref?: string }
   },
   signal: AbortSignal,
 ): Promise<Sent> {
   return client.post(`/api/bills/${segment(bill)}/close`, body, signal)
+}
+
+/** A bill with nothing on it closed, with no payment and no receipt (D221): clear it off. */
+export function closeEmptyBill(
+  client: SimClient,
+  bill: string,
+  body: { readonly table: string },
+  signal: AbortSignal,
+): Promise<Sent> {
+  return client.post(`/api/bills/${segment(bill)}/close-empty`, body, signal)
 }
 
 /**

@@ -6,10 +6,11 @@
 //
 // A refused or undefined write changes nothing: the state is restored before the answer.
 
-import { addMinor, subtractMinor, sumSignedMinor } from '@restro/core'
+import { addMinor, ratioOfMinor, subtractMinor, sumSignedMinor } from '@restro/core'
 
 import { type ProfileName, type SimSwitches, switchesOf } from '../switches'
 import {
+  type BillReadIn,
   isReadMethod,
   type Page,
   type PaymentIn,
@@ -19,7 +20,7 @@ import {
 } from './calls'
 import { type Clock, ManualClock } from './clock'
 import { PosRefusal, SimSetupError, UndefinedBehaviour } from './errors'
-import { type FaultKind, FaultPlan, type SimFault } from './faults'
+import { type FaultKind, FaultPlan, type SimFault, type WaiterBillChange } from './faults'
 import { makeId } from './ids'
 import { type Random, seededRandom } from './random'
 import { DEFAULT_SCENARIO, type SimScenario } from './scenario'
@@ -302,6 +303,7 @@ export class SimEngine {
         case 'waiterRoundSlipsIn':
         case 'waiterVoidsLine':
         case 'waiterClosesBill':
+        case 'waiterChangesBill':
           this.#waiterFault(fault, call)
           break
         case 'noReceipt':
@@ -491,6 +493,8 @@ export class SimEngine {
         return this.#voidRow(login, call.bill, call.row, call.quantity, true)
       case 'closeBill':
         return this.#closeBill(login, call, mods.noReceipt)
+      case 'closeEmptyBill':
+        return this.#closeEmptyBill(login, call)
       case 'sale':
         return this.#sale(login, call, mods.noReceipt)
     }
@@ -756,6 +760,19 @@ export class SimEngine {
     if (call.receiptEmail !== null && !s.electronicReceipt) {
       throw new UndefinedBehaviour('an electronic receipt', 'Q38')
     }
+    // The comparison and the close are one step: nothing can slip in between (D221). It comes before
+    // the tip and the advance, which are this close's own rows.
+    const asRead = call.asRead ?? null
+    if (asRead !== null) this.#sameAsRead(bill, asRead)
+    const tip = call.tip ?? null
+    if (tip !== null) {
+      if (asRead === null) {
+        throw new UndefinedBehaviour('a tip in a close that does not carry the bill as read', 'Q41')
+      }
+      const row = { article: tip.article, quantity: '1', note: null, options: [], ref: tip.ref }
+      const planned = this.#planRow({ ...row, amountMinor: tip.amountMinor }, 0, true)
+      this.#pushRows(bill, [planned], login, this.clock.now().toISOString(), false)
+    }
     if (call.advance !== undefined && call.advance !== null)
       this.#advanceRow(bill, call.advance, login)
     const receipt = this.#takePayments(bill, call.payments, login, noReceipt, call.receiptEmail)
@@ -772,6 +789,59 @@ export class SimEngine {
               : {}),
           }),
     }
+  }
+
+  /**
+   * The bill is still the one the caller read (`closeRefusesChangedBill`, Q4): the same total and
+   * paid, and the same rows by id, quantity and amount, in any order. The total alone would miss a
+   * row at 0.00, or one row taken off and another put on for the same amount.
+   */
+  #sameAsRead(bill: SimBill, asRead: BillReadIn): void {
+    if (!this.switches.closeRefusesChangedBill) {
+      throw new UndefinedBehaviour('a close that carries the bill as it was read', 'Q4')
+    }
+    const key = (id: string, quantity: number, amount: number) => [id, quantity, amount].join(' ')
+    const held = bill.rows
+      .filter((row) => !row.pending)
+      .map((row) => key(row.id, row.quantity, row.amountMinor))
+      .sort()
+    const read = asRead.rows
+      .map((row) => key(row.id, parseQuantity(row.quantity), row.amount))
+      .sort()
+    const same = held.length === read.length && held.every((row, index) => row === read[index])
+    if (!same || asRead.total !== billTotal(bill) || asRead.paid !== paidOf(bill)) {
+      throw new PosRefusal('bill_changed', 'the bill changed since it was read')
+    }
+  }
+
+  /**
+   * A bill with nothing on it, closed as a waiter clears it off the table (`closeEmptyBill`, Q30,
+   * D221): no payment, no receipt, no ticket. One already closed stays as it is.
+   */
+  #closeEmptyBill(
+    login: SimLogin,
+    call: Extract<SimCall, { method: 'closeEmptyBill' }>,
+  ): Record<string, unknown> {
+    if (!this.switches.closeEmptyBill) {
+      throw new UndefinedBehaviour('an outside app closing an empty bill', 'Q30')
+    }
+    // A bill this POS does not have is not the bill that was read: refused, never "closed".
+    if (!this.state.bills.some((b) => b.id === call.bill)) {
+      throw new PosRefusal('bill_changed', 'no such bill')
+    }
+    const bill = this.#bill(login, call.bill)
+    this.#writable()
+    if (bill.state === 'closed') return { bill: bill.id }
+    if (bill.table !== call.table) {
+      throw new PosRefusal('bill_changed', 'the bill is on another table')
+    }
+    this.#open(bill, login)
+    if (bill.rows.length > 0 || bill.chargeMinor !== 0 || bill.payments.length > 0) {
+      throw new PosRefusal('bill_not_empty', 'the bill has something on it')
+    }
+    bill.state = 'closed'
+    bill.closedAt = this.clock.now().toISOString()
+    return { bill: bill.id }
   }
 
   /**
@@ -960,7 +1030,11 @@ export class SimEngine {
   // Faults that act as a waiter
 
   #waiterFault(fault: SimFault, call: SimCall): void {
-    const bill = this.#billOfCall(call, fault.kind === 'waiterClosesBill' ? fault.bill : undefined)
+    const named =
+      fault.kind === 'waiterClosesBill' || fault.kind === 'waiterChangesBill'
+        ? fault.bill
+        : undefined
+    const bill = this.#billOfCall(call, named)
     if (bill === undefined || bill.state !== 'open') return
     const table = this.#tableOf(bill.table)
     const waiter = this.#waiterFor(table)
@@ -998,7 +1072,38 @@ export class SimEngine {
       else if (last.quantity > 1000) this.#voidRow(waiter, bill.id, last.id, '1', false)
     } else if (fault.kind === 'waiterClosesBill') {
       this.waiter.closeBill(bill.id, 'cash')
+    } else if (fault.kind === 'waiterChangesBill') {
+      this.#changeKeepingTotal(bill, waiter, fault.change)
     }
+  }
+
+  /** The bill changes and its total does not: only a comparison row by row can tell (D221). */
+  #changeKeepingTotal(bill: SimBill, waiter: SimLogin, change: WaiterBillChange): void {
+    const at = this.clock.now().toISOString()
+    if (change === 'payment') {
+      const cash = this.state.paymentTypes.find((type) => type.kind === 'cash')
+      if (cash === undefined) throw new Error('the scenario has no cash payment type')
+      const part = ratioOfMinor(billTotal(bill), 1, 4)
+      const amountMinor = part > 0 ? part : 100
+      bill.payments.push({ type: cash.id, amountMinor, ref: null, by: waiter.id, at })
+      return
+    }
+    if (change === 'same_line') {
+      const row = bill.rows[0]
+      if (row !== undefined) row.quantity = row.quantity * 2
+      return
+    }
+    if (change === 'free_line') {
+      const row = { article: this.#firstArticle(), quantity: '1', note: null, options: [] }
+      const planned = this.#planRow({ ...row, ref: null, amountMinor: null }, 0, false)
+      this.#pushRows(bill, [{ ...planned, unitPriceMinor: 0, amountMinor: 0 }], waiter, at, false)
+      return
+    }
+    const [first, ...rest] = bill.rows
+    if (first === undefined) return
+    const { id: _id, by: _by, at: _at, pending: _pending, ...again } = first
+    bill.rows = rest
+    this.#pushRows(bill, [{ ...again, ref: null }], waiter, at, false)
   }
 
   #billOfCall(call: SimCall, named: string | undefined): SimBill | undefined {
@@ -1014,6 +1119,7 @@ export class SimEngine {
       case 'moveRows':
       case 'voidRow':
       case 'closeBill':
+      case 'closeEmptyBill':
         return this.state.bills.find((bill) => bill.id === call.bill)
       default:
         return undefined

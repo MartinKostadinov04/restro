@@ -107,11 +107,14 @@ Tests of paying run on `pilot`. Everything else runs on both.
 | `movePartialQuantity` | off | 11 | Whole lines only (D122 §8). |
 | `moveReprintsTicket` | on | 11 | A move prints at the bar again. Tonight and the demo show it, because a reprint at a bar is a real risk to the pilot. |
 | `emptiedBill` | `closes` (`staysOpen`) | 30 | `undoIsolate` must bring lines back to a table whose bill has gone. |
+| `saysEmptiedBillCloses` | off | 30 | Added 12-31 (D221, #1465); needs `emptiedBill: closes`. Off: the connector does not claim the POS closes an emptied bill itself. |
+| `closeEmptyBill` | off | 30 | Added 12-31 (D221, #1465); needs `emptiedBill: staysOpen`. Off: Restro cannot close an empty bill, so staff do. The question does not ask for the call itself. |
 | `readsTableBar` | off | 16 | Bars can't be read. This is unknown territory (§8 row 12). |
 | `oneLoginPerBar` | on | 19 | One connection pause per bar's login (D122 §6). |
 | `notesReachTicket` | off | 31, 13 | No note field. Items with required options say "Order this from your waiter". |
 | `readClosedBills` | off | 24 | Restro's own records are the only history. |
 | `closeWithPaymentType` | off (`pilot`: on) | 4, 26, 36 | With it off, no paying. |
+| `closeRefusesChangedBill` | off | 4 | Added 12-31 (D221, #1465); needs `closeWithPaymentType`. Off: a close cannot be told which bill was read, so a line added in between is not noticed. The question does not ask for the check itself. |
 | `oneCallSale` | off | 4, 12, 13 | No pay-first sale in one call. |
 | `ticketOnOneCallSale` | off | 13 | A one-call sale may not reach the bar. |
 | `receiptNumberOnClose` | off | 25, 39 | The receipt number is missing on the payment record, and staff are alerted per D122 §8. |
@@ -157,12 +160,13 @@ A **fault plan** is a list of rules: *on the n-th call of `wire` method M (or wh
 - **Lands partly:** only with `addIsAllOrNothing` off. A prefix of the lines lands.
 - **Lands late:** the write applies after `lateLandingMs`.
 - **Partial read:** one table's bills are missing, or a read fails midway. The connector must return `complete: false` (rule 6).
-- **Refusals:** `bill_closed`, `bill_locked`, `no_rights` (Q33), `busy` (rate limit), `article_unknown`, `sold_out`.
+- **Refusals:** `bill_closed`, `bill_locked`, `no_rights` (Q33), `busy` (rate limit), `article_unknown`, `sold_out`, and since D221 `bill_changed` and `bill_not_empty`.
 - **Slow answers:** a fixed or random delay, to test the 3-second probe (D122 §6).
 - **Login offline:** every call of one login fails, which drives connection pauses.
 - **A waiter's round slips in:** a waiter adds a line between `isolateLines` and `readIsolated`. D122 §8's last check must release the hold, return the lines and alert staff.
 - **A waiter voids a line:** after the guest confirmed. The platform may capture less only after a fresh read of the real table shows the void.
 - **A waiter closes the bill:** between Restro's read and its write.
+- **A waiter changes the bill at the same total** (D221): a line at 0.00, or one line taken off and the same one put on again.
 - **A close prints no receipt:** with `closeSucceedsWithoutPrinter` on.
 
 ## 3. The simulated payment provider

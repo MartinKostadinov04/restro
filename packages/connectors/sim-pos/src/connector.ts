@@ -21,6 +21,7 @@ import {
   type Currency,
   chooseTargetBill,
   closeAdvanceRefusal,
+  closeAsReadRefusal,
   closePaymentsRefusal,
   decimalToMinor,
   type Floor,
@@ -40,6 +41,7 @@ import {
   type ServiceContext,
   safeReceiptFile,
   samePosRef,
+  signedMinorToDecimal,
   subtractMinor,
   sumSignedMinor,
   type TableBills,
@@ -200,7 +202,13 @@ function failureOf(sent: Sent): Failure {
         ? refusal('needs_first_item', 'bill', detail)
         : refusal('no_rights', 'login', detail)
     case 409:
-      if (error === 'bill_closed' || error === 'bill_locked' || error === 'needs_first_item') {
+      if (
+        error === 'bill_closed' ||
+        error === 'bill_locked' ||
+        error === 'needs_first_item' ||
+        error === 'bill_changed' ||
+        error === 'bill_not_empty'
+      ) {
         return refusal(error, 'bill', detail)
       }
       break
@@ -457,11 +465,25 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
     return { kind: 'done', result: receiptResult(answer, request.receiptEmail) }
   }
 
+  /**
+   * One call and no reading first: whether the bill is empty is the POS's to say in the step that
+   * closes it (D221). A bill already closed answers as done.
+   */
+  const closeEmptyBill: ServiceConnector['closeEmptyBill'] = async (ctx, request) => {
+    const sent = await within(ctx.timings.writeTimeoutMs, (signal) =>
+      write.closeEmptyBill(paced(ctx), request.bill.pos, { table: request.table.pos }, signal),
+    )
+    if (!ok(sent)) return failureOf(sent)
+    inFlight.delete(request.bill.pos)
+    return { kind: 'done', result: {} }
+  }
+
   return {
     kind: SIM_KIND,
     capabilities,
     callsPerSecond: options.switches.rateLimit.perSecond,
     ...(capabilities.readClosedBills ? { readClosedBill } : {}),
+    ...(capabilities.closeEmptyBill ? { closeEmptyBill } : {}),
     ...(capabilities.prepaymentReceipt ? { issuePrepaymentReceipt } : {}),
 
     async probe(ctx) {
@@ -640,13 +662,17 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
           tableBills(paced(ctx), paymentTable, signal),
         )
         if (!busy.complete) return unknown(`the payment table read incomplete: ${busy.reason}`)
+        // An open bill with nothing on it is no payment: a POS whose emptied bill stays open keeps
+        // the one an undone payment left there, and the next payment's lines land on it (Q30).
         const others = busy.value.bills.filter(
-          (held) => into === undefined || !samePosRef(held.ref, into.ref),
+          (held) =>
+            (into === undefined || !samePosRef(held.ref, into.ref)) &&
+            (held.lines.length > 0 || held.totalMinor !== 0 || held.paidMinor !== 0),
         )
         if (others.length > 0) {
           return refusal('busy', 'bill', 'the payment table holds another payment')
         }
-        if (into !== undefined && others.length === busy.value.bills.length) {
+        if (into !== undefined && !busy.value.bills.some((b) => samePosRef(b.ref, into.ref))) {
           return refusal('bill_closed', 'bill', "the payment's bill is no longer open")
         }
         target = paymentTable
@@ -696,7 +722,11 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
       if (request.receiptEmail !== undefined && !capabilities.electronicReceipt) {
         return refusal('not_supported', 'bill', 'the POS issues no electronic receipt')
       }
-      if (request.tipMinor > 0 && tipItem !== null) {
+      // D221: a POS that cannot say the bill changed closes nothing for a caller who asks it to.
+      const asReadRefusal = closeAsReadRefusal(request, capabilities.closeRefusesChangedBill)
+      if (asReadRefusal !== null) return refusal(asReadRefusal.code, 'bill', asReadRefusal.detail)
+      const asRead = request.billAsRead
+      if (request.tipMinor > 0 && tipItem !== null && asRead === undefined) {
         // The tip row and the close are two calls: read first, so a bill that won't close for
         // this amount gets no tip row; then the row, as a waiter adds it at the till, then the
         // close. A tip row that landed before a failed close stays for staff (undoIsolate).
@@ -769,6 +799,30 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
               },
             }
           : {}),
+        // The bill as Restro read it, and the tip with it in the one call: a tip row added first
+        // would change the bill, and stay on it if the close is then refused (D221).
+        ...(asRead === undefined
+          ? {}
+          : {
+              asRead: {
+                total: signedMinorToDecimal(asRead.totalMinor),
+                paid: minorToDecimal(asRead.paidMinor),
+                rows: asRead.lines.map((line) => ({
+                  id: line.ref.pos,
+                  quantity: line.quantity,
+                  amount: signedMinorToDecimal(line.amountMinor),
+                })),
+              },
+              ...(request.tipMinor > 0 && tipItem !== null
+                ? {
+                    tip: {
+                      article: tipItem,
+                      amount: minorToDecimal(request.tipMinor),
+                      ...(capabilities.ownLineReference ? { ref: request.ref } : {}),
+                    },
+                  }
+                : {}),
+            }),
       }
       const sent = await within(ctx.timings.writeTimeoutMs, (signal) =>
         write.closeBill(paced(ctx), request.isolated.ref.pos, body, signal),
