@@ -14,6 +14,10 @@
 // None of this is the menu document, so these writers do not go through apply(); only this folder
 // may import the write side of the database (rule 1's door).
 //
+// Every writer asks its own permission inside its transaction, at the venue of the row it loaded
+// (D212, `place-check.ts`): `not_allowed` is thrown, never answered. The `…In` ones take the proof
+// of the command that calls them, and the plain codes are the `upkeep` job's alone.
+//
 // The writers only change rows. The public file `t/<code hash>.json` is written and removed by the
 // worker's `publish-table-tokens` job (one writer of the publish store), which every writer here
 // reports the work for: `venueId` (whose job to queue) and `retired` (the names of the files that
@@ -41,33 +45,17 @@ import {
 
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
-import { z } from 'zod'
 
+import type { Authority, Can } from '../access'
 import { tillVenueLinks } from '../connectors/till-venues'
-import {
-  type AreaId,
-  idSchema,
-  isId,
-  newId,
-  newTableToken,
-  type TableId,
-  type VenueId,
-} from '../ids'
-import {
-  checkBaseUrl,
-  checkOwnPattern,
-  hashTableCode,
-  MAX_TABLE_LABEL_LENGTH,
-  QR_MODES,
-  type QrAddressProblem,
-  type VenueQr,
-  VenueQrSchema,
-} from '../qr'
+import { type AreaId, isId, newId, newTableToken, type TableId, type VenueId } from '../ids'
+import { hashTableCode, MAX_TABLE_LABEL_LENGTH } from '../qr'
 import { sealTableCode } from '../seal'
 import { sortKeyBetween } from '../sort-keys'
 import type { ChangeTrace } from './change-trace'
 import { codeFileNames } from './code-files'
 import { resolveRoutesIn } from './menu-routes'
+import { requireAt, requireJob, requireProof } from './place-check'
 import { type QueueExecutor, queueExecutorOf } from './queue-executor'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -149,13 +137,11 @@ export type TableWriteError =
   /** A hand-made venue's tables have no tags: they are all guest tables (D194 §12). */
   | 'hand_made_venue'
 
-/** A refused write. `field` and `problem` say which setting and why, for a bad address. */
+/** A refused write. */
 export interface TableWriteRefusal {
   readonly ok: false
   readonly error: TableWriteError
   readonly reason: string
-  readonly field?: 'baseUrl' | 'ownPattern'
-  readonly problem?: QrAddressProblem
 }
 
 /** What a writer that changed one table answers. */
@@ -546,14 +532,15 @@ async function orderedTables(
  */
 export async function issueTableToken(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   tableId: string,
   publicKey: SealPublicKey,
   trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const found = await lockTable(tx, tableId)
     if ('ok' in found) return found
+    await requireAt(tx, authority, 'codes.create', found.table.venueId)
     if (found.table.isPaymentTable) return refusal('payment_table', PAYMENT_TABLE)
     if (found.table.hidden || found.area.hidden) {
       return refusal('hidden', 'a hidden table gets no code')
@@ -581,11 +568,13 @@ export async function issueTableToken(
  */
 export async function reissueTableCodeIn(
   tx: WriteTx,
+  can: Can<'codes.replace'>,
   tableId: string,
   publicKey: SealPublicKey,
 ): Promise<TableChange | TableWriteRefusal> {
   const found = await lockTable(tx, tableId)
   if ('ok' in found) return found
+  requireProof(can, 'codes.replace', found.table)
   if (found.table.isPaymentTable) return refusal('payment_table', PAYMENT_TABLE)
   if (found.table.hidden || found.area.hidden) {
     return refusal('hidden', 'a hidden table gets no code')
@@ -604,13 +593,14 @@ export async function reissueTableCodeIn(
 /** Turns a table's code off: its files are returned as `retired` (none if it had no code). */
 export async function retireTableToken(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   tableId: string,
   trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const found = await lockTable(tx, tableId)
     if ('ok' in found) return found
+    await requireAt(tx, authority, 'codes.replace', found.table.venueId)
     const venueId = found.table.venueId as VenueId
     if (found.table.qrCodeHash === null) {
       return { ok: true, venueId, table: toTable(found.table), retired: [] }
@@ -689,6 +679,7 @@ async function writeTag(
  */
 export async function setTableTagIn(
   tx: WriteTx,
+  can: Can<'tables.payment_table'>,
   tableId: string,
   tag: TableTag,
   publicKey: SealPublicKey,
@@ -696,6 +687,7 @@ export async function setTableTagIn(
   if (!isTableTag(tag)) return refusal('invalid_input', 'not a table tag')
   const found = await lockTable(tx, tableId)
   if ('ok' in found) return found
+  requireProof(can, 'tables.payment_table', found.table)
   if (!(await servesTill(tx, found.table.venueId))) {
     return refusal('hand_made_venue', 'a hand-made venue’s tables have no tags')
   }
@@ -712,11 +704,13 @@ export async function setTableTagIn(
  */
 export async function setPaymentTableIn(
   tx: WriteTx,
+  can: Can<'tables.payment_table'>,
   tableId: string,
   isPaymentTable: boolean,
 ): Promise<TableTagChange | TableWriteRefusal> {
   const found = await lockTable(tx, tableId)
   if ('ok' in found) return found
+  requireProof(can, 'tables.payment_table', found.table)
   if (found.table.isPaymentTable === isPaymentTable) {
     return writeTag(tx, found.table, found.table.tag, null)
   }
@@ -730,7 +724,7 @@ export async function setPaymentTableIn(
  */
 export async function setTableName(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   tableId: string,
   name: string | null,
   trace?: ChangeTrace,
@@ -739,9 +733,10 @@ export async function setTableName(
   if (next !== null && next.length > MAX_TABLE_LABEL_LENGTH) {
     return refusal('invalid_input', `a table name has at most ${MAX_TABLE_LABEL_LENGTH} characters`)
   }
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const found = await lockTable(tx, tableId)
     if ('ok' in found) return found
+    await requireAt(tx, authority, 'tables.table_edit', found.table.venueId)
     if (next === null && found.table.number === null) {
       return refusal('no_label', 'the table has no number, so it needs a name')
     }
@@ -763,7 +758,7 @@ export async function setTableName(
  */
 export async function setTableNumber(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   tableId: string,
   number: string | null,
   trace?: ChangeTrace,
@@ -775,9 +770,10 @@ export async function setTableNumber(
       `a table number has at most ${MAX_TABLE_LABEL_LENGTH} characters`,
     )
   }
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const found = await lockTable(tx, tableId)
     if ('ok' in found) return found
+    await requireAt(tx, authority, 'tables.table_edit', found.table.venueId)
     if (await servesTill(tx, found.table.venueId)) {
       return refusal('from_till', 'the number comes from the till')
     }
@@ -802,15 +798,16 @@ export async function setTableNumber(
  */
 export async function setTableHidden(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   tableId: string,
   hidden: boolean,
   owed?: TablesOwedJobs,
   trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
-  return writeOwing(pool, tenantId, owed, async (tx) => {
+  return writeOwing(pool, authority.tenantId, owed, async (tx) => {
     const found = await lockTable(tx, tableId)
     if ('ok' in found) return found
+    await requireAt(tx, authority, 'tables.table_edit', found.table.venueId)
     const venueId = found.table.venueId as VenueId
     if (found.table.hidden === hidden) {
       return { ok: true, venueId, table: toTable(found.table), retired: [] }
@@ -833,7 +830,7 @@ export async function setTableHidden(
  */
 export async function moveTable(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly tableId: string; readonly areaId: string; readonly after: string | null },
   owed?: TablesOwedJobs,
   trace?: ChangeTrace,
@@ -841,9 +838,10 @@ export async function moveTable(
   if (input.after !== null && !isId('tb', input.after)) {
     return refusal('invalid_input', '`after` must be a tb_ id or null')
   }
-  return writeOwing(pool, tenantId, owed, async (tx) => {
+  return writeOwing(pool, authority.tenantId, owed, async (tx) => {
     const found = await lockTable(tx, input.tableId)
     if ('ok' in found) return found
+    await requireAt(tx, authority, 'tables.table_edit', found.table.venueId)
     const venueId = found.table.venueId as VenueId
     const area = await lockArea(tx, input.areaId)
     if ('ok' in area) return area
@@ -887,7 +885,7 @@ async function writeOwing<T extends { readonly ok: boolean }>(
 /** Renames an area: trimmed, 1 to 60 characters. */
 export async function renameArea(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   areaId: string,
   name: string,
   owed?: TablesOwedJobs,
@@ -897,9 +895,10 @@ export async function renameArea(
   if (next === null || next.length > MAX_AREA_NAME_LENGTH) {
     return refusal('invalid_input', `an area name has 1 to ${MAX_AREA_NAME_LENGTH} characters`)
   }
-  return writeOwing(pool, tenantId, owed, async (tx) => {
+  return writeOwing(pool, authority.tenantId, owed, async (tx) => {
     const area = await lockArea(tx, areaId)
     if ('ok' in area) return area
+    await requireAt(tx, authority, 'tables.area_edit', area.venueId)
     const updated = area.name === next ? area : await updatedArea(tx, area.id, { name: next })
     if (updated !== area) await trace?.(tx, { venueId: area.venueId, what: 'areas' })
     return {
@@ -914,15 +913,16 @@ export async function renameArea(
 /** Hides an area and its tables (their files go; the codes stay), or shows it again. */
 export async function setAreaHidden(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   areaId: string,
   hidden: boolean,
   owed?: TablesOwedJobs,
   trace?: ChangeTrace,
 ): Promise<AreaChange | TableWriteRefusal> {
-  return writeOwing(pool, tenantId, owed, async (tx) => {
+  return writeOwing(pool, authority.tenantId, owed, async (tx) => {
     const area = await lockArea(tx, areaId)
     if ('ok' in area) return area
+    await requireAt(tx, authority, 'tables.area_edit', area.venueId)
     const venueId = area.venueId as VenueId
     if (area.hidden === hidden) return { ok: true, venueId, area: toArea(area), retired: [] }
     const updated = await updatedArea(tx, area.id, { hidden })
@@ -935,7 +935,7 @@ export async function setAreaHidden(
 /** Moves an area after the area `after` (null = first). */
 export async function moveArea(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   areaId: string,
   after: string | null,
   owed?: TablesOwedJobs,
@@ -944,9 +944,10 @@ export async function moveArea(
   if (after !== null && !isId('ar', after)) {
     return refusal('invalid_input', '`after` must be an ar_ id or null')
   }
-  return writeOwing(pool, tenantId, owed, async (tx) => {
+  return writeOwing(pool, authority.tenantId, owed, async (tx) => {
     const area = await lockArea(tx, areaId)
     if ('ok' in area) return area
+    await requireAt(tx, authority, 'tables.area_edit', area.venueId)
     const siblings = (
       await tx
         .select({ id: areas.id, sortKey: areas.sortKey })
@@ -971,7 +972,7 @@ export async function moveArea(
 /** Adds an area to a venue that has no till (D95), last in order. */
 export async function createArea(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   venueId: string,
   name: string,
   trace?: ChangeTrace,
@@ -981,9 +982,10 @@ export async function createArea(
   if (next === null || next.length > MAX_AREA_NAME_LENGTH) {
     return refusal('invalid_input', `an area name has 1 to ${MAX_AREA_NAME_LENGTH} characters`)
   }
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const refused = await lockVenue(tx, venueId, 'update')
     if (refused !== null) return refused
+    await requireAt(tx, authority, 'tables.area_edit', venueId)
     if (await servesTill(tx, venueId)) {
       return refusal('from_till', 'the areas of this venue come from its till')
     }
@@ -995,7 +997,7 @@ export async function createArea(
       .insert(areas)
       .values({
         id: newId('ar'),
-        tenantId,
+        tenantId: authority.tenantId,
         venueId,
         name: next,
         sortKey: sortKeyBetween(lastSortKey(all), null),
@@ -1010,7 +1012,7 @@ export async function createArea(
 /** Adds a table to an area of a venue that has no till (D95), last in the area. */
 export async function createTable(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly areaId: string; readonly name: string | null; readonly number: string | null },
   trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
@@ -1027,9 +1029,10 @@ export async function createTable(
       )
     }
   }
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const area = await lockArea(tx, input.areaId)
     if ('ok' in area) return area
+    await requireAt(tx, authority, 'tables.table_edit', area.venueId)
     if (await servesTill(tx, area.venueId)) {
       return refusal('from_till', 'the tables of this venue come from its till')
     }
@@ -1041,7 +1044,7 @@ export async function createTable(
       .insert(venueTables)
       .values({
         id: newId('tb'),
-        tenantId,
+        tenantId: authority.tenantId,
         venueId: area.venueId,
         areaId: area.id,
         name,
@@ -1066,14 +1069,15 @@ export async function createTable(
  */
 export async function deleteTable(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   tableId: string,
   owed?: TablesOwedJobs,
   trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
-  return writeOwing(pool, tenantId, owed, async (tx) => {
+  return writeOwing(pool, authority.tenantId, owed, async (tx) => {
     const found = await lockTable(tx, tableId)
     if ('ok' in found) return found
+    await requireAt(tx, authority, 'tables.table_delete', found.table.venueId)
     if (await servesTill(tx, found.table.venueId)) {
       return refusal('from_till', 'the tables of this venue come from its till')
     }
@@ -1091,14 +1095,15 @@ export async function deleteTable(
 /** Deletes an area of a venue that has no till (D95), with its tables; their codes are retired. */
 export async function deleteArea(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   areaId: string,
   owed?: TablesOwedJobs,
   trace?: ChangeTrace,
 ): Promise<AreaChange | TableWriteRefusal> {
-  return writeOwing(pool, tenantId, owed, async (tx) => {
+  return writeOwing(pool, authority.tenantId, owed, async (tx) => {
     const area = await lockArea(tx, areaId)
     if ('ok' in area) return area
+    await requireAt(tx, authority, 'tables.area_delete', area.venueId)
     if (await servesTill(tx, area.venueId)) {
       return refusal('from_till', 'the areas of this venue come from its till')
     }
@@ -1123,15 +1128,16 @@ export async function deleteArea(
  */
 export async function issueAllTableTokens(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   venueId: string,
   publicKey: SealPublicKey,
   trace?: ChangeTrace,
 ): Promise<IssueAllResult> {
   if (!isId('vn', venueId)) return refusal('invalid_input', 'venueId must be a vn_ id')
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const refused = await lockVenue(tx, venueId)
     if (refused !== null) return refused
+    await requireAt(tx, authority, 'codes.create', venueId)
     const candidates = await tx
       .select({ id: venueTables.id })
       .from(venueTables)
@@ -1204,10 +1210,12 @@ export interface PlainTableCode {
  */
 export async function sealPlainTableCodes(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'upkeep'>,
   publicKey: SealPublicKey,
   limit = 500,
 ): Promise<number> {
+  requireJob(authority, 'upkeep', null)
+  const { tenantId } = authority
   return withTenantWrite(pool, tenantId, async (tx) => {
     const rows = await tx
       .select({ id: venueTables.id, tenantId: venueTables.tenantId, code: venueTables.qrToken })
@@ -1233,10 +1241,11 @@ export async function sealPlainTableCodes(
  */
 export async function listPlainTableCodes(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'upkeep'>,
   limit = 500,
 ): Promise<PlainTableCode[]> {
-  const rows = await withTenant(pool, tenantId, (tx) =>
+  requireJob(authority, 'upkeep', null)
+  const rows = await withTenant(pool, authority.tenantId, (tx) =>
     tx
       .select({
         id: venueTables.id,
@@ -1270,11 +1279,12 @@ export async function listPlainTableCodes(
  */
 export async function clearPlainTableCodes(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'upkeep'>,
   codes: readonly Pick<PlainTableCode, 'tableId' | 'code'>[],
 ): Promise<number> {
+  requireJob(authority, 'upkeep', null)
   if (codes.length === 0) return 0
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     let cleared = 0
     for (const { tableId, code } of codes) {
       const rows = await tx
@@ -1291,88 +1301,5 @@ export async function clearPlainTableCodes(
       cleared += rows.length
     }
     return cleared
-  })
-}
-
-const QrSettingsInputSchema = z.strictObject({
-  venueId: idSchema('vn'),
-  mode: z.enum(QR_MODES),
-  /** The base address of "our link", or null to use the app's own address from the environment. */
-  baseUrl: z.string().nullable(),
-  /** The venue's own pattern with `{token}`, or null for none. Required when `mode` is `own`. */
-  ownPattern: z.string().nullable(),
-})
-
-/** What `setVenueQrSettings` needs. */
-export type SetVenueQrSettingsInput = z.input<typeof QrSettingsInputSchema>
-
-/** What `setVenueQrSettings` answers: the setting as stored. */
-export type VenueQrSaved = { readonly ok: true; readonly qr: VenueQr } | TableWriteRefusal
-
-/**
- * Saves which address the venue's codes carry (`venues.settings.qr`). Every address given is
- * checked (`checkBaseUrl`, `checkOwnPattern`); `own` needs a pattern. Both addresses are kept
- * whichever mode is chosen. Other keys of `venues.settings` are left alone. Codes already printed
- * keep their old address: the token files do not hold it, so no job is needed. (D94 takes this
- * setting off the screen; the writer stays until custom domains replace it.)
- */
-export async function setVenueQrSettings(
-  pool: DbPool,
-  tenantId: string,
-  input: SetVenueQrSettingsInput,
-): Promise<VenueQrSaved> {
-  const parsed = QrSettingsInputSchema.safeParse(input)
-  if (!parsed.success) return refusal('invalid_input', z.prettifyError(parsed.error))
-  const { venueId, mode } = parsed.data
-
-  let baseUrl: string | undefined
-  if (parsed.data.baseUrl !== null && parsed.data.baseUrl.trim() !== '') {
-    const checked = checkBaseUrl(parsed.data.baseUrl)
-    if (!checked.ok) {
-      return {
-        ...refusal('invalid_input', `the base address is not usable (${checked.problem})`),
-        field: 'baseUrl',
-        problem: checked.problem,
-      }
-    }
-    baseUrl = checked.value
-  }
-  let ownPattern: string | undefined
-  if (parsed.data.ownPattern !== null && parsed.data.ownPattern.trim() !== '') {
-    const checked = checkOwnPattern(parsed.data.ownPattern)
-    if (!checked.ok) {
-      return {
-        ...refusal('invalid_input', `the pattern is not usable (${checked.problem})`),
-        field: 'ownPattern',
-        problem: checked.problem,
-      }
-    }
-    ownPattern = checked.value
-  }
-  if (mode === 'own' && ownPattern === undefined) {
-    return {
-      ...refusal('invalid_input', 'the venue’s own link needs a pattern'),
-      field: 'ownPattern',
-      problem: 'empty',
-    }
-  }
-  const qr: VenueQr = VenueQrSchema.parse({
-    mode,
-    ...(baseUrl === undefined ? {} : { base_url: baseUrl }),
-    ...(ownPattern === undefined ? {} : { own_pattern: ownPattern }),
-  })
-
-  return withTenantWrite(pool, tenantId, async (tx) => {
-    const refused = await lockVenue(tx, venueId, 'update')
-    if (refused !== null) return refused
-    const [venue] = await tx
-      .select({ settings: venues.settings })
-      .from(venues)
-      .where(eq(venues.id, venueId))
-    await tx
-      .update(venues)
-      .set({ settings: { ...(venue?.settings ?? {}), qr } })
-      .where(eq(venues.id, venueId))
-    return { ok: true, qr } as const
   })
 }

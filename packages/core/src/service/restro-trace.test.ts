@@ -200,7 +200,12 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     expect(
       (
         await change((t) =>
-          setMenuRoute(app, tenantId, { venueId, target: { tableId }, menuId: one }, t),
+          setMenuRoute(
+            app,
+            seedAuthority(tenantId),
+            { venueId, target: { tableId }, menuId: one },
+            t,
+          ),
         )
       ).told,
     ).toEqual([{ venueId, what: 'tables' }])
@@ -210,36 +215,41 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     const { app, tenantId, venueId } = world
     const tables = [{ venueId, what: 'tables' }]
     const areas = [{ venueId, what: 'areas' }]
-    const area = await change((t) => createArea(app, tenantId, venueId, 'Terrace', t))
+    const area = await change((t) =>
+      createArea(app, seedAuthority(tenantId), venueId, 'Terrace', t),
+    )
     expect(area.told).toEqual(areas)
     const areaId = made(area.answer).area.id
-    const rename = (t: ChangeTrace) => renameArea(app, tenantId, areaId, 'Garden', undefined, t)
+    const rename = (t: ChangeTrace) =>
+      renameArea(app, seedAuthority(tenantId), areaId, 'Garden', undefined, t)
     expect((await change(rename)).told).toEqual(areas)
     await silent(rename)
-    expect((await change((t) => moveArea(app, tenantId, areaId, null, undefined, t))).told).toEqual(
-      areas,
-    )
-    const hide = (t: ChangeTrace) => setAreaHidden(app, tenantId, areaId, true, undefined, t)
+    expect(
+      (await change((t) => moveArea(app, seedAuthority(tenantId), areaId, null, undefined, t)))
+        .told,
+    ).toEqual(areas)
+    const hide = (t: ChangeTrace) =>
+      setAreaHidden(app, seedAuthority(tenantId), areaId, true, undefined, t)
     expect((await change(hide)).told).toEqual(areas)
     await silent(hide)
-    made(await setAreaHidden(app, tenantId, areaId, false))
+    made(await setAreaHidden(app, seedAuthority(tenantId), areaId, false))
 
     const table = await change((t) =>
-      createTable(app, tenantId, { areaId, name: null, number: '40' }, t),
+      createTable(app, seedAuthority(tenantId), { areaId, name: null, number: '40' }, t),
     )
     expect(table.told).toEqual(tables)
     const tableId = made(table.answer).table.id
     const steps: ((t: ChangeTrace) => Promise<unknown>)[] = [
-      (t) => setTableName(app, tenantId, tableId, 'Corner', t),
-      (t) => setTableNumber(app, tenantId, tableId, '41', t),
-      (t) => issueTableToken(app, tenantId, tableId, publicKey, t),
-      (t) => retireTableToken(app, tenantId, tableId, t),
-      (t) => issueAllTableTokens(app, tenantId, venueId, publicKey, t),
-      (t) => setTableHidden(app, tenantId, tableId, true, undefined, t),
+      (t) => setTableName(app, seedAuthority(tenantId), tableId, 'Corner', t),
+      (t) => setTableNumber(app, seedAuthority(tenantId), tableId, '41', t),
+      (t) => issueTableToken(app, seedAuthority(tenantId), tableId, publicKey, t),
+      (t) => retireTableToken(app, seedAuthority(tenantId), tableId, t),
+      (t) => issueAllTableTokens(app, seedAuthority(tenantId), venueId, publicKey, t),
+      (t) => setTableHidden(app, seedAuthority(tenantId), tableId, true, undefined, t),
     ]
     for (const step of steps) expect((await change(step)).told).toEqual(tables)
-    await silent((t) => setTableHidden(app, tenantId, tableId, true, undefined, t))
-    await silent((t) => issueAllTableTokens(app, tenantId, venueId, publicKey, t))
+    await silent((t) => setTableHidden(app, seedAuthority(tenantId), tableId, true, undefined, t))
+    await silent((t) => issueAllTableTokens(app, seedAuthority(tenantId), venueId, publicKey, t))
     const { rows } = await owner.query<{ area_id: string }>(
       'select area_id from restro.tables where id = $1',
       [world.tables[0]],
@@ -248,16 +258,22 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     expect(
       (
         await change((t) =>
-          moveTable(app, tenantId, { tableId, areaId: hall, after: null }, undefined, t),
+          moveTable(
+            app,
+            seedAuthority(tenantId),
+            { tableId, areaId: hall, after: null },
+            undefined,
+            t,
+          ),
         )
       ).told,
     ).toEqual(tables)
-    expect((await change((t) => deleteTable(app, tenantId, tableId, undefined, t))).told).toEqual(
-      tables,
-    )
-    expect((await change((t) => deleteArea(app, tenantId, areaId, undefined, t))).told).toEqual(
-      areas,
-    )
+    expect(
+      (await change((t) => deleteTable(app, seedAuthority(tenantId), tableId, undefined, t))).told,
+    ).toEqual(tables)
+    expect(
+      (await change((t) => deleteArea(app, seedAuthority(tenantId), areaId, undefined, t))).told,
+    ).toEqual(areas)
   })
 
   it('records the venue’s settings, each under its own part, and only the part that changed', async () => {
@@ -379,7 +395,15 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       // 03:00 in Sofia is still the night before.
       const now = new Date('2026-12-05T01:00:00Z')
       const trace = restroTrace({ userId: teamId, sessionId: 'sess-team', jobId, now })
-      made(await createArea(world.app, world.tenantId, world.venueId, 'By the team', trace))
+      made(
+        await createArea(
+          world.app,
+          seedAuthority(world.tenantId),
+          world.venueId,
+          'By the team',
+          trace,
+        ),
+      )
       expect(await lines(jobId)).toEqual([
         {
           venue_id: world.venueId,

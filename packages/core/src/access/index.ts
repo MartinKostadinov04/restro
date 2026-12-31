@@ -8,6 +8,7 @@ export type {
   Authority,
   Can,
   Held,
+  JobPurpose,
   Need,
   Purpose,
   Signed,

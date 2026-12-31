@@ -38,9 +38,11 @@ import { areas, venueTables } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
 import { and, asc, eq, inArray, isNotNull, isNull, notExists } from 'drizzle-orm'
 
+import type { Can } from '../access'
 import { newId } from '../ids'
 import { sortKeyBetween } from '../sort-keys'
 import { codeFileNames } from './code-files'
+import { requireProof } from './place-check'
 
 /** One place of the till venue as the connector stored it, with its platform table (if any). */
 export interface MirroredPlace {
@@ -314,7 +316,7 @@ export async function mirrorTillTables(
   // read that concluded something, when it is empty already.
   const areasArchived =
     placeDeleted || input.sweepEmptyZones === true
-      ? await archiveEmptyZonesIn(tx, { venueId, now })
+      ? await archiveEmptyZones(tx, { venueId, now })
       : []
   return {
     linked,
@@ -333,9 +335,20 @@ export async function mirrorTillTables(
  * and hidden stay on the row for the day the hall is listed again. A zone another transaction is
  * editing right now is skipped (a Table manager write locks the zone before the venue, so waiting
  * for it here could deadlock); the next complete read archives it. Answers the zones archived, in
- * id order. Called inside the transaction that archived the tables, after it did.
+ * id order. Called inside the transaction that archived the tables, after it did, with the proof of
+ * the command that archived them.
  */
 export async function archiveEmptyZonesIn(
+  tx: WriteTx,
+  can: Can<'tables.pos_tables'>,
+  input: { readonly venueId: string; readonly now: Date },
+): Promise<string[]> {
+  requireProof(can, 'tables.pos_tables', { tenantId: can.tenantId, venueId: input.venueId })
+  return archiveEmptyZones(tx, input)
+}
+
+/** The mirror's own part of it: the floor or the catalogue it writes was checked already. */
+async function archiveEmptyZones(
   tx: WriteTx,
   input: { readonly venueId: string; readonly now: Date },
 ): Promise<string[]> {

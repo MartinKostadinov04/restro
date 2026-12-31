@@ -1,0 +1,42 @@
+// The checks of the writers that always need the same one permission (the permissions plan, §4):
+// tables, areas, codes, menu routes, the floor. Each runs inside the write's own transaction, with
+// the venue of the row the writer loaded and locked, before its first write. A failed one throws, so
+// the transaction ends with nothing written; a refusal is never a quiet success.
+//
+// The person's reader takes no lock on the staff rows, as in `check.ts`: a write that began a moment
+// before somebody lost a right may still finish, and their next one is refused.
+
+import type { WriteTx } from '@restro/db/write'
+
+import { type Authority, type Can, type JobPurpose, proves, type VenueKey } from '../access'
+import { ApplyError } from './apply'
+
+const notAllowed = (why: string) => new ApplyError('not_allowed', `not allowed: ${why}`)
+
+/** Asks the one permission a write needs, at the venue of the row it loaded. */
+export async function requireAt(
+  tx: WriteTx,
+  authority: Authority<'edit'>,
+  key: VenueKey,
+  venueId: string,
+): Promise<void> {
+  if ((await authority.can(tx, key, { venueId })) === null) throw notAllowed(`it needs ${key}`)
+}
+
+/** A proof handed over by a command that has already asked: it must be for this row's venue. */
+export function requireProof<K extends VenueKey>(
+  can: Can<K>,
+  key: K,
+  row: { readonly tenantId: string; readonly venueId: string },
+): void {
+  if (!proves(can, key, row as Parameters<typeof proves<K>>[2])) throw notAllowed(`it needs ${key}`)
+}
+
+/** A writer only one of Restro's own jobs may use. */
+export function requireJob<P extends JobPurpose>(
+  authority: Authority<P>,
+  purpose: P,
+  venueId: string | null,
+): void {
+  if (!authority.isJob(purpose, venueId)) throw notAllowed(`only the ${purpose} job may`)
+}

@@ -48,6 +48,7 @@ import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority } from '../access'
 import type { LinkStateName } from '../change-set'
 import {
   type Floor,
@@ -70,6 +71,7 @@ import {
 } from '../service-capabilities-config'
 import type { AbsenceHeld } from '../sync/absence-hold'
 import { lockTenantDocument } from './lock'
+import { requireAt, requireJob } from './place-check'
 import { mirrorTillTables } from './till-tables'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -155,13 +157,14 @@ function cut(text: string, length: number): string {
 
 /**
  * Writes one complete floor reading into the venue the till venue serves (see the header). Safe to
- * repeat: the same reading changes nothing.
+ * repeat: the same reading changes nothing. Only the floor job may.
  */
 export async function applyFloor(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'floor'>,
   input: ApplyFloorInput,
 ): Promise<FloorApplied> {
+  const { tenantId } = authority
   if (!isId('tn', tenantId)) throw new TypeError('tenantId must be a tn_ id')
   if (!Number.isSafeInteger(input.bid) || input.bid < 0)
     throw new TypeError('bid must be a non-negative integer')
@@ -195,6 +198,7 @@ export async function applyFloor(
     if (locked.refused !== null) {
       return { kind: 'not_linked', reason: venueRefusalText(venueId, locked.refused) } as const
     }
+    requireJob(authority, 'floor', venueId)
     const source = readFloorSource(locked.venue.settings)
 
     // The part of the floor this venue serves, less what another venue of the instance serves.
@@ -590,11 +594,11 @@ export class FloorSourceError extends Error {
 /**
  * Saves which part of the instance's floor the venue serves (`venues.settings.floor_source`), or
  * removes the pick with `null` (the whole floor). Other keys of `venues.settings` are left alone.
- * Takes effect at the next floor reading. Idempotent.
+ * Takes effect at the next floor reading. Idempotent. No screen offers it yet: seed scripts use it.
  */
 export async function setFloorSource(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly venueId: string; readonly source: FloorSource | null },
 ): Promise<FloorSource | null> {
   if (!isId('vn', input.venueId))
@@ -603,7 +607,7 @@ export async function setFloorSource(
   if (parsed !== null && !parsed.success) {
     throw new FloorSourceError('invalid_input', z.prettifyError(parsed.error))
   }
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const locked = await lockLiveVenue(tx, input.venueId, 'update')
     if (locked.refused !== null) {
       throw new FloorSourceError(
@@ -611,6 +615,7 @@ export async function setFloorSource(
         venueRefusalText(input.venueId, locked.refused),
       )
     }
+    await requireAt(tx, authority, 'tables.pos_tables', input.venueId)
     const { floor_source: _previous, ...others } = locked.venue.settings
     const next = parsed === null ? null : parsed.data
     await tx

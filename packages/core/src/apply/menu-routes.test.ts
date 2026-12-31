@@ -110,12 +110,18 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
     await fill(third, 'Brunch')
     await publish(live)
     await publish(second)
-    hall = ok(await createArea(app, tenant, venueId, 'Hall')).area.id
-    patio = ok(await createArea(app, tenant, venueId, 'Patio')).area.id
-    one = ok(await createTable(app, tenant, { areaId: hall, name: null, number: '1' })).table.id
-    two = ok(await createTable(app, tenant, { areaId: hall, name: null, number: '2' })).table.id
-    three = ok(await createTable(app, tenant, { areaId: patio, name: null, number: '3' })).table.id
-    ok(await issueAllTableTokens(app, tenant, venueId, publicKey))
+    hall = ok(await createArea(app, seedAuthority(tenant), venueId, 'Hall')).area.id
+    patio = ok(await createArea(app, seedAuthority(tenant), venueId, 'Patio')).area.id
+    one = ok(
+      await createTable(app, seedAuthority(tenant), { areaId: hall, name: null, number: '1' }),
+    ).table.id
+    two = ok(
+      await createTable(app, seedAuthority(tenant), { areaId: hall, name: null, number: '2' }),
+    ).table.id
+    three = ok(
+      await createTable(app, seedAuthority(tenant), { areaId: patio, name: null, number: '3' }),
+    ).table.id
+    ok(await issueAllTableTokens(app, seedAuthority(tenant), venueId, publicKey))
   })
 
   afterAll(async () => {
@@ -136,7 +142,11 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
 
   it('an area entry overrides the venue, a table entry its area; null takes the choice away', async () => {
     const area = ok(
-      await setMenuRoute(app, tenant, { venueId, target: { areaId: hall }, menuId: second }),
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { areaId: hall },
+        menuId: second,
+      }),
     )
     expect(area.route).toEqual({ target: { areaId: hall }, menuId: second })
     let routes = await resolveRoutes(app, tenant, venueId)
@@ -146,7 +156,13 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
     expect(routes.tables.get(two)).toBe(second)
     expect(routes.tables.get(three)).toBe(live)
 
-    ok(await setMenuRoute(app, tenant, { venueId, target: { tableId: two }, menuId: live }))
+    ok(
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { tableId: two },
+        menuId: live,
+      }),
+    )
     routes = await resolveRoutes(app, tenant, venueId)
     expect(routes.tables.get(one)).toBe(second)
     expect(routes.tables.get(two)).toBe(live)
@@ -164,19 +180,43 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
     expect([menuOf(one), menuOf(two), menuOf(three)]).toEqual([second, live, live])
 
     // Taking the area's choice away: its tables inherit the venue again (the table keeps its own).
-    ok(await setMenuRoute(app, tenant, { venueId, target: { areaId: hall }, menuId: null }))
+    ok(
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { areaId: hall },
+        menuId: null,
+      }),
+    )
     routes = await resolveRoutes(app, tenant, venueId)
     expect(routes.tables.get(one)).toBe(live)
     expect(routes.tables.get(two)).toBe(live)
     expect(await listMenuRoutes(app, tenant, venueId)).toEqual([
       { target: { tableId: two }, menuId: live },
     ])
-    ok(await setMenuRoute(app, tenant, { venueId, target: { tableId: two }, menuId: null }))
+    ok(
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { tableId: two },
+        menuId: null,
+      }),
+    )
   })
 
   it('an unpublished menu falls back to the next level up (D91); a binned menu is refused', async () => {
-    ok(await setMenuRoute(app, tenant, { venueId, target: { areaId: patio }, menuId: third }))
-    ok(await setMenuRoute(app, tenant, { venueId, target: { tableId: three }, menuId: third }))
+    ok(
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { areaId: patio },
+        menuId: third,
+      }),
+    )
+    ok(
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { tableId: three },
+        menuId: third,
+      }),
+    )
     let routes = await resolveRoutes(app, tenant, venueId)
     expect(routes.areas.get(patio)).toBe(live)
     expect(routes.tables.get(three)).toBe(live)
@@ -190,13 +230,35 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
     expect(routes.tables.get(three)).toBe(third)
 
     // Binned: refused as a new choice; an existing entry falls back (the pointer stays, D91).
-    ok(await setMenuRoute(app, tenant, { venueId, target: { tableId: three }, menuId: null }))
-    ok(await setMenuRoute(app, tenant, { venueId, target: { areaId: patio }, menuId: null }))
-    ok(await setMenuRoute(app, tenant, { venueId, target: { areaId: patio }, menuId: second }))
+    ok(
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { tableId: three },
+        menuId: null,
+      }),
+    )
+    ok(
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { areaId: patio },
+        menuId: null,
+      }),
+    )
+    ok(
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { areaId: patio },
+        menuId: second,
+      }),
+    )
     ok(await setLiveMenu(app, tenant, { venueId, menuId: third }))
     ok(await deleteMenu(app, tenant, { venueId, menuId: second }))
     expect(
-      await setMenuRoute(app, tenant, { venueId, target: { tableId: three }, menuId: second }),
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { tableId: three },
+        menuId: second,
+      }),
     ).toMatchObject({ ok: false, error: 'menu_deleted' })
     routes = await resolveRoutes(app, tenant, venueId)
     expect(routes.live).toBe(third)
@@ -210,19 +272,39 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
     ).id
     const [strangerArea] = await listVenueAreas(app, otherTenant, stranger)
     expect(
-      await setMenuRoute(app, tenant, { venueId, target: { areaId: newId('ar') }, menuId: live }),
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { areaId: newId('ar') },
+        menuId: live,
+      }),
     ).toMatchObject({ ok: false, error: 'unknown_target' })
     expect(
-      await setMenuRoute(app, tenant, { venueId, target: { areaId: hall }, menuId: newId('nd') }),
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { areaId: hall },
+        menuId: newId('nd'),
+      }),
     ).toMatchObject({ ok: false, error: 'unknown_menu' })
     expect(
-      await setMenuRoute(app, tenant, { venueId, target: { areaId: 'nope' }, menuId: live }),
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { areaId: 'nope' },
+        menuId: live,
+      }),
     ).toMatchObject({ ok: false, error: 'invalid_input' })
     expect(
-      await setMenuRoute(app, tenant, { venueId, target: { areaId: hall }, menuId: 'nope' }),
+      await setMenuRoute(app, seedAuthority(tenant), {
+        venueId,
+        target: { areaId: hall },
+        menuId: 'nope',
+      }),
     ).toMatchObject({ ok: false, error: 'invalid_input' })
     expect(
-      await setMenuRoute(app, otherTenant, { venueId, target: { areaId: hall }, menuId: live }),
+      await setMenuRoute(app, seedAuthority(otherTenant), {
+        venueId,
+        target: { areaId: hall },
+        menuId: live,
+      }),
     ).toMatchObject({ ok: false, error: 'unknown_venue' })
     expect(strangerArea).toBeUndefined()
     expect(await listMenuRoutes(app, otherTenant, venueId)).toEqual([])

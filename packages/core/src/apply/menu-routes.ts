@@ -21,9 +21,11 @@ import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority } from '../access'
 import { type AreaId, idSchema, type NodeId, type TableId } from '../ids'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
+import { requireAt } from './place-check'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** An area or a table of the venue. */
@@ -100,7 +102,7 @@ export async function listMenuRoutes(
  */
 export async function setMenuRoute(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly venueId: string; readonly target: unknown; readonly menuId: string | null },
   trace?: ChangeTrace,
 ): Promise<MenuRouteResult> {
@@ -112,6 +114,7 @@ export async function setMenuRoute(
   if (input.menuId !== null && !idSchema('nd').safeParse(input.menuId).success) {
     return failure('invalid_input', 'menuId must be an nd_ id, or null')
   }
+  const { tenantId } = authority
   const { venueId, menuId } = input
   const what = 'areaId' in target.data ? 'areas' : 'tables'
   return withTenantWrite(pool, tenantId, async (tx) => {
@@ -123,6 +126,7 @@ export async function setMenuRoute(
         venueRefusalText(venueId, locked.refused),
       )
     }
+    await requireAt(tx, authority, 'menu.menu_route', venueId)
     const found =
       'areaId' in target.data
         ? await tx

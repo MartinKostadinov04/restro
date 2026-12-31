@@ -44,6 +44,7 @@ import { type GuestEmailJob, GuestEmailJobSchema, type PaymentJob, PaymentJobSch
 import { readModules, type VenueModule } from '../modules'
 import { serviceDate } from '../service-day'
 import { ORDER_CHANGES_PER_MINUTE } from '../table-order'
+import { proofOfCommand } from './access/passed'
 import { actionsSince, findInRing, pushToRing } from './action-ring'
 import {
   isFreshSignIn,
@@ -339,6 +340,13 @@ export async function executeCommand(
         actor: context.actor,
         signedInAt: context.signedInAt,
         permissions: grants.permissions,
+        proof: (key) =>
+          proofOfCommand(
+            definition.proves,
+            key,
+            { tenantId: context.tenantId, venueId: venue.id },
+            context.actor,
+          ),
         sealPublicKey: options.sealPublicKey ?? null,
         pinPepper: options.pinPepper ?? null,
         billIdKey: options.billIdKey ?? null,

@@ -56,10 +56,12 @@ export type Who =
  * - `sync`: the catalogue read from the POS, its pictures and what follows from them.
  * - `catalogue_upload`: a catalogue file Restro's team uploaded, read by the worker.
  * - `stock`: the POS's stock marks, set and lapsed.
+ * - `floor`: the floor read from the POS: its places, bars and what was read of each table.
+ * - `upkeep`: Restro's own housekeeping of what is stored, such as sealing old table codes.
  * - `seed`: seed and demo scripts and tests, never the app or the worker
  *   (`seed-authority-only-from-tests-and-seeds`).
  */
-export type SystemReason = 'sync' | 'catalogue_upload' | 'stock' | 'seed'
+export type SystemReason = 'sync' | 'catalogue_upload' | 'stock' | 'floor' | 'upkeep' | 'seed'
 
 /** One role a person has, and where. */
 export type HeldRole =
@@ -373,9 +375,14 @@ export function makeNoAccess(tenantId: string): Access {
 
 /**
  * What an authority may be used for. `edit` asks the permission of each change; the others are the
- * bulk writers, each with a permission of its own, and core limits what each may write.
+ * bulk writers, each with a permission of its own, and core limits what each may write. The last two
+ * are Restro's own jobs, named as their reasons are: no person has one, and only the writers of that
+ * job take it.
  */
-export type Purpose = 'edit' | 'fill' | 'fill_undo' | 'copy'
+export type Purpose = 'edit' | 'fill' | 'fill_undo' | 'copy' | JobPurpose
+
+/** The purposes only a job has. */
+export type JobPurpose = Extract<SystemReason, 'floor' | 'upkeep'>
 
 /** What a change set says about itself. */
 export interface Stated {
@@ -433,6 +440,8 @@ export interface AuthorityInput<P extends Purpose> {
  */
 export class Authority<P extends Purpose = Purpose> {
   readonly #input: AuthorityInput<P>
+  /** The one organisation it is for: a writer opens its transaction there and nowhere else. */
+  readonly tenantId: string
   readonly purpose: P
   readonly venueId: string | null
   readonly fromVenueId: string | null
@@ -440,6 +449,7 @@ export class Authority<P extends Purpose = Purpose> {
   constructor(token: symbol, input: AuthorityInput<P>) {
     onlyFromHere(token)
     this.#input = input
+    this.tenantId = input.tenantId
     this.purpose = input.purpose
     this.venueId = input.venueId
     this.fromVenueId = input.fromVenueId ?? null
@@ -472,6 +482,44 @@ export class Authority<P extends Purpose = Purpose> {
     const held = needs.every((anyOf) => anyOf.some((need) => access.holdsAll([need])))
     return held && who !== null ? new Signed(MAKER, stated, who) : null
   }
+
+  /**
+   * The check of a writer that always needs the same one permission: `where` is the venue of the row
+   * it loaded and locked, never the one its caller named. Null when they may not, and when they work
+   * at another venue. A job may not either, whatever its reason: only `seed` passes, which no app or
+   * worker code has.
+   */
+  async can<K extends PermissionKey>(tx: unknown, key: K, where: Where<K>): Promise<Can<K> | null> {
+    if (this.purpose !== 'edit') return null
+    if (this.venueId !== null && this.venueId !== where.venueId) return null
+    const { asks } = this.#input
+    if ('access' in asks) return (await asks.access(tx)).check(key, where)
+    if (asks.reason !== 'seed') return null
+    return new Can(MAKER, key, this.tenantId, where.venueId, { kind: 'system', reason: 'seed' })
+  }
+
+  /** The check of a writer only one of Restro's jobs may use, at the venue of the row it loaded. */
+  isJob(purpose: JobPurpose, venueId: string | null): boolean {
+    const { asks } = this.#input
+    return (
+      this.purpose === purpose &&
+      'reason' in asks &&
+      (asks.reason === purpose || asks.reason === 'seed') &&
+      (this.venueId === null || this.venueId === venueId)
+    )
+  }
+}
+
+/**
+ * The proof of a command the service engine has just checked, inside its own transaction, for the
+ * writers it calls. Not a check: `core/service/access` alone hands it on (`passed.ts`).
+ */
+export function passedCan<K extends PermissionKey>(
+  key: K,
+  where: Where<K> & { readonly tenantId: string },
+  who: Who,
+): Can<K> {
+  return new Can(MAKER, key, where.tenantId, where.venueId, who)
 }
 
 export function makeAuthority<P extends Purpose>(input: AuthorityInput<P>): Authority<P> {

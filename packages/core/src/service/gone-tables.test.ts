@@ -4,9 +4,10 @@
 // link moves a POS table under a listed Guest table, which keeps its code, and is refused for a
 // tagged or gone target and while either table is open for phones; the floor's notifications carry
 // counts only, once per reading. Skipped without a database.
-import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { archivedCodeFiles } from '../apply/pos-tables'
 import { createTable } from '../apply/tables'
@@ -36,7 +37,7 @@ describe.skipIf(!hasDatabase)('gone tables and the link (as the restro_app role)
     const areaId = rows[0]?.area_id as string
     all.push(...(world.tables as `tb_${string}`[]))
     for (let number = 5; number <= 12; number++) {
-      const made = await createTable(world.app, world.tenantId, {
+      const made = await createTable(world.app, seedAuthority(world.tenantId), {
         areaId,
         name: null,
         number: String(number),
@@ -209,13 +210,13 @@ describe.skipIf(!hasDatabase)('gone tables and the link (as the restro_app role)
       // The row keeps its code hash (D83); the token job is handed its files.
       expect((await rowOf(table(0)))?.code).toBe(codes[0])
       expect(
-        await archivedCodeFiles(world.app, world.tenantId, {
+        await archivedCodeFiles(world.app, seedAuthority(world.tenantId, 'floor'), {
           venueId: world.venueId,
           tableIds: ids(),
         }),
       ).toEqual(expect.arrayContaining([codes[0]]))
       expect(
-        await archivedCodeFiles(world.app, world.tenantId, {
+        await archivedCodeFiles(world.app, seedAuthority(world.tenantId, 'floor'), {
           venueId: world.venueId,
           tableIds: [table(1), table(4)],
         }),

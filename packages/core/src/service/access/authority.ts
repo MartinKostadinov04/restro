@@ -23,6 +23,12 @@ export interface MenuPerson {
   readonly account?: PersonActor
 }
 
+/** Who works on a venue's tables, areas, codes and menu routes. */
+export interface PlacePerson extends Omit<MenuPerson, 'account'> {
+  /** When they last entered their password: some of these need it to be recent. */
+  readonly signedInAt: Date | undefined
+}
+
 /** The author of an item put back as new: Restro's own hiding, done again (`held-items.ts`). */
 const RESTRO_AUTHOR = 'system'
 
@@ -92,4 +98,22 @@ export function copyAuthority(
   person: MenuPerson & { readonly fromVenueId: string },
 ): Authority<'copy'> {
   return personAuthority('copy', person, { fromVenueId: person.fromVenueId })
+}
+
+/**
+ * Working on a venue's tables, areas, codes and menu routes: each writer asks its own one permission.
+ * It signs no change set, so it writes nothing on a menu.
+ */
+export function placeAuthority(person: PlacePerson): Authority<'edit'> {
+  const { tenantId, venueId, actor, signedInAt } = person
+  return makeAuthority({
+    purpose: 'edit',
+    tenantId,
+    venueId,
+    signs: () => false,
+    asks: {
+      access: async (tx) =>
+        (await standingIn(tx as ReadOnly, { tenantId, actor, signedInAt })).access,
+    },
+  })
 }

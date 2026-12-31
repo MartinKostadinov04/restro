@@ -1,9 +1,10 @@
 // The table-code commands (D122 §9; ticket #70) on a real Postgres, as the restro_app role: a
 // re-issue writes a new hash and sealed copy, raises the code generation and logs a `record`
 // entry; a reveal checks the tables are the venue's and logs one entry. Skipped without a database.
-import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { issueTableToken } from '../apply/tables'
 import { hasDatabase } from '../apply/test-database'
@@ -61,13 +62,20 @@ describe.skipIf(!hasDatabase)('the table-code commands (as the restro_app role)'
 
   it('stores a first code only as its hash and a sealed copy', async () => {
     const tableId = world.tables[0] as string
-    const issued = await issueTableToken(world.app, world.tenantId, tableId, publicKey)
+    const issued = await issueTableToken(
+      world.app,
+      seedAuthority(world.tenantId),
+      tableId,
+      publicKey,
+    )
     expect(issued).toMatchObject({ ok: true, retired: [] })
     const row = await codeOf(tableId)
     expect(row?.qr_token).toBeNull()
     expect(row?.qr_code_hash).toMatch(/^[0-9a-f]{64}$/)
     expect(row?.qr_code_sealed).toMatch(/^rs1\./)
-    expect(await issueTableToken(world.app, world.tenantId, tableId, publicKey)).toMatchObject({
+    expect(
+      await issueTableToken(world.app, seedAuthority(world.tenantId), tableId, publicKey),
+    ).toMatchObject({
       ok: false,
       error: 'has_code',
     })

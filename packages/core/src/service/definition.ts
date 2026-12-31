@@ -7,9 +7,11 @@ import type { KeyObject } from 'node:crypto'
 import type { Venue } from '@restro/db'
 import type { z } from 'zod'
 
+import type { Can, VenueKey } from '../access'
 import type { VenueLockStrength } from '../apply/venue-lock'
 import type { GuestEventInput } from '../events'
 import type { GuestEmailKind } from '../jobs'
+import type { CommandProof } from './access/passed'
 import type { ServiceActor, ServiceOrigin, Via } from './context'
 import type { LeaseTx } from './leases'
 import type { LogEntryInput, LogKind } from './log'
@@ -46,6 +48,11 @@ export interface ServiceTx extends LeaseTx {
   readonly signedInAt: Date | undefined
   /** What the actor holds at the venue (empty for guests and the worker). */
   readonly permissions: ReadonlySet<Permission>
+  /**
+   * The proof that the engine's check of this command passed, for a writer of `core/apply` that asks
+   * for one. Only for the permission the definition names in `proves`; any other throws.
+   */
+  proof<K extends VenueKey>(key: K): Can<K>
   /** The worker's public seal key, when the caller passed one (a new table code is sealed). */
   readonly sealPublicKey: KeyObject | string | null
   /** The PIN pepper, when the caller passed one (a new PIN's HMAC is keyed with it). */
@@ -153,6 +160,11 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
    * the ordering pause and the DJ's queue). Left out: none.
    */
   readonly alsoNeeds?: readonly Permission[]
+  /**
+   * The permission of the new list (D212) that this command's check stands for, for a command that
+   * calls a writer of `core/apply` which asks for its proof. Left out: it calls none.
+   */
+  readonly proves?: CommandProof
   /**
    * How hard the engine locks the venue row for the command. `update` is for a command that
    * rewrites `venues.settings` (a read-modify-write): two of them queue instead of both holding

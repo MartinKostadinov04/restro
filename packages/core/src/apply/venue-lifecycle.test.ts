@@ -236,7 +236,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       const tables = await listVenueTables(app, tenant, venueId)
       const codes: string[] = []
       for (const table of tables) {
-        const issued = await issueTableToken(app, tenant, table.id, publicKey)
+        const issued = await issueTableToken(app, seedAuthority(tenant), table.id, publicKey)
         if (!issued.ok) throw new Error(issued.reason)
         codes.push(issued.table.codeHash ?? '')
       }
@@ -366,7 +366,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       const till = await linkTill(venueId)
       await upsertPlaces(app, tenant, integrationId, till, [place('r1', '1')], { pagesOk: [true] })
       const [table] = await listVenueTables(app, tenant, venueId)
-      const issued = await issueTableToken(app, tenant, table?.id ?? '', publicKey)
+      const issued = await issueTableToken(app, seedAuthority(tenant), table?.id ?? '', publicKey)
       if (!issued.ok) throw new Error(issued.reason)
       await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       // The delete released the till venue and remembered it (adjustments V1).
@@ -494,7 +494,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       })
       const tokens: string[] = []
       for (const table of await listVenueTables(app, tenant, venueId)) {
-        const issued = await issueTableToken(app, tenant, table.id, publicKey)
+        const issued = await issueTableToken(app, seedAuthority(tenant), table.id, publicKey)
         if (!issued.ok) throw new Error(issued.reason)
         tokens.push(issued.table.codeHash ?? '')
       }
@@ -572,20 +572,8 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         'venue_missing',
       ],
       [
-        'setVenueQrSettings',
-        (venueId) =>
-          applyEntry.setVenueQrSettings(app, tenant, {
-            venueId,
-            mode: 'ours',
-            baseUrl: null,
-            ownPattern: null,
-          }),
-        'venue_archived',
-        'unknown_venue',
-      ],
-      [
         'issueAllTableTokens',
-        (venueId) => applyEntry.issueAllTableTokens(app, tenant, venueId, publicKey),
+        (venueId) => applyEntry.issueAllTableTokens(app, seedAuthority(tenant), venueId, publicKey),
         'venue_archived',
         'unknown_venue',
       ],
@@ -770,17 +758,19 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       await upsertPlaces(app, tenant, integrationId, till, [place('g1', '1')], { pagesOk: [true] })
       const [table] = await listVenueTables(app, tenant, venueId)
       const tableId = table?.id ?? ''
-      const issued = await issueTableToken(app, tenant, tableId, publicKey)
+      const issued = await issueTableToken(app, seedAuthority(tenant), tableId, publicKey)
       if (!issued.ok) throw new Error(issued.reason)
       await archiveDirectly(venueId)
       const refused = { ok: false, error: 'venue_archived' }
-      await expect(issueTableToken(app, tenant, tableId, publicKey)).resolves.toMatchObject(refused)
-      await expect(applyEntry.retireTableToken(app, tenant, tableId)).resolves.toMatchObject(
-        refused,
-      )
-      await expect(applyEntry.setTableName(app, tenant, tableId, 'Booth')).resolves.toMatchObject(
-        refused,
-      )
+      await expect(
+        issueTableToken(app, seedAuthority(tenant), tableId, publicKey),
+      ).resolves.toMatchObject(refused)
+      await expect(
+        applyEntry.retireTableToken(app, seedAuthority(tenant), tableId),
+      ).resolves.toMatchObject(refused)
+      await expect(
+        applyEntry.setTableName(app, seedAuthority(tenant), tableId, 'Booth'),
+      ).resolves.toMatchObject(refused)
       // The code is untouched.
       const stored = await owner.query<{ qr_code_hash: string }>(
         'select qr_code_hash from restro.tables where id = $1',

@@ -5,13 +5,14 @@
 // areas and tables on a venue without a till, the venue's QR setting and tenant isolation
 // (row-level security). Codes are stored as a hash and a sealed copy (#70). Skipped without a
 // database (like the other integration tests here).
-import { generateKeyPairSync } from 'node:crypto'
 
+import { generateKeyPairSync } from 'node:crypto'
 import { createPool, type DbPool, places, venues, venueTables, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import fc from 'fast-check'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { newId } from '../ids'
 import { qrAddress, readVenueQr } from '../qr'
@@ -38,7 +39,6 @@ import {
   setTableHidden,
   setTableName,
   setTableNumber,
-  setVenueQrSettings,
 } from './tables'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
@@ -178,11 +178,17 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       const { venue, bid: venueBid } = await freshVenue(listed)
       const [main] = await areasOf(venue)
       if (!main) throw new Error('no area')
-      ok(await renameArea(app, tenant, main.id, 'Ground floor'))
+      ok(await renameArea(app, seedAuthority(tenant), main.id, 'Ground floor'))
       const three = await byNum(venue, '3')
-      ok(await setTableHidden(app, tenant, three.id, false))
-      ok(await setTableName(app, tenant, three.id, 'Corner'))
-      ok(await moveTable(app, tenant, { tableId: three.id, areaId: main.id, after: null }))
+      ok(await setTableHidden(app, seedAuthority(tenant), three.id, false))
+      ok(await setTableName(app, seedAuthority(tenant), three.id, 'Corner'))
+      ok(
+        await moveTable(app, seedAuthority(tenant), {
+          tableId: three.id,
+          areaId: main.id,
+          after: null,
+        }),
+      )
 
       // The till renames the hall, moves table 2 to a new hall and renumbers table 3.
       await pull(venueBid, [
@@ -224,7 +230,7 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       const one = await byNum(venue, '1')
       expect(one.codeHash).toBeNull()
 
-      const first = ok(await issueTableToken(app, tenant, one.id, publicKey))
+      const first = ok(await issueTableToken(app, seedAuthority(tenant), one.id, publicKey))
       expect(first.venueId).toBe(venue)
       expect(first.retired).toEqual([])
       expect(first.table.codeHash).toMatch(HASH)
@@ -236,16 +242,19 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       expect(row?.qrCodeSealed).toMatch(/^rs1\./)
 
       // A new code is a re-issue, the service's (`table_code.reissue`).
-      expect(await issueTableToken(app, tenant, one.id, publicKey)).toMatchObject({
+      expect(await issueTableToken(app, seedAuthority(tenant), one.id, publicKey)).toMatchObject({
         ok: false,
         error: 'has_code',
       })
 
-      const off = ok(await retireTableToken(app, tenant, one.id))
+      const off = ok(await retireTableToken(app, seedAuthority(tenant), one.id))
       expect(off.retired).toEqual([first.table.codeHash])
       expect(off.table.codeHash).toBeNull()
       // Turning off what is off is not an error and retires nothing.
-      expect(await retireTableToken(app, tenant, one.id)).toMatchObject({ ok: true, retired: [] })
+      expect(await retireTableToken(app, seedAuthority(tenant), one.id)).toMatchObject({
+        ok: true,
+        retired: [],
+      })
       expect((await byNum(venue, '1')).codeHash).toBeNull()
       const [cleared] = await withTenant(app, tenant, (tx) =>
         tx.select().from(venueTables).where(eq(venueTables.id, one.id)),
@@ -262,7 +271,7 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
             const { venue } = await freshVenue(
               placeIds.map((id) => place(id, `T${id.slice(0, 4)}`)),
             )
-            const issued = await issueAllTableTokens(app, tenant, venue, publicKey)
+            const issued = await issueAllTableTokens(app, seedAuthority(tenant), venue, publicKey)
             expect(issued).toMatchObject({ ok: true, issued: placeIds.length })
             const rows = await withTenant(app, tenant, (tx) =>
               tx.select().from(venueTables).where(eq(venueTables.venueId, venue)),
@@ -293,43 +302,51 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       ])
       const one = await byNum(venue, '1')
       expect(one.hidden).toBe(true)
-      expect(await issueTableToken(app, tenant, one.id, publicKey)).toMatchObject({
+      expect(await issueTableToken(app, seedAuthority(tenant), one.id, publicKey)).toMatchObject({
         ok: false,
         error: 'hidden',
       })
-      ok(await setTableHidden(app, tenant, one.id, false))
-      expect(await issueTableToken(app, tenant, one.id, publicKey)).toMatchObject({ ok: true })
+      ok(await setTableHidden(app, seedAuthority(tenant), one.id, false))
+      expect(await issueTableToken(app, seedAuthority(tenant), one.id, publicKey)).toMatchObject({
+        ok: true,
+      })
 
       const two = await byNum(venue, '2')
       const back = (await areasOf(venue)).find((area) => area.id === two.areaId)
       if (!back) throw new Error('no area')
-      const hiddenArea = ok(await setAreaHidden(app, tenant, back.id, true))
+      const hiddenArea = ok(await setAreaHidden(app, seedAuthority(tenant), back.id, true))
       expect(hiddenArea.area.hidden).toBe(true)
-      expect(await issueTableToken(app, tenant, two.id, publicKey)).toMatchObject({
+      expect(await issueTableToken(app, seedAuthority(tenant), two.id, publicKey)).toMatchObject({
         ok: false,
         error: 'hidden',
       })
-      ok(await setAreaHidden(app, tenant, back.id, false))
-      expect(await issueTableToken(app, tenant, two.id, publicKey)).toMatchObject({ ok: true })
+      ok(await setAreaHidden(app, seedAuthority(tenant), back.id, false))
+      expect(await issueTableToken(app, seedAuthority(tenant), two.id, publicKey)).toMatchObject({
+        ok: true,
+      })
     })
 
     it('knows no table with a malformed id, another tenant’s id or a deleted table', async () => {
       const { venue } = await freshVenue([place('9201', '1')])
       const mine = await byNum(venue, '1')
-      expect(await issueTableToken(app, tenant, 'tb_nope', publicKey)).toMatchObject({
-        ok: false,
-        error: 'unknown_table',
-      })
+      expect(await issueTableToken(app, seedAuthority(tenant), 'tb_nope', publicKey)).toMatchObject(
+        {
+          ok: false,
+          error: 'unknown_table',
+        },
+      )
       // Row-level security: the other tenant's pool cannot see this tenant's table.
-      expect(await issueTableToken(app, otherTenant, mine.id, publicKey)).toMatchObject({
+      expect(
+        await issueTableToken(app, seedAuthority(otherTenant), mine.id, publicKey),
+      ).toMatchObject({
         ok: false,
         error: 'unknown_table',
       })
-      expect(await retireTableToken(app, otherTenant, mine.id)).toMatchObject({
+      expect(await retireTableToken(app, seedAuthority(otherTenant), mine.id)).toMatchObject({
         ok: false,
         error: 'unknown_table',
       })
-      expect(await setTableName(app, otherTenant, mine.id, 'Hacked')).toMatchObject({
+      expect(await setTableName(app, seedAuthority(otherTenant), mine.id, 'Hacked')).toMatchObject({
         ok: false,
         error: 'unknown_table',
       })
@@ -343,19 +360,23 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
     it('sets, tidies and clears the name; a name of more than 40 characters is refused', async () => {
       const { venue } = await freshVenue([place('9301', '5')])
       const table = await byNum(venue, '5')
-      const set = await setTableName(app, tenant, table.id, '  VIP   corner  ')
+      const set = await setTableName(app, seedAuthority(tenant), table.id, '  VIP   corner  ')
       expect(set).toMatchObject({ ok: true, retired: [], table: { name: 'VIP corner' } })
-      expect(await setTableName(app, tenant, table.id, '   ')).toMatchObject({
+      expect(await setTableName(app, seedAuthority(tenant), table.id, '   ')).toMatchObject({
         ok: true,
         table: { name: null },
       })
-      expect(await setTableName(app, tenant, table.id, 'x'.repeat(41))).toMatchObject({
+      expect(
+        await setTableName(app, seedAuthority(tenant), table.id, 'x'.repeat(41)),
+      ).toMatchObject({
         ok: false,
         error: 'invalid_input',
       })
-      expect(await setTableName(app, tenant, table.id, 'x'.repeat(40))).toMatchObject({ ok: true })
+      expect(
+        await setTableName(app, seedAuthority(tenant), table.id, 'x'.repeat(40)),
+      ).toMatchObject({ ok: true })
       // The number is the till's: not for the manager to change on a till venue.
-      expect(await setTableNumber(app, tenant, table.id, '6')).toMatchObject({
+      expect(await setTableNumber(app, seedAuthority(tenant), table.id, '6')).toMatchObject({
         ok: false,
         error: 'from_till',
       })
@@ -366,14 +387,16 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
     it('hiding keeps the code but names its file for removal; showing brings the file back', async () => {
       const { venue } = await freshVenue([place('9321', '1')])
       const one = await byNum(venue, '1')
-      const issued = ok(await issueTableToken(app, tenant, one.id, publicKey))
+      const issued = ok(await issueTableToken(app, seedAuthority(tenant), one.id, publicKey))
       const codeHash = issued.table.codeHash as string
-      const hidden = ok(await setTableHidden(app, tenant, one.id, true))
+      const hidden = ok(await setTableHidden(app, seedAuthority(tenant), one.id, true))
       expect(hidden).toMatchObject({ retired: [codeHash], table: { hidden: true, codeHash } })
       expect((await loadTokenFiles(app, tenant, venue))?.files).toEqual([])
       // Hiding what is hidden changes nothing.
-      expect(await setTableHidden(app, tenant, one.id, true)).toMatchObject({ retired: [] })
-      const shown = ok(await setTableHidden(app, tenant, one.id, false))
+      expect(await setTableHidden(app, seedAuthority(tenant), one.id, true)).toMatchObject({
+        retired: [],
+      })
+      const shown = ok(await setTableHidden(app, seedAuthority(tenant), one.id, false))
       expect(shown).toMatchObject({ retired: [], table: { hidden: false, codeHash } })
       expect((await loadTokenFiles(app, tenant, venue))?.files.map((f) => f.codeHash)).toEqual([
         codeHash,
@@ -392,11 +415,23 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       const three = await byNum(venue, '3')
       const one = await byNum(venue, '1')
       // Table 3 first in A.
-      ok(await moveTable(app, tenant, { tableId: three.id, areaId: a.id, after: null }))
+      ok(
+        await moveTable(app, seedAuthority(tenant), {
+          tableId: three.id,
+          areaId: a.id,
+          after: null,
+        }),
+      )
       expect((await tablesOf(venue)).map((t) => t.number)).toEqual(['3', '1', '2', '4'])
       // Table 1 into B, after 4.
       const four = await byNum(venue, '4')
-      ok(await moveTable(app, tenant, { tableId: one.id, areaId: b.id, after: four.id }))
+      ok(
+        await moveTable(app, seedAuthority(tenant), {
+          tableId: one.id,
+          areaId: b.id,
+          after: four.id,
+        }),
+      )
       expect((await tablesOf(venue)).map((t) => [t.number, t.areaId === b.id])).toEqual([
         ['3', false],
         ['2', false],
@@ -405,7 +440,11 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       ])
       // After a table that is not in the area, or into an area of another venue: refused.
       expect(
-        await moveTable(app, tenant, { tableId: one.id, areaId: a.id, after: four.id }),
+        await moveTable(app, seedAuthority(tenant), {
+          tableId: one.id,
+          areaId: a.id,
+          after: four.id,
+        }),
       ).toMatchObject({
         ok: false,
         error: 'unknown_table',
@@ -413,17 +452,21 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       const { venue: other } = await freshVenue([place('1', '1', 'X')])
       const [x] = await areasOf(other)
       expect(
-        await moveTable(app, tenant, { tableId: one.id, areaId: x?.id ?? '', after: null }),
+        await moveTable(app, seedAuthority(tenant), {
+          tableId: one.id,
+          areaId: x?.id ?? '',
+          after: null,
+        }),
       ).toMatchObject({
         ok: false,
         error: 'unknown_area',
       })
       // Area B first.
-      ok(await moveArea(app, tenant, b.id, null))
+      ok(await moveArea(app, seedAuthority(tenant), b.id, null))
       expect((await areasOf(venue)).map((area) => area.name)).toEqual(['B', 'A'])
-      ok(await moveArea(app, tenant, b.id, a.id))
+      ok(await moveArea(app, seedAuthority(tenant), b.id, a.id))
       expect((await areasOf(venue)).map((area) => area.name)).toEqual(['A', 'B'])
-      expect(await moveArea(app, tenant, b.id, x?.id ?? '')).toMatchObject({
+      expect(await moveArea(app, seedAuthority(tenant), b.id, x?.id ?? '')).toMatchObject({
         ok: false,
         error: 'unknown_area',
       })
@@ -431,16 +474,18 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
 
     it('hiding an area names the codes of its tables for removal and keeps them', async () => {
       const { venue } = await freshVenue([place('1', '1', 'A'), place('2', '2', 'A')])
-      ok(await issueAllTableTokens(app, tenant, venue, publicKey))
+      ok(await issueAllTableTokens(app, seedAuthority(tenant), venue, publicKey))
       const tokens = (await tablesOf(venue)).map((t) => t.codeHash as string).sort()
       const [a] = await areasOf(venue)
       if (!a) throw new Error('no area')
-      expect(ok(await setAreaHidden(app, tenant, a.id, true)).retired).toEqual(tokens)
+      expect(ok(await setAreaHidden(app, seedAuthority(tenant), a.id, true)).retired).toEqual(
+        tokens,
+      )
       expect((await loadTokenFiles(app, tenant, venue))?.files).toEqual([])
       expect((await tablesOf(venue)).map((t) => t.codeHash as string).sort()).toEqual(tokens)
-      expect(ok(await setAreaHidden(app, tenant, a.id, false)).retired).toEqual([])
+      expect(ok(await setAreaHidden(app, seedAuthority(tenant), a.id, false)).retired).toEqual([])
       expect((await loadTokenFiles(app, tenant, venue))?.files).toHaveLength(2)
-      expect(await renameArea(app, tenant, a.id, ' ')).toMatchObject({
+      expect(await renameArea(app, seedAuthority(tenant), a.id, ' ')).toMatchObject({
         ok: false,
         error: 'invalid_input',
       })
@@ -456,12 +501,12 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
         place('9404', '4'),
       ])
       const two = await byNum(venue, '2')
-      const existing = ok(await issueTableToken(app, tenant, two.id, publicKey))
+      const existing = ok(await issueTableToken(app, seedAuthority(tenant), two.id, publicKey))
 
       // Table 4 goes missing (a complete pull that does not list it): its table stays.
       await pull(venueBid, [place('9401', '1'), place('9402', '2'), place('9403', null)])
 
-      const result = await issueAllTableTokens(app, tenant, venue, publicKey)
+      const result = await issueAllTableTokens(app, seedAuthority(tenant), venue, publicKey)
       expect(result).toMatchObject({ ok: true, venueId: venue, issued: 2, skippedNoLabel: 0 })
       const tables = await tablesOf(venue)
       expect(tables.find((table) => table.number === '1')?.codeHash).toMatch(HASH)
@@ -473,18 +518,24 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       })
 
       // Nothing left to do: asking again changes nothing.
-      expect(await issueAllTableTokens(app, tenant, venue, publicKey)).toMatchObject({
-        ok: true,
-        issued: 0,
-        skippedNoLabel: 0,
-      })
+      expect(await issueAllTableTokens(app, seedAuthority(tenant), venue, publicKey)).toMatchObject(
+        {
+          ok: true,
+          issued: 0,
+          skippedNoLabel: 0,
+        },
+      )
     })
 
     it('refuses a malformed venue id, and a venue of another tenant', async () => {
-      expect(await issueAllTableTokens(app, tenant, 'vn_nope', publicKey)).toMatchObject({
+      expect(
+        await issueAllTableTokens(app, seedAuthority(tenant), 'vn_nope', publicKey),
+      ).toMatchObject({
         error: 'invalid_input',
       })
-      expect(await issueAllTableTokens(app, tenant, otherVenueId, publicKey)).toMatchObject({
+      expect(
+        await issueAllTableTokens(app, seedAuthority(tenant), otherVenueId, publicKey),
+      ).toMatchObject({
         ok: false,
         error: 'unknown_venue',
       })
@@ -498,9 +549,9 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
         place('9502', '8'),
         place('9503', null),
       ])
-      await issueAllTableTokens(app, tenant, venue, publicKey)
+      await issueAllTableTokens(app, seedAuthority(tenant), venue, publicKey)
       const eight = await byNum(venue, '8')
-      await setTableName(app, tenant, eight.id, 'VIP 3')
+      await setTableName(app, seedAuthority(tenant), eight.id, 'VIP 3')
 
       const files = await loadTokenFiles(app, tenant, venue)
       expect(files?.venueSlug).toMatch(/^tables-venue-\d+-[0-9a-f]{8}$/)
@@ -521,7 +572,7 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
   describe('a table the till deletes', () => {
     it('keeps its code while it is only missing, loses it when deleted, and the code comes back to be removed', async () => {
       const { venue, bid: venueBid } = await freshVenue([place('9601', '1'), place('9602', '2')])
-      await issueAllTableTokens(app, tenant, venue, publicKey)
+      await issueAllTableTokens(app, seedAuthority(tenant), venue, publicKey)
       const two = await byNum(venue, '2')
       const token = two.codeHash as string
 
@@ -552,7 +603,7 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       expect(rows[0]?.archivedAt).toBeInstanceOf(Date)
       expect((await tablesOf(venue)).map((table) => table.number)).toEqual(['1'])
       expect((await loadTokenFiles(app, tenant, venue))?.files).toHaveLength(1)
-      expect(await issueTableToken(app, tenant, two.id, publicKey)).toMatchObject({
+      expect(await issueTableToken(app, seedAuthority(tenant), two.id, publicKey)).toMatchObject({
         ok: false,
         error: 'unknown_table',
       })
@@ -568,57 +619,75 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       const venue = (
         await provisionVenue(app, tenant, { name: 'By hand', slug: testSlug('by-hand') })
       ).id
-      const garden = ok(await createArea(app, tenant, venue, '  Garden  '))
+      const garden = ok(await createArea(app, seedAuthority(tenant), venue, '  Garden  '))
       expect(garden.area).toMatchObject({ name: 'Garden', fromTill: false, hidden: false })
-      const patio = ok(await createArea(app, tenant, venue, 'Patio'))
+      const patio = ok(await createArea(app, seedAuthority(tenant), venue, 'Patio'))
       expect((await areasOf(venue)).map((area) => area.name)).toEqual(['Garden', 'Patio'])
 
       const one = ok(
-        await createTable(app, tenant, { areaId: garden.area.id, name: null, number: '1' }),
+        await createTable(app, seedAuthority(tenant), {
+          areaId: garden.area.id,
+          name: null,
+          number: '1',
+        }),
       )
       const bar = ok(
-        await createTable(app, tenant, { areaId: garden.area.id, name: 'Bar', number: null }),
+        await createTable(app, seedAuthority(tenant), {
+          areaId: garden.area.id,
+          name: 'Bar',
+          number: null,
+        }),
       )
       expect(one.table).toMatchObject({ number: '1', name: null, hidden: false, codeHash: null })
       expect(bar.table).toMatchObject({ number: null, name: 'Bar' })
       expect((await tablesOf(venue)).map((t) => t.id)).toEqual([one.table.id, bar.table.id])
       expect(
-        await createTable(app, tenant, { areaId: garden.area.id, name: ' ', number: null }),
+        await createTable(app, seedAuthority(tenant), {
+          areaId: garden.area.id,
+          name: ' ',
+          number: null,
+        }),
       ).toMatchObject({
         ok: false,
         error: 'no_label',
       })
       // A table with no number cannot lose its name; given a number it can.
-      expect(await setTableName(app, tenant, bar.table.id, null)).toMatchObject({
+      expect(await setTableName(app, seedAuthority(tenant), bar.table.id, null)).toMatchObject({
         ok: false,
         error: 'no_label',
       })
-      ok(await setTableNumber(app, tenant, bar.table.id, '7'))
-      expect(ok(await setTableName(app, tenant, bar.table.id, null)).table).toMatchObject({
+      ok(await setTableNumber(app, seedAuthority(tenant), bar.table.id, '7'))
+      expect(
+        ok(await setTableName(app, seedAuthority(tenant), bar.table.id, null)).table,
+      ).toMatchObject({
         name: null,
         number: '7',
       })
-      expect(await setTableNumber(app, tenant, bar.table.id, null)).toMatchObject({
+      expect(await setTableNumber(app, seedAuthority(tenant), bar.table.id, null)).toMatchObject({
         ok: false,
         error: 'no_label',
       })
 
-      ok(await issueAllTableTokens(app, tenant, venue, publicKey))
+      ok(await issueAllTableTokens(app, seedAuthority(tenant), venue, publicKey))
       const oneToken = (await byNum(venue, '1')).codeHash as string
       const sevenToken = (await byNum(venue, '7')).codeHash as string
-      const deleted = ok(await deleteTable(app, tenant, one.table.id))
+      const deleted = ok(await deleteTable(app, seedAuthority(tenant), one.table.id))
       expect(deleted.retired).toEqual([oneToken])
       expect((await tablesOf(venue)).map((t) => t.number)).toEqual(['7'])
-      const gone = ok(await deleteArea(app, tenant, garden.area.id))
+      const gone = ok(await deleteArea(app, seedAuthority(tenant), garden.area.id))
       expect(gone.retired).toEqual([sevenToken])
       expect((await areasOf(venue)).map((area) => area.id)).toEqual([patio.area.id])
       expect(await tablesOf(venue)).toEqual([])
-      expect(await deleteTable(app, tenant, bar.table.id)).toMatchObject({
+      expect(await deleteTable(app, seedAuthority(tenant), bar.table.id)).toMatchObject({
         ok: false,
         error: 'unknown_table',
       })
       expect(
-        await createTable(app, tenant, { areaId: garden.area.id, name: null, number: '2' }),
+        await createTable(app, seedAuthority(tenant), {
+          areaId: garden.area.id,
+          name: null,
+          number: '2',
+        }),
       ).toMatchObject({
         ok: false,
         error: 'unknown_area',
@@ -630,139 +699,18 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       const [hall] = await areasOf(venue)
       const one = await byNum(venue, '1')
       const refused = { ok: false, error: 'from_till' }
-      expect(await createArea(app, tenant, venue, 'Mine')).toMatchObject(refused)
+      expect(await createArea(app, seedAuthority(tenant), venue, 'Mine')).toMatchObject(refused)
       expect(
-        await createTable(app, tenant, { areaId: hall?.id ?? '', name: null, number: '2' }),
+        await createTable(app, seedAuthority(tenant), {
+          areaId: hall?.id ?? '',
+          name: null,
+          number: '2',
+        }),
       ).toMatchObject(refused)
-      expect(await deleteTable(app, tenant, one.id)).toMatchObject(refused)
-      expect(await deleteArea(app, tenant, hall?.id ?? '')).toMatchObject(refused)
-      expect(await setTableNumber(app, tenant, one.id, '2')).toMatchObject(refused)
+      expect(await deleteTable(app, seedAuthority(tenant), one.id)).toMatchObject(refused)
+      expect(await deleteArea(app, seedAuthority(tenant), hall?.id ?? '')).toMatchObject(refused)
+      expect(await setTableNumber(app, seedAuthority(tenant), one.id, '2')).toMatchObject(refused)
       expect(await tablesOf(venue)).toHaveLength(1)
-    })
-  })
-
-  describe('the venue’s QR setting', () => {
-    it('saves "our link" with a base address, then the venue’s own pattern, keeping both and the other settings', async () => {
-      const { venue } = await freshVenue([])
-      // Another setting must survive.
-      const services = await setGuestFeatures(app, tenant, {
-        venueId: venue as never,
-        features: DEFAULT_GUEST_FEATURES,
-      })
-      expect(services).toEqual(DEFAULT_GUEST_FEATURES)
-
-      const ours = await setVenueQrSettings(app, tenant, {
-        venueId: venue as never,
-        mode: 'ours',
-        baseUrl: ' http://192.168.1.20:3000/ ',
-        ownPattern: null,
-      })
-      expect(ours).toEqual({
-        ok: true,
-        qr: { mode: 'ours', base_url: 'http://192.168.1.20:3000' },
-      })
-
-      const own = await setVenueQrSettings(app, tenant, {
-        venueId: venue as never,
-        mode: 'own',
-        baseUrl: 'http://192.168.1.20:3000',
-        ownPattern: 'https://menu.club.bg/t/{token}',
-      })
-      expect(own).toMatchObject({ ok: true, qr: { mode: 'own' } })
-
-      const [row] = await withTenant(app, tenant, (tx) =>
-        tx.select().from(venues).where(eq(venues.id, venue)),
-      )
-      expect(row?.settings).toMatchObject({
-        guest_features: DEFAULT_GUEST_FEATURES,
-        qr: {
-          mode: 'own',
-          base_url: 'http://192.168.1.20:3000',
-          own_pattern: 'https://menu.club.bg/t/{token}',
-        },
-      })
-      const resolved = readVenueQr(row?.settings, 'http://localhost:3000')
-      expect(qrAddress(resolved, 'fake_table_code_000001')).toBe(
-        'https://menu.club.bg/t/fake_table_code_000001',
-      )
-
-      // Back to ours with the default base address: the pattern is kept.
-      const back = await setVenueQrSettings(app, tenant, {
-        venueId: venue as never,
-        mode: 'ours',
-        baseUrl: null,
-        ownPattern: 'https://menu.club.bg/t/{token}',
-      })
-      expect(back).toEqual({
-        ok: true,
-        qr: { mode: 'ours', own_pattern: 'https://menu.club.bg/t/{token}' },
-      })
-    })
-
-    it('refuses an unusable address and says which one and why; nothing is saved', async () => {
-      const { venue } = await freshVenue([])
-      const refused = [
-        {
-          input: { mode: 'ours', baseUrl: 'club.bg', ownPattern: null },
-          field: 'baseUrl',
-          problem: 'not_a_url',
-        },
-        {
-          input: { mode: 'ours', baseUrl: 'http://club.bg', ownPattern: null },
-          field: 'baseUrl',
-          problem: 'not_https',
-        },
-        {
-          input: { mode: 'own', baseUrl: null, ownPattern: 'https://club.bg/t/' },
-          field: 'ownPattern',
-          problem: 'missing_token',
-        },
-        {
-          input: { mode: 'own', baseUrl: null, ownPattern: 'http://club.bg/t/{token}' },
-          field: 'ownPattern',
-          problem: 'not_https',
-        },
-        {
-          input: { mode: 'own', baseUrl: null, ownPattern: null },
-          field: 'ownPattern',
-          problem: 'empty',
-        },
-      ] as const
-      for (const { input, field, problem } of refused) {
-        const result = await setVenueQrSettings(app, tenant, { venueId: venue as never, ...input })
-        expect(result).toMatchObject({ ok: false, error: 'invalid_input', field, problem })
-      }
-      const [row] = await withTenant(app, tenant, (tx) =>
-        tx.select().from(venues).where(eq(venues.id, venue)),
-      )
-      expect(row?.settings).not.toHaveProperty('qr')
-    })
-
-    it('refuses a malformed venue, an unknown mode and a venue of another tenant', async () => {
-      expect(
-        await setVenueQrSettings(app, tenant, {
-          venueId: 'vn_nope' as never,
-          mode: 'ours',
-          baseUrl: null,
-          ownPattern: null,
-        }),
-      ).toMatchObject({ ok: false, error: 'invalid_input' })
-      expect(
-        await setVenueQrSettings(app, tenant, {
-          venueId: venueId as never,
-          mode: 'sideways' as never,
-          baseUrl: null,
-          ownPattern: null,
-        }),
-      ).toMatchObject({ ok: false, error: 'invalid_input' })
-      expect(
-        await setVenueQrSettings(app, tenant, {
-          venueId: otherVenueId as never,
-          mode: 'ours',
-          baseUrl: null,
-          ownPattern: null,
-        }),
-      ).toMatchObject({ ok: false, error: 'unknown_venue' })
     })
   })
 
