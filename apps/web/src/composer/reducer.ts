@@ -9,8 +9,7 @@
 
 import type { Locale, LocalizedText, NodeId, SectionLayout } from '@restro/core'
 
-import type { KeyedId } from './plan'
-import type { ItemsMove } from './undo'
+import type { ItemsMove, KeyedId } from './plan'
 import type {
   ComposerItem,
   ComposerPlacement,

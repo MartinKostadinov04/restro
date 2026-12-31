@@ -10,6 +10,7 @@
 import { type NodeId, sortKeysBetween } from '@restro/core'
 
 import type { RestoredPlacement, RestoredSection } from './ops'
+import type { ItemsMove } from './plan'
 import type { ComposerOp } from './reducer'
 import { descendantsOf } from './tree'
 import type { ComposerItem, ComposerSection, ComposerView } from './view-model'
@@ -98,17 +99,6 @@ export function itemMoveStands(view: ComposerView, move: ItemMove): boolean {
 }
 
 // --- moving several items at once (#1450) --------------------------------------------------------
-
-/**
- * Several items from one section (`null` = Unsorted) to another, as `moveItemsAction` is called:
- * `place` are the keys written in the target, `remove` the items taken out of the source.
- */
-export interface ItemsMove {
-  readonly fromSectionId: NodeId | null
-  readonly toSectionId: NodeId | null
-  readonly place: readonly { readonly id: NodeId; readonly key: string }[]
-  readonly remove: readonly NodeId[]
-}
 
 /**
  * The move of `itemIds`, given in the order their list has them: they go after what is in the
