@@ -18,13 +18,14 @@ export async function TagsSubtab({
   venue: Venue
   menu?: unknown
 }) {
-  const { data, menuId, locales } = await loadTagsData(tenantId, venue, menu)
+  const { data, menuId, locales, shownLocales } = await loadTagsData(tenantId, venue, menu)
   return (
     <TagsView
       venueId={venue.id}
       menuId={menuId}
       data={data}
       locales={locales}
+      shownLocales={shownLocales}
       canEdit={canEditMenu(role)}
       features={readGuestFeatures(venue.settings)}
       canSwitchFilter={canManageIntegration(role)}

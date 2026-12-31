@@ -1,4 +1,4 @@
-import { LOCALES, type MenuSnapshot } from '@restro/core'
+import { LOCALES, type Locale, type MenuSnapshot } from '@restro/core'
 import { describe, expect, it, vi } from 'vitest'
 
 import { fixture, fixtureId, snapshotFromSpec } from '../testing'
@@ -664,9 +664,123 @@ describe('tags, dietary labels and badges', () => {
     const [negroni] = items(view)
     expect(negroni?.tags.map((tag) => [tag.id, tag.label.text, tag.label.lang])).toEqual([
       [fixtureId('tg', 1), 'Фирмено', 'bg_BG'],
-      [fixtureId('tg', 2), 'Spicy', 'en_US'],
     ])
-    expect(view.filters.tags.map((tag) => tag.label.text)).toEqual(['Фирмено', 'Spicy'])
+    expect(view.filters.tags.map((tag) => tag.label.text)).toEqual(['Фирмено'])
+  })
+
+  describe('a tag shows only its name in the language the guest reads (D220)', () => {
+    const BOTH = fixtureId('tg', 11)
+    const ENGLISH = fixtureId('tg', 12)
+    /** Named only in a language guests cannot choose on this menu. */
+    const NEITHER = fixtureId('tg', 13)
+    const BLANK = fixtureId('tg', 14)
+    const all = [BOTH, ENGLISH, NEITHER, BLANK]
+    const tagged = (spec: Partial<Parameters<typeof snapshotFromSpec>[0]> = {}) =>
+      tiny({
+        tags: {
+          [BOTH]: bgen('Домашно', 'Homemade'),
+          [ENGLISH]: { en_US: 'Seasonal' },
+          [NEITHER]: { de_DE: 'Hausgemacht' },
+          [BLANK]: { bg_BG: '  ', en_US: 'Local' },
+        },
+        sections: [
+          {
+            title: bgen('Напитки', 'Drinks'),
+            items: [{ name: bgen('Вода', 'Water'), tags: all }, { name: bgen('Сок', 'Juice') }],
+          },
+        ],
+        ...spec,
+      })
+    const viewIn = (locale: Locale, snapshot = tagged()) =>
+      buildViewModel(snapshot, null, { locale, now: WEDNESDAY })
+    const names = (tags: readonly { readonly label: { readonly text: string } }[] = []) =>
+      tags.map((tag) => tag.label.text)
+
+    it('on the item and in the filter, in each language of the menu', () => {
+      const bg = viewIn('bg_BG')
+      expect(names(items(bg)[0]?.tags)).toEqual(['Домашно'])
+      expect(names(bg.filters.tags)).toEqual(['Домашно'])
+      const en = viewIn('en_US')
+      expect(names(items(en)[0]?.tags)).toEqual(['Homemade', 'Seasonal', 'Local'])
+      expect(names(en.filters.tags)).toEqual(['Homemade', 'Seasonal', 'Local'])
+    })
+
+    it('among the badges', () => {
+      const snapshot = tagged()
+      for (const item of Object.values(snapshot.items)) {
+        item.badges = [...item.tags]
+        item.tags = []
+      }
+      expect(names(items(viewIn('bg_BG', snapshot))[0]?.badges)).toEqual(['Домашно'])
+      expect(names(items(viewIn('en_US', snapshot))[0]?.badges)).toEqual([
+        'Homemade',
+        'Seasonal',
+        'Local',
+      ])
+    })
+
+    it('never as a badge when the item carries the tag too', () => {
+      const snapshot = tagged()
+      for (const item of Object.values(snapshot.items)) item.badges = [...item.tags]
+      expect(items(viewIn('bg_BG', snapshot))[0]?.badges).toEqual([])
+    })
+
+    it("in the menu's main language when the guest's own is not on the menu", () => {
+      const view = viewIn('de_DE')
+      expect(view.locale).toBe('bg_BG')
+      expect(names(items(view)[0]?.tags)).toEqual(['Домашно'])
+    })
+
+    it('leaves no filter when no tag and no dietary label is left in that language', () => {
+      const snapshot = tagged({
+        sections: [
+          {
+            title: bgen('Напитки', 'Drinks'),
+            items: [{ name: bgen('Вода', 'Water'), tags: [ENGLISH, NEITHER] }],
+          },
+        ],
+      })
+      expect(viewIn('en_US', snapshot).features.filters).toBe(true)
+      expect(viewIn('bg_BG', snapshot).filters).toEqual({ tags: [], dietary: [] })
+      expect(viewIn('bg_BG', snapshot).features.filters).toBe(false)
+    })
+
+    it('leaves every other name with its text in another language', () => {
+      const only = (text: string) => ({ en_US: text })
+      const snapshot = tagged({
+        fieldTypes: { origin: { type: 'short_text', label: only('Origin'), unit: null } },
+        sections: [
+          {
+            title: only('Drinks'),
+            items: [
+              {
+                name: only('Water'),
+                description: only('Still'),
+                tags: [ENGLISH],
+                dietary: ['vegan'],
+                allergens: ['milk'],
+                fields: { origin: 'Rila' },
+                groups: [
+                  { name: only('Size'), min: 0, max: 1, options: [{ name: only('Large') }] },
+                ],
+              },
+            ],
+          },
+        ],
+      })
+      const view = viewIn('bg_BG', snapshot)
+      const [water] = items(view)
+      const english = (text: string) => ({ text, lang: 'en_US' })
+      expect(view.sections[0]?.title).toMatchObject(english('Drinks'))
+      expect(water?.name).toMatchObject(english('Water'))
+      expect(water?.description).toMatchObject(english('Still'))
+      expect(water?.extraFields[0]?.label).toMatchObject(english('Origin'))
+      expect(water?.modifierGroups[0]?.name).toMatchObject(english('Size'))
+      expect(water?.modifierGroups[0]?.options[0]?.name).toMatchObject(english('Large'))
+      expect(water?.dietary.map((one) => one.label.text)).toEqual(['Веган'])
+      expect(water?.allergens).toHaveLength(1)
+      expect(water?.tags).toEqual([])
+    })
   })
 
   it("passes each tag's colour and lists the tags in the venue's order (#817)", () => {
@@ -678,15 +792,15 @@ describe('tags, dietary labels and badges', () => {
       ...f.snapshot,
       tags: {
         ...f.snapshot.tags,
-        // The venue puts Spicy first, although the menu reads Фирмено first.
+        // The venue puts Spicy first, although the menu reads Signature first.
         [first]: { ...tags[first]!, color: 'accent', order: 1 },
         [second]: { ...tags[second]!, color: 'border', order: 0 },
       },
     }
-    const view = buildViewModel(snapshot, f.overlay, { ...f.context, locale: 'bg_BG' })
+    const view = buildViewModel(snapshot, f.overlay, { ...f.context, locale: 'en_US' })
     expect(view.filters.tags.map((tag) => [tag.label.text, tag.color])).toEqual([
       ['Spicy', 'border'],
-      ['Фирмено', 'accent'],
+      ['Signature', 'accent'],
     ])
     // An item keeps its own tags in the order the item lists them.
     expect(items(view)[0]?.tags.map((tag) => tag.color)).toEqual(['accent', 'border'])
@@ -699,10 +813,10 @@ describe('tags, dietary labels and badges', () => {
     )
     const view = buildViewModel({ ...f.snapshot, tags }, f.overlay, {
       ...f.context,
-      locale: 'bg_BG',
+      locale: 'en_US',
     })
     expect(view.filters.tags.map((tag) => [tag.label.text, tag.color])).toEqual([
-      ['Фирмено', null],
+      ['Signature', null],
       ['Spicy', null],
     ])
   })

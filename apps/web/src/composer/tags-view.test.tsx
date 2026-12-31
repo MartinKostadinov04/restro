@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The Studio's Tags view (D217): the tags, the chosen tag and its items, "Add items", and the Undo
 // of each single write. The writes are server actions, replaced by spies.
-import type { GuestFeatures } from '@restro/core'
+import type { GuestFeatures, Locale, LocalizedText } from '@restro/core'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
@@ -51,10 +51,15 @@ function setup({
   canEdit = true,
   made = makeTagsData(),
   locale = 'en',
+  languages = ['bg_BG', 'en_US'],
+  shown = languages,
 }: {
   canEdit?: boolean
   made?: ReturnType<typeof makeTagsData>
   locale?: 'en' | 'bg'
+  languages?: readonly Locale[]
+  /** The languages guests see. */
+  shown?: readonly Locale[]
 } = {}) {
   const user = userEvent.setup()
   const view = (data: typeof made.data) => (
@@ -62,7 +67,8 @@ function setup({
       venueId={VENUE}
       menuId={made.view.menuId}
       data={data}
-      locales={['bg_BG', 'en_US']}
+      locales={languages}
+      shownLocales={shown}
       canEdit={canEdit}
       features={FEATURES}
       canSwitchFilter={canEdit}
@@ -86,6 +92,121 @@ function undo() {
   const action = options?.action as unknown as { onClick: () => void }
   action.onClick()
 }
+
+describe('a tag without a name in a language of the menu (D220)', () => {
+  /** The first tag with this name, over the others, which have every name. */
+  function withLabel(label: LocalizedText, archived = false) {
+    const made = makeTagsData()
+    const [first, ...rest] = made.data.tags
+    if (!first) throw new Error('no tag')
+    const every = { bg_BG: 'Б', en_US: 'E', de_DE: 'D', fr_FR: 'F' }
+    const tags = [
+      { ...first, label, archived },
+      ...rest.map((tag) => ({ ...tag, label: { ...every, ...tag.label } })),
+    ]
+    return { ...made, data: { ...made.data, tags } }
+  }
+  const gaps = () => screen.queryAllByTestId('tag-gap').map((node) => node.textContent)
+  const four = ['bg_BG', 'en_US', 'de_DE', 'fr_FR'] as const
+
+  it('warns on its line, and in the chosen tag says who does not see it', () => {
+    setup({ made: withLabel({ bg_BG: 'Люто' }) })
+    const [line, ...others] = screen.getAllByTestId('tag-row')
+    expect(within(line as HTMLElement).getByTestId('tag-gap').textContent).toBe(
+      'Not translated into English',
+    )
+    for (const other of others) expect(within(other).queryByTestId('tag-gap')).toBeNull()
+    expect(within(detail()).getByTestId('tag-gap').textContent).toBe(
+      "Guests who read in English don't see this tag.",
+    )
+  })
+
+  it('names every language it lacks, in Bulgarian, to a person who may only read too', () => {
+    setup({ made: withLabel({ bg_BG: 'Люто' }), locale: 'bg', languages: four, canEdit: false })
+    expect(gaps()).toEqual([
+      'Няма превод на английски, немски и френски',
+      'Гостите, които четат на английски, немски и френски, не виждат този таг.',
+    ])
+  })
+
+  it('says it in the picker of a phone, and the picker itself shows the name alone', async () => {
+    const { user } = setup({ made: withLabel({ bg_BG: 'Люто' }) })
+    expect(screen.getByTestId('tag-select').textContent).toBe('Люто (1)')
+    screen.getByTestId('tag-select').focus()
+    await user.keyboard('{Enter}')
+    const [first, second] = await screen.findAllByRole('option')
+    expect(first?.textContent).toBe('Люто (1)Not translated into English')
+    expect(within(second as HTMLElement).queryByTestId('tag-gap')).toBeNull()
+  })
+
+  it('is there in a menu of one language for a tag named only in a language that was removed', () => {
+    setup({ made: withLabel({ en_US: 'Hot' }), languages: ['bg_BG'] })
+    expect(gaps()).toEqual([
+      'Not translated into Bulgarian',
+      "Guests who read in Bulgarian don't see this tag.",
+    ])
+  })
+
+  it('goes when the name shown is saved as it is, for a tag spelled the same in both', async () => {
+    // Held open, as below: the new name is there while it is saving.
+    let saved = () => {}
+    vi.mocked(actions.updateTagAction).mockImplementationOnce(
+      () => new Promise((resolve) => (saved = () => resolve({ ok: true }))),
+    )
+    const { user, ids } = setup({ made: withLabel({ en_US: 'BBQ' }), languages: ['bg_BG'] })
+    expect(gaps()).toHaveLength(2)
+    await user.click(screen.getByTestId('tag-pencil'))
+    expect((screen.getByTestId('tag-rename-input') as HTMLInputElement).value).toBe('BBQ')
+    await user.click(screen.getByTestId('tag-rename-save'))
+    await waitFor(() => expect(gaps()).toEqual([]))
+    expect(actions.updateTagAction).toHaveBeenCalledWith({
+      venueId: VENUE,
+      id: ids.signature,
+      label: { en_US: 'BBQ', bg_BG: 'BBQ' },
+    })
+    saved()
+  })
+
+  it('has nothing to write when a name in the language on screen is saved unchanged', async () => {
+    const { user } = setup({ made: withLabel({ bg_BG: 'Люто', en_US: 'Hot' }) })
+    await user.click(screen.getByTestId('tag-pencil'))
+    await user.click(screen.getByTestId('tag-rename-save'))
+    await waitFor(() => expect(screen.queryByTestId('tag-rename')).toBeNull())
+    expect(actions.updateTagAction).not.toHaveBeenCalled()
+  })
+
+  it('goes with the name that was missing', async () => {
+    // Held open: the props of this test never change, so the new name is there while it is saving.
+    let saved = () => {}
+    vi.mocked(actions.updateTagAction).mockImplementationOnce(
+      () => new Promise((resolve) => (saved = () => resolve({ ok: true }))),
+    )
+    const { user } = setup({ made: withLabel({ bg_BG: 'Люто' }) })
+    expect(gaps()).toHaveLength(2)
+    await user.click(screen.getByTestId('tag-names'))
+    const panel = await screen.findByTestId('names-panel')
+    await user.type(panel.querySelector('input[lang=en]') as HTMLInputElement, 'Hot')
+    await user.click(within(panel).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(gaps()).toEqual([]))
+    saved()
+  })
+
+  it.each([
+    ['a tag with every name', { bg_BG: 'Люто', en_US: 'Hot' }, false, undefined, undefined],
+    ['an archived tag', { bg_BG: 'Люто' }, true, undefined, undefined],
+    ['a tag with a name in the only language', { bg_BG: 'Люто' }, false, ['bg_BG'], undefined],
+    ['a language guests do not see yet', { bg_BG: 'Люто' }, false, ['bg_BG', 'de_DE'], ['bg_BG']],
+  ] as const)('is not there for %s', async (_name, label, archived, languages, shown) => {
+    const { user } = setup({ made: withLabel(label, archived), languages, shown })
+    if (archived) {
+      await user.click(screen.getByTestId('tag-archived-fold'))
+      const line = within(screen.getByTestId('tag-archived-list')).getByText('Люто')
+      await user.click(line)
+      expect(within(detail()).getByRole('heading', { level: 2 }).textContent).toBe('Люто')
+    }
+    expect(gaps()).toEqual([])
+  })
+})
 
 describe('the list of tags', () => {
   it('names a tag that has no name in the main language, never an empty line (D218)', () => {
@@ -266,6 +387,18 @@ describe('the chosen tag', () => {
     await user.click(screen.getByTestId('tag-names'))
     expect(screen.getByTestId('names-panel')).toBeTruthy()
   })
+
+  it.each(['en', 'bg'] as const)(
+    'promises no other name for an empty field in %s (D220)',
+    async (locale) => {
+      const { user } = setup({ locale })
+      await user.click(screen.getByTestId('tag-names'))
+      const panel = await screen.findByTestId('names-panel')
+      // The name stands in its fields only: no line says that guests see it in place of a missing one.
+      expect(within(panel).getAllByDisplayValue('Signature')).not.toHaveLength(0)
+      expect(panel.textContent).not.toContain('Signature')
+    },
+  )
 
   it('takes the tag off an item with one tap and Undo, focus moving on', async () => {
     const made = makeTagsData()
