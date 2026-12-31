@@ -226,9 +226,9 @@ describe('the switches of both facts', () => {
     )
     expect(declared(EMPTIES).capabilities.closeEmptyBill).toBe(true)
     expect(declared(EMPTIES).closeEmptyBill).toBeTypeOf('function')
-    expect(
-      declared({ closeRefusesChangedBill: true }).capabilities.closeRefusesChangedBill,
-    ).toBe(true)
+    expect(declared({ closeRefusesChangedBill: true }).capabilities.closeRefusesChangedBill).toBe(
+      true,
+    )
   })
 
   it('refuses the switches that contradict each other', () => {
@@ -265,9 +265,10 @@ describe('the connector over them', () => {
     expect(
       await harness.connector.closeEmptyBill?.(ctx, { bill: opened, table, ref: 'locked' }),
     ).toMatchObject({ kind: 'refused', refusal: { code: 'bill_locked', scope: 'bill' } })
-    expect(
-      await harness.connector.closeEmptyBill?.(ctx, { bill: posRef('no-bill'), table, ref: 'x' }),
-    ).not.toMatchObject({ kind: 'done' })
+    // Not a refusal: a bill the POS never had is a mistake here, and says so loudly.
+    await expect(
+      harness.connector.closeEmptyBill?.(ctx, { bill: posRef('no-bill'), table, ref: 'x' }),
+    ).rejects.toThrow('undefined behaviour')
     expect(bill.state).toBe('open')
   })
 })

@@ -4,14 +4,25 @@
 //   - `serviceReadSuite(harness)`: the waiter-action guard, the probe (writes nothing) and the
 //     read checks; every connector, including one that only reads its recordings so far;
 //   - `serviceConnectorSuite(harness)`: all of the above plus the write checks, for a connector
-//     that implements the whole interface (the simulated POS, #68).
+//     that implements the whole interface (the simulated POS, #68), the checks on closing bills
+//     among them (`checks-close.ts`, D221): an emptied bill, a changed bill, a guests' own table.
 //
 // A check whose capability is not declared checks the declared fallback instead; a check the
 // harness cannot feed (no table scenario) is registered as a todo with the harness's reason, so a
 // gap shows in the test report rather than passing silently.
 
 import { describe, expect, it } from 'vitest'
-
+import {
+  changedBillCheck,
+  changedBillUndeclaredCheck,
+  closeBillWithLinesCheck,
+  closeEmptyBillAgainCheck,
+  closeEmptyBillCheck,
+  closeEmptyBillNoAnswerCheck,
+  closeEmptyBillWrongTableCheck,
+  emptiedBillCheck,
+  ownTableCloseCheck,
+} from './checks-close'
 import {
   availabilityCheck,
   type Check,
@@ -25,17 +36,6 @@ import {
   tableCheck,
   tableFailedPartCheck,
 } from './checks-read'
-import {
-  changedBillCheck,
-  changedBillUndeclaredCheck,
-  closeBillWithLinesCheck,
-  closeEmptyBillAgainCheck,
-  closeEmptyBillCheck,
-  closeEmptyBillNoAnswerCheck,
-  closeEmptyBillWrongTableCheck,
-  emptiedBillCheck,
-  ownTableCloseCheck,
-} from './checks-close'
 import {
   advanceOnCloseCheck,
   closedBillCheck,

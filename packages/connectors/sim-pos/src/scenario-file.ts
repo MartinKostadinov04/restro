@@ -110,6 +110,11 @@ const FaultSchema: z.ZodType<SimFault> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('waiterRoundSlipsIn'), identical: z.boolean() }),
   z.strictObject({ kind: z.literal('waiterVoidsLine') }),
   z.strictObject({ kind: z.literal('waiterClosesBill'), bill: Id.optional() }),
+  z.strictObject({
+    kind: z.literal('waiterChangesBill'),
+    bill: Id.optional(),
+    change: z.enum(['free_line', 'swapped_line']),
+  }),
   z.strictObject({ kind: z.literal('noReceipt') }),
 ]) as z.ZodType<SimFault>
 
@@ -124,6 +129,7 @@ const RULE_TARGETS = [
   'moveRows',
   'voidRow',
   'closeBill',
+  'closeEmptyBill',
   'sale',
   'read',
   'write',

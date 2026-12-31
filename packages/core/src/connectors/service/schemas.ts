@@ -65,6 +65,17 @@ export const REFUSAL_CODES = [
   /** The step was already done (a second close of the same bill). */
   'already_done',
   /**
+   * The bill is no longer the one Restro read (D221, #1465): its lines, its total or what is paid
+   * against it differ from `billAsRead` on a close, or, for `closeEmptyBill`, it is not on the
+   * table named. Nothing was closed and nothing recorded: read the table again and decide anew.
+   */
+  'bill_changed',
+  /**
+   * `closeEmptyBill` was asked for a bill that has something on it: a line (one at 0.00 too), a
+   * charge of its own, a payment, or a line waiting for staff. Nothing was closed (D221).
+   */
+  'bill_not_empty',
+  /**
    * The POS is busy: another device holds this bill, or, only where the connector knows its POS
    * answers so before doing anything, it took no more calls just now. Either way nothing was
    * written.
@@ -367,6 +378,10 @@ export type LinePick = z.output<typeof LinePickSchema>
 /**
  * What the POS made when it isolated the picks (fix 7+8): opaque to the platform, stored as a
  * backend fact of the moment. A payment table at a one-bill POS, a split-off POS bill elsewhere.
+ *
+ * It may also name the guests' own bill on their own table (D221, #1465), which nothing isolated:
+ * a payment of the whole bill moves no line, and `readIsolated`, `payAndClose` and
+ * `readClosedBill` take that bill like any other.
  */
 export const IsolatedHandleSchema = z.strictObject({
   ref: PosRefSchema,
@@ -503,7 +518,55 @@ export function closeAdvanceRefusal(
   return null
 }
 
-/** Close the isolated bill with its payment (D122 §8 step 4), or its payments (D160 §3). */
+/**
+ * A bill as Restro read it, for a close that must notice a change (D221, #1465): the total, what is
+ * paid, and every line with its quantity and amount. The total alone is not enough: a line added at
+ * 0.00, or one added and one removed at the same amount, leaves it as it was. The order of the
+ * lines means nothing.
+ */
+export const BillAsReadSchema = z.strictObject({
+  totalMinor: SignedMinorSchema,
+  paidMinor: MinorSchema,
+  lines: z
+    .array(
+      z.strictObject({
+        ref: PosRefSchema,
+        quantity: DecimalQuantitySchema,
+        amountMinor: SignedMinorSchema,
+      }),
+    )
+    .max(1000),
+})
+export type BillAsRead = z.output<typeof BillAsReadSchema>
+
+/** The `billAsRead` of a bill in a complete reading. */
+export function billAsReadOf(bill: PosBill): BillAsRead {
+  return {
+    totalMinor: bill.totalMinor,
+    paidMinor: bill.paidMinor,
+    lines: bill.lines.map(({ ref, quantity, amountMinor }) => ({ ref, quantity, amountMinor })),
+  }
+}
+
+/**
+ * Why a connector refuses a close carrying `billAsRead` before any write, or null when it may go on
+ * (D221, #1465): it doesn't declare `closeRefusesChangedBill` (undeclared means not claimed, D122
+ * §3), and closing without the check would tell Restro the bill was compared.
+ */
+export function closeAsReadRefusal(
+  request: { readonly billAsRead?: BillAsRead | undefined },
+  closeRefusesChangedBill: boolean,
+): { readonly code: 'not_supported'; readonly detail: string } | null {
+  if (request.billAsRead !== undefined && !closeRefusesChangedBill) {
+    return { code: 'not_supported', detail: 'the POS does not say when a bill changed' }
+  }
+  return null
+}
+
+/**
+ * Close a bill with its payment (D122 §8 step 4), or its payments (D160 §3): the isolated bill, or
+ * the guests' own on their own table (D221).
+ */
 export const PayAndCloseRequestSchema = z
   .strictObject({
     isolated: IsolatedHandleSchema,
@@ -539,6 +602,16 @@ export const PayAndCloseRequestSchema = z
      * data: carried to this one close and never recorded, logged or sent anywhere else.
      */
     receiptEmail: ReceiptEmailSchema.optional(),
+    /**
+     * The bill as Restro last read it (`billAsReadOf`), before the tip and the advance this close
+     * adds, where `closeRefusesChangedBill` is declared (D221, #1465). The POS compares it with the
+     * bill in the same step that closes, and refuses `bill_changed` if a line, a quantity, an
+     * amount, the total or what is paid differs, recording nothing: no payment, tip or advance. A
+     * bill moved whole to another table is still the same bill. The amount is checked after it: a
+     * wrong `amountMinor` on an unchanged bill is `amount_mismatch`, as always. Absent, the close
+     * is what it was before D221; undeclared, one that carries it is refused before any write.
+     */
+    billAsRead: BillAsReadSchema.optional(),
     ref: WriteRefSchema,
   })
   .refine((request) => request.tipMinor <= request.amountMinor, {
@@ -675,6 +748,17 @@ export const UndoIsolateRequestSchema = z.strictObject({
   ref: WriteRefSchema,
 })
 export type UndoIsolateRequest = z.output<typeof UndoIsolateRequestSchema>
+
+/**
+ * Close one bill with nothing on it (D221, #1465), where `closeEmptyBill` is declared. `table` is
+ * where Restro read it: a bill staff moved elsewhere since is refused, not closed.
+ */
+export const CloseEmptyBillRequestSchema = z.strictObject({
+  bill: PosRefSchema,
+  table: PosRefSchema,
+  ref: WriteRefSchema,
+})
+export type CloseEmptyBillRequest = z.output<typeof CloseEmptyBillRequestSchema>
 
 export const EmptyResultSchema = z.strictObject({})
 export type EmptyResult = z.output<typeof EmptyResultSchema>

@@ -27,6 +27,9 @@ export const SERVICE_WRITE_STEPS = {
   isolateLines: ['split_or_move_bill'],
   payAndClose: ['take_payment'],
   undoIsolate: ['split_or_move_bill'],
+  // An emptied bill (D221): a waiter clears a bill with nothing on it off the table. No payment is
+  // taken and no receipt asked for, so it is neither of those actions.
+  closeEmptyBill: ['cancel_within_pos_rules'],
   // A prepayment's receipt (D175): a sale of its own, as a cashier rings up an advance.
   issuePrepaymentReceipt: ['open_bill', 'add_round', 'take_payment', 'ask_for_bill_or_receipt'],
 } as const satisfies Record<string, readonly WaiterAction[]>

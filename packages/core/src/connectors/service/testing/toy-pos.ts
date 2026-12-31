@@ -15,9 +15,14 @@ import { NO_SERVICE_CAPABILITIES, type ServiceCapabilities } from '../capabiliti
 import type { ServiceConnector, ServiceContext } from '../connector'
 import { type PosRef, posRef } from '../pos-ref'
 import {
+  type BillAsRead,
   type BillLine,
+  billAsReadOf,
+  type CloseEmptyBillRequest,
   closeAdvanceRefusal,
+  closeAsReadRefusal,
   closePaymentsRefusal,
+  type EmptyResult,
   type PayAndCloseResult,
   type PosBill,
   type Reading,
@@ -25,7 +30,7 @@ import {
   type WriteOutcome,
 } from '../schemas'
 import { chooseTargetBill } from '../target-bill'
-import type { PosCall, WaiterDriver, WriteHarness } from './harness'
+import type { BillChange, PosCall, WaiterDriver, WriteHarness } from './harness'
 
 /** Quantities are held in thousandths, from and to decimal text (rule 8: never a float). */
 const QUANTITY_SCALE = 3
@@ -82,6 +87,8 @@ export class ToyPos {
   /** Reads fail from this read count on; null when they answer. */
   failFrom: number | null = null
   closeBeforeWrite: string | null = null
+  /** A waiter's change to a bill, landing just before the next write. */
+  changeBeforeWrite: { bill: string; change: BillChange } | null = null
   /** The addresses the toy POS sent an electronic receipt to (the "POS sends it" shape). */
   receiptsSent: string[] = []
   seq = 0
@@ -101,6 +108,7 @@ export class ToyPos {
     this.readsSeen = 0
     this.failFrom = null
     this.closeBeforeWrite = null
+    this.changeBeforeWrite = null
     this.seq = 0
   }
 
@@ -129,7 +137,20 @@ export class ToyPos {
       if (bill) bill.closed = true
       this.closeBeforeWrite = null
     }
+    if (write && this.changeBeforeWrite !== null) {
+      const { bill: id, change } = this.changeBeforeWrite
+      const bill = this.bills.find((b) => b.id === id)
+      if (bill) this.changeBill(bill, change)
+      this.changeBeforeWrite = null
+    }
     return Promise.resolve().then(run)
+  }
+
+  /** What a waiter does at the till: a line at 0.00 more, or one line for another like it. */
+  changeBill(bill: ToyBill, change: BillChange): void {
+    const old = change === 'swapped_line' ? bill.lines.shift() : undefined
+    const line = old ?? { item: 'art#1', quantity: 1000, amountMinor: 0 }
+    bill.lines.push({ ...line, id: this.nextId('row:'), enteredBy: 'staff' })
   }
 
   open(table: string, openedAt: Date, byRestro: boolean): ToyBill {
@@ -238,8 +259,21 @@ function billOut(bill: ToyBill, capabilities: ServiceCapabilities): PosBill {
   }
 }
 
+/** True where the bill still is what was read: its total and every line, in any order. */
+function sameAsRead(bill: PosBill, read: BillAsRead): boolean {
+  const key = ({ totalMinor, paidMinor, lines }: BillAsRead) =>
+    JSON.stringify([
+      totalMinor,
+      paidMinor,
+      lines.map((l) => [l.ref.pos, thousandths(l.quantity), l.amountMinor].join(' ')).sort(),
+    ])
+  return key(billAsReadOf(bill)) === key(read)
+}
+
 type RefusalCode =
   | 'bill_closed'
+  | 'bill_changed'
+  | 'bill_not_empty'
   | 'already_done'
   | 'amount_mismatch'
   | 'needs_first_item'
@@ -374,6 +408,7 @@ export function toyConnector(pos: ToyPos, capabilities = TOY_CAPABILITIES): Serv
           line.quantity = subtractMinor(line.quantity, taken)
           line.amountMinor = subtractMinor(line.amountMinor, amount)
         }
+        if (source.lines.length === 0 && capabilities.emptiedBillClosesItself) source.closed = true
         return {
           kind: 'done',
           result: { isolated: { ref: posRef(split.id), table: onto } },
@@ -398,9 +433,15 @@ export function toyConnector(pos: ToyPos, capabilities = TOY_CAPABILITIES): Serv
       if (request.receiptEmail !== undefined && !capabilities.electronicReceipt) {
         return Promise.resolve(refused('not_supported'))
       }
+      const asReadRefusal = closeAsReadRefusal(request, capabilities.closeRefusesChangedBill)
+      if (asReadRefusal !== null) return Promise.resolve(refused(asReadRefusal.code))
       return write(ctx, 'bills.close', (): WriteOutcome<PayAndCloseResult> => {
         const bill = pos.bills.find((b) => b.id === request.isolated.ref.pos)
         if (bill === undefined || bill.closed) return refused('already_done')
+        const asRead = request.billAsRead
+        if (asRead !== undefined && !sameAsRead(billOut(bill, capabilities), asRead)) {
+          return refused('bill_changed')
+        }
         const total = bill.lines.reduce((sum, line) => addMinor(sum, line.amountMinor), 0)
         if (addMinor(total, request.tipMinor) !== request.amountMinor) {
           return refused('amount_mismatch')
@@ -436,7 +477,11 @@ export function toyConnector(pos: ToyPos, capabilities = TOY_CAPABILITIES): Serv
         const split = pos.bills.find((b) => b.id === request.isolated.ref.pos && !b.closed)
         // Back to the bill the lines came from, or, for a bill that took several tables' lines
         // (#542), the open bill of the table named.
-        const from = pos.bills.find((b) => b.id === split?.from && !b.closed)
+        // A bill the toy closed itself when it was emptied opens again for its lines.
+        const from = pos.bills.find(
+          (b) => b.id === split?.from && (!b.closed || b.lines.length === 0),
+        )
+        if (from !== undefined && from.table === request.table.pos) from.closed = false
         const origin =
           from?.table === request.table.pos
             ? from
@@ -454,13 +499,35 @@ export function toyConnector(pos: ToyPos, capabilities = TOY_CAPABILITIES): Serv
         return { kind: 'done', result: {} }
       })
     },
+    ...(capabilities.closeEmptyBill
+      ? {
+          closeEmptyBill: (ctx: ServiceContext, request: CloseEmptyBillRequest) =>
+            write(ctx, 'bills.closeEmpty', (): WriteOutcome<EmptyResult> => {
+              const bill = pos.bills.find((b) => b.id === request.bill.pos)
+              if (bill === undefined) return refused('bill_changed')
+              if (bill.closed) return { kind: 'done', result: {} }
+              if (bill.table !== request.table.pos) return refused('bill_changed')
+              if (bill.lines.length > 0) return refused('bill_not_empty')
+              bill.closed = true
+              return { kind: 'done', result: {} }
+            }),
+        }
+      : {}),
   }
 }
 
 export function toyWaiter(pos: ToyPos, capabilities = TOY_CAPABILITIES): WaiterDriver {
   return {
     async emptyTable() {
-      return posRef('tbl/7')
+      const taken = pos.bills.filter((bill) => !bill.closed).map((bill) => bill.table)
+      const free = [...pos.tables.keys()].find(
+        (table) => table !== TOY_PAYMENT_TABLE && !taken.includes(table),
+      )
+      if (free !== undefined) return posRef(free)
+      // Every table is taken: the venue puts out one more.
+      const extra = pos.nextId('tbl/extra-')
+      pos.tables.set(extra, { name: extra, area: 'Hall' })
+      return posRef(extra)
     },
     async sellableItem() {
       return posRef('art#2')
@@ -475,6 +542,9 @@ export function toyWaiter(pos: ToyPos, capabilities = TOY_CAPABILITIES): WaiterD
     },
     closeBillBeforeNextWrite(bill) {
       pos.closeBeforeWrite = bill.pos
+    },
+    changeBillBeforeNextWrite(bill, change) {
+      pos.changeBeforeWrite = { bill: bill.pos, change }
     },
     async closedBill(ref) {
       const bill = pos.bills.find((b) => b.id === ref.pos && b.closed)

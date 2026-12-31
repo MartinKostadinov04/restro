@@ -22,6 +22,17 @@ export interface PaymentIn {
   readonly ref?: string | null
 }
 
+/** A bill as the caller read it (`closeRefusesChangedBill`, Q4): the rows in any order. */
+export interface BillReadIn {
+  readonly total: number
+  readonly paid: number
+  readonly rows: readonly {
+    readonly id: string
+    readonly quantity: string
+    readonly amount: number
+  }[]
+}
+
 export type SimCall =
   | { readonly method: 'ping' }
   | { readonly method: 'listTables'; readonly page: number }
@@ -67,7 +78,24 @@ export type SimCall =
        * D181): one row of the part-payment article at minus the amount. Absent or null for none.
        */
       readonly advance?: { readonly article: string; readonly amountMinor: number } | null
+      /**
+       * The bill as the caller read it, before the tip and the advance of this close
+       * (`closeRefusesChangedBill`, Q4): a bill that is no longer that one is refused. Absent or
+       * null: closed as it stands.
+       */
+      readonly asRead?: BillReadIn | null
+      /**
+       * A tip added as a row in the same step (`tipAsLine`, Q41), only on a close that carries
+       * `asRead`: a tip row added by a call of its own would be a change of the bill itself.
+       */
+      readonly tip?: {
+        readonly article: string
+        readonly amountMinor: number
+        readonly ref: string | null
+      } | null
     }
+  /** A bill with nothing on it, closed with no payment and no receipt (`closeEmptyBill`, Q30). */
+  | { readonly method: 'closeEmptyBill'; readonly bill: string; readonly table: string }
   | {
       readonly method: 'sale'
       /** The table, or null for a sale with no table: a prepayment's (`prepaymentSale`, M1). */

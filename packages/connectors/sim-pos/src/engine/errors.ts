@@ -28,6 +28,8 @@ export const POS_ERRORS = {
   staff_bill: 403,
   bill_closed: 409,
   bill_locked: 409,
+  bill_changed: 409,
+  bill_not_empty: 409,
   needs_first_item: 409,
   article_unknown: 422,
   sold_out: 422,

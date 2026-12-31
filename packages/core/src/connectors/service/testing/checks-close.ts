@@ -312,7 +312,7 @@ export const closeEmptyBillCheck: Check<WriteHarness> = async (harness) => {
   if (payments !== undefined && payments !== null && payments.length > 0) {
     problems.push('closing an empty bill recorded a payment')
   }
-  const closed = await connector.readClosedBill?.(ctx, bill.ref)
+  const closed = await connector.readClosedBill?.(ctx, { ref: bill.ref, table })
   if (closed?.complete && closed.value !== null && closed.value.receiptNumber !== null) {
     problems.push('closing an empty bill printed a receipt')
   }
@@ -462,7 +462,8 @@ export const closeEmptyBillNoAnswerCheck: Check<WriteHarness> = async (harness) 
     .calls()
     .slice(callsBefore)
     .filter((call) => call.write)
-  if (writes.length !== 1) problems.push(`a close with no answer was written ${writes.length} times`)
+  if (writes.length !== 1)
+    problems.push(`a close with no answer was written ${writes.length} times`)
   const after = await readComplete(harness, setUp.table)
   if (typeof after === 'string') return [...problems, after]
   if (findBill(after, setUp.bill.ref) !== undefined) {

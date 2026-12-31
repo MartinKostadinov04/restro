@@ -13,6 +13,7 @@ import type {
   AddLinesResult,
   Availability,
   ClosedBill,
+  CloseEmptyBillRequest,
   EmptyResult,
   Floor,
   IsolatedBill,
@@ -90,10 +91,14 @@ export interface ServiceConnector extends ServiceReader {
     ctx: ServiceContext,
     request: IsolateLinesRequest,
   ): Promise<WriteOutcome<IsolateLinesResult>>
-  /** Part 2: read the isolated bill back (the last check before close and capture). */
+  /**
+   * Part 2: read the isolated bill back (the last check before close and capture), or the guests'
+   * own bill on their own table, named by the same handle (D221).
+   */
   readIsolated(ctx: ServiceContext, isolated: IsolatedHandle): Promise<Reading<IsolatedBill>>
   /**
-   * Part 2: close the isolated bill with its payment, the tip on the same bill and receipt where
+   * Part 2: close the isolated bill, or the guests' own bill on their own table when the whole of
+   * it is paid (D221), with its payment, the tip on the same bill and receipt where
    * `recordTipOnClose` is declared (D127); undeclared, a tip above 0 is refused before any write.
    * Adding the tip is part of taking the payment, as a waiter does at the till (D110). A second
    * close is refused. With a `receiptEmail` it asks the POS for the sale as an electronic receipt
@@ -106,6 +111,11 @@ export interface ServiceConnector extends ServiceReader {
    * carrying its reference, and one receipt: all of them or none. Two or more are refused
    * `not_supported` before any write where `closeWithSeveralPayments` is undeclared, and payments
    * that don't add up to the close (`closePaymentsProblem`) are refused `amount_mismatch`.
+   *
+   * With `billAsRead` (D221, #1465), where `closeRefusesChangedBill` is declared, the POS closes
+   * only the bill that was read: one with a line, a quantity, an amount, a total or a payment that
+   * differs is refused `bill_changed`, with nothing closed and nothing recorded. Undeclared, it is
+   * refused `not_supported` before any write.
    */
   payAndClose(
     ctx: ServiceContext,
@@ -113,6 +123,18 @@ export interface ServiceConnector extends ServiceReader {
   ): Promise<WriteOutcome<PayAndCloseResult>>
   /** Part 2: put the isolated lines back on the real table. */
   undoIsolate(ctx: ServiceContext, request: UndoIsolateRequest): Promise<WriteOutcome<EmptyResult>>
+  /**
+   * Close one bill with nothing on it, present only where `closeEmptyBill` is declared (D221,
+   * #1465): as a waiter clears an empty bill off a table. It takes no payment and prints no receipt.
+   * A bill already closed is `done`, however it was closed, so a second call with the same
+   * reference is harmless. A bill with a line (one at 0.00 too), a charge of its own, a payment or
+   * a line waiting for staff is refused `bill_not_empty`; one that is not on `table` is refused
+   * `bill_changed`; either way nothing is closed. A timeout is `unknown`: read the table again.
+   */
+  closeEmptyBill?(
+    ctx: ServiceContext,
+    request: CloseEmptyBillRequest,
+  ): Promise<WriteOutcome<EmptyResult>>
   /**
    * A prepayment's receipt (D175), present only where `prepaymentReceipt` is declared: a sale of
    * its own, as a cashier rings up an advance at the counter (open a bill, add the one line, take

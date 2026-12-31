@@ -14,6 +14,7 @@
 //   POST /api/bills/{bill}/move                      moveRows
 //   POST /api/bills/{bill}/void                      voidRow
 //   POST /api/bills/{bill}/close                     closeBill
+//   POST /api/bills/{bill}/close-empty               closeEmptyBill
 //   POST /api/sales                                  sale (no `table`: a prepayment's, M1)
 
 import { decimalToMinor } from '@restro/core'
@@ -31,6 +32,13 @@ const Amount = z
   .string()
   .regex(/^(0|[1-9]\d*)(\.\d{1,2})?$/, 'an amount of at most two decimals')
   .transform((text) => decimalToMinor(text))
+/** A row's amount or a bill's total as it was read: below 0 where the POS gave it so (D181). */
+const SignedAmount = z
+  .string()
+  .regex(/^-?(0|[1-9]\d*)(\.\d{1,2})?$/, 'an amount of at most two decimals')
+  .transform((text) =>
+    text.startsWith('-') ? 0 - decimalToMinor(text.slice(1)) : decimalToMinor(text),
+  )
 
 const RowBody = z.strictObject({
   article: Id,
@@ -61,7 +69,18 @@ const CloseBody = z.strictObject({
   note: z.string().max(200).nullish(),
   receiptEmail: z.email().nullish(),
   advance: z.strictObject({ article: Id, amount: Amount }).nullish(),
+  asRead: z
+    .strictObject({
+      total: SignedAmount,
+      paid: Amount,
+      rows: z.array(z.strictObject({ id: Id, quantity: Quantity, amount: SignedAmount })).max(1000),
+    })
+    .nullish(),
+  tip: z
+    .strictObject({ article: Id, amount: Amount, ref: z.string().min(1).max(200).nullish() })
+    .nullish(),
 })
+const CloseEmptyBody = z.strictObject({ table: Id })
 const SaleBody = z.strictObject({
   table: Id.nullish(),
   rows: z.array(RowBody).max(100),
@@ -166,6 +185,18 @@ export function route(method: string, url: URL, body: unknown): Route {
           b.advance === null || b.advance === undefined
             ? null
             : { article: b.advance.article, amountMinor: b.advance.amount },
+        asRead: b.asRead ?? null,
+        tip:
+          b.tip === null || b.tip === undefined
+            ? null
+            : { article: b.tip.article, amountMinor: b.tip.amount, ref: b.tip.ref ?? null },
+      }))
+    }
+    if (first === 'bills' && id !== undefined && last === 'close-empty') {
+      return parsed(CloseEmptyBody, body, (b) => ({
+        method: 'closeEmptyBill',
+        bill: id,
+        table: b.table,
       }))
     }
     if (first === 'sales' && id === undefined) {

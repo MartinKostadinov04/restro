@@ -205,8 +205,10 @@ describe('the kit catches a connector that closes bills wrongly', () => {
   })
 
   it('a harness that cannot change a bill or stall one write, where the facts are declared', async () => {
-    const { changeBillBeforeNextWrite: _change, ...waiter } = wrong(REFUSES_CHANGED, () => ({}))
-      .waiter
+    const { changeBillBeforeNextWrite: _change, ...waiter } = wrong(
+      REFUSES_CHANGED,
+      () => ({}),
+    ).waiter
     expect(await changedBillCheck({ ...wrong(REFUSES_CHANGED, () => ({})), waiter })).not.toEqual(
       [],
     )
