@@ -72,6 +72,16 @@ vi.mock('@/server/session', () => ({
   })),
 }))
 vi.mock('@/server/tables/service', () => ({ loadTablesView: vi.fn() }))
+// The proofs the page's reads need (D212): the person may open Tables and its codes here.
+vi.mock('@/server/tables/access', async () => {
+  const { seedCan } = await import('@restro/core/seed-authority')
+  return {
+    tablesReadsOf: vi.fn(async (at: { tenantId: string; venueId: string }) => ({
+      see: seedCan('tables.see', at.tenantId, at.venueId),
+      codes: seedCan('codes.see', at.tenantId, at.venueId),
+    })),
+  }
+})
 vi.mock('@/server/venues', () => ({
   getVenue: vi.fn(async () => ({ id: 'vn_0123456789ABCDEFGHIJKL', name: 'Demo Club' })),
 }))

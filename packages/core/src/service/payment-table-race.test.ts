@@ -4,12 +4,13 @@
 // inserts it makes the other wait. Either order ends in one answer: the unmark is refused
 // `payment_table_busy` (the claim won), or the claim finds the table no longer marked (the unmark
 // won). Skipped without a database.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { venueTables } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedCan } from '../access/seed-authority'
 
 import { setPaymentTableIn } from '../apply/tables'
 import { hasDatabase } from '../apply/test-database'
@@ -129,7 +130,12 @@ describe.skipIf(!hasDatabase)('a payment table: claim and unmark at once (restro
         .from(venueTables)
         .where(eq(venueTables.id, tableId))
         .for('update')
-      const change = await setPaymentTableIn(stx.tx, tableId, false)
+      const change = await setPaymentTableIn(
+        stx.tx,
+        seedCan('tables.payment_table', world.tenantId, world.venueId),
+        tableId,
+        false,
+      )
       await midway.passed
       return change.ok
     })

@@ -9,6 +9,7 @@
 // or while the breaker probes, and checks resume once a lift's watch ends; one connection whose
 // connector fails to set up stops no other's. The probes go to a fake connector: what a POS
 // answers is the connector tests' business.
+
 import {
   DEFAULT_ORDERING_SETTINGS,
   type IntegrationId,
@@ -26,6 +27,7 @@ import {
   provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { BREAKER, BREAKER_CAUSES, IDLE_CHECK } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -170,9 +172,9 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
       [venue.id, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, serviceHours: HOURS })],
     )
     // Before the mapping: from then on the venue's areas and tables come from its till.
-    const area = await createArea(pool, tenantId, venue.id, 'Hall')
+    const area = await createArea(pool, seedAuthority(tenantId), venue.id, 'Hall')
     if (!area.ok) throw new Error(area.reason)
-    const table = await createTable(pool, tenantId, {
+    const table = await createTable(pool, seedAuthority(tenantId), {
       areaId: area.area.id,
       name: null,
       number: '1',

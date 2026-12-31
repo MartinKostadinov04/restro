@@ -19,12 +19,11 @@ import {
   provisionTenant,
   provisionVenue,
   publishMenu,
-  setVenueQrSettings,
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool, type Venue, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
@@ -117,11 +116,18 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
     if (!row) throw new Error('no venue')
     return row
   }
+  /** The proofs of a person who may do everything at one venue of one organisation. */
+  const proofs = (tenantId: string, venueId: string) => ({
+    tenantId,
+    see: seedCan('tables.see', tenantId, venueId),
+    authority: seedAuthority(tenantId),
+  })
   const scope = async (overrides: Partial<TablesScope> = {}): Promise<TablesScope> => ({
     pool: app,
-    tenantId: tenant,
+    ...proofs(tenant, venue.id),
     venue: await current(),
     canManage: true,
+    signedInAt: new Date(),
     trace: undefined,
     ...overrides,
   })
@@ -134,9 +140,10 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
     )
   const handScope = (overrides: Partial<TablesScope> = {}): TablesScope => ({
     pool: app,
-    tenantId: tenant,
+    ...proofs(tenant, hand.id),
     venue: { id: hand.id, name: hand.name },
     canManage: true,
+    signedInAt: new Date(),
     trace: undefined,
     ...overrides,
   })
@@ -565,7 +572,7 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
 
     it("another organisation's tab is empty, and a member who may not manage reads without acting", async () => {
       const other = await loadTablesView(
-        { ...(await scope()), tenantId: otherTenant },
+        await scope(proofs(otherTenant, venue.id)),
         DEFAULT_BASE,
         async () => '',
       )
@@ -732,6 +739,13 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
       expect(errors.join('\n')).toContain('table_code_seal_key_missing')
       expect(await hashOf(table.id)).toBe(before)
 
+      // Nor without a recent sign-in, which the write asks for itself.
+      const longAgo = new Date(Date.now() - 60 * 60_000)
+      expect(
+        await issueCode(await scope({ actor, signedInAt: longAgo }), services, table.id),
+      ).toEqual({ ok: false, error: 'sign_in_again' })
+      expect(await hashOf(table.id)).toBe(before)
+
       const renewed = await issueCode(await scope({ actor }), services, table.id)
       expect(renewed).toEqual({ ok: true, queued: true })
       const after = await hashOf(table.id)
@@ -841,7 +855,7 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
 
     it("another organisation cannot act on this one's tables", async () => {
       const row = await rowByNumber('2')
-      const foreign: TablesScope = { ...(await scope()), tenantId: otherTenant }
+      const foreign: TablesScope = await scope(proofs(otherTenant, venue.id))
       expect(await issueCode(foreign, services, row.id)).toEqual({
         ok: false,
         error: 'not_found',
@@ -855,13 +869,11 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
 
   describe('the address of the codes (D94)', () => {
     it("is this installation's address; an own link a venue saved before is not read", async () => {
-      // An earlier build let a venue save its own link: core keeps the writer, the tab ignores it.
-      await setVenueQrSettings(app, tenant, {
-        venueId: venue.id as never,
-        mode: 'own',
-        baseUrl: null,
-        ownPattern: 'https://menu.club.bg/t/{token}',
-      })
+      // An earlier build let a venue save its own link; what it saved may still be there.
+      await owner.query(`update restro.venues set settings = settings || $2::jsonb where id = $1`, [
+        venue.id,
+        JSON.stringify({ qr: { mode: 'own', own_pattern: 'https://menu.club.bg/t/{token}' } }),
+      ])
       const read = await view()
       expect(read.baseUrl).toBe(DEFAULT_BASE)
       const sample = read.halls.flatMap((hall) => hall.tables).find((row) => row.address !== null)
@@ -891,9 +903,13 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
   })
 
   describe('the downloads', () => {
-    const deps = (codes: RevealCodes = reveal) => ({
+    const deps = (codes: RevealCodes = reveal, may = { see: true, codes: true }) => ({
       pool: app,
       defaultBaseUrl: DEFAULT_BASE,
+      reads: async (venueId: string) => ({
+        see: may.see ? seedCan('tables.see', tenant, venueId) : null,
+        codes: may.codes ? seedCan('codes.see', tenant, venueId) : null,
+      }),
       reveal: () => codes,
     })
 
@@ -927,6 +943,16 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
           'png',
         ),
       ).toEqual({ ok: false })
+      // Neither does a person who may not open Tables, or may not see its codes.
+      for (const may of [
+        { see: false, codes: true },
+        { see: true, codes: false },
+      ]) {
+        revealAsked.length = 0
+        const refused = await buildQrDownload(deps(reveal, may), tenant, row.id, 'png')
+        expect(refused).toEqual({ ok: false })
+        expect(revealAsked).toEqual([])
+      }
       const off = await rowByNumber('VIP')
       await turnOffCode(await scope(), services, off.id)
       expect(await buildQrDownload(deps(), tenant, off.id, 'png')).toEqual({ ok: false })

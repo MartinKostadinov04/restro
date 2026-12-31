@@ -23,16 +23,19 @@ import { createHash } from 'node:crypto'
 import {
   type AreaId,
   type BarId,
+  type Can,
   JOB_NAMES,
   type JobPayload,
   newId,
   type PayFirstSettings,
   type ProducedJobName,
   payFirstAppliesAt,
+  proves,
   type TenantId,
   type VenueId,
 } from '@restro/core'
 import {
+  type Authority,
   type ChangeTrace,
   createArea,
   createTable,
@@ -106,11 +109,17 @@ export interface TablesScope {
   readonly pool: DbPool
   /** The person's organisation: never taken from the request. */
   readonly tenantId: string
+  /** The person may open Tables at this venue: every read here needs it. */
+  readonly see: Can<'tables.see'>
+  /** Who writes, at this venue: core asks what each change needs, in the change's transaction. */
+  readonly authority: Authority<'edit'>
   readonly venue: Pick<Venue, 'id' | 'name'> & Partial<Pick<Venue, 'settings'>>
   /** An owner or admin of the organisation. */
   readonly canManage: boolean
   /** The signed-in person and their session, for a re-issue's Log entry; null when not known. */
   readonly actor?: RevealActor | null
+  /** When they last entered their password: a re-issue needs it to be recent. */
+  readonly signedInAt?: Date | undefined
   /**
    * The signed-in person, for payment tables: whether they hold `settings.payment_tables` (and are
    * not on a shared device, the page decides) and their email for the password again.
@@ -128,8 +137,8 @@ export interface TablesScope {
   readonly trace: ChangeTrace | undefined
 }
 
-/** Who is reading: a read changes nothing, so it carries no `trace`. */
-export type TablesReadScope = Omit<TablesScope, 'trace'>
+/** Who is reading: a read changes nothing, so it carries no `authority` and no `trace`. */
+export type TablesReadScope = Omit<TablesScope, 'authority' | 'trace'>
 
 /**
  * What the actions need besides the database: the queue (`enqueueJob`; a fake in tests) and the
@@ -151,6 +160,12 @@ export interface TablesServices {
     name: N,
     data: JobPayload<N>,
   ) => Promise<string | null>
+}
+
+/** The proof is for the venue the scope names; anything else is a mistake of ours, never an answer. */
+function requireHere(scope: Pick<TablesScope, 'see' | 'tenantId' | 'venue'>): void {
+  const here = { tenantId: scope.tenantId, venueId: scope.venue.id }
+  if (!proves(scope.see, 'tables.see', here)) throw new Error('the proof is for another venue')
 }
 
 /** The venue's booking file, owed with an Area or a Table change (#580 review). */
@@ -352,23 +367,24 @@ export async function loadTablesView(
   render: (text: string) => Promise<string> = qrSvg,
   reveal: RevealCodes = revealNothing,
 ): Promise<TablesView> {
+  requireHere(scope)
   const [areas, allTables, summaries, routes, resolved, { till, account }, offer, payFirstBoard] =
     await Promise.all([
-      listVenueAreas(scope.pool, scope.tenantId, scope.venue.id),
-      listVenueTables(scope.pool, scope.tenantId, scope.venue.id),
+      listVenueAreas(scope.pool, scope.see),
+      listVenueTables(scope.pool, scope.see),
       listMenus(scope.pool, scope.tenantId, scope.venue.id),
-      listMenuRoutes(scope.pool, scope.tenantId, scope.venue.id),
-      resolveRoutes(scope.pool, scope.tenantId, scope.venue.id),
+      listMenuRoutes(scope.pool, scope.see),
+      resolveRoutes(scope.pool, scope.see),
       tillAndAccountOf(scope),
       readPayingOffer(scope.pool, scope.tenantId, scope.venue.id),
       scope.venue.settings === undefined
         ? null
-        : readPayFirstTablesBoard(scope.pool, scope.tenantId, scope.venue.id, scope.venue.settings),
+        : readPayFirstTablesBoard(scope.pool, scope.see, scope.venue.settings),
     ])
   // A POS venue's list is grouped by bar and never lists a table gone from the POS (D195): both
   // are read whatever paying offers. A venue made by hand has neither.
   const facts: ManagerFacts | null =
-    till === null ? null : await readManagerFacts(scope.pool, scope.tenantId, scope.venue.id)
+    till === null ? null : await readManagerFacts(scope.pool, scope.see)
   const tables = allTables.filter((table) => facts?.gone.has(table.id) !== true)
   // Payment tables are read only where a connector can take payments, never at a venue by hand.
   const board = offer.offered
@@ -376,7 +392,7 @@ export async function loadTablesView(
     : null
   // Whether card payments work, and the tables whose payment needs a look: read once when the tab
   // opens, for the whole venue, and only where it has a payment account (#1290).
-  const cards = account ? await readTablesPaying(scope.pool, scope.tenantId, scope.venue.id) : null
+  const cards = account ? await readTablesPaying(scope.pool, scope.see) : null
   const baseUrl = codeBaseUrl(defaultBaseUrl)
   const choices = menuChoices(summaries, scope.venue.name)
   const names = new Map(choices.map((menu) => [menu.id, menu.name] as const))
@@ -516,11 +532,12 @@ export async function revealCodes(
   render: (text: string) => Promise<string> = qrSvg,
 ): Promise<RevealCodesResult> {
   if (!scope.canManage) return { ok: false, error: 'forbidden' }
+  requireHere(scope)
   const baseUrl = codeBaseUrl(defaultBaseUrl)
   if (baseUrl === null) return { ok: true, codes: [] }
   const [areas, tables] = await Promise.all([
-    listVenueAreas(scope.pool, scope.tenantId, scope.venue.id),
-    listVenueTables(scope.pool, scope.tenantId, scope.venue.id),
+    listVenueAreas(scope.pool, scope.see),
+    listVenueTables(scope.pool, scope.see),
   ])
   const asked = new Set(tableIds)
   const areaHidden = new Map(areas.map((area) => [area.id as string, area.hidden] as const))
@@ -583,6 +600,8 @@ function serviceRefusal(code: RefusalCode | (string & {})): TablesErrorCode {
     case 'own_sign_in_required':
     case 'actor_unknown':
       return 'forbidden'
+    case 'sign_in_again':
+      return 'sign_in_again'
     case 'venue_missing':
     case 'venue_archived':
     case 'table_missing':
@@ -616,7 +635,7 @@ function refused(refusal: TableWriteRefusal): TablesActionResult {
  * is late): the next change to any code of the venue writes every file again.
  */
 export async function queueTokenFiles(
-  scope: TablesScope,
+  scope: Pick<TablesScope, 'tenantId'>,
   services: TablesServices,
   venueId: string,
   retired: readonly string[],
@@ -652,8 +671,8 @@ async function answer(
 
 /** The table, if it is a live table of this very venue. */
 async function tableOfVenue(scope: TablesScope, tableId: string) {
-  const found = await findVenueTable(scope.pool, scope.tenantId, tableId)
-  return found !== null && found.venueId === scope.venue.id ? found.table : null
+  requireHere(scope)
+  return findVenueTable(scope.pool, scope.see, tableId)
 }
 
 /** Where `moved` goes among `siblings` (already without it) for the 0-based `position`: after which one. */
@@ -687,7 +706,7 @@ export async function issueCode(
   if (table.codeHash === null) {
     const result = await issueTableToken(
       scope.pool,
-      scope.tenantId,
+      scope.authority,
       tableId,
       sealPublicKey,
       scope.trace,
@@ -708,6 +727,7 @@ export async function issueCode(
       origin: 'staff',
       actor: actorOfSignIn(scope.actor, scope.actor.operator),
       jobId: newId('jb'),
+      signedInAt: scope.signedInAt,
     },
     { sealPublicKey },
   )
@@ -730,7 +750,7 @@ export async function turnOffCode(
   tableId: string,
 ): Promise<TablesActionResult> {
   if (!scope.canManage) return FORBIDDEN
-  const result = await retireTableToken(scope.pool, scope.tenantId, tableId, scope.trace)
+  const result = await retireTableToken(scope.pool, scope.authority, tableId, scope.trace)
   if (!result.ok) return refused(result)
   if (result.retired.length === 0) return DONE
   return {
@@ -747,7 +767,7 @@ export async function renameTable(
   label: string | null,
 ): Promise<TablesActionResult> {
   if (!scope.canManage) return FORBIDDEN
-  const result = await setTableName(scope.pool, scope.tenantId, tableId, label, scope.trace)
+  const result = await setTableName(scope.pool, scope.authority, tableId, label, scope.trace)
   if (!result.ok) return refused(result)
   // Only a table with a code has a file that says its name.
   return answer(scope, services, result.venueId, [], result.table.codeHash !== null)
@@ -763,7 +783,7 @@ export async function createAllCodes(
   if (sealPublicKey === null) return FAILED
   const result = await issueAllTableTokens(
     scope.pool,
-    scope.tenantId,
+    scope.authority,
     scope.venue.id,
     sealPublicKey,
     scope.trace,
@@ -779,7 +799,7 @@ export async function createAllCodes(
 /** Adds an area to a venue made by hand, last in order. */
 export async function addArea(scope: TablesScope, name: string): Promise<TablesActionResult> {
   if (!scope.canManage) return FORBIDDEN
-  const result = await createArea(scope.pool, scope.tenantId, scope.venue.id, name, scope.trace)
+  const result = await createArea(scope.pool, scope.authority, scope.venue.id, name, scope.trace)
   return result.ok ? DONE : refused(result)
 }
 
@@ -791,11 +811,11 @@ export async function renameAreaOf(
   services?: TablesServices,
 ): Promise<TablesActionResult> {
   if (!scope.canManage) return FORBIDDEN
-  const areas = await listVenueAreas(scope.pool, scope.tenantId, scope.venue.id)
+  const areas = await listVenueAreas(scope.pool, scope.see)
   if (!areas.some((area) => area.id === areaId)) return NOT_FOUND
   const result = await renameArea(
     scope.pool,
-    scope.tenantId,
+    scope.authority,
     areaId,
     name,
     bookingFileOwed(scope, services),
@@ -812,11 +832,11 @@ export async function hideArea(
   hidden: boolean,
 ): Promise<TablesActionResult> {
   if (!scope.canManage) return FORBIDDEN
-  const areas = await listVenueAreas(scope.pool, scope.tenantId, scope.venue.id)
+  const areas = await listVenueAreas(scope.pool, scope.see)
   if (!areas.some((area) => area.id === areaId)) return NOT_FOUND
   const result = await setAreaHidden(
     scope.pool,
-    scope.tenantId,
+    scope.authority,
     areaId,
     hidden,
     bookingFileOwed(scope, services),
@@ -834,12 +854,12 @@ export async function moveAreaOf(
   services?: TablesServices,
 ): Promise<TablesActionResult> {
   if (!scope.canManage) return FORBIDDEN
-  const areas = await listVenueAreas(scope.pool, scope.tenantId, scope.venue.id)
+  const areas = await listVenueAreas(scope.pool, scope.see)
   if (!areas.some((area) => area.id === areaId)) return NOT_FOUND
   const siblings = areas.filter((area) => area.id !== areaId)
   const result = await moveArea(
     scope.pool,
-    scope.tenantId,
+    scope.authority,
     areaId,
     afterFor(siblings, position),
     bookingFileOwed(scope, services),
@@ -855,11 +875,11 @@ export async function removeArea(
   areaId: string,
 ): Promise<TablesActionResult> {
   if (!scope.canManage) return FORBIDDEN
-  const areas = await listVenueAreas(scope.pool, scope.tenantId, scope.venue.id)
+  const areas = await listVenueAreas(scope.pool, scope.see)
   if (!areas.some((area) => area.id === areaId)) return NOT_FOUND
   const result = await deleteArea(
     scope.pool,
-    scope.tenantId,
+    scope.authority,
     areaId,
     bookingFileOwed(scope, services),
     scope.trace,
@@ -877,9 +897,9 @@ export async function addTable(
   input: { readonly number: string | null; readonly name: string | null },
 ): Promise<TablesActionResult> {
   if (!scope.canManage) return FORBIDDEN
-  const areas = await listVenueAreas(scope.pool, scope.tenantId, scope.venue.id)
+  const areas = await listVenueAreas(scope.pool, scope.see)
   if (!areas.some((area) => area.id === areaId)) return NOT_FOUND
-  const result = await createTable(scope.pool, scope.tenantId, { areaId, ...input }, scope.trace)
+  const result = await createTable(scope.pool, scope.authority, { areaId, ...input }, scope.trace)
   return result.ok ? DONE : refused(result)
 }
 
@@ -892,7 +912,7 @@ export async function renumberTable(
 ): Promise<TablesActionResult> {
   if (!scope.canManage) return FORBIDDEN
   if ((await tableOfVenue(scope, tableId)) === null) return NOT_FOUND
-  const result = await setTableNumber(scope.pool, scope.tenantId, tableId, number, scope.trace)
+  const result = await setTableNumber(scope.pool, scope.authority, tableId, number, scope.trace)
   if (!result.ok) return refused(result)
   // The number is what the file says while the table has no name.
   return answer(scope, services, result.venueId, [], result.table.codeHash !== null)
@@ -909,7 +929,7 @@ export async function hideTable(
   if ((await tableOfVenue(scope, tableId)) === null) return NOT_FOUND
   const result = await setTableHidden(
     scope.pool,
-    scope.tenantId,
+    scope.authority,
     tableId,
     hidden,
     bookingFileOwed(scope, services),
@@ -942,8 +962,8 @@ export async function moveTableOf(
   if (table === null) return NOT_FOUND
   const target = areaId ?? table.areaId
   const [areas, tables] = await Promise.all([
-    listVenueAreas(scope.pool, scope.tenantId, scope.venue.id),
-    listVenueTables(scope.pool, scope.tenantId, scope.venue.id),
+    listVenueAreas(scope.pool, scope.see),
+    listVenueTables(scope.pool, scope.see),
   ])
   if (!areas.some((area) => area.id === target)) return NOT_FOUND
   // A till's tables stay in the till's halls (D95): only their order here is ours.
@@ -956,7 +976,7 @@ export async function moveTableOf(
   const siblings = tables.filter((other) => other.areaId === target && other.id !== tableId)
   const result = await moveTable(
     scope.pool,
-    scope.tenantId,
+    scope.authority,
     { tableId, areaId: target, after: afterFor(siblings, position) },
     bookingFileOwed(scope, services),
     scope.trace,
@@ -982,7 +1002,7 @@ export async function removeTable(
   if ((await tableOfVenue(scope, tableId)) === null) return NOT_FOUND
   const result = await deleteTable(
     scope.pool,
-    scope.tenantId,
+    scope.authority,
     tableId,
     bookingFileOwed(scope, services),
     scope.trace,
@@ -1006,7 +1026,7 @@ export async function chooseMenu(
   if (!scope.canManage) return FORBIDDEN
   const result = await setMenuRoute(
     scope.pool,
-    scope.tenantId,
+    scope.authority,
     {
       venueId: scope.venue.id,
       target,

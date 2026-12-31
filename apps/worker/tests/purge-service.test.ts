@@ -22,11 +22,11 @@
 // or a spot of the floor plan names it, and a deleted area while a table of it or a booking that
 // asked for it is left. In each case the step runs to its end — before #706 it aborted, and an
 // aborted step looks from outside exactly like nothing being due.
+
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import { LocalPublishStore } from '@restro/assets'
 import { newId, serviceDate } from '@restro/core'
 import {
@@ -37,6 +37,7 @@ import {
   provisionVenue,
   restoreVenue,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import {
   PAYMENT_LINES_NOT_BACK_KIND,
   PAYMENT_UNCONFIRMED_KIND,
@@ -108,9 +109,9 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
 
   async function venueWithTable(name: string) {
     const venue = await provisionVenue(pool, tenantId, { name, slug: testSlug('service-purge') })
-    const area = await createArea(pool, tenantId, venue.id, 'Hall')
+    const area = await createArea(pool, seedAuthority(tenantId), venue.id, 'Hall')
     if (!area.ok) throw new Error(area.reason)
-    const table = await createTable(pool, tenantId, {
+    const table = await createTable(pool, seedAuthority(tenantId), {
       areaId: area.area.id,
       name: null,
       number: '1',
@@ -1247,7 +1248,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
         { name: 'Team Bar', slug: testSlug('team') },
         trace,
       )
-      const area = await createArea(pool, tenantId, v, 'Terrace', trace)
+      const area = await createArea(pool, seedAuthority(tenantId), v, 'Terrace', trace)
       if (!area.ok) throw new Error(area.reason)
       await archiveVenue(pool, tenantId, v, checks, trace)
       await restoreVenue(pool, tenantId, v, trace)
@@ -1519,12 +1520,12 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
   it('keeps a deleted table a payment line or a spot names, and an area a booking asked for (#706, D67)', async () => {
     const { venueId: v, tableId: anchor } = await venueWithTable('Floor Bar')
     const makeTable = async (areaId: string, number: string) => {
-      const made = await createTable(pool, tenantId, { areaId, name: null, number })
+      const made = await createTable(pool, seedAuthority(tenantId), { areaId, name: null, number })
       if (!made.ok) throw new Error(made.reason)
       return made.table.id
     }
     const makeArea = async (name: string) => {
-      const made = await createArea(pool, tenantId, v, name)
+      const made = await createArea(pool, seedAuthority(tenantId), v, name)
       if (!made.ok) throw new Error(made.reason)
       return made.area.id
     }

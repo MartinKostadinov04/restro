@@ -12,8 +12,8 @@
 // says the payment is cancelled: a declined card reads `failed` there, and still takes another (#1215).
 // The provider's breaker trips on failed calls at one venue account and lifts on good probes; it
 // pauses paying in the app only, never ordering, and never another venue's account.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import {
   DEFAULT_ORDERING_SETTINGS,
   hashTableCode,
@@ -32,6 +32,7 @@ import {
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
   forgetGuestCodes,
@@ -147,7 +148,7 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,
       source: { halls: null, bars: null, paymentTables: [] },
     })

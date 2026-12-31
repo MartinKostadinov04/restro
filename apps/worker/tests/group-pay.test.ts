@@ -9,8 +9,8 @@
 // member table whose bill did not read well holds back its lines and the whole bill. At a POS that
 // splits a bill off instead of moving lines, each table pays its own. Only the simulator is ever
 // called (rule 7).
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import {
   DEFAULT_ORDERING_SETTINGS,
   hashTableCode,
@@ -31,6 +31,7 @@ import {
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
   DEFAULT_ROLE_PERMISSIONS,
@@ -249,7 +250,7 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,
       source: { halls: null, bars: null, paymentTables: ['PM1', 'PM2'] },
     })

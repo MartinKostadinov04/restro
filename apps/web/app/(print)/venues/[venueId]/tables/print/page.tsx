@@ -7,6 +7,7 @@ import { venuePath } from '@restro/core'
 import { ArrowLeftIcon } from 'lucide-react'
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { TeamBar } from '@/components/admin/team-bar'
 import { getAssetStore } from '@/server/assets'
@@ -16,6 +17,7 @@ import { defaultQrBaseUrl } from '@/server/env'
 import { revealConfig, revealFor } from '@/server/reveal'
 import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
+import { tablesReadsOf } from '@/server/tables/access'
 import { loadTablesView } from '@/server/tables/service'
 import { venuePageGuard } from '@/server/venue-page-guard'
 import { getVenue } from '@/server/venues'
@@ -52,17 +54,25 @@ export default async function PrintTablesPage({
   // The sheet prints the codes the worker reveals for the signed-in owner or admin (#70),
   // or for Restro's team, and writes in the Log who asked (D211).
   const actor = { userId: user.id, sessionId, operator: restroTeam }
+  const { see, codes } = await tablesReadsOf({
+    tenantId: organization.id,
+    venueId: venue.id,
+    userId: user.id,
+    sessionId,
+  })
+  if (see === null) notFound()
   const view = await loadTablesView(
     {
       pool: getPool(),
       tenantId: organization.id,
+      see,
       venue,
       canManage: canManageIntegration(organization.role),
       actor,
     },
     defaultQrBaseUrl(),
     undefined,
-    revealFor(revealConfig(), { tenantId: organization.id, venueId: venue.id, actor }),
+    revealFor(revealConfig(), { codes, actor }),
   )
   const logo = await loadVenueLogo(getPool(), organization.id, venue, getAssetStore)
 

@@ -3,8 +3,8 @@
 // refund reaches Restro as the provider's list read back (`payment.observe`), and each case walks
 // from there through the guest routes to the screen the shell picks. Only refunds that cover the
 // whole charge change anything. Needs a real Postgres; no provider and no POS is called.
-import { randomBytes, randomUUID } from 'node:crypto'
 
+import { randomBytes, randomUUID } from 'node:crypto'
 import { hashTableCode, newId, serviceDate } from '@restro/core'
 import {
   createArea,
@@ -15,6 +15,7 @@ import {
   setOpenedModules,
 } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
+import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
   forgetGuestCodes,
@@ -101,9 +102,9 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
     const venue = await provisionVenue(app, tenantId, { name: slug, slug })
     venueId = venue.id
     night = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
-    const area = await createArea(app, tenantId, venueId, 'Hall')
+    const area = await createArea(app, seedAuthority(tenantId), venueId, 'Hall')
     if (!area.ok) throw new Error('area refused')
-    const made = await createTable(app, tenantId, {
+    const made = await createTable(app, seedAuthority(tenantId), {
       areaId: area.area.id,
       name: 'Table 1',
       number: '1',

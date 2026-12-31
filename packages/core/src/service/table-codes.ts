@@ -25,7 +25,12 @@ export async function reissueTableCode(
   if (stx.sealPublicKey === null) {
     throw new Error('table_code.reissue needs the worker’s public seal key')
   }
-  const change = await reissueTableCodeIn(stx.tx, command.tableId, stx.sealPublicKey)
+  const change = await reissueTableCodeIn(
+    stx.tx,
+    stx.proof('codes.replace'),
+    command.tableId,
+    stx.sealPublicKey,
+  )
   if (!change.ok) {
     return refused(null, change.error === 'unknown_table' ? 'table_missing' : change.error)
   }

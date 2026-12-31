@@ -10,7 +10,7 @@
 import { type DbPool, fieldValues, withTenant } from '@restro/db'
 import { and, eq, inArray } from 'drizzle-orm'
 
-import { resolveRoutes } from '../apply/menu-routes'
+import { resolveRoutesIn } from '../apply/menu-routes'
 import { loadCurrentSnapshot, loadLiveOverlay } from '../apply/publish'
 import type { LocalizedText } from '../locales'
 import { addMinor, type Currency, multiplyMinor } from '../money'
@@ -59,7 +59,9 @@ export async function loadSendMenu(
   pool: DbPool,
   target: { readonly tenantId: string; readonly venueId: string; readonly tableId: string },
 ): Promise<SendMenu | null> {
-  const routes = await resolveRoutes(pool, target.tenantId, target.venueId)
+  const routes = await withTenant(pool, target.tenantId, (tx) =>
+    resolveRoutesIn(tx, target.venueId),
+  )
   const menuId = routes.tables.get(target.tableId as never) ?? routes.live
   if (menuId === null) return null
   const scope = { menuId, venueId: target.venueId }

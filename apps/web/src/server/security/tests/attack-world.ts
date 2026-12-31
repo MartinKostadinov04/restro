@@ -3,8 +3,8 @@
 // section, item, tag, area, table with a code, person, role, device, sitting, sent order, payment,
 // refund, alert, call, pause, snapshots, asset, integration, bar, reservation. Every name carries a marker, so a
 // leak in an answer shows; `fingerprint` hashes every tenant-bound row, so a write shows.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import {
   BASIC_DESIGN_VALUES,
   DEFAULT_ORDERING_SETTINGS,
@@ -24,6 +24,7 @@ import {
   startEnrichmentRun,
 } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { endpointHashOf } from '@restro/core/service'
 import type pg from 'pg'
 
@@ -174,14 +175,14 @@ async function seedVenue(
   if (!tagDone.ok) throw new Error(`tag refused: ${JSON.stringify(tagDone)}`)
   asked.person = null
 
-  const area = await createArea(app, tenantId, venue.id, `${marker} hall`)
+  const area = await createArea(app, seedAuthority(tenantId), venue.id, `${marker} hall`)
   if (!area.ok) throw new Error('area refused')
-  const tableOne = await createTable(app, tenantId, {
+  const tableOne = await createTable(app, seedAuthority(tenantId), {
     areaId: area.area.id,
     name: `${marker} table`,
     number: '1',
   })
-  const tableTwo = await createTable(app, tenantId, {
+  const tableTwo = await createTable(app, seedAuthority(tenantId), {
     areaId: area.area.id,
     name: `${marker} table 2`,
     number: '2',

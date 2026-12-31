@@ -33,7 +33,7 @@ import {
 } from '../stock'
 import { applyInTransaction } from './apply'
 import { lockTenantDocument } from './lock'
-import { resolveRoutes } from './menu-routes'
+import { resolveRoutesIn } from './menu-routes'
 import { lockLiveVenue } from './venue-lock'
 
 /** The external type of a stock pass's source record. */
@@ -356,7 +356,7 @@ export async function liveScopesOfVenue(
   tenantId: string,
   venueId: string,
 ): Promise<{ readonly menuId: NodeId; readonly venueId: string }[]> {
-  const routes = await resolveRoutes(pool, tenantId, venueId)
+  const routes = await withTenant(pool, tenantId, (tx) => resolveRoutesIn(tx, venueId))
   const menus = new Set<string>()
   for (const menuId of [routes.live, ...routes.tables.values()]) {
     if (menuId !== null) menus.add(menuId)

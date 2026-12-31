@@ -1,11 +1,12 @@
 // "Card payment needs a look" and the "card payments are stopped" flag (#1290), as each staff screen
 // reads them, on a real Postgres and as the restro_app role: what marks a table, a booking and a song
 // request, and what does not. Skipped without a database.
-import { createHash, randomUUID } from 'node:crypto'
 
+import { createHash, randomUUID } from 'node:crypto'
 import { PAYMENT_FINAL_STATES } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 import { setModules, setOpenedModules } from '../apply/modules'
 import { provisionVenue } from '../apply/provision'
 import { createArea, createTable } from '../apply/tables'
@@ -46,7 +47,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
   const run = (text: string, values: unknown[] = []) => world.owner.query(text, values)
   const input = () => ({ tenantId: world.tenantId, venueId: world.venueId, actor: owner, now: NOW })
   const tablesPaying = (at: ServiceWorld = world) =>
-    readTablesPaying(at.app, at.tenantId, at.venueId, NOW)
+    readTablesPaying(at.app, seedCan('tables.see', at.tenantId, at.venueId), NOW)
   const table = (number: number, at: ServiceWorld = world) => at.tables[number - 1] as string
 
   async function addAccount(at: ServiceWorld, ref: string) {
@@ -265,9 +266,9 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       name: 'Second',
       slug: testSlug('look-second'),
     })
-    const area = await createArea(world.app, world.tenantId, venueId, 'Hall')
+    const area = await createArea(world.app, seedAuthority(world.tenantId), venueId, 'Hall')
     if (!area.ok) throw new Error('area refused')
-    const made = await createTable(world.app, world.tenantId, {
+    const made = await createTable(world.app, seedAuthority(world.tenantId), {
       areaId: area.area.id,
       name: null,
       number: '1',

@@ -5,8 +5,10 @@
 // partial one; and an incremental run that holds a combo but not its option articles never clears
 // the option names. On a real Postgres, as restro_app, through the jobs' real handlers, against the
 // in-memory installation (nothing leaves the machine).
+
 import { JOB_NAMES } from '@restro/core'
 import { issueAllTableTokens, setCatalogueRoot } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { localTimeText } from '../src/sync/cursor'
@@ -345,7 +347,12 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       await fullPull()
       const counts = await placeCounts()
       expect(counts.active).toBe(92)
-      await issueAllTableTokens(world.pool, world.tenantId, world.venueId, world.publicKeyText)
+      await issueAllTableTokens(
+        world.pool,
+        seedAuthority(world.tenantId),
+        world.venueId,
+        world.publicKeyText,
+      )
       world.enqueued.length = 0
       advance(10)
     })

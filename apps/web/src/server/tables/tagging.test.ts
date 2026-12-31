@@ -14,6 +14,7 @@ import {
   upsertPlaces,
 } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool, type Venue } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -57,6 +58,11 @@ describe.skipIf(!hasDatabase)(
     /** table number → id */
     const ids = new Map<string, string>()
 
+    /** The proofs of a person who may do everything here. */
+    const proofs = () => ({
+      see: seedCan('tables.see', tenant, venue.id),
+      authority: seedAuthority(tenant),
+    })
     const context = (): TagContext => {
       const scope: SettingsScope = {
         pool: app,
@@ -67,7 +73,7 @@ describe.skipIf(!hasDatabase)(
         signedInAt: new Date(),
         operator: false,
       }
-      return { scope, canManage: true, trace: undefined }
+      return { scope, ...proofs(), canManage: true, trace: undefined }
     }
     const id = (number: string) => {
       const found = ids.get(number)
@@ -95,6 +101,7 @@ describe.skipIf(!hasDatabase)(
     const scope = (): TablesScope => ({
       pool: app,
       tenantId: tenant,
+      ...proofs(),
       venue: { id: venue.id, name: venue.name },
       canManage: true,
       trace: undefined,

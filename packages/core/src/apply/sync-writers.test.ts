@@ -1,13 +1,14 @@
 // Integration tests of the sync's side-table writers: barsy venues, places (rule 6 for absence),
 // job runs (refused writes are recorded, summaries are scrubbed) and the per-venue sync state in
 // the integration's config. As the restro_app role, on a real Postgres.
-import { generateKeyPairSync } from 'node:crypto'
 
+import { generateKeyPairSync } from 'node:crypto'
 import { barsyVenues, createPool, type DbPool, jobRuns, places, withTenant } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { and, eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { newId } from '../ids'
 import type { ApplyRejection } from './apply'
@@ -268,7 +269,9 @@ describe.skipIf(!hasDatabase)('sync writers (as the restro_app role)', () => {
         expect(await mapBarsyVenue(app, tenant, integrationId, BID, heldVenue)).toMatchObject({
           ok: true,
         })
-        expect(await issueAllTableTokens(app, tenant, heldVenue, publicKey)).toMatchObject({
+        expect(
+          await issueAllTableTokens(app, seedAuthority(tenant), heldVenue, publicKey),
+        ).toMatchObject({
           issued: 10,
         })
 

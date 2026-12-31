@@ -7,15 +7,16 @@
 // server or newer): on the PATH, or at PG_DUMP_PATH and PG_RESTORE_PATH. Without them the test is
 // skipped with a message; in CI (CI is set) their absence fails the run, because there it is
 // required.
+
 import { execFile, spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-
 import { backupKey, LocalBackupStore } from '@restro/assets'
 import { newId } from '@restro/core'
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type { Job } from 'pg-boss'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -139,10 +140,14 @@ describe.skipIf(!hasDatabase || !hasTools)('the real dump and restore', () => {
       name: 'Backup Bar',
       slug: testSlug('backup'),
     })
-    const area = await createArea(pool, tenantId, venue.id, 'Hall')
+    const area = await createArea(pool, seedAuthority(tenantId), venue.id, 'Hall')
     if (!area.ok) throw new Error(area.reason)
     for (const number of ['1', '2', '3']) {
-      const table = await createTable(pool, tenantId, { areaId: area.area.id, name: null, number })
+      const table = await createTable(pool, seedAuthority(tenantId), {
+        areaId: area.area.id,
+        name: null,
+        number,
+      })
       if (!table.ok) throw new Error(table.reason)
     }
   })

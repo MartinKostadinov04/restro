@@ -10,8 +10,8 @@
 // cannot be pinned to a fixed date. Instead the venue's time zone is set, once, to the whole-hour
 // zone in which it is about noon when the file starts (`middayZone`): the hours (ALL_DAYS end at
 // 07:00) are then hours away at whatever time of day the file runs, offsets of an hour included.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { DEFAULT_ORDERING_SETTINGS, newId } from '@restro/core'
 import {
   changeVenueLanguages,
@@ -21,6 +21,7 @@ import {
   provisionTenant,
   provisionVenue,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, type ServiceContext } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -286,9 +287,9 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       slug: testSlug('alerts'),
     })
     venueId = venue.id
-    const area = await createArea(pool, tenantId, venue.id, 'Hall')
+    const area = await createArea(pool, seedAuthority(tenantId), venue.id, 'Hall')
     if (!area.ok) throw new Error(area.reason)
-    const table = await createTable(pool, tenantId, {
+    const table = await createTable(pool, seedAuthority(tenantId), {
       areaId: area.area.id,
       name: null,
       number: '7',

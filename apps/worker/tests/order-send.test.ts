@@ -11,6 +11,7 @@
 // and the job in any order: no sent order ever reaches the POS twice, and none loses a line (each
 // ends Added and on the bill, Not sent with its lines back on the table's order, or Unconfirmed
 // with an alert for the staff).
+
 import {
   type IntegrationId,
   JOB_NAMES,
@@ -28,6 +29,7 @@ import {
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, BUDGET_WAIT_MS, SLOT_CHECKING_SECONDS } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import {
@@ -145,7 +147,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,
       source: { halls: null, bars: null, paymentTables: [] },
     })
@@ -186,7 +188,7 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
       venueId: otherVenue.id as VenueId,
       integrationId: otherIntegration as IntegrationId,
     }
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: secondLogin.venueId,
       source: { halls: null, bars: null, paymentTables: [] },
     })

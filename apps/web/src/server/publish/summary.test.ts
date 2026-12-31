@@ -96,13 +96,19 @@ describe.skipIf(!hasDatabase)('loadPublishSummary (as the restro_app role)', () 
     empty = third.menu.id
     await fill(main, 3)
     await fill(brunch, 1)
-    const terrace = await createArea(app, tenant, venueId, 'Terrace')
-    const garden = await createArea(app, tenant, venueId, 'Garden')
+    const terrace = await createArea(app, seedAuthority(tenant), venueId, 'Terrace')
+    const garden = await createArea(app, seedAuthority(tenant), venueId, 'Garden')
     if (!terrace.ok || !garden.ok) throw new Error('the areas were not made')
     // Areas in their order: Terrace, then Garden; both show the brunch menu.
     for (const area of [garden.area.id, terrace.area.id]) {
       expect(
-        (await setMenuRoute(app, tenant, { venueId, target: { areaId: area }, menuId: brunch })).ok,
+        (
+          await setMenuRoute(app, seedAuthority(tenant), {
+            venueId,
+            target: { areaId: area },
+            menuId: brunch,
+          })
+        ).ok,
       ).toBe(true)
     }
   })
