@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ServiceCapabilities } from '../capabilities'
 import type { ServiceConnector } from '../connector'
+import type { BillAsRead } from '../schemas'
 import { samePosRef } from '../pos-ref'
 import {
   changedBillCheck,
@@ -24,6 +25,13 @@ import { TOY_CAPABILITIES, type ToyPos, toyConnector, toyHarness } from './toy-p
 
 const CLOSES_ITSELF: ServiceCapabilities = { ...TOY_CAPABILITIES, emptiedBillClosesItself: true }
 const APP_CLOSES: ServiceCapabilities = { ...TOY_CAPABILITIES, closeEmptyBill: true }
+/** With payments and closed bills read back, so that "no receipt" can be seen. */
+const SHOWS_RECEIPTS: ServiceCapabilities = {
+  ...APP_CLOSES,
+  closeWithPaymentType: true,
+  readClosedBills: true,
+  receiptNumberOnClose: true,
+}
 const REFUSES_CHANGED: ServiceCapabilities = {
   ...TOY_CAPABILITIES,
   closeWithPaymentType: true,
@@ -42,8 +50,10 @@ withCapabilities('toy that does both, on a payment table', {
   severalBillsPerTable: false,
   moveLinesToTable: true,
   closeEmptyBill: true,
+  closeWithPaymentType: true,
   closeRefusesChangedBill: true,
 })
+withCapabilities('toy whose closed empty bill can be read back with its receipt', SHOWS_RECEIPTS)
 
 /** A toy harness whose connector is changed on purpose. */
 function wrong(
@@ -58,7 +68,7 @@ function wrong(
 
 const bill = (pos: ToyPos, ref: string) => pos.bills.find((b) => b.id === ref)
 const DONE = { kind: 'done', result: {} } as const
-const refused = (code: 'already_done' | 'bill_closed') =>
+const refused = (code: 'already_done' | 'bill_closed' | 'bill_changed' | 'bill_not_empty') =>
   ({ kind: 'refused', refusal: { code, scope: 'bill', line: null, detail: null } }) as const
 
 describe('the kit catches a connector that closes bills wrongly', () => {
@@ -205,10 +215,7 @@ describe('the kit catches a connector that closes bills wrongly', () => {
   })
 
   it('a harness that cannot change a bill or stall one write, where the facts are declared', async () => {
-    const { changeBillBeforeNextWrite: _change, ...waiter } = wrong(
-      REFUSES_CHANGED,
-      () => ({}),
-    ).waiter
+    const { changeBillBeforeWrite: _change, ...waiter } = wrong(REFUSES_CHANGED, () => ({})).waiter
     expect(await changedBillCheck({ ...wrong(REFUSES_CHANGED, () => ({})), waiter })).not.toEqual(
       [],
     )
@@ -216,5 +223,226 @@ describe('the kit catches a connector that closes bills wrongly', () => {
     expect(await closeBillWithLinesCheck({ ...closes, waiter })).not.toEqual([])
     const { stallNextWrite: _stall, ...faults } = closes.faults
     expect(await closeEmptyBillNoAnswerCheck({ ...closes, faults })).not.toEqual([])
+  })
+})
+
+/** Every check of a bill closed on the guests' own table that these facts register, as one text. */
+async function closeProblems(harness: WriteHarness): Promise<string> {
+  const caps = harness.connector.capabilities
+  const checks = [
+    capabilitiesCheck,
+    ownTableCloseCheck,
+    emptiedBillCheck,
+    caps.closeRefusesChangedBill ? changedBillCheck : changedBillUndeclaredCheck,
+    ...(caps.closeEmptyBill
+      ? [
+          closeEmptyBillCheck,
+          closeEmptyBillAgainCheck,
+          closeBillWithLinesCheck,
+          closeEmptyBillWrongTableCheck,
+          closeEmptyBillNoAnswerCheck,
+        ]
+      : []),
+  ]
+  const problems: string[] = []
+  for (const run of checks) problems.push(...(await run(harness)))
+  return problems.join('\n')
+}
+
+/** The separate read of #1468: each of these passed every check before it was held to the kit. */
+describe('the kit catches the wrong connectors the separate read found', () => {
+  type Read = Pick<BillAsRead, 'totalMinor' | 'paidMinor'> & {
+    readonly lines: readonly {
+      readonly ref: { readonly pos: string }
+      readonly quantity: string
+      readonly amountMinor: number
+    }[]
+  }
+  const inFull = ({ totalMinor, paidMinor, lines }: Read) =>
+    JSON.stringify([
+      totalMinor,
+      paidMinor,
+      lines.map(({ ref, quantity, amountMinor }) => [ref.pos, quantity, amountMinor]),
+    ])
+  const idsOnly = ({ lines }: Read) => JSON.stringify(lines.map(({ ref }) => ref.pos))
+
+  it('finds nothing wrong with the toys themselves', async () => {
+    for (const capabilities of [CLOSES_ITSELF, APP_CLOSES, REFUSES_CHANGED, SHOWS_RECEIPTS]) {
+      expect(await closeProblems(wrong(capabilities, () => ({})))).toBe('')
+    }
+  })
+
+  it('1. writes something, reads, compares, then closes unchecked', async () => {
+    const harness = wrong(REFUSES_CHANGED, (connector, pos) => ({
+      async payAndClose(ctx, { billAsRead, ...request }) {
+        if (billAsRead === undefined) return connector.payAndClose(ctx, request)
+        await pos.call('bills.note', true, () => null)
+        const now = await connector.readIsolated(ctx, request.isolated)
+        const read = now.complete ? now.value.bill : null
+        if (read === null || inFull(read) !== inFull(billAsRead)) return refused('bill_changed')
+        return connector.payAndClose(ctx, request)
+      },
+    }))
+    expect(await closeProblems(harness)).toContain('the changed bill came back done')
+  })
+
+  it('1. writes something, reads the bill as empty, then closes it unchecked', async () => {
+    const harness = wrong(APP_CLOSES, (connector, pos) => ({
+      async closeEmptyBill(ctx, request) {
+        await pos.call('bills.note', true, () => null)
+        const now = await connector.readIsolated(ctx, { ref: request.bill, table: request.table })
+        const read = now.complete ? now.value.bill : null
+        if (read === null) return (await connector.closeEmptyBill?.(ctx, request)) ?? DONE
+        if (read.lines.length > 0 || read.paidMinor > 0) return refused('bill_not_empty')
+        return pos.call('bills.closeEmpty', true, () => {
+          const found = bill(pos, request.bill.pos)
+          if (found !== undefined) found.closed = true
+          return DONE
+        })
+      },
+    }))
+    expect(await closeProblems(harness)).toContain('came back done, not bill_not_empty')
+  })
+
+  it("2. takes a closed bill's ref for the new empty bill on its table", async () => {
+    const harness = wrong(APP_CLOSES, (connector, pos) => ({
+      async closeEmptyBill(ctx, request) {
+        const open = pos.bills.find((b) => b.table === request.table.pos && !b.closed)
+        const asked = bill(pos, request.bill.pos)?.closed && open?.lines.length === 0 ? open : null
+        const ref = asked === null ? request.bill : { ...request.bill, pos: asked?.id ?? '' }
+        return (await connector.closeEmptyBill?.(ctx, { ...request, bill: ref })) ?? DONE
+      },
+    }))
+    expect(await closeProblems(harness)).toContain('the new bill on the table')
+  })
+
+  it('3. answers done for a bill the POS never had', async () => {
+    const harness = wrong(APP_CLOSES, (connector, pos) => ({
+      closeEmptyBill: async (ctx, request) =>
+        bill(pos, request.bill.pos) === undefined
+          ? DONE
+          : ((await connector.closeEmptyBill?.(ctx, request)) ?? DONE),
+    }))
+    expect(await closeProblems(harness)).toContain('a bill the POS does not have came back done')
+  })
+
+  /** A POS-side comparison that leaves something out, in the same call as the close. */
+  const compares = (part: (read: Read) => string) =>
+    wrong(REFUSES_CHANGED, (connector, pos) => ({
+      async payAndClose(ctx, { billAsRead, ...request }) {
+        if (billAsRead === undefined) return connector.payAndClose(ctx, request)
+        return pos.call('bills.close', true, () => {
+          const found = bill(pos, request.isolated.ref.pos)
+          if (found === undefined || found.closed) return refused('bill_closed')
+          const sum = (of: readonly { amountMinor: number }[]) =>
+            of.reduce((total, { amountMinor }) => total + amountMinor, 0)
+          const now: Read = {
+            totalMinor: sum(found.lines),
+            paidMinor: sum(found.payments),
+            lines: found.lines.map((line) => ({
+              ref: { pos: line.id },
+              quantity: String(line.quantity / 1000),
+              amountMinor: line.amountMinor,
+            })),
+          }
+          if (part(now) !== part(billAsRead)) return refused('bill_changed')
+          found.closed = true
+          return { kind: 'done', result: { receiptNumber: null } }
+        })
+      },
+    }))
+
+  it("4. compares the lines' ids alone", async () => {
+    const problems = await closeProblems(compares(idsOnly))
+    expect(problems).toContain('same_line: the changed bill came back done')
+    expect(problems).toContain('payment: the changed bill came back done')
+  })
+
+  it('4. compares all but the quantities, or all but what is paid', async () => {
+    const quantities = await closeProblems(
+      compares((read) => inFull({ ...read, lines: read.lines.map((l) => ({ ...l, quantity: '1' })) })),
+    )
+    expect(quantities).toContain('same_line: the changed bill came back done')
+    expect(quantities).not.toContain('payment: ')
+    const paid = await closeProblems(compares((read) => inFull({ ...read, paidMinor: 0 })))
+    expect(paid).toContain('payment: the changed bill came back done')
+    expect(paid).not.toContain('same_line: ')
+    expect(await closeProblems(compares(inFull))).toBe('')
+  })
+
+  it('5. closes a bill with no lines but a payment on it', async () => {
+    const harness = wrong(APP_CLOSES, (connector, pos) => ({
+      async closeEmptyBill(ctx, request) {
+        return pos.call('bills.closeEmpty', true, () => {
+          const found = bill(pos, request.bill.pos)
+          if (found === undefined || found.table !== request.table.pos) return refused('bill_changed')
+          if (found.lines.length > 0) return refused('bill_not_empty')
+          found.closed = true
+          return DONE
+        })
+      },
+    }))
+    expect(await closeProblems(harness)).toContain('an emptied bill with a payment on it came back')
+  })
+
+  it('6. records a payment on an empty bill, seen or not', async () => {
+    const records = (connector: ServiceConnector, pos: ToyPos): Partial<ServiceConnector> => ({
+      async closeEmptyBill(ctx, request) {
+        const outcome = (await connector.closeEmptyBill?.(ctx, request)) ?? DONE
+        if (outcome.kind === 'done') {
+          bill(pos, request.bill.pos)?.payments.push({ amountMinor: 0, ref: request.ref })
+        }
+        return outcome
+      },
+    })
+    expect(await closeProblems(wrong(APP_CLOSES, records))).toContain('recorded a payment')
+    const harness = wrong(APP_CLOSES, records)
+    const { closedPayments: _payments, ...waiter } = harness.waiter
+    expect(await closeProblems({ ...harness, waiter })).toContain('cannot show')
+  })
+
+  it('6. prints a receipt for an empty bill, shown or hidden', async () => {
+    const prints = (connector: ServiceConnector, pos: ToyPos): Partial<ServiceConnector> => ({
+      async closeEmptyBill(ctx, request) {
+        const outcome = (await connector.closeEmptyBill?.(ctx, request)) ?? DONE
+        const found = bill(pos, request.bill.pos)
+        if (outcome.kind === 'done' && found !== undefined) found.receipt = 'rcpt-0'
+        return outcome
+      },
+    })
+    expect(await closeProblems(wrong(SHOWS_RECEIPTS, prints))).toContain('printed a receipt')
+    const unread = wrong(SHOWS_RECEIPTS, (connector, pos) => ({
+      ...prints(connector, pos),
+      async readClosedBill(ctx, request) {
+        const read = await connector.readClosedBill?.(ctx, request)
+        if (read === undefined) return { complete: true, value: null }
+        const empty = read.complete && read.value?.totalMinor === 0
+        return empty ? { complete: true, value: null } : read
+      },
+    }))
+    expect(await closeProblems(unread)).toContain('does not read back')
+    const silent = wrong(SHOWS_RECEIPTS, (connector, pos) => ({
+      ...prints(connector, pos),
+      async readClosedBill(ctx, request) {
+        const read = await connector.readClosedBill?.(ctx, request)
+        if (read === undefined) return { complete: true, value: null }
+        return read.complete && read.value !== null
+          ? { complete: true, value: { ...read.value, receiptNumber: null } }
+          : read
+      },
+    }))
+    expect(await closeProblems(silent)).toContain('a paid bill reads back with no receipt number')
+  })
+
+  it('6. cannot take the payment that the check of a paid bill rests on', async () => {
+    const harness = wrong(SHOWS_RECEIPTS, () => ({
+      payAndClose: async () => refused('already_done'),
+    }))
+    expect((await closeEmptyBillAgainCheck(harness)).join()).toContain('the payment came back')
+  })
+
+  it('declares that a close refuses a changed bill, with no close to refuse it', async () => {
+    const harness = wrong({ ...REFUSES_CHANGED, closeWithPaymentType: false }, () => ({}))
+    expect((await capabilitiesCheck(harness)).join()).toContain('closeWithPaymentType')
   })
 })

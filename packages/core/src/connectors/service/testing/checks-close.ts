@@ -146,7 +146,7 @@ export const changedBillCheck: Check<WriteHarness> = async (harness) => {
   const connector: ServiceConnector = harness.connector
   const caps = connector.capabilities
   const ctx = kitContext(harness)
-  const change = harness.waiter.changeBillBeforeNextWrite
+  const change = harness.waiter.changeBillBeforeWrite
   if (change === undefined) {
     return ['closeRefusesChangedBill is declared, but the harness cannot change a bill']
   }
@@ -178,7 +178,7 @@ export const changedBillCheck: Check<WriteHarness> = async (harness) => {
         ...(tipMinor === undefined ? {} : { tipMinor }),
         ...(advance ? { advanceMinor: ratioOfMinor(bill.totalMinor, 1, 2) } : {}),
       }
-      change.call(harness.waiter, bill.ref, kind)
+      change.call(harness.waiter, bill.ref, kind, 1)
       const outcome = await connector.payAndClose(ctx, {
         ...wholeBillClose(table, bill, 'kit-changed', extra),
         billAsRead: asRead(bill),
@@ -361,7 +361,7 @@ export const closeBillWithLinesCheck: Check<WriteHarness> = async (harness) => {
   const connector: ServiceConnector = harness.connector
   const ctx = kitContext(harness)
   if (connector.closeEmptyBill === undefined) return [NOT_OFFERED]
-  const change = harness.waiter.changeBillBeforeNextWrite
+  const change = harness.waiter.changeBillBeforeWrite
   if (change === undefined) {
     return ['closeEmptyBill is declared, but the harness cannot change a bill']
   }
@@ -394,7 +394,7 @@ export const closeBillWithLinesCheck: Check<WriteHarness> = async (harness) => {
 
   const emptied = await emptiedBillSetUp(harness)
   if (typeof emptied === 'string') return [...problems, emptied]
-  change.call(harness.waiter, emptied.bill.ref, 'free_line')
+  change.call(harness.waiter, emptied.bill.ref, 'free_line', 1)
   await refusedOpen(
     'an emptied bill with a new line at 0.00',
     emptied.table,
