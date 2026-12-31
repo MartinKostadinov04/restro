@@ -38,7 +38,9 @@ describe.skipIf(!hasDatabase)('the menu’s header name in a publish', () => {
       at(minutes),
     )
   const rename = async (name: string) =>
-    expect((await renameMenu(app, tenant, { venueId, menuId: menu.id, name })).ok).toBe(true)
+    expect(
+      (await renameMenu(app, seedAuthority(tenant), { venueId, menuId: menu.id, name })).ok,
+    ).toBe(true)
 
   beforeAll(async () => {
     owner = openOwnerPool()

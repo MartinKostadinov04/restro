@@ -103,8 +103,9 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
     // A hand-made venue with three menus: the first is live and published, the second published
     // as a draft, the third never published.
     live = (await provisionMenu(app, tenant, venueId)).id
-    second = ok(await createMenu(app, tenant, { venueId, name: 'Late night' })).menu.id
-    third = ok(await createMenu(app, tenant, { venueId, name: 'Brunch' })).menu.id
+    second = ok(await createMenu(app, seedAuthority(tenant), { venueId, name: 'Late night' })).menu
+      .id
+    third = ok(await createMenu(app, seedAuthority(tenant), { venueId, name: 'Brunch' })).menu.id
     await fill(live, 'Main')
     await fill(second, 'Night')
     await fill(third, 'Brunch')
@@ -251,8 +252,8 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
         menuId: second,
       }),
     )
-    ok(await setLiveMenu(app, tenant, { venueId, menuId: third }))
-    ok(await deleteMenu(app, tenant, { venueId, menuId: second }))
+    ok(await setLiveMenu(app, seedAuthority(tenant), { venueId, menuId: third }))
+    ok(await deleteMenu(app, seedAuthority(tenant), { venueId, menuId: second }))
     expect(
       await setMenuRoute(app, seedAuthority(tenant), {
         venueId,
@@ -263,7 +264,7 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
     routes = await resolveRoutes(app, seedCan('tables.see', tenant, venueId))
     expect(routes.live).toBe(third)
     expect(routes.areas.get(patio)).toBe(third)
-    ok(await setLiveMenu(app, tenant, { venueId, menuId: live }))
+    ok(await setLiveMenu(app, seedAuthority(tenant), { venueId, menuId: live }))
   })
 
   it('refuses a target the venue does not have, a menu it does not have, bad ids and another tenant', async () => {

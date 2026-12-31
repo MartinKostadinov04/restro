@@ -13,7 +13,7 @@ import {
   provisionVenue,
   recordLanguageReport,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -62,7 +62,13 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
     const venueAt = async (tenantId: string, name: string): Promise<FillScope> => {
       const venue = await provisionVenue(app, tenantId, { name, slug: testSlug('fill') })
       const menu = await provisionMenu(app, tenantId, venue.id)
-      return { pool: app, tenantId, venueId: venue.id, menuId: menu.id }
+      return {
+        pool: app,
+        tenantId,
+        venueId: venue.id,
+        menuId: menu.id,
+        see: seedCan('menu.see', tenantId, venue.id),
+      }
     }
     scope = await venueAt(tenant, 'Main')
     otherVenue = await venueAt(tenant, 'Second')
@@ -179,7 +185,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       ]),
     )
     // French is on the venue's list because the POS fills it.
-    const languages = await recordLanguageReport(app, tenant, scope.venueId, {
+    const languages = await recordLanguageReport(app, seedAuthority(tenant), scope.venueId, {
       reported_at: new Date().toISOString(),
       offered: ['bg_BG', 'fr_FR'],
       filled: { bg_BG: 10, fr_FR: 9 },
@@ -430,7 +436,8 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
   it('claims an old picture it finds stored, so the nightly cleanup keeps it (#830)', async () => {
     const id = newId('as')
     const checksum = 'e'.repeat(64)
-    await createAsset(app, tenant, {
+    await createAsset(app, seedAuthority(tenant), {
+      actor: 'system',
       id,
       origin: 'upload',
       contentType: 'image/png',
@@ -453,9 +460,12 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       client.release()
     }
 
-    expect(await storedPictures(scope, [checksum])).toEqual([
-      { checksum, assetId: id, ready: false },
-    ])
+    expect(
+      await storedPictures(app, seedAuthority(tenant, 'fill', { venueId: scope.venueId }), {
+        checksums: [checksum],
+        actor: 'system',
+      }),
+    ).toEqual([{ checksum, assetId: id, ready: false }])
 
     const { rows } = await owner.query(
       "select updated_at > now() - interval '1 hour' as renewed from restro.assets where id = $1",
@@ -485,7 +495,10 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
     expect(await readFillMenu({ ...scope, menuId: otherVenue.menuId })).toBeNull()
     expect(await readFillMenu({ ...scope, menuId: otherOrganisation.menuId })).toBeNull()
     expect(await readFillMenu({ ...otherOrganisation, tenantId: tenant })).toBeNull()
-    const second = await createMenu(app, tenant, { venueId: scope.venueId, name: 'Lunch' })
+    const second = await createMenu(app, seedAuthority(tenant), {
+      venueId: scope.venueId,
+      name: 'Lunch',
+    })
     if (!second.ok) throw new Error(second.reason)
     expect((await menuOf({ ...scope, menuId: second.menu.id })).doc.menu.id).toBe(second.menu.id)
   })

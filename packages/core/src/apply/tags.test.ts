@@ -7,7 +7,7 @@ import { withTenantWrite } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { type NodeId, newId, type TagId } from '../ids'
@@ -51,13 +51,17 @@ describe('input checks (no database needed)', () => {
     const { createTag, moveTag } = applyEntry
     const label = { bg_BG: 'Люто' }
     await expect(
-      createTag(unusedPool, newId('tn'), { venueId, label, color: '#ff0000' }),
+      createTag(unusedPool, seedAuthority(newId('tn')), { venueId, label, color: '#ff0000' }),
     ).resolves.toMatchObject({ ok: false, error: 'invalid_input' })
     await expect(
-      createTag(unusedPool, newId('tn'), { venueId, label, id: 'nd_not_a_tag' }),
+      createTag(unusedPool, seedAuthority(newId('tn')), { venueId, label, id: 'nd_not_a_tag' }),
     ).resolves.toMatchObject({ ok: false, error: 'invalid_input' })
     await expect(
-      moveTag(unusedPool, newId('tn'), { venueId, id: newId('tg'), position: 'middle' }),
+      moveTag(unusedPool, seedAuthority(newId('tn')), {
+        venueId,
+        id: newId('tg'),
+        position: 'middle',
+      }),
     ).resolves.toMatchObject({ ok: false, error: 'invalid_input' })
   })
 
@@ -135,7 +139,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     return result.rows[0] ? [...result.rows[0].value].sort() : null
   }
   const create = async (name: string, extra: Record<string, unknown> = {}) => {
-    const result = await applyEntry.createTag(app, tenant, {
+    const result = await applyEntry.createTag(app, seedAuthority(tenant), {
       venueId,
       label: { bg_BG: name, en_US: `${name} EN` },
       ...extra,
@@ -144,7 +148,9 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     return result.tag
   }
   const names = async (options = {}) =>
-    (await listTags(app, tenant, venueId, options)).map((tag) => tag.label.bg_BG)
+    (await listTags(app, seedCan('menu.see', tenant, venueId), options)).map(
+      (tag) => tag.label.bg_BG,
+    )
 
   beforeAll(async () => {
     owner = openOwnerPool()
@@ -233,17 +239,18 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     })
 
     it('answers a retried create (same id) with the stored tag and creates nothing twice', async () => {
-      const again = await applyEntry.createTag(app, tenant, {
+      const again = await applyEntry.createTag(app, seedAuthority(tenant), {
         venueId,
         id: ids.spicy,
         label: { bg_BG: 'Нещо друго' },
       })
       expect(again).toMatchObject({ ok: true, tag: { id: ids.spicy, label: { bg_BG: 'Люто' } } })
-      expect((await listTags(app, tenant, venueId)).length).toBe(4)
+      expect((await listTags(app, seedCan('menu.see', tenant, venueId))).length).toBe(4)
     })
 
     it('refuses a name without the default language, in a language the venue lacks, or empty', async () => {
-      const refuse = (label: unknown) => applyEntry.createTag(app, tenant, { venueId, label })
+      const refuse = (label: unknown) =>
+        applyEntry.createTag(app, seedAuthority(tenant), { venueId, label })
       await expect(refuse({ en_US: 'Spicy' })).resolves.toMatchObject({
         ok: false,
         error: 'default_language_missing',
@@ -261,7 +268,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
         error: 'invalid_input',
       })
       await expect(refuse({})).resolves.toMatchObject({ ok: false, error: 'invalid_input' })
-      expect((await listTags(app, tenant, venueId)).length).toBe(4)
+      expect((await listTags(app, seedCan('menu.see', tenant, venueId))).length).toBe(4)
     })
 
     it('trims the name and keeps only the colours of the token list', async () => {
@@ -270,7 +277,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
       expect(TAG_COLORS).toContain(tag.color)
       ids.vegan = tag.id
       await expect(
-        applyEntry.createTag(app, tenant, {
+        applyEntry.createTag(app, seedAuthority(tenant), {
           venueId,
           label: { bg_BG: 'Червено' },
           color: 'red',
@@ -279,7 +286,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     })
 
     it('renames and recolours, and saying the same thing changes nothing', async () => {
-      const renamed = await applyEntry.updateTag(app, tenant, {
+      const renamed = await applyEntry.updateTag(app, seedAuthority(tenant), {
         venueId,
         id: ids.spicy,
         label: { bg_BG: 'Люто!', en_US: 'Hot' },
@@ -294,7 +301,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
           ids.spicy,
         ])
         .then((r) => r.rows)
-      const same = await applyEntry.updateTag(app, tenant, {
+      const same = await applyEntry.updateTag(app, seedAuthority(tenant), {
         venueId,
         id: ids.spicy,
         label: { bg_BG: 'Люто!', en_US: 'Hot' },
@@ -308,17 +315,23 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
         .then((r) => r.rows)
       expect(after?.updated_at).toEqual(row?.updated_at)
       await expect(
-        applyEntry.updateTag(app, tenant, { venueId, id: ids.spicy, label: { en_US: 'Hot' } }),
+        applyEntry.updateTag(app, seedAuthority(tenant), {
+          venueId,
+          id: ids.spicy,
+          label: { en_US: 'Hot' },
+        }),
       ).resolves.toMatchObject({ ok: false, error: 'default_language_missing' })
     })
 
     it('keeps a tag’s name in a language taken off the list, for when it is listed again (D218)', async () => {
       const languages = (change: LanguageChange) =>
-        applyEntry.changeVenueLanguages(app, tenant, { venueId, change })
+        applyEntry.changeVenueLanguages(app, seedAuthority(tenant), { venueId, change })
       const update = (label: LocalizedText) =>
-        applyEntry.updateTag(app, tenant, { venueId, id: ids.spicy, label })
+        applyEntry.updateTag(app, seedAuthority(tenant), { venueId, id: ids.spicy, label })
       const spicy = async () =>
-        (await listTags(app, tenant, venueId)).find((tag) => tag.id === ids.spicy)?.label
+        (await listTags(app, seedCan('menu.see', tenant, venueId))).find(
+          (tag) => tag.id === ids.spicy,
+        )?.label
 
       await languages({ kind: 'remove', language: 'en_US' })
       expect(await update({ bg_BG: 'Много люто' })).toMatchObject({ ok: true })
@@ -333,16 +346,18 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
 
     it('saves a tag’s name in a listed language guests do not see (D218)', async () => {
       const languages = (change: LanguageChange) =>
-        applyEntry.changeVenueLanguages(app, tenant, { venueId, change })
+        applyEntry.changeVenueLanguages(app, seedAuthority(tenant), { venueId, change })
       const update = (label: LocalizedText) =>
-        applyEntry.updateTag(app, tenant, { venueId, id: ids.spicy, label })
+        applyEntry.updateTag(app, seedAuthority(tenant), { venueId, id: ids.spicy, label })
       const before = { bg_BG: 'Люто!', en_US: 'Hot' }
 
       // A language added by hand starts off.
       await languages({ kind: 'add', language: 'de_DE' })
       expect(await update({ ...before, de_DE: 'Scharf' })).toMatchObject({ ok: true })
       expect(
-        (await listTags(app, tenant, venueId)).find((tag) => tag.id === ids.spicy)?.label,
+        (await listTags(app, seedCan('menu.see', tenant, venueId))).find(
+          (tag) => tag.id === ids.spicy,
+        )?.label,
       ).toEqual({ ...before, de_DE: 'Scharf' })
 
       // As it was, for the tests after this one.
@@ -353,21 +368,25 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     it('reorders: before another tag, and to the end; moving a tag before itself does nothing', async () => {
       // Now: Първо, Фирмено, Люто!, Местно, Веган
       expect(await names()).toEqual(['Първо', 'Фирмено', 'Люто!', 'Местно', 'Веган'])
-      await applyEntry.moveTag(app, tenant, {
+      await applyEntry.moveTag(app, seedAuthority(tenant), {
         venueId,
         id: ids.vegan,
         position: { before: ids.first },
       })
       expect(await names()).toEqual(['Веган', 'Първо', 'Фирмено', 'Люто!', 'Местно'])
-      await applyEntry.moveTag(app, tenant, { venueId, id: ids.first, position: 'end' })
+      await applyEntry.moveTag(app, seedAuthority(tenant), {
+        venueId,
+        id: ids.first,
+        position: 'end',
+      })
       expect(await names()).toEqual(['Веган', 'Фирмено', 'Люто!', 'Местно', 'Първо'])
-      await applyEntry.moveTag(app, tenant, {
+      await applyEntry.moveTag(app, seedAuthority(tenant), {
         venueId,
         id: ids.local,
         position: { before: ids.signature },
       })
       expect(await names()).toEqual(['Веган', 'Местно', 'Фирмено', 'Люто!', 'Първо'])
-      const self = await applyEntry.moveTag(app, tenant, {
+      const self = await applyEntry.moveTag(app, seedAuthority(tenant), {
         venueId,
         id: ids.local,
         position: { before: ids.local },
@@ -375,7 +394,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
       expect(self.ok).toBe(true)
       expect(await names()).toEqual(['Веган', 'Местно', 'Фирмено', 'Люто!', 'Първо'])
       await expect(
-        applyEntry.moveTag(app, tenant, {
+        applyEntry.moveTag(app, seedAuthority(tenant), {
           venueId,
           id: ids.local,
           position: { before: newId('tg') },
@@ -384,7 +403,10 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     })
 
     it('archives and restores: archived tags leave the list but keep their place', async () => {
-      const archived = await applyEntry.archiveTag(app, tenant, { venueId, id: ids.local })
+      const archived = await applyEntry.archiveTag(app, seedAuthority(tenant), {
+        venueId,
+        id: ids.local,
+      })
       expect(archived).toMatchObject({ ok: true, tag: { archived: true } })
       expect(await names()).toEqual(['Веган', 'Фирмено', 'Люто!', 'Първо'])
       expect(await names({ includeArchived: true })).toEqual([
@@ -395,19 +417,24 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
         'Първо',
       ])
       // Archiving twice, and restoring something that is not archived, change nothing.
-      expect(await applyEntry.archiveTag(app, tenant, { venueId, id: ids.local })).toMatchObject({
+      expect(
+        await applyEntry.archiveTag(app, seedAuthority(tenant), { venueId, id: ids.local }),
+      ).toMatchObject({
         ok: true,
       })
       expect(
-        await applyEntry.restoreTag(app, tenant, { venueId, id: ids.signature }),
+        await applyEntry.restoreTag(app, seedAuthority(tenant), { venueId, id: ids.signature }),
       ).toMatchObject({ ok: true, tag: { archived: false } })
-      const restored = await applyEntry.restoreTag(app, tenant, { venueId, id: ids.local })
+      const restored = await applyEntry.restoreTag(app, seedAuthority(tenant), {
+        venueId,
+        id: ids.local,
+      })
       expect(restored).toMatchObject({ ok: true, tag: { archived: false } })
       expect(await names()).toEqual(['Веган', 'Местно', 'Фирмено', 'Люто!', 'Първо'])
     })
 
     it('knows only the venue’s own tags: another venue, another tenant', async () => {
-      const foreign = await applyEntry.createTag(app, tenant, {
+      const foreign = await applyEntry.createTag(app, seedAuthority(tenant), {
         venueId: secondVenueId,
         label: { bg_BG: 'Чуждо' },
       })
@@ -417,19 +444,28 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
       // through it.
       expect(await names({ includeArchived: true })).not.toContain('Чуждо')
       await expect(
-        applyEntry.updateTag(app, tenant, { venueId, id: ids.foreign, label: { bg_BG: 'Ха' } }),
+        applyEntry.updateTag(app, seedAuthority(tenant), {
+          venueId,
+          id: ids.foreign,
+          label: { bg_BG: 'Ха' },
+        }),
       ).resolves.toMatchObject({ ok: false, error: 'unknown_tag' })
       await expect(
-        applyEntry.archiveTag(app, tenant, { venueId, id: ids.foreign }),
+        applyEntry.archiveTag(app, seedAuthority(tenant), { venueId, id: ids.foreign }),
       ).resolves.toMatchObject({ ok: false, error: 'unknown_tag' })
 
       // Another tenant sees nothing of this one, and cannot reach its venue or tags.
-      expect(await listTags(app, otherTenant, venueId, { includeArchived: true })).toEqual([])
+      expect(
+        await listTags(app, seedCan('menu.see', otherTenant, venueId), { includeArchived: true }),
+      ).toEqual([])
       await expect(
-        applyEntry.createTag(app, otherTenant, { venueId, label: { bg_BG: 'Х' } }),
+        applyEntry.createTag(app, seedAuthority(otherTenant), { venueId, label: { bg_BG: 'Х' } }),
       ).resolves.toMatchObject({ ok: false, error: 'unknown_venue' })
       await expect(
-        applyEntry.archiveTag(app, otherTenant, { venueId: otherTenantVenueId, id: ids.signature }),
+        applyEntry.archiveTag(app, seedAuthority(otherTenant), {
+          venueId: otherTenantVenueId,
+          id: ids.signature,
+        }),
       ).resolves.toMatchObject({ ok: false, error: 'unknown_tag' })
       const rows = await withTenantWrite(app, otherTenant, (tx) => tx.select().from(tags))
       expect(rows).toEqual([])
@@ -437,7 +473,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
 
     it('rejects a tag id another tenant took', async () => {
       // A tenant cannot reuse (or even probe) another tenant's tag id: it reads as taken.
-      const taken = await applyEntry.createTag(app, otherTenant, {
+      const taken = await applyEntry.createTag(app, seedAuthority(otherTenant), {
         venueId: otherTenantVenueId,
         id: ids.signature,
         label: { bg_BG: 'Хак' },
@@ -471,7 +507,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     })
 
     it('refuses an archived tag, and a tag of another venue', async () => {
-      await applyEntry.archiveTag(app, tenant, { venueId, id: ids.vegan })
+      await applyEntry.archiveTag(app, seedAuthority(tenant), { venueId, id: ids.vegan })
       expect((await write(items[1], [ids.vegan])).rejected).toMatchObject([{ code: 'unknown_tag' }])
       expect((await write(items[1], [ids.foreign])).rejected).toMatchObject([
         { code: 'unknown_tag', reason: expect.stringContaining('another venue') },
@@ -480,15 +516,15 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     })
 
     it('lets an id the item already holds stay while the tag is archived, and restoring brings it back', async () => {
-      await applyEntry.restoreTag(app, tenant, { venueId, id: ids.vegan })
+      await applyEntry.restoreTag(app, seedAuthority(tenant), { venueId, id: ids.vegan })
       expect((await write(items[2], [ids.vegan, ids.signature])).rejected).toEqual([])
-      await applyEntry.archiveTag(app, tenant, { venueId, id: ids.vegan })
+      await applyEntry.archiveTag(app, seedAuthority(tenant), { venueId, id: ids.vegan })
       // The item sheet saves the whole value: the archived id it holds stays, a new one is added.
       expect((await write(items[2], [ids.vegan, ids.signature, ids.spicy])).rejected).toEqual([])
       expect(await tagsOf(items[2])).toEqual([ids.vegan, ids.signature, ids.spicy].sort())
       // A different item cannot pick up the archived tag.
       expect((await write(items[3], [ids.vegan])).rejected).toMatchObject([{ code: 'unknown_tag' }])
-      await applyEntry.restoreTag(app, tenant, { venueId, id: ids.vegan })
+      await applyEntry.restoreTag(app, seedAuthority(tenant), { venueId, id: ids.vegan })
     })
 
     it('clears the value (the last tag taken off) without checking anything', async () => {
@@ -591,7 +627,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
         ).rows
       const events = await eventCount()
       // An archived tag cannot be added to anyone.
-      await applyEntry.archiveTag(app, tenant, { venueId, id: ids.first })
+      await applyEntry.archiveTag(app, seedAuthority(tenant), { venueId, id: ids.first })
       const error = await run([...items], [ids.first]).catch((e: unknown) => e)
       expect(error).toBeInstanceOf(ApplyError)
       expect(error).toMatchObject({ code: 'change_set_rejected' })
@@ -604,7 +640,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
       expect(mixed).toMatchObject({ code: 'change_set_rejected' })
       expect((mixed as ApplyError).rejected).toMatchObject([{ opIndex: 1, code: 'unknown_tag' }])
       expect(await snapshot()).toBe(before)
-      await applyEntry.restoreTag(app, tenant, { venueId, id: ids.first })
+      await applyEntry.restoreTag(app, seedAuthority(tenant), { venueId, id: ids.first })
     })
 
     it('refuses an id that is not an item', async () => {
@@ -663,7 +699,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     it('carries the venue’s non-archived tags, in order, with name and colour token', async () => {
       const result = await publish(0)
       const body = result.snapshot.body
-      const live = (await listTags(app, tenant, venueId)).map((tag) => tag.id)
+      const live = (await listTags(app, seedCan('menu.see', tenant, venueId))).map((tag) => tag.id)
       expect(Object.keys(body?.tags ?? {}).sort()).toEqual([...live].sort())
       expect(body?.tags[ids.spicy as TagId]).toEqual({
         label: { bg_BG: 'Люто!', en_US: 'Hot' },
@@ -687,7 +723,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
 
     it('leaves an archived tag out of the next snapshot, and its id off the items; old snapshots keep it', async () => {
       const before = await loadCurrentSnapshot(app, tenant, { menuId: menu.id, venueId })
-      await applyEntry.archiveTag(app, tenant, { venueId, id: ids.vegan })
+      await applyEntry.archiveTag(app, seedAuthority(tenant), { venueId, id: ids.vegan })
       const result = await publish(10)
       expect(result.status).toBe('published')
       const body = result.snapshot.body
@@ -703,7 +739,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     it('a tag change alone makes a new version, and restoring brings the tag back', async () => {
       const unchanged = await publish(15)
       expect(unchanged.status).toBe('unchanged')
-      await applyEntry.restoreTag(app, tenant, { venueId, id: ids.vegan })
+      await applyEntry.restoreTag(app, seedAuthority(tenant), { venueId, id: ids.vegan })
       const result = await publish(20)
       expect(result.status).toBe('published')
       expect(Object.keys(result.snapshot.body?.tags ?? {})).toContain(ids.vegan)

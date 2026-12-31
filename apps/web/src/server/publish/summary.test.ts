@@ -89,8 +89,8 @@ describe.skipIf(!hasDatabase)('loadPublishSummary (as the restro_app role)', () 
     venueId = (await provisionVenue(app, tenant, { name: 'Summary Club', slug: testSlug('sum') }))
       .id as VenueId
     main = (await provisionMenu(app, tenant, venueId)).id
-    const second = await createMenu(app, tenant, { venueId, name: 'Brunch' })
-    const third = await createMenu(app, tenant, { venueId, name: 'Empty' })
+    const second = await createMenu(app, seedAuthority(tenant), { venueId, name: 'Brunch' })
+    const third = await createMenu(app, seedAuthority(tenant), { venueId, name: 'Empty' })
     if (!second.ok || !third.ok) throw new Error('the menus were not made')
     brunch = second.menu.id
     empty = third.menu.id
@@ -182,7 +182,9 @@ describe.skipIf(!hasDatabase)('loadPublishSummary (as the restro_app role)', () 
     const published = await loadPublishSummary(app, tenant, venueId, served)
     expect(published.menus[0]).toMatchObject({ changes: 0, identical: true })
     // The header name is the guest heading (D92): a rename is a change waiting.
-    expect((await renameMenu(app, tenant, { venueId, menuId: main, name: 'Main' })).ok).toBe(true)
+    expect(
+      (await renameMenu(app, seedAuthority(tenant), { venueId, menuId: main, name: 'Main' })).ok,
+    ).toBe(true)
     const summary = await loadPublishSummary(app, tenant, venueId, served)
     expect(summary.menus[0]).toMatchObject({ name: 'Main', changes: 1, identical: false })
     expect(summary.menus[1]).toMatchObject({ changes: 1, identical: false })

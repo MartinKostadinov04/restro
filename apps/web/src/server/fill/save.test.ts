@@ -10,7 +10,7 @@ import {
   provisionVenue,
   undoEnrichmentRun,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -114,7 +114,12 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     ...more,
   })
   const start = async (itemIds: readonly string[]) => {
-    const run = await startFillRun(scope, await menuOf(), itemIds)
+    const run = await startFillRun(
+      scope,
+      await menuOf(),
+      { itemIds, actor },
+      seedAuthority(tenant, 'fill', { venueId: scope.venueId }),
+    )
     if (!run.ok) throw new Error(run.error)
     return run.runId
   }
@@ -159,7 +164,13 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       const section = newId('nd')
       sections.set(menu.id, section)
       await edit([node(section, 'section', menu.id), set(section, 'title', { bg_BG: 'Раздел' })])
-      return { pool: app, tenantId: tenant, venueId: venue.id, menuId: menu.id }
+      return {
+        pool: app,
+        tenantId: tenant,
+        venueId: venue.id,
+        menuId: menu.id,
+        see: seedCan('menu.see', tenant, venue.id),
+      }
     }
     scope = await venueAt('Main')
     otherVenue = await venueAt('Second')
@@ -290,7 +301,14 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     ])
     expect(await stored(there, 'description')).toBeUndefined()
     expect(await stored(unnamed, 'description')).toBeUndefined()
-    expect(await startFillRun(scope, await menuOf(), [there])).toMatchObject({ ok: false })
+    expect(
+      await startFillRun(
+        scope,
+        await menuOf(),
+        { itemIds: [there], actor },
+        seedAuthority(tenant, 'fill', { venueId: scope.venueId }),
+      ),
+    ).toMatchObject({ ok: false })
   })
 
   it('writes neither of two rows of one batch about the same item', async () => {

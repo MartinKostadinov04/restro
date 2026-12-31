@@ -4,6 +4,7 @@
 import { type AssetStore, parseAssetKey } from '@restro/assets'
 import { MAX_IMAGE_BYTES, newId } from '@restro/core'
 import { provisionTenant } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { assets, createPool, type DbPool, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
@@ -92,9 +93,14 @@ describe.skipIf(!hasDatabase)('uploading an image (as the restro_app role)', () 
 
   const rowsOf = (tenantId: string, assetId: string) =>
     withTenant(app, tenantId, (tx) => tx.select().from(assets).where(eq(assets.id, assetId)))
+  const author = { actor: 'system' as const, authority: seedAuthority(tenant) }
   const deps = (tenantId: string | null) => ({
     sharedDevice: async () => false,
     editsMenu: () => true,
+    author: async (organisation: string) => ({
+      actor: 'system' as const,
+      authority: seedAuthority(organisation),
+    }),
     tenantId: async () => tenantId,
     pool: app,
     store: async () => store as AssetStore,
@@ -121,7 +127,7 @@ describe.skipIf(!hasDatabase)('uploading an image (as the restro_app role)', () 
   it('stores a PNG under a tenant-prefixed key and records the asset', async () => {
     store = new MemoryStore()
     const bytes = makePng(40, 30)
-    const stored = await storeImage({ pool: app, tenantId: tenant, store, bytes })
+    const stored = await storeImage({ pool: app, tenantId: tenant, ...author, store, bytes })
     expect(stored).toMatchObject({ contentType: 'image/png', width: 40, height: 30 })
     expect(stored.checksum).toBe(checksumOf(bytes))
 
@@ -147,7 +153,9 @@ describe.skipIf(!hasDatabase)('uploading an image (as the restro_app role)', () 
   it('refuses a file before anything is stored', async () => {
     store = new MemoryStore()
     const refuse = (bytes: Uint8Array) =>
-      storeImage({ pool: app, tenantId: tenant, store, bytes }).catch((error: unknown) => error)
+      storeImage({ pool: app, tenantId: tenant, ...author, store, bytes }).catch(
+        (error: unknown) => error,
+      )
     expect(await refuse(new Uint8Array())).toMatchObject({ code: 'empty' })
     expect(await refuse(new TextEncoder().encode('<svg/>'))).toMatchObject({
       code: 'unsupported_type',

@@ -600,32 +600,44 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       ],
       [
         'createTag',
-        (venueId) => applyEntry.createTag(app, tenant, { venueId, label: { bg_BG: 'Таг' } }),
+        (venueId) =>
+          applyEntry.createTag(app, seedAuthority(tenant), { venueId, label: { bg_BG: 'Таг' } }),
         'venue_archived',
         'unknown_venue',
       ],
       [
         'updateTag',
         (venueId) =>
-          applyEntry.updateTag(app, tenant, { venueId, id: newId('tg'), color: 'accent' }),
+          applyEntry.updateTag(app, seedAuthority(tenant), {
+            venueId,
+            id: newId('tg'),
+            color: 'accent',
+          }),
         'venue_archived',
         'unknown_venue',
       ],
       [
         'moveTag',
-        (venueId) => applyEntry.moveTag(app, tenant, { venueId, id: newId('tg'), position: 'end' }),
+        (venueId) =>
+          applyEntry.moveTag(app, seedAuthority(tenant), {
+            venueId,
+            id: newId('tg'),
+            position: 'end',
+          }),
         'venue_archived',
         'unknown_venue',
       ],
       [
         'archiveTag',
-        (venueId) => applyEntry.archiveTag(app, tenant, { venueId, id: newId('tg') }),
+        (venueId) =>
+          applyEntry.archiveTag(app, seedAuthority(tenant), { venueId, id: newId('tg') }),
         'venue_archived',
         'unknown_venue',
       ],
       [
         'restoreTag',
-        (venueId) => applyEntry.restoreTag(app, tenant, { venueId, id: newId('tg') }),
+        (venueId) =>
+          applyEntry.restoreTag(app, seedAuthority(tenant), { venueId, id: newId('tg') }),
         'venue_archived',
         'unknown_venue',
       ],
@@ -650,7 +662,12 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       [
         'startEnrichmentRun',
         (venueId, menuId) =>
-          applyEntry.startEnrichmentRun(app, tenant, { venueId, menuId, itemIds: [newId('nd')] }),
+          applyEntry.startEnrichmentRun(
+            app,
+            tenant,
+            { venueId, menuId, itemIds: [newId('nd')], actor: 'system' },
+            seedAuthority(tenant, 'fill', { venueId }),
+          ),
         'venue_archived',
         'unknown_venue',
       ],
@@ -670,7 +687,12 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       [
         'finishEnrichmentRun',
         (venueId, menuId) =>
-          applyEntry.finishEnrichmentRun(app, tenant, { venueId, menuId, runId: newId('jb') }),
+          applyEntry.finishEnrichmentRun(
+            app,
+            tenant,
+            { venueId, menuId, runId: newId('jb'), actor: 'system' },
+            seedAuthority(tenant, 'fill', { venueId }),
+          ),
         'venue_archived',
         'unknown_venue',
       ],
