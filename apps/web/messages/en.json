@@ -1021,7 +1021,6 @@
     "names": {
       "menu": "Name in other languages",
       "title": "Name in every language",
-      "help": "Where it is empty, guests see “{name}”.",
       "main": "main"
     }
   },

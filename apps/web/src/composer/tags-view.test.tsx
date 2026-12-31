@@ -147,6 +147,34 @@ describe('a tag without a name in a language of the menu (D220)', () => {
     ])
   })
 
+  it('goes when the name shown is saved as it is, for a tag spelled the same in both', async () => {
+    // Held open, as below: the new name is there while it is saving.
+    let saved = () => {}
+    vi.mocked(actions.updateTagAction).mockImplementationOnce(
+      () => new Promise((resolve) => (saved = () => resolve({ ok: true }))),
+    )
+    const { user, ids } = setup({ made: withLabel({ en_US: 'BBQ' }), languages: ['bg_BG'] })
+    expect(gaps()).toHaveLength(2)
+    await user.click(screen.getByTestId('tag-pencil'))
+    expect((screen.getByTestId('tag-rename-input') as HTMLInputElement).value).toBe('BBQ')
+    await user.click(screen.getByTestId('tag-rename-save'))
+    await waitFor(() => expect(gaps()).toEqual([]))
+    expect(actions.updateTagAction).toHaveBeenCalledWith({
+      venueId: VENUE,
+      id: ids.signature,
+      label: { en_US: 'BBQ', bg_BG: 'BBQ' },
+    })
+    saved()
+  })
+
+  it('has nothing to write when a name in the language on screen is saved unchanged', async () => {
+    const { user } = setup({ made: withLabel({ bg_BG: 'Люто', en_US: 'Hot' }) })
+    await user.click(screen.getByTestId('tag-pencil'))
+    await user.click(screen.getByTestId('tag-rename-save'))
+    await waitFor(() => expect(screen.queryByTestId('tag-rename')).toBeNull())
+    expect(actions.updateTagAction).not.toHaveBeenCalled()
+  })
+
   it('goes with the name that was missing', async () => {
     // Held open: the props of this test never change, so the new name is there while it is saving.
     let saved = () => {}
@@ -359,6 +387,18 @@ describe('the chosen tag', () => {
     await user.click(screen.getByTestId('tag-names'))
     expect(screen.getByTestId('names-panel')).toBeTruthy()
   })
+
+  it.each(['en', 'bg'] as const)(
+    'promises no other name for an empty field in %s (D220)',
+    async (locale) => {
+      const { user } = setup({ locale })
+      await user.click(screen.getByTestId('tag-names'))
+      const panel = await screen.findByTestId('names-panel')
+      // The name stands in its fields only: no line says that guests see it in place of a missing one.
+      expect(within(panel).getAllByDisplayValue('Signature')).not.toHaveLength(0)
+      expect(panel.textContent).not.toContain('Signature')
+    },
+  )
 
   it('takes the tag off an item with one tap and Undo, focus moving on', async () => {
     const made = makeTagsData()

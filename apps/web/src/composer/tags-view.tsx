@@ -461,7 +461,10 @@ export function TagsView({
                 <RenameField
                   key={selected.id}
                   testId="tag-rename"
-                  initial={selected.label[renameLocale] ?? nameOf(selected)}
+                  // A tag with no name in this language starts with the one it has in another, and
+                  // saving that as it is gives it the name (D220).
+                  initial={selected.label[renameLocale] ?? ''}
+                  typed={selected.label[renameLocale] ?? nameOf(selected)}
                   label={words('tagName')}
                   maxLength={MAX_TAG_NAME_LENGTH}
                   className="flex-1"
