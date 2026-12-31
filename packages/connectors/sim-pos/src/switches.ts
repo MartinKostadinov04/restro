@@ -41,6 +41,18 @@ export interface SimSwitches {
   readonly moveReprintsTicket: boolean
   /** Q30. What a bill becomes when its last row moves off: closed, or open and empty. */
   readonly emptiedBill: 'closes' | 'staysOpen'
+  /**
+   * Q30, as D221 sharpens it (#1465). On, with `emptiedBill: 'closes'`: the POS says for certain
+   * that it closes an emptied bill itself, so the connector declares it. Off: what an unknown gives,
+   * whatever `emptiedBill` does. Q30 asks what becomes of the bill; no POS has answered it.
+   */
+  readonly saysEmptiedBillCloses: boolean
+  /**
+   * Q30, as D221 sharpens it (#1465). On, with `emptiedBill: 'staysOpen'`: an outside app closes a
+   * bill with nothing on it, with no payment and no receipt. No listed question asks for the call
+   * itself, and no POS has confirmed it.
+   */
+  readonly closeEmptyBill: boolean
   /** Q16. On: the floor reads the bars and which bar serves each table. */
   readonly readsTableBar: boolean
   /** Q19. On: each bar has its own login, which sees and acts on its bar's tables only. */
@@ -51,6 +63,12 @@ export interface SimSwitches {
   readonly readClosedBills: boolean
   /** Q4, Q26, Q36. On: an outside app closes a bill with a payment of a chosen type. */
   readonly closeWithPaymentType: boolean
+  /**
+   * Q4, as D221 sharpens it (#1465). On, with `closeWithPaymentType`: a close may carry the bill as
+   * it was read (total, paid, rows), and the POS refuses it, recording nothing, if the bill is no
+   * longer that one. No listed question asks for the check itself, and no POS has confirmed it.
+   */
+  readonly closeRefusesChangedBill: boolean
   /** Q4, Q12, Q13. On: one call opens, pays and closes a sale on a table. */
   readonly oneCallSale: boolean
   /** Q13. On: a one-call sale prints a ticket at the table's bar. */
@@ -121,11 +139,14 @@ export const CAUTIOUS: SimSwitches = Object.freeze({
   movePartialQuantity: false,
   moveReprintsTicket: true,
   emptiedBill: 'closes',
+  saysEmptiedBillCloses: false,
+  closeEmptyBill: false,
   readsTableBar: false,
   oneLoginPerBar: true,
   notesReachTicket: false,
   readClosedBills: false,
   closeWithPaymentType: false,
+  closeRefusesChangedBill: false,
   oneCallSale: false,
   ticketOnOneCallSale: false,
   receiptNumberOnClose: false,
@@ -178,6 +199,15 @@ export function switchesOf(
       'prepaymentDiscountOnClose needs prepaymentSale: the advance is one the POS sold',
     )
   }
+  if (switches.saysEmptiedBillCloses && switches.emptiedBill !== 'closes') {
+    throw new Error("saysEmptiedBillCloses needs emptiedBill 'closes': it says what the POS does")
+  }
+  if (switches.closeEmptyBill && switches.emptiedBill !== 'staysOpen') {
+    throw new Error("closeEmptyBill needs emptiedBill 'staysOpen': a bill gone needs no closing")
+  }
+  if (switches.closeRefusesChangedBill && !switches.closeWithPaymentType) {
+    throw new Error('closeRefusesChangedBill needs closeWithPaymentType: it is a check on a close')
+  }
   if (switches.movePartialQuantity && !switches.moveLines && switches.billsPerTable === 'one') {
     throw new Error('movePartialQuantity needs a way to move rows (moveLines or several bills)')
   }
@@ -213,6 +243,11 @@ export function capabilitiesOf(switches: SimSwitches): ServiceCapabilities {
     electronicReceiptFile: switches.electronicReceipt && switches.electronicReceiptFile,
     trainingMode: switches.trainingMode,
     closeWithPaymentType: switches.closeWithPaymentType,
+    // D221: what an emptied bill does here (`emptiedBill`) is declared only where the POS says so;
+    // with neither switch on, neither is claimed, as on a POS nobody has asked yet.
+    emptiedBillClosesItself: switches.saysEmptiedBillCloses,
+    closeEmptyBill: switches.closeEmptyBill,
+    closeRefusesChangedBill: switches.closeRefusesChangedBill,
     // Several payments are taken on a close with a payment type, and only there.
     closeWithSeveralPayments: switches.severalPaymentsPerClose && switches.closeWithPaymentType,
     openPayCloseInOneCall: switches.oneCallSale,

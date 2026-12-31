@@ -77,6 +77,25 @@ export const capabilitiesCheck: Check<ReadHarness> = async ({ connector }) => {
         : 'prepaymentReceipt is declared but issuePrepaymentReceipt is missing',
     )
   }
+  const closesEmpty = typeof (connector as Partial<ServiceConnector>).closeEmptyBill === 'function'
+  if (closesEmpty !== connector.capabilities.closeEmptyBill) {
+    problems.push(
+      closesEmpty
+        ? 'closeEmptyBill is offered but not declared'
+        : 'closeEmptyBill is declared but the connector does not offer it',
+    )
+  }
+  if (connector.capabilities.emptiedBillClosesItself && connector.capabilities.closeEmptyBill) {
+    problems.push(
+      'emptiedBillClosesItself and closeEmptyBill are both declared: a bill the POS closes itself is never there to close',
+    )
+  }
+  const { closeRefusesChangedBill, closeWithPaymentType } = connector.capabilities
+  if (closeRefusesChangedBill && !closeWithPaymentType) {
+    problems.push(
+      'closeRefusesChangedBill is declared, but closeWithPaymentType is not: there is no close to refuse',
+    )
+  }
   return problems
 }
 

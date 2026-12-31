@@ -96,6 +96,32 @@ export const SERVICE_CAPABILITIES = [
    * declares it until its provider has confirmed, in writing, that its API applies the discount (M4).
    */
   'advanceDiscountOnClose',
+  /**
+   * What happens to an emptied bill, first answer of three (D221, #1465): the POS closes a bill
+   * itself once its last line has moved away, so Restro only checks that it is gone. Never declared
+   * together with `closeEmptyBill`: they are two answers to one question. Neither declared is the
+   * third answer, and what an unknown gives: the bill may stay open, Restro closes nothing, and
+   * staff close it at the till. No real POS declares either until its official documents or its
+   * provider say so.
+   */
+  'emptiedBillClosesItself',
+  /**
+   * What happens to an emptied bill, second answer (D221, #1465): it stays open, and an outside app
+   * can close it with no payment and no receipt (`closeEmptyBill` exists exactly where this is
+   * declared).
+   */
+  'closeEmptyBill',
+  /**
+   * The POS refuses a close whose bill changed since it was read (D221, #1465): the close carries
+   * the bill as it was read (`billAsRead`), the POS compares it in the same step that closes, and a
+   * bill that is no longer that one is refused `bill_changed` with nothing closed or recorded.
+   * Declared only with `closeWithPaymentType`, the call it is about.
+   * Undeclared, a close carrying `billAsRead` is refused `not_supported` before any write, so
+   * Restro never takes an unchecked close for a checked one. A reading by the connector just before
+   * the close is not this: a line can be added in between. No real POS declares it until its
+   * official documents or its provider say so.
+   */
+  'closeRefusesChangedBill',
 ] as const
 
 /** One service capability. */

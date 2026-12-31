@@ -4,14 +4,30 @@
 //   - `serviceReadSuite(harness)`: the waiter-action guard, the probe (writes nothing) and the
 //     read checks; every connector, including one that only reads its recordings so far;
 //   - `serviceConnectorSuite(harness)`: all of the above plus the write checks, for a connector
-//     that implements the whole interface (the simulated POS, #68).
+//     that implements the whole interface (the simulated POS, #68), the checks on closing bills
+//     among them (`checks-close.ts`, D221): an emptied bill, a changed bill, a guests' own table.
 //
 // A check whose capability is not declared checks the declared fallback instead; a check the
 // harness cannot feed (no table scenario) is registered as a todo with the harness's reason, so a
 // gap shows in the test report rather than passing silently.
 
 import { describe, expect, it } from 'vitest'
-
+import {
+  changedBillCheck,
+  changedBillUndeclaredCheck,
+  closeBillWithLinesCheck,
+  closeChecksNotRun,
+  closeEmptyBillAgainCheck,
+  closeEmptyBillCheck,
+  closeEmptyBillClosedRefCheck,
+  closeEmptyBillNoAnswerCheck,
+  closeEmptyBillNoReceiptCheck,
+  closeEmptyBillUnknownCheck,
+  closeEmptyBillWrongTableCheck,
+  emptiedBillCheck,
+  ownTableCloseCheck,
+  showsReceipts,
+} from './checks-close'
 import {
   availabilityCheck,
   type Check,
@@ -178,6 +194,66 @@ export function serviceConnectorSuite(harness: WriteHarness): void {
         harness,
       )
     }
+    check(
+      "a whole bill is paid and closed on the guests' own table, and a second close is refused",
+      ownTableCloseCheck,
+      harness,
+    )
+    if (harness.connector.capabilities.closeRefusesChangedBill) {
+      check(
+        'a close with the bill as read is refused bill_changed once a line, its quantity or what is paid changed, nothing closed or recorded',
+        changedBillCheck,
+        harness,
+      )
+    } else {
+      check(
+        'a close with the bill as read is refused not_supported before any write (closeRefusesChangedBill undeclared)',
+        changedBillUndeclaredCheck,
+        harness,
+      )
+    }
+    check(
+      'an emptied bill does what is declared: closes by itself, or stays open and empty until closed',
+      emptiedBillCheck,
+      harness,
+    )
+    if (harness.connector.capabilities.closeEmptyBill) {
+      check('an empty bill closes, with no payment', closeEmptyBillCheck, harness)
+      if (showsReceipts(harness.connector.capabilities)) {
+        check('an empty bill closes with no receipt', closeEmptyBillNoReceiptCheck, harness)
+      }
+      check(
+        'closing a bill already closed is done, or refused bill_changed where the POS cannot tell',
+        closeEmptyBillAgainCheck,
+        harness,
+      )
+      check(
+        "a closed bill's ref never closes the new bill on its table",
+        closeEmptyBillClosedRefCheck,
+        harness,
+      )
+      check(
+        'a bill the POS does not have is refused bill_changed, never done, and no open bill moves',
+        closeEmptyBillUnknownCheck,
+        harness,
+      )
+      check(
+        'a bill with a line, one at 0.00 included, or a payment is refused bill_not_empty and left as it was',
+        closeBillWithLinesCheck,
+        harness,
+      )
+      check(
+        'an empty bill is not closed for another table than its own, nor any bill on that table',
+        closeEmptyBillWrongTableCheck,
+        harness,
+      )
+      check(
+        'closing an empty bill with no answer is unknown, a reading tells the truth, and closing again is safe',
+        closeEmptyBillNoAnswerCheck,
+        harness,
+      )
+    }
+    for (const name of closeChecksNotRun(harness)) it.todo(name)
     check(
       'a close with the guest email asks for an electronic receipt only where declared, and returns its file only where declared',
       electronicReceiptCheck,
