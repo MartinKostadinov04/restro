@@ -544,9 +544,13 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     const i = sim.host.engine.internals
     const login = sim.host.engine.state.bills[0]?.openedBy
     const bill = i.openBill(i.table(posTable), login as never, simClock.now().toISOString())
-    sim.host.engine.waiter.addRound(posTable, articles.map((article) => ({ article })), {
-      bill: bill.id,
-    })
+    sim.host.engine.waiter.addRound(
+      posTable,
+      articles.map((article) => ({ article })),
+      {
+        bill: bill.id,
+      },
+    )
     return bill.id
   }
   /** What a table's current visit has in the Log of its bills. */
@@ -850,6 +854,28 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     expect(await billLog('1')).toEqual(['bill.left_open'])
   })
 
+  it('refused, and then a waiter closes it: the Log does not say Restro closed it', async () => {
+    const bill = await emptied()
+    fault({ on: 'closeEmptyBill', fault: { kind: 'refuse', code: 'bill_locked' } })
+    expect(await read('1')).toMatchObject({ ended: false })
+    const row = sim.host.engine.state.bills.find((one) => one.id === bill)
+    if (row !== undefined) row.state = 'closed'
+    expect(await read('1')).toMatchObject({ ended: true })
+    expect([await billLog('1'), await askedStaff()]).toEqual([[], []])
+  })
+
+  it('a reading that took too long closes nothing; the next one does', async () => {
+    await emptied()
+    beforeCall = (method) => {
+      if (method === 'readTable') clock = new Date(clock.getTime() + 60_000)
+    }
+    expect(await read('1')).toMatchObject({ complete: true, ended: false })
+    expect([calls('closeEmptyBill'), await closing('1')]).toEqual([0, [0]])
+    beforeCall = () => {}
+    expect(await read('1')).toMatchObject({ ended: true })
+    expect(calls('closeEmptyBill')).toBe(1)
+  })
+
   it('a worker that dies with the call in the air leaves nothing stuck', async () => {
     await emptied()
     const dying = createPool(db.appUrl, { applicationName: 'restro-worker-dying', max: 2 })
@@ -1042,6 +1068,58 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     expect(theirs).not.toBe('')
     expect(PAYMENT_TABLES.flatMap(openBills)).toEqual([{ id: theirs, lines: 0 }])
     expect(calls('closeEmptyBill')).toBe(1)
+  })
+
+  /** An undone payment's bill, whose first close is refused; `meanwhile` runs as that call goes out. */
+  async function refusedOnce(meanwhile: (paymentTable: string) => void): Promise<string> {
+    await reset(STAYS)
+    const id = await undone()
+    fault({ on: 'closeEmptyBill', times: 1, fault: { kind: 'refuse', code: 'bill_locked' } })
+    beforeCall = (method) => {
+      if (method !== 'closeEmptyBill') return
+      beforeCall = () => {}
+      meanwhile(PAYMENT_TABLES.find((one) => openBills(one).length > 0) as string)
+    }
+    await drive(id, 10)
+    return id
+  }
+
+  it('refused once on the payment table, the next try closes it', async () => {
+    const id = await refusedOnce(() => {})
+    expect([calls('closeEmptyBill'), await stopped()]).toEqual([2, 0])
+    expect((await stored(id))?.payment_table_id).toBeNull()
+  })
+
+  it('a second bill on the payment table: neither is closed', async () => {
+    await refusedOnce((table) => {
+      secondBill(table)
+    })
+    expect(PAYMENT_TABLES.flatMap(openBills)).toHaveLength(2)
+    expect([calls('closeEmptyBill'), await stopped()]).toEqual([1, 0])
+  })
+
+  it('a waiter puts something on the payment table’s bill: it is not closed', async () => {
+    await refusedOnce((table) => {
+      sim.host.engine.waiter.addRound(table, [{ article: '2001' }])
+    })
+    expect(PAYMENT_TABLES.flatMap(openBills).map((bill) => bill.lines)).toEqual([1])
+    expect([calls('closeEmptyBill'), await stopped()]).toEqual([1, 0])
+  })
+
+  it('the items are no longer on the guests’ table: the bill stays, and no task says they are back', async () => {
+    await refusedOnce(() => {
+      const [bill] = sim.host.engine.state.bills.filter(
+        (one) => one.table === POS_TABLES['1'] && one.state === 'open',
+      )
+      for (const row of (bill?.rows ?? []).slice(1)) {
+        sim.host.engine.waiter.voidLine(bill?.id as string, row.id)
+      }
+      // The one row left is not the payment's.
+      sim.host.engine.waiter.addRound(POS_TABLES['1'], [{ article: '2001' }])
+      sim.host.engine.waiter.voidLine(bill?.id as string, bill?.rows[0]?.id as string)
+    })
+    expect(PAYMENT_TABLES.flatMap(openBills)).toHaveLength(1)
+    expect([calls('closeEmptyBill'), await stopped()]).toEqual([1, 0])
   })
 
   /** Tables 1 and 2 as one linked group: a party booked on both and marked present, in their visits. */

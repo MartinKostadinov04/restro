@@ -2,7 +2,7 @@
 // as the restro_app role: every open venue alert of the closing day is Done in the close's own
 // transaction with one `alert.cleared` Log entry each, except a pause (it ends by itself), a
 // payment question only an answer closes (never Done, #112), a money alert (repeated until Done,
-// D122 §7) and Restro's own alerts. A Done by staff, another day's
+// D122 §7), an empty bill staff still have to close (#1465) and Restro's own alerts. A Done by staff, another day's
 // alert and another venue's are left alone, and a close that is refused clears nothing. Skipped
 // without a database.
 import { randomUUID } from 'node:crypto'
@@ -237,5 +237,16 @@ describe.skipIf(!hasDatabase)('closing a service day clears its open alerts (res
   it('does nothing more when the day is closed again', async () => {
     expect(await close(DAY)).toMatchObject({ status: 'accepted', details: { changed: false } })
     expect(await clearedLog()).toHaveLength(2)
+  })
+
+  it('keeps an empty bill staff still have to close (#1465)', async () => {
+    const day = '2026-02-07'
+    const [billToClose, unconfirmedThen] = [
+      await seed('bill_to_close', day),
+      await seed('order_unconfirmed', day),
+    ]
+    expect(await close(day)).toMatchObject({ status: 'accepted', details: { alertsCleared: 1 } })
+    expect((await alertRow(billToClose))?.done_at).toBeNull()
+    expect((await alertRow(unconfirmedThen))?.done_at).not.toBeNull()
   })
 })

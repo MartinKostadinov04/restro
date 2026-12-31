@@ -26,12 +26,14 @@ import {
   type WriteOutcome,
 } from '@restro/core'
 import { applyService, type BILL_CLOSE_OUTCOMES, type FailureFields } from '@restro/core/service'
+import type { DbPool } from '@restro/db'
 
+import type { Logger } from '../logger'
 import type { Limiter } from '../sync/limiter'
 import type { ConnectionBreakers } from './breaker'
 import { type Bounded, bounded } from './connection'
 import { failureOfError } from './connection-failure'
-import type { ReadingEnvironment } from './readings'
+import type { JobQueue } from './types'
 
 /** The refusal scopes that are the connection's, not the bill's: they pause it at once. */
 const LOGIN_SCOPES: ReadonlySet<string> = new Set(['login', 'venue'])
@@ -42,6 +44,15 @@ export interface CloseToMake {
   readonly table: PosRef
   readonly paymentId: string
   readonly fence: number
+}
+
+/** What the reading job hands over of its own surroundings. */
+export interface CloseEnvironment {
+  readonly pool: DbPool
+  readonly log: Logger
+  readonly now: () => Date
+  /** Sends the order that waited while the bill was being closed, and queues the breaker's probe. */
+  readonly queue?: JobQueue | undefined
 }
 
 export interface CloseCallDeps {
@@ -60,7 +71,7 @@ type Ended = {
 
 /** Makes the call and records how it ended. Never throws for what a POS causes. */
 export async function closeEmptiedBill(
-  env: ReadingEnvironment,
+  env: CloseEnvironment,
   payload: TableReadJob,
   close: CloseToMake,
   deps: CloseCallDeps,
@@ -91,7 +102,7 @@ export async function closeEmptiedBill(
 }
 
 async function call(
-  env: ReadingEnvironment,
+  env: CloseEnvironment,
   payload: TableReadJob,
   close: CloseToMake,
   { connector, context, budget, breakers, integrationId, timings = SERVICE_TIMINGS }: CloseCallDeps,
@@ -145,7 +156,7 @@ async function call(
 }
 
 /** An order sent while the call was in the air waits for the slot: it goes now. */
-async function sendWaitingOrder(env: ReadingEnvironment, payload: TableReadJob): Promise<void> {
+async function sendWaitingOrder(env: CloseEnvironment, payload: TableReadJob): Promise<void> {
   if (env.queue === undefined) return
   try {
     const job = prepareJob(
