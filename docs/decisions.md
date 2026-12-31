@@ -34,7 +34,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D27](decisions/D27.md) | Table access in v0: the QR token only | superseded by D118 |
 | [D28](decisions/D28.md) | Delivery in v0: to the table only | firm |
 | [D29](decisions/D29.md) | Ordering mode per item, set by the owner | firm; refined by D113 |
-| [D30](decisions/D30.md) | Time for other guests to pay their share of a split order | firm; reopened by D112, then settled by D160 §2: 10 minutes from the first hold |
+| [D30](decisions/D30.md) | Time for other guests to pay their share of a split order | firm; reopened by D112, then settled by D160 §3: 10 minutes from the first hold |
 | [D31](decisions/D31.md) | Venue stats: first research what barsy exposes, then ask owners | firm |
 | [D32](decisions/D32.md) | Store every payment at the finest grain so any disaggregation is possible | firm |
 | [D33](decisions/D33.md) | A barsy test installation | firm |
