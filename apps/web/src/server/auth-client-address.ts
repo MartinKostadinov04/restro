@@ -2,7 +2,7 @@
 // (#867). Better Auth keys each limit by the client's address and the path: sign-in 3 tries in
 // 10 seconds, tablet pairing (`/device/pair`) 10 a minute.
 //
-// Better Auth 1.7.7 reads that address from the headers named in `advanced.ipAddress.
+// Better Auth 1.7.32 reads that address from the headers named in `advanced.ipAddress.
 // ipAddressHeaders` (`getIP` in `@better-auth/core/dist/utils/ip.mjs`). Of a header holding several
 // addresses it takes none (only `trustedProxies` would walk the list, and only by the proxies'
 // own addresses, which a hosting platform does not promise); so a chain of proxies used to put
