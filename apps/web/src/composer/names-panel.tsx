@@ -1,9 +1,8 @@
 'use client'
 
 // "Name in every language" (#1366): one field per language of the menu, the main one first, and
-// one Save. An empty field shows the POS's own name where it has one, and the line above the
-// fields says what guests read where there is none. A save that fails leaves the panel open with
-// what was typed. Closing it over typed names asks first; its own Cancel does not. It takes a name in every language, so a tag's name can use it too.
+// one Save. An empty field shows the POS's own name where it has one. A save that fails leaves the
+// panel open with what was typed. Closing it over typed names asks first; its own Cancel does not. It takes a name in every language, so a tag's name can use it too.
 import type { Locale, LocalizedText } from '@restro/core'
 import { useLocale, useTranslations } from 'next-intl'
 import { type FormEvent, useId, useRef, useState } from 'react'
@@ -126,7 +125,6 @@ export function NamesPanel({
   const main = locales[0]
   const dirty = changedNames(opened.own, typed).length > 0 || Object.keys(choices).length > 0
   useLeaveWarning(dirty)
-  const mainName = (main && (typed[main]?.trim() || posNames[main])) || ''
   // A main name of ours is never emptied by accident. One that is missing holds nothing up: the
   // names the section does have are saved without it (D218).
   const keepsMain = main !== undefined && Boolean(opened.own[main]?.trim()) && !posNames[main]
@@ -240,12 +238,7 @@ export function NamesPanel({
       testId="names-panel"
       sheetClassName="sm:max-w-md"
       title={t('names.title')}
-      // With no main name there is nothing guests would see to name.
-      description={
-        mainName && !hints ? (
-          <span data-testid="names-fallback">{t('names.help', { name: mainName })}</span>
-        ) : null
-      }
+      description={null}
       busy={busy}
     >
       <form className="flex min-h-0 flex-1 flex-col" onSubmit={submit}>

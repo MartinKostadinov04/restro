@@ -484,6 +484,33 @@ describe('the filters', () => {
     expect(visibleNames(container)).toHaveLength(itemsOf(on).length)
   })
 
+  it('drops a chosen tag that has no name in the language the guest changes to (D220)', () => {
+    const menu = fixture('tags-dietary')
+    const inLanguage = (locale: Locale) => viewOf({ ...menu, context: { ...menu.context, locale } })
+    const { container, rerender } = draw({ view: inLanguage('en_US') })
+    fireEvent.click(within(openFilterSheet()).getByRole('button', { name: 'Spicy' }))
+    expect(visibleNames(container)).toEqual(['Negroni'])
+
+    rerender(<EditorialMarketFace view={inLanguage('bg_BG')} />)
+    expect(visibleNames(container)).toEqual(['Негрони', 'Хумус'])
+    expect(screen.queryByRole('button', { name: 'Spicy' })).toBeNull()
+  })
+
+  it('goes on filtering by the other chosen tag when one has no name in the new language (D220)', () => {
+    const menu = fixture('tags-dietary')
+    const inLanguage = (locale: Locale) => viewOf({ ...menu, context: { ...menu.context, locale } })
+    const { container, rerender } = draw({ view: inLanguage('en_US') })
+    const sheet = openFilterSheet()
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Signature' }))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Spicy' }))
+    expect(visibleNames(container)).toEqual(['Negroni'])
+
+    rerender(<EditorialMarketFace view={inLanguage('bg_BG')} />)
+    expect(visibleNames(container)).toEqual(['Негрони'])
+    const kept = within(screen.getByRole('dialog')).getByRole('button', { name: 'Фирмено' })
+    expect(kept.getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('combines dietary labels with AND and hides a section it has emptied', () => {
     const { container } = draw()
     const sheet = openFilterSheet()
