@@ -143,6 +143,21 @@ const WORKER: readonly [string, (row: Row) => Record<string, unknown>][] = [
   ],
   ['payment.stuck', (r) => ({ type: 'payment.stuck', paymentId: r.payment })],
   [
+    'payment.bill_left',
+    (r) => ({ type: 'payment.bill_left', paymentId: r.payment, billId: 'rd_0123456789abcdef0123' }),
+  ],
+  [
+    'bill.close_ended',
+    (r) => ({
+      type: 'bill.close_ended',
+      tableId: r.table,
+      paymentId: r.payment,
+      fence: 1,
+      outcome: 'done',
+      answer: null,
+    }),
+  ],
+  [
     'prepayment.receipt',
     (r) => ({
       type: 'prepayment.receipt',

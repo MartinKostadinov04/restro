@@ -254,6 +254,7 @@ export type MoneyVariant =
   | 'question'
   | 'stuck'
   | 'stopped'
+  | 'empty_bill'
   | 'capture_failed'
   | 'hold_expired'
   | 'release_refused'
@@ -288,6 +289,8 @@ export interface MoneyRow {
    * (#1290). Its own words, which never say "not charged".
    */
   readonly outcomeUnknown?: true
+  /** An empty bill staff close (#1465): the one a stopped payment left on its payment table. */
+  readonly stoppedPayment?: true
   /** The payment's own provider, where its row names one: the venue may have moved on since. */
   readonly provider?: string
   /** A capture that failed before the close (D202): its bill is still open on the POS (#1290). */
@@ -550,6 +553,7 @@ const MONEY_ROW_KIND = {
   release_refused: 'failed',
   stuck: 'stuck',
   stopped: 'stopped',
+  empty_bill: 'stuck',
 } as const satisfies Record<MoneyVariant, keyof typeof ROW_RANK>
 
 /** The money row each payment alert kind is; undefined for any other alert. */
@@ -558,6 +562,7 @@ export const MONEY_VARIANT: Readonly<Record<string, MoneyVariant>> = {
   payment_lines_not_back: 'question',
   payment_stranded: 'stuck',
   payment_check_failed: 'stopped',
+  bill_to_close: 'empty_bill',
   payment_capture_failed: 'capture_failed',
   payment_hold_expired: 'hold_expired',
   payment_release_refused: 'release_refused',
@@ -628,6 +633,7 @@ function moneyRowOf(
     ...((variant === 'stuck' || variant === 'capture_failed') && details.outcome === 'unknown'
       ? { outcomeUnknown: true }
       : {}),
+    ...(variant === 'empty_bill' && details.stopped === true ? { stoppedPayment: true } : {}),
     ...(provider === null ? {} : { provider }),
     ...(variant === 'capture_failed' && details.billClosed === false ? { billOpen: true } : {}),
     ...(details.question === 'paid' && typeof details.toCollectMinor === 'number'

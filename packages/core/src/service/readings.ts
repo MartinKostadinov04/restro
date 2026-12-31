@@ -14,13 +14,17 @@
 //   #135): one that shows up after all is written to the Log, never resent or set back to Added.
 // - The sitting ends (`bill_closed`) when a complete reading shows every POS bill gone or empty
 //   after they held lines, unless the table's lines sit on a payment table (part 2's payment
-//   owns them until it is done).
+//   owns them until it is done), or an empty bill whose items were paid from the phones is still
+//   open and is to be closed first (#1465).
+// - What to do with such a bill is decided here, reading by reading (`emptied-bill.ts`): the answer
+//   may be a call the worker makes after this command (`details.closeBill`), holding the table's slot.
+//   So a restart loses nothing: the next reading decides again.
 //
 // The table is touched (its version rises) only when what a phone sees changed: the bill, or
 // whether the latest reading was complete.
 //
-// Locks, in the fixed order: the sitting `update` (the reading may end it), the order, the
-// reading's row, the pause.
+// Locks, in the fixed order: the sitting `update` (the reading may end it), the order, the table's
+// slot, the reading's row, the pause, the alert, the payment.
 
 import {
   billReadings,
@@ -55,8 +59,20 @@ import {
   storedBills,
   TableReadingSchema,
 } from './bill'
+import {
+  askStaffToClose,
+  decideBills,
+  orderOpen,
+  ownCloses,
+  recordTry,
+  type StartedClose,
+  startClose,
+  touchedBills,
+} from './close-empty-bill'
 import { defineCommand, type ServiceTx } from './definition'
+import { EMPTIED_BILL_CLOSES, holdsVisit } from './emptied-bill'
 import { lockLateCandidates, recordLateLandings } from './late-landing'
+import { leaseLedgerKey, lockLeases } from './leases'
 import { LIFT_REASONS, liftTablePauses, READING_FAILED_CAUSE } from './pauses'
 import { accepted } from './results'
 import { ORDER_UNCONFIRMED_CAUSE } from './sent-order'
@@ -234,6 +250,8 @@ async function liftUnconfirmed(
   hadBillLines: boolean,
   before: readonly StoredBill[],
   after: readonly StoredBill[],
+  /** The visit goes on over an emptied bill (#1465): its bills aren't closed yet. */
+  held: boolean,
 ): Promise<void> {
   const [pause] = await stx.tx
     .select({ startedAt: pauses.startedAt })
@@ -247,7 +265,7 @@ async function liftUnconfirmed(
       ),
     )
   if (pause === undefined) return
-  if (hadBillLines && after.every((bill) => bill.lines.length === 0)) {
+  if (!held && hadBillLines && after.every((bill) => bill.lines.length === 0)) {
     await liftTablePauses(stx, tableId, LIFT_REASONS.billsClosed, [ORDER_UNCONFIRMED_CAUSE])
     return
   }
@@ -309,6 +327,13 @@ export function recordReading() {
       type: z.literal('reading.record'),
       tableId: idSchema('tb'),
       reading: TableReadingSchema,
+      /**
+       * How this venue's POS closes a bill emptied by payments (`emptiedBillCloses`), and whether the
+       * caller will make the call if the answer is to close one. Without it: staff close it.
+       */
+      emptied: z
+        .strictObject({ closes: z.enum(EMPTIED_BILL_CLOSES), start: z.boolean() })
+        .optional(),
     }),
     origins: ['worker'],
     permission: null,
@@ -323,6 +348,10 @@ export function recordReading() {
       const lateCandidates = command.reading.complete
         ? await lockLateCandidates(stx, command.tableId, sitting.id)
         : []
+      const slot = { scope: 'order_slot', key: command.tableId } as const
+      const slotHolder = command.reading.complete
+        ? ((await lockLeases(stx, [slot])).get(leaseLedgerKey(slot))?.holder ?? null)
+        : null
       stx.rows.claim('bill_reading', [command.tableId])
       const [before] = await stx.tx
         .select()
@@ -362,13 +391,62 @@ export function recordReading() {
         bill.lines.flatMap((line) => (line.itemPos === null ? [] : [line.itemPos])),
       )
       const items = await lineItems(stx, command.tableId, posItems)
-      const bills = storedBills({
+      const read = storedBills({
         key,
         tenantId: stx.tenantId,
         currency: reading.currency,
         bills: reading.bills,
         itemOf: (pos) => items.get(pos),
       })
+      await recordLateLandings(stx, lateCandidates, read)
+
+      // The bills whose items were paid from the phones, and what becomes of each empty one.
+      const known = parseStoredBills(before?.bills ?? [])
+      const touched = await touchedBills(
+        stx,
+        command.tableId,
+        sitting,
+        before === undefined ? null : { readAt: before.readAt, bills: known },
+        read,
+      )
+      const lines = read.reduce((sum, bill) => sum + bill.lines.length, 0)
+      const gone = known.filter(
+        (bill) => (bill.closing?.tries ?? 0) > 0 && read.every((other) => other.id !== bill.id),
+      )
+      const own =
+        lines === 0 || gone.length > 0 ? await ownCloses(stx, command.tableId, sitting) : null
+      const emptied = touched.some((one) => one.closing !== undefined) || own?.any === true
+      const openOrder = emptied && (await orderOpen(stx, command.tableId, sitting.id))
+      const decided = await decideBills(stx, touched, {
+        closes: command.emptied?.closes ?? 'staff',
+        orderOpen: openOrder,
+        slotFree: slotHolder === null,
+      })
+      let started: StartedClose | null = null
+      const bills: StoredBill[] = []
+      for (const one of decided) {
+        const counts =
+          one.decision.do === 'close'
+            ? command.emptied?.start === true
+            : one.decision.do === 'wait' && one.decision.because === 'closes_itself'
+        if (one.decision.do === 'close' && counts) {
+          started = await startClose(stx, command.tableId, one)
+        }
+        const tried = counts && (one.decision.do !== 'close' || started !== null)
+        bills.push(
+          one.closing === undefined
+            ? one.bill
+            : {
+                ...one.bill,
+                closing: { ...one.closing, tries: one.closing.tries + (tried ? 1 : 0) },
+              },
+        )
+      }
+      // After Restro's own close an order of this visit still opens a bill in it: the visit waits
+      // for that order. Where the POS closes the bill itself, or a waiter does, it ends as ever.
+      const held =
+        decided.some((one) => holdsVisit(one.decision)) || (own?.any === true && openOrder)
+
       const after = { complete: true, bills }
       await stx.tx
         .insert(billReadings)
@@ -391,9 +469,7 @@ export function recordReading() {
           },
         })
       if (shown(before ?? null) !== shown(after)) stx.rows.touch(command.tableId)
-      await recordLateLandings(stx, lateCandidates, bills)
 
-      const lines = bills.reduce((sum, bill) => sum + bill.lines.length, 0)
       if (lines > 0 && !sitting.hadBillLines) {
         await stx.tx
           .update(sittings)
@@ -405,22 +481,57 @@ export function recordReading() {
         hadBillLines: sitting.hadBillLines,
         bills,
         onPaymentTable: sitting.hadBillLines && (await onPaymentTable(stx, sitting.id)),
+        held,
       })
+      // Said only once a reading shows the bill gone, and never where the POS refused the last try.
+      for (const bill of gone) {
+        if (own?.mayHaveClosed.has(bill.id) !== true) continue
+        await stx.log({
+          kind: 'bill.closed',
+          tableId: command.tableId,
+          sittingId: sitting.id,
+          details: { billId: bill.id },
+        })
+      }
       if (ends) await endSitting(stx, sitting, 'bill_closed')
       else {
         await liftUnconfirmed(
           stx,
           command.tableId,
           sitting.hadBillLines || lines > 0,
-          parseStoredBills(before?.bills ?? []),
+          known,
           bills,
+          held,
         )
         await liftTablePauses(stx, command.tableId, LIFT_REASONS.goodReading, [
           READING_FAILED_CAUSE,
         ])
       }
+      for (const one of decided) {
+        if (one.decision.do !== 'staff') continue
+        await askStaffToClose(stx, {
+          id: one.bill.id,
+          tableId: command.tableId,
+          sittingId: sitting.id,
+          stopped: false,
+        })
+      }
+      if (started !== null) await recordTry(stx, started)
       return accepted(null, {
-        details: { recorded: true, complete: true, ended: ends, bills: bills.length, lines },
+        details: {
+          recorded: true,
+          complete: true,
+          ended: ends,
+          bills: bills.length,
+          lines,
+          ...(started === null
+            ? {}
+            : {
+                closeBill: started.billId,
+                closePayment: started.paymentId,
+                closeFence: started.fence,
+              }),
+        },
       })
     },
   })

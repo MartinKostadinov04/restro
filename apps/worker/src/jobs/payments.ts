@@ -125,9 +125,13 @@ import {
   applyService,
   BUDGET_WAIT_MS,
   billClosedUntaken,
+  billIdOf,
   billIsSentOrder,
   CAPTURE_STOPPED_STEP,
+  CLOSE_PAYMENT_BILL_STEP,
   chargedAfterLetGo,
+  EMPTIED_BILL_TRIES,
+  emptiedBillCloses,
   HOLD_READ_TRIES,
   isFinalPaymentState,
   LEASE_MARGIN_MS,
@@ -142,6 +146,7 @@ import {
   type PaymentStepLines,
   PaymentStepLinesSchema,
   payFirstTableNote,
+  paymentStanding,
   prepaymentReceiptAsk,
   quantityKey,
   READ_BACK_EVERY_MS,
@@ -159,6 +164,7 @@ import {
   UNDONE_REASONS,
 } from '@restro/core/service'
 import {
+  billReadings,
   type DbPool,
   integrations,
   locks,
@@ -213,6 +219,7 @@ import {
 import { type PaymentBreakers, SHARED_PAYMENT_BREAKERS, watchedProvider } from './payment-breaker'
 import type { PrepaymentReceiptKit } from './prepayment-receipt'
 import { checkPrepayment, type PrepaymentKit, preparePrepayment } from './prepayments'
+import { TABLE_READ_MIN_GAP_MS } from './readings'
 import { checkSongHold, prepareSongHold, type SongHoldKit } from './song-holds'
 import { queueSongQueueJobs } from './song-nights'
 import {
@@ -287,6 +294,11 @@ export interface PaymentJobDeps {
   readonly timings?: ServiceTimings
   /** Waits before a POS write of the route; tests pass a fake. */
   readonly sleep?: (ms: number) => Promise<void>
+  /**
+   * BILL_ID_KEY: names a payment table's emptied bill in the task that asks staff to close it, and
+   * says the table reading jobs run here (#1465). Null or absent: neither is done.
+   */
+  readonly billIdKey?: string | null
   /** The provider breakers (`SHARED_PAYMENT_BREAKERS`); tests pass their own. */
   readonly breakers?: PaymentBreakers
   /** The proofs of a refused access (`SHARED_ACCESS_PROOFS`, #1290); tests pass their own. */
@@ -1557,7 +1569,13 @@ function linesOf(bills: TableBills) {
 }
 
 /** The route's POS writes, as `payment.step` records them; and a prepayment's receipt sale (#585). */
-type RouteWrite = 'isolateLines' | 'undoIsolate' | 'payAndClose' | 'addLines' | 'issueReceipt'
+type RouteWrite =
+  | 'isolateLines'
+  | 'undoIsolate'
+  | 'payAndClose'
+  | 'addLines'
+  | 'issueReceipt'
+  | typeof CLOSE_PAYMENT_BILL_STEP
 
 /**
  * One POS write of the route. It is recorded `attempting` inside the instance's turn, right before
@@ -1575,8 +1593,9 @@ async function writePos<R>(
   /** False for the close: its answer is recorded with its state (`payment.closed`, #112). */
   recordAnswer = true,
   /**
-   * On the `attempting` row: the POS bill a close closes (`closeProofOf`), or the lines a move takes
-   * only part of (`partOfLines`).
+   * On the `attempting` row: the POS bill a close closes (`closeProofOf`), the payment table's own
+   * bill a move back empties (`closeOwnBill`), or the lines a move takes only part of
+   * (`partOfLines`).
    */
   attemptAnswer: string | null = null,
 ): Promise<WriteOutcome<R>> {
@@ -3506,6 +3525,8 @@ async function undo(
       ref,
       () => pos.connector.undoIsolate(pos.context, { isolated, table: pos.table, ref }),
       lines.success ? lines.data : null,
+      true,
+      bill.ref.pos,
     )
     if (outcome.kind === 'refused') {
       if (outcome.refusal.code === 'bill_closed') {
@@ -3730,6 +3751,8 @@ async function undoAcross(
               ref,
             }),
           recordedHere.success ? recordedHere.data : null,
+          true,
+          bill.ref.pos,
         )
         if (outcome.kind === 'refused') {
           if (outcome.refusal.code === 'bill_closed') {
@@ -3916,7 +3939,8 @@ async function backOnTables(
  * A payment that is over (not unconfirmed) and still owns its payment table: free it once a read
  * shows the table empty. Not empty (stranded lines, say): it waits for staff, and the next
  * payment's queue step frees it once it reads empty. One that ended with its lines not back is
- * asked about them first (#1290).
+ * asked about them first (#1290). What is left may be the payment's own bill, emptied by the move
+ * back: Restro opened it, so Restro clears it (`closeOwnBill`, #1465).
  */
 const freeStep: RouteStep = async (env, target, payment, deps) => {
   const pos = await posOf(env, target, payment, deps)
@@ -3927,10 +3951,164 @@ const freeStep: RouteStep = async (env, target, payment, deps) => {
     ? await lookForLines(env, target, payment, pos, paymentTable, true)
     : await readPos(pos, paymentTable)
   if (there === null) throw new PaymentStepRetry('the payment table was not read')
-  if (there.bills.length > 0) return 'wait'
+  if (there.bills.length > 0) return closeOwnBill(env, target, pos, paymentTable, there, deps)
   await route(env, target, { type: 'payment.table_freed' })
   // Lines still away are looked for minutes later (the recovery), never again at once.
   return awaited ? 'wait' : 'next'
+}
+
+/**
+ * The payment table's bill after a payment was undone (#1465, D221): emptied by the move back, and in
+ * some POS systems still open, where it would keep the table from the next payment. Closed only where
+ * every one of these is so, and otherwise left alone, as before:
+ * - the payment is over, uncharged, with its items back;
+ * - the bill is the only one there, has no line, and is the bill this payment moved its own lines
+ *   back from (its reference, on the move's `attempting` row): a waiter's bill is never touched;
+ * - a complete reading of the guests' tables, made now, shows every line moved back.
+ *
+ * The next run reads the payment table again and frees it, or tries again; after `EMPTIED_BILL_TRIES`
+ * tries, or where the POS has no such close, staff are asked once (`payment.bill_left`). A POS that
+ * says it closes an emptied bill itself is given the read-back window first.
+ *
+ * The payment holds its payment table all the while, so no other payment can use it.
+ */
+async function closeOwnBill(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  pos: PaymentPos,
+  paymentTable: PosRef,
+  there: TableBills,
+  deps: PaymentJobDeps,
+): Promise<StepDone> {
+  // Read again: the look for its lines may just have found them back.
+  const payment = await paymentOf(env, target)
+  if (payment === null || !isFinalPaymentState(payment.state)) return 'wait'
+  if (paymentStanding(payment) !== 'returned') return 'wait'
+  const [bill, another] = there.bills
+  if (bill === undefined || another !== undefined || bill.lines.length > 0) return 'wait'
+  if (!(await movedBackFrom(env, target, bill.ref.pos))) return 'wait'
+  const moved = await recordedLines(env, target)
+  if (moved === null) return 'wait'
+  // A line moved in two tries is looked for as the last try left it.
+  const latest = [...new Map(moved.map((line) => [line.pos, line])).values()]
+  if (!(await backOnTables(await sourcesOf(env, target, payment, pos), latest))) return 'wait'
+
+  const closes = emptiedBillCloses(pos.connector.capabilities)
+  if (closes === 'itself') {
+    const move = await callsOf(env, target, 'undoIsolate')
+    const window = pos.timings.readBackWindowMs
+    if (move !== null && move.lastAgeMs < window) {
+      await queuePrepare(env, target, Math.max(1, Math.ceil((window - move.lastAgeMs) / 1000)))
+      return 'wait'
+    }
+  }
+  const tries = await closeTries(env, target)
+  if (closes !== 'by_call' || tries >= EMPTIED_BILL_TRIES) {
+    if (deps.billIdKey === null || deps.billIdKey === undefined) return 'wait'
+    await route(env, target, {
+      type: 'payment.bill_left',
+      billId: billIdOf(deps.billIdKey, target.tenantId, bill.ref.pos),
+    })
+    return 'wait'
+  }
+  const ref = `${payment.id}-close-empty-${tries + 1}`
+  const close = pos.connector.closeEmptyBill
+  if (close === undefined) return 'wait'
+  const outcome = await writePos(
+    env,
+    target,
+    pos,
+    CLOSE_PAYMENT_BILL_STEP,
+    ref,
+    () => close.call(pos.connector, pos.context, { bill: bill.ref, table: paymentTable, ref }),
+    null,
+    true,
+    bill.ref.pos,
+  )
+  // The answer decides nothing: the next run reads the payment table.
+  await queuePrepare(env, target, outcome.kind === 'done' ? WAIT_SECONDS : READ_BACK_SECONDS)
+  return 'wait'
+}
+
+/** True when the payment moved its own lines back from this very bill: Restro opened it. */
+async function movedBackFrom(env: PaymentEnvironment, target: PaymentJob, bill: string) {
+  const rows = await withTenant(env.pool, target.tenantId, (tx) =>
+    tx
+      .select({ seq: paymentSteps.seq })
+      .from(paymentSteps)
+      .where(
+        and(
+          eq(paymentSteps.paymentId, target.paymentId),
+          eq(paymentSteps.step, 'undoIsolate'),
+          eq(paymentSteps.outcome, 'attempting'),
+          eq(paymentSteps.answer, bill),
+        ),
+      )
+      .limit(1),
+  )
+  return rows.length > 0
+}
+
+/** How many times the POS was asked to close the payment table's emptied bill. */
+async function closeTries(env: PaymentEnvironment, target: PaymentJob): Promise<number> {
+  const rows = await withTenant(env.pool, target.tenantId, (tx) =>
+    tx
+      .select({ seq: paymentSteps.seq })
+      .from(paymentSteps)
+      .where(
+        and(
+          eq(paymentSteps.paymentId, target.paymentId),
+          eq(paymentSteps.step, CLOSE_PAYMENT_BILL_STEP),
+          eq(paymentSteps.outcome, 'attempting'),
+        ),
+      ),
+  )
+  return rows.length
+}
+
+/**
+ * Has the guests' tables read soon after a payment ends (#1465): a bill it emptied is then cleared,
+ * and the visit ended, without waiting for the next minute's reading. A table read moments ago is read
+ * once its gap is over. Only a hint: where it is lost, the minute's reading does the same.
+ */
+async function readTablesSoon(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+): Promise<void> {
+  // Without the key no reading job runs.
+  if (deps.billIdKey === null || deps.billIdKey === undefined) return
+  try {
+    const rows = await withTenant(env.pool, target.tenantId, (tx) =>
+      tx
+        .selectDistinct({ tableId: paymentLines.tableId, readAt: billReadings.readAt })
+        .from(paymentLines)
+        .leftJoin(
+          billReadings,
+          and(
+            eq(billReadings.venueId, paymentLines.venueId),
+            eq(billReadings.tableId, paymentLines.tableId),
+          ),
+        )
+        .where(eq(paymentLines.paymentId, payment.id)),
+    )
+    for (const { tableId, readAt } of rows) {
+      const since = readAt === null ? TABLE_READ_MIN_GAP_MS : env.now().getTime() - readAt.getTime()
+      const wait = Math.min(TABLE_READ_MIN_GAP_MS, Math.max(0, TABLE_READ_MIN_GAP_MS - since))
+      const job = prepareJob(JOB_NAMES.tableRead, {
+        tenantId: target.tenantId,
+        venueId: target.venueId,
+        tableId,
+      })
+      await env.queue.send(JOB_NAMES.tableRead, job.data, {
+        singletonKey: job.singletonKey,
+        startAfter: Math.ceil(wait / 1000) + 1,
+      })
+    }
+  } catch (error) {
+    env.log.warn({ paymentId: payment.id, err: error }, 'a table read could not be queued')
+  }
 }
 
 /** True for a payment that ended not charged, its lines not proven back: they stay locked (#1290). */
@@ -5307,6 +5485,7 @@ export async function preparePayment(
   // One guest's song-request hold, likewise (#523): held at the ask, taken on the play-mark.
   if (stored?.kind === 'song_request') return prepareSongHold(songHoldKit(env, target, deps))
   let last: string | null = null
+  let ended = false
   const started = env.now().getTime()
   // A covered share's holds let go before the cover are released whatever step comes next (#543).
   const first = stored === null ? null : tablePaymentOf(stored)
@@ -5332,6 +5511,11 @@ export async function preparePayment(
     // The capture before the close leaves the state as it was and sets what was taken (D202).
     const where = `${payment.state}:${payment.reason}:${payment.paymentTableId}:${payment.capturedMinor}`
     if (where === last) return { kind: 'at', state: payment.state }
+    // Ended in this run.
+    if (last !== null && isFinalPaymentState(payment.state) && !ended) {
+      await readTablesSoon(env, target, payment, deps)
+    }
+    ended = isFinalPaymentState(payment.state)
     last = where
     // Before any step: nothing can be asked at an account Restro was removed from (D213).
     if (await endAtRemovedAccount(env, target, payment)) continue

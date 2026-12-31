@@ -92,6 +92,9 @@ export const COMMAND_MODULES = {
   // The menu's own notice (D191): the menu is every venue's, whatever its modules.
   'menu.changed_a_lot': null,
   'reading.record': 'ordering',
+  // The end of a call Restro already made: it gives the table's slot back whatever is switched off.
+  'bill.close_ended': null,
+  'payment.bill_left': null,
   'connection.pause': 'ordering',
   'connections.paused_together': 'ordering',
   'pause.transition': 'ordering',

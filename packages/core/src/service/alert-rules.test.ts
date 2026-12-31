@@ -4,6 +4,7 @@ import { DEFAULT_ORDERING_SETTINGS, type OrderingSettings } from '../ordering-se
 import { guestNight, phonesMaySend } from '../service-hours'
 import {
   ALERT_RULES,
+  BILL_TO_CLOSE_KIND,
   CONNECTION_UNREADABLE_KIND,
   CONNECTION_UNSTABLE_KIND,
   CONNECTIONS_PAUSED_TOGETHER_KIND,
@@ -147,7 +148,7 @@ describe('ruleOf (D120: who is told, how often)', () => {
     expect(ruleOf(PAUSED_KIND, 'venue').closesByAnswer).toBe(false)
   })
 
-  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change, the floor’s tables, and the team’s alerts that daytime work can raise outside service hours', () => {
+  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change, the floor’s tables, an empty bill left to staff, and the team’s alerts that daytime work can raise outside service hours', () => {
     const outside = Object.entries(ALERT_RULES)
       .filter(([, rule]) => rule.outsideServiceHours)
       .map(([kind]) => kind)
@@ -173,6 +174,8 @@ describe('ruleOf (D120: who is told, how often)', () => {
         PAYMENT_ACCESS_WAITING_KIND,
         // #1290: Restro's team hears of a refused access, key or permission at any hour.
         PAYMENT_ACCESS_REFUSED_TEAM_KIND,
+        // #1465: the last guests pay as the venue closes, and a dropped task is never raised again.
+        BILL_TO_CLOSE_KIND,
         PAYMENT_KEY_REFUSED_KIND,
         PAYMENT_PERMISSION_MISSING_KIND,
         // #1290: any write of the account's record may find an entry nobody can read.

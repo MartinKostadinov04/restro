@@ -36,6 +36,10 @@ export const LOG_KINDS = {
   'sent_order.state': 'night',
   // An Unconfirmed sent order found on the POS bill by a later reading (#135).
   'sent_order.landed_late': 'night',
+  // An empty bill whose items were paid from the phones: gone after Restro's own call, or left for
+  // staff to close (#1465).
+  'bill.closed': 'night',
+  'bill.left_open': 'night',
   'pause.started': 'night',
   'pause.lifted': 'night',
   'alert.raised': 'night',

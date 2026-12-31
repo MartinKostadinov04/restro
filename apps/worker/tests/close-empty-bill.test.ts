@@ -163,6 +163,7 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
   }
   const deps = (): PaymentJobDeps => ({
     sim: policy,
+    billIdKey: KEY,
     providers: new Map([[SIM_PAY_KIND, provider]]),
     budgets: simBudgets(simClock),
     connectorFor,
@@ -339,13 +340,15 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     simClock.advance(1100)
     clock = new Date(clock.getTime() + TABLE_READ_MIN_GAP_MS + 1)
     return readTableOf(
-      { pool, log, now: () => clock },
+      { pool, log, now: () => clock, queue },
       { tenantId, venueId: demo.venueId, tableId: tableId(number) },
       {
         sim: policy,
         billIdKey: KEY,
         budgets: simBudgets(simClock),
         readingBudgets: new ReadingBudgets(),
+        connectorFor,
+        timings: TIMINGS,
       },
     )
   }

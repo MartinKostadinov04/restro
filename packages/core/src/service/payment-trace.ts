@@ -10,6 +10,7 @@ import { and, desc, eq, notInArray, sql } from 'drizzle-orm'
 
 import { CAPTURE_STOPPED_STEP } from './capture-state'
 import type { ServiceTx } from './definition'
+import { CLOSE_EMPTY_BILL_STEP, CLOSE_PAYMENT_BILL_STEP } from './emptied-bill'
 
 export const NOT_ENDED_KIND = 'payment.not_ended'
 export const TEAM_TOLD_KIND = 'payment.team_told'
@@ -156,7 +157,14 @@ export async function logLinesChecked(
 
 /** Restro's own records among a payment's steps: no call was made for them. */
 export const CHARGE_REFUSED_STEP = 'chargeRefused'
-const OWN_RECORDS = [CAPTURE_STOPPED_STEP, CHARGE_REFUSED_STEP, 'linesLeft']
+const OWN_RECORDS = [
+  CAPTURE_STOPPED_STEP,
+  CHARGE_REFUSED_STEP,
+  'linesLeft',
+  // The bill's own closing after the payment is over (#1465) says nothing of the payment.
+  CLOSE_EMPTY_BILL_STEP,
+  CLOSE_PAYMENT_BILL_STEP,
+]
 
 /** The last call made for a payment and its answer, as codes. */
 export interface LastCall {

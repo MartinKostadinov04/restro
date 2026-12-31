@@ -65,6 +65,8 @@ export function variantTitleKey(
       return 'ms_t'
     case 'stopped':
       return 'mc_t'
+    case 'empty_bill':
+      return 'mb_t'
     case 'capture_failed':
       // Neither "not charged" nor "closed" where it is not so (#1290).
       return facts.outcomeUnknown ? 'mf_unk_t' : facts.billOpen ? 'mf_open_t' : 'mf_t'
@@ -140,6 +142,7 @@ const ACK = {
   // table is cleared, never that the items may be paid again.
   stuck_unknown: { label: 'ms_unk_ok', toast: 'ms_unk_toast', pin: 'own' },
   stopped: { label: 'mc_ok', toast: 'mc_toast', pin: 'own' },
+  empty_bill: { label: 'mb_ok', toast: 'mb_toast', pin: 'own' },
   capture_failed: { label: 'mf_ok', toast: 'mf_toast', pin: 'manager' },
   hold_expired: { label: 'mf_ok', toast: 'mf_toast', pin: 'manager' },
   release_refused: { label: 'mf_ok', toast: 'mf_toast', pin: 'manager' },
@@ -163,7 +166,7 @@ export function useMoneyRowParts(
   // The confirmation tells who confirms what the card really bears, tip included (Martin 10-29);
   // the row itself keeps the staff amount.
   const charge = m.chargeMinor === null ? amt : money(m.chargeMinor, view.currency)
-  const title = t(moneyTitleKey(m))
+  const title = t(moneyTitleKey(m), { source: view.source })
   const earlier = m.earlier === null ? null : t('m_earlier', { date: dateText(m.earlier) })
 
   if (m.variant === 'question') {
@@ -288,8 +291,10 @@ export function useMoneyRowParts(
       ? t('mf_pp_d', { amt, name: booking.name ?? t('pw_no_name') })
       : m.variant === 'stuck'
         ? t(m.outcomeUnknown ? 'ms_unk_d' : 'ms_d', { table: name, source: view.source })
-        : m.variant === 'stopped'
-          ? t('mc_d', { table: name })
+        : m.variant === 'stopped' || m.variant === 'empty_bill'
+          ? t(m.variant === 'stopped' ? 'mc_d' : m.stoppedPayment ? 'mb_stop_d' : 'mb_d', {
+              table: name,
+            })
           : m.variant === 'capture_failed'
             ? m.outcomeUnknown
               ? t('mf_unk_d', {

@@ -12,6 +12,7 @@ alert.delivered | from worker | no permission
 alert.done | from staff | alerts.answer
 alert.suppressed | from worker | no permission
 alerts.sync_pauses | from worker | no permission
+bill.close_ended | from worker | no permission
 block.remove | from staff | reservations.block
 block.save | from staff | reservations.block
 connection.pause | from worker | no permission
@@ -57,6 +58,7 @@ paying.refund_key | from worker | no permission
 payment.access_waiting | from worker | no permission
 payment.account_gone | from worker | no permission
 payment.answer | from staff | money.follow_up
+payment.bill_left | from worker | no permission
 payment.captured | from worker | no permission
 payment.charge_refused | from worker | no permission
 payment.check | from worker | no permission

@@ -196,6 +196,13 @@ const KINDS: readonly [string, Record<string, unknown>, Step, string, string][] 
     'Маса 7: проверете къде са артикулите от плащане с карта',
   ],
   [
+    'bill_to_close',
+    {},
+    'new',
+    'Table 7: close the empty bill in barsy',
+    'Маса 7: приключете празната сметка в barsy',
+  ],
+  [
     'payment_capture_failed',
     {},
     'new',
@@ -230,6 +237,21 @@ describe('alertMessage, in both languages, for every kind', () => {
       alertMessage({ kind: 'payment_stranded', details: {} }, context(locale), 'new').body
     expect(body('en')).toBe('If they aren’t on the guests’ table in barsy, move them back.')
     expect(body('bg')).toBe('Ако не са на масата на гостите в barsy, върнете ги там.')
+  })
+
+  it('says why an empty bill is staff’s to close: paid, or left by a stopped payment (#1465)', () => {
+    const body = (locale: AlertLocale, details: Record<string, unknown>) =>
+      alertMessage({ kind: 'bill_to_close', details }, context(locale), 'new').body
+    expect(body('en', {})).toBe('Everything that was on it is paid. Restro can’t close it itself.')
+    expect(body('bg', {})).toBe(
+      'Всичко, което беше в нея, е платено. Restro не може да я приключи.',
+    )
+    expect(body('en', { stopped: true })).toBe(
+      'A payment was stopped and its items are back on the guests’ table. Restro can’t close this bill itself. Until it’s closed, this payment table can’t take another payment.',
+    )
+    expect(body('bg', { stopped: true })).toBe(
+      'Плащане беше спряно и артикулите му са върнати на масата на гостите. Restro не може да приключи тази сметка. Докато е отворена, тази маса за плащане не може да приеме друго плащане.',
+    )
   })
 
   it('words the Unconfirmed order’s items, reference and where to check', () => {

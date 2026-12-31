@@ -319,6 +319,7 @@ async function main(): Promise<void> {
         ...createReadingJobs({ sim: config.sim, billIdKey: BILL_ID_KEY }),
         ...createPaymentJobs({
           sim: config.sim,
+          billIdKey: BILL_ID_KEY,
           providers: STRIPE ? paymentProviders(process.env) : new Map([[SIM_PAY_KIND, provider]]),
         }),
       ],
