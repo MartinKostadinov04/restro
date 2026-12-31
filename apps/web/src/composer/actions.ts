@@ -357,19 +357,6 @@ export async function placeItemAction(input: unknown): Promise<ActionResult> {
   })
 }
 
-/** Moves several items from one section to another, or back: all of them or none (#1450). */
-export async function moveItemsAction(input: unknown): Promise<ActionResult> {
-  const parsed = MoveItemsInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, ...move } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    if (!(await inMenu(context, move.fromSectionId, move.toSectionId))) return null
-    const itemIds = [...move.place.map((entry) => entry.id), ...move.remove]
-    if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
-    return moveItemsOps(move)
-  })
-}
-
 /** Moves a section under another (or to the top level) and/or to a new place among its siblings. */
 export async function moveSectionAction(input: unknown): Promise<ActionResult> {
   const parsed = MoveSectionInput.safeParse(input)
@@ -580,6 +567,26 @@ export const undoSectionNamesAction = action(
       if (!(await liveSection(context, sectionId))) return null
       const doc = await loadMenuDocument(getPool(), context.tenantId, context.menuId)
       return sectionUndoOps(doc, sectionId, `venue:${context.venueId}`, steps)
+    })
+  },
+)
+
+/** Moves several items from one section to another, or back: all of them or none (#1450). */
+export const moveItemsAction = action(
+  {
+    permission: 'menu.item_place',
+    input: MoveItemsInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input }): Promise<ActionResult> => {
+    const { venueId, menuId, ...move } = input
+    return perform({ venueId, menuId }, async (context) => {
+      if (!(await inMenu(context, move.fromSectionId, move.toSectionId))) return null
+      const itemIds = [...move.place.map((entry) => entry.id), ...move.remove]
+      if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
+      return moveItemsOps(move)
     })
   },
 )
