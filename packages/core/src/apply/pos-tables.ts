@@ -24,7 +24,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm'
 import type { Authority, Can } from '../access'
 import { tillPlaces, tillVenueLinks } from '../connectors/till-venues'
 import { codeFileNames } from './code-files'
-import { requireJob, requireProof } from './place-check'
+import { requireJob, requireProof, requireProofAt } from './place-check'
 
 /** What `archiveTablesIn` did. */
 export interface TablesArchived {
@@ -43,7 +43,7 @@ export async function archiveTablesIn(
   can: Can<'tables.pos_tables'>,
   input: { readonly venueId: string; readonly tableIds: readonly string[]; readonly now: Date },
 ): Promise<TablesArchived> {
-  requireProof(can, 'tables.pos_tables', { tenantId: can.tenantId, venueId: input.venueId })
+  await requireProofAt(tx, can, 'tables.pos_tables', input.venueId)
   if (input.tableIds.length === 0) return { archived: [], retired: [] }
   const rows = await tx
     .update(venueTables)
@@ -98,7 +98,7 @@ export async function linkPosTableIn(
     readonly now: Date
   },
 ): Promise<LinkResult> {
-  requireProof(can, 'tables.pos_tables', { tenantId: can.tenantId, venueId: input.venueId })
+  await requireProofAt(tx, can, 'tables.pos_tables', input.venueId)
   if (input.tableId === input.toTableId) return { ok: false, error: 'same_table' }
   const [link] = await tx
     .select({ bid: tillVenueLinks.bid })

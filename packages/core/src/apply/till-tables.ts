@@ -42,7 +42,7 @@ import type { Can } from '../access'
 import { newId } from '../ids'
 import { sortKeyBetween } from '../sort-keys'
 import { codeFileNames } from './code-files'
-import { requireProof } from './place-check'
+import { requireProofAt } from './place-check'
 
 /** One place of the till venue as the connector stored it, with its platform table (if any). */
 export interface MirroredPlace {
@@ -343,7 +343,7 @@ export async function archiveEmptyZonesIn(
   can: Can<'tables.pos_tables'>,
   input: { readonly venueId: string; readonly now: Date },
 ): Promise<string[]> {
-  requireProof(can, 'tables.pos_tables', { tenantId: can.tenantId, venueId: input.venueId })
+  await requireProofAt(tx, can, 'tables.pos_tables', input.venueId)
   return archiveEmptyZones(tx, input)
 }
 

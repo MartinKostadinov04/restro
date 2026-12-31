@@ -6,7 +6,9 @@
 // The person's reader takes no lock on the staff rows, as in `check.ts`: a write that began a moment
 // before somebody lost a right may still finish, and their next one is refused.
 
+import { venues } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
+import { eq } from 'drizzle-orm'
 
 import { type Authority, type Can, type JobPurpose, proves, type VenueKey } from '../access'
 import { ApplyError } from './apply'
@@ -30,6 +32,24 @@ export function requireProof<K extends VenueKey>(
   row: { readonly tenantId: string; readonly venueId: string },
 ): void {
   if (!proves(can, key, row as Parameters<typeof proves<K>>[2])) throw notAllowed(`it needs ${key}`)
+}
+
+/**
+ * The same, for a writer that works on many rows of one venue and loads none before it writes: the
+ * venue's own row says whose it is.
+ */
+export async function requireProofAt<K extends VenueKey>(
+  tx: WriteTx,
+  can: Can<K>,
+  key: K,
+  venueId: string,
+): Promise<void> {
+  const [venue] = await tx
+    .select({ tenantId: venues.tenantId, venueId: venues.id })
+    .from(venues)
+    .where(eq(venues.id, venueId))
+  if (venue === undefined) throw notAllowed(`it needs ${key}`)
+  requireProof(can, key, venue)
 }
 
 /**
