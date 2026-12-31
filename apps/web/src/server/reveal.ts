@@ -86,8 +86,8 @@ export function revealConfig(): RevealConfig {
 }
 
 /**
- * The reveal for one person, at the venue `codes.see` was asked for; nothing without it. Asks in batches of `MAX_REVEALED_CODES`; a batch that
- * fails or is refused gives no codes.
+ * The reveal for one person, at the venue `codes.see` was asked for; nothing without it. Asks in
+ * batches of `MAX_REVEALED_CODES`; a batch that fails or is refused gives no codes.
  */
 export function revealFor(
   config: RevealConfig,
