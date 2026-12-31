@@ -115,6 +115,12 @@ export interface WaiterDriver {
   ): Promise<PosRef>
   /** A payment table, where the POS isolates by moving lines to a table (`moveLinesToTable`); else null. */
   paymentTable(): Promise<PosRef | null>
+  /**
+   * Staff take the payment of an open bill and close it, now. A harness whose connector declares
+   * `closeEmptyBill` but takes no payment itself (`closeWithPaymentType`) must have it: the check of
+   * a bill already closed fails without it.
+   */
+  closeBill?(bill: PosRef): Promise<void>
   /** Closes the bill right before the connector's next write lands, where the harness can. */
   closeBillBeforeNextWrite?(bill: PosRef): void
   /**

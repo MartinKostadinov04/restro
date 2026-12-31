@@ -119,6 +119,7 @@ export function simPosHarness(options: SimHarnessOptions): WriteHarness {
         return posRef(opened.bill)
       },
       paymentTable: async () => (capabilities.moveLinesToTable ? freeTable(true) : null),
+      closeBill: async (bill) => engine.waiter.closeBill(bill.pos),
       closeBillBeforeNextWrite: (bill) =>
         engine.faults.add({ on: 'write', fault: { kind: 'waiterClosesBill', bill: bill.pos } }),
       changeBillBeforeWrite: (bill, change, nth) => {

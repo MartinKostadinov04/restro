@@ -20,7 +20,7 @@ import {
   ownTableCloseCheck,
   showsReceipts,
 } from './checks-close'
-import { capabilitiesCheck } from './checks-read'
+import { capabilitiesCheck, kitContext } from './checks-read'
 import type { WriteHarness } from './harness'
 import { serviceConnectorSuite } from './suite'
 import { TOY_CAPABILITIES, type ToyPos, toyConnector, toyHarness, withDeadline } from './toy-pos'
@@ -465,6 +465,124 @@ describe('the kit catches the wrong connectors the separate read found', () => {
       payAndClose: async () => refused('already_done'),
     }))
     expect((await closeEmptyBillAgainCheck(harness)).join()).toContain('the payment came back')
+  })
+
+  /** The other open bills on a table: all, only the empty ones, or only those with a line. */
+  const OTHERS = {
+    any: () => true,
+    empty: (found: ToyPos['bills'][number]) => found.lines.length === 0,
+    'with lines': (found: ToyPos['bills'][number]) => found.lines.length > 0,
+  } as const
+  const closeOthers = (
+    pos: ToyPos,
+    table: string,
+    asked: string,
+    which: (found: ToyPos['bills'][number]) => boolean,
+  ) => {
+    for (const found of pos.bills) {
+      if (found.table === table && found.id !== asked && !found.closed && which(found)) {
+        found.closed = true
+      }
+    }
+  }
+  const ON_A_PAYMENT_TABLE: ServiceCapabilities = {
+    ...APP_CLOSES,
+    severalBillsPerTable: false,
+    moveLinesToTable: true,
+  }
+
+  it.each(
+    (['unknown', 'elsewhere'] as const).flatMap((asked) =>
+      (['any', 'empty', 'with lines'] as const).flatMap((which) =>
+        [APP_CLOSES, ON_A_PAYMENT_TABLE].map((caps) => ({
+          asked,
+          which,
+          route: caps.moveLinesToTable ? 'a payment table' : 'a split',
+          caps,
+        })),
+      ),
+    ),
+  )(
+    'A. refuses a bill that is $asked, and closes the open bills ($which) on the table named ($route)',
+    async ({ asked, which, caps }) => {
+      const harness = wrong(caps, (connector, pos) => ({
+        async closeEmptyBill(ctx, request) {
+          const found = bill(pos, request.bill.pos)
+          const meddles =
+            asked === 'unknown'
+              ? found === undefined
+              : found !== undefined && found.table !== request.table.pos
+          if (meddles) closeOthers(pos, request.table.pos, request.bill.pos, OTHERS[which])
+          return (await connector.closeEmptyBill?.(ctx, request)) ?? DONE
+        },
+      }))
+      expect(await closeProblems(harness)).toContain('a refused close closed an open bill')
+    },
+  )
+
+  it('A. refuses a bill with something on it, and closes another bill on its table', async () => {
+    const harness = wrong(APP_CLOSES, (connector, pos) => ({
+      async closeEmptyBill(ctx, request) {
+        const outcome = (await connector.closeEmptyBill?.(ctx, request)) ?? DONE
+        if (outcome.kind === 'refused' && outcome.refusal.code === 'bill_not_empty') {
+          closeOthers(pos, request.table.pos, request.bill.pos, OTHERS.any)
+        }
+        return outcome
+      },
+    }))
+    expect(await closeProblems(harness)).toContain('a refused close closed an open bill')
+  })
+
+  it('A. refuses a changed bill, and closes another bill on its table', async () => {
+    const harness = wrong(REFUSES_CHANGED, (connector, pos) => ({
+      async payAndClose(ctx, request) {
+        const outcome = await connector.payAndClose(ctx, request)
+        if (outcome.kind === 'refused' && outcome.refusal.code === 'bill_changed') {
+          closeOthers(pos, request.isolated.table.pos, request.isolated.ref.pos, OTHERS.any)
+        }
+        return outcome
+      },
+    }))
+    expect(await closeProblems(harness)).toContain('a refused close closed an open bill')
+  })
+
+  it('B. passes a right connector that reads first and takes no payment', async () => {
+    const harness = wrong(APP_CLOSES, (connector) => ({
+      async closeEmptyBill(ctx, request) {
+        const reading = await connector.readTable(ctx, request.table)
+        if (!reading.complete) return { kind: 'unknown', reason: reading.reason }
+        const read = reading.value.bills.find(({ ref }) => samePosRef(ref, request.bill))
+        if (read !== undefined && read.lines.length > 0) return refused('bill_not_empty')
+        return (await connector.closeEmptyBill?.(ctx, request)) ?? DONE
+      },
+    }))
+    expect(await closeProblems(harness)).toBe('')
+  })
+
+  it('C. passes a right connector whose POS shows only open bills, and no other refusal', async () => {
+    const answers = (code: 'bill_changed' | 'bill_closed') =>
+      wrong(APP_CLOSES, (connector) => ({
+        async closeEmptyBill(ctx, request) {
+          const reading = await connector.readTable(ctx, request.table)
+          if (!reading.complete) return { kind: 'unknown', reason: reading.reason }
+          const open = reading.value.bills.some(({ ref }) => samePosRef(ref, request.bill))
+          if (!open) return refused(code)
+          return (await connector.closeEmptyBill?.(ctx, request)) ?? DONE
+        },
+      }))
+    expect(await closeProblems(answers('bill_changed'))).toBe('')
+    expect(await closeProblems(answers('bill_closed'))).toContain('refused bill_closed')
+  })
+
+  it('C. answers done for a closed bill in the toy itself, which can tell', async () => {
+    const harness = wrong(APP_CLOSES, () => ({}))
+    const ctx = kitContext(harness)
+    const table = await harness.waiter.emptyTable()
+    const opened = { openedAt: ctx.now(), byRestro: true }
+    const closed = await harness.waiter.openBill(table, opened)
+    await harness.waiter.closeBill?.(closed)
+    const request = { bill: closed, table, ref: 'kit-closed' }
+    expect(await harness.connector.closeEmptyBill?.(ctx, request)).toEqual(DONE)
   })
 
   it('names what a POS cannot be set up for as not run, and still runs the rest', async () => {

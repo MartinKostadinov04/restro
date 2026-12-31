@@ -602,6 +602,11 @@ export function toyWaiter(pos: ToyPos, capabilities = TOY_CAPABILITIES): WaiterD
     async paymentTable() {
       return capabilities.moveLinesToTable ? posRef(TOY_PAYMENT_TABLE) : null
     },
+    async closeBill(ref) {
+      const bill = pos.bills.find((b) => b.id === ref.pos && !b.closed)
+      if (bill === undefined) throw new Error(`no open bill ${ref.pos}`)
+      bill.closed = true
+    },
     closeBillBeforeNextWrite(bill) {
       pos.closeBeforeWrite = bill.pos
     },
