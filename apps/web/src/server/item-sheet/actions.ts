@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { action, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { getAssetStore } from '../assets'
+import { menuReadsOf } from '../composer/access'
 import { getAuthDb, getPool } from '../db'
 import { logError } from '../log'
 import { menuAuthorityOf } from '../menu-authority'
@@ -103,12 +104,15 @@ async function session(
     sessionId,
     venueId: ids.venueId,
   }
+  const { see } = await menuReadsOf({ ...signIn, facts: tenant.facts })
+  if (see === null) return 'not_allowed'
   const { actor } = await personRecord(signIn)
   return {
     scope: {
       pool: getPool(),
       tenantId: organization.id,
       ...ids,
+      see,
       // Every venue marks, a POS venue included (D147, which decided what D124 §6 left open):
       // the mark is the cautious direction, so where the menu comes from does not matter. An
       // item the POS itself has off sale still shows no button at all — that is `offSale`.

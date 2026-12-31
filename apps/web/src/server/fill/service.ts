@@ -4,8 +4,10 @@
 // (`save.ts` does).
 import { ADMIN_URL_TTL_SECONDS, type AssetStore } from '@restro/assets'
 import {
+  type Actor,
   type AssetId,
   assetVariantFile,
+  type Can,
   formatMoney,
   isLocale,
   LOCALES,
@@ -24,7 +26,12 @@ import {
   VENUE_MENU_TEMPLATE,
   venueLanguages,
 } from '@restro/core'
-import { claimStoredAssets, loadMenuDocument, loadUnplacedItems } from '@restro/core/apply'
+import {
+  type Authority,
+  claimStoredAssets,
+  loadMenuDocument,
+  loadUnplacedItems,
+} from '@restro/core/apply'
 import { assets, type DbPool, venues, withTenant } from '@restro/db'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 
@@ -45,6 +52,8 @@ export interface FillScope {
   readonly tenantId: string
   readonly venueId: string
   readonly menuId: string
+  /** That the person may see this venue's menu: what its list of menus asks for. */
+  readonly see: Can<'menu.see'>
 }
 
 /** An item of the open menu: what a row is matched with, and what the list prints. */
@@ -76,7 +85,7 @@ function textsOf(field: ResolvedField | undefined): LocalizedText {
 
 /** The menu with its Unsorted items; null when the venue is not the tenant's or the menu not its. */
 export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
-  const { pool, tenantId, venueId } = scope
+  const { pool, tenantId, venueId, see } = scope
   const [venue] = await withTenant(pool, tenantId, (tx) =>
     tx
       .select()
@@ -84,7 +93,7 @@ export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
       .where(and(eq(venues.id, venueId), isNull(venues.archivedAt))),
   )
   if (!venue) return null
-  const menuId = await menuInUse(tenantId, venueId, scope.menuId, pool)
+  const menuId = await menuInUse(see, scope.menuId, pool)
   if (menuId === null) return null
   const [placed, unplaced] = await Promise.all([
     loadMenuDocument(pool, tenantId, menuId),
@@ -224,12 +233,13 @@ export async function withPictures(
  * with its phone sizes when there is one. Another organisation's is invisible (row-level security).
  */
 export async function storedPictures(
-  { pool, tenantId }: Pick<FillScope, 'pool' | 'tenantId'>,
-  checksums: readonly string[],
+  pool: DbPool,
+  authority: Authority<'fill'>,
+  { checksums, actor }: { readonly checksums: readonly string[]; readonly actor: Actor },
 ): Promise<FillStoredPicture[]> {
   // Claimed, not only read: the page goes on to use these instead of uploading the bytes again,
   // so the nightly photo cleanup must not take one meanwhile (#830).
-  const rows = await claimStoredAssets(pool, tenantId, { checksums, origin: 'upload' })
+  const rows = await claimStoredAssets(pool, authority, { checksums, origin: 'upload', actor })
   const found = new Map<string, FillStoredPicture>()
   for (const { id, checksum, variants } of rows) {
     if (checksum === null) continue

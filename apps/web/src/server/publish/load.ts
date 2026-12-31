@@ -28,7 +28,7 @@ import {
 } from '@restro/core'
 import {
   type Draft,
-  listMenus,
+  listMenusForPublishing,
   listSnapshots,
   loadCurrentSnapshot,
   loadDraft,
@@ -781,7 +781,7 @@ export async function loadVersioningView(
   scope: ViewScope & { readonly venueName: string },
   deps: ViewDeps = {},
 ): Promise<VersioningView> {
-  const menus = await listMenus(scope.pool, scope.tenantId, scope.venue.id)
+  const menus = await listMenusForPublishing(scope.pool, scope.tenantId, scope.venue.id)
   const now = deps.now ?? new Date()
   const entries = await Promise.all(
     menus.map(async (menu) => {

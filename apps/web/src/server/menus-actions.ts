@@ -25,10 +25,11 @@ import {
 } from '@restro/core/apply'
 import { z } from 'zod'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
+import { menuReadsOf } from './composer/access'
 import { getPool } from './db'
 import { enqueueJob } from './jobs'
 import { logError } from './log'
-import { copyAuthorityOf, refusedPermission } from './menu-authority'
+import { copyAuthorityOf, placeAuthorityOf, refusedPermission } from './menu-authority'
 import { publishNow } from './publish/service'
 import { type PersonRecord, personRecord } from './restro-record'
 import { canManageIntegration, canPublishMenu } from './roles'
@@ -63,16 +64,16 @@ async function run<T extends { readonly ok: true }>(
     tenantId: string,
     record: PersonRecord,
     role: string,
-    signIn: SignIn,
+    signIn: SignIn & { readonly signedInAt: Date },
   ) => Promise<T | { readonly ok: false; readonly error: MenuWriteError }>,
 ): Promise<T | Failure> {
   try {
-    const { organization, user, sessionId } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
     }
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId, signedInAt }
     const record = await personRecord(signIn)
     const result = await write(organization.id, record, organization.role, signIn)
     if (!result.ok) return { ok: false, error: result.error }
@@ -100,10 +101,10 @@ export async function createMenuAction(input: unknown): Promise<MenuActionResult
   const parsed = CreateInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId: venue, name } = parsed.data
-  return run<Success>('menu_create_failed', venue, async (tenantId, { trace }) => {
+  return run<Success>('menu_create_failed', venue, async (_tenantId, { trace }, _role, signIn) => {
     const result = await createMenu(
       getPool(),
-      tenantId,
+      await placeAuthorityOf({ ...signIn, venueId: venue }),
       { venueId: venue, name: name ?? null },
       trace,
     )
@@ -118,10 +119,10 @@ export async function renameMenuAction(input: unknown): Promise<MenuActionResult
   const parsed = RenameInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId: venue, menuId: menu, name } = parsed.data
-  return run<Success>('menu_rename_failed', venue, async (tenantId, { trace }) => {
+  return run<Success>('menu_rename_failed', venue, async (_tenantId, { trace }, _role, signIn) => {
     const result = await renameMenu(
       getPool(),
-      tenantId,
+      await placeAuthorityOf({ ...signIn, venueId: venue }),
       { venueId: venue, menuId: menu, name },
       trace,
     )
@@ -140,10 +141,10 @@ export async function moveMenuAction(input: unknown): Promise<MenuActionResult> 
   const parsed = MoveInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId: venue, menuId: menu, position } = parsed.data
-  return run<Success>('menu_move_failed', venue, async (tenantId, { trace }) => {
+  return run<Success>('menu_move_failed', venue, async (_tenantId, { trace }, _role, signIn) => {
     const result = await moveMenu(
       getPool(),
-      tenantId,
+      await placeAuthorityOf({ ...signIn, venueId: venue }),
       { venueId: venue, menuId: menu, position },
       trace,
     )
@@ -158,8 +159,13 @@ export async function deleteMenuAction(input: unknown): Promise<MenuActionResult
   const parsed = MenuInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId: venue, menuId: menu } = parsed.data
-  return run<Success>('menu_delete_failed', venue, async (tenantId, { trace }) => {
-    const result = await deleteMenu(getPool(), tenantId, { venueId: venue, menuId: menu }, trace)
+  return run<Success>('menu_delete_failed', venue, async (_tenantId, { trace }, _role, signIn) => {
+    const result = await deleteMenu(
+      getPool(),
+      await placeAuthorityOf({ ...signIn, venueId: venue }),
+      { venueId: venue, menuId: menu },
+      trace,
+    )
     return result.ok ? summary(result) : result
   })
 }
@@ -169,8 +175,13 @@ export async function restoreMenuAction(input: unknown): Promise<MenuActionResul
   const parsed = MenuInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId: venue, menuId: menu } = parsed.data
-  return run<Success>('menu_restore_failed', venue, async (tenantId, { trace }) => {
-    const result = await restoreMenu(getPool(), tenantId, { venueId: venue, menuId: menu }, trace)
+  return run<Success>('menu_restore_failed', venue, async (_tenantId, { trace }, _role, signIn) => {
+    const result = await restoreMenu(
+      getPool(),
+      await placeAuthorityOf({ ...signIn, venueId: venue }),
+      { venueId: venue, menuId: menu },
+      trace,
+    )
     return result.ok ? summary(result) : result
   })
 }
@@ -188,9 +199,10 @@ export async function setLiveMenuAction(input: unknown): Promise<SetLiveMenuActi
   return run<Extract<SetLiveMenuActionResult, { ok: true }>>(
     'menu_set_live_failed',
     venue,
-    async (tenantId, { actor, trace }, role) => {
+    async (tenantId, { actor, trace }, role, signIn) => {
       const pool = getPool()
-      const result = await setLiveMenu(pool, tenantId, { venueId: venue, menuId: menu }, trace)
+      const authority = await placeAuthorityOf({ ...signIn, venueId: venue })
+      const result = await setLiveMenu(pool, authority, { venueId: venue, menuId: menu }, trace)
       if (!result.ok) return result
       if (!result.changed) return { ok: true as const, menu: result.menu, queued: false }
       const published = await publishNow(
@@ -265,17 +277,20 @@ export async function listImportSourcesAction(toVenueId: unknown): Promise<Impor
     return { ok: false, error: 'invalid' }
   }
   try {
-    const { organization, sessionId } = await requireTenant()
+    const { organization, user, sessionId, facts } = await requireTenant()
     if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
     }
     const pool = getPool()
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId, facts }
     const sources: ImportSource[] = []
     for (const venue of await listVenues(organization.id)) {
       if (venue.id === toVenueId) continue
       if (await venueHasTill(organization.id, venue.id)) continue
-      const menus = await listMenus(pool, organization.id, venue.id)
+      const { see } = await menuReadsOf({ ...signIn, venueId: venue.id })
+      if (see === null) continue
+      const menus = await listMenus(pool, see)
       if (menus.length === 0) continue
       sources.push({
         venueId: venue.id,

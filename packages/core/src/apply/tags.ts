@@ -11,14 +11,15 @@
 // - a tag is archived, never deleted: items and old snapshots still name it by id;
 // - the order is a fractional sort key (`sortKeyBetween`), so moving a tag writes one row;
 // - every writer takes the tenant's document lock, so a tag cannot be archived while an assignment
-//   of it is being checked (apply() checks the tag ids it is given).
+//   of it is being checked (apply() checks the tag ids it is given);
+// - every writer then asks its permission at that venue, before it reads a tag (`requireAt`).
 
 import { type DbPool, fieldValues, type ReadTx, type TagRow, tags, withTenant } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
-import type { Authority } from '../access'
+import type { Authority, Can } from '../access'
 import { ActorSchema, type ChangeSet, type ChangeSetOp } from '../change-set'
 import { canonicalJson } from '../hash'
 import { idSchema, type NodeId, newId, type TagId, type VenueId } from '../ids'
@@ -37,6 +38,7 @@ import {
 import { type ApplyResult, applyInTransaction, requireVenue } from './apply'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
+import { placeOf, requireAt } from './place-check'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why a tag writer refused. Nothing is written when one is returned. */
@@ -97,13 +99,13 @@ async function readTags(tx: ReadTx, venueId: string, includeArchived: boolean): 
   return rows.map(toTag).filter((tag) => includeArchived || !tag.archived)
 }
 
-/** The venue's tags in order. Archived ones only when asked for. */
+/** The tags of the proof's venue in order. Archived ones only when asked for. */
 export async function listTags(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: Can<'menu.see'>,
   options: ListTagsOptions = {},
 ): Promise<Tag[]> {
+  const { tenantId, venueId } = placeOf(can, 'menu.see')
   return withTenant(pool, tenantId, (tx) => readTags(tx, venueId, options.includeArchived === true))
 }
 
@@ -129,16 +131,20 @@ interface VenueLanguages {
   readonly enabledLocales: readonly Locale[]
 }
 
-/** Runs one writer for a venue of the tenant, under the document lock. */
+/**
+ * Runs one writer for a venue of the authority's organisation, under the document lock, once
+ * `menu.tags_edit` is held there.
+ */
 async function inVenue(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   venueId: string,
   run: (tx: WriteTx, languages: VenueLanguages) => Promise<TagWriteResult>,
 ): Promise<TagWriteResult> {
   if (!idSchema('vn').safeParse(venueId).success) {
     return failure('invalid_input', 'venueId must be a vn_ id')
   }
+  const { tenantId } = authority
   return withTenantWrite(pool, tenantId, async (tx) => {
     await lockTenantDocument(tx, tenantId)
     const locked = await lockLiveVenue(tx, venueId)
@@ -148,6 +154,7 @@ async function inVenue(
         venueRefusalText(venueId, locked.refused),
       )
     }
+    await requireAt(tx, authority, 'menu.tags_edit', venueId)
     // Every language on the venue's list, from the one source every workflow uses (D77, D218): a
     // translation is written before guests see the language.
     const languages = venueLanguages(locked.venue)
@@ -209,7 +216,7 @@ export interface CreateTagInput {
  */
 export async function createTag(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: CreateTagInput,
   trace?: ChangeTrace,
 ): Promise<TagWriteResult> {
@@ -221,7 +228,7 @@ export async function createTag(
   }
   if (!color.success) return failure('invalid_input', 'color must be one of the tag colours')
   if (!position.success) return failure('invalid_input', 'position is not valid')
-  return inVenue(pool, tenantId, input.venueId, async (tx, languages) => {
+  return inVenue(pool, authority, input.venueId, async (tx, languages) => {
     const checked = checkTagLabel(input.label, languages)
     if (!checked.ok) {
       return failure(
@@ -243,7 +250,7 @@ export async function createTag(
       .insert(tags)
       .values({
         id,
-        tenantId,
+        tenantId: authority.tenantId,
         venueId: input.venueId,
         label: checked.label,
         color: color.data,
@@ -270,7 +277,7 @@ export interface UpdateTagInput {
  */
 export async function updateTag(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: UpdateTagInput,
   trace?: ChangeTrace,
 ): Promise<TagWriteResult> {
@@ -281,7 +288,7 @@ export async function updateTag(
   if (color !== undefined && !color.success) {
     return failure('invalid_input', 'color must be one of the tag colours')
   }
-  return inVenue(pool, tenantId, input.venueId, async (tx, languages) => {
+  return inVenue(pool, authority, input.venueId, async (tx, languages) => {
     const row = await tagOf(tx, input.venueId, input.id)
     if (!row) return unknownTag(input.id)
     let label: LocalizedText | undefined
@@ -319,7 +326,7 @@ export async function updateTag(
 /** Moves a tag to another place in the venue's order. */
 export async function moveTag(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly venueId: string; readonly id: string; readonly position: unknown },
   trace?: ChangeTrace,
 ): Promise<TagWriteResult> {
@@ -328,7 +335,7 @@ export async function moveTag(
     return failure('invalid_input', 'id must be a tg_ id')
   }
   if (!position.success) return failure('invalid_input', 'position is not valid')
-  return inVenue(pool, tenantId, input.venueId, async (tx) => {
+  return inVenue(pool, authority, input.venueId, async (tx) => {
     const row = await tagOf(tx, input.venueId, input.id)
     if (!row) return unknownTag(input.id)
     if (position.data !== 'end' && position.data.before === input.id) {
@@ -348,7 +355,7 @@ export async function moveTag(
 
 async function setArchived(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly venueId: string; readonly id: string },
   archived: boolean,
   trace?: ChangeTrace,
@@ -356,7 +363,7 @@ async function setArchived(
   if (!idSchema('tg').safeParse(input.id).success) {
     return failure('invalid_input', 'id must be a tg_ id')
   }
-  return inVenue(pool, tenantId, input.venueId, async (tx) => {
+  return inVenue(pool, authority, input.venueId, async (tx) => {
     const row = await tagOf(tx, input.venueId, input.id)
     if (!row) return unknownTag(input.id)
     if ((row.archivedAt !== null) === archived) return { ok: true, tag: toTag(row) }
@@ -376,21 +383,21 @@ async function setArchived(
  */
 export function archiveTag(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly venueId: string; readonly id: string },
   trace?: ChangeTrace,
 ): Promise<TagWriteResult> {
-  return setArchived(pool, tenantId, input, true, trace)
+  return setArchived(pool, authority, input, true, trace)
 }
 
 /** Brings an archived tag back. Restoring a tag that is not archived changes nothing. */
 export function restoreTag(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: { readonly venueId: string; readonly id: string },
   trace?: ChangeTrace,
 ): Promise<TagWriteResult> {
-  return setArchived(pool, tenantId, input, false, trace)
+  return setArchived(pool, authority, input, false, trace)
 }
 
 // --- assigning to items -------------------------------------------------------------------------
