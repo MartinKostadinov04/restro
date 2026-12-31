@@ -12,6 +12,7 @@ import { z } from 'zod'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
 import { action, type Refusal } from '@/server/action'
 import { getPool } from '@/server/db'
+import { placeAuthorityOf, refusedPermission } from '@/server/menu-authority'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 const ChangeLanguagesInput = z.strictObject({
@@ -44,7 +45,13 @@ export const changeLanguagesAction = action(
     try {
       const { undo, missing } = await changeVenueLanguages(
         getPool(),
-        person.organization.id,
+        await placeAuthorityOf({
+          tenantId: person.organization.id,
+          userId: person.user.id,
+          sessionId: person.sessionId,
+          venueId: input.venueId,
+          signedInAt: person.signedInAt,
+        }),
         input,
         {
           tillOwnNames: readNameFallbackNodeIds,
@@ -54,6 +61,7 @@ export const changeLanguagesAction = action(
       revalidateVenueScreens(input.venueId)
       return { ok: true, undo, missing } as const
     } catch (error) {
+      if (refusedPermission(error)) return FORBIDDEN
       if (!(error instanceof LanguagesError)) throw error
       if (error.code !== 'names_missing') return INVALID
       return { ok: false, error: 'names_missing', missing: error.missing } as const

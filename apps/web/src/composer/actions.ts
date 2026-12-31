@@ -15,6 +15,7 @@
 // a section of the till (`till_venue`, `till_section`).
 
 import {
+  type Access,
   type ChangeSet,
   type ChangeSetOp,
   CurrencySchema,
@@ -42,6 +43,7 @@ import {
 import { z } from 'zod'
 import { parseMoneyInput } from '@/fields/money-input'
 import { action, type Refusal } from '@/server/action'
+import { menuReadsOf } from '@/server/composer/access'
 import { menuInUse } from '@/server/composer/menu'
 import {
   deleteSectionPlan,
@@ -230,10 +232,17 @@ async function perform(
   scope: { readonly venueId: string; readonly menuId: string },
   build: (context: Context) => Promise<Built> | Built,
   /** Recorded as Restro's own hiding instead of the person's change (`HELD_NEW_ACTOR`). */
-  { asNew = false }: { readonly asNew?: boolean } = {},
+  {
+    asNew = false,
+    access,
+  }: {
+    readonly asNew?: boolean
+    /** What an action made through the wrapper already read of the person. */
+    readonly access?: Access
+  } = {},
 ): Promise<ActionResult> {
   try {
-    const { organization, user, sessionId } = await requireTenant()
+    const { organization, user, sessionId, facts } = await requireTenant()
     if (!canEditMenu(organization.role)) return NOT_ALLOWED
     // A shared tablet never edits the menu (D122 §7, RR-83): the person's own sign-in does.
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) return NOT_ALLOWED
@@ -241,7 +250,13 @@ async function perform(
     if (!venue) return NOT_FOUND
     // The menu the composer shows: one of this venue's menus in use (never a binned one, another
     // venue's or another organisation's).
-    const menuId = await menuInUse(organization.id, venue.id, scope.menuId)
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId, venueId: venue.id }
+    const see =
+      access === undefined
+        ? (await menuReadsOf({ ...signIn, facts })).see
+        : access.check('menu.see', { venueId: venue.id })
+    if (see === null) return NOT_ALLOWED
+    const menuId = await menuInUse(see, scope.menuId)
     if (!menuId) return NOT_FOUND
     const languages = venueLanguages(venue)
     const built = await build({
@@ -258,7 +273,6 @@ async function perform(
     const undo = Array.isArray(built) ? undefined : built.undo
     if (ops.length === 0) return INVALID
 
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId, venueId: venue.id }
     const { actor } = await personRecord(signIn)
     const authority = await (asNew ? putBackAsNewAuthorityOf : menuAuthorityOf)(signIn)
     const changeSet: ChangeSet = {
@@ -553,13 +567,17 @@ export const undoSectionNamesAction = action(
     refused,
     event: 'composer_action_failed',
   },
-  async ({ input }): Promise<ActionResult> => {
+  async ({ input, access }): Promise<ActionResult> => {
     const { venueId, menuId, sectionId, steps } = input
-    return perform({ venueId, menuId }, async (context) => {
-      if (!(await liveSection(context, sectionId))) return null
-      const doc = await loadMenuDocument(getPool(), context.tenantId, context.menuId)
-      return sectionUndoOps(doc, sectionId, `venue:${context.venueId}`, steps)
-    })
+    return perform(
+      { venueId, menuId },
+      async (context) => {
+        if (!(await liveSection(context, sectionId))) return null
+        const doc = await loadMenuDocument(getPool(), context.tenantId, context.menuId)
+        return sectionUndoOps(doc, sectionId, `venue:${context.venueId}`, steps)
+      },
+      { access },
+    )
   },
 )
 

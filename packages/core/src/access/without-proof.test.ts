@@ -24,7 +24,6 @@ const at = ({ name, file }: Pick<Writer, 'name' | 'file'>) => `${name}, in ${fil
 const WRITES_NOTHING: Readonly<Record<string, string>> = {
   'lockTenantDocument, in apply/lock.ts': 'a lock: the organisation’s menus, until the write ends',
   'lockLiveVenue, in apply/venue-lock.ts': 'a lock: the venue’s row, and whether it was deleted',
-  'venueMenuOrder, in apply/menus.ts': 'a read: the order a new menu is placed in',
   'venueServesTill, in apply/venue-lifecycle.ts': 'a read: whether a POS venue is linked',
   'resolveRoutesIn, in apply/menu-routes.ts': 'a read: the menus the tables open',
   'organizationAddressIn, in apply/organization.ts': 'a read: the address and the old ones',

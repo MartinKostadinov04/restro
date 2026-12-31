@@ -24,6 +24,8 @@ vi.mock('@/server/composer/menu', () => ({
 vi.mock('@/server/fill/page', () => ({
   readFillPage: async () => ({ names: {}, source: '', publishesItself: false }),
 }))
+// The proof the page's reads ask for; who gets it is `composer/access`'s to say, not this test's.
+vi.mock('@/server/composer/access', () => ({ menuToShow: async () => ({}) }))
 vi.mock('@/server/db', () => ({ getPool: () => ({}) }))
 vi.mock('@/components/admin/venue-screen-frame', () => ({
   VenueScreenFrame: () => null,

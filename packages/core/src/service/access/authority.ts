@@ -23,7 +23,7 @@ export interface MenuPerson {
   readonly account?: PersonActor
 }
 
-/** Who works on a venue's tables, areas, codes and menu routes. */
+/** Who works on what a venue is made of: its tables, codes, menus, tags and languages. */
 export interface PlacePerson extends Omit<MenuPerson, 'account'> {
   /** When they last entered their password: some of these need it to be recent. */
   readonly signedInAt: Date | undefined
@@ -78,6 +78,11 @@ export function stylesAuthority(person: Omit<MenuPerson, 'venueId'>): Authority<
   return personAuthority('edit', { ...person, venueId: null })
 }
 
+/** Storing a picture, which belongs to no venue: core asks for a permission that uses pictures. */
+export function pictureAuthority(person: Omit<MenuPerson, 'venueId'>): Authority<'edit'> {
+  return personAuthority('edit', { ...person, venueId: null })
+}
+
 /** Putting an item back as new: asked of the person, recorded as Restro's own hiding. */
 export function putBackAsNewAuthority(person: MenuPerson): Authority<'edit'> {
   return personAuthority('edit', person, { asRestro: true })
@@ -101,8 +106,8 @@ export function copyAuthority(
 }
 
 /**
- * Working on a venue's tables, areas, codes and menu routes: each writer asks its own one permission.
- * It signs no change set, so it writes nothing on a menu.
+ * Working on a venue's tables, areas, codes, menu routes, menu list, tags and languages: each writer
+ * asks its own permission. It signs no change set, so it writes nothing on a menu.
  */
 export function placeAuthority(person: PlacePerson): Authority<'edit'> {
   const { tenantId, venueId, actor, signedInAt } = person

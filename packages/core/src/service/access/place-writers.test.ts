@@ -1,7 +1,7 @@
-// Every writer of tables, areas, codes, menu routes and the floor refuses a call without its
-// permission, by itself and whoever calls it (the permissions plan, §4): against Postgres as
-// restro_app, one generated case per writer. The list below must name each of them, so a new writer
-// in these files fails here until it has a case.
+// Every writer of tables, areas, codes, menu routes, the floor, the menu list, tags, languages,
+// stored pictures and fill runs refuses a call without its permission, by itself and whoever calls it
+// (the permissions plan, §4): against Postgres as restro_app, generated cases for each writer. The
+// lists below must name each of them, so a new writer in these files fails here until it has a case.
 
 import { generateKeyPairSync } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -17,9 +17,26 @@ import {
   type VenueKey,
 } from '../../access'
 import { seedAuthority, seedCan } from '../../access/seed-authority'
+import { type JobReason, systemAuthority } from '../../access/system-authority'
+import { apply } from '../../apply/apply'
 import { mapBarsyVenue, upsertBarsyVenues } from '../../apply/barsy-venues'
+import { claimStoredAssets, createAsset, setAssetVariants } from '../../apply/create-asset'
+import {
+  finishEnrichmentRun,
+  startEnrichmentRun,
+  undoEnrichmentRun,
+} from '../../apply/enrichment-runs'
 import { applyFloor, setFloorSource } from '../../apply/floor'
+import { changeVenueLanguages, recordLanguageReport } from '../../apply/languages'
 import { setMenuRoute } from '../../apply/menu-routes'
+import {
+  createMenu,
+  deleteMenu,
+  moveMenu,
+  renameMenu,
+  restoreMenu,
+  setLiveMenu,
+} from '../../apply/menus'
 import { archiveTablesIn, linkPosTableIn } from '../../apply/pos-tables'
 import { provisionMenu, provisionVenue } from '../../apply/provision'
 import { createIntegration } from '../../apply/sources'
@@ -44,16 +61,37 @@ import {
   setTableNumber,
   setTableTagIn,
 } from '../../apply/tables'
+import {
+  archiveTag,
+  createTag,
+  moveTag,
+  restoreTag,
+  setItemTags,
+  setTagItems,
+  updateTag,
+} from '../../apply/tags'
 import { hasDatabase, testSlug } from '../../apply/test-database'
 import { archiveEmptyZonesIn } from '../../apply/till-tables'
-import { newId } from '../../ids'
+import type { PersonActor } from '../../change-set'
+import { type AssetId, type NodeId, newId, type TagId } from '../../ids'
 import { roleRows } from '../../testing/role-rows'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { writersOf } from '../../testing/writers'
-import type { ServiceActor } from '../context'
-import { placeAuthority } from './authority'
+import { actorText, type ServiceActor } from '../context'
+import {
+  fillAuthority,
+  fillUndoAuthority,
+  menuAuthority,
+  pictureAuthority,
+  placeAuthority,
+} from './authority'
 
-const FILES = ['tables', 'till-tables', 'pos-tables', 'menu-routes', 'floor']
+const FILES = [
+  ...['tables', 'till-tables', 'pos-tables', 'menu-routes', 'floor', 'menus', 'menu-rows'],
+  ...['tags', 'languages', 'create-asset', 'enrichment-runs'],
+]
+/** These have their own cases in `authority.test.ts`. */
+const ELSEWHERE = ['importMenu', 'writeEnrichment']
 const SRC = fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/')
 const { publicKey } = generateKeyPairSync('x25519')
 
@@ -68,13 +106,30 @@ interface Rows {
   readonly codedId: string
 }
 
+/** The same for the menu list and what hangs on it. */
+interface MenuRows {
+  readonly venueId: string
+  /** The venue's first menu, one made after it, and one in the bin. */
+  readonly firstMenuId: NodeId
+  readonly menuId: NodeId
+  readonly binnedId: NodeId
+  /** A tag with another after it, and an archived one. */
+  readonly tagId: TagId
+  readonly archivedTagId: TagId
+  /** On `menuId`. */
+  readonly itemId: NodeId
+  /** An upload of that item, still open. */
+  readonly runId: string
+}
+
 let world: ServiceWorld
 const now = new Date()
 
 /** A writer that opens its own transaction and asks the person's rights in it. */
-type Asking = readonly [
-  key: VenueKey,
-  write: (authority: Authority<'edit'>, rows: Rows) => Promise<unknown>,
+type Asking<A = Authority<'edit'>, R = Rows> = readonly [
+  /** Several when it needs each of them. */
+  key: VenueKey | readonly VenueKey[],
+  write: (authority: A, rows: R, author: PersonActor) => Promise<unknown>,
 ]
 const ASKING: Readonly<Record<string, Asking>> = {
   createArea: ['tables.area_edit', (by, at) => createArea(world.app, by, at.venueId, 'Terrace')],
@@ -125,6 +180,145 @@ const ASKING: Readonly<Record<string, Asking>> = {
   ],
 }
 
+const MENU_LIST: Readonly<Record<string, Asking<Authority<'edit'>, MenuRows>>> = {
+  createMenu: [
+    'menu.menu_edit',
+    (by, { venueId }) => createMenu(world.app, by, { venueId, name: 'Lunch' }),
+  ],
+  renameMenu: [
+    'menu.menu_edit',
+    (by, { venueId, menuId }) => renameMenu(world.app, by, { venueId, menuId, name: 'Dinner' }),
+  ],
+  moveMenu: [
+    'menu.menu_edit',
+    (by, { venueId, menuId, firstMenuId: before }) =>
+      moveMenu(world.app, by, { venueId, menuId, position: { before } }),
+  ],
+  deleteMenu: [
+    'menu.menu_delete',
+    (by, { venueId, menuId }) => deleteMenu(world.app, by, { venueId, menuId }),
+  ],
+  restoreMenu: [
+    'menu.menu_delete',
+    (by, { venueId, binnedId: menuId }) => restoreMenu(world.app, by, { venueId, menuId }),
+  ],
+  setLiveMenu: [
+    ['menu.menu_live', 'publish.now'],
+    (by, { venueId, menuId }) => setLiveMenu(world.app, by, { venueId, menuId }),
+  ],
+  createTag: [
+    'menu.tags_edit',
+    (by, { venueId }) => createTag(world.app, by, { venueId, label: { bg_BG: 'Ново' } }),
+  ],
+  updateTag: [
+    'menu.tags_edit',
+    (by, { venueId, tagId: id }) =>
+      updateTag(world.app, by, { venueId, id, label: { bg_BG: 'Люто' } }),
+  ],
+  moveTag: [
+    'menu.tags_edit',
+    (by, { venueId, tagId: id }) => moveTag(world.app, by, { venueId, id, position: 'end' }),
+  ],
+  archiveTag: [
+    'menu.tags_edit',
+    (by, { venueId, tagId: id }) => archiveTag(world.app, by, { venueId, id }),
+  ],
+  restoreTag: [
+    'menu.tags_edit',
+    (by, { venueId, archivedTagId: id }) => restoreTag(world.app, by, { venueId, id }),
+  ],
+  changeVenueLanguages: [
+    'venue.features',
+    (by, { venueId }) =>
+      changeVenueLanguages(world.app, by, { venueId, change: { kind: 'add', language: 'ro_RO' } }),
+  ],
+}
+
+/** These write through `apply()`, so their author has to be the person asked. */
+const ITEM_TAGS: Readonly<Record<string, Asking<Authority<'edit'>, MenuRows>>> = {
+  setItemTags: [
+    'menu.item_tags',
+    (by, { venueId, itemId, tagId }, actor) =>
+      setItemTags(
+        world.app,
+        world.tenantId,
+        { venueId, itemIds: [itemId], add: [tagId], remove: [], actor },
+        by,
+      ),
+  ],
+  setTagItems: [
+    'menu.item_tags',
+    (by, { venueId, itemId, tagId }, actor) =>
+      setTagItems(
+        world.app,
+        world.tenantId,
+        { venueId, tagId, add: [itemId], remove: [], actor },
+        by,
+      ),
+  ],
+}
+const FILL_RUNS: Readonly<Record<string, Asking<Authority<'fill'>, MenuRows>>> = {
+  startEnrichmentRun: [
+    'menu.fill_from_file',
+    (by, { venueId, menuId, itemId }, actor) =>
+      startEnrichmentRun(
+        world.app,
+        world.tenantId,
+        { venueId, menuId, itemIds: [itemId], actor },
+        by,
+      ),
+  ],
+  finishEnrichmentRun: [
+    'menu.fill_from_file',
+    (by, { venueId, menuId, runId }, actor) =>
+      finishEnrichmentRun(world.app, world.tenantId, { venueId, menuId, runId, actor }, by),
+  ],
+}
+const FILL_UNDO: Readonly<Record<string, Asking<Authority<'fill_undo'>, MenuRows>>> = {
+  undoEnrichmentRun: [
+    'menu.fill_from_file',
+    (by, { venueId, menuId, runId }, actor) =>
+      undoEnrichmentRun(world.app, world.tenantId, { venueId, menuId, runId, actor }, by),
+  ],
+}
+
+/** They make something new at the venue they name, or change the venue itself. */
+const NAMES_NO_ROW = [
+  ...['createArea', 'issueAllTableTokens', 'setFloorSource'],
+  ...['createMenu', 'createTag', 'changeVenueLanguages'],
+]
+
+/** A picture belongs to no venue: any one of these, at any venue, is enough. */
+const PICTURE_KEYS: readonly VenueKey[] = ['menu.item_photo', 'menu.section_layout', 'design.edit']
+const pictureOf = (id: AssetId, checksum: string, actor: PersonActor | 'system') =>
+  ({
+    id,
+    checksum,
+    actor,
+    origin: 'upload',
+    contentType: 'image/png',
+    width: 8,
+    height: 8,
+    storageKey: `pictures/${id}.png`,
+  }) as const
+const PICTURES: Readonly<
+  Record<
+    string,
+    (
+      authority: Authority<'edit'>,
+      stored: { readonly id: AssetId; readonly checksum: string },
+      actor: PersonActor | 'system',
+    ) => Promise<unknown>
+  >
+> = {
+  createAsset: (by, _stored, actor) =>
+    createAsset(world.app, by, pictureOf(newId('as'), 'b'.repeat(64), actor)),
+  claimStoredAssets: (by, { id }, actor) => claimStoredAssets(world.app, by, { ids: [id], actor }),
+}
+
+/** A writer only the sync may use, for something that is no menu change. */
+const SYNC = ['recordLanguageReport']
+
 /** A writer a command of `applyService` calls inside its transaction, with the proof it has. */
 type Given = readonly [
   key: VenueKey,
@@ -164,7 +358,9 @@ const JOBS: Readonly<Record<string, 'floor' | 'upkeep'>> = {
   applyFloor: 'floor',
   sealPlainTableCodes: 'upkeep',
   clearPlainTableCodes: 'upkeep',
+  setAssetVariants: 'upkeep',
 }
+const REASONS: readonly JobReason[] = ['sync', 'catalogue_upload', 'stock', 'floor', 'upkeep']
 
 it('has a case for every writer of these files that takes a proof', () => {
   const files = FILES.map((name) => `${SRC}apply/${name}.ts`)
@@ -172,7 +368,13 @@ it('has a case for every writer of these files that takes a proof', () => {
     ({ file, proof }) => proof && files.includes(file),
   )
   expect(writers.map(({ name }) => name).sort()).toEqual(
-    [...Object.keys(ASKING), ...Object.keys(GIVEN), ...Object.keys(JOBS)].sort(),
+    [
+      ...[ASKING, MENU_LIST, ITEM_TAGS, FILL_RUNS, FILL_UNDO, PICTURES, GIVEN, JOBS].flatMap(
+        (group) => Object.keys(group),
+      ),
+      ...SYNC,
+      ...ELSEWHERE,
+    ].sort(),
   )
 })
 
@@ -203,7 +405,15 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
   }
   const as = (actor: ServiceActor, venueId: string, signedInAt: Date | undefined = new Date()) =>
     placeAuthority({ tenantId: world.tenantId, venueId, actor, signedInAt })
-  const withNeeds = (key: VenueKey) => [key, ...(PERMISSION_LIST[key].needs ?? [])]
+  /** The same for a writer that signs what it writes, or that belongs to no venue. */
+  const at = (actor: ServiceActor, venueId: string) => ({
+    tenantId: world.tenantId,
+    venueId,
+    actor,
+  })
+  const authorOf = (actor: ServiceActor) => actorText(actor) as PersonActor
+  const needsOf = (key: VenueKey) => [key, ...(PERMISSION_LIST[key].needs ?? [])]
+  const withNeeds = (key: Asking[0]) => [...new Set([key].flat().flatMap(needsOf))]
   const allBut = (key: VenueKey) =>
     PERMISSION_KEYS.filter((other) => other !== key && PERMISSION_LIST[other].place === 'venue')
 
@@ -229,6 +439,70 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
     return { venueId, menuId: menuOf[venueId] ?? '', areaId, emptyAreaId, tableId, codedId }
   }
 
+  async function menuRowsAt(venueId: string): Promise<MenuRows> {
+    const { app, tenantId } = world
+    const by = seedAuthority(tenantId)
+    const n = next++
+    const menu = async (name: string) => {
+      const made = await createMenu(app, by, { venueId, name })
+      if (!made.ok) throw new Error(made.reason)
+      return made.menu.id
+    }
+    const tag = async (label: string) => {
+      const made = await createTag(app, by, { venueId, label: { bg_BG: label } })
+      if (!made.ok) throw new Error(made.reason)
+      return made.tag.id
+    }
+    const menuId = await menu(`Menu ${n}`)
+    const binnedId = await menu(`Bin ${n}`)
+    expect(await deleteMenu(app, by, { venueId, menuId: binnedId })).toMatchObject({ ok: true })
+    const tagId = await tag(`Tag ${n}`)
+    const archivedTagId = await tag(`Old ${n}`)
+    await tag(`Last ${n}`)
+    expect(await archiveTag(app, by, { venueId, id: archivedTagId })).toMatchObject({ ok: true })
+
+    const [sectionId, itemId] = [newId('nd'), newId('nd')]
+    const node = { op: 'createNode', status: 'active' } as const
+    const made = await apply(
+      app,
+      tenantId,
+      {
+        ...{ id: newId('cs'), source: 'manual', jobId: newId('jb'), actor: 'user:us_seed' },
+        observedAt: now.toISOString(),
+        ops: [
+          { ...node, id: sectionId, nodeType: 'section', parent: { id: menuId } },
+          { ...node, id: itemId, nodeType: 'item', parent: null },
+          {
+            op: 'setPlacement',
+            section: { id: sectionId },
+            item: { id: itemId },
+            sortKey: 'a0',
+          },
+        ],
+      },
+      by,
+    )
+    expect(made.rejected).toEqual([])
+    const run = await startEnrichmentRun(
+      app,
+      tenantId,
+      { venueId, menuId, itemIds: [itemId], actor: 'user:us_seed' },
+      seedAuthority(tenantId, 'fill', { venueId }),
+    )
+    if (!run.ok) throw new Error(run.reason)
+    const firstMenuId = menuOf[venueId] as NodeId
+    return {
+      venueId,
+      firstMenuId,
+      menuId,
+      binnedId,
+      tagId,
+      archivedTagId,
+      itemId,
+      runId: run.runId,
+    }
+  }
+
   /** Every row the organisation has, in every table that belongs to one, as one long digest. */
   const stored = async () => (await world.owner.query(everything, [world.tenantId])).rows
   async function refuses(attempt: () => Promise<unknown>) {
@@ -252,7 +526,10 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
           and t.table_type = 'BASE TABLE' order by 1`,
     )
     expect(rows.map(({ name }) => name)).toEqual(
-      expect.arrayContaining(['areas', 'menu_routes', 'tables']),
+      expect.arrayContaining([
+        ...['areas', 'menu_routes', 'tables'],
+        ...['assets', 'job_runs', 'nodes', 'tags'],
+      ]),
     )
     everything = rows
       .map(
@@ -267,42 +544,158 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
     await world?.close()
   })
 
-  describe.each(Object.entries(ASKING))('%s', (_name, [key, write]) => {
-    it('refuses somebody without it, whatever else they may do', async () => {
-      const rows = await rowsAt(here)
-      const nobody = await world.addUser('member')
-      const actor: ServiceActor = { kind: 'user', userId: nobody, sessionId: `ses-${nobody}` }
-      await refuses(() => write(as(actor, here), rows))
-      const others = await person({ [here]: allBut(key) })
-      await refuses(() => write(as(others, here), rows))
+  /** The cases of every writer that asks for itself, with the authority the app makes for it. */
+  function asksForItself<A, R extends { readonly venueId: string }>(
+    writers: Readonly<Record<string, Asking<A, R>>>,
+    rowsOf: (venueId: string) => Promise<R>,
+    authorityOf: (actor: ServiceActor, venueId: string) => A,
+  ) {
+    describe.each(Object.entries(writers))('%s', (name, [key, write]) => {
+      const run = (actor: ServiceActor, venueId: string, rows: R) =>
+        write(authorityOf(actor, venueId), rows, authorOf(actor))
+
+      it('refuses somebody without it, whatever else they may do', async () => {
+        const rows = await rowsOf(here)
+        const nobody = await world.addUser('member')
+        const actor: ServiceActor = { kind: 'user', userId: nobody, sessionId: `ses-${nobody}` }
+        await refuses(() => run(actor, here, rows))
+        for (const missing of [key].flat()) {
+          const others = await person({ [here]: allBut(missing) })
+          await refuses(() => run(others, here, rows))
+        }
+      })
+
+      it('refuses somebody who has it at another venue', async () => {
+        const rows = await rowsOf(here)
+        const theirs = await person({ [there]: withNeeds(key) })
+        await refuses(() => run(theirs, here, rows))
+      })
+
+      it('refuses the authority of one venue on a row of another', async () => {
+        const both = await person({ [here]: withNeeds(key), [there]: withNeeds(key) })
+        const rows = await rowsOf(there)
+        await refuses(() => run(both, here, rows))
+      })
+
+      if (!NAMES_NO_ROW.includes(name)) {
+        it('writes nothing on a row of another venue named beside its own', async () => {
+          const both = await person({ [here]: withNeeds(key), [there]: withNeeds(key) })
+          const theirs = await rowsOf(there)
+          const before = await stored()
+          // Refused, or answered with nothing done: either way every row stays as it is.
+          await run(both, here, { ...theirs, venueId: here }).then(
+            (answer) => expect(answer).toMatchObject({ ok: false }),
+            (error) => expect(error).toMatchObject({ name: 'ApplyError' }),
+          )
+          expect(await stored()).toEqual(before)
+        })
+      }
+
+      it('refuses each of Restro’s own jobs', async () => {
+        const rows = await rowsOf(here)
+        const { tenantId } = world
+        for (const reason of REASONS) {
+          const job = systemAuthority({ tenantId, reason }) as A
+          await refuses(() => write(job, rows, 'user:us_seed'))
+        }
+      })
+
+      it('writes for somebody who has it here', async () => {
+        const rows = await rowsOf(here)
+        const allowed = await person({ [here]: withNeeds(key) })
+        const before = await stored()
+        expect(await run(allowed, here, rows)).not.toMatchObject({ ok: false })
+        expect(await stored()).not.toEqual(before)
+      })
+    })
+  }
+
+  asksForItself(ASKING, rowsAt, as)
+  asksForItself(MENU_LIST, menuRowsAt, as)
+  asksForItself(ITEM_TAGS, menuRowsAt, (actor, venueId) => menuAuthority(at(actor, venueId)))
+  asksForItself(FILL_RUNS, menuRowsAt, (actor, venueId) => fillAuthority(at(actor, venueId)))
+  asksForItself(FILL_UNDO, menuRowsAt, (actor, venueId) => fillUndoAuthority(at(actor, venueId)))
+
+  describe.each(Object.entries(PICTURES))('%s', (_name, write) => {
+    /** A picture that is stored already, new for each case. */
+    const picture = async () => {
+      const id = newId('as')
+      const checksum = id
+        .slice(3)
+        .toLowerCase()
+        .replaceAll(/[^0-9a-f]/g, '0')
+        .padEnd(64, '0')
+      await createAsset(world.app, seedAuthority(world.tenantId), pictureOf(id, checksum, 'system'))
+      return { id, checksum }
+    }
+    const by = (actor: ServiceActor) => pictureAuthority({ tenantId: world.tenantId, actor })
+
+    it('refuses somebody with none of the permissions that use pictures', async () => {
+      const one = await picture()
+      const rest = allBut('menu.item_photo').filter(
+        (key) => !PICTURE_KEYS.some((one) => one === key),
+      )
+      const others = await person({ [here]: rest, [there]: rest })
+      await refuses(() => write(by(others), one, authorOf(others)))
     })
 
-    it('refuses somebody who has it at another venue', async () => {
-      const rows = await rowsAt(here)
-      const theirs = await person({ [there]: withNeeds(key) })
-      await refuses(() => write(as(theirs, here), rows))
+    it('refuses to sign it as somebody else, or as Restro', async () => {
+      const one = await picture()
+      const holder = await person({ [here]: withNeeds(PICTURE_KEYS) })
+      await refuses(() => write(by(holder), one, 'user:us_other'))
+      await refuses(() => write(by(holder), one, 'system'))
     })
 
-    it('refuses the authority of one venue on a row of another', async () => {
-      const both = await person({ [here]: withNeeds(key), [there]: withNeeds(key) })
-      const rows = await rowsAt(there)
-      await refuses(() => write(as(both, here), rows))
-    })
-
-    it('refuses one of Restro’s own jobs', async () => {
-      const rows = await rowsAt(here)
-      const job = seedAuthority(world.tenantId, 'floor') as never
-      await refuses(() => write(job, rows))
-    })
-
-    it('writes for somebody who has it here', async () => {
-      const rows = await rowsAt(here)
-      const allowed = await person({ [here]: withNeeds(key) })
+    it('refuses every job of Restro but the sync', async () => {
+      const one = await picture()
+      const { tenantId } = world
+      for (const reason of REASONS.filter((other) => other !== 'sync')) {
+        const job = systemAuthority({ tenantId, reason }) as Authority<'edit'>
+        await refuses(() => write(job, one, 'system'))
+      }
       const before = await stored()
-      const answer = await write(as(allowed, here), rows)
-      expect(answer).not.toMatchObject({ ok: false })
+      await write(systemAuthority({ tenantId, reason: 'sync' }), one, 'system')
       expect(await stored()).not.toEqual(before)
     })
+
+    it.each(PICTURE_KEYS)('writes for somebody with %s at any venue', async (key) => {
+      const one = await picture()
+      const allowed = await person({ [there]: withNeeds(key) })
+      const before = await stored()
+      await write(by(allowed), one, authorOf(allowed))
+      expect(await stored()).not.toEqual(before)
+    })
+  })
+
+  describe('claimStoredAssets, for filling in from a file', () => {
+    const claim = async (actor: ServiceActor) => {
+      const authority = fillAuthority(at(actor, here))
+      const ids = [newId('as')]
+      return () => claimStoredAssets(world.app, authority, { ids, actor: authorOf(actor) })
+    }
+
+    it('asks for that permission, at the venue being filled in', async () => {
+      const without = allBut('menu.fill_from_file')
+      await refuses(await claim(await person({ [here]: without })))
+      await refuses(await claim(await person({ [there]: withNeeds('menu.fill_from_file') })))
+      const allowed = await claim(await person({ [here]: withNeeds('menu.fill_from_file') }))
+      await expect(allowed()).resolves.toEqual([])
+    })
+  })
+
+  it('recordLanguageReport is for the sync alone', async () => {
+    const { app, tenantId } = world
+    const report = { reported_at: now.toISOString(), offered: ['bg_BG'], filled: {}, total: 1 }
+    const write = (by: Authority<'edit'>) => recordLanguageReport(app, by, here, report as never)
+    const everythingHere = await person({ [here]: allBut('codes.see') })
+    await refuses(() => write(as(everythingHere, here)))
+    await refuses(() => write(menuAuthority(at(everythingHere, here))))
+    for (const reason of REASONS.filter((other) => other !== 'sync')) {
+      await refuses(() => write(systemAuthority({ tenantId, reason }) as Authority<'edit'>))
+    }
+    const before = await stored()
+    await write(systemAuthority({ tenantId, reason: 'sync' }))
+    expect(await stored()).not.toEqual(before)
   })
 
   describe.each(Object.entries(GIVEN))('%s', (_name, [key, write]) => {
@@ -346,6 +739,7 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
     /** A venue served by a POS with nothing read yet, and a table whose code is still in plain. */
     let floor: { readonly integrationId: string; readonly bid: number }
     let plain: { readonly tableId: string; readonly code: string }
+    let assetId: AssetId
 
     beforeAll(async () => {
       const { app, tenantId } = world
@@ -358,6 +752,9 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
 
     const writeAs = (name: string, by: never): Promise<unknown> => {
       const { app } = world
+      if (name === 'setAssetVariants') {
+        return setAssetVariants(app, by, assetId, { thumb: 320, card: 640, full: 800 })
+      }
       if (name === 'sealPlainTableCodes') return sealPlainTableCodes(app, by, publicKey)
       if (name === 'clearPlainTableCodes') {
         return clearPlainTableCodes(app, by, [plain] as never)
@@ -376,7 +773,10 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
     it.each(Object.entries(JOBS))('%s is for the %s job alone', async (name, purpose) => {
       const rows = await rowsAt(here)
       plain = { tableId: rows.tableId, code: 'plain-code' }
-      const { tenantId } = world
+      const { app, tenantId } = world
+      assetId = newId('as')
+      const checksum = 'a'.repeat(64)
+      await createAsset(app, seedAuthority(tenantId), pictureOf(assetId, checksum, 'system'))
       const other = purpose === 'floor' ? 'upkeep' : 'floor'
       const holder = await person({ [here]: allBut('codes.see'), [there]: allBut('codes.see') })
       for (const by of [seedAuthority(tenantId, other), seedAuthority(tenantId), as(holder, there)])

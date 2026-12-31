@@ -260,7 +260,7 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
     })
 
     it('says where each language comes from at a venue with a POS', async () => {
-      await recordLanguageReport(getPool(), tenant, venueId, {
+      await recordLanguageReport(getPool(), seedAuthority(tenant), venueId, {
         offered: ['bg_BG', 'de_DE', 'it_IT'],
         filled: { bg_BG: 10, de_DE: 9, it_IT: 1 },
         total: 10,

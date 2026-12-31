@@ -25,6 +25,7 @@ import { getLocale } from 'next-intl/server'
 import { Suspense } from 'react'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
 import { isAdminLocale, toDataLocale } from '@/i18n/locales'
+import { menuToShow } from '@/server/composer/access'
 import { readItemPayFirstDefault } from '@/server/composer/pay-first'
 import { getPool } from '@/server/db'
 import { canEditMenu, canManageIntegration } from '@/server/roles'
@@ -78,7 +79,8 @@ async function StructureSubtab({
   venue,
   menu: requested,
 }: ComposerTabProps) {
-  const { current } = await studioMenus(tenantId, venue.id, requested)
+  const see = await menuToShow(venue.id)
+  const { current } = await studioMenus(see, requested)
   const manager = canManageIntegration(role)
   if (current === null) {
     // The POS's name, for the refusal that says the menus come from it (`{source}`, D82).
@@ -94,7 +96,7 @@ async function StructureSubtab({
       // New items the sync hid for review (publish.new_items = hold): they get a badge.
       loadHeldNewItemIds(pool, tenantId),
       // The venue's tags in order, archived ones too (the Tags view lists them to restore).
-      listTags(pool, tenantId, venue.id, { includeArchived: true }),
+      listTags(pool, see, { includeArchived: true }),
       // A venue with a till gets its items from the till only (D66): no "New item" there.
       venueHasTill(tenantId, venue.id),
       // The name of the till, for "From {source}" and the like (brief CF-03).

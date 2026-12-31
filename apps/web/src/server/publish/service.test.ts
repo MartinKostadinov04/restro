@@ -225,7 +225,7 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
     })
 
     it('publishes the menu it is given, also one that is not live (S4); refuses one that is not the venue’s in use', async () => {
-      const brunch = await createMenu(app, tenant, { venueId, name: 'Brunch' })
+      const brunch = await createMenu(app, seedAuthority(tenant), { venueId, name: 'Brunch' })
       if (!brunch.ok) throw new Error(brunch.reason)
       expect(brunch.menu.live).toBe(false)
       sent.length = 0
@@ -261,7 +261,9 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
         ok: false,
         error: 'invalid',
       })
-      expect((await deleteMenu(app, tenant, { venueId, menuId: brunch.menu.id })).ok).toBe(true)
+      expect(
+        (await deleteMenu(app, seedAuthority(tenant), { venueId, menuId: brunch.menu.id })).ok,
+      ).toBe(true)
       expect(await publishNow(scope(), services, brunch.menu.id)).toEqual({
         ok: false,
         error: 'no_menu',

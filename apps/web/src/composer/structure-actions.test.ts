@@ -173,12 +173,14 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
 
     hand = (await provisionVenue(pool, tenant, { name: 'By hand', slug: testSlug('hand') })).id
     menu = (await provisionMenu(pool, tenant, hand)).id
-    const made = await createMenu(pool, tenant, { venueId: hand, name: 'Brunch' })
-    const toBin = await createMenu(pool, tenant, { venueId: hand, name: 'Old' })
+    const made = await createMenu(pool, seedAuthority(tenant), { venueId: hand, name: 'Brunch' })
+    const toBin = await createMenu(pool, seedAuthority(tenant), { venueId: hand, name: 'Old' })
     if (!made.ok || !toBin.ok) throw new Error('the menus could not be made')
     second = made.menu.id
     binned = toBin.menu.id
-    expect((await deleteMenu(pool, tenant, { venueId: hand, menuId: binned })).ok).toBe(true)
+    expect(
+      (await deleteMenu(pool, seedAuthority(tenant), { venueId: hand, menuId: binned })).ok,
+    ).toBe(true)
 
     await change('manual', [
       ...section(ids.drinks, menu, 'Напитки'),
@@ -596,14 +598,14 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
           title: { [language]: text },
         })
       expect(await rename('de_DE', 'Unser')).toEqual({ ok: false, error: 'invalid' })
-      await recordLanguageReport(getPool(), tenant, till, {
+      await recordLanguageReport(getPool(), seedAuthority(tenant), till, {
         reported_at: '2026-10-13T18:00:00.000Z',
         offered: ['bg_BG', 'de_DE'],
         filled: { bg_BG: 100, de_DE: 1 },
         total: 100,
       })
       expect(await rename('de_DE', 'Unser')).toEqual({ ok: true })
-      await changeVenueLanguages(getPool(), tenant, {
+      await changeVenueLanguages(getPool(), seedAuthority(tenant), {
         venueId: till,
         change: { kind: 'add', language: 'it_IT' },
       })

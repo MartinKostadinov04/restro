@@ -621,7 +621,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       query('select default_locale from restro.venues where id = $1', [demo.venueId])
     expect(await main()).toEqual([{ default_locale: 'bg_BG' }])
     const change = (kind: 'add' | 'main' | 'remove', language: 'bg_BG' | 'en_US') =>
-      changeVenueLanguages(pool, tenantId, {
+      changeVenueLanguages(pool, seedAuthority(tenantId), {
         venueId: demo.venueId,
         change: { kind, language },
       })

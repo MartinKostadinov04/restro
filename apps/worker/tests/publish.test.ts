@@ -925,7 +925,8 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
       const id = newId('as')
       const storageKey = `tenants/${world.tenantId}/assets/${id}/original.png`
       world.stored.set(storageKey, bytes)
-      await createAsset(world.pool, world.tenantId, {
+      await createAsset(world.pool, seedAuthority(world.tenantId), {
+        actor: 'system',
         id,
         origin: 'upload',
         contentType: 'image/png',

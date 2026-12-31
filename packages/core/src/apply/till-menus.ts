@@ -26,7 +26,7 @@ import { type IntegrationId, isId, type NodeId, newId } from '../ids'
 import { sortKeyBetween } from '../sort-keys'
 import { applyInTransaction } from './apply'
 import { lockTenantDocument } from './lock'
-import { adoptLiveMenu, insertMenuRow, venueMenuOrder } from './menus'
+import { adoptLiveMenu, insertMenuRow, venueMenuOrder } from './menu-rows'
 import { ProvisionError } from './provision'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 

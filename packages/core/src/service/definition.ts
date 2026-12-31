@@ -163,7 +163,9 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
   /**
    * The permission of the new list (D212) that this command checks, for a command that calls a writer
    * of `core/apply` which asks for its proof. Whoever `permission` lets through must hold it; where
-   * they may not, `asked` has the engine ask the person for it. Left out: it calls none.
+   * they may not, `asked` has the engine ask the person for it. Left out: it calls none. One
+   * exception stands until #1275 settles the module: `table.set_tag` also runs with the ordering
+   * module off, though its key `tables.payment_table` belongs to that module, and has no `asked`.
    */
   readonly proves?: CommandProof
   /**

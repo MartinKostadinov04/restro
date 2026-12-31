@@ -372,7 +372,7 @@ export async function loadTablesView(
     await Promise.all([
       listVenueAreas(scope.pool, scope.see),
       listVenueTables(scope.pool, scope.see),
-      listMenus(scope.pool, scope.tenantId, scope.venue.id),
+      listMenus(scope.pool, scope.see),
       listMenuRoutes(scope.pool, scope.see),
       resolveRoutes(scope.pool, scope.see),
       tillAndAccountOf(scope),

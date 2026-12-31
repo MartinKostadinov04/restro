@@ -11,7 +11,7 @@
 // moved yet (`not-moved.json`), which only shrinks. The wrapper changes no answer: `refused` turns
 // the reasons into what the screen already knows, and today's checks stay behind it until each
 // area moves (§7).
-import type { Can, OrgKey, PermissionKey, Where } from '@restro/core'
+import type { Access, Can, OrgKey, PermissionKey, Where } from '@restro/core'
 import {
   type PinIdentity,
   readStanding,
@@ -54,6 +54,11 @@ export interface Allowed<K extends PermissionKey, Input> {
   readonly input: Input
   /** The proof, for the core's writers. */
   readonly can: Can<K>
+  /**
+   * What else they may do, from the same read: a proof of what the named permission needs, for a
+   * read that asks for it.
+   */
+  readonly access: Access
   readonly person: Person
   readonly actor: ServiceActor
   /** Whom the PIN named on a shared tablet; null where a person acts from their own session. */
@@ -177,7 +182,7 @@ async function check<K extends PermissionKey, Schema extends z.ZodType, Refused,
     const another = remembered !== null && spec.pin !== undefined && why.includes('not_allowed')
     return spec.refused(another ? [...why, 'pin_required'] : why)
   }
-  return work({ input, can, person, actor, named: named?.name ?? null })
+  return work({ input, can, access, person, actor, named: named?.name ?? null })
 }
 
 async function answering<Answer, Refused>(

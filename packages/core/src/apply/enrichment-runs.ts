@@ -23,6 +23,7 @@ import {
   fieldValues,
   type JobRunDetails,
   jobRuns,
+  menus,
   nodes,
   sourceLinks,
   withTenant,
@@ -30,7 +31,7 @@ import {
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, asc, eq, inArray, or, type SQL, sql } from 'drizzle-orm'
 
-import type { AnyOf, Authority } from '../access'
+import type { AnyOf, Authority, Can } from '../access'
 import { parseAssetVariants } from '../asset-variants'
 import {
   type Actor,
@@ -48,6 +49,7 @@ import { isId, type NodeId, newId } from '../ids'
 import { CHANGE_LOG_DAYS, cutoff } from '../purge'
 import { ApplyError, type ApplyResult, applyInTransaction, notAllowed, requireVenue } from './apply'
 import { lockTenantDocument } from './lock'
+import { placeOf } from './place-check'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** The `job_runs.kind` of an upload and of the Undo of one. */
@@ -112,6 +114,21 @@ async function inVenue<T>(
   })
 }
 
+/** Asks in the write's own transaction whether its author may fill in from a file at the venue. */
+async function requireFill(
+  tx: WriteTx,
+  tenantId: string,
+  input: { readonly venueId: string; readonly actor: Actor },
+  authority: Authority<'fill' | 'fill_undo'>,
+  what: string,
+): Promise<void> {
+  const stated = { tenantId, source: 'manual', actor: input.actor }
+  const asks: AnyOf[] = [[{ key: 'menu.fill_from_file', venueId: input.venueId }]]
+  if ((await authority.check(tx, stated, asks)) === null) {
+    throw notAllowed(`${what} here is not permitted`)
+  }
+}
+
 /** The rows of `job_runs` of one kind for one menu of a venue. */
 function runsOf({ venueId, menuId }: EnrichmentScope, kind: string): SQL | undefined {
   return and(
@@ -156,8 +173,14 @@ async function closeRun(tx: WriteTx, runId: string, now: Date): Promise<void> {
 export async function startEnrichmentRun(
   pool: DbPool,
   tenantId: string,
-  input: EnrichmentScope & { readonly itemIds: readonly string[]; readonly now?: Date },
+  input: EnrichmentScope & {
+    readonly itemIds: readonly string[]
+    readonly actor: Actor
+    readonly now?: Date
+  },
+  authority: Authority<'fill'>,
 ): Promise<{ readonly ok: true; readonly runId: string } | Refused> {
+  requireVenue(authority, input.venueId)
   const itemIds = [...new Set(input.itemIds)]
   if (itemIds.length === 0 || itemIds.length > MAX_ENRICHMENT_ITEMS) {
     return refuse('invalid_input', `an upload changes 1 to ${MAX_ENRICHMENT_ITEMS} items`)
@@ -165,17 +188,17 @@ export async function startEnrichmentRun(
   if (!itemIds.every((id) => isId('nd', id))) {
     return refuse('invalid_input', 'an item id is an nd_ id')
   }
-  return inVenue(pool, tenantId, input, async (tx) => ({
-    ok: true,
-    runId: await openRun(
-      tx,
-      tenantId,
-      input,
-      RUN_KIND,
-      { item_ids: itemIds },
-      input.now ?? new Date(),
-    ),
-  }))
+  return inVenue(pool, tenantId, input, async (tx) => {
+    await requireFill(tx, tenantId, input, authority, 'filling in from a file')
+    const [menu] = await tx
+      .select({ id: menus.id })
+      .from(menus)
+      .where(and(eq(menus.id, input.menuId), eq(menus.venueId, input.venueId)))
+    if (menu === undefined) return refuse('invalid_input', `no menu ${input.menuId} here`)
+    const startedAt = input.now ?? new Date()
+    const about = { item_ids: itemIds }
+    return { ok: true, runId: await openRun(tx, tenantId, input, RUN_KIND, about, startedAt) }
+  })
 }
 
 /** One value the run wrote on an item, as the changelog has it; null = none. */
@@ -314,10 +337,17 @@ function isDataError(error: unknown): boolean {
 export async function finishEnrichmentRun(
   pool: DbPool,
   tenantId: string,
-  input: EnrichmentScope & { readonly runId: string; readonly now?: Date },
+  input: EnrichmentScope & {
+    readonly runId: string
+    readonly actor: Actor
+    readonly now?: Date
+  },
+  authority: Authority<'fill'>,
 ): Promise<{ readonly ok: true } | Refused> {
   const { runId } = input
+  requireVenue(authority, input.venueId)
   return inVenue(pool, tenantId, input, async (tx) => {
+    await requireFill(tx, tenantId, input, authority, 'filling in from a file')
     const [run] = await tx
       .select({ id: jobRuns.id })
       .from(jobRuns)
@@ -448,11 +478,7 @@ export async function undoEnrichmentRun(
   requireVenue(authority, input.venueId)
   const undo = await inVenue(pool, tenantId, input, async (tx) => {
     // Asked here too, so an Undo with nothing to put back opens no run for somebody who may not.
-    const stated = { tenantId, source: 'manual', actor: input.actor }
-    const asks: AnyOf[] = [[{ key: 'menu.fill_from_file', venueId: input.venueId }]]
-    if ((await authority.check(tx, stated, asks)) === null) {
-      throw notAllowed('undoing an upload here is not permitted')
-    }
+    await requireFill(tx, tenantId, input, authority, 'undoing an upload')
     return openUndo(tx, tenantId, input, now)
   })
   if (!undo.ok) return undo
@@ -653,13 +679,17 @@ export interface EnrichmentRun {
   readonly undone: boolean
 }
 
-/** The menu's uploads that wrote something and can still be undone, or were; newest first. */
+/**
+ * The uploads of a menu of the proof's venue that wrote something and can still be undone, or were;
+ * newest first.
+ */
 export async function listEnrichmentRuns(
   pool: DbPool,
-  tenantId: string,
-  scope: EnrichmentScope,
+  can: Can<'menu.fill_from_file'>,
+  menuId: string,
   options: { readonly now?: Date } = {},
 ): Promise<EnrichmentRun[]> {
+  const { tenantId, venueId } = placeOf(can, 'menu.fill_from_file')
   const since = cutoff(options.now ?? new Date(), ENRICHMENT_UNDO_DAYS)
   return withTenant(pool, tenantId, async (tx) => {
     const { rows } = await tx.execute<{
@@ -681,8 +711,8 @@ export async function listEnrichmentRuns(
         join restro.events e on e.node_id = item.id and e.job_id = r.id
       ) wrote
       where r.kind = ${RUN_KIND}
-        and r.details ->> 'venue_id' = ${scope.venueId}
-        and r.details #>> '{enrichment,menu_id}' = ${scope.menuId}
+        and r.details ->> 'venue_id' = ${venueId}
+        and r.details #>> '{enrichment,menu_id}' = ${menuId}
         and r.started_at > ${since.toISOString()}::timestamptz
         and wrote.items > 0
       order by r.started_at desc, r.id desc

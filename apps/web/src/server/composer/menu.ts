@@ -1,8 +1,8 @@
 // Which menu the composer works on (D88, D90, D92; brief S6): a venue has several menus, and the
 // composer edits the one its URL names (`?menu=`), else the live one, else the first. A binned
-// menu is never offered nor edited. Reads only, through core's `listMenus` (row-level security
-// shows only the signed-in organisation's rows).
-import type { NodeId } from '@restro/core'
+// menu is never offered nor edited. Reads only, through core's `listMenus`, for the venue
+// the person's proof names (`./access`).
+import type { Can, NodeId } from '@restro/core'
 import { listMenus, type MenuSummary } from '@restro/core/apply'
 import type { DbPool } from '@restro/db'
 
@@ -27,11 +27,10 @@ export function pickMenu(menus: readonly MenuSummary[], requested: unknown): Men
 
 /** The venue's menus in use and the one the composer shows for `requested` (`?menu=`). */
 export async function composerMenusOf(
-  tenantId: string,
-  venueId: string,
+  see: Can<'menu.see'>,
   requested: unknown,
 ): Promise<ComposerMenus> {
-  const menus = await listMenus(getPool(), tenantId, venueId)
+  const menus = await listMenus(getPool(), see)
   return { menus, current: pickMenu(menus, requested) }
 }
 
@@ -40,20 +39,18 @@ export async function composerMenusOf(
  * (not binned, not another venue's or organisation's); null otherwise.
  */
 export async function menuInUse(
-  tenantId: string,
-  venueId: string,
+  see: Can<'menu.see'>,
   menuId: string,
   pool: DbPool = getPool(),
 ): Promise<NodeId | null> {
-  const menus = await listMenus(pool, tenantId, venueId)
+  const menus = await listMenus(pool, see)
   return menus.find((menu) => menu.id === menuId)?.id ?? null
 }
 
 /** The venue's live menu (else its first in use), or null when it has none. */
 export async function liveMenuOf(
-  tenantId: string,
-  venueId: string,
+  see: Can<'menu.see'>,
   pool: DbPool = getPool(),
 ): Promise<NodeId | null> {
-  return pickMenu(await listMenus(pool, tenantId, venueId), undefined)?.id ?? null
+  return pickMenu(await listMenus(pool, see), undefined)?.id ?? null
 }

@@ -176,7 +176,12 @@ describe.skipIf(!hasDatabase)('the header’s kept comparison (as restro_app)', 
 
   it('compares again after a tag is made', async () => {
     expect(
-      (await createTag(app, tenant, { venueId, label: { bg_BG: 'Ново', en_US: 'House' } })).ok,
+      (
+        await createTag(app, seedAuthority(tenant), {
+          venueId,
+          label: { bg_BG: 'Ново', en_US: 'House' },
+        })
+      ).ok,
     ).toBe(true)
     expect((await expectFresh()).list).toMatchObject({ identical: false })
     await publish()
@@ -184,7 +189,8 @@ describe.skipIf(!hasDatabase)('the header’s kept comparison (as restro_app)', 
   })
 
   it('compares again when a picture’s files are made', async () => {
-    const asset = await createAsset(app, tenant, {
+    const asset = await createAsset(app, seedAuthority(tenant), {
+      actor: 'system',
       origin: 'upload',
       contentType: 'image/png',
       checksum: createHash('sha256').update('kept').digest('hex'),
@@ -195,7 +201,11 @@ describe.skipIf(!hasDatabase)('the header’s kept comparison (as restro_app)', 
     await run([manual(item, 'image', { asset_id: asset.id, alt: {}, focal: null })])
     // No files yet, so the picture is left out of the draft.
     expect((await expectFresh()).list).toMatchObject({ identical: true })
-    await setAssetVariants(app, tenant, asset.id, { thumb: 320, card: 640, full: 800 })
+    await setAssetVariants(app, seedAuthority(tenant, 'upkeep'), asset.id, {
+      thumb: 320,
+      card: 640,
+      full: 800,
+    })
     expect((await expectFresh()).list).toMatchObject({ identical: false })
     await publish()
     await expectFresh()
