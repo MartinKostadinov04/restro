@@ -38,8 +38,11 @@ function bookingFileIfZonesWent(
 /** Who acts at which venue. */
 export interface TagContext {
   readonly scope: SettingsScope
-  /** The person may open Tables at this venue. */
-  readonly see: Can<'tables.see'>
+  /**
+   * That the person may open Tables at this venue; null when they may not. The command is asked first
+   * and gives the refusal: whoever it lets through may open Tables too.
+   */
+  readonly see: Can<'tables.see'> | null
   /** Who writes, at this venue: core asks what the change needs. */
   readonly authority: Authority<'edit'>
   /** The same person as an owner or admin of the organisation: may show a hidden table. */
@@ -78,25 +81,27 @@ export async function tagTable(
   )
   if (!result.ok) return { ok: false, error: result.error }
   const retired = retiredOf(result.details)
-  const filesOwed = {
-    pool: scope.pool,
-    tenantId: scope.tenantId,
-    see: context.see,
-    authority: context.authority,
-    venue: { id: scope.venueId, name: '' },
-    canManage: context.canManage,
-    actor: { userId: scope.userId, sessionId: scope.sessionId, operator: scope.operator },
-    trace: context.trace,
-  }
   let queued = true
   if (result.details.changed === true || retired.length > 0) {
-    queued = await queueTokenFiles(filesOwed, services, scope.venueId, retired)
+    queued = await queueTokenFiles(scope, services, scope.venueId, retired)
   }
   // A Guest table is a real table in the room: a hidden one is shown in the same step.
   if (input.tag === 'guest' && context.canManage) {
-    const found = await findVenueTable(scope.pool, context.see, input.tableId)
+    const { see } = context
+    if (see === null) return { ok: false, error: 'forbidden' }
+    const found = await findVenueTable(scope.pool, see, input.tableId)
     if (found?.hidden === true) {
-      const shown = await hideTable(filesOwed, services, input.tableId, false)
+      const tables = {
+        pool: scope.pool,
+        tenantId: scope.tenantId,
+        see,
+        authority: context.authority,
+        venue: { id: scope.venueId, name: '' },
+        canManage: context.canManage,
+        actor: { userId: scope.userId, sessionId: scope.sessionId, operator: scope.operator },
+        trace: context.trace,
+      }
+      const shown = await hideTable(tables, services, input.tableId, false)
       if (!shown.ok) return { ok: false, error: shown.error }
       queued = queued && shown.queued
     }
@@ -147,10 +152,12 @@ export async function removeGone(
     archived += Number(result.details.archived ?? 0)
     left += Number(result.details.left ?? 0)
   }
-  let queued = true
-  if (archived > 0) {
+  const { see } = context
+  // Archived, but the files can't be read for them: said as files still owed.
+  let queued = archived === 0 || see !== null
+  if (archived > 0 && see !== null) {
     // The rows keep their codes (D83); the files of the archived tables' codes go.
-    const retired = await archivedCodeFiles(scope.pool, context.see, {
+    const retired = await archivedCodeFiles(scope.pool, see, {
       venueId: scope.venueId,
       tableIds: ids,
     })

@@ -631,7 +631,7 @@ function refused(refusal: TableWriteRefusal): TablesActionResult {
  * is late): the next change to any code of the venue writes every file again.
  */
 export async function queueTokenFiles(
-  scope: TablesScope,
+  scope: Pick<TablesScope, 'tenantId'>,
   services: TablesServices,
   venueId: string,
   retired: readonly string[],

@@ -63,7 +63,6 @@ async function perform(
     if (!found) return NOT_FOUND
     const signIn = { tenantId: organization.id, venueId: found.id, userId: user.id, sessionId }
     const { see } = await tablesReadsOf(signIn)
-    if (see === null) return FORBIDDEN
     const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     const result = await work({
       see,

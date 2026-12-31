@@ -22,7 +22,9 @@ function whoOf(actor: ServiceActor, reason: CommandProof['reason']): Who | null 
       return { kind: 'person', staffMemberId: actor.staffMemberId, userId: null }
     case 'operator':
       return { kind: 'restro', userId: actor.userId }
+    // The worker's commands: a job of ours, or one that names the POS connection it reads.
     case 'system':
+    case 'integration':
       return reason === undefined ? null : { kind: 'system', reason }
     default:
       return null
