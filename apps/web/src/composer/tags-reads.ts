@@ -26,7 +26,13 @@ export async function loadTagsData(
   tenantId: string,
   venue: Venue,
   requested: unknown,
-): Promise<{ data: TagsData; menuId: NodeId | null; locales: readonly Locale[] }> {
+): Promise<{
+  data: TagsData
+  menuId: NodeId | null
+  locales: readonly Locale[]
+  /** The ones guests see: a tag without a name in one of them is hidden there (D220). */
+  shownLocales: readonly Locale[]
+}> {
   const pool = getPool()
   const see = await menuToShow(venue.id)
   const [{ menus, current }, tags, tillLabels, uiLocale, t] = await Promise.all([
@@ -37,7 +43,7 @@ export async function loadTagsData(
     getTranslations('composer'),
   ])
   // Every listed language, also one guests do not see yet (D218 point 8); the main one first.
-  const locales = venueLanguages(venue).listed
+  const { listed: locales, shown: shownLocales } = venueLanguages(venue)
   const now = new Date()
   const displayLocale = toDataLocale(isAdminLocale(uiLocale) ? uiLocale : 'bg')
   const views = await Promise.all(
@@ -78,5 +84,6 @@ export async function loadTagsData(
     }),
     menuId: (current?.id as NodeId | undefined) ?? null,
     locales,
+    shownLocales,
   }
 }

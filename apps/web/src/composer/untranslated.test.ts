@@ -7,7 +7,7 @@ import { NO_SETTINGS_RIGHTS, screenAddressRedirect } from '@/components/admin/wo
 
 import { makeTestView } from './test-view'
 import { finishKinds } from './to-finish'
-import { type Landing, landingHref, untranslatedIn } from './untranslated'
+import { type Landing, lackingLanguages, landingHref, untranslatedIn } from './untranslated'
 import type { ComposerIssue, ComposerItem, ComposerSection, ComposerView } from './view-model'
 
 const missing: ComposerIssue = {
@@ -48,6 +48,18 @@ const tag = (label: Record<string, string>, archived = false) => ({
   archived,
 })
 const gap = { issues: [missing] }
+
+describe('lackingLanguages', () => {
+  it('names the languages a tag has no name in, a blank name included', () => {
+    const label = { bg_BG: 'а', en_US: ' ' }
+    expect(lackingLanguages(tag(label), ['bg_BG', 'en_US', 'de_DE'])).toEqual(['en_US', 'de_DE'])
+    expect(lackingLanguages(tag(label), ['bg_BG'])).toEqual([])
+  })
+
+  it('asks nothing of an archived tag', () => {
+    expect(lackingLanguages(tag({ bg_BG: 'а' }, true), ['bg_BG', 'en_US'])).toEqual([])
+  })
+})
 
 describe('untranslatedIn', () => {
   it('counts what Structure shows per section, plus sections, plus tags', () => {

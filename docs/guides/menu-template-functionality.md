@@ -19,8 +19,8 @@ What a guest can do in a menu. The `template-design` skill reads this file first
 ### Read an item
 - **Shell key:** none (the `item.*` slots)
 - **Status:** supported
-- **Drawn means:** name, price, description (cut only with a way to read the rest), photo, portion, dietary labels, tags, badges, extra fields and the choices an item offers; an empty optional slot collapses; the dish page opens at `#item-<id>`, from a control marked `item.open` (a template without a dish page draws none).
-- **Where:** §7.2, §7.3, §5.2 R7 to R10 and R12, §9.5; D69
+- **Drawn means:** name, price, description (cut only with a way to read the rest), photo, portion, dietary labels, tags, badges, extra fields and the choices an item offers; a tag comes only with a name in the language the guest reads (D220: the shell leaves the others out); an empty optional slot collapses; the dish page opens at `#item-<id>`, from a control marked `item.open` (a template without a dish page draws none).
+- **Where:** §7.2, §7.3, §5.2 R7 to R10 and R12, §9.5; D69, D220
 
 ### See only what can be had
 - **Shell key:** none (slot `item.state`)
@@ -49,14 +49,14 @@ What a guest can do in a menu. The `template-design` skill reads this file first
 ### Filter the menu
 - **Shell key:** `filters` (manifest `filters`, slot `menu.filters`)
 - **Status:** supported
-- **Drawn means:** a control to narrow the menu by dietary label and tag, drawn only when `view.features.filters` is on, with a way to reset; when nothing matches, the message `strings.noMatches` with a reset control labelled `strings.clearFilters`; it needs no table code.
-- **Where:** §5.5, §7.2, §7.3; D71
+- **Drawn means:** a control to narrow the menu by dietary label and tag, drawn only when `view.features.filters` is on, with a way to reset; when nothing matches, the message `strings.noMatches` with a reset control labelled `strings.clearFilters`; it needs no table code. Only tags with a name in the language the guest reads are offered (D220); with no tag and no dietary label left in that language there is no control, and a chosen tag the new language has no name for stops filtering when the guest switches.
+- **Where:** §5.5, §7.2, §7.3; D71, D220
 
 ### Switch the language
 - **Shell key:** none (host prop `languages`)
 - **Status:** supported
-- **Drawn means:** a language switch, marked `menu.language`, when the menu has two or more languages, calling `onLanguageChange`; text in another language than the page's carries `lang`.
-- **Where:** §5.2 R3, §7.5, §7.6; D69
+- **Drawn means:** a language switch, marked `menu.language`, when the menu has two or more languages, calling `onLanguageChange`; text in another language than the page's carries `lang`. A tag is never shown in another language than the page's: it is left out (D220).
+- **Where:** §5.2 R3, §7.5, §7.6; D69, D220
 - **Kept on the phone:** the host remembers the pick in the cookie `restro_lang_<venue id>` (language code only, `/m` only, 180 days; `apps/web/src/guest/context.ts`). Everything the guest pages keep on a phone, and the text a venue pastes into its cookie notice: `docs/deliverables/2026-12-11-guest-cookies-and-storage.md` (#430).
 
 ### See the table code

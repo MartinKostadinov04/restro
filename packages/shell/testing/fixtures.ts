@@ -525,12 +525,17 @@ function askWaiter(): Fixture {
 function tagsAndDietary(): Fixture {
   const signature = fixtureId('tg', 1)
   const spicy = fixtureId('tg', 2)
+  const homemade = fixtureId('tg', 3)
   return {
     name: 'tags-dietary',
-    note: 'Tags, dietary labels, a new badge, a portion and custom fields in template order.',
+    note: 'Tags named in both languages, in one and in none of the menu (D220), dietary labels, a new badge, a portion and custom fields in template order.',
     snapshot: snapshotFromSpec({
       locales: BG_EN,
-      tags: { [signature]: bgen('Фирмено', 'Signature'), [spicy]: { en_US: 'Spicy' } },
+      tags: {
+        [signature]: bgen('Фирмено', 'Signature'),
+        [spicy]: { en_US: 'Spicy' },
+        [homemade]: { de_DE: 'Hausgemacht' },
+      },
       fieldTypes: {
         abv: { type: 'number', label: bgen('Алкохол', 'ABV'), unit: '%' },
         origin: { type: 'short_text', label: bgen('Произход', 'Origin'), unit: null },
@@ -545,7 +550,7 @@ function tagsAndDietary(): Fixture {
               description: bgen('Джин, Кампари, вермут', 'Gin, Campari, vermouth'),
               allergens: ['sulphites'],
               dietary: ['vegan', 'gluten_free'],
-              tags: [signature, spicy],
+              tags: [signature, spicy, homemade],
               portion: { value: 90, unit: 'ml' },
               badges: ['new'],
               fields: { abv: 24, origin: 'Italy', vegan_friendly: true },
@@ -554,6 +559,7 @@ function tagsAndDietary(): Fixture {
               name: bgen('Хумус', 'Hummus'),
               allergens: ['sesame'],
               dietary: [...DIETARY_LABELS].slice(0, 2),
+              tags: [homemade],
               fields: { origin: 'Lebanon' },
             },
           ],

@@ -221,13 +221,15 @@ describe('language (R3)', () => {
           checked++
         }
       }
-      // Not vacuous: these fixtures do hold texts in another language.
-      if (name === 'six-languages' || name === 'tags-dietary') expect(checked).toBeGreaterThan(0)
+      // Not vacuous: this fixture does hold texts in another language. The one with tags has none
+      // left, because a tag is not drawn in another language (D220).
+      if (name === 'six-languages') expect(checked).toBeGreaterThan(0)
+      if (name === 'tags-dietary') expect(foreign).toEqual([])
     })
   }
 
-  it('draws rail links, section titles, tags and dietary labels in their own language', () => {
-    // The guest asks for French; the test menu has no French, so every text falls back.
+  it('draws rail links, section titles and dietary labels in their own language, and no tag', () => {
+    // The guest asks for French; the test menu has no French, so every text falls back but a tag's name (D220).
     const view = viewOf(richFixture('fr_FR'))
     expect(view.locale).toBe('fr_FR')
     const html = render(view)
@@ -238,13 +240,8 @@ describe('language (R3)', () => {
     if (section === undefined) return
     // The link of the rail and the title of the section: two places, both tagged.
     expect(lang(section.title)).toEqual([bcp47(section.title.lang), bcp47(section.title.lang)])
-    const tag = view.filters.tags[0]
-    expect(tag).toBeDefined()
-    if (tag !== undefined) {
-      const langs = lang(tag.label)
-      expect(langs.length).toBeGreaterThan(0)
-      expect(new Set(langs)).toEqual(new Set([bcp47(tag.label.lang)]))
-    }
+    expect(view.filters.tags).toEqual([])
+    expect(withAttribute(root, 'data-slot', 'item.tags')).toEqual([])
     const dietary = view.filters.dietary[0]
     expect(dietary).toBeDefined()
     if (dietary !== undefined) {

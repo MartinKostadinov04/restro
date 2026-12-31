@@ -73,7 +73,8 @@ const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b)
 /**
  * A snapshot with each of its texts only in `locales`, the languages guests see on both menus, so
  * that switching a language on or off reads as one change and not as one for every item with a text
- * in it (D218). A text in none of them stays as the first one it has: that is what guests read.
+ * in it (D218). A text in none of them stays as the first one it has: that is what guests read,
+ * except for a tag, which they don't see in a language it has no name in (D220).
  */
 function readIn<T>(value: T, locales: ReadonlySet<Locale>): T {
   if (Array.isArray(value)) return value.map((entry) => readIn(entry, locales)) as T

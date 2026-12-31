@@ -36,6 +36,14 @@ export interface Untranslated {
   readonly landing: Landing | null
 }
 
+/** The languages a tag has no name in: guests who read in one of them do not see it (D220). */
+export function lackingLanguages(
+  tag: Pick<UntranslatedTag, 'label' | 'archived'>,
+  locales: readonly Locale[],
+): Locale[] {
+  return tag.archived ? [] : locales.filter((locale) => !hasTextIn(tag.label, locale))
+}
+
 /** `menus` in the order the venue lists them, `tags` in the venue's order. */
 export function untranslatedIn(
   menus: readonly UntranslatedMenu[],
@@ -66,7 +74,7 @@ export function untranslatedIn(
     }
     if (lacking(view.unsortedIds)) inUnsorted ??= { kind: 'items', menuId, sectionId: null }
   }
-  const unnamed = tags.filter((tag) => !tag.archived && !hasTextIn(tag.label, locale))
+  const unnamed = tags.filter((tag) => lackingLanguages(tag, [locale]).length > 0)
   const first = unnamed[0]
   return {
     items: items.size,
