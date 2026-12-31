@@ -6,10 +6,12 @@
 // hard cap instead of letting `formData()` buffer whatever arrives.
 
 import type { AssetStore } from '@restro/assets'
-import { MAX_IMAGE_BYTES } from '@restro/core'
+import { type Actor, MAX_IMAGE_BYTES } from '@restro/core'
+import type { Authority } from '@restro/core/apply'
 import type { DbPool } from '@restro/db'
 
 import { logError } from '../log'
+import { refusedPermission } from '../menu-authority'
 import { storeImage, UploadError } from './upload'
 
 /** Multipart framing around the file (boundaries, part headers) on top of the file's own bytes. */
@@ -92,6 +94,10 @@ export interface UploadDependencies {
   readonly sharedDevice: (tenantId: string) => Promise<boolean>
   /** Whether the person's role edits the menu (owners and admins, RR-70): a photo is a menu edit. */
   readonly editsMenu: () => boolean
+  /** Who uploads, as the record names them, and what core asks whether they may. */
+  readonly author: (
+    tenantId: string,
+  ) => Promise<{ readonly actor: Actor; readonly authority: Authority<'edit'> }>
   readonly pool: DbPool
   readonly store: () => Promise<AssetStore>
   /**
@@ -132,6 +138,7 @@ export async function handleUpload(request: Request, deps: UploadDependencies): 
       tenantId,
       store: await deps.store(),
       bytes: new Uint8Array(await file.arrayBuffer()),
+      ...(await deps.author(tenantId)),
     })
     try {
       await deps.queueVariants?.(tenantId, stored.assetId)
@@ -141,6 +148,7 @@ export async function handleUpload(request: Request, deps: UploadDependencies): 
     return Response.json(stored, { status: 201 })
   } catch (error) {
     if (error instanceof UploadError) return failure(error.code)
+    if (refusedPermission(error)) return failure('not_allowed')
     logError('asset_upload_failed', error)
     return failure('server_error')
   }

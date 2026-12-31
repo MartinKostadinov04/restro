@@ -263,8 +263,11 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
 
     hand = await provisionVenue(app, tenant, { name: 'Hand venue', slug: testSlug('tables-hand') })
     liveMenu = (await provisionMenu(app, tenant, hand.id)).id
-    cocktails = ok(await createMenu(app, tenant, { venueId: hand.id, name: 'Cocktails' })).menu.id
-    brunch = ok(await createMenu(app, tenant, { venueId: hand.id, name: 'Brunch' })).menu.id
+    cocktails = ok(
+      await createMenu(app, seedAuthority(tenant), { venueId: hand.id, name: 'Cocktails' }),
+    ).menu.id
+    brunch = ok(await createMenu(app, seedAuthority(tenant), { venueId: hand.id, name: 'Brunch' }))
+      .menu.id
     await fill(liveMenu, 'Main')
     await fill(cocktails, 'Cocktails')
     await fill(brunch, 'Brunch')
@@ -1505,7 +1508,7 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
       // The binned menu is no longer offered, and an entry that names it counts as none.
       await chooseMenu(handScope(), services, { areaId: lounge as never }, brunch)
       sent.length = 0
-      ok(await deleteMenu(app, tenant, { venueId: hand.id, menuId: brunch }))
+      ok(await deleteMenu(app, seedAuthority(tenant), { venueId: hand.id, menuId: brunch }))
       expect((await read()).menus.map((menu) => menu.id)).toEqual([liveMenu, cocktails])
       expect((await hallOf(lounge))?.routeMenuId).toBeNull()
       expect(await chooseMenu(handScope(), services, { areaId: bar as never }, brunch)).toEqual({

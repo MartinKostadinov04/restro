@@ -1,10 +1,12 @@
 // createAsset(): input checks that need no database, then the writer against Postgres as the
 // restro_app role (brief S2-06b): the row, idempotency by id, id conflicts, tenant isolation, and
 // the database's own checks behind it.
+
 import { assets, createPool, type DbPool, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { sha256Hex } from '../hash'
 import { isId, newId } from '../ids'
@@ -26,6 +28,7 @@ const checksum = sha256Hex('some image bytes')
 
 function input(overrides: Partial<CreateAssetInput> = {}): CreateAssetInput {
   return {
+    actor: 'system',
     origin: 'upload',
     contentType: 'image/jpeg',
     checksum,
@@ -64,7 +67,9 @@ describe('input checks (no database needed)', () => {
     ['a storage key with a space', { storageKey: 'tenants/my file.jpg' }],
     ['an unknown field', { extra: 1 } as unknown as Partial<CreateAssetInput>],
   ])('refuses %s before touching the database', async (_label, overrides) => {
-    await expect(createAsset(unusedPool, newId('tn'), input(overrides))).rejects.toMatchObject({
+    await expect(
+      createAsset(unusedPool, seedAuthority(newId('tn')), input(overrides)),
+    ).rejects.toMatchObject({
       name: 'CreateAssetError',
       code: 'invalid_input',
     })
@@ -96,7 +101,11 @@ describe.skipIf(!hasDatabase)('createAsset against Postgres (as the restro_app r
   })
 
   it('writes a stored asset row with a fresh as_ id', async () => {
-    const created = await createAsset(app, tenant, input({ originRef: 'upload:test' }))
+    const created = await createAsset(
+      app,
+      seedAuthority(tenant),
+      input({ originRef: 'upload:test' }),
+    )
     expect(isId('as', created.id)).toBe(true)
     expect(created).toMatchObject({
       tenantId: tenant,
@@ -120,26 +129,26 @@ describe.skipIf(!hasDatabase)('createAsset against Postgres (as the restro_app r
       storageKey: `tenants/${tenant}/assets/${id}/original.png`,
       contentType: 'image/png',
     })
-    const first = await createAsset(app, tenant, wanted)
+    const first = await createAsset(app, seedAuthority(tenant), wanted)
     expect(first).toMatchObject({ id, created: true })
-    const again = await createAsset(app, tenant, wanted)
+    const again = await createAsset(app, seedAuthority(tenant), wanted)
     expect(again).toMatchObject({ id, created: false })
     expect(await rowOf(tenant, id)).toHaveLength(1)
   })
 
   it('refuses an id that exists with other content', async () => {
     const id = newId('as')
-    await createAsset(app, tenant, input({ id }))
+    await createAsset(app, seedAuthority(tenant), input({ id }))
     await expect(
-      createAsset(app, tenant, input({ id, checksum: sha256Hex('other bytes') })),
+      createAsset(app, seedAuthority(tenant), input({ id, checksum: sha256Hex('other bytes') })),
     ).rejects.toMatchObject({ name: 'CreateAssetError', code: 'id_conflict' })
   })
 
   it('keeps tenants apart: another tenant sees nothing and cannot take the id', async () => {
-    const created = await createAsset(app, tenant, input())
+    const created = await createAsset(app, seedAuthority(tenant), input())
     expect(await rowOf(otherTenant, created.id)).toHaveLength(0)
     await expect(
-      createAsset(app, otherTenant, input({ id: created.id as `as_${string}` })),
+      createAsset(app, seedAuthority(otherTenant), input({ id: created.id as `as_${string}` })),
     ).rejects.toBeInstanceOf(CreateAssetError)
     // The other tenant's attempt left the first tenant's row alone.
     expect(await rowOf(tenant, created.id)).toHaveLength(1)
@@ -148,13 +157,13 @@ describe.skipIf(!hasDatabase)('createAsset against Postgres (as the restro_app r
   it('never lets one tenant write a row for another (row-level security)', async () => {
     // createAsset scopes the transaction to the tenant it is given, so a mismatch cannot happen
     // through it; a tenant id that does not exist at all is refused by the foreign key.
-    await expect(createAsset(app, newId('tn'), input())).rejects.toThrow()
+    await expect(createAsset(app, seedAuthority(newId('tn')), input())).rejects.toThrow()
   })
 
   describe('claimStoredAssets (#830)', () => {
     /** A photo last touched on `2026-01-01`, as the owner: a trigger keeps the column current. */
     async function oldPhoto(overrides: Partial<CreateAssetInput> = {}) {
-      const { id } = await createAsset(app, tenant, input(overrides))
+      const { id } = await createAsset(app, seedAuthority(tenant), input(overrides))
       const client = await owner.connect()
       try {
         await client.query('begin')
@@ -171,9 +180,12 @@ describe.skipIf(!hasDatabase)('createAsset against Postgres (as the restro_app r
 
     it('marks the photos it returns as wanted now, by id', async () => {
       const [wanted, other] = [await oldPhoto(), await oldPhoto()]
-      expect(await claimStoredAssets(app, tenant, { ids: [wanted, newId('as')] })).toEqual([
-        { id: wanted, checksum, variants: null },
-      ])
+      expect(
+        await claimStoredAssets(app, seedAuthority(tenant), {
+          actor: 'system',
+          ids: [wanted, newId('as')],
+        }),
+      ).toEqual([{ id: wanted, checksum, variants: null }])
       expect(await touched(wanted)).toBe(true)
       expect(await touched(other)).toBe(false)
     })
@@ -182,7 +194,8 @@ describe.skipIf(!hasDatabase)('createAsset against Postgres (as the restro_app r
       const bytes = sha256Hex('the same picture twice')
       const fetched = await oldPhoto({ checksum: bytes, origin: 'connector' })
       const uploaded = await oldPhoto({ checksum: bytes })
-      const claimed = await claimStoredAssets(app, tenant, {
+      const claimed = await claimStoredAssets(app, seedAuthority(tenant), {
+        actor: 'system',
         checksums: [bytes],
         origin: 'connector',
       })
@@ -192,11 +205,23 @@ describe.skipIf(!hasDatabase)('createAsset against Postgres (as the restro_app r
 
     it('answers nothing for an empty claim, another tenant or a photo not stored', async () => {
       const id = await oldPhoto()
-      expect(await claimStoredAssets(app, tenant, { ids: [] })).toEqual([])
-      expect(await claimStoredAssets(app, tenant, { checksums: [], origin: 'upload' })).toEqual([])
-      expect(await claimStoredAssets(app, otherTenant, { ids: [id] })).toEqual([])
+      expect(
+        await claimStoredAssets(app, seedAuthority(tenant), { actor: 'system', ids: [] }),
+      ).toEqual([])
+      expect(
+        await claimStoredAssets(app, seedAuthority(tenant), {
+          actor: 'system',
+          checksums: [],
+          origin: 'upload',
+        }),
+      ).toEqual([])
+      expect(
+        await claimStoredAssets(app, seedAuthority(otherTenant), { actor: 'system', ids: [id] }),
+      ).toEqual([])
       await owner.query("update restro.assets set status = 'failed' where id = $1", [id])
-      expect(await claimStoredAssets(app, tenant, { ids: [id] })).toEqual([])
+      expect(
+        await claimStoredAssets(app, seedAuthority(tenant), { actor: 'system', ids: [id] }),
+      ).toEqual([])
     })
   })
 })

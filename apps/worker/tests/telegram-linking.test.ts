@@ -4,8 +4,10 @@
 // or is opened in the wrong kind of chat changes nothing; the bot removed from the group makes the
 // venue forget it; and the web app's request for a link needs `settings.alerts` and a sign-in of
 // the last 15 minutes. Every change is a `record` Log entry.
+
 import { newId } from '@restro/core'
 import { changeVenueLanguages, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -289,7 +291,7 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
 
     it('still answers in Bulgarian once that venue’s menu opens in English (#1373, D218)', async () => {
       await query(`update restro.venues set default_locale = 'bg_BG' where id = $1`, [venueId])
-      await changeVenueLanguages(pool, tenantId, {
+      await changeVenueLanguages(pool, seedAuthority(tenantId), {
         venueId,
         change: { kind: 'main', language: 'en_US' },
       })

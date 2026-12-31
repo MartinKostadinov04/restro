@@ -156,7 +156,8 @@ describe.skipIf(!hasDatabase)('the design record (as the restro_app role)', () =
     )
   }
   const makeLogo = async (forTenant: string, name: string) => {
-    const asset = await createAsset(app, forTenant, {
+    const asset = await createAsset(app, seedAuthority(forTenant), {
+      actor: 'system',
       origin: 'upload',
       contentType: 'image/png',
       checksum: sha256Hex(name),

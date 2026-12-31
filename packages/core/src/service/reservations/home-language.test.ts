@@ -2,9 +2,10 @@
 // role. A number typed without its country is read in the venue's home country. Making another
 // language the menu's main one must not move that country: the guests saved before the change would
 // no longer be found by the numbers people type. Skipped without a database.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../../access/seed-authority'
 
 import { changeVenueLanguages } from '../../apply/languages'
 import { hasDatabase } from '../../apply/test-database'
@@ -80,7 +81,7 @@ describe.skipIf(!hasDatabase)('a guest’s phone after the menu’s main languag
     })
 
   const makeMain = (language: 'bg_BG' | 'en_US') =>
-    changeVenueLanguages(world.app, world.tenantId, {
+    changeVenueLanguages(world.app, seedAuthority(world.tenantId), {
       venueId: world.venueId,
       change: { kind: 'main', language },
     })

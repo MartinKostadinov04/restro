@@ -19,6 +19,7 @@ import { landingHref, untranslatedIn } from '@/composer/untranslated'
 import { buildComposerView } from '@/composer/view-model'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
 
+import { menuToShow } from './composer/access'
 import { getPool } from './db'
 import { logError } from './log'
 import { canEditMenu } from './roles'
@@ -37,9 +38,10 @@ export type UntranslatedRows = Readonly<Partial<Record<Locale, UntranslatedRow>>
 
 async function count(tenantId: string, venue: Venue): Promise<UntranslatedRows> {
   const pool = getPool()
+  const see = await menuToShow(venue.id)
   const [{ menus }, tags, nameFallbackIds] = await Promise.all([
-    studioMenus(tenantId, venue.id, undefined),
-    listTags(pool, tenantId, venue.id),
+    studioMenus(see, undefined),
+    listTags(pool, see),
     withTenant(pool, tenantId, (tx) => readNameFallbackNodeIds(tx)),
   ])
   const locales = venueLanguages(venue).listed

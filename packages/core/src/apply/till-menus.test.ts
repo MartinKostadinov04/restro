@@ -6,7 +6,7 @@ import { createPool, type DbPool, sourceLinks, withTenant } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import { newId } from '../ids'
 import { listMenus } from './menus'
@@ -90,7 +90,7 @@ describe.skipIf(!hasDatabase)(
           .map((menu) => ({ menuId: menu.menuId, externalId: menu.externalId }))
           .sort((a, b) => (a.menuId === firstMenu ? -1 : b.menuId === firstMenu ? 1 : 0)),
       )
-      const listed = await listMenus(app, tenant, venueId)
+      const listed = await listMenus(app, seedCan('menu.see', tenant, venueId))
       expect(listed.map((menu) => [menu.id, menu.live])).toEqual([
         [firstMenu, true],
         [result.menus[0]?.menuId, false],
@@ -110,7 +110,9 @@ describe.skipIf(!hasDatabase)(
         seedAuthority(tenant),
       )
       expect(again.menus.every((menu) => !menu.created && !menu.adopted)).toBe(true)
-      expect((await listMenus(app, tenant, venueId)).map((menu) => menu.id)).toHaveLength(2)
+      expect(
+        (await listMenus(app, seedCan('menu.see', tenant, venueId))).map((menu) => menu.id),
+      ).toHaveLength(2)
     })
 
     it('a root the till no longer names: its menu follows the new root instead of a second menu', async () => {
@@ -139,7 +141,9 @@ describe.skipIf(!hasDatabase)(
         menuId: publicMenu?.menuId,
       })
       expect(moved.menus[1]).toMatchObject({ menuId: firstMenu, created: false, adopted: false })
-      expect((await listMenus(app, tenant, venueId)).map((menu) => menu.id)).toHaveLength(2)
+      expect(
+        (await listMenus(app, seedCan('menu.see', tenant, venueId))).map((menu) => menu.id),
+      ).toHaveLength(2)
       const roots = await listTillMenus(app, tenant, venueId, integration)
       expect(roots.map((root) => root.externalId).sort()).toEqual(
         [tillMenuRootId(1180, venueId), tillMenuRootId(1091, venueId)].sort(),
@@ -163,7 +167,12 @@ describe.skipIf(!hasDatabase)(
       )
       expect(result.menus.map((menu) => menu.created)).toEqual([true, true])
       expect(result.liveMenuId).toBe(result.menus[0]?.menuId)
-      expect((await listMenus(app, tenant, fresh)).map((menu) => [menu.id, menu.live])).toEqual([
+      expect(
+        (await listMenus(app, seedCan('menu.see', tenant, fresh))).map((menu) => [
+          menu.id,
+          menu.live,
+        ]),
+      ).toEqual([
         [result.menus[0]?.menuId, true],
         [result.menus[1]?.menuId, false],
       ])

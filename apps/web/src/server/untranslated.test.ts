@@ -1,6 +1,7 @@
 // What the settings' language list counts, against a real Postgres as the restro_app role (#1374):
 // over all menus and every listed language, each thing once, from one read whatever the number of
-// languages, and the "Translate" address only for a person who may edit the menu.
+// languages, and the "Translate" address only for a person who may edit the menu. The session is the
+// only fake: the roles are real rows, because the read asks for the permission to see the menu.
 
 import { type ChangeSet, LOCALES, type NodeId, newId } from '@restro/core'
 import {
@@ -11,6 +12,7 @@ import {
   provisionTenant,
   provisionVenue,
 } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -26,11 +28,11 @@ import { getVenue } from '@/server/venues'
 
 import { readUntranslated } from './untranslated'
 
-const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
+const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner', people: new Map<string, string>() }))
 
 vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
-    user: { id: 'untranslated-user', name: 'Tester', email: 'tester@example.test' },
+    user: { id: asked.people.get(asked.role), name: 'Tester', email: 'tester@example.test' },
     organizations: [],
     sessionId: 'session-untranslated',
     organization: { id: asked.tenantId, name: 'Club', slug: 'club', role: asked.role },
@@ -71,7 +73,7 @@ describe.skipIf(!hasDatabase)('what each language of a venue still lacks', () =>
     name: Record<string, string>,
     shared?: NodeId,
   ) => {
-    const created = await createMenu(getPool(), tenant, { venueId })
+    const created = await createMenu(getPool(), seedAuthority(tenant), { venueId })
     if (!created.ok) throw new Error(created.reason)
     const { rows } = await owner.query<{ root: string }>(
       'select root_node_id as root from restro.menus where id = $1',
@@ -101,13 +103,14 @@ describe.skipIf(!hasDatabase)('what each language of a venue still lacks', () =>
     return { menuId: created.menu.id, section, item }
   }
 
+  const personAs = (role: string) => asked.people.get(role) ?? ''
   const read = async () => {
     const venue = await getVenue(tenant, venueId)
     if (venue === null) throw new Error('no venue')
     return readUntranslated(venue)
   }
   const language = (locale: (typeof LOCALES)[number]) =>
-    changeVenueLanguages(getPool(), tenant, {
+    changeVenueLanguages(getPool(), seedAuthority(tenant), {
       venueId,
       change: { kind: 'add', language: locale },
     })
@@ -116,6 +119,25 @@ describe.skipIf(!hasDatabase)('what each language of a venue still lacks', () =>
     useTestServerEnvironment()
     owner = openOwnerPool()
     await provisionTenant(getPool(), { tenantId: tenant, name: 'Club' })
+    await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
+      tenant,
+      'Club',
+      testSlug('untr'),
+    ])
+    for (const role of ['owner', 'member']) {
+      const userId = `untr-${newId('us').slice(3)}`
+      asked.people.set(role, userId)
+      await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+        userId,
+        'Tester',
+        `${userId}@example.test`,
+      ])
+      await owner.query(
+        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+        [`mb-${userId}`, tenant, userId, 'member'],
+      )
+    }
+    await roleRows(owner, tenant).holdEverywhere(personAs('owner'), 'owner')
   })
 
   beforeEach(async () => {
@@ -126,6 +148,9 @@ describe.skipIf(!hasDatabase)('what each language of a venue still lacks', () =>
 
   afterAll(async () => {
     if (!owner) return
+    const people = [...asked.people.values()]
+    await owner.query('delete from restro.auth_member where user_id = any($1)', [people])
+    await owner.query('delete from restro.auth_organization where id = $1', [tenant])
     for (const table of [
       'log_entries',
       'events',
@@ -134,10 +159,14 @@ describe.skipIf(!hasDatabase)('what each language of a venue still lacks', () =>
       'menus',
       'tags',
       'nodes',
+      'role_assignments',
+      'staff_members',
+      'roles',
       'venues',
     ]) {
       await owner.query(`delete from restro.${table} where tenant_id = $1`, [tenant])
     }
+    await owner.query('delete from restro.auth_user where id = any($1)', [people])
     await owner.query('delete from restro.tenants where id = $1', [tenant])
     await owner.end()
   })
@@ -152,7 +181,7 @@ describe.skipIf(!hasDatabase)('what each language of a venue still lacks', () =>
     )
     // The second menu holds the same item again, and the only gap in English: its title.
     const second = await menuWith({ bg_BG: 'Бира' }, {}, first.item)
-    await createTag(getPool(), tenant, { venueId, label: { bg_BG: 'Ново' } })
+    await createTag(getPool(), seedAuthority(tenant), { venueId, label: { bg_BG: 'Ново' } })
     await language('de_DE')
 
     const rows = await read()
@@ -183,6 +212,13 @@ describe.skipIf(!hasDatabase)('what each language of a venue still lacks', () =>
   it('gives a person who may not edit the menu the counts and no address', async () => {
     await menuWith({ bg_BG: 'Коктейли' }, { bg_BG: 'Лимонада' })
     asked.role = 'member'
+    // Somebody without a role here may not see the menu either, so nothing is counted for them.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    expect(await read()).toBeNull()
+    logged.mockRestore()
+    const roles = roleRows(owner, tenant)
+    const manager = await roles.venueRole({ venueId, name: 'Manager', kind: 'manager' })
+    await roles.holdAtVenue(await roles.personOf(personAs('member')), venueId, manager)
     expect((await read())?.en_US).toEqual({ items: 1, sections: 1, tags: 0, href: null })
   })
 

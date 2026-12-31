@@ -282,7 +282,8 @@ describe.skipIf(!hasDatabase)('the pause of automatic publishing after a rollbac
 
     it('a photo that arrives queues no publish while paused', async () => {
       const assetId = newId('as')
-      await createAsset(world.pool, world.tenantId, {
+      await createAsset(world.pool, seedAuthority(world.tenantId), {
+        actor: 'system',
         id: assetId,
         origin: 'connector',
         contentType: 'image/png',

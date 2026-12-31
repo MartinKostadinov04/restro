@@ -9,6 +9,7 @@ import { Suspense } from 'react'
 
 import { MenuSourceSkeleton } from '@/integration/menu-source-skeleton'
 import { MenuSourceTab } from '@/integration/menu-source-tab'
+import { menuToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { readLanguagesCard } from '@/server/languages'
 import { canDeleteVenue, canManageIntegration, canSwitchModules } from '@/server/roles'
@@ -39,7 +40,7 @@ export async function VenueSettingsGeneral({
   restroTeam: boolean
 }) {
   const [all, source, modules, languages] = await Promise.all([
-    listMenus(getPool(), tenantId, venue.id, { includeDeleted: true }),
+    menuToShow(venue.id).then((see) => listMenus(getPool(), see, { includeDeleted: true })),
     hasTill ? tillLabelOfVenue(getPool(), tenantId, venue.id) : null,
     readModulesView(getPool(), tenantId, venue.id),
     readLanguagesCard(venue),

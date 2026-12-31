@@ -14,6 +14,7 @@ import { eq, sql } from 'drizzle-orm'
 
 import { z } from 'zod'
 
+import type { Authority, Can } from '../access'
 import { idSchema, isId, type NodeId } from '../ids'
 import {
   changedLanguages,
@@ -34,6 +35,7 @@ import { isoInTimeZone, snapshotEditions } from '../service-day'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
 import { readMenuDocument } from './load-document'
 import { resolveRoutesIn } from './menu-routes'
+import { placeOf, requireAt, requireSync } from './place-check'
 import { ProvisionError } from './provision'
 import { lockLiveVenue, type VenueRefusal, venueRefusalText } from './venue-lock'
 
@@ -55,14 +57,15 @@ export async function venueLanguagesIn(
   return venue === undefined ? null : venueLanguages(venue)
 }
 
-/** The venue's languages. Throws `ProvisionError` (`venue_missing`) when the tenant has no such venue. */
+/**
+ * The languages of the proof's venue. Throws `ProvisionError` (`venue_missing`) when the tenant has
+ * no such venue.
+ */
 export async function readVenueLanguages(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: Can<'venue.features'>,
 ): Promise<VenueLanguages> {
-  if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
-  if (!isId('vn', venueId)) throw new ProvisionError('invalid_input', 'venueId must be a vn_ id')
+  const { tenantId, venueId } = placeOf(can, 'venue.features')
   const languages = await withTenant(pool, tenantId, (tx) => venueLanguagesIn(tx, venueId))
   if (languages === null) {
     throw new ProvisionError('venue_missing', venueRefusalText(venueId, 'venue_missing'))
@@ -112,15 +115,13 @@ export interface LanguageList {
   readonly missing: Readonly<Partial<Record<Locale, number>>>
 }
 
-/** The languages with what each still misses. Throws `LanguagesError` for a venue that is not there. */
+/** The languages of the proof's venue with what each still misses. Throws `LanguagesError` for a venue that is not there. */
 export async function readLanguageList(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: Can<'venue.features'>,
   options: NameCountOptions = {},
 ): Promise<LanguageList> {
-  if (!isId('tn', tenantId)) throw new LanguagesError('invalid_input', 'tenantId must be a tn_ id')
-  if (!isId('vn', venueId)) throw new LanguagesError('invalid_input', 'venueId must be a vn_ id')
+  const { tenantId, venueId } = placeOf(can, 'venue.features')
   return withTenant(pool, tenantId, async (tx) => {
     const [venue] = await tx.select().from(venues).where(eq(venues.id, venueId))
     if (venue === undefined) {
@@ -141,15 +142,14 @@ export async function readLanguageList(
  * the previous one. A language the till fills for the first time gets its switch here, once (D218);
  * every other switch and every language a person added stays. Returns the venue's languages as
  * they are now. Refuses a malformed report (`invalid_input`), a venue the tenant does not have
- * (`venue_missing`) and a deleted one (`venue_archived`).
+ * (`venue_missing`) and a deleted one (`venue_archived`). Only the sync may.
  */
 export async function recordLanguageReport(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   venueId: string,
   report: LanguageReport,
 ): Promise<VenueLanguages> {
-  if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
   if (!isId('vn', venueId)) throw new ProvisionError('invalid_input', 'venueId must be a vn_ id')
   const parsed = LanguageReportSchema.safeParse(report)
   if (!parsed.success) {
@@ -158,11 +158,12 @@ export async function recordLanguageReport(
       `the language report is not valid: ${parsed.error.issues[0]?.message ?? 'unknown problem'}`,
     )
   }
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const locked = await lockLiveVenue(tx, venueId, 'update')
     if (locked.refused !== null) {
       throw new ProvisionError(locked.refused, venueRefusalText(venueId, locked.refused))
     }
+    await requireSync(tx, authority)
     // Decided on the row read under the lock, so a change a person makes at the same moment is
     // either in it already or waits for this one. Only the languages' own keys are replaced.
     const patch = JSON.stringify(languagesAfterReport(locked.venue, parsed.data))
@@ -234,11 +235,10 @@ export interface ChangedVenueLanguages {
  */
 export async function changeVenueLanguages(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: ChangeVenueLanguagesInput,
   options: NameCountOptions & { readonly trace?: LanguageTrace } = {},
 ): Promise<ChangedVenueLanguages> {
-  if (!isId('tn', tenantId)) throw new LanguagesError('invalid_input', 'tenantId must be a tn_ id')
   const parsed = ChangeInputSchema.safeParse(input)
   if (!parsed.success) {
     throw new LanguagesError(
@@ -247,11 +247,12 @@ export async function changeVenueLanguages(
     )
   }
   const { venueId, change } = parsed.data
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const locked = await lockLiveVenue(tx, venueId, 'update')
     if (locked.refused !== null) {
       throw new LanguagesError(locked.refused, venueRefusalText(venueId, locked.refused))
     }
+    await requireAt(tx, authority, 'venue.features', venueId)
     const { venue } = locked
     const step = changedLanguages(venue, change)
     if (!step.ok) {

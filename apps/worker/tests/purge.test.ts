@@ -412,14 +412,17 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
       await provisionVenue(world.pool, world.tenantId, { name: 'Bins', slug: testSlug('bins') })
     ).id
     const live = (await provisionMenu(world.pool, world.tenantId, venueId)).id
-    const created = await createMenu(world.pool, world.tenantId, { venueId, name: 'Late' })
+    const created = await createMenu(world.pool, seedAuthority(world.tenantId), {
+      venueId,
+      name: 'Late',
+    })
     if (!created.ok) throw new Error('no second menu')
     const binned = created.menu.id
     const item = newId('nd')
     await fill(binned, [item], [item])
-    expect(await deleteMenu(world.pool, world.tenantId, { venueId, menuId: binned })).toMatchObject(
-      { ok: true },
-    )
+    expect(
+      await deleteMenu(world.pool, seedAuthority(world.tenantId), { venueId, menuId: binned }),
+    ).toMatchObject({ ok: true })
     expect(await purgeMenu(scoped(), { tenantId: world.tenantId, venueId, menuId: live })).toEqual({
       status: 'not_binned',
     })

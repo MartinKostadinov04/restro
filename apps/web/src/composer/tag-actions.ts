@@ -11,6 +11,7 @@
 import { idSchema, TagColorSchema, TagLabelSchema } from '@restro/core'
 import {
   ApplyError,
+  type Authority,
   archiveTag,
   createTag,
   itemsOfVenue,
@@ -25,7 +26,7 @@ import { z } from 'zod'
 import { action, type Refusal } from '@/server/action'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
-import { menuAuthorityOf, refusedPermission } from '@/server/menu-authority'
+import { menuAuthorityOf, placeAuthorityOf, refusedPermission } from '@/server/menu-authority'
 import { type PersonRecord, personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canEditMenu } from '@/server/roles'
@@ -77,23 +78,28 @@ function answer(result: TagWriteResult): ActionResult {
 /** Runs one tag action for a venue of the signed-in person's organisation. */
 async function perform(
   venue: string,
-  run: (context: PersonRecord & { tenantId: string; venueId: string }) => Promise<ActionResult>,
+  run: (
+    context: PersonRecord & { authority: Authority<'edit'>; venueId: string },
+  ) => Promise<ActionResult>,
 ): Promise<ActionResult> {
   try {
-    const { organization, user, sessionId } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     if (!canEditMenu(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
     }
     const found = await getVenue(organization.id, venue)
     if (!found) return NOT_FOUND
-    const record = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
-    const result = await run({ ...record, tenantId: organization.id, venueId: found.id })
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const record = await personRecord(signIn)
+    const authority = await placeAuthorityOf({ ...signIn, venueId: found.id, signedInAt })
+    const result = await run({ ...record, authority, venueId: found.id })
     if (result.ok) revalidateVenueScreens(found.id)
     return result
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error
+    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
     logError('composer_tag_action_failed', error)
     return { ok: false, error: 'failed' }
   }
@@ -104,8 +110,8 @@ export async function createTagAction(input: unknown): Promise<ActionResult> {
   const parsed = CreateTagInput.safeParse(input)
   if (!parsed.success) return INVALID
   const { venueId: venue, ...tag } = parsed.data
-  return perform(venue, async ({ tenantId, trace, venueId: id }) =>
-    answer(await createTag(getPool(), tenantId, { venueId: id, ...tag }, trace)),
+  return perform(venue, async ({ authority, trace, venueId: id }) =>
+    answer(await createTag(getPool(), authority, { venueId: id, ...tag }, trace)),
   )
 }
 
@@ -114,8 +120,8 @@ export async function updateTagAction(input: unknown): Promise<ActionResult> {
   const parsed = UpdateTagInput.safeParse(input)
   if (!parsed.success) return INVALID
   const { venueId: venue, ...change } = parsed.data
-  return perform(venue, async ({ tenantId, trace, venueId: id }) =>
-    answer(await updateTag(getPool(), tenantId, { venueId: id, ...change }, trace)),
+  return perform(venue, async ({ authority, trace, venueId: id }) =>
+    answer(await updateTag(getPool(), authority, { venueId: id, ...change }, trace)),
   )
 }
 
@@ -124,11 +130,11 @@ export async function moveTagAction(input: unknown): Promise<ActionResult> {
   const parsed = MoveTagInput.safeParse(input)
   if (!parsed.success) return INVALID
   const { venueId: venue, id: tag, beforeId } = parsed.data
-  return perform(venue, async ({ tenantId, trace, venueId: id }) =>
+  return perform(venue, async ({ authority, trace, venueId: id }) =>
     answer(
       await moveTag(
         getPool(),
-        tenantId,
+        authority,
         {
           venueId: id,
           id: tag,
@@ -145,11 +151,11 @@ export async function setTagArchivedAction(input: unknown): Promise<ActionResult
   const parsed = ArchiveTagInput.safeParse(input)
   if (!parsed.success) return INVALID
   const { venueId: venue, id: tag, archived } = parsed.data
-  return perform(venue, async ({ tenantId, trace, venueId: id }) =>
+  return perform(venue, async ({ authority, trace, venueId: id }) =>
     answer(
       await (archived ? archiveTag : restoreTag)(
         getPool(),
-        tenantId,
+        authority,
         { venueId: id, id: tag },
         trace,
       ),

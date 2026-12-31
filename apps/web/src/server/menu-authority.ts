@@ -9,6 +9,7 @@ import {
   fillAuthority,
   fillUndoAuthority,
   menuAuthority,
+  pictureAuthority,
   placeAuthority,
   putBackAsNewAuthority,
   stylesAuthority,
@@ -37,8 +38,9 @@ export async function menuAuthorityOf(signIn: SignInAt): Promise<Authority<'edit
 }
 
 /**
- * For the writes that need one permission each: tables, areas, codes, menu routes. Some ask for a
- * password entered lately, so it says when that was (undefined counts as long ago).
+ * For the writes that ask their own permission and are no menu change: tables, areas, codes, menu
+ * routes, the menu list, tags, languages. Some ask for a password entered lately, so it says when
+ * that was (undefined counts as long ago).
  */
 export async function placeAuthorityOf(
   signIn: SignInAt & { readonly signedInAt: Date | undefined },
@@ -54,6 +56,11 @@ export async function putBackAsNewAuthorityOf(signIn: SignInAt): Promise<Authori
 /** For the organisation's own Styles, which belong to no venue. */
 export async function stylesAuthorityOf(signIn: SignIn): Promise<Authority<'edit'>> {
   return stylesAuthority({ tenantId: signIn.tenantId, actor: await signedInActor(signIn) })
+}
+
+/** For storing a picture, which belongs to no venue. */
+export async function pictureAuthorityOf(signIn: SignIn): Promise<Authority<'edit'>> {
+  return pictureAuthority({ tenantId: signIn.tenantId, actor: await signedInActor(signIn) })
 }
 
 /** For filling in from a file. */
