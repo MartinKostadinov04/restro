@@ -90,6 +90,12 @@ export const capabilitiesCheck: Check<ReadHarness> = async ({ connector }) => {
       'emptiedBillClosesItself and closeEmptyBill are both declared: a bill the POS closes itself is never there to close',
     )
   }
+  const { closeRefusesChangedBill, closeWithPaymentType } = connector.capabilities
+  if (closeRefusesChangedBill && !closeWithPaymentType) {
+    problems.push(
+      'closeRefusesChangedBill is declared, but closeWithPaymentType is not: there is no close to refuse',
+    )
+  }
   return problems
 }
 

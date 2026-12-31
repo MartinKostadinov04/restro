@@ -16,12 +16,17 @@ import {
   changedBillCheck,
   changedBillUndeclaredCheck,
   closeBillWithLinesCheck,
+  closeChecksNotRun,
   closeEmptyBillAgainCheck,
   closeEmptyBillCheck,
+  closeEmptyBillClosedRefCheck,
   closeEmptyBillNoAnswerCheck,
+  closeEmptyBillNoReceiptCheck,
+  closeEmptyBillUnknownCheck,
   closeEmptyBillWrongTableCheck,
   emptiedBillCheck,
   ownTableCloseCheck,
+  showsReceipts,
 } from './checks-close'
 import {
   availabilityCheck,
@@ -196,7 +201,7 @@ export function serviceConnectorSuite(harness: WriteHarness): void {
     )
     if (harness.connector.capabilities.closeRefusesChangedBill) {
       check(
-        'a close with the bill as read is refused bill_changed after any change, nothing closed or recorded',
+        'a close with the bill as read is refused bill_changed once a line, its quantity or what is paid changed, nothing closed or recorded',
         changedBillCheck,
         harness,
       )
@@ -213,10 +218,23 @@ export function serviceConnectorSuite(harness: WriteHarness): void {
       harness,
     )
     if (harness.connector.capabilities.closeEmptyBill) {
-      check('an empty bill closes, with no payment and no receipt', closeEmptyBillCheck, harness)
+      check('an empty bill closes, with no payment', closeEmptyBillCheck, harness)
+      if (showsReceipts(harness.connector.capabilities)) {
+        check('an empty bill closes with no receipt', closeEmptyBillNoReceiptCheck, harness)
+      }
       check('closing a bill already closed is done', closeEmptyBillAgainCheck, harness)
       check(
-        'a bill with lines, one at 0.00 included, is refused bill_not_empty and left as it was',
+        "a closed bill's ref never closes the new bill on its table",
+        closeEmptyBillClosedRefCheck,
+        harness,
+      )
+      check(
+        'a bill the POS does not have is refused bill_changed, never done',
+        closeEmptyBillUnknownCheck,
+        harness,
+      )
+      check(
+        'a bill with a line, one at 0.00 included, or a payment is refused bill_not_empty and left as it was',
         closeBillWithLinesCheck,
         harness,
       )
@@ -231,6 +249,7 @@ export function serviceConnectorSuite(harness: WriteHarness): void {
         harness,
       )
     }
+    for (const name of closeChecksNotRun(harness)) it.todo(name)
     check(
       'a close with the guest email asks for an electronic receipt only where declared, and returns its file only where declared',
       electronicReceiptCheck,

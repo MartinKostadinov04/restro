@@ -91,8 +91,12 @@ export class ToyPos {
   failFrom: number | null = null
   closeBeforeWrite: string | null = null
   /** A waiter's change to a bill, landing just before one of the next writes. */
-  changeBeforeWrite: { bill: string; change: BillChange; writesLeft: number; landed: boolean } | null =
-    null
+  changeBeforeWrite: {
+    bill: string
+    change: BillChange
+    writesLeft: number
+    landed: boolean
+  } | null = null
   /** The addresses the toy POS sent an electronic receipt to (the "POS sends it" shape). */
   receiptsSent: string[] = []
   seq = 0
@@ -225,7 +229,7 @@ function page<T>(list: readonly T[], index: number): ToyPage<T> {
   return { items: list.slice(index, index + 1), more: index + 1 < list.length }
 }
 
-function withDeadline<T>(ms: number, run: Promise<T>, late: () => T): Promise<T> {
+export function withDeadline<T>(ms: number, run: Promise<T>, late: () => T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<T>((resolve) => {
     timer = setTimeout(() => resolve(late()), ms)
@@ -564,7 +568,8 @@ export function toyConnector(pos: ToyPos, capabilities = TOY_CAPABILITIES): Serv
               if (bill === undefined) return refused('bill_changed')
               if (bill.closed) return { kind: 'done', result: {} }
               if (bill.table !== request.table.pos) return refused('bill_changed')
-              if (bill.lines.length > 0 || bill.payments.length > 0) return refused('bill_not_empty')
+              if (bill.lines.length > 0 || bill.payments.length > 0)
+                return refused('bill_not_empty')
               bill.closed = true
               return { kind: 'done', result: {} }
             }),

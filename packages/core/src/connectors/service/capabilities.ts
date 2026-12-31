@@ -115,6 +115,7 @@ export const SERVICE_CAPABILITIES = [
    * The POS refuses a close whose bill changed since it was read (D221, #1465): the close carries
    * the bill as it was read (`billAsRead`), the POS compares it in the same step that closes, and a
    * bill that is no longer that one is refused `bill_changed` with nothing closed or recorded.
+   * Declared only with `closeWithPaymentType`, the call it is about.
    * Undeclared, a close carrying `billAsRead` is refused `not_supported` before any write, so
    * Restro never takes an unchecked close for a checked one. A reading by the connector just before
    * the close is not this: a line can be added in between. No real POS declares it until its

@@ -113,7 +113,7 @@ const FaultSchema: z.ZodType<SimFault> = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('waiterChangesBill'),
     bill: Id.optional(),
-    change: z.enum(['free_line', 'swapped_line']),
+    change: z.enum(['free_line', 'swapped_line', 'same_line', 'payment']),
   }),
   z.strictObject({ kind: z.literal('noReceipt') }),
 ]) as z.ZodType<SimFault>

@@ -67,7 +67,7 @@ export const REFUSAL_CODES = [
   /**
    * The bill is no longer the one Restro read (D221, #1465): its lines, its total or what is paid
    * against it differ from `billAsRead` on a close, or, for `closeEmptyBill`, it is not on the
-   * table named. Nothing was closed and nothing recorded: read the table again and decide anew.
+   * table named or the POS has no such bill at all. Nothing was closed and nothing recorded: read the table again and decide anew.
    */
   'bill_changed',
   /**
@@ -522,7 +522,8 @@ export function closeAdvanceRefusal(
  * A bill as Restro read it, for a close that must notice a change (D221, #1465): the total, what is
  * paid, and every line with its quantity and amount. The total alone is not enough: a line added at
  * 0.00, or one added and one removed at the same amount, leaves it as it was. The order of the
- * lines means nothing.
+ * lines means nothing. These fields are all that is compared: which table the bill is on, and a
+ * line's item, options and note, are not here, so a change of only those is not noticed.
  */
 export const BillAsReadSchema = z.strictObject({
   totalMinor: SignedMinorSchema,
@@ -605,9 +606,10 @@ export const PayAndCloseRequestSchema = z
     /**
      * The bill as Restro last read it (`billAsReadOf`), before the tip and the advance this close
      * adds, where `closeRefusesChangedBill` is declared (D221, #1465). The POS compares it with the
-     * bill in the same step that closes, and refuses `bill_changed` if a line, a quantity, an
-     * amount, the total or what is paid differs, recording nothing: no payment, tip or advance. A
-     * bill moved whole to another table is still the same bill. The amount is checked after it: a
+     * bill in the same step that closes, and refuses `bill_changed` if the set of
+     * lines (by id), a line's quantity or amount, the total or what is paid differs, recording
+     * nothing: no payment, tip or advance. It does not notice a change of only the table, or of a
+     * line's item, options or note: a bill moved whole to another table is still the same bill. The amount is checked after it: a
      * wrong `amountMinor` on an unchanged bill is `amount_mismatch`, as always. Absent, the close
      * is what it was before D221; undeclared, one that carries it is refused before any write.
      */
@@ -751,7 +753,8 @@ export type UndoIsolateRequest = z.output<typeof UndoIsolateRequestSchema>
 
 /**
  * Close one bill with nothing on it (D221, #1465), where `closeEmptyBill` is declared. `table` is
- * where Restro read it: a bill staff moved elsewhere since is refused, not closed.
+ * where Restro read it: a bill staff moved elsewhere since is refused, not closed. `bill` names
+ * that one bill and no other, a new bill on the same table included.
  */
 export const CloseEmptyBillRequestSchema = z.strictObject({
   bill: PosRefSchema,

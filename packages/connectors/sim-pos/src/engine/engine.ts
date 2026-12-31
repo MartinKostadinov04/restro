@@ -6,7 +6,7 @@
 //
 // A refused or undefined write changes nothing: the state is restored before the answer.
 
-import { addMinor, subtractMinor, sumSignedMinor } from '@restro/core'
+import { addMinor, ratioOfMinor, subtractMinor, sumSignedMinor } from '@restro/core'
 
 import { type ProfileName, type SimSwitches, switchesOf } from '../switches'
 import {
@@ -20,7 +20,7 @@ import {
 } from './calls'
 import { type Clock, ManualClock } from './clock'
 import { PosRefusal, SimSetupError, UndefinedBehaviour } from './errors'
-import { type FaultKind, FaultPlan, type SimFault } from './faults'
+import { type FaultKind, FaultPlan, type SimFault, type WaiterBillChange } from './faults'
 import { makeId } from './ids'
 import { type Random, seededRandom } from './random'
 import { DEFAULT_SCENARIO, type SimScenario } from './scenario'
@@ -825,6 +825,10 @@ export class SimEngine {
     if (!this.switches.closeEmptyBill) {
       throw new UndefinedBehaviour('an outside app closing an empty bill', 'Q30')
     }
+    // A bill this POS does not have is not the bill that was read: refused, never "closed".
+    if (!this.state.bills.some((b) => b.id === call.bill)) {
+      throw new PosRefusal('bill_changed', 'no such bill')
+    }
     const bill = this.#bill(login, call.bill)
     this.#writable()
     if (bill.state === 'closed') return { bill: bill.id }
@@ -1074,8 +1078,21 @@ export class SimEngine {
   }
 
   /** The bill changes and its total does not: only a comparison row by row can tell (D221). */
-  #changeKeepingTotal(bill: SimBill, waiter: SimLogin, change: 'free_line' | 'swapped_line'): void {
+  #changeKeepingTotal(bill: SimBill, waiter: SimLogin, change: WaiterBillChange): void {
     const at = this.clock.now().toISOString()
+    if (change === 'payment') {
+      const cash = this.state.paymentTypes.find((type) => type.kind === 'cash')
+      if (cash === undefined) throw new Error('the scenario has no cash payment type')
+      const part = ratioOfMinor(billTotal(bill), 1, 4)
+      const amountMinor = part > 0 ? part : 100
+      bill.payments.push({ type: cash.id, amountMinor, ref: null, by: waiter.id, at })
+      return
+    }
+    if (change === 'same_line') {
+      const row = bill.rows[0]
+      if (row !== undefined) row.quantity = row.quantity * 2
+      return
+    }
     if (change === 'free_line') {
       const row = { article: this.#firstArticle(), quantity: '1', note: null, options: [] }
       const planned = this.#planRow({ ...row, ref: null, amountMinor: null }, 0, false)

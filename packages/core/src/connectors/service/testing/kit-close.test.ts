@@ -1,24 +1,29 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ServiceCapabilities } from '../capabilities'
-import type { ServiceConnector } from '../connector'
-import type { BillAsRead } from '../schemas'
+import type { ServiceConnector, ServiceContext } from '../connector'
 import { samePosRef } from '../pos-ref'
+import type { BillAsRead } from '../schemas'
 import {
   changedBillCheck,
   changedBillUndeclaredCheck,
   closeBillWithLinesCheck,
+  closeChecksNotRun,
   closeEmptyBillAgainCheck,
   closeEmptyBillCheck,
+  closeEmptyBillClosedRefCheck,
   closeEmptyBillNoAnswerCheck,
+  closeEmptyBillNoReceiptCheck,
+  closeEmptyBillUnknownCheck,
   closeEmptyBillWrongTableCheck,
   emptiedBillCheck,
   ownTableCloseCheck,
+  showsReceipts,
 } from './checks-close'
 import { capabilitiesCheck } from './checks-read'
 import type { WriteHarness } from './harness'
 import { serviceConnectorSuite } from './suite'
-import { TOY_CAPABILITIES, type ToyPos, toyConnector, toyHarness } from './toy-pos'
+import { TOY_CAPABILITIES, type ToyPos, toyConnector, toyHarness, withDeadline } from './toy-pos'
 
 // The kit's checks of a bill closed on the guests' own table (D221, #1465): each declared value of
 // both facts on a connector that is right, and connectors wrong on purpose, one per check.
@@ -237,7 +242,10 @@ async function closeProblems(harness: WriteHarness): Promise<string> {
     ...(caps.closeEmptyBill
       ? [
           closeEmptyBillCheck,
+          ...(showsReceipts(caps) ? [closeEmptyBillNoReceiptCheck] : []),
           closeEmptyBillAgainCheck,
+          closeEmptyBillClosedRefCheck,
+          closeEmptyBillUnknownCheck,
           closeBillWithLinesCheck,
           closeEmptyBillWrongTableCheck,
           closeEmptyBillNoAnswerCheck,
@@ -272,6 +280,12 @@ describe('the kit catches the wrong connectors the separate read found', () => {
     }
   })
 
+  const inTime = <T>(ctx: ServiceContext, call: Promise<T>) =>
+    withDeadline<T | { kind: 'unknown'; reason: string }>(ctx.timings.writeTimeoutMs, call, () => ({
+      kind: 'unknown',
+      reason: 'timed out',
+    }))
+
   it('1. writes something, reads, compares, then closes unchecked', async () => {
     const harness = wrong(REFUSES_CHANGED, (connector, pos) => ({
       async payAndClose(ctx, { billAsRead, ...request }) {
@@ -289,16 +303,21 @@ describe('the kit catches the wrong connectors the separate read found', () => {
   it('1. writes something, reads the bill as empty, then closes it unchecked', async () => {
     const harness = wrong(APP_CLOSES, (connector, pos) => ({
       async closeEmptyBill(ctx, request) {
-        await pos.call('bills.note', true, () => null)
+        const noted = await inTime(
+          ctx,
+          pos.call('bills.note', true, () => DONE),
+        )
+        if (noted.kind === 'unknown') return noted
         const now = await connector.readIsolated(ctx, { ref: request.bill, table: request.table })
         const read = now.complete ? now.value.bill : null
         if (read === null) return (await connector.closeEmptyBill?.(ctx, request)) ?? DONE
         if (read.lines.length > 0 || read.paidMinor > 0) return refused('bill_not_empty')
-        return pos.call('bills.closeEmpty', true, () => {
+        const close = pos.call('bills.closeEmpty', true, () => {
           const found = bill(pos, request.bill.pos)
           if (found !== undefined) found.closed = true
           return DONE
         })
+        return inTime(ctx, close)
       },
     }))
     expect(await closeProblems(harness)).toContain('came back done, not bill_not_empty')
@@ -307,9 +326,11 @@ describe('the kit catches the wrong connectors the separate read found', () => {
   it("2. takes a closed bill's ref for the new empty bill on its table", async () => {
     const harness = wrong(APP_CLOSES, (connector, pos) => ({
       async closeEmptyBill(ctx, request) {
-        const open = pos.bills.find((b) => b.table === request.table.pos && !b.closed)
-        const asked = bill(pos, request.bill.pos)?.closed && open?.lines.length === 0 ? open : null
-        const ref = asked === null ? request.bill : { ...request.bill, pos: asked?.id ?? '' }
+        const empty = pos.bills.find(
+          (b) => b.table === request.table.pos && !b.closed && b.lines.length === 0,
+        )
+        const taken = bill(pos, request.bill.pos)?.closed ? empty : undefined
+        const ref = { ...request.bill, pos: taken?.id ?? request.bill.pos }
         return (await connector.closeEmptyBill?.(ctx, { ...request, bill: ref })) ?? DONE
       },
     }))
@@ -360,7 +381,9 @@ describe('the kit catches the wrong connectors the separate read found', () => {
 
   it('4. compares all but the quantities, or all but what is paid', async () => {
     const quantities = await closeProblems(
-      compares((read) => inFull({ ...read, lines: read.lines.map((l) => ({ ...l, quantity: '1' })) })),
+      compares((read) =>
+        inFull({ ...read, lines: read.lines.map((l) => ({ ...l, quantity: '1' })) }),
+      ),
     )
     expect(quantities).toContain('same_line: the changed bill came back done')
     expect(quantities).not.toContain('payment: ')
@@ -371,15 +394,18 @@ describe('the kit catches the wrong connectors the separate read found', () => {
   })
 
   it('5. closes a bill with no lines but a payment on it', async () => {
-    const harness = wrong(APP_CLOSES, (connector, pos) => ({
+    const harness = wrong(APP_CLOSES, (_connector, pos) => ({
       async closeEmptyBill(ctx, request) {
-        return pos.call('bills.closeEmpty', true, () => {
+        const close = pos.call('bills.closeEmpty', true, () => {
           const found = bill(pos, request.bill.pos)
-          if (found === undefined || found.table !== request.table.pos) return refused('bill_changed')
+          if (found === undefined) return refused('bill_changed')
+          if (found.closed) return DONE
+          if (found.table !== request.table.pos) return refused('bill_changed')
           if (found.lines.length > 0) return refused('bill_not_empty')
           found.closed = true
           return DONE
         })
+        return inTime(ctx, close)
       },
     }))
     expect(await closeProblems(harness)).toContain('an emptied bill with a payment on it came back')
@@ -439,6 +465,29 @@ describe('the kit catches the wrong connectors the separate read found', () => {
       payAndClose: async () => refused('already_done'),
     }))
     expect((await closeEmptyBillAgainCheck(harness)).join()).toContain('the payment came back')
+  })
+
+  it('names what a POS cannot be set up for as not run, and still runs the rest', async () => {
+    const caps = { ...REFUSES_CHANGED, closeEmptyBill: true }
+    const harness = wrong(caps, () => ({}))
+    const cannot = {
+      ...harness,
+      waiter: { ...harness.waiter, cannotMake: { same_line: 'reason A', payment: 'reason B' } },
+    }
+    expect(closeChecksNotRun(cannot)).toEqual([
+      'a bill whose line changed its quantity is refused bill_changed (reason A)',
+      'a bill staff took a payment on is refused bill_changed (reason B)',
+      'a bill with a payment and no lines is refused bill_not_empty (reason B)',
+      'an empty bill closes with no receipt (no receipt number reads back here)',
+    ])
+    expect(await closeProblems(cannot)).toBe('')
+    expect(closeChecksNotRun(wrong(SHOWS_RECEIPTS, () => ({})))).toEqual([])
+  })
+
+  it('6. a harness that says it changed a bill and never does', async () => {
+    const harness = wrong(REFUSES_CHANGED, () => ({}))
+    const waiter = { ...harness.waiter, changeBillBeforeWrite: () => ({ landed: () => false }) }
+    expect(await closeProblems({ ...harness, waiter })).toContain('never landed')
   })
 
   it('declares that a close refuses a changed bill, with no close to refuse it', async () => {

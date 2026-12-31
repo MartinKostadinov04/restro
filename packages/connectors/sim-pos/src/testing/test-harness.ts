@@ -121,11 +121,29 @@ export function simPosHarness(options: SimHarnessOptions): WriteHarness {
       paymentTable: async () => (capabilities.moveLinesToTable ? freeTable(true) : null),
       closeBillBeforeNextWrite: (bill) =>
         engine.faults.add({ on: 'write', fault: { kind: 'waiterClosesBill', bill: bill.pos } }),
-      changeBillBeforeNextWrite: (bill, change) =>
+      changeBillBeforeWrite: (bill, change, nth) => {
+        const find = () => engine.state.bills.find((b) => b.id === bill.pos)
+        const rows = new Map(find()?.rows.map((row) => [row.id, row.quantity]))
+        const payments = find()?.payments.length ?? 0
         engine.faults.add({
           on: 'write',
+          from: nth,
           fault: { kind: 'waiterChangesBill', bill: bill.pos, change },
-        }),
+        })
+        // What the waiter really did to the bill, told apart from what the close itself put on it.
+        const landed = () => {
+          const now = find()
+          if (now === undefined) return false
+          if (change === 'payment') {
+            return now.payments.slice(payments).some((payment) => payment.by !== login.id)
+          }
+          if (change === 'same_line') {
+            return now.rows.some((row) => rows.has(row.id) && rows.get(row.id) !== row.quantity)
+          }
+          return now.rows.some((row) => !rows.has(row.id) && row.by !== login.id)
+        }
+        return { landed }
+      },
       closedBill: async (ref) => {
         const bill = engine.state.bills.find((b) => b.id === ref.pos && b.state === 'closed')
         return bill === undefined ? null : billOf(engine, bill, login.id)

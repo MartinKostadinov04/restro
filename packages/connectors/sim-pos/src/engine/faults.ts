@@ -46,15 +46,18 @@ export type SimFault =
   | { readonly kind: 'waiterClosesBill'; readonly bill?: string }
   /**
    * A waiter changes the call's bill (or the named one) before the call and leaves its total as it
-   * was: a row at 0.00 added, or the first row removed and the same one keyed in again.
+   * was: a row at 0.00 added, the first row removed and the same one keyed in again, the first
+   * row's quantity doubled at the same amount, or a payment taken with the bill left open.
    */
   | {
       readonly kind: 'waiterChangesBill'
       readonly bill?: string
-      readonly change: 'free_line' | 'swapped_line'
+      readonly change: WaiterBillChange
     }
   /** The fiscal printer fails on this call (a close). */
   | { readonly kind: 'noReceipt' }
+
+export type WaiterBillChange = 'free_line' | 'swapped_line' | 'same_line' | 'payment'
 
 export type FaultKind = SimFault['kind']
 

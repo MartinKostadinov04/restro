@@ -1,7 +1,8 @@
 // Closing an emptied bill, and a close that says what the bill held when it was read (D221,
 // #1465): the simulated POS's own rules, call by call, and the connector over them. The contract
 // itself is held by the conformance kit (`conformance.test.ts`); here are the cases the kit cannot
-// set up on every POS (a locked bill, a bill's own charge, rows waiting at the bar), the switches,
+// set up on every POS (a locked bill, a bill's own charge, rows waiting at the bar, a row whose
+// amount or the bill's total alone changed), the switches,
 // and that a close without the bill as read is what it always was.
 
 import { posRef } from '@restro/core'
@@ -287,10 +288,9 @@ describe('the connector over them', () => {
     expect(
       await harness.connector.closeEmptyBill?.(ctx, { bill: opened, table, ref: 'locked' }),
     ).toMatchObject({ kind: 'refused', refusal: { code: 'bill_locked', scope: 'bill' } })
-    // Not a refusal: a bill the POS never had is a mistake here, and says so loudly.
-    await expect(
-      harness.connector.closeEmptyBill?.(ctx, { bill: posRef('no-bill'), table, ref: 'x' }),
-    ).rejects.toThrow('undefined behaviour')
+    expect(
+      await harness.connector.closeEmptyBill?.(ctx, { bill: posRef('no-bill'), table, ref: 'x' }),
+    ).toMatchObject({ kind: 'refused', refusal: { code: 'bill_changed', scope: 'bill' } })
     expect(bill.state).toBe('open')
   })
 })

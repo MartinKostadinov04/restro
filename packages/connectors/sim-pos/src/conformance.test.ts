@@ -72,7 +72,9 @@ const appClosesSwitches = {
   closeEmptyBill: true,
   closeRefusesChangedBill: true,
   tipAsLine: true,
+  // Both, so that the kit can see that an empty bill closes with no receipt.
   readClosedBills: true,
+  receiptNumberOnClose: true,
 } as const
 const appCloses = engineOf('pilot', appClosesSwitches)
 const appClosesOverHttp = {
