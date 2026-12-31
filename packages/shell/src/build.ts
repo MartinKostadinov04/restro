@@ -201,10 +201,14 @@ function viewDietary(env: Env, code: DietaryLabel): ViewDietary {
   return { code, label: { text: env.strings.dietary[code], lang: env.strings.lang } }
 }
 
+/**
+ * A tag by its name in the page's language only; null without one, so it is on no item, in no
+ * badge and in no filter (D220). Every other text falls back (R3).
+ */
 function viewTag(env: Env, id: string): ViewTag | null {
   if (!has(env.snapshot.tags, id)) return null
   const tag = env.snapshot.tags[id as TagId]
-  const label = pickText(tag?.label, env.chain)
+  const label = pickText(tag?.label, [env.locale])
   return label === null ? null : { id: id as TagId, label, color: tag?.color ?? null }
 }
 

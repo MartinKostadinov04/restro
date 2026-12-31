@@ -22,6 +22,7 @@ import {
 import { TagChip } from '@/fields/tag-chip'
 import { cn } from '@/lib/utils'
 
+import { TagGap } from './tag-gap'
 import { beforeIdForDrop } from './tag-order'
 import type { TagRow } from './tags-data'
 
@@ -29,6 +30,8 @@ export interface TagListProps {
   readonly tags: readonly TagRow[]
   readonly names: (tag: TagRow) => string
   readonly counts: ReadonlyMap<TagId, number>
+  /** The languages guests don't see the tag in, as one text; null when they see it in all (D220). */
+  readonly lacking: (tag: TagRow) => string | null
   readonly selected: TagId | null
   readonly canEdit: boolean
   readonly onSelect: (id: TagId) => void
@@ -44,6 +47,7 @@ export function TagList({
   tags,
   names,
   counts,
+  lacking,
   selected,
   canEdit,
   onSelect,
@@ -72,23 +76,37 @@ export function TagList({
     )
   }
 
+  /** What a tag lacks, under its name. */
+  const gap = (tag: TagRow) => {
+    const languages = lacking(tag)
+    return languages === null ? null : (
+      <TagGap className="text-xs font-normal">{view('notTranslated', { languages })}</TagGap>
+    )
+  }
+
   const pick = (tag: TagRow) => (
     <Button
       type="button"
       variant="ghost"
-      className="h-auto min-h-9 min-w-0 flex-1 justify-between gap-2 px-2 phone:min-h-11"
+      className="h-auto min-h-9 min-w-0 flex-1 flex-col items-stretch justify-center gap-1 px-2 phone:min-h-11"
       aria-current={tag.id === selected ? 'true' : undefined}
       onClick={() => onSelect(tag.id)}
       data-testid="tag-pick"
     >
-      <TagChip color={tag.color} tagId={tag.id} className="min-w-0 shrink">
-        {names(tag)}
-      </TagChip>
-      <span className="shrink-0 text-xs font-normal text-muted-foreground">
-        {t('usedBy', { count: counts.get(tag.id) ?? 0 })}
+      <span className="flex min-w-0 items-center justify-between gap-2">
+        <TagChip color={tag.color} tagId={tag.id} className="min-w-0 shrink">
+          {names(tag)}
+        </TagChip>
+        <span className="shrink-0 text-xs font-normal text-muted-foreground">
+          {t('usedBy', { count: counts.get(tag.id) ?? 0 })}
+        </span>
       </span>
+      {gap(tag)}
     </Button>
   )
+
+  const option = (tag: TagRow) => `${names(tag)} (${counts.get(tag.id) ?? 0})`
+  const chosen = tags.find((tag) => tag.id === selected)
 
   // 8 px apart: on a touch screen the drag handle's hit area reaches 6 px past what is drawn.
   const row = 'flex min-w-0 items-center gap-2 rounded-lg border bg-card p-1'
@@ -119,14 +137,21 @@ export function TagList({
                 aria-label={view('chooseTag')}
                 data-testid="tag-select"
               >
-                <SelectValue placeholder={view('chooseTag')} />
+                {/* The name alone: what the tag lacks stands in the chosen tag below. */}
+                <SelectValue placeholder={view('chooseTag')}>
+                  {chosen ? option(chosen) : undefined}
+                </SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              {/* Never wider than the phone: what a tag lacks breaks into lines. */}
+              <SelectContent className="max-w-[calc(100vw-1.25rem)]">
                 <SelectGroup>
                   <SelectLabel>{t('title')}</SelectLabel>
                   {active.map((tag) => (
                     <SelectItem key={tag.id} value={tag.id} className="phone:min-h-11">
-                      {names(tag)} ({counts.get(tag.id) ?? 0})
+                      <span className="grid min-w-0 gap-1">
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{option(tag)}</span>
+                        {gap(tag)}
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -135,7 +160,7 @@ export function TagList({
                     <SelectLabel>{t('archivedTitle')}</SelectLabel>
                     {archived.map((tag) => (
                       <SelectItem key={tag.id} value={tag.id} className="phone:min-h-11">
-                        {names(tag)} ({counts.get(tag.id) ?? 0})
+                        {option(tag)}
                       </SelectItem>
                     ))}
                   </SelectGroup>

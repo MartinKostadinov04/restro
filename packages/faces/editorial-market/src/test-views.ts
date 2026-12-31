@@ -34,7 +34,7 @@ export function richFixture(locale: Locale = 'en_US'): Fixture {
     note: 'Photo cards and text rows, badges, dietary labels, tags, allergens, a sold-out dish (off the menu, D131).',
     snapshot: snapshotFromSpec({
       // French is a language of the menu but none of these texts is translated into it: a guest
-      // who asks for French reads every text in English, marked as such.
+      // who asks for French reads every text in English, marked as such, and sees no tag (D220).
       locales: { default: 'en_US', available: ['en_US', 'bg_BG', 'fr_FR'] },
       menuTitle: both('Late Menu', 'Късно меню'),
       layout: { default: 'two', guest_switch: true },

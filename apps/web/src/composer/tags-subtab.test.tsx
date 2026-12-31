@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Which languages the Tags view writes (D218 point 8): every listed one, so a tag is translated
-// before guests see the language.
+// before guests see the language. What it warns of (D220): only the ones guests see.
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -58,6 +58,7 @@ describe('a language guests do not see', () => {
   it('has its name field, and a name typed in it is saved', async () => {
     const user = userEvent.setup()
     renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue }), { locale: 'en' })
+    expect(screen.queryByTestId('tag-gap')).toBeNull()
     await user.click(screen.getByTestId('tag-names'))
     const panel = await screen.findByTestId('names-panel')
     const german = panel.querySelector('input[lang=de]') as HTMLInputElement
@@ -70,6 +71,17 @@ describe('a language guests do not see', () => {
         id: TAG,
         label: { bg_BG: 'Фирмено', de_DE: 'Spezialität' },
       }),
+    )
+  })
+
+  it('is warned of once guests see it', async () => {
+    const settings = { menu_languages: { shown: { bg_BG: true, de_DE: true }, from_till: [] } }
+    const seen = { ...venue, settings } as typeof venue
+    renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue: seen }), {
+      locale: 'en',
+    })
+    expect(within(screen.getByTestId('tag-row')).getByTestId('tag-gap').textContent).toBe(
+      'Not translated into German',
     )
   })
 })

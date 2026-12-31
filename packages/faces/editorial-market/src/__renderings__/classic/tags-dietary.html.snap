@@ -45,7 +45,6 @@
 </div>
 <div data-slot="item.tags" data-design-part="item.labels" class="rm-labels">
 <span>Фирмено</span>
-<span lang="en-US">Spicy</span>
 </div>
 <div data-slot="item.allergens" data-design-part="item.allergens" class="rm-allergens">
 <button type="button" aria-label="Алергени: Сулфити">

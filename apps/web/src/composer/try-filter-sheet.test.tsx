@@ -89,6 +89,30 @@ describe('the try-it sheet and the guest page', () => {
     expect(document.activeElement?.hasAttribute('data-filter-choice')).toBe(true)
   })
 
+  it('leave out a tag with no name in the language read (D220)', async () => {
+    const tags = Object.fromEntries(
+      Object.entries(snapshot.tags).map(([id, tag]) => [
+        id,
+        tag.label.en_US === 'Spicy' ? { ...tag, label: { bg_BG: 'Люто' } } : tag,
+      ]),
+    )
+    const lacking = { ...snapshot, tags }
+    actions.previewDraftAction.mockResolvedValue({ ok: true, snapshot: lacking, overlay })
+    const { sheet, unmount } = await inSheet([])
+    expect(within(sheet).getByRole('button', { name: 'Signature' })).toBeTruthy()
+    expect(within(sheet).queryByText(/Spicy|Люто/)).toBeNull()
+    unmount()
+
+    const user = userEvent.setup()
+    renderWithIntl(<DraftFace snapshot={lacking} overlay={overlay} scheme="light" />, {
+      locale: 'en',
+    })
+    await user.click(await screen.findByRole('button', { name: 'Filter the menu' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: 'Signature' })).toBeTruthy()
+    expect(screen.queryByText(/Spicy|Люто/)).toBeNull()
+  })
+
   it('says when no item guests can see has a tag or a diet', async () => {
     const items = Object.fromEntries(
       Object.entries(snapshot.items).map(([id, item]) => [id, { ...item, tags: [], dietary: [] }]),
