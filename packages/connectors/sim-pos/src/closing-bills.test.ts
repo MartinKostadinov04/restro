@@ -116,6 +116,15 @@ describe('the simulated POS closes an emptied bill', () => {
     expect(waiting.bill.state).toBe('open')
   })
 
+  it('refuses a bill with a payment on it, whatever its rows say', () => {
+    const { bill, call, empty } = sim(EMPTIES)
+    empty()
+    // The simulator takes payments only as it closes a bill, so the open bill is given one here.
+    bill.payments = [{ type: 'cash', amountMinor: 100, ref: null, by: 'w1', at: '' }]
+    expect(call(closeEmpty(bill))).toMatchObject({ ok: false, code: 'bill_not_empty' })
+    expect(bill.state).toBe('open')
+  })
+
   it('refuses a bill on another table than the one named, and one held on a terminal', () => {
     const { engine, bill, payment, call, empty } = sim(EMPTIES)
     empty()
@@ -197,6 +206,19 @@ describe('the simulated POS refuses to close a bill that changed since it was re
     expect(call(close(bill, asRead(bill)))).toMatchObject({ code: 'undefined_behaviour' })
     expect(bill.state).toBe('open')
     expect(call(close(bill))).toMatchObject({ ok: true })
+  })
+
+  it('takes a tip in the close only with the bill as it was read', () => {
+    const { bill, engine, call } = sim({ closeRefusesChangedBill: true, tipAsLine: true })
+    const article = engine.state.articles.find((a) => a.tip)?.id ?? ''
+    const tip = { article, amountMinor: 100, ref: null }
+    const payments = [{ type: null, amountMinor: total(bill) + 100 }]
+    const withTip = { ...close(bill), payments, tip } as SimCall
+    const rows = bill.rows.length
+    expect(call(withTip)).toMatchObject({ code: 'undefined_behaviour' })
+    const after = engine.state.bills.find((b) => b.id === bill.id)
+    expect(after).toMatchObject({ state: 'open', payments: [] })
+    expect(after?.rows).toHaveLength(rows)
   })
 })
 
