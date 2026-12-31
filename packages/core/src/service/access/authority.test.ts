@@ -416,11 +416,13 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
   describe('the bulk writers', () => {
     const filling = async (who: Person, ops: unknown[]) => {
       const scope = { venueId: here, menuId: menuOf[here] as NodeId }
-      const run = await startEnrichmentRun(world.app, world.tenantId, {
-        ...scope,
-        itemIds: [mine],
-        actor: `user:${who.userId}`,
-      } as Parameters<typeof startEnrichmentRun>[2])
+      // Opened by the seeds: what the person may do is asked of the write below.
+      const run = await startEnrichmentRun(
+        world.app,
+        world.tenantId,
+        { ...scope, itemIds: [mine], actor: 'system' },
+        seedAuthority(world.tenantId, 'fill', { venueId: here }),
+      )
       if (!run.ok) throw new Error(run.reason)
       return writeEnrichment(
         world.app,
