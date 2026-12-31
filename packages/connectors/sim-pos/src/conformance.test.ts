@@ -3,7 +3,8 @@
 // the kit's declared branches (several bills, first items open a bill, part quantities, who
 // entered a line, Restro's reference, bars, receipt numbers, training mode, a tip on close) run
 // too. Both profiles keep the tip switch off (Q41 is open); `pilot` runs once more with it on,
-// and once more closing one bill with several card payments read back (Q20, D160 §3, #541).
+// and once more closing one bill with several card payments read back (Q20, D160 §3, #541), and
+// once for each answer of D221's two facts: an emptied bill, and a bill changed since its reading.
 
 import { serviceConnectorSuite } from '@restro/core/connectors/testing'
 import { setupServer } from 'msw/node'
@@ -56,11 +57,34 @@ const severalOverHttp = {
   base: 'http://pilot-several.sim-pos.localhost',
   ...engineOf('pilot', severalSwitches),
 }
+// D221's two facts (#1465): the profiles declare neither.
+const closesItself = engineOf('pilot', { saysEmptiedBillCloses: true })
+const refusesChanged = engineOf('pilot', {
+  closeRefusesChangedBill: true,
+  tipAsLine: true,
+  receiptNumberOnClose: true,
+  readClosedBills: true,
+  prepaymentSale: true,
+  prepaymentDiscountOnClose: true,
+})
+const appClosesSwitches = {
+  emptiedBill: 'staysOpen',
+  closeEmptyBill: true,
+  closeRefusesChangedBill: true,
+  tipAsLine: true,
+  readClosedBills: true,
+} as const
+const appCloses = engineOf('pilot', appClosesSwitches)
+const appClosesOverHttp = {
+  base: 'http://pilot-closes.sim-pos.localhost',
+  ...engineOf('pilot', appClosesSwitches),
+}
 const server = setupServer(
   ...overHttp.flatMap(({ engine, base }) => simPosHandlers(engine, base)),
   ...simPosHandlers(tipOverHttp.engine, tipOverHttp.base),
   ...simPosHandlers(fileOverHttp.engine, fileOverHttp.base),
   ...simPosHandlers(severalOverHttp.engine, severalOverHttp.base),
+  ...simPosHandlers(appClosesOverHttp.engine, appClosesOverHttp.base),
 )
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterAll(() => server.close())
@@ -135,6 +159,39 @@ serviceConnectorSuite(
   }),
 )
 
+serviceConnectorSuite(
+  simPosHarness({
+    name: 'sim-pos pilot whose emptied bill closes by itself, in process',
+    engine: closesItself.engine,
+    clock: closesItself.clock,
+    transport: inProcessTransport(closesItself.engine),
+  }),
+)
+serviceConnectorSuite(
+  simPosHarness({
+    name: 'sim-pos pilot that refuses to close a changed bill, in process',
+    engine: refusesChanged.engine,
+    clock: refusesChanged.clock,
+    transport: inProcessTransport(refusesChanged.engine),
+  }),
+)
+serviceConnectorSuite(
+  simPosHarness({
+    name: 'sim-pos pilot whose emptied bill an outside app closes, in process',
+    engine: appCloses.engine,
+    clock: appCloses.clock,
+    transport: inProcessTransport(appCloses.engine),
+  }),
+)
+serviceConnectorSuite(
+  simPosHarness({
+    name: 'sim-pos pilot whose emptied bill an outside app closes, over HTTP',
+    engine: appClosesOverHttp.engine,
+    clock: appClosesOverHttp.clock,
+    transport: fetchTransport(appClosesOverHttp.base, { env: 'test' }),
+  }),
+)
+
 const wide = engineOf('pilot', {
   billsPerTable: 'several',
   firstItemsOpenBill: true,
@@ -149,6 +206,9 @@ const wide = engineOf('pilot', {
   trainingMode: true,
   tipAsLine: true,
   severalPaymentsPerClose: true,
+  emptiedBill: 'staysOpen',
+  closeEmptyBill: true,
+  closeRefusesChangedBill: true,
 })
 serviceConnectorSuite(
   simPosHarness({

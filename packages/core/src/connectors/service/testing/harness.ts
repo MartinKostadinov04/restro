@@ -76,6 +76,12 @@ export interface ReadHarness {
   readonly now?: () => Date
 }
 
+/**
+ * A change staff make to an open bill that leaves its total alone: a line added at 0.00, or one
+ * line taken off and another put on for the same amount.
+ */
+export type BillChange = 'free_line' | 'swapped_line'
+
 /** A waiter at the POS's front end, setting up what each write check needs. */
 export interface WaiterDriver {
   /** A table with no open POS bill. */
@@ -91,6 +97,12 @@ export interface WaiterDriver {
   paymentTable(): Promise<PosRef | null>
   /** Closes the bill right before the connector's next write lands, where the harness can. */
   closeBillBeforeNextWrite?(bill: PosRef): void
+  /**
+   * Staff change the bill right before the connector's next write lands: after anything the
+   * connector read, so only the POS itself can notice. A harness whose connector declares
+   * `closeRefusesChangedBill` or `closeEmptyBill` must have it: those checks fail without it.
+   */
+  changeBillBeforeNextWrite?(bill: PosRef, change: BillChange): void
   /**
    * A closed POS bill as the till shows it: its lines and its total, null where it is not closed.
    * The tip check needs it where `recordTipOnClose` is declared (D127); the interface reads no

@@ -26,6 +26,17 @@ import {
   tableFailedPartCheck,
 } from './checks-read'
 import {
+  changedBillCheck,
+  changedBillUndeclaredCheck,
+  closeBillWithLinesCheck,
+  closeEmptyBillAgainCheck,
+  closeEmptyBillCheck,
+  closeEmptyBillNoAnswerCheck,
+  closeEmptyBillWrongTableCheck,
+  emptiedBillCheck,
+  ownTableCloseCheck,
+} from './checks-close'
+import {
   advanceOnCloseCheck,
   closedBillCheck,
   electronicReceiptCheck,
@@ -175,6 +186,48 @@ export function serviceConnectorSuite(harness: WriteHarness): void {
       check(
         "one payment over several tables: each table's picks join the payment's bill, and each line goes back to its own table",
         groupIsolateCheck,
+        harness,
+      )
+    }
+    check(
+      "a whole bill is paid and closed on the guests' own table, and a second close is refused",
+      ownTableCloseCheck,
+      harness,
+    )
+    if (harness.connector.capabilities.closeRefusesChangedBill) {
+      check(
+        'a close with the bill as read is refused bill_changed after any change, nothing closed or recorded',
+        changedBillCheck,
+        harness,
+      )
+    } else {
+      check(
+        'a close with the bill as read is refused not_supported before any write (closeRefusesChangedBill undeclared)',
+        changedBillUndeclaredCheck,
+        harness,
+      )
+    }
+    check(
+      'an emptied bill does what is declared: closes by itself, or stays open and empty until closed',
+      emptiedBillCheck,
+      harness,
+    )
+    if (harness.connector.capabilities.closeEmptyBill) {
+      check('an empty bill closes, with no payment and no receipt', closeEmptyBillCheck, harness)
+      check('closing a bill already closed is done', closeEmptyBillAgainCheck, harness)
+      check(
+        'a bill with lines, one at 0.00 included, is refused bill_not_empty and left as it was',
+        closeBillWithLinesCheck,
+        harness,
+      )
+      check(
+        'an empty bill is not closed for another table than its own',
+        closeEmptyBillWrongTableCheck,
+        harness,
+      )
+      check(
+        'closing an empty bill with no answer is unknown, a reading tells the truth, and again is done',
+        closeEmptyBillNoAnswerCheck,
         harness,
       )
     }

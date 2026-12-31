@@ -22,10 +22,10 @@ import {
   type PosBill,
   readingSchema,
   type TableBills,
-  type WriteOutcome,
   writeOutcomeSchema,
 } from '../schemas'
 import { chooseTargetBill, type TargetBill } from '../target-bill'
+import { describe, findBill, HOUR, outcomeProblems, readComplete } from './check-helpers'
 import { type Check, kitContext, timed } from './checks-read'
 import { KIT_MARGIN_MS, KIT_TIMINGS, type WriteHarness } from './harness'
 
@@ -34,8 +34,6 @@ const IsolateOutcomeSchema = writeOutcomeSchema(IsolateLinesResultSchema)
 const CloseOutcomeSchema = writeOutcomeSchema(PayAndCloseResultSchema)
 const UndoOutcomeSchema = writeOutcomeSchema(EmptyResultSchema)
 const IsolatedReadingSchema = readingSchema(IsolatedBillSchema)
-
-const HOUR = 3_600_000
 
 /** The kit's service day: it started two hours before the harness's now. */
 function serviceDayStart(harness: WriteHarness): Date {
@@ -54,20 +52,6 @@ async function addRequest(
     serviceDayStartsAt: serviceDayStart(harness).toISOString(),
     excludeBills: [...excludeBills],
   }
-}
-
-async function readComplete(harness: WriteHarness, table: PosRef): Promise<TableBills | string> {
-  const reading = await harness.connector.readTable(kitContext(harness), table)
-  return reading.complete ? reading.value : `the table read incomplete: ${reading.reason}`
-}
-
-function outcomeProblems(
-  schema: { safeParse(v: unknown): { success: boolean; error?: unknown } },
-  label: string,
-  outcome: unknown,
-): string[] {
-  const parsed = schema.safeParse(outcome)
-  return parsed.success ? [] : [`${label} does not match its schema: ${String(parsed.error)}`]
 }
 
 /**
@@ -134,10 +118,6 @@ async function targetCheck(
     }
   }
   return problems
-}
-
-function describe(outcome: WriteOutcome<unknown>): string {
-  return outcome.kind === 'refused' ? `refused ${outcome.refusal.code}` : outcome.kind
 }
 
 /** An empty table: open a POS bill where "first items open a bill", else `needs_first_item`. */
@@ -262,8 +242,6 @@ const total = (bills: TableBills | null) =>
   bills === null ? 0 : bills.bills.reduce((sum, bill) => sum + bill.totalMinor, 0)
 const lineKey = (line: BillLine) => `${line.item?.pos ?? '-'}|${line.quantity}|${line.amountMinor}`
 const keys = (lines: readonly BillLine[]) => lines.map(lineKey).sort()
-const findBill = (bills: TableBills, ref: PosRef): PosBill | undefined =>
-  bills.bills.find((bill) => samePosRef(bill.ref, ref))
 
 interface PaymentSetUp {
   readonly table: PosRef
