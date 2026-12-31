@@ -5,8 +5,8 @@
 // when the payment is older than any payment can take. The POS sends the receipt itself, or
 // returns its file and Restro sends it unchanged through a fake sender; where no electronic
 // receipt reached the guest, the waiter brings paper.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import {
   DEFAULT_ORDERING_SETTINGS,
   hashTableCode,
@@ -25,6 +25,7 @@ import {
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import {
   forgetGuestCodes,
   GUEST_LIMITS,
@@ -186,7 +187,7 @@ describe.skipIf(!hasDatabase).each([
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,
       source: { halls: null, bars: null, paymentTables: ['PM1', 'PM2'] },
     })

@@ -394,7 +394,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
       for (const table of await listVenueTables(world.pool, world.tenantId, world.venueId)) {
         const issued = await issueTableToken(
           world.pool,
-          world.tenantId,
+          seedAuthority(world.tenantId),
           table.id,
           world.publicKeyText,
         )

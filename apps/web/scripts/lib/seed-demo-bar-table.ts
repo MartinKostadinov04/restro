@@ -188,7 +188,7 @@ export async function seedDemoBarTable(
 
     // Table 1, as the simulator's floor reading gives it, written as the worker's `floor-read` does.
     const run = await startJobRun(pool, tenantId, { kind: 'floor_read', ...demo })
-    const floor = await applyFloor(pool, tenantId, {
+    const floor = await applyFloor(pool, seedAuthority(tenantId, 'floor'), {
       integrationId: demo.integrationId,
       bid: DEMO_BAR_BID,
       jobId: run.id,

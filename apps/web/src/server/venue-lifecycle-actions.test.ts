@@ -17,6 +17,7 @@ import {
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -111,7 +112,7 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
     )
     const codes: string[] = []
     for (const table of await listVenueTables(getPool(), tenant, made.venue.id)) {
-      const issued = await issueTableToken(getPool(), tenant, table.id, publicKey)
+      const issued = await issueTableToken(getPool(), seedAuthority(tenant), table.id, publicKey)
       if (!issued.ok) throw new Error(issued.reason)
       // A code's file is named after its hash, which is what a retired list carries (#70).
       codes.push(issued.table.codeHash ?? '')

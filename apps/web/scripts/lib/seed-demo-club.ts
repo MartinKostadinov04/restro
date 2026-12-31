@@ -345,7 +345,7 @@ async function seedFloor(
   integrationId: IntegrationId,
 ): Promise<void> {
   const floor = loadDemoClubFloor()
-  await setFloorSource(pool, tenantId, {
+  await setFloorSource(pool, seedAuthority(tenantId), {
     venueId,
     source: {
       halls: null,
@@ -354,7 +354,7 @@ async function seedFloor(
     },
   })
   const run = await startJobRun(pool, tenantId, { kind: 'floor_read', integrationId, venueId })
-  const applied = await applyFloor(pool, tenantId, {
+  const applied = await applyFloor(pool, seedAuthority(tenantId, 'floor'), {
     integrationId,
     bid: DEMO_BID,
     jobId: run.id,
@@ -683,7 +683,7 @@ export async function seedDemoClub(
   await enrich(pool, tenantId, menuCounts.itemsByArticle)
 
   // A code for every Table that takes orders, and the files the guest page reads them from.
-  const issued = await issueAllTableTokens(pool, tenantId, venueId, sealKey)
+  const issued = await issueAllTableTokens(pool, seedAuthority(tenantId), venueId, sealKey)
   if (!('ok' in issued) || !issued.ok) {
     throw new Error(`the club's table codes were refused: ${JSON.stringify(issued)}`)
   }

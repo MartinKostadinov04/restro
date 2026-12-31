@@ -5,6 +5,7 @@
 // instance is refused in production; a table whose place the POS no longer lists is neither queued
 // nor read (#941); and (rule 6) no fault plan that makes a reading partial ends
 // a sitting or changes the bill a phone sees: every plan of the simulator's read faults is tried.
+
 import { type IntegrationId, newId, type VenueId } from '@restro/core'
 import {
   createIntegration,
@@ -14,6 +15,7 @@ import {
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { createSimServer, ManualClock, type SimServer } from '@restro/sim-pos'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -82,7 +84,7 @@ describe.skipIf(!hasDatabase)('the table reading job', () => {
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,
       source: { halls: null, bars: null, paymentTables: [] },
     })

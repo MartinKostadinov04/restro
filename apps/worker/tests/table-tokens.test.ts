@@ -7,10 +7,10 @@
 //   - it is idempotent: a second run puts nothing;
 //   - a full pull that concludes a table deleted takes its code off and queues this job with the
 //     code's hash, so the file goes too; a table that is only missing keeps its code.
+
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import {
   LocalPublishStore,
   type PublishPutOptions,
@@ -27,6 +27,7 @@ import {
   setTableName,
   tableLabel,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type { Job } from 'pg-boss'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -137,7 +138,12 @@ describe.skipIf(!hasDatabase)('the table code files', () => {
     const listed = await tables()
     expect(listed.length).toBe(fake.places.length)
     expect(
-      await issueAllTableTokens(world.pool, world.tenantId, world.venueId, world.publicKeyText),
+      await issueAllTableTokens(
+        world.pool,
+        seedAuthority(world.tenantId),
+        world.venueId,
+        world.publicKeyText,
+      ),
     ).toMatchObject({ ok: true })
     await runTokenJob()
     const coded = (await tables()).filter((table) => table.codeHash !== null)
@@ -170,7 +176,7 @@ describe.skipIf(!hasDatabase)('the table code files', () => {
     // A manager's name replaces barsy's number on the guest page, and only that file changes.
     const first = coded[0]
     if (!first) throw new Error('no coded table')
-    await setTableName(world.pool, world.tenantId, first.id, 'VIP 3')
+    await setTableName(world.pool, seedAuthority(world.tenantId), first.id, 'VIP 3')
     await runTokenJob()
     expect(store.puts).toEqual([`t/${first.codeHash}.json`])
     expect(await readTableTokenFile(store, first.codeHash as string)).toMatchObject({
@@ -180,7 +186,12 @@ describe.skipIf(!hasDatabase)('the table code files', () => {
 
   it('writes every file again, with the new slug and the same public code, after a venue rename', async () => {
     await pull()
-    await issueAllTableTokens(world.pool, world.tenantId, world.venueId, world.publicKeyText)
+    await issueAllTableTokens(
+      world.pool,
+      seedAuthority(world.tenantId),
+      world.venueId,
+      world.publicKeyText,
+    )
     await runTokenJob()
     const coded = (await tables()).filter((table) => table.codeHash !== null)
     expect(coded.length).toBeGreaterThan(0)
@@ -200,15 +211,25 @@ describe.skipIf(!hasDatabase)('the table code files', () => {
 
   it('removes the files of retired codes: a turned-off table and a table given a new code', async () => {
     await pull()
-    await issueAllTableTokens(world.pool, world.tenantId, world.venueId, world.publicKeyText)
+    await issueAllTableTokens(
+      world.pool,
+      seedAuthority(world.tenantId),
+      world.venueId,
+      world.publicKeyText,
+    )
     await runTokenJob()
     const [a, b] = (await tables()).filter((table) => table.codeHash !== null)
     if (!a || !b) throw new Error('need two coded tables')
 
-    const off = await retireTableToken(world.pool, world.tenantId, a.id)
+    const off = await retireTableToken(world.pool, seedAuthority(world.tenantId), a.id)
     // A new code for b: its old one off, then a fresh one (what a re-issue does, in one step).
-    const bOff = await retireTableToken(world.pool, world.tenantId, b.id)
-    const renewed = await issueTableToken(world.pool, world.tenantId, b.id, world.publicKeyText)
+    const bOff = await retireTableToken(world.pool, seedAuthority(world.tenantId), b.id)
+    const renewed = await issueTableToken(
+      world.pool,
+      seedAuthority(world.tenantId),
+      b.id,
+      world.publicKeyText,
+    )
     if (!off.ok || !bOff.ok || !renewed.ok) throw new Error('the writers refused')
     await runTokenJob([...off.retired, ...bOff.retired])
 
@@ -225,7 +246,12 @@ describe.skipIf(!hasDatabase)('the table code files', () => {
 
   it('never removes the file of a code that is active, whatever the job names', async () => {
     await pull()
-    await issueAllTableTokens(world.pool, world.tenantId, world.venueId, world.publicKeyText)
+    await issueAllTableTokens(
+      world.pool,
+      seedAuthority(world.tenantId),
+      world.venueId,
+      world.publicKeyText,
+    )
     await runTokenJob()
     const active = (await tables()).find((table) => table.codeHash !== null)
     if (!active) throw new Error('no coded table')
@@ -250,7 +276,12 @@ describe.skipIf(!hasDatabase)('the table code files', () => {
   describe('a full pull that finds a table gone', () => {
     it('keeps the code of a missing table, retires the code of a deleted one and queues the job with its hash', async () => {
       await pull()
-      await issueAllTableTokens(world.pool, world.tenantId, world.venueId, world.publicKeyText)
+      await issueAllTableTokens(
+        world.pool,
+        seedAuthority(world.tenantId),
+        world.venueId,
+        world.publicKeyText,
+      )
       await runTokenJob()
       const before = await tables()
       const gone = before.find((table) => table.codeHash !== null)
@@ -310,7 +341,12 @@ describe.skipIf(!hasDatabase)('the table code files', () => {
 
     it('queues the job when barsy renames a table, so the guest page follows (unless it has its own name)', async () => {
       await pull()
-      await issueAllTableTokens(world.pool, world.tenantId, world.venueId, world.publicKeyText)
+      await issueAllTableTokens(
+        world.pool,
+        seedAuthority(world.tenantId),
+        world.venueId,
+        world.publicKeyText,
+      )
       await runTokenJob()
       const coded = (await tables()).filter((table) => table.codeHash !== null)
       const target = coded[0]
@@ -334,7 +370,12 @@ describe.skipIf(!hasDatabase)('the table code files', () => {
 
     it('queues nothing when no table changed', async () => {
       await pull()
-      await issueAllTableTokens(world.pool, world.tenantId, world.venueId, world.publicKeyText)
+      await issueAllTableTokens(
+        world.pool,
+        seedAuthority(world.tenantId),
+        world.venueId,
+        world.publicKeyText,
+      )
       world.enqueued.length = 0
       await pull()
       expect(tableJobs()).toEqual([])

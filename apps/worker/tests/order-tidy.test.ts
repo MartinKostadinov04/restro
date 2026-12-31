@@ -1,8 +1,8 @@
 // The idle order job (#75) on Postgres: an order nobody touched for the idle time is set aside as
 // the table's earlier order, once; an order still in use and a table with no open sitting are left
 // alone, so a run that races a phone changes nothing; a table that throws is skipped, not the run.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import {
   DEFAULT_GUEST_FEATURES,
   DEFAULT_ORDERING_SETTINGS,
@@ -11,6 +11,7 @@ import {
   serviceDate,
 } from '@restro/core'
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { forgetGuestCodes, guestAct, guestState } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -159,10 +160,14 @@ describe.skipIf(!hasDatabase)('the idle order job', () => {
       item,
       tenantId,
     ])
-    const area = await createArea(pool, tenantId, venue.id, 'Hall')
+    const area = await createArea(pool, seedAuthority(tenantId), venue.id, 'Hall')
     if (!area.ok) throw new Error(area.reason)
     for (const number of ['1', '2', '3', '4']) {
-      const table = await createTable(pool, tenantId, { areaId: area.area.id, name: null, number })
+      const table = await createTable(pool, seedAuthority(tenantId), {
+        areaId: area.area.id,
+        name: null,
+        number,
+      })
       if (!table.ok) throw new Error(table.reason)
       tables.push(table.table.id)
       const code = `tidy${randomUUID().replaceAll('-', '')}`

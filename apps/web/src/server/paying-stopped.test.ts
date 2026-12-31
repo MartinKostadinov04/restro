@@ -3,10 +3,11 @@
 // drawn, in both languages. The phone says "nothing was charged" only once Restro's own "capture
 // stopped" record exists or the payment ended without a charge, and "being checked" until then.
 // Needs a real Postgres; no provider and no POS is called.
-import { randomBytes, randomUUID } from 'node:crypto'
 
+import { randomBytes, randomUUID } from 'node:crypto'
 import { hashTableCode, newId, serviceDate } from '@restro/core'
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, forgetGuestCodes, hashPaymentHandle } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import {
@@ -163,9 +164,9 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
     const venue = await provisionVenue(app, tenantId, { name: slug, slug })
     venueId = venue.id
     night = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
-    const area = await createArea(app, tenantId, venueId, 'Hall')
+    const area = await createArea(app, seedAuthority(tenantId), venueId, 'Hall')
     if (!area.ok) throw new Error('area refused')
-    const made = await createTable(app, tenantId, {
+    const made = await createTable(app, seedAuthority(tenantId), {
       areaId: area.area.id,
       name: 'Table 1',
       number: '1',

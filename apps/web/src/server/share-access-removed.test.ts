@@ -2,10 +2,11 @@
 // from the real commands to the guest's screen: one card was charged, one was refused, the bill was
 // never paid. The guest whose card was charged reads "checking", never "Paid", and a reload says
 // the same (D72). Needs a real Postgres.
-import { randomBytes, randomUUID } from 'node:crypto'
 
+import { randomBytes, randomUUID } from 'node:crypto'
 import { hashTableCode, newId, serviceDate } from '@restro/core'
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, guestShare, hashPaymentHandle } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { GuestShareAnswerSchema, shareScreen } from '@restro/shell'
@@ -34,7 +35,7 @@ describe.skipIf(!hasDatabase)('a group payment whose account the venue removed R
     const venue = await provisionVenue(app, tenantId, { name: slug, slug })
     venueId = venue.id
     night = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
-    const area = await createArea(app, tenantId, venueId, 'Hall')
+    const area = await createArea(app, seedAuthority(tenantId), venueId, 'Hall')
     if (!area.ok) throw new Error('area refused')
     areaId = area.area.id
     await owner.query(
@@ -78,7 +79,11 @@ describe.skipIf(!hasDatabase)('a group payment whose account the venue removed R
 
   /** A table whose bill three guests shared: one card charged, one refused, one still held. */
   async function shared(number: string) {
-    const made = await createTable(app, tenantId, { areaId, name: `Table ${number}`, number })
+    const made = await createTable(app, seedAuthority(tenantId), {
+      areaId,
+      name: `Table ${number}`,
+      number,
+    })
     if (!made.ok) throw new Error('table refused')
     const tableId = made.table.id
     const code = `code${randomUUID().replaceAll('-', '')}`

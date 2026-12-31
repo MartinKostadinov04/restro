@@ -5,6 +5,7 @@
 // venue's staff and Restro's team (one alert) only from 30 minutes before opening, and does nothing on a
 // closed night. The probes go to a fake connector: what a POS answers is the connector tests'
 // business.
+
 import {
   DEFAULT_ORDERING_SETTINGS,
   type IntegrationId,
@@ -22,6 +23,7 @@ import {
   provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -103,11 +105,11 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
     async function venueWithOpenTables(name: string, hours: unknown, count: number) {
       const venue = await provisionVenue(pool, tenantId, { name, slug: testSlug('close') })
       await setOrdering(venue.id, hours)
-      const area = await createArea(pool, tenantId, venue.id, 'Hall')
+      const area = await createArea(pool, seedAuthority(tenantId), venue.id, 'Hall')
       if (!area.ok) throw new Error(area.reason)
       const sittings: string[] = []
       for (let n = 1; n <= count; n++) {
-        const table = await createTable(pool, tenantId, {
+        const table = await createTable(pool, seedAuthority(tenantId), {
           areaId: area.area.id,
           name: null,
           number: String(n),

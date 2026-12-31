@@ -197,7 +197,7 @@ async function main(): Promise<void> {
   await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
   const mapped = await mapBarsyVenue(pool, tenantId, integrationId, 1, venueId)
   if (!mapped.ok) throw new Error('the venue could not be mapped to the simulated POS')
-  await setFloorSource(pool, tenantId, {
+  await setFloorSource(pool, seedAuthority(tenantId), {
     venueId,
     // PM1 and PM2 are the payment tables the route moves a payment's lines to (#111).
     source: { halls: null, bars: null, paymentTables: ['PM1', 'PM2'] },

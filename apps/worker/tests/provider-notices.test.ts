@@ -5,8 +5,8 @@
 // leave the notice for the next run, and a provider this worker does not have is not read at all.
 // Notices that keep waiting never hide newer ones: a run pages past them, and goes on next time
 // from where its cap stopped it.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import {
   newId,
   type PaymentProvider,
@@ -16,6 +16,7 @@ import {
   providerRef,
 } from '@restro/core'
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { recordProviderNotice } from '@restro/core/service/notices'
 import { createPool, type DbPool } from '@restro/db'
 import { SIM_PAY_KIND } from '@restro/sim-pay'
@@ -99,9 +100,9 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
     )
     const venue = await provisionVenue(pool, tenantId, { name: 'Club', slug: testSlug('notice') })
     venueId = venue.id
-    const area = await createArea(pool, tenantId, venueId, 'Hall')
+    const area = await createArea(pool, seedAuthority(tenantId), venueId, 'Hall')
     if (!area.ok) throw new Error('no area')
-    const table = await createTable(pool, tenantId, {
+    const table = await createTable(pool, seedAuthority(tenantId), {
       areaId: area.area.id,
       name: null,
       number: '1',

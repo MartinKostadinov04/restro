@@ -26,11 +26,12 @@
 // under test is the only thing that should use the app role). Like `db:seed:dev` this refuses to
 // run unless NODE_ENV is development and the database is on this machine. The PIN pepper is the
 // test servers' (STAFF_PIN_PEPPER).
-import { createHmac } from 'node:crypto'
 
+import { createHmac } from 'node:crypto'
 import { DEFAULT_ORDERING_SETTINGS, newId, serviceDate } from '@restro/core'
 import { createArea, createTable, provisionVenue } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
@@ -190,10 +191,10 @@ async function seed(): Promise<void> {
 
     // Tables: six, in a hall of their own, two bars.
     if (Object.keys(await tableIds(owner, tenantId)).length === 0) {
-      const area = await createArea(pool, tenantId, venueId, 'Hall')
+      const area = await createArea(pool, seedAuthority(tenantId), venueId, 'Hall')
       if (!area.ok) throw new Error(`area refused: ${JSON.stringify(area)}`)
       for (const number of ['1', '2', '3', '4', '5', '6']) {
-        const table = await createTable(pool, tenantId, {
+        const table = await createTable(pool, seedAuthority(tenantId), {
           areaId: area.area.id,
           name: null,
           number,

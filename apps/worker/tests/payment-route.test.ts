@@ -28,8 +28,8 @@
 // after the call, leaves a payment the recovery's pass alone brings to captured, released or
 // unconfirmed. A hold that runs out while its payment waits for a table or a manager's answer
 // settles `released`, reason `expired`, and the open questions close.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import {
   DEFAULT_ORDERING_SETTINGS,
   hashTableCode,
@@ -52,6 +52,7 @@ import {
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
   BUDGET_WAIT_MS,
@@ -300,7 +301,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,
       source: { halls: null, bars: null, paymentTables: ['PM1', 'PM2'] },
     })

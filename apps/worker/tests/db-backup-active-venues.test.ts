@@ -1,8 +1,10 @@
 // Which venues the hourly backup counts as in service (#1346), on Postgres: a table staff opened by
 // hand outside opening hours counts its venue, hours set or not, until the next closing. The dump
 // itself is in db-backup.test.ts, which needs the PostgreSQL client tools; this file does not.
+
 import { DEFAULT_ORDERING_SETTINGS, newId } from '@restro/core'
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -60,9 +62,9 @@ describe.skipIf(!hasDatabase)('a venue with a table staff opened by hand (#1346)
       `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
       [venue.id, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, serviceHours: hours })],
     )
-    const area = await createArea(pool, tenantId, venue.id, 'Hall')
+    const area = await createArea(pool, seedAuthority(tenantId), venue.id, 'Hall')
     if (!area.ok) throw new Error(area.reason)
-    const table = await createTable(pool, tenantId, {
+    const table = await createTable(pool, seedAuthority(tenantId), {
       areaId: area.area.id,
       name: null,
       number: '1',

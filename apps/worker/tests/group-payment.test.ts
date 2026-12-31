@@ -8,8 +8,8 @@
 // one way. A capture refused three times raises the owners' alert with that hold's amount. Without
 // the POS's several card payments on one close, sharing is not offered. Only the simulator is ever
 // called (rule 7).
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import {
   DEFAULT_ORDERING_SETTINGS,
   DEFAULT_PAY_FIRST_SETTINGS,
@@ -33,6 +33,7 @@ import {
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import {
   alertMessage,
   applyService,
@@ -282,7 +283,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,
       source: { halls: null, bars: null, paymentTables: ['PM1', 'PM2'] },
     })

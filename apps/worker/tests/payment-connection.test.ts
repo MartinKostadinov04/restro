@@ -6,8 +6,8 @@
 // venue's owners and managers; reconnecting brings paying back; and a disconnect is refused while a
 // payment is not final. The permission and the sign-in of the last 15 minutes are checked before
 // the provider is asked anything, and no provider id or key is in what the web app gets back.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import {
   newId,
   type PaymentProvider,
@@ -17,6 +17,7 @@ import {
   readAccountChecks,
 } from '@restro/core'
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, loadPayingConnection } from '@restro/core/service'
 import { recordProviderNotice } from '@restro/core/service/notices'
 import { createPool, type DbPool, withTenant } from '@restro/db'
@@ -97,9 +98,9 @@ describe.skipIf(!hasDatabase)('connecting a venue’s payment account (simulated
       `update restro.venues set settings = settings || '{"legalDetails":{"name":"Club EOOD","eik":"123456789","address":"Sofia, 1 Vitosha Blvd","privacyUrl":"https://club.example/privacy"}}'::jsonb where id = $1`,
       [venueId],
     )
-    const area = await createArea(pool, tenantId, venueId, 'Hall')
+    const area = await createArea(pool, seedAuthority(tenantId), venueId, 'Hall')
     if (!area.ok) throw new Error('no area')
-    const table = await createTable(pool, tenantId, {
+    const table = await createTable(pool, seedAuthority(tenantId), {
       areaId: area.area.id,
       name: null,
       number: '1',

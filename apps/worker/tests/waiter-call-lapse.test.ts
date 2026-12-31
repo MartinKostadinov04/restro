@@ -1,10 +1,11 @@
 // The waiter-call lapse (#81) on Postgres: a call nobody answered in the venue's time lapses once,
 // a live call is left alone, a call whose sitting ended lapses at once, and a call that throws is
 // skipped, not the run.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { DEFAULT_ORDERING_SETTINGS, hashTableCode, newId, serviceDate } from '@restro/core'
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { forgetGuestCodes, guestAct } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -87,10 +88,14 @@ describe.skipIf(!hasDatabase)('the waiter-call lapse job', () => {
         }),
       ],
     )
-    const area = await createArea(pool, tenantId, venue.id, 'Hall')
+    const area = await createArea(pool, seedAuthority(tenantId), venue.id, 'Hall')
     if (!area.ok) throw new Error(area.reason)
     for (const number of ['1', '2', '3', '4']) {
-      const table = await createTable(pool, tenantId, { areaId: area.area.id, name: null, number })
+      const table = await createTable(pool, seedAuthority(tenantId), {
+        areaId: area.area.id,
+        name: null,
+        number,
+      })
       if (!table.ok) throw new Error(table.reason)
       tables.push(table.table.id)
       const code = `lapse${randomUUID().replaceAll('-', '')}`

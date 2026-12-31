@@ -6,6 +6,7 @@
 // sent order again and never moves the sent order back to Added. A reading that shows other changes too
 // (a waiter's sent order), a partial reading and a reading after the service day concluded nothing
 // (rule 6).
+
 import { type IntegrationId, newId, serviceDate, type VenueId } from '@restro/core'
 import {
   createIntegration,
@@ -15,6 +16,7 @@ import {
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { createSimServer, ManualClock, type SimServer } from '@restro/sim-pos'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -105,7 +107,7 @@ describe.skipIf(!hasDatabase)('the late landing of an Unconfirmed sent order', (
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,
       source: { halls: null, bars: null, paymentTables: [] },
     })

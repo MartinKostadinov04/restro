@@ -6,15 +6,16 @@
 //   - the reveal (`revealTableCodes`) opens the sealed copies for an owner signed in to the
 //     venue's organisation, writes one `record` Log entry, and refuses anyone else; it opens a
 //     staff PIN the same way, for a sign-in of the last 15 minutes (#72).
+
 import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import { LocalPublishStore, readTableTokenFile, tableTokenPath } from '@restro/assets'
 import { JOB_NAMES, newId } from '@restro/core'
 import { issueAllTableTokens, listVenueTables, sealPlainTableCodes } from '@restro/core/apply'
 import { openTableCode } from '@restro/core/seal-open'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService } from '@restro/core/service'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -60,7 +61,12 @@ describe.skipIf(!hasDatabase)('table codes stored in plain before #70', () => {
       integrationId: world.integrationId,
       venueId: world.venueId,
     })
-    await issueAllTableTokens(world.pool, world.tenantId, world.venueId, world.publicKeyText)
+    await issueAllTableTokens(
+      world.pool,
+      seedAuthority(world.tenantId),
+      world.venueId,
+      world.publicKeyText,
+    )
   })
   afterEach(async () => {
     await world.query('delete from restro.log_entries where tenant_id = $1', [world.tenantId])
@@ -148,7 +154,13 @@ describe.skipIf(!hasDatabase)('table codes stored in plain before #70', () => {
     const [legacy] = await legacyCodes(1)
     if (!legacy) throw new Error('no legacy code')
     // A run that died right after step 1.
-    expect(await sealPlainTableCodes(world.pool, world.tenantId, world.keys.publicKey)).toBe(1)
+    expect(
+      await sealPlainTableCodes(
+        world.pool,
+        seedAuthority(world.tenantId, 'upkeep'),
+        world.keys.publicKey,
+      ),
+    ).toBe(1)
     const half = await rowOf(legacy.tableId)
     expect(half?.qr_token).toBe(legacy.code)
     expect(half?.qr_code_sealed).toMatch(/^rs1\./)

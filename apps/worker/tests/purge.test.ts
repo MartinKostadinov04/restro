@@ -245,7 +245,12 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
       ],
       { pagesOk: [true] },
     )
-    await issueAllTableTokens(world.pool, world.tenantId, world.venueId, world.publicKeyText)
+    await issueAllTableTokens(
+      world.pool,
+      seedAuthority(world.tenantId),
+      world.venueId,
+      world.publicKeyText,
+    )
     const tokens = (await listVenueTables(world.pool, world.tenantId, world.venueId)).map(
       (table) => table.codeHash as string,
     )
@@ -428,18 +433,25 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     expect(await countOf('menus', 'id = $1', [live])).toBe(1)
 
     // A hand-made table, coded, deleted: purged once it waited 30 days; its code is tombstoned.
-    const area = await createArea(world.pool, world.tenantId, venueId, 'Garden')
+    const area = await createArea(world.pool, seedAuthority(world.tenantId), venueId, 'Garden')
     if (!area.ok) throw new Error('no area')
-    const table = await createTable(world.pool, world.tenantId, {
+    const table = await createTable(world.pool, seedAuthority(world.tenantId), {
       areaId: area.area.id,
       name: null,
       number: '9',
     })
     if (!table.ok) throw new Error('no table')
-    await issueAllTableTokens(world.pool, world.tenantId, venueId, world.publicKeyText)
+    await issueAllTableTokens(
+      world.pool,
+      seedAuthority(world.tenantId),
+      venueId,
+      world.publicKeyText,
+    )
     const [coded] = await listVenueTables(world.pool, world.tenantId, venueId)
     const token = coded?.codeHash as string
-    expect(await deleteTable(world.pool, world.tenantId, table.table.id)).toMatchObject({
+    expect(
+      await deleteTable(world.pool, seedAuthority(world.tenantId), table.table.id),
+    ).toMatchObject({
       ok: true,
       retired: [token],
     })
