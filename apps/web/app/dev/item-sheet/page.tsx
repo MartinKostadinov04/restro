@@ -8,6 +8,7 @@ import { getTranslations } from 'next-intl/server'
 import { LocaleToggle } from '@/components/locale-toggle'
 import { Button } from '@/components/ui/button'
 import { getAssetStore } from '@/server/assets'
+import { menuToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { loadItemSheet } from '@/server/item-sheet/service'
 import { requireTenant } from '@/server/session'
@@ -48,9 +49,10 @@ export default async function DevItemSheetPage({ searchParams }: PageProps<'/dev
         .limit(MAX_ITEMS),
     )
     const store = await getAssetStore()
+    const see = await menuToShow(venue.id)
     for (const row of rows) {
       const sheet = await loadItemSheet(
-        { pool: getPool(), tenantId: organization.id, venueId: venue.id, itemId: row.id },
+        { pool: getPool(), tenantId: organization.id, venueId: venue.id, see, itemId: row.id },
         { store },
       )
       titles.set(row.id, sheet?.title ?? '')

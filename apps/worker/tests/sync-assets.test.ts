@@ -396,7 +396,8 @@ describe.skipIf(!hasDatabase)('asset-fetch', () => {
 
     // The manager uploads their own photo for the same item.
     const manualAsset = newId('as')
-    await createAsset(world.pool, world.tenantId, {
+    await createAsset(world.pool, seedAuthority(world.tenantId), {
+      actor: 'system',
       id: manualAsset,
       origin: 'upload',
       contentType: 'image/png',
@@ -581,7 +582,8 @@ describe.skipIf(!hasDatabase)('asset-fetch', () => {
         expect((await resolvedImage(11))?.layer).toBe('till')
 
         const manualAsset = newId('as')
-        await createAsset(world.pool, world.tenantId, {
+        await createAsset(world.pool, seedAuthority(world.tenantId), {
+          actor: 'system',
           id: manualAsset,
           origin: 'upload',
           contentType: 'image/png',

@@ -10,6 +10,7 @@
 
 import { ADMIN_URL_TTL_SECONDS, type AssetStore } from '@restro/assets'
 import {
+  type Can,
   type ChangeSet,
   canonicalJson,
   combineField,
@@ -106,6 +107,8 @@ export interface SheetScope {
   readonly pool: DbPool
   readonly tenantId: string
   readonly venueId: string
+  /** That the person may see this venue's menu: what its list of menus asks for. */
+  readonly see: Can<'menu.see'>
   readonly itemId: string
   /**
    * The menu the composer has open (brief S6: a venue has several, D88); absent = the venue's live
@@ -158,6 +161,8 @@ interface ItemState {
 
 async function readState(scope: SheetScope): Promise<ItemState | null> {
   const { pool, tenantId, venueId, itemId } = scope
+  // The menu is read by the proof and the item by the scope: a proof of another venue reads nothing.
+  if (scope.see.tenantId !== tenantId || scope.see.venueId !== venueId) return null
   // A deleted venue (D76) has no item sheet: it reads as no venue.
   const [venue] = await withTenant(pool, tenantId, (tx) =>
     tx
@@ -168,8 +173,8 @@ async function readState(scope: SheetScope): Promise<ItemState | null> {
   if (!venue) return null
   const menuId =
     scope.menuId === undefined
-      ? await liveMenuOf(tenantId, venueId, pool)
-      : await menuInUse(tenantId, venueId, scope.menuId, pool)
+      ? await liveMenuOf(scope.see, pool)
+      : await menuInUse(scope.see, scope.menuId, pool)
   if (!menuId) return null
   let doc: ItemState['doc']
   try {
@@ -729,6 +734,7 @@ const PHOTO_ALT_MAX = 300
  */
 async function planPhoto(
   scope: SheetScope,
+  actor: SheetActor,
   state: ItemState,
   definition: FieldDefinition,
   edit: ItemEdit | undefined,
@@ -749,7 +755,10 @@ async function planPhoto(
     }
     // Claimed, not only read: a photo stored long ago and used nowhere may be going in the
     // nightly cleanup right now (#830). Gone already means not found; claimed means it stays.
-    const [asset] = await claimStoredAssets(scope.pool, scope.tenantId, { ids: [sent.asset_id] })
+    const [asset] = await claimStoredAssets(scope.pool, actor.authority, {
+      actor: actor.account,
+      ids: [sent.asset_id],
+    })
     if (asset === undefined) return refused('asset_not_found')
     value = { asset_id: sent.asset_id, alt, focal: sent.focal }
   }
@@ -831,7 +840,7 @@ export async function saveItem(
     const loaded = input.loaded?.[fieldKey]
     const planned =
       definition.type === 'image'
-        ? await planPhoto(scope, state, definition, edits.at(-1), loaded)
+        ? await planPhoto(scope, actor, state, definition, edits.at(-1), loaded)
         : planFieldEdits(state, scope.itemId, definition, edits, loaded)
     if ('ok' in planned) return planned
     ops.push(...planned.ops)

@@ -18,7 +18,7 @@ import {
   upsertBarsyVenues,
 } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -111,7 +111,10 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
     ).id
     tillMenu = (await provisionMenu(getPool(), tenant, tillVenue)).id
     // A second menu, made while the venue was still by hand (a till venue's menus are the till's).
-    const second = await createMenu(getPool(), tenant, { venueId: tillVenue, name: 'Till second' })
+    const second = await createMenu(getPool(), seedAuthority(tenant), {
+      venueId: tillVenue,
+      name: 'Till second',
+    })
     if (!second.ok) throw new Error(second.reason)
     tillSecond = second.menu.id
     const integration = (
@@ -169,7 +172,7 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
       const added = await createMenuAction({ venueId: handMade, name: 'Brunch' })
       expect(added).toMatchObject({ ok: true, menu: { name: 'Brunch', live: false } })
       expect(revalidated).toEqual(venueScreenPaths(handMade))
-      const menus = await listMenus(getPool(), tenant, handMade)
+      const menus = await listMenus(getPool(), seedCan('menu.see', tenant, handMade))
       expect(menus.map((menu) => [menu.id === liveMenu, menu.name])).toEqual([
         [true, null],
         [false, 'Brunch'],
@@ -187,7 +190,7 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
       expect(
         await renameMenuAction({ venueId: tillVenue, menuId: tillMenu, name: 'Bar menu' }),
       ).toMatchObject({ ok: true, menu: { name: 'Bar menu' } })
-      const [first, second] = await listMenus(getPool(), tenant, handMade)
+      const [first, second] = await listMenus(getPool(), seedCan('menu.see', tenant, handMade))
       if (first === undefined || second === undefined) throw new Error('two menus expected')
       expect(
         await moveMenuAction({
@@ -196,10 +199,9 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
           position: { before: first.id },
         }),
       ).toMatchObject({ ok: true })
-      expect((await listMenus(getPool(), tenant, handMade)).map((menu) => menu.id)).toEqual([
-        second.id,
-        first.id,
-      ])
+      expect(
+        (await listMenus(getPool(), seedCan('menu.see', tenant, handMade))).map((menu) => menu.id),
+      ).toEqual([second.id, first.id])
       expect(
         await moveMenuAction({ venueId: handMade, menuId: second.id, position: 'end' }),
       ).toMatchObject({ ok: true })
@@ -252,19 +254,21 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
       const deleted = await deleteMenuAction({ venueId: handMade, menuId: made.menu.id })
       expect(deleted).toMatchObject({ ok: true, menu: { id: made.menu.id } })
       expect(deleted.ok && deleted.menu.deletedAt).not.toBe(null)
-      expect((await listMenus(getPool(), tenant, handMade)).map((menu) => menu.id)).not.toContain(
-        made.menu.id,
-      )
-      const binned = await listMenus(getPool(), tenant, handMade, { includeDeleted: true })
+      expect(
+        (await listMenus(getPool(), seedCan('menu.see', tenant, handMade))).map((menu) => menu.id),
+      ).not.toContain(made.menu.id)
+      const binned = await listMenus(getPool(), seedCan('menu.see', tenant, handMade), {
+        includeDeleted: true,
+      })
       expect(binned.find((menu) => menu.id === made.menu.id)?.deletedAt).not.toBeNull()
 
       expect(await restoreMenuAction({ venueId: handMade, menuId: made.menu.id })).toMatchObject({
         ok: true,
         menu: { deletedAt: null },
       })
-      expect((await listMenus(getPool(), tenant, handMade)).map((menu) => menu.id)).toContain(
-        made.menu.id,
-      )
+      expect(
+        (await listMenus(getPool(), seedCan('menu.see', tenant, handMade))).map((menu) => menu.id),
+      ).toContain(made.menu.id)
     })
 
     it('has nothing to delete or restore on a venue fed by a till', async () => {
@@ -411,9 +415,11 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
       })
       expect(imported).toMatchObject({ ok: true, menu: { name: 'Copied', live: false } })
       expect(revalidated).toEqual(venueScreenPaths(handMade))
-      expect((await listMenus(getPool(), tenant, handMade)).map((menu) => menu.name)).toContain(
-        'Copied',
-      )
+      expect(
+        (await listMenus(getPool(), seedCan('menu.see', tenant, handMade))).map(
+          (menu) => menu.name,
+        ),
+      ).toContain('Copied')
 
       expect(
         await importMenuAction({

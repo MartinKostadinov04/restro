@@ -17,10 +17,13 @@ import { withTenantWrite } from '@restro/db/write'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority } from '../access'
 import { parseAssetVariants } from '../asset-variants'
 import { ASSET_IMAGE_TYPES, ASSET_ORIGINS, type AssetOrigin, MAX_IMAGE_SIDE } from '../assets'
+import { type Actor, ActorSchema } from '../change-set'
 import { type AssetId, idSchema, newId } from '../ids'
 import type { AssetVariantWidths } from '../snapshot/build'
+import { requireJob, requirePictures } from './place-check'
 
 /**
  * Storage keys: path-like, ASCII, no `..` or empty segment, at most 255 characters. The asset
@@ -30,6 +33,8 @@ import type { AssetVariantWidths } from '../snapshot/build'
 const STORAGE_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/
 
 const CreateAssetInputSchema = z.strictObject({
+  /** Who stores it: the person, or `system` for the sync. It is checked and not recorded. */
+  actor: ActorSchema,
   /** Pre-generated so the caller can name the asset in its storage key; default: a new `as_` id. */
   id: idSchema('as').optional(),
   origin: z.enum(ASSET_ORIGINS),
@@ -74,18 +79,21 @@ export type CreatedAsset = Asset & { readonly created: boolean }
  * Creates the row of a stored asset for one tenant (row-level security lets the app role insert
  * exactly this tenant's rows). Idempotent by id: calling it again with the same id and the same
  * content changes nothing and reports `created: false`; the same id with other content is an
- * `id_conflict`. Nothing is written for input that fails its checks.
+ * `id_conflict`. Nothing is written for input that fails its checks. A picture belongs to no
+ * venue, so it asks for a permission that uses pictures at any one of them (`requirePictures`).
  */
 export async function createAsset(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: CreateAssetInput,
 ): Promise<CreatedAsset> {
   const parsed = CreateAssetInputSchema.safeParse(input)
   if (!parsed.success) throw new CreateAssetError('invalid_input', z.prettifyError(parsed.error))
   const asset = parsed.data
   const id: AssetId = asset.id ?? newId('as')
+  const { tenantId } = authority
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requirePictures(tx, authority, asset.actor)
     const inserted = await tx
       .insert(assets)
       .values({
@@ -121,11 +129,12 @@ export async function createAsset(
 /**
  * Records which webp variants of a stored asset exist in the publish store (brief S3-01b): call
  * it AFTER the files are written, because a published snapshot names these files. Returns
- * whether the tenant has such a stored asset. Idempotent: the same record changes nothing.
+ * whether the tenant has such a stored asset. Idempotent: the same record changes nothing. Only
+ * Restro's own upkeep may.
  */
 export async function setAssetVariants(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'upkeep'>,
   assetId: string,
   variants: AssetVariantWidths,
 ): Promise<boolean> {
@@ -137,7 +146,8 @@ export async function setAssetVariants(
       'expected an as_ id and growing thumb/card/full widths',
     )
   }
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
+    requireJob(authority, 'upkeep', null)
     const rows = await tx
       .update(assets)
       .set({ variants: stored })
@@ -147,10 +157,14 @@ export async function setAssetVariants(
   })
 }
 
-/** Which stored assets a caller is about to use: by id, or by their bytes and where they came from. */
-export type AssetClaim =
+/**
+ * Which stored assets a caller is about to use: by id, or by their bytes and where they came from.
+ * `actor` is who asks: the person, or `system` for the sync. It is checked and not recorded.
+ */
+export type AssetClaim = { readonly actor: Actor } & (
   | { readonly ids: readonly string[] }
   | { readonly checksums: readonly string[]; readonly origin: AssetOrigin }
+)
 
 /**
  * The tenant's stored assets that match, ordered by id, each marked as wanted now (`updated_at`).
@@ -158,10 +172,11 @@ export type AssetClaim =
  * the nightly cleanup keeps every photo touched in the last `PHOTO_GRACE_DAYS`, and its delete
  * and this update wait for each other on the row. So either the claim comes first and the photo
  * stays, or the photo is gone and is not in the answer; never an id whose files are about to go.
+ * It asks for what the pictures are for: filling in from a file, or any permission that uses them.
  */
 export async function claimStoredAssets(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit' | 'fill'>,
   claim: AssetClaim,
 ): Promise<Pick<Asset, 'id' | 'checksum' | 'variants'>[]> {
   const wanted =
@@ -173,7 +188,8 @@ export async function claimStoredAssets(
         ? undefined
         : and(inArray(assets.checksum, [...claim.checksums]), eq(assets.origin, claim.origin))
   if (wanted === undefined) return []
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
+    await requirePictures(tx, authority, claim.actor)
     // Locked in the order of their ids, the order the cleanup deletes in: two claims, or a claim
     // and the cleanup, then wait for each other instead of deadlocking.
     const held = await tx

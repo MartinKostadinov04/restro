@@ -142,7 +142,8 @@ describe.skipIf(!hasDatabase)('the table-code commands (as the restro_app role)'
       ({ kind: 'user', userId, sessionId: `sess-${userId}` }) as const
     const before = await codeOf(tableId)
 
-    // A venue's Owner sees and creates the codes, and does not replace one.
+    // A venue's Owner neither sees nor creates nor replaces a code: only the organisation's owner
+    // and admins do.
     const rows = roleRows(world.owner, world.tenantId)
     const venueOwner = await world.addUser('member')
     const { venueId } = world

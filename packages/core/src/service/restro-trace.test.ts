@@ -153,47 +153,59 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
   it('records each menu, tag and menu choice with its venue', async () => {
     const { app, tenantId, venueId } = world
     const menus = [{ venueId, what: 'menus' }]
-    const first = await change((t) => createMenu(app, tenantId, { venueId, name: 'One' }, t))
-    const second = await change((t) => createMenu(app, tenantId, { venueId, name: 'Two' }, t))
+    const first = await change((t) =>
+      createMenu(app, seedAuthority(tenantId), { venueId, name: 'One' }, t),
+    )
+    const second = await change((t) =>
+      createMenu(app, seedAuthority(tenantId), { venueId, name: 'Two' }, t),
+    )
     const one = made(first.answer).menu.id
     const two = made(second.answer).menu.id
     expect([first.told, second.told]).toEqual([menus, menus])
 
     const rename = (t: ChangeTrace) =>
-      renameMenu(app, tenantId, { venueId, menuId: one, name: 'New name' }, t)
+      renameMenu(app, seedAuthority(tenantId), { venueId, menuId: one, name: 'New name' }, t)
     expect((await change(rename)).told).toEqual(menus)
     const move = (t: ChangeTrace) =>
-      moveMenu(app, tenantId, { venueId, menuId: one, position: 'end' }, t)
+      moveMenu(app, seedAuthority(tenantId), { venueId, menuId: one, position: 'end' }, t)
     expect((await change(move)).told).toEqual(menus)
-    const live = (t: ChangeTrace) => setLiveMenu(app, tenantId, { venueId, menuId: two }, t)
+    const live = (t: ChangeTrace) =>
+      setLiveMenu(app, seedAuthority(tenantId), { venueId, menuId: two }, t)
     expect((await change(live)).told).toEqual(menus)
     await silent(live)
-    const remove = (t: ChangeTrace) => deleteMenu(app, tenantId, { venueId, menuId: one }, t)
+    const remove = (t: ChangeTrace) =>
+      deleteMenu(app, seedAuthority(tenantId), { venueId, menuId: one }, t)
     expect((await change(remove)).told).toEqual(menus)
     // Refused: the live menu.
-    await silent((t) => deleteMenu(app, tenantId, { venueId, menuId: two }, t))
-    const restore = (t: ChangeTrace) => restoreMenu(app, tenantId, { venueId, menuId: one }, t)
+    await silent((t) => deleteMenu(app, seedAuthority(tenantId), { venueId, menuId: two }, t))
+    const restore = (t: ChangeTrace) =>
+      restoreMenu(app, seedAuthority(tenantId), { venueId, menuId: one }, t)
     expect((await change(restore)).told).toEqual(menus)
 
     const tag = newId('tg')
     const create = (t: ChangeTrace) =>
-      createTag(app, tenantId, { venueId, id: tag, label: { bg_BG: 'Ново' } }, t)
+      createTag(app, seedAuthority(tenantId), { venueId, id: tag, label: { bg_BG: 'Ново' } }, t)
     expect((await change(create)).told).toEqual(menus)
     await silent(create)
     const update = (t: ChangeTrace) =>
-      updateTag(app, tenantId, { venueId, id: tag, label: { bg_BG: 'Старо' } }, t)
+      updateTag(app, seedAuthority(tenantId), { venueId, id: tag, label: { bg_BG: 'Старо' } }, t)
     expect((await change(update)).told).toEqual(menus)
     await silent(update)
-    made(await createTag(app, tenantId, { venueId, label: { bg_BG: 'Друго' } }))
+    made(await createTag(app, seedAuthority(tenantId), { venueId, label: { bg_BG: 'Друго' } }))
     expect(
-      (await change((t) => moveTag(app, tenantId, { venueId, id: tag, position: 'end' }, t))).told,
+      (
+        await change((t) =>
+          moveTag(app, seedAuthority(tenantId), { venueId, id: tag, position: 'end' }, t),
+        )
+      ).told,
     ).toEqual(menus)
-    const archive = (t: ChangeTrace) => archiveTag(app, tenantId, { venueId, id: tag }, t)
+    const archive = (t: ChangeTrace) =>
+      archiveTag(app, seedAuthority(tenantId), { venueId, id: tag }, t)
     expect((await change(archive)).told).toEqual(menus)
     await silent(archive)
-    expect((await change((t) => restoreTag(app, tenantId, { venueId, id: tag }, t))).told).toEqual(
-      menus,
-    )
+    expect(
+      (await change((t) => restoreTag(app, seedAuthority(tenantId), { venueId, id: tag }, t))).told,
+    ).toEqual(menus)
 
     // Which menu a table or an area shows is said under the table or the area.
     const tableId = world.tables[0] as string
@@ -356,7 +368,10 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     await silent(offline)
 
     // An import is a change of the venue that gets the menu.
-    const from = await createMenu(app, tenantId, { venueId: world.venueId, name: 'Source' })
+    const from = await createMenu(app, seedAuthority(tenantId), {
+      venueId: world.venueId,
+      name: 'Source',
+    })
     const imported = await change((trace) =>
       importMenu(
         app,

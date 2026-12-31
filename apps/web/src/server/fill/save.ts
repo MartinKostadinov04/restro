@@ -61,11 +61,12 @@ type Refused = { readonly ok: false; readonly error: EnrichmentError }
 export async function startFillRun(
   { pool, tenantId, venueId, menuId }: FillScope,
   menu: FillMenu,
-  itemIds: readonly string[],
+  { itemIds, actor }: { readonly itemIds: readonly string[]; readonly actor: Actor },
+  authority: Authority<'fill'>,
 ): Promise<{ readonly ok: true; readonly runId: string } | Refused> {
   const onMenu = new Set<string>(menu.items.map((item) => item.id))
   const ours = itemIds.filter((id) => onMenu.has(id))
-  return startEnrichmentRun(pool, tenantId, { venueId, menuId, itemIds: ours })
+  return startEnrichmentRun(pool, tenantId, { venueId, menuId, itemIds: ours, actor }, authority)
 }
 
 /** Saves a batch of rows, item by item in their order: one left out does not stop the others. */

@@ -6,6 +6,7 @@ import { Suspense } from 'react'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { fillHrefOf } from '@/fill/entry'
+import { menuToShow } from '@/server/composer/access'
 
 import { MenuName } from './menu-bar'
 import { StudioHeading } from './studio-heading'
@@ -47,7 +48,7 @@ async function NamedTitle({
   menu,
   title,
 }: StudioTitleProps & { title: string }) {
-  const { menus, current } = await studioMenus(tenantId, venueId, menu)
+  const { menus, current } = await studioMenus(await menuToShow(venueId), menu)
   if (current === null) return <StudioHeading title={title} />
   const document = await studioDocument(tenantId, current.id as NodeId)
   return (

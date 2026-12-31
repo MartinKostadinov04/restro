@@ -233,7 +233,7 @@ describe.skipIf(!hasPurge)('the purge of a removed POS instance (as the restro_p
     const group = newId('nd')
     const holding = newId('nd')
     const empty = newId('nd')
-    const created = await createMenu(world.pool, world.tenantId, {
+    const created = await createMenu(world.pool, seedAuthority(world.tenantId), {
       venueId: live.venueId,
       name: 'Gone',
     })

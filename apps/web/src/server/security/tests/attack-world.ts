@@ -420,11 +420,12 @@ async function seedVenue(
             ($5, $2, $4, $3, 2, $7, 'published', 'manual', 'system', '{}'::jsonb, null, now())`,
     [heldSnapshot, tenantId, venue.id, menuId, publishedSnapshot, hex64(), hex64()],
   )
-  const fill = await startEnrichmentRun(app, tenantId, {
-    venueId: venue.id,
-    menuId,
-    itemIds: [item],
-  })
+  const fill = await startEnrichmentRun(
+    app,
+    tenantId,
+    { venueId: venue.id, menuId, itemIds: [item], actor: 'system' },
+    seedAuthority(tenantId, 'fill', { venueId: venue.id }),
+  )
   if (!fill.ok) throw new Error(`upload refused: ${fill.reason}`)
   return {
     id: venue.id,

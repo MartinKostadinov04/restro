@@ -6,7 +6,7 @@ import { createPool, type DbPool, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -36,6 +36,8 @@ import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from '.
 
 describe.skipIf(!hasDatabase)('venue languages against Postgres (as the restro_app role)', () => {
   const tenant = newId('tn')
+  /** The proof of the Languages page, for one venue. */
+  const may = (id: string) => seedCan('venue.features', tenant, id)
   let app: DbPool
   let owner: pg.Pool
   let venueId: string
@@ -69,7 +71,7 @@ describe.skipIf(!hasDatabase)('venue languages against Postgres (as the restro_a
   })
 
   it('a venue without a report has its owner’s languages', async () => {
-    const languages = await readVenueLanguages(app, tenant, venueId)
+    const languages = await readVenueLanguages(app, may(venueId))
     expect(languages).toMatchObject({
       main: 'bg_BG',
       listed: ['bg_BG', 'en_US'],
@@ -86,7 +88,7 @@ describe.skipIf(!hasDatabase)('venue languages against Postgres (as the restro_a
       `update restro.venues set settings = settings || '{"theme": {"brand": "#336699"}}'::jsonb where id = $1`,
       [venueId],
     )
-    const languages = await recordLanguageReport(app, tenant, venueId, report)
+    const languages = await recordLanguageReport(app, seedAuthority(tenant), venueId, report)
     expect(languages.listed).toEqual(['bg_BG', 'en_US', 'de_DE', 'ru_RU'])
     expect(languages.shown).toEqual(['bg_BG', 'en_US', 'de_DE'])
     expect(languages.fromTill).toEqual(['bg_BG', 'en_US', 'de_DE', 'ru_RU'])
@@ -98,12 +100,12 @@ describe.skipIf(!hasDatabase)('venue languages against Postgres (as the restro_a
       theme: { brand: '#336699' },
       [LANGUAGE_REPORT_KEY]: report,
     })
-    expect(await readVenueLanguages(app, tenant, venueId)).toEqual(languages)
+    expect(await readVenueLanguages(app, may(venueId))).toEqual(languages)
   })
 
   it('the same read reported twice changes nothing', async () => {
-    const before = await readVenueLanguages(app, tenant, venueId)
-    expect(await recordLanguageReport(app, tenant, venueId, report)).toEqual(before)
+    const before = await readVenueLanguages(app, may(venueId))
+    expect(await recordLanguageReport(app, seedAuthority(tenant), venueId, report)).toEqual(before)
   })
 
   it('a newer report replaces the older one and moves no switch', async () => {
@@ -112,7 +114,7 @@ describe.skipIf(!hasDatabase)('venue languages against Postgres (as the restro_a
       reported_at: '2026-10-13T20:00:00.000Z',
       filled: { bg_BG: 50, ru_RU: 50 },
     }
-    const languages = await recordLanguageReport(app, tenant, venueId, later)
+    const languages = await recordLanguageReport(app, seedAuthority(tenant), venueId, later)
     expect(languages.report).toEqual(later)
     expect(languages.listed).toEqual(['bg_BG', 'en_US', 'de_DE', 'ru_RU'])
     expect(languages.shown).toEqual(['bg_BG', 'en_US', 'de_DE'])
@@ -121,14 +123,14 @@ describe.skipIf(!hasDatabase)('venue languages against Postgres (as the restro_a
 
   it('refuses a malformed report and a venue the tenant does not have', async () => {
     await expect(
-      recordLanguageReport(app, tenant, venueId, { ...report, total: -1 }),
+      recordLanguageReport(app, seedAuthority(tenant), venueId, { ...report, total: -1 }),
     ).rejects.toMatchObject({ code: 'invalid_input' })
-    await expect(recordLanguageReport(app, tenant, newId('vn'), report)).rejects.toMatchObject({
+    await expect(
+      recordLanguageReport(app, seedAuthority(tenant), newId('vn'), report),
+    ).rejects.toMatchObject({
       code: 'venue_missing',
     })
-    await expect(readVenueLanguages(app, tenant, newId('vn'))).rejects.toBeInstanceOf(
-      ProvisionError,
-    )
+    await expect(readVenueLanguages(app, may(newId('vn')))).rejects.toBeInstanceOf(ProvisionError)
   })
 })
 
@@ -171,7 +173,7 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
   })
 
   const change = (venueId: string, step: LanguageChange) =>
-    changeVenueLanguages(app, tenant, { venueId, change: step })
+    changeVenueLanguages(app, seedAuthority(tenant), { venueId, change: step })
 
   /** The languages as a person sees them in the settings. */
   const seen = ({ main, listed, shown, fromTill }: VenueLanguages) => ({
@@ -180,7 +182,8 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
     shown,
     fromTill,
   })
-  const read = async (venueId: string) => seen(await readVenueLanguages(app, tenant, venueId))
+  const read = async (venueId: string) =>
+    seen(await readVenueLanguages(app, seedCan('venue.features', tenant, venueId)))
 
   /** The whole venue row, to say that nothing at all was written. */
   const rowOf = async (venueId: string) => {
@@ -211,7 +214,12 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
 
   it('every change has an Undo that returns the exact earlier state', async () => {
     const venueId = await newVenue()
-    await recordLanguageReport(app, tenant, venueId, readOf({ bg_BG: 50, de_DE: 2, ru_RU: 40 }))
+    await recordLanguageReport(
+      app,
+      seedAuthority(tenant),
+      venueId,
+      readOf({ bg_BG: 50, de_DE: 2, ru_RU: 40 }),
+    )
     await change(venueId, { kind: 'add', language: 'it_IT' })
     await change(venueId, { kind: 'show', language: 'it_IT', shown: true })
     const steps: LanguageChange[] = [
@@ -263,7 +271,12 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
 
   it('refuses what the list does not allow, and writes nothing', async () => {
     const venueId = await newVenue()
-    await recordLanguageReport(app, tenant, venueId, readOf({ bg_BG: 50, en_US: 50, de_DE: 1 }))
+    await recordLanguageReport(
+      app,
+      seedAuthority(tenant),
+      venueId,
+      readOf({ bg_BG: 50, en_US: 50, de_DE: 1 }),
+    )
     const before = await rowOf(venueId)
     const refusals: [LanguageChange, string][] = [
       // From the POS, also when a person had listed it first.
@@ -348,10 +361,20 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
   it('a person and a read of the POS at the same moment lose neither change', async () => {
     const venueId = await newVenue()
     await Promise.all([
-      recordLanguageReport(app, tenant, venueId, readOf({ bg_BG: 50, de_DE: 40, ru_RU: 1 })),
+      recordLanguageReport(
+        app,
+        seedAuthority(tenant),
+        venueId,
+        readOf({ bg_BG: 50, de_DE: 40, ru_RU: 1 }),
+      ),
       change(venueId, { kind: 'show', language: 'en_US', shown: false }),
       change(venueId, { kind: 'add', language: 'it_IT' }),
-      recordLanguageReport(app, tenant, venueId, readOf({ bg_BG: 50, de_DE: 40, ru_RU: 1 })),
+      recordLanguageReport(
+        app,
+        seedAuthority(tenant),
+        venueId,
+        readOf({ bg_BG: 50, de_DE: 40, ru_RU: 1 }),
+      ),
     ])
     expect(await read(venueId)).toEqual({
       main: 'bg_BG',
@@ -363,9 +386,19 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
 
   it('a language switched off stays off after the next read, however well the POS fills it', async () => {
     const venueId = await newVenue()
-    await recordLanguageReport(app, tenant, venueId, readOf({ bg_BG: 50, de_DE: 40 }))
+    await recordLanguageReport(
+      app,
+      seedAuthority(tenant),
+      venueId,
+      readOf({ bg_BG: 50, de_DE: 40 }),
+    )
     await change(venueId, { kind: 'show', language: 'de_DE', shown: false })
-    await recordLanguageReport(app, tenant, venueId, readOf({ bg_BG: 50, de_DE: 50 }))
+    await recordLanguageReport(
+      app,
+      seedAuthority(tenant),
+      venueId,
+      readOf({ bg_BG: 50, de_DE: 50 }),
+    )
     expect((await read(venueId)).shown).toEqual(['bg_BG', 'en_US'])
   })
 
@@ -434,7 +467,7 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
       const { venueId } = await venueWithMenu()
       await change(venueId, { kind: 'add', language: 'de_DE' })
       const before = await rowOf(venueId)
-      const list = await readLanguageList(app, tenant, venueId)
+      const list = await readLanguageList(app, seedCan('venue.features', tenant, venueId))
       expect(seen(list.languages)).toEqual(await read(venueId))
       expect(list.missing).toEqual({ bg_BG: 0, en_US: 1, de_DE: 3 })
       await expect(change(venueId, { kind: 'main', language: 'en_US' })).rejects.toMatchObject({
@@ -462,7 +495,10 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
       const lemonade = items[1] as NodeId
       const own = { tillOwnNames: async () => [lemonade] }
       // A person typed the lemonade's name here, so it still counts.
-      expect((await readLanguageList(app, tenant, venueId, own)).missing.en_US).toBe(1)
+      expect(
+        (await readLanguageList(app, seedCan('venue.features', tenant, venueId), own)).missing
+          .en_US,
+      ).toBe(1)
       // The same name as the POS sends it: nobody here has named the item.
       const [integration, record] = [newId('in'), newId('sr')]
       await owner.query(
@@ -481,20 +517,31 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
          where node_id = $1 and field_key = 'name'`,
         [lemonade, `till:${integration}`, record],
       )
-      expect((await readLanguageList(app, tenant, venueId)).missing.en_US).toBe(1)
-      expect((await readLanguageList(app, tenant, venueId, own)).missing.en_US).toBe(0)
+      expect(
+        (await readLanguageList(app, seedCan('venue.features', tenant, venueId))).missing.en_US,
+      ).toBe(1)
+      expect(
+        (await readLanguageList(app, seedCan('venue.features', tenant, venueId), own)).missing
+          .en_US,
+      ).toBe(0)
       const step: LanguageChange = { kind: 'main', language: 'en_US' }
-      const { languages } = await changeVenueLanguages(app, tenant, { venueId, change: step }, own)
+      const { languages } = await changeVenueLanguages(
+        app,
+        seedAuthority(tenant),
+        { venueId, change: step },
+        own,
+      )
       expect(languages.main).toBe('en_US')
     })
 
     it('counts every menu guests see, and no menu they do not', async () => {
       const { venueId } = await venueWithMenu()
-      const second = await createMenu(app, tenant, { venueId, name: 'Градина' })
+      const second = await createMenu(app, seedAuthority(tenant), { venueId, name: 'Градина' })
       if (!second.ok) throw new Error(second.reason)
       const menuId = second.menu.id
       await fill(menuId, { bg_BG: 'Бира' }, [{ bg_BG: 'Наливна' }])
-      const missing = async () => (await readLanguageList(app, tenant, venueId)).missing.en_US
+      const missing = async () =>
+        (await readLanguageList(app, seedCan('venue.features', tenant, venueId))).missing.en_US
       expect(await missing()).toBe(1)
       await publishMenu(app, tenant, { menuId, venueId, reason: 'manual', actor: 'user:us_test' })
       expect(await missing()).toBe(1)
@@ -620,7 +667,12 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
         expect((await published(scope)).locales.available).toEqual(['bg_BG', 'en_US', 'de_DE'])
 
         // The next read finds German below the 20% and Russian above it: guests' languages stay.
-        await recordLanguageReport(app, tenant, venueId, readOf({ bg_BG: 50, de_DE: 2, ru_RU: 40 }))
+        await recordLanguageReport(
+          app,
+          seedAuthority(tenant),
+          venueId,
+          readOf({ bg_BG: 50, de_DE: 2, ru_RU: 40 }),
+        )
         expect(await waiting(scope)).toEqual({ total: 0, same: true })
       })
     })

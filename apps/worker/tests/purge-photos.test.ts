@@ -125,7 +125,8 @@ describe.skipIf(!hasPurge)('the photo cleanup (as the restro_purge role)', () =>
       const file = variantPath(id, width)
       await sizes.put(file, BYTES, publishPutOptions(file))
     }
-    await createAsset(world.pool, world.tenantId, {
+    await createAsset(world.pool, seedAuthority(world.tenantId), {
+      actor: 'system',
       id,
       origin: 'upload',
       contentType: 'image/jpeg',
@@ -134,7 +135,11 @@ describe.skipIf(!hasPurge)('the photo cleanup (as the restro_purge role)', () =>
       height: 800,
       storageKey,
     })
-    await setAssetVariants(world.pool, world.tenantId, id, { thumb: 320, card: 640, full: 1200 })
+    await setAssetVariants(world.pool, seedAuthority(world.tenantId, 'upkeep'), id, {
+      thumb: 320,
+      card: 640,
+      full: 1200,
+    })
     await age(id, days)
     made.push(id)
     return id
@@ -570,7 +575,8 @@ describe.skipIf(!hasPurge)('the photo cleanup (as the restro_purge role)', () =>
   describe('races', () => {
     it('keeps a photo claimed for reuse just before the cleanup', async () => {
       const id = await photo()
-      const claimed = await claimStoredAssets(world.pool, world.tenantId, {
+      const claimed = await claimStoredAssets(world.pool, seedAuthority(world.tenantId), {
+        actor: 'system',
         checksums: [sha256Hex(id)],
         origin: 'upload',
       })
@@ -596,7 +602,10 @@ describe.skipIf(!hasPurge)('the photo cleanup (as the restro_purge role)', () =>
       let claim: ReturnType<typeof claimStoredAssets> | undefined
       await holding(async (client) => {
         await client.query('delete from restro.assets where id = $1', [id])
-        claim = claimStoredAssets(world.pool, world.tenantId, { ids: [id] })
+        claim = claimStoredAssets(world.pool, seedAuthority(world.tenantId), {
+          actor: 'system',
+          ids: [id],
+        })
         await onceSomebodyWaits(async () => void (await client.query('commit')))
       })
       expect(await claim).toEqual([])

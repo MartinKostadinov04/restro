@@ -31,7 +31,8 @@ describe.skipIf(!hasDatabase)('the draft’s stamp (as the restro_app role)', ()
       .id
     const menuId = (await provisionMenu(app, tenant, venueId)).id
     scope = { menuId, venueId }
-    const asset = await createAsset(app, tenant, {
+    const asset = await createAsset(app, seedAuthority(tenant), {
+      actor: 'system',
       origin: 'upload',
       contentType: 'image/png',
       checksum: sha256Hex('stamp'),

@@ -25,6 +25,8 @@ vi.mock('next-intl/server', () => ({
   getLocale: async () => 'en',
   getTranslations: async () => (key: string) => key,
 }))
+// The proof the page's reads ask for; who gets it is `composer/access`'s to say, not this test's.
+vi.mock('@/server/composer/access', () => ({ menuToShow: async () => ({}) }))
 vi.mock('@/server/db', () => ({ getPool: () => ({}) }))
 vi.mock('@/server/till-label', () => ({
   loadTillLabels: async () => [],

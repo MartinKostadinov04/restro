@@ -6,7 +6,7 @@ import { createPool, type DbPool, events, fieldValues, jobRuns, withTenant } fro
 import { and, asc, eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { ChangeSet, ClearField, FieldWrite } from '../change-set'
 import { type NodeId, newId } from '../ids'
@@ -95,7 +95,12 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
   }
 
   const start = async (itemIds: readonly string[], more: object = {}) => {
-    const run = await startEnrichmentRun(app, tenant, { ...scope, itemIds, ...more })
+    const run = await startEnrichmentRun(
+      app,
+      tenant,
+      { ...scope, itemIds, actor, ...more },
+      seedAuthority(tenant, 'fill', { venueId: scope.venueId }),
+    )
     if (!run.ok) throw new Error(run.reason)
     return run.runId
   }
@@ -301,7 +306,13 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
     it('a run closed by finish or by the sweep takes nothing more and keeps its item ids', async () => {
       const item = await newItem()
       const finished = await start([item])
-      const finish = (runId: string) => finishEnrichmentRun(app, tenant, { ...scope, runId })
+      const finish = (runId: string) =>
+        finishEnrichmentRun(
+          app,
+          tenant,
+          { ...scope, runId, actor },
+          seedAuthority(tenant, 'fill', { venueId: scope.venueId }),
+        )
       expect(await finish(finished)).toEqual({ ok: true })
       const stuck = await start([item], {
         now: new Date(Date.now() - JOB_RUN_STUCK_AFTER_MS - 1000),
@@ -333,7 +344,14 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
         { venueId: secondVenue.venueId, menuId: scope.menuId },
       ]) {
         expect(await write(runId, item, text(item, 'A'), at)).toBe('unknown_run')
-        expect(await finishEnrichmentRun(app, tenant, { ...at, runId })).toMatchObject(refusal)
+        expect(
+          await finishEnrichmentRun(
+            app,
+            tenant,
+            { ...at, runId, actor },
+            seedAuthority(tenant, 'fill', { venueId: at.venueId }),
+          ),
+        ).toMatchObject(refusal)
         expect(await undo(runId, at)).toMatchObject(refusal)
       }
       expect(await write(newId('jb'), item, text(item, 'A'))).toBe('unknown_run')
@@ -359,7 +377,14 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
     it('opens no run over nothing, too much, or what is no item id', async () => {
       const ids = Array.from({ length: 2001 }, () => newId('nd'))
       for (const itemIds of [[], ids, [newId('as')]]) {
-        expect(await startEnrichmentRun(app, tenant, { ...scope, itemIds })).toMatchObject({
+        expect(
+          await startEnrichmentRun(
+            app,
+            tenant,
+            { ...scope, itemIds, actor },
+            seedAuthority(tenant, 'fill', { venueId: scope.venueId }),
+          ),
+        ).toMatchObject({
           ok: false,
           error: 'invalid_input',
         })
@@ -720,12 +745,22 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       await write(first, two, text(two, 'First'), menu)
       await write(second, one, text(one, 'Second'), menu)
       await undo(second, menu)
-      const list = await listEnrichmentRuns(app, tenant, menu)
+      const list = await listEnrichmentRuns(
+        app,
+        seedCan('menu.fill_from_file', tenant, menu.venueId),
+        menu.menuId,
+      )
       expect(list).toEqual([
         { runId: second, startedAt: expect.any(Date), actor, items: 1, undone: true },
         { runId: first, startedAt: expect.any(Date), actor, items: 2, undone: false },
       ])
-      expect(await listEnrichmentRuns(app, otherTenant, menu)).toEqual([])
+      expect(
+        await listEnrichmentRuns(
+          app,
+          seedCan('menu.fill_from_file', otherTenant, menu.venueId),
+          menu.menuId,
+        ),
+      ).toEqual([])
     })
 
     it('an upload whose Undo stopped halfway is not shown as undone', async () => {
@@ -735,7 +770,11 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       await write(runId, first, text(first, 'Filled'))
       await write(runId, last, text(last, 'Filled'))
       const undone = async () => {
-        const list = await listEnrichmentRuns(app, tenant, scope)
+        const list = await listEnrichmentRuns(
+          app,
+          seedCan('menu.fill_from_file', tenant, scope.venueId),
+          scope.menuId,
+        )
         return list.find((run) => run.runId === runId)?.undone
       }
       const half = await undo(runId)
@@ -750,7 +789,13 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       for (let i = 0; i < 21; i += 1) {
         await write(await start([item]), item, text(item, `Text ${i}`))
       }
-      expect(await listEnrichmentRuns(app, tenant, scope)).toHaveLength(20)
+      expect(
+        await listEnrichmentRuns(
+          app,
+          seedCan('menu.fill_from_file', tenant, scope.venueId),
+          scope.menuId,
+        ),
+      ).toHaveLength(20)
     }, 60_000)
   })
 

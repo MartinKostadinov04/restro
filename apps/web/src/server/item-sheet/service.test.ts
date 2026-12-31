@@ -16,7 +16,7 @@ import {
   provisionTenant,
   provisionVenue,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool, events, fieldValues, withTenant } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 import type pg from 'pg'
@@ -98,6 +98,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
     tenantId: tenant,
     venueId,
     itemId,
+    see: seedCan('menu.see', overrides.tenantId ?? tenant, overrides.venueId ?? venueId),
     ...overrides,
   })
   const sheet = async (itemId: string): Promise<ItemSheetData> => {
@@ -316,7 +317,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
 
     it('works with every listed language, and warns only about the ones guests see (D218)', async () => {
       const change = (change: LanguageChange) =>
-        changeVenueLanguages(app, tenant, { venueId, change })
+        changeVenueLanguages(app, seedAuthority(tenant), { venueId, change })
       await change({ kind: 'add', language: 'de_DE' })
       await change({ kind: 'show', language: 'en_US', shown: false })
       try {
@@ -391,6 +392,14 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         ),
       ).toBeNull()
     })
+
+    it('answers null when the proof is of another venue or another organisation', async () => {
+      const sibling = (await provisionVenue(app, tenant, { name: 'Two', slug: testSlug('two') })).id
+      const see = seedCan('menu.see', tenant, venueId)
+      for (const at of [{ venueId: sibling }, { tenantId: otherTenant, venueId: otherVenueId }]) {
+        expect(await loadItemSheet(scopeOf(linked, { ...at, see }), services)).toBeNull()
+      }
+    })
   })
 
   describe('saving', () => {
@@ -413,10 +422,16 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
     })
 
     it('saves tags as ids of the venue’s tags in the manual layer, and refuses any other (S3-06)', async () => {
-      const made = await createTag(app, tenant, { venueId, label: { bg_BG: 'Фирмено' } })
-      const archived = await createTag(app, tenant, { venueId, label: { bg_BG: 'Старо' } })
+      const made = await createTag(app, seedAuthority(tenant), {
+        venueId,
+        label: { bg_BG: 'Фирмено' },
+      })
+      const archived = await createTag(app, seedAuthority(tenant), {
+        venueId,
+        label: { bg_BG: 'Старо' },
+      })
       if (!made.ok || !archived.ok) throw new Error('the tags were not created')
-      await archiveTag(app, tenant, { venueId, id: archived.tag.id })
+      await archiveTag(app, seedAuthority(tenant), { venueId, id: archived.tag.id })
 
       const data = okData(
         await saveField(scopeOf(handMade), services, actor, {
@@ -906,7 +921,10 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         ],
       ] as const)('confirms %s and types another language in one Save', async (_, confirmed) => {
         const language = (kind: 'add' | 'remove', code: 'de_DE' | 'ru_RU') =>
-          changeVenueLanguages(app, tenant, { venueId, change: { kind, language: code } })
+          changeVenueLanguages(app, seedAuthority(tenant), {
+            venueId,
+            change: { kind, language: code },
+          })
         await language('add', 'de_DE')
         await language('add', 'ru_RU')
         try {
@@ -1242,7 +1260,16 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       focal: { x: number; y: number } | null
     }
     const upload = async (tenantId: `tn_${string}` = tenant, width = 64) =>
-      (await storeImage({ pool: app, tenantId, store, bytes: makePng(width, 48) })).assetId
+      (
+        await storeImage({
+          pool: app,
+          tenantId,
+          actor: 'system',
+          authority: seedAuthority(tenantId),
+          store,
+          bytes: makePng(width, 48),
+        })
+      ).assetId
     const picture = (asset_id: string, extra: Partial<Picture> = {}): Picture => ({
       asset_id,
       alt: {},
@@ -1497,7 +1524,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
 
   describe('the menu the composer has open (brief S6)', () => {
     it('reads the item in the menu named, a second menu of the venue too; never one not in use', async () => {
-      const second = await createMenu(app, tenant, { venueId, name: 'Brunch' })
+      const second = await createMenu(app, seedAuthority(tenant), { venueId, name: 'Brunch' })
       if (!second.ok) throw new Error(second.reason)
       const brunch = newId('nd')
       const pancake = newId('nd')
@@ -1537,7 +1564,9 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       expect((await loadItemSheet(scopeOf(linked), services))?.linkedToTill).toBe(true)
       // A menu that is not one of the venue's menus in use finds nothing.
       expect(await loadItemSheet(scopeOf(pancake, { menuId: newId('nd') }), services)).toBeNull()
-      expect((await deleteMenu(app, tenant, { venueId, menuId: second.menu.id })).ok).toBe(true)
+      expect(
+        (await deleteMenu(app, seedAuthority(tenant), { venueId, menuId: second.menu.id })).ok,
+      ).toBe(true)
       expect(await loadItemSheet(scopeOf(pancake, { menuId: second.menu.id }), services)).toBeNull()
     })
   })

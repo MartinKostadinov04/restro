@@ -14,6 +14,7 @@ import type { Venue } from '@restro/db'
 import { getLocale, getTranslations } from 'next-intl/server'
 
 import { isAdminLocale, toDataLocale } from '@/i18n/locales'
+import { menuToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { loadTillLabels, tillLabelOf } from '@/server/till-label'
 
@@ -33,9 +34,10 @@ export async function loadTagsData(
   shownLocales: readonly Locale[]
 }> {
   const pool = getPool()
+  const see = await menuToShow(venue.id)
   const [{ menus, current }, tags, tillLabels, uiLocale, t] = await Promise.all([
-    studioMenus(tenantId, venue.id, requested),
-    listTags(pool, tenantId, venue.id, { includeArchived: true }),
+    studioMenus(see, requested),
+    listTags(pool, see, { includeArchived: true }),
     loadTillLabels(pool, tenantId),
     getLocale(),
     getTranslations('composer'),

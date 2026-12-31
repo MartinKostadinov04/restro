@@ -141,7 +141,8 @@ async function main(): Promise<void> {
     const bytes = await artwork(size[0], size[1], colours)
     const storageKey = assetStorageKey(tenantId, id, 'image/png')
     await assetStore.put(storageKey, bytes, 'image/png')
-    await createAsset(pool, tenantId, {
+    await createAsset(pool, seedAuthority(tenantId), {
+      actor: 'system',
       id,
       origin: 'upload',
       contentType: 'image/png',

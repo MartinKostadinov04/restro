@@ -1467,7 +1467,7 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
   describe('for a venue made in Bulgarian whose menu now opens in English (#1373, D218)', () => {
     beforeEach(async () => {
       await setLocale('bg_BG')
-      await changeVenueLanguages(pool, tenantId, {
+      await changeVenueLanguages(pool, seedAuthority(tenantId), {
         venueId,
         change: { kind: 'main', language: 'en_US' },
       })

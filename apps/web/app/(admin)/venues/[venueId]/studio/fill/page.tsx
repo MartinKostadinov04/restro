@@ -6,6 +6,7 @@ import { notFound, redirect } from 'next/navigation'
 
 import { VenueScreenFrame, venueScreenMetadata } from '@/components/admin/venue-screen-frame'
 import { FillPage } from '@/fill/fill-page'
+import { menuToShow } from '@/server/composer/access'
 import { composerMenusOf } from '@/server/composer/menu'
 import { getPool } from '@/server/db'
 import { readFillPage } from '@/server/fill/page'
@@ -25,10 +26,11 @@ export default async function FillFromFilePage({
   keepScreenAddress(context, 'studio-fill', query)
   const { organization, venue } = context
   if (!canEditMenu(organization.role)) notFound()
-  const { current } = await composerMenusOf(organization.id, venue.id, query.menu)
+  const see = await menuToShow(venue.id)
+  const { current } = await composerMenusOf(see, query.menu)
   // A venue without a menu has nothing to fill in: the Studio says so.
   if (!current) redirect(venuePath(venue.id, 'studio'))
-  const scope = { pool: getPool(), tenantId: organization.id, venueId: venue.id }
+  const scope = { pool: getPool(), tenantId: organization.id, venueId: venue.id, see }
   const own = await readFillPage({ ...scope, menuId: current.id }, venue)
   if (own === null) notFound()
 

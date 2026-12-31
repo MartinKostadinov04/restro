@@ -5,7 +5,7 @@
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { Actor, ChangeSet } from '../change-set'
 import { type NodeId, newId } from '../ids'
@@ -67,7 +67,7 @@ describe.skipIf(!hasDatabase)('menus of a venue (as the restro_app role)', () =>
   })
 
   it('a venue’s first menu is its live one', async () => {
-    const menus = await listMenus(app, tenant, handA)
+    const menus = await listMenus(app, seedCan('menu.see', tenant, handA))
     expect(menus).toHaveLength(1)
     expect(menus[0]).toMatchObject({
       id: firstA,
@@ -80,12 +80,15 @@ describe.skipIf(!hasDatabase)('menus of a venue (as the restro_app role)', () =>
   })
 
   it('adds a menu to a hand-made venue, after the others, as a draft', async () => {
-    const created = await createMenu(app, tenant, { venueId: handA, name: '  Night menu  ' })
+    const created = await createMenu(app, seedAuthority(tenant), {
+      venueId: handA,
+      name: '  Night menu  ',
+    })
     expect(created.ok).toBe(true)
     if (!created.ok) return
     second = created.menu.id
     expect(created.menu).toMatchObject({ name: 'Night menu', live: false, deletedAt: null })
-    const menus = await listMenus(app, tenant, handA)
+    const menus = await listMenus(app, seedCan('menu.see', tenant, handA))
     expect(menus.map((menu) => [menu.id, menu.live])).toEqual([
       [firstA, true],
       [second, false],
@@ -94,18 +97,23 @@ describe.skipIf(!hasDatabase)('menus of a venue (as the restro_app role)', () =>
   })
 
   it('refuses a menu for a till venue, a bad name and a bad position', async () => {
-    expect(await createMenu(app, tenant, { venueId: till })).toMatchObject({
+    expect(await createMenu(app, seedAuthority(tenant), { venueId: till })).toMatchObject({
       ok: false,
       error: 'till_venue',
     })
-    expect(await createMenu(app, tenant, { venueId: handA, name: 'x'.repeat(121) })).toMatchObject({
+    expect(
+      await createMenu(app, seedAuthority(tenant), { venueId: handA, name: 'x'.repeat(121) }),
+    ).toMatchObject({
       ok: false,
       error: 'invalid_input',
     })
     expect(
-      await createMenu(app, tenant, { venueId: handA, position: { before: newId('nd') } }),
+      await createMenu(app, seedAuthority(tenant), {
+        venueId: handA,
+        position: { before: newId('nd') },
+      }),
     ).toMatchObject({ ok: false, error: 'unknown_menu' })
-    expect(await createMenu(app, tenant, { venueId: newId('vn') })).toMatchObject({
+    expect(await createMenu(app, seedAuthority(tenant), { venueId: newId('vn') })).toMatchObject({
       ok: false,
       error: 'unknown_venue',
     })
@@ -113,72 +121,106 @@ describe.skipIf(!hasDatabase)('menus of a venue (as the restro_app role)', () =>
 
   it('renames, reorders and sets the settings of a menu', async () => {
     expect(
-      await renameMenu(app, tenant, { venueId: handA, menuId: second, name: '' }),
+      await renameMenu(app, seedAuthority(tenant), { venueId: handA, menuId: second, name: '' }),
     ).toMatchObject({ ok: true, menu: { name: null } })
     expect(
-      await renameMenu(app, tenant, { venueId: handA, menuId: second, name: 'Late' }),
+      await renameMenu(app, seedAuthority(tenant), {
+        venueId: handA,
+        menuId: second,
+        name: 'Late',
+      }),
     ).toMatchObject({ ok: true, menu: { name: 'Late' } })
-    const moved = await moveMenu(app, tenant, {
+    const moved = await moveMenu(app, seedAuthority(tenant), {
       venueId: handA,
       menuId: second,
       position: { before: firstA },
     })
     expect(moved.ok).toBe(true)
-    expect((await listMenus(app, tenant, handA)).map((menu) => menu.id)).toEqual([second, firstA])
     expect(
-      await renameMenu(app, tenant, { venueId: handB, menuId: second, name: 'Other' }),
+      (await listMenus(app, seedCan('menu.see', tenant, handA))).map((menu) => menu.id),
+    ).toEqual([second, firstA])
+    expect(
+      await renameMenu(app, seedAuthority(tenant), {
+        venueId: handB,
+        menuId: second,
+        name: 'Other',
+      }),
     ).toMatchObject({ ok: false, error: 'unknown_menu' })
   })
 
   it('never bins the live menu; bins and restores another; a binned menu leaves the list', async () => {
-    expect(await deleteMenu(app, tenant, { venueId: handA, menuId: firstA })).toMatchObject({
+    expect(
+      await deleteMenu(app, seedAuthority(tenant), { venueId: handA, menuId: firstA }),
+    ).toMatchObject({
       ok: false,
       error: 'menu_live',
     })
-    const binned = await deleteMenu(app, tenant, { venueId: handA, menuId: second })
+    const binned = await deleteMenu(app, seedAuthority(tenant), { venueId: handA, menuId: second })
     expect(binned.ok).toBe(true)
     if (binned.ok) expect(binned.menu.deletedAt).not.toBeNull()
-    expect((await listMenus(app, tenant, handA)).map((menu) => menu.id)).toEqual([firstA])
     expect(
-      (await listMenus(app, tenant, handA, { includeDeleted: true })).map((menu) => menu.id),
+      (await listMenus(app, seedCan('menu.see', tenant, handA))).map((menu) => menu.id),
+    ).toEqual([firstA])
+    expect(
+      (await listMenus(app, seedCan('menu.see', tenant, handA), { includeDeleted: true })).map(
+        (menu) => menu.id,
+      ),
     ).toEqual([second, firstA])
-    expect(await setLiveMenu(app, tenant, { venueId: handA, menuId: second })).toMatchObject({
+    expect(
+      await setLiveMenu(app, seedAuthority(tenant), { venueId: handA, menuId: second }),
+    ).toMatchObject({
       ok: false,
       error: 'menu_deleted',
     })
     expect(
-      await renameMenu(app, tenant, { venueId: handA, menuId: second, name: 'x' }),
+      await renameMenu(app, seedAuthority(tenant), { venueId: handA, menuId: second, name: 'x' }),
     ).toMatchObject({ ok: false, error: 'menu_deleted' })
-    expect(await restoreMenu(app, tenant, { venueId: handA, menuId: second })).toMatchObject({
+    expect(
+      await restoreMenu(app, seedAuthority(tenant), { venueId: handA, menuId: second }),
+    ).toMatchObject({
       ok: true,
       menu: { deletedAt: null },
     })
-    expect(await deleteMenu(app, tenant, { venueId: till, menuId: newId('nd') })).toMatchObject({
+    expect(
+      await deleteMenu(app, seedAuthority(tenant), { venueId: till, menuId: newId('nd') }),
+    ).toMatchObject({
       ok: false,
       error: 'till_venue',
     })
   })
 
   it('switches the live menu and says which one was live before', async () => {
-    const switched = await setLiveMenu(app, tenant, { venueId: handA, menuId: second })
+    const switched = await setLiveMenu(app, seedAuthority(tenant), {
+      venueId: handA,
+      menuId: second,
+    })
     expect(switched).toMatchObject({
       ok: true,
       changed: true,
       previous: firstA,
       menu: { live: true },
     })
-    expect((await listMenus(app, tenant, handA)).map((menu) => menu.live)).toEqual([true, false])
-    expect(await setLiveMenu(app, tenant, { venueId: handA, menuId: second })).toMatchObject({
+    expect(
+      (await listMenus(app, seedCan('menu.see', tenant, handA))).map((menu) => menu.live),
+    ).toEqual([true, false])
+    expect(
+      await setLiveMenu(app, seedAuthority(tenant), { venueId: handA, menuId: second }),
+    ).toMatchObject({
       ok: true,
       changed: false,
       previous: second,
     })
     // The live menu is set for a till venue as well: it is a choice, not a change of the till.
-    const tillMenus = await listMenus(app, tenant, till)
+    const tillMenus = await listMenus(app, seedCan('menu.see', tenant, till))
     expect(
-      await setLiveMenu(app, tenant, { venueId: till, menuId: tillMenus[0]?.id ?? '' }),
+      await setLiveMenu(app, seedAuthority(tenant), {
+        venueId: till,
+        menuId: tillMenus[0]?.id ?? '',
+      }),
     ).toMatchObject({ ok: true, changed: false })
-    expect(await setLiveMenu(app, tenant, { venueId: handA, menuId: newId('nd') })).toMatchObject({
+    expect(
+      await setLiveMenu(app, seedAuthority(tenant), { venueId: handA, menuId: newId('nd') }),
+    ).toMatchObject({
       ok: false,
       error: 'unknown_menu',
     })
@@ -267,7 +309,12 @@ describe.skipIf(!hasDatabase)('menus of a venue (as the restro_app role)', () =>
     // The source is untouched, and venue B keeps its own live menu.
     const source = await loadMenuDocument(app, tenant, firstA)
     expect(source.nodes.map((node) => node.id).sort()).toEqual([firstA, item, section].sort())
-    expect((await listMenus(app, tenant, handB)).map((menu) => [menu.id, menu.live])).toEqual([
+    expect(
+      (await listMenus(app, seedCan('menu.see', tenant, handB))).map((menu) => [
+        menu.id,
+        menu.live,
+      ]),
+    ).toEqual([
       [firstB, true],
       [imported.menu.id, false],
     ])
@@ -286,7 +333,7 @@ describe.skipIf(!hasDatabase)('menus of a venue (as the restro_app role)', () =>
       ok: false,
       error: 'till_venue',
     })
-    const tillMenus = await listMenus(app, tenant, till)
+    const tillMenus = await listMenus(app, seedCan('menu.see', tenant, till))
     expect(
       await importMenu(
         app,

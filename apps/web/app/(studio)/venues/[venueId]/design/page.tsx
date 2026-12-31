@@ -18,6 +18,7 @@ import { DesignSkeleton } from '@/design/design-skeleton'
 import { fillHrefOf } from '@/fill/entry'
 import { PagePublishBar } from '@/publish/venue-header'
 import { getAssetStore } from '@/server/assets'
+import { menuToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { loadDesign } from '@/server/design/service'
 import { loadMyStyles } from '@/server/design/styles'
@@ -60,7 +61,7 @@ async function LoadedDesignPage({
     requireTenant(),
     loadDesign(getPool(), organization.id, venue, getAssetStore, organization.role),
     loadMyStyles(getPool(), organization.id, venue.id),
-    studioMenus(organization.id, venue.id, menu),
+    menuToShow(venue.id).then((see) => studioMenus(see, menu)),
     guestPathOf(getPool(), organization.id, venue.slug),
   ])
   const items =

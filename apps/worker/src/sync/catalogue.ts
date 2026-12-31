@@ -892,7 +892,7 @@ async function syncFetched(
   // The language report (D77, I3): after a complete full read, which languages the till offers
   // and how many guest-facing texts it fills in each. Core decides which of them count.
   if (mode === 'full' && complete) {
-    const languages = await recordLanguageReport(env.pool, tenantId, target.venueId, {
+    const languages = await recordLanguageReport(env.pool, authority, target.venueId, {
       reported_at: startIso,
       offered: [...mapping.languages.offered],
       filled: mapping.languages.filled,

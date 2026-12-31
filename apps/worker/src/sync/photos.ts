@@ -253,6 +253,7 @@ export async function fetchPhoto(
 ): Promise<PhotoResult> {
   const tenantId = session.tenantId
   const integrationId = session.integration.id
+  const authority = systemAuthority({ tenantId, reason: 'sync' })
   const before = await currentRecord(env, tenantId, integrationId, request)
   if ('obsolete' in before) return { status: 'obsolete', reason: before.obsolete, asset: 'none' }
   // The picture server is the installation: its two-requests-at-a-time limit covers it too.
@@ -270,7 +271,8 @@ export async function fetchPhoto(
 
   // The same bytes are stored once. Claimed, not only read: the nightly cleanup may be about to
   // remove this very photo because nothing has used it for a while (#830).
-  const [existing] = await claimStoredAssets(env.pool, tenantId, {
+  const [existing] = await claimStoredAssets(env.pool, authority, {
+    actor: 'system',
     checksums: [checksum],
     origin: 'connector',
   })
@@ -282,7 +284,8 @@ export async function fetchPhoto(
     const contentType: AssetImageType = inspected.contentType
     const storageKey = assetStorageKey(tenantId, id, contentType)
     await env.store.put(storageKey, bytes, contentType)
-    const created = await createAsset(env.pool, tenantId, {
+    const created = await createAsset(env.pool, authority, {
+      actor: 'system',
       id,
       origin: 'connector',
       originRef: `article:${request.articleExternalId}:${request.pictureName}`.slice(0, 512),
@@ -330,7 +333,7 @@ export async function fetchPhoto(
         },
       ],
     },
-    systemAuthority({ tenantId, reason: 'sync' }),
+    authority,
   )
   return {
     status: 'stored',

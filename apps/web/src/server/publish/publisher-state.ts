@@ -2,11 +2,12 @@
 // whether a publish or a files job is waiting. It is what an open venue screen asks, every few
 // seconds while a publish runs, in place of reloading the whole page: the page's header builds
 // every menu's draft and reads its snapshots (hundreds of kilobytes a time), this reads three
-// small things. Reads only, every query in `withTenant` (`listMenus`, `readBusy`, `readLastRun`).
+// small things. Reads only, every query in `withTenant` (`listMenusForPublishing`, `readBusy`,
+// `readLastRun`).
 //
 // It never builds a draft and never reads a snapshot, a node or a field value. A venue the tenant
 // does not have has no menus and so nothing busy; the run is the organisation's own latest.
-import { listMenus } from '@restro/core/apply'
+import { listMenusForPublishing } from '@restro/core/apply'
 import type { DbPool } from '@restro/db'
 
 import { readBusy, readLastRun } from './load'
@@ -18,7 +19,7 @@ export async function loadPublisherState(
   venueId: string,
 ): Promise<PublisherState> {
   const [menus, lastRun] = await Promise.all([
-    listMenus(pool, tenantId, venueId),
+    listMenusForPublishing(pool, tenantId, venueId),
     readLastRun(pool, tenantId),
   ])
   const busy = await Promise.all(

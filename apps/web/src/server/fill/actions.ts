@@ -10,7 +10,14 @@
 // A Save is a start, its rows in batches, and a finish. After a lost answer the same batch is sent
 // again under the same run: what it wrote answers as saved. An Undo is called until `next` is null.
 
-import { type Actor, type AssetId, idSchema, JOB_NAMES, type TenantId } from '@restro/core'
+import {
+  type Actor,
+  type AssetId,
+  type Can,
+  idSchema,
+  JOB_NAMES,
+  type TenantId,
+} from '@restro/core'
 import {
   type EnrichmentError,
   type EnrichmentLeft,
@@ -22,6 +29,7 @@ import {
 import { z } from 'zod'
 import { FILL_LIMITS, type FillList, FillRowSchema, type FillStoredPicture } from '@/fill/rows'
 import { getAssetStore } from '../assets'
+import { menuReadsOf } from '../composer/access'
 import { getPool } from '../db'
 import { enqueueJob } from '../jobs'
 import { logError } from '../log'
@@ -121,6 +129,8 @@ interface Asked {
   readonly scope: FillScope
   readonly actor: Actor
   readonly signIn: SignInAt
+  /** That they may fill in from a file here: what the list of uploads asks for. */
+  readonly fill: Can<'menu.fill_from_file'>
 }
 
 /** A signed-in person who may edit the menu of the venue they ask about. */
@@ -128,6 +138,7 @@ interface Editor {
   readonly tenantId: string
   readonly userId: string
   readonly sessionId: string
+  readonly facts: SignInAt['facts']
 }
 
 /** Checks the person, then answers them. */
@@ -144,7 +155,7 @@ async function asEditor<T extends { readonly ok: boolean }>(
     if (!(await mayOpenVenueScreen(venuePersonOf(tenant), venueId, 'studio'))) {
       return { ok: false, error: 'not_allowed' }
     }
-    return await answer({ tenantId, userId: user.id, sessionId })
+    return await answer({ tenantId, userId: user.id, sessionId, facts: tenant.facts })
   } catch (error) {
     // A redirect (not signed in) must reach Next.js; anything else is logged without its values.
     if (error instanceof Error && 'digest' in error) throw error
@@ -162,13 +173,15 @@ function withMenu<T extends { readonly ok: true }>(
     asked: Asked,
   ) => T | Promise<T | { readonly ok: false; readonly error: EnrichmentError }>,
 ): Promise<T | Refused> {
-  return asEditor<T | Refused>(venueId, async ({ tenantId, userId, sessionId }) => {
-    const scope = { pool: getPool(), tenantId, venueId, menuId }
+  return asEditor<T | Refused>(venueId, async ({ tenantId, userId, sessionId, facts }) => {
+    const signIn = { tenantId, userId, sessionId, venueId }
+    const { see, fill } = await menuReadsOf({ ...signIn, facts })
+    if (see === null || fill === null) return { ok: false, error: 'not_allowed' }
+    const scope = { pool: getPool(), tenantId, venueId, menuId, see }
     const menu = await readFillMenu(scope)
     if (menu === null) return { ok: false, error: 'not_found' }
-    const signIn = { tenantId, userId, sessionId, venueId }
     const { actor } = await personRecord(signIn)
-    const answered = await answer(menu, { scope, actor, signIn })
+    const answered = await answer(menu, { scope, actor, signIn, fill })
     return answered.ok ? answered : { ok: false, error: REFUSALS[answered.error] }
   })
 }
@@ -183,8 +196,12 @@ export async function storedFillPicturesAction(
   const parsed = PicturesInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId, checksums, queue } = parsed.data
-  return asEditor(venueId, async ({ tenantId }) => {
-    const stored = await storedPictures({ pool: getPool(), tenantId }, checksums)
+  return asEditor(venueId, async (editor) => {
+    const { tenantId } = editor
+    const signIn = { ...editor, venueId }
+    const { actor } = await personRecord(signIn)
+    const authority = await fillAuthorityOf(signIn)
+    const stored = await storedPictures(getPool(), authority, { checksums, actor })
     for (const { assetId, ready } of queue ? stored : []) {
       if (ready) continue
       try {
@@ -229,7 +246,9 @@ export async function startFillRunAction(
   const parsed = StartInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { itemIds, ...target } = parsed.data
-  return withMenu(target, (menu, { scope }) => startFillRun(scope, menu, itemIds))
+  return withMenu(target, async (menu, { scope, actor, signIn }) =>
+    startFillRun(scope, menu, { itemIds, actor }, await fillAuthorityOf(signIn)),
+  )
 }
 
 /**
@@ -258,8 +277,8 @@ export async function finishFillRunAction(
   const parsed = RunInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { runId, ...target } = parsed.data
-  return withMenu(target, (_menu, { scope: { pool, tenantId } }) =>
-    finishEnrichmentRun(pool, tenantId, { ...target, runId }),
+  return withMenu(target, async (_menu, { scope: { pool, tenantId }, actor, signIn }) =>
+    finishEnrichmentRun(pool, tenantId, { ...target, runId, actor }, await fillAuthorityOf(signIn)),
   )
 }
 
@@ -310,8 +329,8 @@ export async function listFillRunsAction(
 ): Promise<{ readonly ok: true; readonly runs: readonly FillRunView[] } | Refused> {
   const parsed = Scope.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
-  return withMenu(parsed.data, async (_menu, { scope: { pool, tenantId } }) => {
-    const runs = await listEnrichmentRuns(pool, tenantId, parsed.data)
+  return withMenu(parsed.data, async (_menu, { scope: { pool, tenantId, menuId }, fill }) => {
+    const runs = await listEnrichmentRuns(pool, fill, menuId)
     const userOf = (actor: string) => actor.replace(/^user:/, '')
     const names = await authPersonNames(tenantId, [
       ...new Set(runs.map((run) => userOf(run.actor))),
