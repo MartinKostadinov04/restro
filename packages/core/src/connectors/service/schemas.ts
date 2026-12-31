@@ -67,7 +67,8 @@ export const REFUSAL_CODES = [
   /**
    * The bill is no longer the one Restro read (D221, #1465): its lines, its total or what is paid
    * against it differ from `billAsRead` on a close, or, for `closeEmptyBill`, it is not on the
-   * table named or the POS has no such bill at all. Nothing was closed and nothing recorded: read the table again and decide anew.
+   * table named, or the POS has no such bill, or shows none and cannot tell whether it is closed or
+   * never was. Nothing was closed and nothing recorded: read the table again and decide anew.
    */
   'bill_changed',
   /**

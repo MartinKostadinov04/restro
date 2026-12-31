@@ -222,14 +222,18 @@ export function serviceConnectorSuite(harness: WriteHarness): void {
       if (showsReceipts(harness.connector.capabilities)) {
         check('an empty bill closes with no receipt', closeEmptyBillNoReceiptCheck, harness)
       }
-      check('closing a bill already closed is done', closeEmptyBillAgainCheck, harness)
+      check(
+        'closing a bill already closed is done, or refused bill_changed where the POS cannot tell',
+        closeEmptyBillAgainCheck,
+        harness,
+      )
       check(
         "a closed bill's ref never closes the new bill on its table",
         closeEmptyBillClosedRefCheck,
         harness,
       )
       check(
-        'a bill the POS does not have is refused bill_changed, never done',
+        'a bill the POS does not have is refused bill_changed, never done, and no open bill moves',
         closeEmptyBillUnknownCheck,
         harness,
       )
@@ -239,12 +243,12 @@ export function serviceConnectorSuite(harness: WriteHarness): void {
         harness,
       )
       check(
-        'an empty bill is not closed for another table than its own',
+        'an empty bill is not closed for another table than its own, nor any bill on that table',
         closeEmptyBillWrongTableCheck,
         harness,
       )
       check(
-        'closing an empty bill with no answer is unknown, a reading tells the truth, and again is done',
+        'closing an empty bill with no answer is unknown, a reading tells the truth, and closing again is safe',
         closeEmptyBillNoAnswerCheck,
         harness,
       )

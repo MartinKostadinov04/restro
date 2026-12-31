@@ -127,11 +127,18 @@ export interface ServiceConnector extends ServiceReader {
   /**
    * Close one bill with nothing on it, present only where `closeEmptyBill` is declared (D221,
    * #1465): as a waiter clears an empty bill off a table. It takes no payment and prints no receipt.
+   *
    * A bill already closed is `done`, however it was closed, so a second call with the same
    * reference is harmless, and it never touches a newer bill on that table. A bill the POS does not
-   * have is never `done`: it is refused `bill_changed`. A bill with a line (one at 0.00 too), a charge of its own, a payment or
-   * a line waiting for staff is refused `bill_not_empty`; one that is not on `table` is refused
-   * `bill_changed`; either way nothing is closed. A timeout is `unknown`: read the table again.
+   * have is refused `bill_changed`. A connector that cannot tell the two apart, because its POS
+   * shows it open bills only, answers both with that refusal: it never says `done` for a bill it
+   * cannot confirm existed. This is our rule, and says nothing of any one POS. After the refusal
+   * the caller reads the table again and decides.
+   *
+   * A bill with a line (one at 0.00 too), a charge of its own, a payment or a line waiting for
+   * staff is refused `bill_not_empty`; one that is not on `table` is refused `bill_changed`. A
+   * refusal closes and changes nothing, neither that bill nor any other. A timeout is `unknown`:
+   * read the table again.
    *
    * The conformance kit sets up a line, a line at 0.00 and a payment. A charge of the bill's own, a
    * line waiting for staff and a bill another device holds it cannot set up on every POS: each
