@@ -15,6 +15,7 @@
 // a section of the till (`till_venue`, `till_section`).
 
 import {
+  type Access,
   type ChangeSet,
   type ChangeSetOp,
   CurrencySchema,
@@ -231,7 +232,14 @@ async function perform(
   scope: { readonly venueId: string; readonly menuId: string },
   build: (context: Context) => Promise<Built> | Built,
   /** Recorded as Restro's own hiding instead of the person's change (`HELD_NEW_ACTOR`). */
-  { asNew = false }: { readonly asNew?: boolean } = {},
+  {
+    asNew = false,
+    access,
+  }: {
+    readonly asNew?: boolean
+    /** What an action made through the wrapper already read of the person. */
+    readonly access?: Access
+  } = {},
 ): Promise<ActionResult> {
   try {
     const { organization, user, sessionId, facts } = await requireTenant()
@@ -243,7 +251,10 @@ async function perform(
     // The menu the composer shows: one of this venue's menus in use (never a binned one, another
     // venue's or another organisation's).
     const signIn = { tenantId: organization.id, userId: user.id, sessionId, venueId: venue.id }
-    const { see } = await menuReadsOf({ ...signIn, facts })
+    const see =
+      access === undefined
+        ? (await menuReadsOf({ ...signIn, facts })).see
+        : access.check('menu.see', { venueId: venue.id })
     if (see === null) return NOT_ALLOWED
     const menuId = await menuInUse(see, scope.menuId)
     if (!menuId) return NOT_FOUND
@@ -556,13 +567,17 @@ export const undoSectionNamesAction = action(
     refused,
     event: 'composer_action_failed',
   },
-  async ({ input }): Promise<ActionResult> => {
+  async ({ input, access }): Promise<ActionResult> => {
     const { venueId, menuId, sectionId, steps } = input
-    return perform({ venueId, menuId }, async (context) => {
-      if (!(await liveSection(context, sectionId))) return null
-      const doc = await loadMenuDocument(getPool(), context.tenantId, context.menuId)
-      return sectionUndoOps(doc, sectionId, `venue:${context.venueId}`, steps)
-    })
+    return perform(
+      { venueId, menuId },
+      async (context) => {
+        if (!(await liveSection(context, sectionId))) return null
+        const doc = await loadMenuDocument(getPool(), context.tenantId, context.menuId)
+        return sectionUndoOps(doc, sectionId, `venue:${context.venueId}`, steps)
+      },
+      { access },
+    )
   },
 )
 

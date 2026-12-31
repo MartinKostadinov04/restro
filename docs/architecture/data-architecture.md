@@ -293,7 +293,7 @@ The reads of the Tables page take a proof too: the tables, areas and routes, the
 - **A fill run:** `fillAuthority`, and `fillUndoAuthority` for its Undo.
 - **The worker:** the reason `sync` stores the pictures from the POS and records which languages the POS fills; `upkeep` records a picture's phone-sized copies.
 
-Their reads take a proof too: the menu list needs `menu.see` (or `tables.see`, for the Tables page), the tags `menu.see`, the languages `venue.features`, the uploads `menu.fill_from_file`. What the publish bar and publishing read for themselves (`listMenusForPublishing`, `areaNamesByMenu`, `loadTagVocabulary`) takes none yet.
+Their reads take a proof too: the menu list needs `menu.see` (or `tables.see`, for the Tables page), the tags `menu.see`, the languages `venue.features`, the uploads `menu.fill_from_file`. What the publish bar and publishing read for themselves (`listMenusForPublishing`, `areaNamesByMenu`, `loadTagVocabulary`) takes none yet. Nor does `venueLanguagesIn`, the languages inside a transaction its caller owns; only `readVenueLanguages` calls it, after its own proof.
 
 Service data is not the menu and has its own writer. `applyService(command)` in `core/service`, beside `apply()`, with its form for the organisation `applyOrganization(command)`, is the only writer of the service tables (sittings, orders and sent orders, readings, the Log and the rest, see Outbound: orders and tables). It never writes `field_values`, `events`, resolved documents or snapshots, and `apply()` never writes the service tables.
 

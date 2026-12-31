@@ -18,7 +18,8 @@
 // - a binned menu (`deleted_at`) leaves every list and is purged after 30 days (D83, D91);
 // - the order is a fractional sort key (`sortKeyBetween`), so moving a menu writes one row;
 // - every writer takes the tenant's document lock and the venue's row lock, then asks its
-//   permission at that venue before it reads a menu (`requireAt`).
+//   permission at that venue before it reads a menu (`requireAt`). `importMenu` is the exception:
+//   it asks for both venues at once, after it has read the menu it copies and before its first write.
 
 import { type DbPool, type Menu, menus, type ReadTx, venues, withTenant } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'

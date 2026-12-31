@@ -5,7 +5,7 @@
 // with Zod, and call the service. Every write is a change set through `apply()` (U4); after one,
 // the venue page is revalidated so the composer behind the sheet shows the new values.
 
-import { FIELD_KEY_PATTERN, isId, LOCALES } from '@restro/core'
+import { type Can, FIELD_KEY_PATTERN, isId, LOCALES } from '@restro/core'
 import { itemsOfVenue } from '@restro/core/apply'
 import { authMember, authUser } from '@restro/db'
 import { and, eq, inArray } from 'drizzle-orm'
@@ -86,6 +86,8 @@ async function userNames(
 async function session(
   ids: z.infer<typeof Ids>,
   purpose: 'read' | 'write' = 'read',
+  /** The proof of an action made through the wrapper, which has asked already. */
+  asked?: Can<'menu.see'>,
 ): Promise<Session | 'not_allowed' | 'not_found'> {
   const tenant = await requireTenant()
   const { user, organization, sessionId } = tenant
@@ -104,7 +106,7 @@ async function session(
     sessionId,
     venueId: ids.venueId,
   }
-  const { see } = await menuReadsOf({ ...signIn, facts: tenant.facts })
+  const see = asked ?? (await menuReadsOf({ ...signIn, facts: tenant.facts })).see
   if (see === null) return 'not_allowed'
   const { actor } = await personRecord(signIn)
   return {
@@ -129,10 +131,11 @@ async function session(
 /** Runs a save and revalidates the venue page when it changed something. */
 async function save(
   ids: z.infer<typeof Ids>,
+  see: Can<'menu.see'>,
   run: (session: Session) => Promise<SheetResult>,
 ): Promise<SheetResult> {
   try {
-    const opened = await session(ids, 'write')
+    const opened = await session(ids, 'write', see)
     if (typeof opened === 'string') return { ok: false, error: opened }
     const result = await run(opened)
     if (result.ok) revalidateVenueScreens(ids.venueId)
@@ -237,10 +240,10 @@ export const saveItemAction = action(
     refused,
     event: 'item_sheet_action_failed',
   },
-  async ({ input }): Promise<SheetResult> => {
+  async ({ input, can }): Promise<SheetResult> => {
     const ids = idsOf(input.target as SheetTarget, input.itemId)
     if (!ids.success) return BAD_REQUEST
-    return save(ids.data, ({ scope, services, actor }) =>
+    return save(ids.data, can, ({ scope, services, actor }) =>
       saveItem(scope, services, actor, input.input as SaveItemInput),
     )
   },
@@ -255,10 +258,10 @@ export const undoItemSaveAction = action(
     refused,
     event: 'item_sheet_action_failed',
   },
-  async ({ input }): Promise<SheetResult> => {
+  async ({ input, can }): Promise<SheetResult> => {
     const ids = idsOf(input.target as SheetTarget, input.itemId)
     if (!ids.success) return BAD_REQUEST
-    return save(ids.data, ({ scope, services, actor }) =>
+    return save(ids.data, can, ({ scope, services, actor }) =>
       undoItemSave(scope, services, actor, input.steps),
     )
   },

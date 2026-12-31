@@ -12,7 +12,9 @@
 // - the order is a fractional sort key (`sortKeyBetween`), so moving a tag writes one row;
 // - every writer takes the tenant's document lock, so a tag cannot be archived while an assignment
 //   of it is being checked (apply() checks the tag ids it is given);
-// - every writer then asks its permission at that venue, before it reads a tag (`requireAt`).
+// - every writer of the list then asks its permission at that venue, before it reads a tag
+//   (`requireAt`); `setItemTags` and `setTagItems` leave the check to apply(), which asks for what
+//   their change set needs.
 
 import { type DbPool, fieldValues, type ReadTx, type TagRow, tags, withTenant } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
