@@ -178,9 +178,12 @@ export function TagsView({
     data.tags[0] ??
     null
   const counts = tagCounts(data)
-  /** The languages guests don't see a tag in (D220). A menu in one language has nothing to translate. */
+  /**
+   * The languages guests don't see a tag in (D220). A menu in one language can have one too: a tag
+   * named only in a language that was removed.
+   */
   const lacking = (tag: TagRow): string | null => {
-    const missing = languages.length < 2 ? [] : lackingLanguages(tag, shownLocales)
+    const missing = lackingLanguages(tag, shownLocales)
     if (missing.length === 0) return null
     const named = missing.map((language) => languageName(language, uiLocale))
     return format.list(named, { type: 'conjunction' })

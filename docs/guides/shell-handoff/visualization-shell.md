@@ -1290,7 +1290,7 @@ Not on your own initiative. The shell already drops what should not be shown. Th
 From barsy, through the till. They arrive as final text in `price.text`. Never edit, round, sum or reformat them, and never derive one from `minor`.
 
 **Can I translate a missing text?**
-No. The shell falls back to another language and tells you which (`lang`). Show it with the right `lang` attribute.
+No. The shell falls back to another language and tells you which (`lang`). Show it with the right `lang` attribute. Only a tag has no fallback: the shell leaves it out (D220).
 
 **Can I use my own colours for the brand?**
 No. The venue chooses three colours in the Design tab and the shell derives eight roles for light and dark from them (§5.4). Use those semantic colours. Do not put a brand colour, a theme preset or a dark-mode palette in the face; presets belong to the admin.

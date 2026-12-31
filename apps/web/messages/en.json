@@ -1136,10 +1136,10 @@
       "sections": "{count, plural, one {# section} other {# sections}}",
       "tags": "{count, plural, one {# tag} other {# tags}}",
       "translate": "Translate",
-      "foot": "Where a translation is missing, guests see the text in another language. To add many at once, go to Studio: the menu's name → “Fill in from a file”.",
+      "foot": "Where a translation is missing, guests see the text in another language, and a tag is not shown. To add many at once, go to Studio: the menu's name → “Fill in from a file”.",
       "done": {
         "added": "{language} added. Switch it on when the translation is ready.",
-        "on": "{count, plural, =0 {{language} is on. Guests see it after the next publish.} one {{language} is on. # name is missing; guests see it in another language.} other {{language} is on. # names are missing; guests see them in another language.}}",
+        "on": "{count, plural, =0 {{language} is on. Guests see it after the next publish.} one {{language} is on. # name is missing. Add it in the Studio.} other {{language} is on. # names are missing. Add them in the Studio.}}",
         "off": "{language} is off. Guests stop seeing it after the next publish. Its texts are kept.",
         "removed": "{language} removed. Its texts are kept and return if you add it again.",
         "main": "{language} is now the main language"

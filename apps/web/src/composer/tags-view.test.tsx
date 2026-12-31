@@ -139,6 +139,14 @@ describe('a tag without a name in a language of the menu (D220)', () => {
     expect(within(second as HTMLElement).queryByTestId('tag-gap')).toBeNull()
   })
 
+  it('is there in a menu of one language for a tag named only in a language that was removed', () => {
+    setup({ made: withLabel({ en_US: 'Hot' }), languages: ['bg_BG'] })
+    expect(gaps()).toEqual([
+      'Not translated into Bulgarian',
+      "Guests who read in Bulgarian don't see this tag.",
+    ])
+  })
+
   it('goes with the name that was missing', async () => {
     // Held open: the props of this test never change, so the new name is there while it is saving.
     let saved = () => {}
@@ -158,7 +166,7 @@ describe('a tag without a name in a language of the menu (D220)', () => {
   it.each([
     ['a tag with every name', { bg_BG: 'Люто', en_US: 'Hot' }, false, undefined, undefined],
     ['an archived tag', { bg_BG: 'Люто' }, true, undefined, undefined],
-    ['a menu in one language', { bg_BG: 'Люто' }, false, ['bg_BG'], undefined],
+    ['a tag with a name in the only language', { bg_BG: 'Люто' }, false, ['bg_BG'], undefined],
     ['a language guests do not see yet', { bg_BG: 'Люто' }, false, ['bg_BG', 'de_DE'], ['bg_BG']],
   ] as const)('is not there for %s', async (_name, label, archived, languages, shown) => {
     const { user } = setup({ made: withLabel(label, archived), languages, shown })
