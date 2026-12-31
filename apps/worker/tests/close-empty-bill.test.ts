@@ -14,7 +14,6 @@ import {
   providerRef,
   SERVICE_TIMINGS,
   type ServiceConnector,
-  serviceDate,
   type VenueId,
 } from '@restro/core'
 import {
@@ -28,7 +27,6 @@ import {
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
-  DEFAULT_ROLE_PERMISSIONS,
   forgetGuestCodes,
   GUEST_LIMITS,
   type GuestLimit,
@@ -58,7 +56,7 @@ import {
   type SimServer,
   type SimSwitches,
 } from '@restro/sim-pos'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { readFloorOf } from '../src/jobs/floor'
 import {
@@ -80,7 +78,6 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
-import { removedAccess } from './removed-access'
 import { simBudgets, TEST_WRITE_TIMEOUT_MS } from './sim-pace'
 
 allowSlowSetup()
@@ -120,8 +117,8 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
   let clock = new Date()
   let demo: { venueId: VenueId; integrationId: IntegrationId }
   let accountRef: string
-  let managerId: string
-  let partyId: string
+  let _managerId: string
+  let _partyId: string
   const tables = new Map<TableNumber, `tb_${string}`>()
   const codes = new Map<TableNumber, string>()
   let beforeCall: (method: string, args: unknown[]) => void | Promise<void> = () => {}
@@ -187,7 +184,7 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     jobId: `req-${randomUUID()}`,
     signedInAt: new Date(),
   })
-  async function accept(command: ServiceCommand): Promise<Record<string, unknown>> {
+  async function _accept(command: ServiceCommand): Promise<Record<string, unknown>> {
     const { result } = await applyService(pool, command, staff())
     if (result.status !== 'accepted') {
       throw new Error(`${command.type} refused: ${result.code} ${JSON.stringify(result.details)}`)
@@ -398,7 +395,7 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
   }
 
   /** Every member table's lines, table by table. */
-  async function everyLine(): Promise<Line[]> {
+  async function _everyLine(): Promise<Line[]> {
     const all: Line[] = []
     for (const number of NUMBERS) all.push(...(await linesOf(number)))
     return all
@@ -448,7 +445,7 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
       [id, ms / 1_000],
     )
   }
-  const calls = (method: string) =>
+  const _calls = (method: string) =>
     sim.host.engine.calls().filter((call) => call.method === method).length
   const stored = async (id: string) =>
     (
@@ -467,7 +464,7 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
         [id],
       )
     )[0]
-  const steps = async (id: string) =>
+  const _steps = async (id: string) =>
     (
       await query<{ step: string; outcome: string }>(
         `select step, outcome from restro.payment_steps where payment_id = $1 order by seq`,
@@ -480,10 +477,11 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
       .filter((bill) => bill.table === posTable && bill.state === 'open')
       .flatMap((bill) => bill.rows.map((row) => row.article))
       .sort()
-  const everyTableRows = () => NUMBERS.map((number) => rowsOn(POS_TABLES[number]))
-  const paymentTablesEmpty = () => PAYMENT_TABLES.every((table) => rowsOn(table).length === 0)
-  const fault = (...rules: FaultRule[]) => sim.host.engine.faults.add(...rules)
-  const sum = (lines: readonly Line[]) => lines.reduce((total, line) => total + line.amountMinor, 0)
+  const _everyTableRows = () => NUMBERS.map((number) => rowsOn(POS_TABLES[number]))
+  const _paymentTablesEmpty = () => PAYMENT_TABLES.every((table) => rowsOn(table).length === 0)
+  const _fault = (...rules: FaultRule[]) => sim.host.engine.faults.add(...rules)
+  const _sum = (lines: readonly Line[]) =>
+    lines.reduce((total, line) => total + line.amountMinor, 0)
 
   /** The bills open on a POS table, with how many lines each holds. */
   const openBills = (posTable: string) =>
