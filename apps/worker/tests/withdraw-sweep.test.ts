@@ -2,10 +2,10 @@
 // restro_app, a local publish store in a temporary folder and the tick's real handler. The
 // deletion here queues nothing, as when the queue was down; the tick withdraws the venue index,
 // the table files and the song queue file (#1111), leaves the codes on the tables, and a second run finds the work done.
+
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import {
   LocalPublishStore,
   publishPutOptions,
@@ -17,6 +17,7 @@ import {
 } from '@restro/assets'
 import { JOB_NAMES, type NodeId, newId, type VenueId } from '@restro/core'
 import { archiveVenue, issueTableToken, listVenueTables, upsertPlaces } from '@restro/core/apply'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import type { Job } from 'pg-boss'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -81,10 +82,13 @@ describe.skipIf(!hasDatabase)('the guest files of deleted venues, withdrawn agai
       { pagesOk: [true] },
     )
     const tokens: string[] = []
-    for (const table of await listVenueTables(world.pool, world.tenantId, world.venueId)) {
+    for (const table of await listVenueTables(
+      world.pool,
+      seedCan('tables.see', world.tenantId, world.venueId),
+    )) {
       const issued = await issueTableToken(
         world.pool,
-        world.tenantId,
+        seedAuthority(world.tenantId),
         table.id,
         world.publicKeyText,
       )

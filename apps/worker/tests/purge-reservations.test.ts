@@ -11,13 +11,14 @@
 //     next nine tables somebody adds cannot quietly block a venue's erasure).
 //
 // Skipped without a database or the purge role.
+
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import { LocalPublishStore } from '@restro/assets'
 import { newId } from '@restro/core'
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -109,9 +110,9 @@ describe.skipIf(!hasPurge)(
         slug: testSlug('purge-reservations'),
       })
       venueId = venue.id
-      const area = await createArea(pool, tenantId, venueId, 'Hall')
+      const area = await createArea(pool, seedAuthority(tenantId), venueId, 'Hall')
       if (!area.ok) throw new Error(area.reason)
-      const table = await createTable(pool, tenantId, {
+      const table = await createTable(pool, seedAuthority(tenantId), {
         areaId: area.area.id,
         name: null,
         number: '1',

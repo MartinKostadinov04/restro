@@ -1,16 +1,15 @@
 // The web app's side of the worker's reveal endpoint (#70): what it asks, in batches, with the
 // bearer token, and that any failure gives no codes and logs nothing of them. The worker is a fake.
+import { seedCan } from '@restro/core/seed-authority'
 import { MAX_REVEALED_CODES } from '@restro/core/service'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { revealFor, revealPinsFor } from './reveal'
 
 const CONFIG = { url: 'http://worker.test:8081/', token: 'x'.repeat(40) }
-const TARGET = {
-  tenantId: 'tn_test',
-  venueId: 'vn_test',
-  actor: { userId: 'us_owner', sessionId: 'session-1', operator: false },
-}
+const ACTOR = { userId: 'us_owner', sessionId: 'session-1', operator: false }
+const CODES = { codes: seedCan('codes.see', 'tn_test', 'vn_test'), actor: ACTOR }
+const PINS = { tenantId: 'tn_test', venueId: 'vn_test', actor: ACTOR }
 const code = (id: string) => `code${id}`
 
 type Call = { url: string; init: RequestInit }
@@ -40,7 +39,7 @@ describe('the reveal client', () => {
 
   it('asks the private endpoint with the bearer token, the venue and the person, never cached', async () => {
     const { calls, fetchImpl } = worker(accepting)
-    const codes = await revealFor(CONFIG, TARGET, fetchImpl)(['tb_1', 'tb_2', 'tb_1'])
+    const codes = await revealFor(CONFIG, CODES, fetchImpl)(['tb_1', 'tb_2', 'tb_1'])
     expect([...codes]).toEqual([
       ['tb_1', code('tb_1')],
       ['tb_2', code('tb_2')],
@@ -60,7 +59,7 @@ describe('the reveal client', () => {
   it(`asks in batches of ${MAX_REVEALED_CODES}`, async () => {
     const { calls, fetchImpl } = worker(accepting)
     const ids = Array.from({ length: MAX_REVEALED_CODES + 3 }, (_, index) => `tb_${index}`)
-    const codes = await revealFor(CONFIG, TARGET, fetchImpl)(ids)
+    const codes = await revealFor(CONFIG, CODES, fetchImpl)(ids)
     expect(codes.size).toBe(ids.length)
     expect(calls.map((call) => JSON.parse(String(call.init.body)).tableIds.length)).toEqual([
       MAX_REVEALED_CODES,
@@ -70,13 +69,13 @@ describe('the reveal client', () => {
 
   it('asks nothing without the address, the token or any table', async () => {
     const { calls, fetchImpl } = worker(accepting)
-    expect((await revealFor({ ...CONFIG, url: undefined }, TARGET, fetchImpl)(['tb_1'])).size).toBe(
+    expect((await revealFor({ ...CONFIG, url: undefined }, CODES, fetchImpl)(['tb_1'])).size).toBe(
       0,
     )
     expect(
-      (await revealFor({ ...CONFIG, token: undefined }, TARGET, fetchImpl)(['tb_1'])).size,
+      (await revealFor({ ...CONFIG, token: undefined }, CODES, fetchImpl)(['tb_1'])).size,
     ).toBe(0)
-    expect((await revealFor(CONFIG, TARGET, fetchImpl)([])).size).toBe(0)
+    expect((await revealFor(CONFIG, CODES, fetchImpl)([])).size).toBe(0)
     expect(calls).toEqual([])
   })
 
@@ -91,7 +90,7 @@ describe('the reveal client', () => {
     ]
     for (const answer of answers) {
       const { fetchImpl } = worker(answer)
-      expect((await revealFor(CONFIG, TARGET, fetchImpl)(['tb_1'])).size).toBe(0)
+      expect((await revealFor(CONFIG, CODES, fetchImpl)(['tb_1'])).size).toBe(0)
     }
     expect(errors.map((line) => JSON.parse(line).event)).toEqual([
       'table_code_reveal_refused',
@@ -116,7 +115,7 @@ describe('the reveal client', () => {
     const signedInAt = new Date('2026-10-22T20:00:00.000Z')
     const pins = await revealPinsFor(
       CONFIG,
-      { ...TARGET, actor: { ...TARGET.actor, signedInAt } },
+      { ...PINS, actor: { ...PINS.actor, signedInAt } },
       fetchImpl,
     )(['sm_1'])
     expect([...pins]).toEqual([['sm_1', '4821']])
@@ -129,7 +128,7 @@ describe('the reveal client', () => {
     })
     await revealPinsFor(
       CONFIG,
-      { ...TARGET, actor: { ...TARGET.actor, operator: true } },
+      { ...PINS, actor: { ...PINS.actor, operator: true } },
       fetchImpl,
     )(['sm_1'])
     expect(JSON.parse(String(calls[1]?.init.body)).actor).toEqual({
@@ -143,7 +142,7 @@ describe('the reveal client', () => {
     const { fetchImpl } = worker(() =>
       Response.json({ status: 'refused', code: 'sign_in_again' }, { status: 403 }),
     )
-    expect((await revealPinsFor(CONFIG, TARGET, fetchImpl)(['sm_1'])).size).toBe(0)
+    expect((await revealPinsFor(CONFIG, PINS, fetchImpl)(['sm_1'])).size).toBe(0)
     expect(errors.map((line) => JSON.parse(line).event)).toEqual(['staff_pin_reveal_refused'])
   })
 
@@ -151,7 +150,7 @@ describe('the reveal client', () => {
     const { fetchImpl } = worker(() =>
       Response.json({ status: 'accepted', codes: { tb_1: code('tb_1'), tb_2: null } }),
     )
-    const codes = await revealFor(CONFIG, TARGET, fetchImpl)(['tb_1', 'tb_2'])
+    const codes = await revealFor(CONFIG, CODES, fetchImpl)(['tb_1', 'tb_2'])
     expect([...codes.keys()]).toEqual(['tb_1'])
   })
 })

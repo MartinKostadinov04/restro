@@ -4,10 +4,12 @@
 // empty floor is held, new tables start Not assigned (D194), the venue's source tags payment tables
 // once while the POS's own mark only sets a hint, and two venues share one instance by picking
 // different halls or bars. Skipped without a database.
+
 import { areas, bars, createPool, type DbPool, places, venueTables, withTenant } from '@restro/db'
 import fc from 'fast-check'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { type Floor, NO_SERVICE_CAPABILITIES, posRef, type Reading } from '../connectors/service'
 import { newId } from '../ids'
@@ -96,7 +98,7 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
   }
 
   const read = (at: { bid: number; integrationId: string }, reading: Reading<Floor>, now?: Date) =>
-    applyFloor(app, tenant, {
+    applyFloor(app, seedAuthority(tenant, 'floor'), {
       integrationId: at.integrationId,
       bid: at.bid,
       jobId: newId('jb'),
@@ -264,7 +266,7 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
   it("tags the venue's source's payment tables Payment once, hidden; the POS's own mark sets no tag", async () => {
     const at = await venue('Payment Bar')
     const { venueId, bid } = at
-    await setFloorSource(app, tenant, {
+    await setFloorSource(app, seedAuthority(tenant), {
       venueId,
       source: { halls: null, bars: null, paymentTables: ['PM1', 'PU1'] },
     })
@@ -307,11 +309,11 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
   it('lets two venues share one instance, each picking its halls or its bars', async () => {
     const first = await venue('Club')
     const second = await venue('Restaurant', first.integrationId)
-    await setFloorSource(app, tenant, {
+    await setFloorSource(app, seedAuthority(tenant), {
       venueId: first.venueId,
       source: { halls: ['Main hall'], bars: null, paymentTables: [] },
     })
-    await setFloorSource(app, tenant, {
+    await setFloorSource(app, seedAuthority(tenant), {
       venueId: second.venueId,
       source: { halls: null, bars: ['b-up'], paymentTables: [] },
     })
@@ -355,7 +357,7 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
       ).rows[0]?.config
     const declared = { ...NO_SERVICE_CAPABILITIES, notesReachTicket: true }
     const tick = (capabilities: typeof declared, reading: Reading<Floor> = complete(FLOOR)) =>
-      applyFloor(app, tenant, {
+      applyFloor(app, seedAuthority(tenant, 'floor'), {
         integrationId: at.integrationId,
         bid: at.bid,
         jobId: newId('jb'),
@@ -636,7 +638,7 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
   it('refuses a bad id before touching the database', async () => {
     const integrationId = await instance()
     await expect(
-      applyFloor(app, tenant, {
+      applyFloor(app, seedAuthority(tenant, 'floor'), {
         integrationId: 'nope',
         bid: 1,
         jobId: newId('jb'),
@@ -644,7 +646,12 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
       }),
     ).rejects.toThrow(TypeError)
     await expect(
-      applyFloor(app, tenant, { integrationId, bid: 1, jobId: 'job', reading: complete(FLOOR) }),
+      applyFloor(app, seedAuthority(tenant, 'floor'), {
+        integrationId,
+        bid: 1,
+        jobId: 'job',
+        reading: complete(FLOOR),
+      }),
     ).rejects.toThrow(TypeError)
   })
 })

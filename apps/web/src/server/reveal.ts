@@ -7,6 +7,8 @@
 // network (`WORKER_REVEAL_URL`, with `REVEAL_SERVICE_TOKEN` as a bearer). Nothing here stores or
 // logs a code or a PIN; any failure gives none (the screen then shows none) and is logged without
 // detail.
+import type { Can } from '@restro/core'
+import { placeOf } from '@restro/core/apply'
 import { MAX_REVEALED_CODES, MAX_REVEALED_PINS } from '@restro/core/service'
 import { z } from 'zod'
 
@@ -84,15 +86,18 @@ export function revealConfig(): RevealConfig {
 }
 
 /**
- * The reveal for one person at one venue. Asks in batches of `MAX_REVEALED_CODES`; a batch that
- * fails or is refused gives no codes.
+ * The reveal for one person, at the venue `codes.see` was asked for; nothing without it. Asks in
+ * batches of `MAX_REVEALED_CODES`; a batch that fails or is refused gives no codes.
  */
 export function revealFor(
   config: RevealConfig,
-  target: RevealTarget,
+  target: { readonly codes: Can<'codes.see'> | null; readonly actor: RevealActor },
   fetchImpl: typeof fetch = fetch,
 ): RevealCodes {
-  return (tableIds) => revealAll(TABLE_CODES, config, target, tableIds, fetchImpl)
+  const { codes, actor } = target
+  if (codes === null) return revealNothing
+  const place = placeOf(codes, 'codes.see')
+  return (tableIds) => revealAll(TABLE_CODES, config, { ...place, actor }, tableIds, fetchImpl)
 }
 
 /**

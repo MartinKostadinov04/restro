@@ -2,6 +2,8 @@
 // and which tables are gone from the POS's floor. Both are read for a venue a POS serves, whatever
 // paying offers, because the list is grouped by bar and never lists a gone table. A table is gone
 // while the POS table its place mirrors is `missing` (`tableIsGone` in core, as SQL).
+import type { Can } from '@restro/core'
+import { placeOf } from '@restro/core/apply'
 import { bars, type DbPool, places, venueTables, withTenant } from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
 
@@ -21,9 +23,9 @@ export interface ManagerFacts {
 
 export async function readManagerFacts(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: Can<'tables.see'>,
 ): Promise<ManagerFacts> {
+  const { tenantId, venueId } = placeOf(can, 'tables.see')
   return withTenant(pool, tenantId, async (tx) => {
     const withBar = await tx
       .select({ tableId: venueTables.id, barId: bars.id, barName: bars.name })

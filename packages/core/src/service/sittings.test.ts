@@ -3,9 +3,10 @@
 // empties the order and its memories and raises the table's version, every open and end is in the
 // Log, payment tables are never opened and never get a code, and a role without
 // `tables.open_close` can do none of it. Skipped without a database.
-import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { issueTableToken, setTableHidden } from '../apply/tables'
 import { hasDatabase } from '../apply/test-database'
@@ -206,7 +207,7 @@ describe.skipIf(!hasDatabase)('tables open for phones (as the restro_app role)',
   it('opens every usable table with Open all and closes them with Close all', async () => {
     await accepted({ type: 'table.open', tableId: table(2) })
     // Table 4 is hidden: no guest page, so it stays closed.
-    const hidden = await setTableHidden(world.app, world.tenantId, table(3), true)
+    const hidden = await setTableHidden(world.app, seedAuthority(world.tenantId), table(3), true)
     expect(hidden.ok).toBe(true)
 
     expect(await accepted({ type: 'tables.open_all' })).toEqual({
@@ -234,7 +235,7 @@ describe.skipIf(!hasDatabase)('tables open for phones (as the restro_app role)',
       })
     }
     expect(await accepted({ type: 'tables.close_all' })).toEqual({ closed: 0 })
-    await setTableHidden(world.app, world.tenantId, table(3), false)
+    await setTableHidden(world.app, seedAuthority(world.tenantId), table(3), false)
   })
 
   it('opens a table once when two people tap Open at the same moment', async () => {
@@ -313,7 +314,12 @@ describe.skipIf(!hasDatabase)('tables open for phones (as the restro_app role)',
   describe('payment tables', () => {
     it('marks a payment table with settings.payment_tables: hidden, its code retired, logged', async () => {
       const tableId = table(1)
-      const issued = await issueTableToken(world.app, world.tenantId, tableId, publicKey)
+      const issued = await issueTableToken(
+        world.app,
+        seedAuthority(world.tenantId),
+        tableId,
+        publicKey,
+      )
       if (!issued.ok) throw new Error(`no code: ${JSON.stringify(issued)}`)
 
       // A manager role without the permission may not; a stale sign-in may not either.
@@ -371,9 +377,14 @@ describe.skipIf(!hasDatabase)('tables open for phones (as the restro_app role)',
       expect(await openSittingOf(tableId)).toBeNull()
       await closeEverything()
 
-      const code = await issueTableToken(world.app, world.tenantId, tableId, publicKey)
+      const code = await issueTableToken(
+        world.app,
+        seedAuthority(world.tenantId),
+        tableId,
+        publicKey,
+      )
       expect(code).toMatchObject({ ok: false, error: 'payment_table' })
-      const shown = await setTableHidden(world.app, world.tenantId, tableId, false)
+      const shown = await setTableHidden(world.app, seedAuthority(world.tenantId), tableId, false)
       expect(shown).toMatchObject({ ok: false, error: 'payment_table' })
 
       // Taking the mark away leaves the table hidden and without a code, for the manager.

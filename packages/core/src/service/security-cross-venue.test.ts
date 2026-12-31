@@ -2,10 +2,11 @@
 // organisation, with the first venue in its context. RLS can't help here: both venues are the
 // tenant's. Every staff, worker and guest command that names a row is tried; the second venue's rows
 // must not move.
+
 import { randomBytes, randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
-
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { provisionVenue } from '../apply/provision'
 import { createArea, createTable } from '../apply/tables'
@@ -350,9 +351,9 @@ describe.skipIf(!hasDatabase)('a command naming another venue of the organisatio
       name: 'Second club',
       slug: testSlug('cross-venue-2'),
     })
-    const area = await createArea(world.app, world.tenantId, venue.id, 'Hall')
+    const area = await createArea(world.app, seedAuthority(world.tenantId), venue.id, 'Hall')
     if (!area.ok) throw new Error('no area')
-    const table = await createTable(world.app, world.tenantId, {
+    const table = await createTable(world.app, seedAuthority(world.tenantId), {
       areaId: area.area.id,
       name: null,
       number: '9',

@@ -2,7 +2,7 @@
 // write, and which source and author they may write under. For the worker alone: dependency-cruiser
 // keeps it out of the web app, where a person always acts (`system-authority-only-from-worker`).
 
-import { type Authority, makeAuthority, type SystemReason } from './closed'
+import { type Authority, type JobPurpose, makeAuthority, type SystemReason } from './closed'
 
 /** A job's reason. `seed` isn't one: no app or worker code can use it (`seed-authority.ts`). */
 export type JobReason = Exclude<SystemReason, 'seed'>
@@ -24,15 +24,24 @@ const SIGNS: Record<JobReason, (source: string, actor: string) => boolean> = {
   sync: (source, actor) => asTill(source, actor) || asRestro(source, actor),
   catalogue_upload: (source, actor) => asTill(source, actor) || asRestro(source, actor),
   stock: asTill,
+  // Neither writes a menu change: their own writers ask `isJob`.
+  floor: () => false,
+  upkeep: () => false,
 }
 
-export function systemAuthority(input: {
+/** What a job may use its authority for: its own writers, or the menu writes of its reason. */
+type PurposeOf<R extends JobReason> = R extends JobPurpose ? R : 'edit'
+
+const isOwnPurpose = (reason: JobReason): reason is JobPurpose =>
+  reason === 'floor' || reason === 'upkeep'
+
+export function systemAuthority<R extends JobReason>(input: {
   readonly tenantId: string
-  readonly reason: JobReason
-}): Authority<'edit'> {
+  readonly reason: R
+}): Authority<PurposeOf<R>> {
   const { tenantId, reason } = input
   return makeAuthority({
-    purpose: 'edit',
+    purpose: (isOwnPurpose(reason) ? reason : 'edit') as PurposeOf<R>,
     tenantId,
     venueId: null,
     signs: SIGNS[reason],

@@ -227,6 +227,10 @@ export function needsOf(
       return fillNeeds(change)
     case 'copy':
       return copyNeeds(change)
+    // Restro's own jobs write no menu.
+    case 'floor':
+    case 'upkeep':
+      return null
     default:
       return purpose satisfies never
   }

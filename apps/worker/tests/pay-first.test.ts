@@ -9,8 +9,8 @@
 // captured or unconfirmed for a manager. While a waiter has the payment tables the payment waits
 // in the queue, with nothing entered. A POS total above the hold is never charged; one below is
 // captured as the POS has it.
-import { createHash, randomUUID } from 'node:crypto'
 
+import { createHash, randomUUID } from 'node:crypto'
 import {
   DEFAULT_GUEST_FEATURES,
   DEFAULT_ORDERING_SETTINGS,
@@ -34,6 +34,7 @@ import {
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
   DEFAULT_ROLE_PERMISSIONS,
@@ -238,7 +239,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,
       source: { halls: null, bars: null, paymentTables: ['PM1', 'PM2'] },
     })

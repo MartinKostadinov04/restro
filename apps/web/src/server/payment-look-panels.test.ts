@@ -3,8 +3,8 @@
 // End of night. What marks a payment is core's (`payment-look.test.ts`); here is that every panel
 // is told, who is offered Reconnect, and that nothing else leaves. The venue never saved its
 // reservation or song settings: it is told all the same. Needs a real Postgres.
-import { createHash, randomUUID } from 'node:crypto'
 
+import { createHash, randomUUID } from 'node:crypto'
 import { newId, serviceDate } from '@restro/core'
 import {
   createArea,
@@ -15,6 +15,7 @@ import {
   setOpenedModules,
 } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import type { Permission } from '@restro/core/service'
 import type { DbPool, Venue } from '@restro/db'
 import type pg from 'pg'
@@ -74,6 +75,7 @@ describe.skipIf(!hasDatabase)('card payments that stopped, on each staff panel (
       {
         pool: app,
         tenantId,
+        see: seedCan('tables.see', tenantId, venue.id),
         venue,
         canManage: true,
         person: {
@@ -157,9 +159,9 @@ describe.skipIf(!hasDatabase)('card payments that stopped, on each staff panel (
     const modules = { reservations: true, song_requests: true }
     await setOpenedModules(app, tenantId, { venueId: venue.id, opened: modules })
     await setModules(app, tenantId, { venueId: venue.id, modules })
-    const area = await createArea(app, tenantId, venue.id, 'Main hall')
+    const area = await createArea(app, seedAuthority(tenantId), venue.id, 'Main hall')
     if (!area.ok) throw new Error('area refused')
-    const table = await createTable(app, tenantId, {
+    const table = await createTable(app, seedAuthority(tenantId), {
       areaId: area.area.id,
       number: '1',
       name: null,

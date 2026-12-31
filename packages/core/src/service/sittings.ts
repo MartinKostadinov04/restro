@@ -763,7 +763,12 @@ export async function markPaymentTable(
   if (command.isPaymentTable && (await stx.rows.openSitting(command.tableId, 'share')) !== null) {
     return refused(null, 'table_open')
   }
-  const change = await setPaymentTableIn(stx.tx, command.tableId, command.isPaymentTable)
+  const change = await setPaymentTableIn(
+    stx.tx,
+    stx.proof('tables.payment_table'),
+    command.tableId,
+    command.isPaymentTable,
+  )
   if (!change.ok) {
     return refused(null, change.error === 'unknown_table' ? 'table_missing' : change.error)
   }
@@ -826,7 +831,13 @@ export async function setTableTag(
   ) {
     return refused(null, 'table_open')
   }
-  const change = await setTableTagIn(stx.tx, command.tableId, command.tag, stx.sealPublicKey)
+  const change = await setTableTagIn(
+    stx.tx,
+    stx.proof('tables.payment_table'),
+    command.tableId,
+    command.tag,
+    stx.sealPublicKey,
+  )
   if (!change.ok) {
     return refused(null, change.error === 'unknown_table' ? 'table_missing' : change.error)
   }

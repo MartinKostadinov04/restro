@@ -142,7 +142,8 @@ async function archiveGone(
     (id) => lockedIds.has(id) && (open.get(id) ?? null) === null && !held.has(id),
   )
   const left = goneIds.filter((id) => lockedIds.has(id)).length - free.length
-  const result = await archiveTablesIn(stx.tx, {
+  const can = stx.proof('tables.pos_tables')
+  const result = await archiveTablesIn(stx.tx, can, {
     venueId: stx.venueId,
     tableIds: free,
     now: stx.now,
@@ -151,7 +152,7 @@ async function archiveGone(
   // file, which offers its zones, must follow.
   const zones =
     result.archived.length > 0
-      ? await archiveEmptyZonesIn(stx.tx, { venueId: stx.venueId, now: stx.now })
+      ? await archiveEmptyZonesIn(stx.tx, can, { venueId: stx.venueId, now: stx.now })
       : []
   if (result.archived.length > 0) {
     await stx.log({
@@ -175,6 +176,7 @@ export function removeGoneTables() {
     schema: z.strictObject({ type: z.literal('tables.remove_gone'), tableIds }),
     origins: ['staff'],
     permission: 'settings.payment_tables',
+    proves: { key: 'tables.pos_tables' },
     freshSignIn: true,
     venueLock: 'update',
     idempotency: 'by_nature',
@@ -188,6 +190,7 @@ export function archiveGoneTables() {
     schema: z.strictObject({ type: z.literal('floor.archive_gone'), tableIds }),
     origins: ['worker'],
     permission: null,
+    proves: { key: 'tables.pos_tables', reason: 'floor' },
     venueLock: 'update',
     idempotency: 'by_state',
     handle: (stx, command) => archiveGone(stx, command.tableIds, GONE_ARCHIVE_REASONS.automatic),
@@ -206,6 +209,7 @@ export function linkPosTable() {
     schema: z.strictObject({ type: z.literal('table.link'), tableId, toTableId: tableId }),
     origins: ['staff'],
     permission: 'settings.payment_tables',
+    proves: { key: 'tables.pos_tables' },
     freshSignIn: true,
     venueLock: 'update',
     idempotency: 'by_nature',
@@ -218,10 +222,10 @@ export function linkPosTable() {
       await stx.tx
         .select({ id: venueTables.id })
         .from(venueTables)
-        .where(inArray(venueTables.id, both))
+        .where(and(inArray(venueTables.id, both), eq(venueTables.venueId, stx.venueId)))
         .orderBy(asc(venueTables.id))
         .for('update')
-      const result = await linkPosTableIn(stx.tx, {
+      const result = await linkPosTableIn(stx.tx, stx.proof('tables.pos_tables'), {
         venueId: stx.venueId,
         tableId: command.tableId,
         toTableId: command.toTableId,

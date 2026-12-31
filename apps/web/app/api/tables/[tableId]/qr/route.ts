@@ -9,6 +9,7 @@ import { revealConfig, revealFor } from '@/server/reveal'
 import { canManageIntegration } from '@/server/roles'
 import { getAccess } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
+import { tablesReadsOf } from '@/server/tables/access'
 import { buildQrDownload, parseFormat } from '@/server/tables/download'
 
 export async function GET(
@@ -37,7 +38,9 @@ export async function GET(
     {
       pool: getPool(),
       defaultBaseUrl: defaultQrBaseUrl(),
-      reveal: (venueId) => revealFor(revealConfig(), { tenantId, venueId, actor }),
+      reads: (venueId) =>
+        tablesReadsOf({ tenantId, venueId, userId: actor.userId, sessionId: actor.sessionId }),
+      reveal: (codes) => revealFor(revealConfig(), { codes, actor }),
     },
     tenantId,
     tableId,

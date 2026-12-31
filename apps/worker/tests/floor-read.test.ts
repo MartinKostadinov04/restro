@@ -6,6 +6,7 @@
 // empty one is held, and a table gone long enough is archived; two venues share one POS instance (picking their halls or bars, taking turns on one
 // budget, stopped together by one connection pause); and a `sim` instance is refused in
 // production, before the host is asked.
+
 import { type IntegrationId, JOB_NAMES, newId, type VenueId } from '@restro/core'
 import {
   createIntegration,
@@ -15,6 +16,7 @@ import {
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { createSimServer, ManualClock, type SimServer } from '@restro/sim-pos'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -179,7 +181,7 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
   it("reads Demo Bar's two bars, twelve tables and four payment tables from the simulator", async () => {
     resetSim()
     const demo = await venue('Demo Bar', await liveInstance())
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,
       source: { halls: null, bars: null, paymentTables: PAYMENT_NAMES },
     })
@@ -550,11 +552,11 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
     const shared = await liveInstance()
     const club = await venue('Club', shared)
     const restaurant = await venue('Restaurant', shared)
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: club.venueId,
       source: { halls: ['Main hall'], bars: null, paymentTables: [] },
     })
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: restaurant.venueId,
       source: { halls: null, bars: [UPSTAIRS_BAR], paymentTables: [] },
     })
@@ -585,11 +587,11 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
     const shared = await liveInstance()
     const first = await venue('Paused A', shared)
     const second = await venue('Paused B', shared)
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: first.venueId,
       source: { halls: ['Main hall'], bars: null, paymentTables: [] },
     })
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: second.venueId,
       source: { halls: ['Upstairs'], bars: null, paymentTables: [] },
     })

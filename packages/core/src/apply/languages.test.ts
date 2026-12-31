@@ -498,11 +498,11 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
       expect(await missing()).toBe(1)
       await publishMenu(app, tenant, { menuId, venueId, reason: 'manual', actor: 'user:us_test' })
       expect(await missing()).toBe(1)
-      const area = await createArea(app, tenant, venueId, 'Градина')
+      const area = await createArea(app, seedAuthority(tenant), venueId, 'Градина')
       if (!area.ok) throw new Error(area.reason)
       const areaId = area.area.id
       expect(
-        await setMenuRoute(app, tenant, { venueId, target: { areaId }, menuId }),
+        await setMenuRoute(app, seedAuthority(tenant), { venueId, target: { areaId }, menuId }),
       ).toMatchObject({
         ok: true,
       })

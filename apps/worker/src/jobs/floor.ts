@@ -43,6 +43,7 @@ import {
   type FailureFields,
   MAX_GONE_TABLES,
 } from '@restro/core/service'
+import { systemAuthority } from '@restro/core/system-authority'
 import {
   authOrganization,
   type DbPool,
@@ -387,9 +388,10 @@ export async function readFloorOf(
     ])
   }
 
+  const authority = systemAuthority({ tenantId, reason: 'floor' })
   let applied: Awaited<ReturnType<typeof applyFloor>>
   try {
-    applied = await applyFloor(pool, tenantId, {
+    applied = await applyFloor(pool, authority, {
       integrationId,
       bid: link.bid,
       jobId: run.id,
@@ -504,7 +506,7 @@ export async function readFloorOf(
   const retired = [...applied.retiredTokens]
   if (archived > 0) {
     retired.push(
-      ...(await archivedCodeFiles(pool, tenantId, {
+      ...(await archivedCodeFiles(pool, authority, {
         venueId: applied.venueId,
         tableIds: applied.dueForArchive,
       }).catch((error: unknown) => {

@@ -1406,6 +1406,33 @@ describe('the permission list and what somebody holds', () => {
     )
     expect(lines).toHaveLength(4)
   })
+
+  it('lets the engine alone hand on a command’s proof: no command, writer, screen or job', async () => {
+    const passed: Files = {
+      ...access,
+      'packages/core/src/service/access/passed.ts': 'export const proofOfCommand = 1',
+      'packages/core/src/service/engine.ts':
+        "import { proofOfCommand } from './access/passed'\nexport const e = proofOfCommand",
+      'packages/core/src/service/definition.ts':
+        "import { proofOfCommand } from './access/passed'\nexport const d = proofOfCommand",
+    }
+    await expectRules(passed, [])
+    const lines = await expectRules(
+      {
+        ...passed,
+        'packages/core/src/service/command.ts':
+          "import { proofOfCommand } from './access/passed'\nexport const a = proofOfCommand",
+        'packages/core/src/service/access/other.ts':
+          "import { proofOfCommand } from './passed'\nexport const b = proofOfCommand",
+        'apps/web/src/server/pass.ts':
+          "import { proofOfCommand } from '../../../../packages/core/src/service/access/passed'\nexport const c = proofOfCommand",
+        'apps/worker/src/pass.ts':
+          "import { proofOfCommand } from '../../../packages/core/src/service/access/passed'\nexport const f = proofOfCommand",
+      },
+      ['passed-proof-only-from-engine'],
+    )
+    expect(lines).toHaveLength(4)
+  })
 })
 
 describe('coverage of the rule set', () => {

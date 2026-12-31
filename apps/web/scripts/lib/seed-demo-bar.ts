@@ -72,7 +72,7 @@ export async function seedDemoBar(pool: DbPool, tenantId: string): Promise<Seede
   ])
   const mapped = await mapBarsyVenue(pool, tenantId, integration.id, DEMO_BAR_BID, venueId)
   if (!mapped.ok) throw new Error(`Demo Bar could not be linked to its till venue: ${mapped.error}`)
-  await setFloorSource(pool, tenantId, {
+  await setFloorSource(pool, seedAuthority(tenantId), {
     venueId,
     source: { halls: null, bars: null, paymentTables: [...scenario.paymentTableNames] },
   })

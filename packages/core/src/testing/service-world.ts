@@ -6,6 +6,7 @@
 // they stand in for writers that don't exist yet, never for the service path under test.
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
+import { seedAuthority } from '../access/seed-authority'
 
 import { upsertBarsyVenues } from '../apply/barsy-venues'
 import { setModules, setOpenedModules } from '../apply/modules'
@@ -109,11 +110,15 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
     `update restro.venues set settings = jsonb_set(settings, '{guest_features}', $2::jsonb) where id = $1`,
     [venue.id, JSON.stringify({ ...DEFAULT_GUEST_FEATURES, ordering: true })],
   )
-  const area = await createArea(app, tenantId, venue.id, 'Hall')
+  const area = await createArea(app, seedAuthority(tenantId), venue.id, 'Hall')
   if (!area.ok) throw new Error(`area refused: ${JSON.stringify(area)}`)
   const tables: string[] = []
   for (const number of ['1', '2', '3', '4']) {
-    const table = await createTable(app, tenantId, { areaId: area.area.id, name: null, number })
+    const table = await createTable(app, seedAuthority(tenantId), {
+      areaId: area.area.id,
+      name: null,
+      number,
+    })
     if (!table.ok) throw new Error(`table refused: ${JSON.stringify(table)}`)
     tables.push(table.table.id)
   }

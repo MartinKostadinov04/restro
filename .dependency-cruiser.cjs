@@ -238,6 +238,20 @@ module.exports = {
       from: { pathNot: ['^packages/core/src/access/', '^packages/core/src/service/access/'] },
       to: { path: ['^packages/core/src/access/closed'] },
     },
+    {
+      name: 'passed-proof-only-from-engine',
+      severity: 'error',
+      comment:
+        "Only the service engine may hand on a command's proof (packages/core/src/service/access/passed.ts): it has checked that command in the same transaction. service/definition.ts names its type.",
+      from: {
+        pathNot: [
+          '^packages/core/src/service/engine\\.ts$',
+          '^packages/core/src/service/definition\\.ts$',
+          '^packages/core/src/service/access/.*\\.test\\.ts$',
+        ],
+      },
+      to: { path: ['^packages/core/src/service/access/passed'] },
+    },
 
     // 3 and 4. Connectors are called by the worker only (CLAUDE.md "Never": the web never calls a
     //    POS). These replace barsy-only-from-worker and web-no-barsy and cover every connector

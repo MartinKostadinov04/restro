@@ -21,8 +21,10 @@ import { type DbPool, venueTables, withTenant } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
 import { and, asc, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm'
 
+import type { Authority, Can } from '../access'
 import { tillPlaces, tillVenueLinks } from '../connectors/till-venues'
 import { codeFileNames } from './code-files'
+import { requireJob, requireProof, requireProofAt } from './place-check'
 
 /** What `archiveTablesIn` did. */
 export interface TablesArchived {
@@ -38,8 +40,10 @@ export interface TablesArchived {
  */
 export async function archiveTablesIn(
   tx: WriteTx,
+  can: Can<'tables.pos_tables'>,
   input: { readonly venueId: string; readonly tableIds: readonly string[]; readonly now: Date },
 ): Promise<TablesArchived> {
+  await requireProofAt(tx, can, 'tables.pos_tables', input.venueId)
   if (input.tableIds.length === 0) return { archived: [], retired: [] }
   const rows = await tx
     .update(venueTables)
@@ -86,6 +90,7 @@ export type LinkResult =
  */
 export async function linkPosTableIn(
   tx: WriteTx,
+  can: Can<'tables.pos_tables'>,
   input: {
     readonly venueId: string
     readonly tableId: string
@@ -93,6 +98,7 @@ export async function linkPosTableIn(
     readonly now: Date
   },
 ): Promise<LinkResult> {
+  await requireProofAt(tx, can, 'tables.pos_tables', input.venueId)
   if (input.tableId === input.toTableId) return { ok: false, error: 'same_table' }
   const [link] = await tx
     .select({ bid: tillVenueLinks.bid })
@@ -145,7 +151,7 @@ export async function linkPosTableIn(
     .update(tillPlaces)
     .set({ tableId: input.tableId, updatedAt: input.now })
     .where(eq(tillPlaces.id, newPlace.id))
-  const archived = await archiveTablesIn(tx, {
+  const archived = await archiveTablesIn(tx, can, {
     venueId: input.venueId,
     tableIds: [input.toTableId],
     now: input.now,
@@ -166,15 +172,18 @@ export async function linkPosTableIn(
 /**
  * The code files of those of `tableIds` (of the venue) that are archived: what the token job must
  * remove after an archive here (an archived row keeps its code, D83). Read after the archive
- * committed, so a table the archive left out keeps its file.
+ * committed, so a table the archive left out keeps its file. A person's proof or the floor job's.
  */
 export async function archivedCodeFiles(
   pool: DbPool,
-  tenantId: string,
+  proof: Can<'tables.see'> | Authority<'floor'>,
   input: { readonly venueId: string; readonly tableIds: readonly string[] },
 ): Promise<string[]> {
+  if ('key' in proof) {
+    requireProof(proof, 'tables.see', { tenantId: proof.tenantId, venueId: input.venueId })
+  } else requireJob(proof, 'floor', input.venueId)
   if (input.tableIds.length === 0) return []
-  const rows = await withTenant(pool, tenantId, (tx) =>
+  const rows = await withTenant(pool, proof.tenantId, (tx) =>
     tx
       .select({
         id: venueTables.id,

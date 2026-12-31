@@ -4,9 +4,10 @@
 // per spot, the Area a request stores and the night's list names, two guests racing for one spot
 // (exactly one wins), and the booking that confirms itself only where the guest picked a spot.
 // Skipped without a database.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../../access/seed-authority'
 
 import { createArea, setAreaHidden } from '../../apply/tables'
 import { hasDatabase } from '../../apply/test-database'
@@ -118,7 +119,12 @@ describe.skipIf(!hasDatabase)(
       )
       hallId = hall.rows[0]?.area_id ?? ''
       // A second Area holding no spot, and so never offered.
-      const terrace = await createArea(world.app, world.tenantId, world.venueId, 'Terrace')
+      const terrace = await createArea(
+        world.app,
+        seedAuthority(world.tenantId),
+        world.venueId,
+        'Terrace',
+      )
       if (!terrace.ok) throw new Error('no terrace')
       terraceId = terrace.area.id
       await accept({ type: 'reservation_settings.set', turnMinutes: 120 } as ServiceCommand)
@@ -384,7 +390,7 @@ describe.skipIf(!hasDatabase)(
     })
 
     it('leaves the spots of a hidden Area out of the file and refuses them at the write (D95)', async () => {
-      const hidden = await setAreaHidden(world.app, world.tenantId, hallId, true)
+      const hidden = await setAreaHidden(world.app, seedAuthority(world.tenantId), hallId, true)
       expect(hidden.ok).toBe(true)
       try {
         const file = await readBookingFile(world.app, world.tenantId, world.venueId, NOW)
@@ -395,7 +401,7 @@ describe.skipIf(!hasDatabase)(
           code: 'spot_missing',
         })
       } finally {
-        const shown = await setAreaHidden(world.app, world.tenantId, hallId, false)
+        const shown = await setAreaHidden(world.app, seedAuthority(world.tenantId), hallId, false)
         expect(shown.ok).toBe(true)
       }
       const file = await readBookingFile(world.app, world.tenantId, world.venueId, NOW)

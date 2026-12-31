@@ -2,12 +2,13 @@
 // kind of change moves it, what is only a heartbeat does not, another venue's or organisation's
 // change does not, and the lists of tables cover what the screens' reads take. Skipped without a
 // database.
-import { createHash, randomUUID } from 'node:crypto'
 
+import { createHash, randomUUID } from 'node:crypto'
 import { createPool, withTenant } from '@restro/db'
 import { sql } from 'drizzle-orm'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { provisionVenue } from '../apply/provision'
 import { createArea, createTable } from '../apply/tables'
@@ -597,10 +598,10 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
   })
 
   it("stays when the provider refuses the money of the organisation's other venue", async () => {
-    const area = await createArea(world.app, world.tenantId, neighbourId, 'Hall')
+    const area = await createArea(world.app, seedAuthority(world.tenantId), neighbourId, 'Hall')
     if (!area.ok) throw new Error('area refused')
     const table = { areaId: area.area.id, name: null, number: '1' }
-    const made = await createTable(world.app, world.tenantId, table)
+    const made = await createTable(world.app, seedAuthority(world.tenantId), table)
     if (!made.ok) throw new Error('table refused')
     const at = { venueId: neighbourId, tableId: made.table.id, sittingId: newId('st') }
     await run(

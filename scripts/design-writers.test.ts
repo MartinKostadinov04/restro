@@ -65,7 +65,6 @@ const SETTINGS_WRITERS: readonly string[] = [
   'packages/core/src/apply/ordering-settings.ts',
   'packages/core/src/apply/pay-first-settings.ts',
   'packages/core/src/apply/paying-settings.ts',
-  'packages/core/src/apply/tables.ts',
   'packages/core/src/apply/venue-lifecycle.ts',
   'packages/core/src/apply/venue-publish-rules.ts',
 ]

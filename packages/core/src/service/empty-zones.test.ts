@@ -4,13 +4,14 @@
 // are only hidden, never from a read that concluded nothing (rule 6), never on a hand-made venue;
 // and a hall listed again brings its zone back as the manager left it, never as a second row.
 // Skipped without a database.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { areas, createPool, type DbPool, venueTables, withTenant } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 import { mapBarsyVenue, upsertBarsyVenues, upsertPlaces } from '../apply/barsy-venues'
 import { applyFloor } from '../apply/floor'
 import { provisionTenant, provisionVenue } from '../apply/provision'
@@ -124,7 +125,7 @@ describe.skipIf(!hasDatabase)(
     type At = Awaited<ReturnType<typeof posVenue>>
 
     const read = async (at: At, reading: Reading<Floor>, now?: Date) =>
-      applyFloor(app, tenant, {
+      applyFloor(app, seedAuthority(tenant, 'floor'), {
         integrationId: at.integrationId,
         bid: at.bid,
         jobId: newId('jb'),
@@ -148,7 +149,9 @@ describe.skipIf(!hasDatabase)(
         )
       ).filter((table) => table.archivedAt === null)
     const shown = async (venueId: string) =>
-      (await listVenueAreas(app, tenant, venueId)).map((zone) => zone.name).sort()
+      (await listVenueAreas(app, seedCan('tables.see', tenant, venueId)))
+        .map((zone) => zone.name)
+        .sort()
 
     const removeNow = async (at: At, tableIds: readonly string[]) => {
       const context: ServiceContext = {
@@ -247,9 +250,9 @@ describe.skipIf(!hasDatabase)(
       await read(at, complete(BOTH))
       const terrace = await zoneNamed(at.venueId, 'Terrace')
       for (const table of await tablesIn(terrace.id)) {
-        expect((await setTableHidden(app, tenant, table.id, true)).ok).toBe(true)
+        expect((await setTableHidden(app, seedAuthority(tenant), table.id, true)).ok).toBe(true)
       }
-      expect((await setAreaHidden(app, tenant, terrace.id, true)).ok).toBe(true)
+      expect((await setAreaHidden(app, seedAuthority(tenant), terrace.id, true)).ok).toBe(true)
       expect(await read(at, complete(BOTH))).toMatchObject({ zonesChanged: false })
       expect((await zoneNamed(at.venueId, 'Terrace')).archivedAt).toBeNull()
       expect(await shown(at.venueId)).toEqual(['Hall', 'Terrace'])
@@ -273,7 +276,7 @@ describe.skipIf(!hasDatabase)(
     it('brings the zone back as the manager left it when its hall is listed again, never as a second row', async () => {
       const { at, terrace, goneTables } = await terraceGone()
       expect((await renameAreaOf(terrace.id, 'Roof terrace')).ok).toBe(true)
-      expect((await setAreaHidden(app, tenant, terrace.id, true)).ok).toBe(true)
+      expect((await setAreaHidden(app, seedAuthority(tenant), terrace.id, true)).ok).toBe(true)
       await removeNow(at, goneTables)
       const archived = await zoneNamed(at.venueId, 'Roof terrace')
       expect(archived.archivedAt).not.toBeNull()
@@ -343,15 +346,19 @@ describe.skipIf(!hasDatabase)(
 
     it('never touches a hand-made venue’s zones', async () => {
       const venue = await provisionVenue(app, tenant, { name: 'By hand', slug: testSlug('zones') })
-      const made = await createArea(app, tenant, venue.id, 'Empty room')
+      const made = await createArea(app, seedAuthority(tenant), venue.id, 'Empty room')
       expect(made.ok).toBe(true)
       const archived = await withTenantWrite(app, tenant, (tx) =>
-        archiveEmptyZonesIn(tx, { venueId: venue.id, now: new Date() }),
+        archiveEmptyZonesIn(tx, seedCan('tables.pos_tables', tenant, venue.id), {
+          venueId: venue.id,
+          now: new Date(),
+        }),
       )
       expect(archived).toEqual([])
       expect(await shown(venue.id)).toEqual(['Empty room'])
     })
 
-    const renameAreaOf = (zoneId: string, name: string) => renameArea(app, tenant, zoneId, name)
+    const renameAreaOf = (zoneId: string, name: string) =>
+      renameArea(app, seedAuthority(tenant), zoneId, name)
   },
 )

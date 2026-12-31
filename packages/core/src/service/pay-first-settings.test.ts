@@ -2,9 +2,10 @@
 // shape merges into the saved settings, a deleted hall or table is pruned instead of blocking a save,
 // two saves at once of different tables both stay, each shape needs its own right and a sign-in of
 // the last 15 minutes, and a change is one `record` Log entry. Skipped without a database.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedCan } from '../access/seed-authority'
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_PAY_FIRST_SETTINGS, readPayFirstSettings } from '../pay-first-settings'
@@ -282,7 +283,11 @@ describe.skipIf(!hasDatabase)('the pay-first command (as the restro_app role)', 
 
   it("tells the Table manager which tables can be paid first: only where paying is on and the table's POS opens a bill (#217)", async () => {
     const board = async () =>
-      readPayFirstTablesBoard(world.app, world.tenantId, world.venueId, await stored())
+      readPayFirstTablesBoard(
+        world.app,
+        seedCan('tables.see', world.tenantId, world.venueId),
+        await stored(),
+      )
     // No POS and no account yet: nothing can be paid first anywhere.
     expect(await board()).toMatchObject({ possible: false, capable: new Set() })
 

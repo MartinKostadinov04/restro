@@ -4,8 +4,8 @@
 // fails table 2's next read. Table 1's phone still sees both tables' lines, table 2's last lines
 // marked as updating, and the group's total said to be not final; a good read of table 2 makes it
 // final again. Only the simulator is ever called (rule 7).
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { type IntegrationId, newId, serviceDate, type VenueId } from '@restro/core'
 import {
   createIntegration,
@@ -15,6 +15,7 @@ import {
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
   projectGuestState,
@@ -139,7 +140,7 @@ describe.skipIf(!hasDatabase)("a linked group's bill when a member table did not
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,
       source: { halls: null, bars: null, paymentTables: [] },
     })

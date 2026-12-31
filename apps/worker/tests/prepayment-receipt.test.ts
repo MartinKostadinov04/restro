@@ -6,8 +6,8 @@
 // in Needs you when it is refused, never answered, issued with no number, not offered, or asked by
 // email with no address left. The guest's address is read from his record at that moment and is
 // never stored in a Log entry or a step.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import {
   DEFAULT_ORDERING_SETTINGS,
   type IntegrationId,
@@ -27,6 +27,7 @@ import {
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
   guestLinkToken,
@@ -462,7 +463,7 @@ describe.skipIf(!hasDatabase)("a prepayment's receipt (#585, D175)", () => {
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
-    await setFloorSource(pool, tenantId, {
+    await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,
       source: { halls: null, bars: null, paymentTables: ['PM1', 'PM2'] },
     })

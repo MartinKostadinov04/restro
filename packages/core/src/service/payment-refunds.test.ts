@@ -6,10 +6,11 @@
 // and when, is refused a second time, and is taken back by its Undo; a dispute records when it
 // opened and when it closed, the answer-by date and the retention; Tonight reads the to-dos for
 // managers and the shared tablet and not for a waiter. Skipped without a database.
-import { createHash, randomUUID } from 'node:crypto'
 
+import { createHash, randomUUID } from 'node:crypto'
 import fc from 'fast-check'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { provisionVenue } from '../apply/provision'
 import { createArea, createTable } from '../apply/tables'
@@ -956,9 +957,9 @@ describe.skipIf(!hasDatabase)('refunds and disputes (as the restro_app role)', (
         name: 'Second club',
         slug: testSlug('refunds-2'),
       })
-      const area = await createArea(world.app, world.tenantId, venue.id, 'Hall')
+      const area = await createArea(world.app, seedAuthority(world.tenantId), venue.id, 'Hall')
       if (!area.ok) throw new Error('no area')
-      const table = await createTable(world.app, world.tenantId, {
+      const table = await createTable(world.app, seedAuthority(world.tenantId), {
         areaId: area.area.id,
         name: null,
         number: '9',

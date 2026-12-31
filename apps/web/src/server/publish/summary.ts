@@ -9,9 +9,8 @@
 // once per request (`venuePublishState`).
 import { guestMenuPath, type NodeId, serviceDate } from '@restro/core'
 import {
-  listMenuRoutes,
+  areaNamesByMenu,
   listMenus,
-  listVenueAreas,
   loadCurrentSnapshot,
   loadDraftStamp,
   organizationAddress,
@@ -71,31 +70,6 @@ function refusalOf(view: DraftView): RefusalCode {
   if (view.state === 'outside_sections') return 'no_items_in_sections'
   if (view.state === 'blocked') return 'menu_blocked'
   return 'other'
-}
-
-/** The names of the areas routed to each menu, in the areas' order. */
-async function areasByMenu(
-  pool: DbPool,
-  tenantId: string,
-  venueId: string,
-): Promise<ReadonlyMap<string, string[]>> {
-  const [routes, areas] = await Promise.all([
-    listMenuRoutes(pool, tenantId, venueId),
-    listVenueAreas(pool, tenantId, venueId),
-  ])
-  const menuOfArea = new Map<string, string>()
-  for (const route of routes) {
-    if ('areaId' in route.target && route.menuId !== null) {
-      menuOfArea.set(route.target.areaId, route.menuId)
-    }
-  }
-  const byMenu = new Map<string, string[]>()
-  for (const area of areas) {
-    const menuId = menuOfArea.get(area.id)
-    if (menuId === undefined) continue
-    byMenu.set(menuId, [...(byMenu.get(menuId) ?? []), area.name])
-  }
-  return byMenu
 }
 
 /** What comparing a menu's draft with its published version says to the header. */
@@ -217,7 +191,7 @@ export async function loadVenuePublishState(
   }
   const [menus, areas, paused, lastRun] = await Promise.all([
     listMenus(pool, tenantId, venueId),
-    areasByMenu(pool, tenantId, venueId),
+    areaNamesByMenu(pool, tenantId, venueId),
     readPaused(pool, tenantId, venueId),
     readLastRun(pool, tenantId),
   ])

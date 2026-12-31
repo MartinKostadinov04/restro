@@ -7,8 +7,8 @@
 // refund fails it with a word. While the provider refuses Restro's access a refund waits instead; one
 // whose call may have landed is looked for in the provider's list before it is sent again; and
 // Restro's team is told after 30 minutes (#1290). Skipped without a database.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import {
   newId,
   type PaymentProvider,
@@ -21,6 +21,7 @@ import {
   type RefundLineRequest,
 } from '@restro/core'
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -162,9 +163,9 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
     )
     const venue = await provisionVenue(pool, tenantId, { name: 'Club', slug: testSlug('refund') })
     venueId = venue.id
-    const area = await createArea(pool, tenantId, venueId, 'Hall')
+    const area = await createArea(pool, seedAuthority(tenantId), venueId, 'Hall')
     if (!area.ok) throw new Error('no area')
-    const table = await createTable(pool, tenantId, {
+    const table = await createTable(pool, seedAuthority(tenantId), {
       areaId: area.area.id,
       name: null,
       number: '1',

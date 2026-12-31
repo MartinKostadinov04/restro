@@ -13,6 +13,7 @@ import type { KeyObject } from 'node:crypto'
 import { type PublishStore, tableTokenPath } from '@restro/assets'
 import { JOB_NAMES } from '@restro/core'
 import { clearPlainTableCodes, listPlainTableCodes, sealPlainTableCodes } from '@restro/core/apply'
+import { systemAuthority } from '@restro/core/system-authority'
 import { authOrganization, type DbPool, withSystem } from '@restro/db'
 
 import { writeTableTokenFiles } from '../publish/table-tokens'
@@ -35,13 +36,14 @@ export async function sealTableCodesOf(
   deps: { readonly pool: DbPool; readonly store: PublishStore; readonly publicKey: KeyObject },
   tenantId: string,
 ): Promise<SealedTableCodes> {
+  const authority = systemAuthority({ tenantId, reason: 'upkeep' })
   let sealed = 0
   let filesRemoved = 0
   let cleared = 0
   for (let batch = 0; batch < MAX_BATCHES; batch++) {
-    const sealedNow = await sealPlainTableCodes(deps.pool, tenantId, deps.publicKey, BATCH)
+    const sealedNow = await sealPlainTableCodes(deps.pool, authority, deps.publicKey, BATCH)
     sealed += sealedNow
-    const plain = await listPlainTableCodes(deps.pool, tenantId, BATCH)
+    const plain = await listPlainTableCodes(deps.pool, authority, BATCH)
     if (plain.length === 0) {
       if (sealedNow === 0) break
       continue
@@ -58,7 +60,7 @@ export async function sealTableCodesOf(
       await deps.store.delete(path)
       filesRemoved += 1
     }
-    const clearedNow = await clearPlainTableCodes(deps.pool, tenantId, plain)
+    const clearedNow = await clearPlainTableCodes(deps.pool, authority, plain)
     cleared += clearedNow
     // Nothing moved (every listed row changed meanwhile): the next run looks again.
     if (clearedNow === 0 && sealedNow === 0) break

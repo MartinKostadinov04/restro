@@ -4,6 +4,7 @@
 // amount here is never typed in: core's own `share.hold` makes it from a part and a tip, the guest
 // route answers it, and the real page draws it, at the card form and on the paid screen.
 // Needs a real Postgres; no provider and no POS is called.
+
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { type MenuSnapshot, newId, serviceDate } from '@restro/core'
 import {
@@ -14,6 +15,7 @@ import {
   provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, forgetGuestCodes, hashPaymentHandle } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { type GuestTableState, payMoney } from '@restro/shell'
@@ -133,9 +135,9 @@ describe.skipIf(!hasDatabase)('a part of a shared bill with a tip, on the guestâ
     const venue = await provisionVenue(app, tenantId, { name: slug, slug })
     venueId = venue.id
     night = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
-    const area = await createArea(app, tenantId, venueId, 'Hall')
+    const area = await createArea(app, seedAuthority(tenantId), venueId, 'Hall')
     if (!area.ok) throw new Error('area refused')
-    const made = await createTable(app, tenantId, {
+    const made = await createTable(app, seedAuthority(tenantId), {
       areaId: area.area.id,
       name: 'Table 1',
       number: '1',
