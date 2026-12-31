@@ -13,7 +13,7 @@
 // back to any language it finds in the file, so a text in a switched-off language must not be there.
 // The one exception is a name (item, section, choice group, option, tag, field label) with no text
 // in any language guests see: it keeps one text, in the first other language, so nothing on the
-// menu is left without a name.
+// menu is left without a name. A tag keeps it too, and the shell then leaves the tag out (D220).
 
 import { ALLERGENS, DIETARY_LABELS } from '../allergens'
 import type { DesignValues } from '../design/contract'

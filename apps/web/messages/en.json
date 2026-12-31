@@ -929,6 +929,8 @@
       "chooseTag": "Choose a tag",
       "otherName": "In Bulgarian: {n}",
       "otherNone": "In Bulgarian: not written yet",
+      "notTranslated": "Not translated into {languages}",
+      "notSeen": "Guests who read in {languages} don't see this tag.",
       "archivedSay": "Archived: guests don't see it and it can't be picked. Items keep it in case you restore it.",
       "archivedToast": "“{n}” is archived",
       "restoredToast": "“{n}” is restored",

@@ -22,11 +22,14 @@ import {
   fingerprint,
   firstDesignAttributes,
   neverListFixtures,
+  parseHtml,
   resolvedCss,
   runDesignContract,
   storedRendering,
   stubServices,
   styleCases,
+  textOf,
+  withAttribute,
   withDesign,
 } from '@restro/shell/testing'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -270,6 +273,28 @@ describe('a new option never changes an existing look (D130)', () => {
   })
 })
 
+describe('a tag shows only its name in the language the guest reads (D220)', () => {
+  // Three tags: one named in both languages, one in English only, one in neither.
+  const tagged = neverListFixtures().find((candidate) => candidate.name === 'tags-dietary')
+  if (tagged === undefined) throw new Error('no fixture with tags')
+  const shown = { bg_BG: ['Фирмено'], en_US: ['Signature', 'Spicy'] } as const
+
+  for (const style of styleCases()) {
+    for (const locale of ['bg_BG', 'en_US'] as const) {
+      it(`${style.id.replace('style:', '')} in ${locale}`, () => {
+        const fixture = { ...tagged, context: { ...tagged.context, locale } }
+        const view = designView(withDesign(fixture, style.values), EDITORIAL_MARKET_MANIFEST)
+        const html = renderBrowsing(view)
+        // One slot, on the first dish: the second has only the tag with no name in either language.
+        const slots = withAttribute(parseHtml(html), 'data-slot', 'item.tags')
+        expect(slots.map((slot) => textOf(slot))).toEqual([shown[locale].join('')])
+        expect(view.filters.tags.map((tag) => tag.label.text)).toEqual(shown[locale])
+        expect(html).not.toContain('Hausgemacht')
+      })
+    }
+  }
+})
+
 /** True when any item at any depth has a photo, the rule the shell sets `guestSwitch` by. */
 const hasPhoto = (sections: ViewModel['sections']): boolean =>
   sections.some(
@@ -289,6 +314,17 @@ function withoutLayoutSwitch(html: string): string {
   const close = '\n</div>\n'
   const end = html.indexOf(close, from) + close.length
   return html.slice(0, from) + html.slice(end)
+}
+
+/**
+ * D220: a tag with no name in the page's language is not drawn (today it was, in another language),
+ * so today's file for the fixture that has one is expected without it. It must be there, once.
+ */
+function withoutUntranslatedTag(html: string): string {
+  const tag = '<span lang="en-US">Spicy</span>\n'
+  const count = html.split(tag).length - 1
+  if (count !== 1) throw new Error(`expected one untranslated tag, found ${count}`)
+  return html.replace(tag, '')
 }
 
 describe("Editorial against today's look (D128)", () => {
@@ -336,7 +372,8 @@ describe("Editorial against today's look (D128)", () => {
         EDITORIAL_MARKET_MANIFEST,
       )
       const file = today(`${fixture.name}.html.snap`)
-      const expected = hasPhoto(view.sections) ? file : withoutLayoutSwitch(file)
+      const switched = hasPhoto(view.sections) ? file : withoutLayoutSwitch(file)
+      const expected = fixture.name === 'tags-dietary' ? withoutUntranslatedTag(switched) : switched
       expect(asToday(renderBrowsing(view))).toBe(expected)
     })
   }

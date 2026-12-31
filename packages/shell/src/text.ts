@@ -1,6 +1,7 @@
 // R3 Language: for each text, the requested language, then the menu default, then any available.
 // A text that comes back is never empty and carries the language it is really in, so the face can
-// set the `lang` attribute.
+// set the `lang` attribute. The one exception is a tag's name, which never falls back (D220): a tag
+// with no name in the page's language is left out (`viewTag` in build.ts).
 
 import { LOCALES, type Locale, type LocalizedText } from '@restro/core'
 

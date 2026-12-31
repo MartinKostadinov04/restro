@@ -26,7 +26,7 @@ import {
   XIcon,
 } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
-import { useLocale, useTranslations } from 'next-intl'
+import { useFormatter, useLocale, useTranslations } from 'next-intl'
 import { type FormEvent, useEffect, useOptimistic, useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 
@@ -48,6 +48,7 @@ import type { ActionResult } from './action-result'
 import { AddItemsSheet } from './add-items-sheet'
 import { GuestFilterLine } from './guest-filter-line'
 import { replaceSearchParams, TAG_PARAM, UNTRANSLATED_PARAM } from './item-param'
+import { languageName } from './item-sheet-support'
 import { NamesPanel } from './names-panel'
 import { RenameField, useFocusAfterRename } from './rename-field'
 import {
@@ -57,6 +58,7 @@ import {
   setTagItemsAction,
   updateTagAction,
 } from './tag-actions'
+import { TagGap } from './tag-gap'
 import { TagList } from './tag-list'
 import { beforeIdForDrop } from './tag-order'
 import {
@@ -69,6 +71,7 @@ import {
   tagsReducer,
 } from './tags-data'
 import { TryFilterSheet } from './try-filter-sheet'
+import { lackingLanguages } from './untranslated'
 
 export interface TagsViewProps {
   readonly venueId: string
@@ -77,6 +80,8 @@ export interface TagsViewProps {
   readonly data: TagsData
   /** The venue's menu languages, the main one first. */
   readonly locales: readonly Locale[]
+  /** The ones guests see; the others are still being written, so nothing is missing in them. */
+  readonly shownLocales: readonly Locale[]
   /** The person may change the menu; without it tags and items are read only. */
   readonly canEdit: boolean
   readonly features: GuestFeatures
@@ -105,6 +110,7 @@ export function TagsView({
   menuId,
   data: serverData,
   locales: languages,
+  shownLocales,
   canEdit,
   features,
   canSwitchFilter,
@@ -115,6 +121,7 @@ export function TagsView({
   const owner = useTranslations('ownerSettings')
   const toasts = useTranslations('songs.toasts')
   const uiLocale = useLocale()
+  const format = useFormatter()
   const locale = toDataLocale(isAdminLocale(uiLocale) ? uiLocale : 'bg')
   // A rename writes the language on screen; one the venue does not use is its main one.
   const mainLocale = languages[0] ?? 'bg_BG'
@@ -171,6 +178,14 @@ export function TagsView({
     data.tags[0] ??
     null
   const counts = tagCounts(data)
+  /** The languages guests don't see a tag in (D220). A menu in one language has nothing to translate. */
+  const lacking = (tag: TagRow): string | null => {
+    const missing = languages.length < 2 ? [] : lackingLanguages(tag, shownLocales)
+    if (missing.length === 0) return null
+    const named = missing.map((language) => languageName(language, uiLocale))
+    return format.list(named, { type: 'conjunction' })
+  }
+  const hiddenIn = selected === null ? null : lacking(selected)
 
   /** A control that removed itself must not leave focus on the page's body. */
   function rescueFocus(find: () => HTMLElement | null | undefined) {
@@ -411,6 +426,7 @@ export function TagsView({
             tags={data.tags}
             names={nameOf}
             counts={counts}
+            lacking={lacking}
             selected={selected?.id ?? null}
             canEdit={canEdit}
             onSelect={(id) => {
@@ -498,6 +514,9 @@ export function TagsView({
                   : undefined
               }
             />
+            {hiddenIn === null ? null : (
+              <TagGap className="text-sm">{words('notSeen', { languages: hiddenIn })}</TagGap>
+            )}
             {selected.archived ? (
               <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
                 {words('archivedSay')}

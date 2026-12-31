@@ -270,7 +270,7 @@ The **context** is built by the host page:
 |---|---|---|
 | **R1 Visibility** | Only nodes that are in the snapshot exist. An item (or the whole menu) outside its schedule is marked "scheduled" with the opening time on `qr` and `kiosk`, and left out entirely on `print` and `tv`. A section with nothing left to show is dropped. | `state.code === "scheduled"` with `state.schedule`; `menu.schedule` while the whole menu is closed. |
 | **R2 Order** | Sections, items, groups and options appear in snapshot array order. A face may flow them into columns but may never reorder or regroup. | Arrays are already in final order. Draw them in that order. |
-| **R3 Language** | Each text: requested language, then the menu default, then any available one. Never empty; a node with no readable name in any language is dropped. A fallback text says which language it is really in. | Every text is `{ text, lang }`. Set the HTML `lang` attribute when `lang` differs from `view.locale`. |
+| **R3 Language** | Each text: requested language, then the menu default, then any available one. Never empty; a node with no readable name in any language is dropped. A fallback text says which language it is really in. A tag has no fallback: without a name in the requested language it is not in the view model, neither on an item nor in the filters (D220). | Every text is `{ text, lang }`. Set the HTML `lang` attribute when `lang` differs from `view.locale`. |
 | **R4 Money** | Prices are formatted from minor units for the language and currency. "From" prices read "from 12,50 €". Option deltas read "+3,00 €". A zero delta shows nothing. | `price.text`, `price.from`, `option.delta.text`. Print these strings; never compute with `minor`. |
 | **R5 State** | Each item is `available`, `sold_out` (snapshot or overlay), `scheduled` or `unavailable`. Precedence, most cautious first: unavailable, sold out, scheduled, available. The shell never hands a face a sold-out or unavailable item: it is hidden (D131), so a face meets `sold_out` only on an order or bill line that went sold out after it was added. | `state.code` and a ready-made `state.label` (null when available). |
 | **R6 Allergens** | Every food item's allergens must be reachable on every face, in a way the face declares (see `allergen_mode`). No face may omit them; EU food law requires it. Allergen information is not a feature: no venue setting switches it off. | `item.allergens[]` with legend numbers and labels, and `allergenLegend` for the menu. |
@@ -744,7 +744,7 @@ The tests live in `packages/shell/testing/contract.ts` and are bundled in `faceC
 | `big-menu` | 300 items in 10 sections. |
 | `deep-modifiers` | One item with four modifier groups of six options each, with price deltas and a "from" price. |
 | `ask-waiter` | An item guests cannot order by phone beside an orderable one. |
-| `tags-dietary` | Tags, dietary labels, a "New" badge, a portion and three custom fields. |
+| `tags-dietary` | Tags (one with a name in neither language of the menu, so it is never drawn, D220), dietary labels, a "New" badge, a portion and three custom fields. |
 | `custom-roles` | A venue with its own eight colour roles and a forced dark scheme. |
 | `features-on` | Every guest feature switched on, supported by the platform, at a confirmed table with ordering on, on a menu that has filter chips. |
 | `features-off` | The same menu with the venue's switches all off: no control may be drawn. |

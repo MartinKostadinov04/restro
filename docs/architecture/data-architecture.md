@@ -816,7 +816,7 @@ The same snapshot, overlay and context always produce the same view model, so th
 | --- | --- |
 | R1 Visibility | A node is shown only if it is in the snapshot. Outside its schedule it is shown as scheduled ("from 18:00") on `qr` and `kiosk`, and left out on `print` and `tv` |
 | R2 Order | Sections, Items, groups and Options appear in snapshot array order. A face may flow them into columns or pages but may not reorder or regroup them |
-| R3 Language | For each text: requested language, then the menu default, then any available. Never empty. A fallback text carries its real language so the face can set the `lang` attribute |
+| R3 Language | For each text: requested language, then the menu default, then any available. Never empty. A fallback text carries its real language so the face can set the `lang` attribute. A tag has no fallback: without a name in the requested language it is left out of the items and the filter (D220) |
 | R4 Money | Formatted from minor units for the language's locale and the snapshot currency. `price_from` shows as "from …". Option deltas show as "+3,00 €" |
 | R5 State | Each Item is `available`, `sold_out` (overlay or snapshot), `scheduled` or `unavailable`. The menu setting `sold_out_display` (`show` or `hide`) is applied here, never by a face |
 | R6 Allergens | Every face must make each food Item's allergens reachable: icons or codes inline, a numbered legend (print), or a visible allergen-info link or QR code (TV). No face may omit them; EU food law requires this information |

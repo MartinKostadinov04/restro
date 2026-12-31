@@ -90,10 +90,17 @@ test('the Tags view creates a tag, names it in the other language and recolours 
   await expect(page.getByTestId('tag-row')).toHaveCount(before + 1)
   await settle()
 
+  // Guests who read in English do not see it until it has an English name (D220).
+  await expect(tagRow(TAG_BG).getByTestId('tag-gap')).toHaveText('Няма превод на английски')
+  await expect(page.getByTestId('tag-detail').getByTestId('tag-gap')).toHaveText(
+    'Гостите, които четат на английски, не виждат този таг.',
+  )
   await page.getByTestId('tag-names').click()
   await page.getByRole('textbox', { name: /английски/i }).fill(TAG_EN)
   await page.getByRole('button', { name: 'Запази', exact: true }).click()
   await expect(page.getByTestId('tag-detail')).toContainText(TAG_EN)
+  await expect(tagRow(TAG_BG).getByTestId('tag-gap')).toHaveCount(0)
+  await expect(page.getByTestId('tag-detail').getByTestId('tag-gap')).toHaveCount(0)
   await page.getByTestId('tag-colour-accent').click()
   await settle()
 
@@ -294,6 +301,16 @@ test('at 320 px a long tag name is cut in the picker and the page has no sideway
       longer: element.scrollWidth > element.clientWidth,
     }))
     expect(cut).toEqual({ ellipsis: 'ellipsis', longer: true })
+
+    // The open list with what the tag lacks stays inside the phone too.
+    await page.getByTestId('tag-select').click()
+    const option = page.getByRole('option').filter({ hasText: LONG_BG })
+    await expect(option.getByTestId('tag-gap')).toBeVisible()
+    const box = await page.locator('[data-slot="select-content"]').boundingBox()
+    expect(box?.x).toBeGreaterThanOrEqual(0)
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('option')).toHaveCount(0)
   } finally {
     await page.setViewportSize(size)
   }
