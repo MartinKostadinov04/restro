@@ -70,6 +70,7 @@ import type { ActionResult } from './action-result'
 import {
   createItemOps,
   createSectionOps,
+  moveItemsOps,
   moveSectionOps,
   placeItemOps,
   restoreItemOps,
@@ -96,6 +97,13 @@ const PlaceItemInput = z.strictObject({
   fromSectionId: nodeId.nullable(),
   toSectionId: nodeId.nullable(),
   keys: Keys,
+})
+const MoveItemsInput = z.strictObject({
+  ...Scope,
+  fromSectionId: nodeId.nullable(),
+  toSectionId: nodeId.nullable(),
+  place: Keys,
+  remove: z.array(nodeId).max(2000),
 })
 const MoveSectionInput = z.strictObject({
   ...Scope,
@@ -346,6 +354,19 @@ export async function placeItemAction(input: unknown): Promise<ActionResult> {
     const itemIds = [move.itemId, ...move.keys.map((entry) => entry.id)]
     if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
     return placeItemOps(move)
+  })
+}
+
+/** Moves several items from one section to another, or back: all of them or none (#1450). */
+export async function moveItemsAction(input: unknown): Promise<ActionResult> {
+  const parsed = MoveItemsInput.safeParse(input)
+  if (!parsed.success) return INVALID
+  const { venueId, menuId, ...move } = parsed.data
+  return perform({ venueId, menuId }, async (context) => {
+    if (!(await inMenu(context, move.fromSectionId, move.toSectionId))) return null
+    const itemIds = [...move.place.map((entry) => entry.id), ...move.remove]
+    if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
+    return moveItemsOps(move)
   })
 }
 

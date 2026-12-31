@@ -60,6 +60,7 @@ import {
   createSectionAction,
   deleteItemAction,
   deleteSectionAction,
+  moveItemsAction,
   moveSectionAction,
   placeItemAction,
   renameItemAction,
@@ -120,10 +121,13 @@ import {
   deletedSectionOf,
   type ItemMove,
   inverseItemMove,
+  inverseItemsMove,
   inverseSectionMove,
   itemHiddenIs,
   itemMoveKind,
   itemMoveStands,
+  itemsMoveStands,
+  planItemsMove,
   restoredSections,
   type SectionMove,
   sectionMoveStands,
@@ -254,10 +258,20 @@ export function Composer({
   // A rename writes the language the composer shows; one the venue does not use is its main one.
   const renameLocale = enabledLocales.includes(locale) ? locale : defaultLocale
   const languages = [defaultLocale, ...enabledLocales.filter((other) => other !== defaultLocale)]
-  // Only items and tags that still exist and are active count.
+  // The open list's items in its order: only they count as ticked, so the bar never holds one the
+  // list no longer shows (moved away from its row's "…", or gone).
+  const openIds = useMemo(
+    () =>
+      selection === null
+        ? []
+        : selection === UNSORTED_KEY
+          ? view.unsortedIds
+          : (view.placements[selection] ?? []).map((placement) => placement.itemId),
+    [selection, view.unsortedIds, view.placements],
+  )
   const selected = useMemo(
-    () => new Set([...ticked].filter((id) => view.items[id] !== undefined)),
-    [ticked, view.items],
+    () => new Set(openIds.filter((id) => ticked.has(id) && view.items[id] !== undefined)),
+    [openIds, ticked, view.items],
   )
 
   // "Translate" in the venue's settings (#1374): the section narrowed to what lacks the language,
@@ -536,6 +550,55 @@ export function Composer({
           },
     )
   }
+
+  /** Every ticked item of the open list, to the end of another section, in one change (#1450). */
+  function moveSelected(toSectionId: NodeId | null) {
+    const ids = [...selected]
+    if (selection === null || ids.length === 0) return
+    const from = selection === UNSORTED_KEY ? null : selection
+    const move = planItemsMove(view, ids, from, toSectionId)
+    const inverse = inverseItemsMove(view, move)
+    const count = ids.length
+    const undo: UndoPlan<ActionResult> | undefined =
+      inverse === null
+        ? undefined
+        : {
+            id: `move-items:${from ?? UNSORTED_KEY}`,
+            text:
+              toSectionId === null
+                ? t('undo.movedManyUnsorted', { count })
+                : t('undo.movedMany', {
+                    count,
+                    section: sectionTitle(view, toSectionId, t('untitledSection')),
+                  }),
+            stillCurrent: (now) => itemsMoveStands(now, move),
+            op: { type: 'moveItems', ...inverse },
+            write: () => moveItemsAction({ venueId, menuId, ...inverse }),
+          }
+    void mutate(
+      { type: 'moveItems', ...move },
+      () => moveItemsAction({ venueId, menuId, ...move }),
+      undo,
+    ).then((saved) => {
+      // Refused: they are back where they were, still ticked.
+      if (!saved) return
+      setTicked((current) => new Set([...current].filter((id) => !ids.includes(id))))
+    })
+    focusList.current = true
+  }
+
+  // The bar goes with what was moved, and the focus it held would be lost: it goes to the list.
+  const focusList = useRef(false)
+  useEffect(() => {
+    if (!focusList.current || selected.size > 0) return undefined
+    focusList.current = false
+    // After the closing menu has had its own go at the focus.
+    const timer = setTimeout(() => {
+      if (document.activeElement !== document.body) return
+      document.querySelector<HTMLElement>('[data-testid="item-pane"]')?.focus()
+    })
+    return () => clearTimeout(timer)
+  }, [selected.size])
 
   /** One step up or down in the list the item is in (the "…" menu's Move up and Move down). */
   function stepItem(itemId: NodeId, sectionId: NodeId, step: -1 | 1) {
@@ -900,6 +963,7 @@ export function Composer({
     moveSectionDown: (sectionId) => stepSection(sectionId, 1),
     moveItemToSection: (itemId, fromSectionId, toSectionId) =>
       placeItem(itemId, fromSectionId, toSectionId),
+    moveSelectedTo: moveSelected,
     moveSectionTo: (sectionId, parentId) => moveSection(sectionId, parentId),
     newSection: (parentId = null) => setDialog({ open: true, parentId }),
     newItem: (sectionId) => {
@@ -1199,7 +1263,7 @@ export function Composer({
             // minmax(0, 1fr)): a long badge wraps instead of widening the page (WCAG 1.4.10).
             className={cn(
               'grid grid-cols-1 gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]',
-              selected.size > 0 && 'pb-40 sm:pb-24',
+              selected.size > 0 && 'pb-52 sm:pb-24',
             )}
             data-testid="composer"
           >

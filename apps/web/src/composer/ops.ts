@@ -41,6 +41,35 @@ export function placeItemOps(input: {
   return ops.length > 0 ? ops : null
 }
 
+/**
+ * Several items at once (#1450): each entry of `place` is put in `toSectionId` at its key, and each
+ * item of `remove` leaves `fromSectionId`. An item that is in the target section already is only
+ * removed, so it keeps its place there.
+ */
+export function moveItemsOps(input: {
+  fromSectionId: NodeId | null
+  toSectionId: NodeId | null
+  place: readonly KeyedId<NodeId>[]
+  remove: readonly NodeId[]
+}): ChangeSetOp[] | null {
+  const { fromSectionId, toSectionId, place, remove } = input
+  if (fromSectionId === toSectionId) return null
+  if (toSectionId === null && place.length > 0) return null
+  if (fromSectionId === null && remove.length > 0) return null
+  const ops: ChangeSetOp[] = []
+  if (toSectionId !== null) {
+    for (const { id, key } of place) {
+      ops.push({ op: 'setPlacement', item: { id }, section: { id: toSectionId }, sortKey: key })
+    }
+  }
+  if (fromSectionId !== null) {
+    for (const id of remove) {
+      ops.push({ op: 'removePlacement', item: { id }, section: { id: fromSectionId } })
+    }
+  }
+  return ops.length > 0 ? ops : null
+}
+
 /** Sections: move `sectionId` (and re-space its new siblings, if `keys` says so) under a parent. */
 export function moveSectionOps(input: {
   sectionId: NodeId

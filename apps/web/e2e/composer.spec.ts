@@ -321,6 +321,68 @@ test('moves an item to another section by dragging it onto the section; the move
   expect(await itemNames()).toEqual(names)
 })
 
+// #1450: several items at once. Every move is undone, so the sections end as they began.
+test('moves a whole section at once and takes it back, by pointer and by keyboard alone', async () => {
+  await openSection('Коктейли')
+  const there = await itemNames()
+  await openSection('Бира')
+  const names = await itemNames()
+  const moved = `${names.length} артикула са преместени в „Коктейли“`
+  const toast = page.locator('[data-sonner-toast]').filter({ hasText: moved })
+
+  await page.getByTestId('select-all').check()
+  await page.getByTestId('move-selected').click()
+  await page
+    .getByTestId('move-target')
+    .filter({ hasText: /^Коктейли$/ })
+    .click()
+  await expect(page.getByTestId('item-row')).toHaveCount(0)
+  await expect(page.getByTestId('selection-bar')).toHaveCount(0)
+  await settle()
+  await openSection('Коктейли')
+  expect(await itemNames()).toEqual([...there, ...names])
+  await openSection('Бира')
+  await toast.getByRole('button', { name: 'Отмяна' }).click()
+  await expect(page.getByTestId('item-row')).toHaveCount(names.length)
+  await settle()
+  await page.reload()
+  await openSection('Бира')
+  expect(await itemNames()).toEqual(names)
+
+  // The keyboard alone: Space ticks all, Enter opens "Move to…" and takes its first place.
+  await page.getByTestId('select-all').focus()
+  await page.keyboard.press('Space')
+  await page.getByTestId('move-selected').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('move-target').first()).toBeFocused()
+  await expect(page.getByTestId('move-target').first()).toHaveText('Коктейли')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('item-row')).toHaveCount(0)
+  await expect(page.getByTestId('item-pane')).toBeFocused()
+  await settle()
+  await toast.getByRole('button', { name: 'Отмяна' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('item-row')).toHaveCount(names.length)
+  await settle()
+  await page.reload()
+  await openSection('Бира')
+  expect(await itemNames()).toEqual(names)
+  await openSection('Коктейли')
+  expect(await itemNames()).toEqual(there)
+
+  // At 320 px the bar holds its buttons inside the screen.
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.getByTestId('select-all').check()
+  for (const id of ['move-selected', 'clear-selection']) {
+    const box = await page.getByTestId(id).boundingBox()
+    if (!box) throw new Error(`${id} is not on screen`)
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(320)
+  }
+  await page.getByTestId('clear-selection').click()
+  await page.setViewportSize({ width: 1280, height: 1300 })
+})
+
 test('Unsorted holds the items in no section, one of them made here', async () => {
   await openUnsorted()
   const names = await itemNames()

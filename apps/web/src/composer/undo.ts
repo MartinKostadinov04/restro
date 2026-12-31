@@ -7,7 +7,7 @@
 // with its own job, actor and provenance (rule 1, rule 2). The check is what keeps an Undo from
 // writing over a newer change: if the thing is not as the change left it, the Undo is refused.
 
-import type { NodeId } from '@restro/core'
+import { type NodeId, sortKeysBetween } from '@restro/core'
 
 import type { RestoredPlacement, RestoredSection } from './ops'
 import type { ComposerOp } from './reducer'
@@ -95,6 +95,71 @@ export function itemMoveStands(view: ComposerView, move: ItemMove): boolean {
   }
   const to = move.toSectionId
   return move.keys.every(({ id, key }) => keyIn(view, to, id) === key)
+}
+
+// --- moving several items at once (#1450) --------------------------------------------------------
+
+/**
+ * Several items from one section (`null` = Unsorted) to another, as `moveItemsAction` is called:
+ * `place` are the keys written in the target, `remove` the items taken out of the source.
+ */
+export interface ItemsMove {
+  readonly fromSectionId: NodeId | null
+  readonly toSectionId: NodeId | null
+  readonly place: readonly { readonly id: NodeId; readonly key: string }[]
+  readonly remove: readonly NodeId[]
+}
+
+/**
+ * The move of `itemIds`, given in the order their list has them: they go after what is in the
+ * target, in that order. One already there is not written again, so it stays where it is.
+ */
+export function planItemsMove(
+  view: ComposerView,
+  itemIds: readonly NodeId[],
+  fromSectionId: NodeId | null,
+  toSectionId: NodeId | null,
+): ItemsMove {
+  const remove = fromSectionId === null ? [] : itemIds
+  if (toSectionId === null) return { fromSectionId, toSectionId, place: [], remove }
+  const there = view.placements[toSectionId] ?? []
+  const coming = itemIds.filter((id) => keyIn(view, toSectionId, id) === undefined)
+  let last: string | null = null
+  for (const { sortKey } of there) if (last === null || sortKey > last) last = sortKey
+  const keys = sortKeysBetween(last, null, coming.length)
+  const place = coming.map((id, at) => ({ id, key: keys[at] ?? '' }))
+  return { fromSectionId, toSectionId, place, remove }
+}
+
+/** The move that puts them all back where `view` (before the move) has them, or null. */
+export function inverseItemsMove(view: ComposerView, move: ItemsMove): ItemsMove | null {
+  const { fromSectionId, toSectionId } = move
+  const place: { id: NodeId; key: string }[] = []
+  if (fromSectionId !== null) {
+    for (const id of move.remove) {
+      const key = keyIn(view, fromSectionId, id)
+      if (key === undefined || key === '') return null
+      place.push({ id, key })
+    }
+  }
+  // Only what the move put into the target leaves it again.
+  const remove = move.place.map((entry) => entry.id)
+  return { fromSectionId: toSectionId, toSectionId: fromSectionId, place, remove }
+}
+
+/** True while every item stands as the move left it. */
+export function itemsMoveStands(view: ComposerView, move: ItemsMove): boolean {
+  const { fromSectionId, toSectionId } = move
+  return (
+    move.place.every(
+      ({ id, key }) => toSectionId !== null && keyIn(view, toSectionId, id) === key,
+    ) &&
+    move.remove.every(
+      (id) =>
+        view.items[id] !== undefined &&
+        (fromSectionId === null || keyIn(view, fromSectionId, id) === undefined),
+    )
+  )
 }
 
 // --- moving sections ----------------------------------------------------------------------------

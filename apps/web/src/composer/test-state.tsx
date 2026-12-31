@@ -37,6 +37,7 @@ export function makeTestState(overrides: Partial<ComposerState> = {}): TestState
     toggleItemHidden: vi.fn(),
     toggleSectionHidden: vi.fn(),
     moveItemToSection: vi.fn(),
+    moveSelectedTo: vi.fn(),
     moveSectionTo: vi.fn(),
     newSection: vi.fn(),
     newItem: vi.fn(),

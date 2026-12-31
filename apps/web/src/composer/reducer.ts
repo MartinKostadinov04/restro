@@ -10,6 +10,7 @@
 import type { Locale, LocalizedText, NodeId, SectionLayout } from '@restro/core'
 
 import type { KeyedId } from './plan'
+import type { ItemsMove } from './undo'
 import type {
   ComposerItem,
   ComposerPlacement,
@@ -32,6 +33,8 @@ export type ComposerOp =
       readonly toSectionId: NodeId | null
       readonly keys: readonly KeyedId<NodeId>[]
     }
+  /** Several items go from one section to another at once, or back (#1450; `ItemsMove`). */
+  | ({ readonly type: 'moveItems' } & ItemsMove)
   /** A section goes under `parentId` (`null` = the menu), with these sort keys among its siblings. */
   | {
       readonly type: 'moveSection'
@@ -168,6 +171,36 @@ function placeItem(view: ComposerView, op: Extract<ComposerOp, { type: 'placeIte
     : view.unsortedIds.includes(itemId)
       ? view.unsortedIds
       : [...view.unsortedIds, itemId]
+  return { ...view, placements, unsortedIds }
+}
+
+function moveItems(view: ComposerView, op: Extract<ComposerOp, { type: 'moveItems' }>) {
+  const placements: Record<NodeId, readonly ComposerPlacement[]> = { ...view.placements }
+  const { fromSectionId, toSectionId } = op
+  if (fromSectionId !== null) {
+    const leaving = new Set(op.remove)
+    placements[fromSectionId] = (view.placements[fromSectionId] ?? []).filter(
+      (placement) => !leaving.has(placement.itemId),
+    )
+  }
+  if (toSectionId !== null) {
+    const coming = op.place.map(({ id, key }) => ({ itemId: id, sortKey: key }))
+    const ids = new Set(coming.map((placement) => placement.itemId))
+    placements[toSectionId] = [
+      ...(view.placements[toSectionId] ?? []).filter((placement) => !ids.has(placement.itemId)),
+      ...coming,
+    ].sort((a, b) =>
+      byKeyThenId({ sortKey: a.sortKey, id: a.itemId }, { sortKey: b.sortKey, id: b.itemId }),
+    )
+  }
+  const placed = new Set(
+    Object.values(placements).flatMap((list) => list.map((placement) => placement.itemId)),
+  )
+  const moved = [...op.place.map((entry) => entry.id), ...op.remove]
+  const unsortedIds = view.unsortedIds.filter((id) => !placed.has(id))
+  for (const id of new Set(moved)) {
+    if (!placed.has(id) && !unsortedIds.includes(id)) unsortedIds.push(id)
+  }
   return { ...view, placements, unsortedIds }
 }
 
@@ -527,6 +560,8 @@ export function reduceView(view: ComposerView, op: ComposerOp): ComposerView {
       return upsertTag(view, op)
     case 'placeItem':
       return placeItem(view, op)
+    case 'moveItems':
+      return moveItems(view, op)
     case 'moveSection':
       return moveSection(view, op)
     case 'setItemHidden':
