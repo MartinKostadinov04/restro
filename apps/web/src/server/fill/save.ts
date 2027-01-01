@@ -14,7 +14,7 @@ import {
   type NodeId,
   VENUE_MENU_TEMPLATE,
 } from '@restro/core'
-import type { Authority } from '@restro/core/apply'
+import type { Authority, TagsMadeResult } from '@restro/core/apply'
 import {
   type EnrichmentChange,
   type EnrichmentError,
@@ -25,12 +25,13 @@ import {
 } from '@restro/core/apply'
 
 import { rowsOnOneItem } from '@/fill/match'
-import type { FillCell } from '@/fill/rows'
+import type { FillCell, FillTag } from '@/fill/rows'
+import { readLabels, unsettled } from '@/fill/words'
 import { loadedValues } from '../item-sheet/layers'
 import { sameFieldValue } from '../item-sheet/plan'
 import { opsFor } from '../item-sheet/service'
 import type { SheetLoadedValues } from '../item-sheet/types'
-import { type FillNodeType, fillItemOf, planFill } from './plan'
+import { type FillNodeType, fillItemOf, planFill, wordsRefused } from './plan'
 import {
   allowedCells,
   type FillMenu,
@@ -38,6 +39,7 @@ import {
   type FillScope,
   itemOfRow,
   type MayFill,
+  previewRows,
   typeOnMenu,
 } from './service'
 
@@ -89,9 +91,31 @@ export async function startFillRun(
   return startEnrichmentRun(pool, tenantId, { venueId, menuId, itemIds: ours, actor }, authority)
 }
 
+/** The names of the tags to be made for the rows that would put them on an item, each once. */
+function newTags(menu: FillMenu, rows: readonly FillSaveRow[], may: MayFill): string[] {
+  if (!may('new_tags')) return []
+  const used = previewRows(menu, rows, may).flatMap((row) =>
+    row.kind === 'left_out' ? [] : row.cells.filter(({ cell }) => cell === 'labels'),
+  )
+  const known = new Set(menu.tags.map(({ name }) => name))
+  return [
+    ...new Set(
+      used.flatMap((cell) =>
+        cell.answer === 'new' || cell.answer === 'replaces'
+          ? (cell.list?.after ?? []).flatMap(({ of, word }) =>
+              of === 'tags' && !known.has(word) ? [word] : [],
+            )
+          : [],
+      ),
+    ),
+  ]
+}
+
 /**
  * Saves a batch of rows, item by item in their order: one left out does not stop the others. What the
  * person may not fill in is taken out here, before core is asked, so the rest of its row goes in.
+ * Rows with words of allergens nobody settled are refused, and their whole batch with them. The
+ * venue's new tags are made first, or nothing is written.
  */
 export async function saveFillRows(
   { pool, tenantId, venueId, menuId }: FillScope,
@@ -101,15 +125,35 @@ export async function saveFillRows(
     actor,
     rows,
     may,
-  }: { runId: string; actor: Actor; rows: readonly FillSaveRow[]; may: MayFill },
+    makeTags,
+  }: {
+    runId: string
+    actor: Actor
+    rows: readonly FillSaveRow[]
+    may: MayFill
+    /** Finds or makes the venue's tags by their names, as somebody who may add to them. */
+    makeTags: (names: readonly string[]) => Promise<TagsMadeResult>
+  },
   authority: Authority<'fill'>,
 ): Promise<{ readonly ok: true; readonly rows: readonly FillRowResult[] } | Refused> {
+  if (rows.some((row) => unsettled(row, may))) return { ok: false, error: 'invalid_input' }
   const choices = rows.map((row) => itemOfRow(menu, row))
   // A suggestion counts only when the person chose it, and then the row carries the item's id.
   const itemIds = choices.map((choice) =>
     choice.kind === 'chosen' || choice.kind === 'matched' ? choice.itemId : null,
   )
   const twice = new Set(rowsOnOneItem(itemIds).flat())
+  const wanted = newTags(
+    menu,
+    rows.filter((_, place) => itemIds[place] !== null && !twice.has(place)),
+    may,
+  )
+  let { tags } = menu
+  if (wanted.length > 0) {
+    const made = await makeTags(wanted)
+    if (!made.ok) return { ok: false, error: 'invalid_input' }
+    tags = withMade(tags, wanted, made.tags)
+  }
   const results: FillRowResult[] = []
   for (const [place, row] of rows.entries()) {
     const itemId = itemIds[place] ?? null
@@ -131,7 +175,7 @@ export async function saveFillRows(
       tenantId,
       { venueId, menuId, runId, itemId: itemId as NodeId, actor },
       authority,
-      (held) => planRow(menu, { itemId, nodeType }, { ...row, cells }, held),
+      (held) => planRow({ ...menu, tags }, { itemId, nodeType }, { ...row, cells }, held, may),
     )
     if (!answer.ok) return { ok: false, error: answer.error }
     const { outcome } = answer
@@ -140,8 +184,10 @@ export async function saveFillRows(
       continue
     }
     // Core takes out what it refuses too: an item can be on the menus of two venues.
+    const read = readLabels(cells.labels ?? '', tags, { dietary: [], tags: [] })
     const note =
-      refused.length > 0 || ('notAllowed' in outcome && outcome.notAllowed)
+      refused.length + wordsRefused(read, may).length > 0 ||
+      ('notAllowed' in outcome && outcome.notAllowed)
         ? ({ notAllowed: true } as const)
         : {}
     if (outcome.kind === 'unchanged') {
@@ -155,6 +201,21 @@ export async function saveFillRows(
   return { ok: true, rows: results }
 }
 
+/** The venue's tags with those just made, or found since the menu was read, by the names asked for. */
+function withMade(
+  tags: readonly FillTag[],
+  wanted: readonly string[],
+  made: Extract<TagsMadeResult, { ok: true }>['tags'],
+): FillTag[] {
+  const all = new Map(tags.map((tag) => [tag.id, tag]))
+  for (const [at, { id, archived }] of made.entries()) {
+    const name = wanted[at] ?? ''
+    const { names = [] } = all.get(id) ?? {}
+    all.set(id, { id, name, names: [...names, name], archived })
+  }
+  return [...all.values()]
+}
+
 /**
  * The writes of a row on its item, over what the item holds now. Null when a field the row has a
  * cell for holds something else than the preview showed, in any layer: the POS's value counts, for
@@ -165,9 +226,10 @@ function planRow(
   { itemId, nodeType }: { readonly itemId: string; readonly nodeType: FillNodeType },
   row: FillSaveRow,
   held: EnrichmentHeld,
+  may: MayFill,
 ) {
-  const { cells, loaded, replace, asset = null } = row
-  const { venueScope, languages } = menu
+  const { cells, loaded, replace, asset = null, settled = [] } = row
+  const { venueScope, languages, tags } = menu
   const filled = new Set(
     Object.keys(cells).flatMap((cell) => {
       const kind = fillKindOf(cell)?.kind
@@ -182,6 +244,9 @@ function planRow(
     languages,
     replace,
     asset,
+    settled,
+    tags,
+    may,
   })
   return fields.flatMap(({ fieldKey, writes }) =>
     opsFor(itemId, fieldKey, writes, loaded[fieldKey]),

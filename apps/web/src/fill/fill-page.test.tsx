@@ -61,6 +61,7 @@ const list = (items = [LEMONADE, SOUP, CAKE]): FillList => ({
     { code: 'nd_drinks', section: 'Drinks', names: ['Drinks', 'Напитки'] },
     { code: 'nd_kitchen', section: 'Kitchen', names: ['Kitchen'] },
   ],
+  tags: [],
 })
 
 /** Everything a file can fill in. */
@@ -798,7 +799,9 @@ describe('without a permission', () => {
     await user.click(button('Save'))
     expect(await screen.findByText(`Cake: ${REFUSED}`)).toBeTruthy()
     await user.click(button('Undo'))
-    await screen.findByText('1 item is back as it was.')
+    // Part of the item stayed, so no number says it is back as it was.
+    await screen.findByText('Partly undone')
+    expect(screen.queryByText(/is back as it was/)).toBeNull()
     expect(screen.getAllByText(`Cake: ${REFUSED}`)).toHaveLength(2)
     expect(screen.queryByText(/Changed since/)).toBeNull()
   })

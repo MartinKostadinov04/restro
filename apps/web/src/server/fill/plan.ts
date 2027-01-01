@@ -8,8 +8,10 @@
 // kind says, and nothing of ours is taken away but a portion or a text in one language, when the file
 // says what the POS says.
 import {
+  type Allergen,
   type AssetId,
   combineField,
+  type DietaryLabel,
   FIELD_TYPES,
   FILL_KINDS,
   type FieldDefinition,
@@ -30,7 +32,22 @@ import {
   VENUE_MENU_TEMPLATE,
 } from '@restro/core'
 
-import { FILL_LIMITS, type FillCell, type FillKey, type FillRow } from '@/fill/rows'
+import {
+  FILL_LIMITS,
+  type FillCell,
+  type FillKey,
+  type FillRow,
+  type FillSettled,
+  type FillTag,
+} from '@/fill/rows'
+import {
+  type LabelWords,
+  type MayFill,
+  readLabels,
+  settledAllergens,
+  tagTooLong,
+  wordsFit,
+} from '@/fill/words'
 import { type LayerView, layerMap, layerView } from '../item-sheet/layers'
 import { type Plan, type PlannedWrite, planFieldSave } from '../item-sheet/plan'
 import { parsePercent, parsePortion, percentText, portionText } from './portion'
@@ -59,6 +76,12 @@ export interface FillOptions {
   /** "Also replace what is already there" is ticked. */
   readonly replace: boolean
   readonly asset: FillAsset
+  /** The venue's tags, the archived ones too. */
+  readonly tags: readonly FillTag[]
+  /** What the person said the row's unknown words of allergens mean. */
+  readonly settled: readonly FillSettled[]
+  /** Of "Labels and tags", which the person may fill in. */
+  readonly may: MayFill
 }
 
 /** Why a cell cannot be used. */
@@ -78,8 +101,26 @@ export type FillRefusal =
   | 'picture_not_used'
   /** The item shows no picture of ours: saving would freeze the POS's own photo. */
   | 'no_own_picture'
+  /** Words of allergens nobody settled. The server refuses the rows before it comes to this. */
+  | 'not_settled'
 
-/** What becomes of one filled cell. Texts, portions and numbers as they print; a picture as its asset id. */
+/** Why some words of a cell are left out, while the rest of it goes in. */
+export type FillWordsRefusal = 'dietary_not_allowed' | 'tags_not_allowed' | 'new_tags_not_allowed'
+
+/** A word of a list: a code of `allergens` or `dietary`, or a tag by its name. */
+export interface FillListWord {
+  readonly of: 'allergens' | 'dietary' | 'tags'
+  readonly word: string
+}
+
+/** What a list holds, what it would hold, and what of it goes away. */
+export interface FillListChange {
+  readonly now: readonly FillListWord[]
+  readonly after: readonly FillListWord[]
+  readonly goes: readonly FillListWord[]
+}
+
+/** What becomes of one filled cell. Texts, portions and numbers as they print; a picture as its asset id; a list in `list`. */
 export type FillAnswer =
   | {
       readonly cell: FillCell
@@ -88,8 +129,15 @@ export type FillAnswer =
       readonly now: string | null
       /** What the file says; null = a picture that has no asset yet. */
       readonly after: string | null
+      readonly list?: FillListChange
     }
   | { readonly cell: FillCell; readonly answer: 'unusable'; readonly reason: FillRefusal }
+  | {
+      readonly cell: FillCell
+      readonly answer: 'unusable'
+      readonly reason: FillWordsRefusal
+      readonly words: readonly FillListWord[]
+    }
 
 export interface FillPlan {
   /** One answer per filled cell that could change the item. */
@@ -347,6 +395,147 @@ function planImage(item: FillItem, row: FillRow, options: FillOptions): FieldPla
   return { answers, writes: writesOf(planFieldSave(contextOf(item, 'image'), next)) }
 }
 
+// --- lists: allergens, and labels with tags -------------------------------------------------------
+
+/** What the item shows in a field that is a list. */
+const listIn = (item: FillItem, fieldKey: string): readonly string[] =>
+  (shownIn(item, fieldKey).value as readonly string[] | null) ?? []
+
+/**
+ * The answer for a list. `replaces` also when the value of the POS gives way, whatever it says: a
+ * person sees that before it happens.
+ */
+function listAnswer(
+  cell: 'allergens' | 'labels',
+  now: readonly FillListWord[],
+  after: readonly FillListWord[],
+  options: FillOptions,
+  overPos = false,
+): FillAnswer {
+  const not =
+    (others: readonly FillListWord[]) =>
+    ({ of, word }: FillListWord) =>
+      !others.some((other) => other.of === of && other.word === word)
+  const goes = now.filter(not(after))
+  const list = { now, after, goes }
+  const same = goes.length === 0 && !after.some(not(now))
+  const loses = goes.length > 0 || (overPos && now.length > 0)
+  const answer = same ? 'same' : !loses ? 'new' : options.replace ? 'replaces' : 'kept'
+  return { cell, answer, now: null, after: null, list }
+}
+
+/** The allergens: the words of the cell, and what the person said the others mean. */
+function planAllergens(item: FillItem, row: FillRow, options: FillOptions): FieldPlan {
+  const cell = 'allergens'
+  const text = row.allergens
+  if (text === undefined) return { answers: [], writes: [] }
+  const refuse = (reason: FillRefusal): FieldPlan => ({
+    answers: [{ cell, answer: 'unusable', reason }],
+    writes: [],
+  })
+  if (!wordsFit(text)) return refuse('too_long')
+  const wanted = settledAllergens(text, options.settled)
+  if (wanted === null) return refuse('not_settled')
+  // Every word was left out: the cell says nothing, and "no allergens" is nothing a file can say.
+  if (wanted.length === 0) return { answers: [], writes: [] }
+  const shown = shownIn(item, 'allergens')
+  const word = (code: string): FillListWord => ({ of: 'allergens', word: code })
+  const now = listIn(item, 'allergens').map(word)
+  const answer = listAnswer(cell, now, wanted.map(word), options, shown.layer === 'till')
+  if (!isUsed(answer)) return { answers: [answer], writes: [] }
+  const context = contextOf(item, 'allergens')
+  const { override, till } = context.layers
+  // A choice made over a value the POS no longer has would go on hiding the one saved now.
+  const left: PlannedWrite[] =
+    override !== undefined && till === undefined ? [{ kind: 'clear', layer: 'override' }] : []
+  return {
+    answers: [answer],
+    writes: [...left, ...writesOf(planFieldSave(context, wanted satisfies readonly Allergen[]))],
+  }
+}
+
+/** The words of a cell of labels and tags this person may not fill in, by why. */
+export function wordsRefused(
+  { dietary, tags, made }: LabelWords,
+  may: MayFill,
+): { readonly reason: FillWordsRefusal; readonly words: readonly FillListWord[] }[] {
+  const named = [...tags.map(({ name }) => name), ...(may('tags') ? [] : made)]
+  return [
+    {
+      reason: 'dietary_not_allowed' as const,
+      words: may('dietary') ? [] : dietary.map((word) => ({ of: 'dietary' as const, word })),
+    },
+    {
+      reason: 'tags_not_allowed' as const,
+      words: may('tags') ? [] : named.map((word) => ({ of: 'tags' as const, word })),
+    },
+    {
+      reason: 'new_tags_not_allowed' as const,
+      words:
+        may('tags') && !may('new_tags') ? made.map((word) => ({ of: 'tags' as const, word })) : [],
+    },
+  ].filter(({ words }) => words.length > 0)
+}
+
+/**
+ * Labels and tags: one cell, two lists, each written only by whoever may. A tag still to be made is
+ * shown, and not written: `save.ts` makes it first. What the item has that no cell can name (an
+ * archived tag, a tag of another venue) stays.
+ */
+function planLabels(
+  item: FillItem,
+  row: FillRow,
+  options: FillOptions,
+): { readonly answers: readonly FillAnswer[]; readonly writes: Record<string, PlannedWrite[]> } {
+  const cell = 'labels'
+  const text = row.labels
+  if (text === undefined) return { answers: [], writes: {} }
+  const { may, tags: known } = options
+  const held = { dietary: listIn(item, 'dietary'), tags: listIn(item, 'tags') }
+  const read = readLabels(text, known, held)
+  const made = may('new_tags') ? read.made : []
+  if (!wordsFit(text) || tagTooLong({ made })) {
+    return { answers: [{ cell, answer: 'unusable', reason: 'too_long' }], writes: {} }
+  }
+  const answers = wordsRefused(read, may).map(
+    (refused): FillAnswer => ({ cell, answer: 'unusable', ...refused }),
+  )
+  const dietary = may('dietary') ? read.dietary : []
+  const tags = may('tags') ? read.tags : []
+  // Nothing of the cell goes in: it empties no list.
+  if (dietary.length + tags.length + made.length === 0) return { answers, writes: {} }
+
+  const nameable = new Map(known.flatMap((tag) => (tag.archived ? [] : [[tag.id, tag]])))
+  const stays = held.tags.filter((id) => !nameable.has(id))
+  const before = held.tags.flatMap((id) => nameable.get(id) ?? [])
+  const label = (word: string): FillListWord => ({ of: 'dietary', word })
+  const tag = (word: string): FillListWord => ({ of: 'tags', word })
+  const answer = listAnswer(
+    cell,
+    [
+      ...(may('dietary') ? held.dietary.map(label) : []),
+      ...(may('tags') ? before.map(({ name }) => tag(name)) : []),
+    ],
+    [...dietary.map(label), ...tags.map(({ name }) => tag(name)), ...made.map(tag)],
+    options,
+  )
+  if (!isUsed(answer)) return { answers: [answer, ...answers], writes: {} }
+  const write = (fieldKey: 'dietary' | 'tags', wanted: readonly (DietaryLabel | string)[]) => {
+    const now = held[fieldKey]
+    const same = now.length === wanted.length && wanted.every((one) => now.includes(one))
+    return same || !may(fieldKey)
+      ? []
+      : [...writesOf(planFieldSave(contextOf(item, fieldKey), wanted))]
+  }
+  return {
+    answers: [answer, ...answers],
+    writes: {
+      dietary: write('dietary', dietary),
+      tags: write('tags', [...stays, ...tags.map(({ id }) => id)]),
+    },
+  }
+}
+
 /** One field, from the cells of the kinds that fill it in. */
 function planField(
   item: FillItem,
@@ -359,6 +548,12 @@ function planField(
   )
   if (kind === undefined) return { answers: [], writes: [] }
   if (kind.cell === 'picture') return planImage(item, row, options)
+  if (kind.cell === 'allergens') return planAllergens(item, row, options)
+  if (kind.cell === 'labels') {
+    // One cell for two fields: it has its one answer with the first of them.
+    const { answers, writes } = planLabels(item, row, options)
+    return { answers: fieldKey === kind.fields[0] ? answers : [], writes: writes[fieldKey] ?? [] }
+  }
   if (kind.languages) return planText(item, kind, fieldKey, row, options)
   if (kind.cell === 'portion' || kind.cell === 'number') {
     return planValue(item, kind.key, VALUES[kind.cell], fieldKey, row, options)

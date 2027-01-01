@@ -1,22 +1,24 @@
 'use client'
 
-// Step 3, "Which items" (D208): what each item would get, a tick each. An item where something
+// The last step, "Which items" (D208): what each item would get, a tick each. An item where something
 // would be replaced starts unticked, with now and after. Nothing is written before Save.
-import { fillKindOf } from '@restro/core'
+import { fillKindOf, MAX_TAG_NAME_LENGTH } from '@restro/core'
 import { InfoIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { useOptionLabel } from '@/fields/option-label'
 import { cn } from '@/lib/utils'
-import type { FillAnswer } from '@/server/fill/plan'
+import type { FillAnswer, FillListWord } from '@/server/fill/plan'
 
 import { changesOf, type FillUnusable, unusableOf } from './draft'
 import { useFieldName } from './field-name'
 import { ShowAll, useShowAll } from './list-parts'
 import { FILL_LIMITS, type FillCell, type FillRow } from './rows'
 import { Thumbnail } from './thumbnail'
+import { wordsFit } from './words'
 
 /** One item or section the list says something about, with the preview's answers. */
 export interface FillEntry {
@@ -47,6 +49,9 @@ const SAID = new Set([
   'too_long',
   'picture_missing',
   'no_own_picture',
+  'dietary_not_allowed',
+  'tags_not_allowed',
+  'new_tags_not_allowed',
 ])
 
 const saidOf = (cells: readonly FillAnswer[]): FillUnusable[] =>
@@ -73,6 +78,15 @@ function Entry({
   const t = useTranslations('fill')
   const tHints = useTranslations('fields.hints')
   const fieldName = useFieldName()
+  const allergenName = useOptionLabel({ key: 'allergens' })
+  const dietaryName = useOptionLabel({ key: 'dietary' })
+  /** The words of a list, as the page calls them. */
+  const named = (words: readonly FillListWord[]) =>
+    words
+      .map(({ of, word }) =>
+        of === 'allergens' ? allergenName(word) : of === 'dietary' ? dietaryName(word) : word,
+      )
+      .join(', ')
   /** A line about one cell: its field, then what is wrong with it. */
   const about = (cell: FillCell, ...rest: string[]) =>
     `${fieldName(cell, true)}: ${rest.join(' · ')}`
@@ -81,7 +95,17 @@ function Entry({
   const added = changes.filter((change) => change.answer === 'new')
   const replaced = changes.filter((change) => change.answer === 'replaces')
   const { picture } = entry
-  const said = saidOf(entry.cells).map(({ cell, reason }) => {
+  const said = saidOf(entry.cells).map((one) => {
+    const { cell, reason } = one
+    if ('words' in one) {
+      const why =
+        one.reason === 'dietary_not_allowed'
+          ? 'dietaryNotAllowed'
+          : one.reason === 'tags_not_allowed'
+            ? 'tagsNotAllowed'
+            : 'newTagsNotAllowed'
+      return about(cell, named(one.words), t(why))
+    }
     if (reason === 'not_allowed') return about(cell, t('notAllowed'))
     if (reason === 'not_a_percent') return about(cell, entry.sent.abv ?? '', t('percentHint'))
     if (reason === 'not_a_portion') return t('badPortion', { value: entry.sent.portion ?? '' })
@@ -92,6 +116,10 @@ function Entry({
     if (reason === 'no_own_picture') return t('altAlone')
     if (fillKindOf(cell)?.kind.cell === 'line') {
       return about(cell, tHints('maxLength', { max: FILL_LIMITS.nameLength }))
+    }
+    if (cell === 'allergens' || cell === 'labels') {
+      const max = wordsFit(entry.sent[cell] ?? '') ? MAX_TAG_NAME_LENGTH : FILL_LIMITS.wordsLength
+      return about(cell, tHints('maxLength', { max }))
     }
     return cell.startsWith('alt.')
       ? t('altTooLong', { max: FILL_LIMITS.altLength })
@@ -143,7 +171,11 @@ function Entry({
                 <dt className="text-muted-foreground">{t('now')}</dt>
                 <dd className="whitespace-pre-line">
                   {change.cell !== 'picture' ? (
-                    change.now
+                    change.list === undefined ? (
+                      change.now
+                    ) : (
+                      named(change.list.now)
+                    )
                   ) : picture?.now === undefined ? (
                     <span aria-hidden className="block size-13 rounded-md bg-muted" />
                   ) : (
@@ -160,12 +192,19 @@ function Entry({
                 <dt className="text-muted-foreground">{t('after')}</dt>
                 <dd className="whitespace-pre-line">
                   {change.cell !== 'picture' ? (
-                    change.after
+                    change.list === undefined ? (
+                      change.after
+                    ) : (
+                      named(change.list.after)
+                    )
                   ) : picture === undefined ? null : (
                     <Thumbnail file={picture.file} className="size-13 rounded-md" />
                   )}
                 </dd>
               </dl>
+              {change.list === undefined || change.list.goes.length === 0 ? null : (
+                <p className="text-warning">{t('goesAway', { list: named(change.list.goes) })}</p>
+              )}
             </div>
           ))}
           {[...warnings].map((line) => (

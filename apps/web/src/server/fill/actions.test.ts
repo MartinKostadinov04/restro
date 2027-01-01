@@ -264,7 +264,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
       { rows: [saveRow({ asset: 'pending' })] },
       { rows: [saveRow({ itemId: 'x' })] },
       { rows: [saveRow({ writes: [] })] },
-      { rows: [saveRow({ cells: { allergens: 'milk' } })] },
+      { rows: [saveRow({ cells: { visible: 'true' } })] },
       { runId: 'x' },
       { actor: 'user:us_x' },
     ]) {
@@ -350,7 +350,8 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
     for (const wrong of [
       { rows: Array(101).fill(row) },
       { rows: [] },
-      { rows: [{ ...row, cells: { allergens: 'milk' } }] },
+      { rows: [{ ...row, cells: { visible: 'true' } }] },
+      { rows: [{ ...row, settled: [{ words: 'x', allergens: ['water'] }] }] },
       { rows: [{ ...row, asset: 'https://pictures.example/1.png' }] },
       { rows: [{ ...row, writes: [] }] },
       { rows: [{ cells: { name: 'x' } }] },

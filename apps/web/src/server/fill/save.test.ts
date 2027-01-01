@@ -2,8 +2,8 @@
 // writes which item, what is left out, and what the answer of a batch says. The run, Undo and the
 // races are core's (`packages/core/src/apply/enrichment-runs.test.ts`). All made up (D190).
 
-import { type ChangeSet, newId } from '@restro/core'
-import { apply, undoEnrichmentRun } from '@restro/core/apply'
+import { type ChangeSet, filledFields, newId } from '@restro/core'
+import { apply, findOrCreateTags, undoEnrichmentRun } from '@restro/core/apply'
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
@@ -99,7 +99,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       const preview = shown[place]
       const loaded =
         preview === undefined || preview.kind === 'left_out'
-          ? { name: nothing, abv: nothing, description: nothing, portion: nothing, image: nothing }
+          ? Object.fromEntries(filledFields('item').map((key) => [key, nothing]))
           : preview.loaded
       return { ...row, loaded }
     })
@@ -110,6 +110,8 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     replace: false,
     ...more,
   })
+  const makeTags = (names: readonly string[]) =>
+    findOrCreateTags(app, seedAuthority(tenant), { venueId: scope.venueId, names })
   const start = async (itemIds: readonly string[]) => {
     const run = await startFillRun(
       scope,
@@ -124,7 +126,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     const answer = await saveFillRows(
       scope,
       await menuOf(),
-      { runId, actor, rows, may: allowed },
+      { runId, actor, rows, may: allowed, makeTags },
       seedAuthority(scope.tenantId, 'fill', { venueId: scope.venueId }),
     )
     if (!answer.ok) throw new Error(answer.error)

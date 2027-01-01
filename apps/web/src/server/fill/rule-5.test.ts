@@ -14,12 +14,20 @@ import { expect, it } from 'vitest'
 import { listOf, rowsOfTable, suggestColumns } from '@/fill/columns'
 import { type FillRow, FillRowSchema } from '@/fill/rows'
 
-import { type FillItem, planFill } from './plan'
+import { type FillItem, type FillOptions, planFill } from './plan'
 
 const LANGUAGES = ['bg_BG', 'en_US'] as const
+/** Somebody who may fill in everything, at a venue with one tag. */
+const OPTIONS: Omit<FillOptions, 'replace'> = {
+  languages: LANGUAGES,
+  asset: null,
+  tags: [{ id: 'tg_spicy', name: 'Люто', names: ['Люто', 'Spicy'], archived: false }],
+  settled: [],
+  may: () => true,
+}
 /** All a file may ever write. */
 const WRITABLE = {
-  item: ['name', 'abv', 'description', 'portion', 'image'],
+  item: ['name', 'abv', 'description', 'portion', 'allergens', 'dietary', 'tags', 'image'],
   section: ['title'],
 }
 /** What sells, shows, prices or hides something, on any kind of node. */
@@ -38,6 +46,7 @@ const heading = fc.oneof(
 )
 const cell = fc.oneof(
   fc.constantFrom('true', 'false', 'да', 'yes', '1', '0', '0,01', '12.50', '4,8', '40%', '330 ml'),
+  fc.constantFrom('мляко', 'gluten, soy', 'Vegan; Spicy', 'Люто', 'sold_out', 'visible; for_sale'),
   fc.constantFrom('', 'Cake', 'cake.png', '{"visible":true}'),
   fc.string({ maxLength: 20 }),
 )
@@ -78,7 +87,7 @@ it('no file writes anything but the values of the kinds', () => {
         const nodeType = list === 'items' ? 'item' : 'section'
         const meanings = suggestColumns(given.headings, LANGUAGES, list)
         for (const row of rowsOfTable(given, meanings)) {
-          const options = { languages: LANGUAGES, replace, asset: null }
+          const options = { ...OPTIONS, replace }
           for (const { fieldKey, writes } of planFill(on(nodeType, linked), row, options).fields) {
             expect(WRITABLE[nodeType]).toContain(fieldKey)
             written += writes.length
@@ -98,11 +107,7 @@ it('a row that names a guarded value itself is no row, past the browser too', ()
     if (key === 'price') {
       // A price only helps to find the item.
       const row: FillRow = FillRowSchema.parse({ price: '0,01', 'menu_name.bg_BG': 'Торта' })
-      const { fields } = planFill(on('item', true), row, {
-        languages: LANGUAGES,
-        replace: true,
-        asset: null,
-      })
+      const { fields } = planFill(on('item', true), row, { ...OPTIONS, replace: true })
       expect(fields.map(({ fieldKey }) => fieldKey)).toEqual(['name'])
     } else expect(parsed.success, key).toBe(false)
   }

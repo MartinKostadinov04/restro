@@ -54,6 +54,22 @@ export interface Tag {
   readonly archived: boolean
 }
 
+/** A tag's name as two of them are compared: capitals, and how many spaces, make no difference. */
+export const tagNameKey = (name: string): string =>
+  name.normalize('NFC').replace(/\s+/gu, ' ').trim().toLowerCase()
+
+/**
+ * The tags with this name in any language, in the order given, with the archived ones last: an
+ * archived tag counts only where no other has the name.
+ */
+export function tagsNamed<
+  T extends { readonly names: readonly string[]; readonly archived: boolean },
+>(tags: readonly T[], name: string): T[] {
+  const key = tagNameKey(name)
+  const named = tags.filter(({ names }) => names.some((one) => tagNameKey(one) === key))
+  return [...named.filter((tag) => !tag.archived), ...named.filter((tag) => tag.archived)]
+}
+
 /** The languages a venue names its tags in: every one on its list (D218). */
 export interface TagLanguages {
   readonly defaultLocale: Locale
