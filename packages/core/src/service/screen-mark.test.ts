@@ -576,6 +576,51 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     await stays(late)
   })
 
+  it('moves when a card of an ended shared bill is answered, though the Log says nothing', async () => {
+    const id = await addPayment({ state: 'outcome_unknown', ended: true, shared: true })
+    const addCard = async (state: string, chargedMinor: number | null) => {
+      const card = newId('ph')
+      await run(
+        `insert into restro.payment_holds
+           (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, tip_minor,
+            captured_minor, currency, provider_kind, settled_at, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, $6, 600, 0, $7, 'EUR', 'sim', now(), $8, $9, $10)`,
+        [
+          card,
+          world.tenantId,
+          world.venueId,
+          id,
+          state,
+          createHash('sha256').update(card).digest('hex'),
+          chargedMinor,
+          ...SEED,
+        ],
+      )
+      return card
+    }
+    await addCard('captured', 600)
+    const open = await addCard('outcome_unknown', null)
+    const answered = (outcome: string, answer: string | null) => () =>
+      work({
+        type: 'payment.step',
+        paymentId: id,
+        holdId: open,
+        step: 'capture',
+        outcome,
+        answer,
+        idempotencyKey: `restro:${open}:capture`,
+      } as ServiceCommand)
+    await answered('attempting', null)()
+    // Asked about again and again with no answer, it says nothing new.
+    await stays(answered('unknown', null))
+    await moves(answered('refused', 'gone'))
+    const { rows } = await world.owner.query(
+      "select seq from restro.log_entries where payment_id = $1 and kind = 'payment.late_answer'",
+      [id],
+    )
+    expect(rows).toEqual([])
+  })
+
   it('moves for the reservations when the answer is of a prepayment of that night', async () => {
     const answered = (paymentId: string) => () =>
       work({
