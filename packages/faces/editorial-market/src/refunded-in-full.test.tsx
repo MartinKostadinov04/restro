@@ -119,6 +119,8 @@ const songsOf = (mine: SongsState['mine'][number]): SongsBinding => ({
   queue: null,
   support: vi.fn(),
   supporting: null,
+  priceChange: null,
+  stepBack: vi.fn(),
   report: vi.fn(),
   reporting: null,
   reportRefusal: null,

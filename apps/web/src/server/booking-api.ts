@@ -44,6 +44,7 @@ import {
 } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import {
+  amountChangeOf,
   BOOKING_API_MAX_BYTES,
   BookingNightQuerySchema,
   type BookingNightReply,
@@ -215,6 +216,8 @@ export async function handleBookingRequest(
       areaId: form.areaId,
       spotIds: form.spotIds,
       receiptByEmail: form.receiptByEmail,
+      // What the form showed: compared with what would be asked and never charged (D222 point 6).
+      seenPrepaymentMinor: form.seenPrepaymentMinor,
       ...(form.humanToken === undefined ? {} : { humanToken: form.humanToken }),
       humanCheck: deps.humanCheck,
       onGuard: (kind) => logInfo('booking_guard', { guard: kind, venueId: form.venue }),
@@ -238,6 +241,18 @@ export async function handleBookingRequest(
             ? {}
             : { prepayment: { handle: result.prepaymentHandle } }),
         } satisfies BookingReply),
+      )
+    }
+    const change = amountChangeOf(result.code, result.details)
+    if (change !== null) {
+      // Nothing was booked: the page asks with both amounts and sends again once confirmed.
+      return json(
+        BookingReplySchema.parse({
+          ok: false,
+          refusal: 'price_changed',
+          change,
+        } satisfies BookingReply),
+        409,
       )
     }
     const code = bookingRefusalOf(result.code)

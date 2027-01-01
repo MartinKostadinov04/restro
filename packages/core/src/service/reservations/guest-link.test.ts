@@ -92,6 +92,7 @@ describe.skipIf(!hasDatabase)("a guest's own link to his booking (as the restro_
       phone: `+35988${Math.floor(1_000_000 + Math.random() * 8_999_999)}`,
       email: 'maria@example.com',
       note: 'By the window',
+      seenPrepaymentMinor: 0,
       humanToken: 'token',
       humanCheck: passes,
       now: NOW,

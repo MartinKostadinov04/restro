@@ -101,6 +101,8 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   queue: null,
   support: vi.fn(),
   supporting: null,
+  priceChange: null,
+  stepBack: vi.fn(),
   report: vi.fn(),
   reporting: null,
   reportRefusal: null,
@@ -155,13 +157,13 @@ describe.each(LANGUAGES)('the song a greeting is read with, in %s', (_name, loca
     const select = screen.getByLabelText(words.greetingOnly.songLabel)
     const send = screen.getByRole('button', { name: /4/ })
     fireEvent.click(send)
-    expect(songs.orderGreeting).toHaveBeenLastCalledWith(null)
+    expect(songs.orderGreeting).toHaveBeenLastCalledWith(null, 400)
     fireEvent.change(select, { target: { value: WITH_DJ } })
     fireEvent.click(send)
-    expect(songs.orderGreeting).toHaveBeenLastCalledWith(WITH_DJ)
+    expect(songs.orderGreeting).toHaveBeenLastCalledWith(WITH_DJ, 400)
     fireEvent.change(select, { target: { value: '' } })
     fireEvent.click(send)
-    expect(songs.orderGreeting).toHaveBeenLastCalledWith(null)
+    expect(songs.orderGreeting).toHaveBeenLastCalledWith(null, 400)
   })
 
   it('promises nothing about the order, and sits under the dropdown', () => {
@@ -232,11 +234,11 @@ describe.each(LANGUAGES)('the song a greeting is read with, in %s', (_name, loca
     const select = screen.getByLabelText(words.greetingOnly.songLabel) as HTMLSelectElement
     expect(select.value).toBe(WITH_DJ)
     fireEvent.click(screen.getByTestId('with-dj-send'))
-    expect(songs.orderGreeting).toHaveBeenCalledWith(WITH_DJ)
+    expect(songs.orderGreeting).toHaveBeenCalledWith(WITH_DJ, 400)
     // They may still choose no song: the tap's song is then not put on the order.
     fireEvent.change(select, { target: { value: '' } })
     fireEvent.click(screen.getByTestId('with-dj-send'))
-    expect(songs.orderGreeting).toHaveBeenLastCalledWith(null)
+    expect(songs.orderGreeting).toHaveBeenLastCalledWith(null, 400)
   })
 
   it('gives a paid greeting its own address hint, and a free one no address field', () => {

@@ -325,6 +325,12 @@ export interface BookingRequestInput {
   readonly spotIds?: readonly string[]
   /** The guest ticked "Email me the receipt" for his prepayment (#585). */
   readonly receiptByEmail?: boolean
+  /**
+   * The prepayment the page showed, in minor units, 0 where it showed none: compared with what the
+   * booking would be asked and never charged (D222 point 6). Undefined from a page that sent none,
+   * which is refused.
+   */
+  readonly seenPrepaymentMinor: number | undefined
   /** Turnstile's token; without it the request is refused `human_check`. */
   readonly humanToken?: string
   /** Turnstile's siteverify; without it every request fails the check (fail closed). */
@@ -393,6 +399,9 @@ export async function requestBooking(
         : { spotIds: [...input.spotIds] }),
       ...(handle === null ? {} : { prepaymentHandleHash: hashPaymentHandle(handle) }),
       ...(input.receiptByEmail === true ? { receiptByEmail: true } : {}),
+      ...(input.seenPrepaymentMinor === undefined
+        ? {}
+        : { seenPrepaymentMinor: input.seenPrepaymentMinor }),
     },
     {
       tenantId: input.tenantId,

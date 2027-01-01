@@ -30,11 +30,15 @@
 //
 //   prepay <provider kind> <account>   connects Booking Club's venue to that test account of the
 //                       provider (the spec names both: this script names no provider), gives the
-//                       club an owner for the hostess's Confirm, and asks every booking for a
+//                       club an admin for the hostess's Confirm, and asks every booking for a
 //                       prepayment of 20.00 with the club's own wording (#582); then writes the
 //                       booking file again with the platform's prepayment gate open. It prints the
 //                       club's and the venue's ids (`seed_booking_e2e_prepay`). The `seed` step after
 //                       it turns the prepayment off again (it writes the online settings whole).
+//
+//   prepayment <minor>   after `prepay`: the club asks for that amount from now on, and the booking
+//                       file is not written again, so a page already open still shows the old one
+//                       (#1480). It prints `seed_booking_e2e_prepayment`.
 //
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on this
 // machine. It prints one JSON line (`seed_booking_e2e_done`) with the page's path, a night that can
@@ -242,32 +246,8 @@ async function connectAndAskPrepayment(
       .where(and(eq(integrations.kind, 'sim'), isNull(integrations.removedAt))),
   )
   if (instance === undefined) throw new Error('Demo Bar has no simulated till: run `seed` first')
-  // The owner who sets it up, and whose Confirm the spec's worker harness sends.
-  const context = await createAuth({ scripts: true }).$context
-  const email = 'booking-prepay-owner@example.test'
-  const userId =
-    (await context.internalAdapter.findUserByEmail(email))?.user.id ??
-    (
-      await context.internalAdapter.createUser(
-        { email, name: 'Booking Owner', emailVerified: true },
-        { method: 'admin' },
-      )
-    ).id
-  await ownerMembership(userId)
-
-  const scope = {
-    pool,
-    tenantId: TENANT_ID,
-    venueId,
-    userId,
-    sessionId: 'seed-booking-prepay',
-    signedInAt: new Date(),
-    operator: false,
-  }
+  const scope = await prepayAdmin(venueId)
   const by = { integrationId: instance.id }
-  const accepted = (step: string, result: { ok: boolean; error?: string }): void => {
-    if (!result.ok) throw new Error(`${step} was refused: ${result.error}`)
-  }
   const connected = await runSettingsCommand(scope, {
     type: 'payment_account.connect',
     providerKind,
@@ -298,17 +278,65 @@ async function connectAndAskPrepayment(
       by,
     ),
   )
+  await askPrepayment(scope, PREPAY_MINOR)
+}
+
+function accepted(step: string, result: { ok: boolean; error?: string }): void {
+  if (!result.ok) throw new Error(`${step} was refused: ${result.error}`)
+}
+
+/**
+ * The admin who sets it up, and whose Confirm the spec's worker harness sends. Not an owner: an
+ * organisation has one, and the booking link's spec makes it (`owner <email>`).
+ */
+async function prepayAdmin(venueId: string): Promise<Parameters<typeof runSettingsCommand>[0]> {
+  const context = await createAuth({ scripts: true }).$context
+  const email = 'booking-prepay-admin@example.test'
+  const userId =
+    (await context.internalAdapter.findUserByEmail(email))?.user.id ??
+    (
+      await context.internalAdapter.createUser(
+        { email, name: 'Booking Admin', emailVerified: true },
+        { method: 'admin' },
+      )
+    ).id
+  await memberAs(TENANT_ID, userId, 'admin')
+  return {
+    pool: getPool(),
+    tenantId: TENANT_ID,
+    venueId,
+    userId,
+    sessionId: 'seed-booking-prepay',
+    signedInAt: new Date(),
+    operator: false,
+  }
+}
+
+async function askPrepayment(
+  scope: Parameters<typeof runSettingsCommand>[0],
+  prepaymentMinor: number,
+): Promise<void> {
   accepted(
     'the prepayment',
     await runSettingsCommand(scope, {
       type: 'reservation_online_prepayment.set',
       prepayment: true,
-      prepaymentMinor: PREPAY_MINOR,
+      prepaymentMinor,
       prepaymentWording: { language: 'en', text: PREPAY_WORDING },
       refundWording: { language: 'en', text: REFUND_WORDING },
       providerMinimumMinor: PROVIDER_MINIMUM_MINOR,
     }),
   )
+}
+
+/** Another amount from now on; the booking file is left as the open pages read it (#1480). */
+async function changePrepayment(minor: number): Promise<void> {
+  const [venue] = await withTenant(getPool(), TENANT_ID, (tx) =>
+    tx.select({ id: venues.id }).from(venues).where(eq(venues.slug, DEMO_BAR_VENUE.slug)),
+  )
+  if (venue === undefined) throw new Error('Demo Bar went missing: run `seed` first')
+  await askPrepayment(await prepayAdmin(venue.id), minor)
+  console.log(JSON.stringify({ level: 'info', event: 'seed_booking_e2e_prepayment', minor }))
 }
 
 /** That account as an owner of Booking Club. */
@@ -397,11 +425,13 @@ const run =
             ? makeOwner(first)
             : step === 'prepay' && first !== undefined && second !== undefined
               ? prepay(first, second)
-              : Promise.reject(
-                  new Error(
-                    'seed <sim host> <on|off> [night|area|spot] | requested <night> | asked <night> | booked <night> <name> | owner <email> | prepay <provider kind> <account>',
-                  ),
-                )
+              : step === 'prepayment' && first !== undefined && /^\d+$/.test(first)
+                ? changePrepayment(Number(first))
+                : Promise.reject(
+                    new Error(
+                      'seed <sim host> <on|off> [night|area|spot] | requested <night> | asked <night> | booked <night> <name> | owner <email> | prepay <provider kind> <account> | prepayment <minor>',
+                    ),
+                  )
 run
   .then(async () => {
     await getPool().end()

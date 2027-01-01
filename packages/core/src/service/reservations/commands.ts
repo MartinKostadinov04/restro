@@ -82,7 +82,7 @@ import {
 import { sweepPassedNight } from './night'
 import { requestReservation, setOnlineBooking } from './online'
 import { setOnlineGuests } from './online-choice'
-import { GUEST_MAY_VALUES } from './online-settings'
+import { GUEST_MAY_VALUES, PREPAYMENT_MAX_MINOR } from './online-settings'
 import { TurnMinutesSchema } from './overlap'
 import { SetPayRuleSchema, setReservationPayRule } from './pay-rule'
 import { PinActionsSchema } from './pin-fall'
@@ -568,6 +568,11 @@ export const RESERVATION_COMMANDS = {
         .string()
         .regex(/^[0-9a-f]{64}$/)
         .optional(),
+      /**
+       * The prepayment the page showed, in minor units, 0 where it showed none: compared with what
+       * the booking would be asked, never charged (D222 point 6).
+       */
+      seenPrepaymentMinor: z.number().int().min(0).max(PREPAYMENT_MAX_MINOR).optional(),
       /**
        * The guest ticked "Email me the receipt" (#585): kept only where the venue can send a
        * prepayment's receipt (`prepaymentReceiptWanted`), as a boolean in the `asked` entry.

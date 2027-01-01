@@ -78,4 +78,35 @@ describe('POST /api/songs/ask: the free choice (#1206)', () => {
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual({ ok: false, refusal: 'free_not_allowed' })
   })
+
+  it('hands on what the button showed, and answers a changed price with both amounts (D222)', async () => {
+    const change = { oldMinor: 500, newMinor: 700, currency: 'EUR' }
+    askForSong.mockResolvedValue({
+      status: 'refused',
+      actionId: null,
+      code: 'price_changed',
+      details: change,
+    })
+    const response = await handleSongAsk(post({ seenMinor: 500 }), deps)
+    expect(askForSong.mock.calls[0]?.[1]).toMatchObject({ seenMinor: 500 })
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ ok: false, refusal: 'price_changed', change })
+  })
+
+  it('leaves a page that sends no amount to the command, and refuses one that is no amount', async () => {
+    askForSong.mockResolvedValue({
+      status: 'refused',
+      actionId: null,
+      code: 'page_outdated',
+      details: {},
+    })
+    const response = await handleSongAsk(post(), deps)
+    expect(askForSong.mock.calls[0]?.[1]).toMatchObject({ seenMinor: undefined })
+    expect(await response.json()).toEqual({ ok: false, refusal: 'page_outdated' })
+    for (const seenMinor of [-1, 4.5, '500', null]) {
+      const wrong = await handleSongAsk(post({ seenMinor }), deps)
+      expect(wrong.status).toBe(400)
+    }
+    expect(askForSong).toHaveBeenCalledTimes(1)
+  })
 })

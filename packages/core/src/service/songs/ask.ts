@@ -24,6 +24,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import { newId } from '../../ids'
 import type { ServiceTx } from '../definition'
+import { seenAmountRefusal } from '../price-check'
 import { accepted, type ServiceResult } from '../results'
 import {
   cooldownOf,
@@ -69,6 +70,8 @@ export interface AskSongRequest {
    * never stored; only this hash reaches us. Null on a free request, which opens no payment.
    */
   readonly handleHash?: string | null
+  /** What the guest's button showed, 0 for free: compared, never charged (D222 point 6). */
+  readonly seenMinor?: number
 }
 
 /** What a guest's phone sends to ask for a song somebody else already requested. */
@@ -85,6 +88,8 @@ export interface SupportSongRequest {
    * never stored; only this hash reaches us. Null on a free request, which opens no payment.
    */
   readonly handleHash?: string | null
+  /** What the guest's button showed, 0 for free: compared, never charged (D222 point 6). */
+  readonly seenMinor?: number
 }
 
 /** What a guest's phone sends to take their own ask back. */
@@ -157,6 +162,7 @@ export async function askSongRequest(
       // screen offered both on a song with a live free request, and the paid one sends no flag;
       // taking that as the row's kind is what joined them free and took nothing (#1013).
       freeDoor: command.free === true,
+      seenMinor: command.seenMinor,
       // **The tap sells nothing** (D200: "Nothing is held and no card step opens. The tap is a
       // refusal carrying an offer, so a guest with a saved card is not charged on one tap"). The
       // answer's `withDj` is what tells the screen the DJ has this song, which it cannot know
@@ -183,6 +189,9 @@ export async function askSongRequest(
   const amountMinor = free || price === null ? 0 : price.requestMinor
   const currency = price?.currency ?? stx.venue.currency
   if (!free && amountMinor <= 0) return refuse('no_price')
+  // The amount their button showed against the one this request will carry (D222 point 6).
+  const changed = seenAmountRefusal(command.seenMinor, amountMinor, currency)
+  if (changed !== null) return changed
 
   await stx.tx.insert(songRequests).values({
     id: requestId,
@@ -282,6 +291,7 @@ export async function supportSongRequest(
     guestName: command.guestName ?? null,
     receiptEmail: command.receiptEmail ?? null,
     handleHash: command.handleHash ?? null,
+    seenMinor: command.seenMinor,
   })
 }
 
@@ -387,6 +397,8 @@ async function addSupport(
      * too", which offers no choice and so takes the row's kind (D196).
      */
     readonly freeDoor?: boolean
+    /** What this guest's button showed, in minor units, 0 for free (D222 point 6). */
+    readonly seenMinor: number | undefined
   },
 ): Promise<ServiceResult> {
   if (request.settledAt !== null) return refuse('request_settled')
@@ -457,6 +469,11 @@ async function addSupport(
   ) {
     return refuse('free_limit_reached')
   }
+  // The amount their button showed against the one this join will carry (D222 point 6). Not where
+  // the DJ has the song: nothing is taken there, whatever the button said, and the answer makes an
+  // offer of its own (D200), so there is no amount to agree to.
+  const changed = withDj ? null : seenAmountRefusal(guest.seenMinor, amountMinor, currency)
+  if (changed !== null) return changed
 
   const name = settings.showGuestNames ? guest.guestName : null
   if (!free && (guest.handleHash === undefined || guest.handleHash === null)) {
@@ -853,6 +870,8 @@ export interface OrderGreetingRequest {
    * payment.
    */
   readonly handleHash?: string | null
+  /** What the guest's button showed, 0 for free: compared, never charged (D222 point 6). */
+  readonly seenMinor?: number
 }
 
 /**
@@ -913,6 +932,9 @@ export async function orderSongGreeting(
   const amountMinor = greetingMinor ?? 0
   const currency = price?.currency ?? stx.venue.currency
   if (!free && amountMinor <= 0) return refuse('no_price')
+  // The amount their button showed against the one this greeting will carry (D222 point 6).
+  const changed = seenAmountRefusal(command.seenMinor, amountMinor, currency)
+  if (changed !== null) return changed
 
   const requestId = newId('sq')
   await stx.tx.insert(songRequests).values({

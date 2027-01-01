@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { seenNow } from '../../testing/song-seen'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { orderGreeting as orderGreetingAs, readGuestSongs } from './guest'
@@ -66,7 +67,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
     via: 'tonight',
   })
   const run = async (command: Record<string, unknown>, context: ServiceContext) =>
-    (await applyService(world.app, command, context)).result
+    (await applyService(world.app, await seenNow(world, command), context)).result
   const accepted = async (command: Record<string, unknown>, context: ServiceContext) => {
     const result = await run(command, context)
     expect(result.status, `${String(command.type)}: ${JSON.stringify(result)}`).toBe('accepted')
@@ -326,6 +327,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
         actionId,
         sessionHash: sessionOf('lost-words'),
         greetingText,
+        seenMinor: 300,
       })
     const firstAction = randomUUID()
     const first = await order(firstAction, 'Old words')

@@ -59,6 +59,8 @@ export function stubSongs(): SongsBinding {
     withdrawing: null,
     queue: null,
     support: noop,
+    priceChange: null,
+    stepBack: noop,
     supporting: null,
     report: noop,
     reporting: null,

@@ -31,6 +31,7 @@ import {
 } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import {
+  amountChangeOf,
   type GuestSongRefusal,
   guestSongRefusalOf,
   SONG_API_MAX_BYTES,
@@ -88,6 +89,19 @@ function json(body: unknown, status = 200, cookie?: string): Response {
 
 function refusal(code: GuestSongRefusal, status: number, cookie?: string): Response {
   return json({ ok: false, refusal: code }, status, cookie)
+}
+
+/**
+ * Why a command took nothing. A price that is not the one the page showed answers with both
+ * amounts, for the guest to confirm (D222 point 6); every other code is one the screen words.
+ */
+function refused(
+  result: { readonly code: string; readonly details: Readonly<Record<string, unknown>> },
+  cookie: string,
+): Response {
+  const change = amountChangeOf(result.code, result.details)
+  if (change !== null) return json({ ok: false, refusal: 'price_changed', change }, 409, cookie)
+  return refusal(guestSongRefusalOf(result.code), 409, cookie)
 }
 
 /**
@@ -257,6 +271,8 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
       ...(form.receiptEmail === undefined ? {} : { receiptEmail: form.receiptEmail }),
       // The second door (D162, #992): the command checks the venue has opened it.
       ...(form.free === true ? { free: true } : {}),
+      // What the button showed: compared with the venue's own price and never charged (D222).
+      seenMinor: form.seenMinor,
       queueJobs: queueSteps({ tenantId: form.organization, venueId: form.venue }),
       ...(deps.now === undefined ? {} : { now: deps.now() }),
     })
@@ -277,7 +293,7 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
         cookie,
       )
     }
-    return refusal(guestSongRefusalOf(result.code), 409, cookie)
+    return refused(result, cookie)
   } catch (error) {
     logError('song_ask_failed', error)
     return refusal('unavailable', 500)
@@ -286,8 +302,8 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
 
 /**
  * `POST /api/songs/support` (#528): this guest adds their ask to a request somebody else asked for,
- * at the venue's same one price, as their own payment row on that request (D166, row 1.5). No
- * amount is sent or answered: there is one price and no bidding.
+ * at the venue's same one price, as their own payment row on that request (D166, row 1.5). The
+ * amount the page showed is only compared with that price (D222): there is no bidding.
  *
  * **Atomic, or no money at all.** The command alone decides: it takes the night's row and the
  * request's row, refuses a request that is finished or a second ask from the same guest, writes
@@ -313,6 +329,7 @@ export async function handleSongSupport(request: Request, deps: SongsApiDeps): P
       actionId: form.actionId,
       sessionHash: session.hash,
       songRequestId: form.songRequestId,
+      seenMinor: form.seenMinor,
       ...(form.guestName === undefined ? {} : { guestName: form.guestName }),
       // As on the ask: checked by the schema, refused above if unreadable, left out if absent.
       ...(form.receiptEmail === undefined ? {} : { receiptEmail: form.receiptEmail }),
@@ -331,7 +348,7 @@ export async function handleSongSupport(request: Request, deps: SongsApiDeps): P
         cookie,
       )
     }
-    return refusal(guestSongRefusalOf(result.code), 409, cookie)
+    return refused(result, cookie)
   } catch (error) {
     logError('song_support_failed', error)
     return refusal('unavailable', 500)
@@ -379,9 +396,9 @@ export async function handleSongWithdraw(request: Request, deps: SongsApiDeps): 
  * withdrawal all share), and the guest is the server's own cookie and never a field of the request
  * (D165, D170).
  *
- * **No amount is sent or answered.** What a greeting costs is the command's own read of the venue's
- * price when it runs (D197), so there is nothing here for a page to get wrong or to lie about; what
- * comes back is the handle of the card step the order opened, or null where the venue gives
+ * What a greeting costs is the command's own read of the venue's price when it runs (D197). The
+ * amount the page showed is only compared with it (D222), so a page cannot set a price; what comes
+ * back is the handle of the card step the order opened, or null where the venue gives
  * greetings away and nothing is held. The words are never logged.
  */
 export async function handleSongOrderGreeting(
@@ -404,6 +421,7 @@ export async function handleSongOrderGreeting(
       actionId: form.actionId,
       sessionHash: session.hash,
       greetingText: form.greetingText,
+      seenMinor: form.seenMinor,
       ...(form.attachedToId === undefined ? {} : { attachedToId: form.attachedToId }),
       ...(form.receiptEmail === undefined ? {} : { receiptEmail: form.receiptEmail }),
       queueJobs: holdSteps(),
@@ -423,7 +441,7 @@ export async function handleSongOrderGreeting(
         cookie,
       )
     }
-    return refusal(guestSongRefusalOf(result.code), 409, cookie)
+    return refused(result, cookie)
   } catch (error) {
     logError('song_order_greeting_failed', error)
     return refusal('unavailable', 500)

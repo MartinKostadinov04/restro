@@ -18,6 +18,8 @@ export const GUEST_SONG_REFUSALS = [
   'attachment_not_a_song',
   'greeting_limit_reached',
   'no_price',
+  // The page sent no amount to compare (D222): one opened before prices were confirmed.
+  'page_outdated',
   'paying_unavailable',
   'unknown_song',
   'already_with_dj',

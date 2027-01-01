@@ -65,6 +65,14 @@ export const SONG_REFUSALS = [
   'requests_closed',
   /** The venue has set no price for a request, so none can be taken (D162). */
   'no_price',
+  /**
+   * What the guest's button showed is not what this would cost now, up or down, free and paid
+   * included (D222 point 6). Carries both amounts and the currency (`oldMinor`, `newMinor`,
+   * `currency`): the guest confirms the new one or steps back.
+   */
+  'price_changed',
+  /** The page sent no amount to compare, so it is out of date (D222). */
+  'page_outdated',
   /** The venue does not allow free requests (D171: off wherever a price is set). */
   'free_not_allowed',
   /** This guest already has as many free requests waiting as the venue allows (D193). */

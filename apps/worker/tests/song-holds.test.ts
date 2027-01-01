@@ -274,6 +274,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     const result = await apply(
       {
         type: 'song_request.ask',
+        seenMinor: PRICE_MINOR,
         actionId: randomUUID(),
         sessionHash: randomUUID().replaceAll('-', '').padEnd(64, '0'),
         songId,
@@ -636,6 +637,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     await apply(
       {
         type: 'song_request.support',
+        seenMinor: PRICE_MINOR,
         actionId: randomUUID(),
         sessionHash,
         songRequestId: requestId,
@@ -1536,6 +1538,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     await apply(
       {
         type: 'song_request.support',
+        seenMinor: PRICE_MINOR,
         actionId: randomUUID(),
         sessionHash,
         songRequestId: asker.requestId,
@@ -1773,6 +1776,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
           pool,
           {
             type: 'song_request.support',
+            seenMinor: PRICE_MINOR,
             actionId: randomUUID(),
             sessionHash,
             songRequestId: requestId,
@@ -2158,6 +2162,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
           await apply(
             {
               type: 'song_request.support',
+              seenMinor: PRICE_MINOR,
               actionId: randomUUID(),
               sessionHash: session,
               songRequestId: requestId,

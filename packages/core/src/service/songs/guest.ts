@@ -96,6 +96,11 @@ export interface AskForSongInput extends Scope {
    * command refuses it by name where the venue has not opened that door.
    */
   readonly free?: boolean
+  /**
+   * What the guest's button showed, in minor units, 0 for free: compared with what this costs now
+   * and never charged (D222 point 6). Undefined from a page that sent none, which is refused.
+   */
+  readonly seenMinor: number | undefined
 }
 
 /** What a guest's phone sends to ask for a song somebody else already requested. */
@@ -106,6 +111,11 @@ export interface SupportSongInput extends Scope {
   readonly guestName?: string | null
   /** The address the provider sends its own confirmation to, where he left one (D189 point 1). */
   readonly receiptEmail?: string | null
+  /**
+   * What the guest's button showed, in minor units, 0 for free: compared with what this costs now
+   * and never charged (D222 point 6). Undefined from a page that sent none, which is refused.
+   */
+  readonly seenMinor: number | undefined
 }
 
 /** What a guest's phone sends to take his own request back while it is still waiting. */
@@ -165,6 +175,7 @@ export async function askForSong(pool: DbPool, input: AskForSongInput): Promise<
       ...(input.receiptEmail == null ? {} : { receiptEmail: input.receiptEmail }),
       // Dropping this turns a guest's free choice into a paid ask without a word (#1206).
       ...(input.free === true ? { free: true } : {}),
+      ...(input.seenMinor === undefined ? {} : { seenMinor: input.seenMinor }),
       handleHash: hashPaymentHandle(handle),
     },
     guestContext(input),
@@ -191,6 +202,7 @@ export async function supportSong(pool: DbPool, input: SupportSongInput): Promis
       songRequestId: input.songRequestId,
       ...(input.guestName == null ? {} : { guestName: input.guestName }),
       ...(input.receiptEmail == null ? {} : { receiptEmail: input.receiptEmail }),
+      ...(input.seenMinor === undefined ? {} : { seenMinor: input.seenMinor }),
       handleHash: hashPaymentHandle(handle),
     },
     guestContext(input),
@@ -258,13 +270,18 @@ export interface OrderGreetingInput extends Scope {
    * where the greeting is paid for, so a given-away greeting stores none (D189 point 8a).
    */
   readonly receiptEmail?: string | null
+  /**
+   * What the guest's button showed, in minor units, 0 for free: compared with what this costs now
+   * and never charged (D222 point 6). Undefined from a page that sent none, which is refused.
+   */
+  readonly seenMinor: number | undefined
 }
 
 /**
  * Orders a greeting (D203): its own order, with its own price and its own hold, taken when the DJ
  * marks it said. A handle is minted as the ask mints one — and where the venue gives greetings away
  * the command opens no payment, so none is handed out (`madeAPayment`). The command reads what a
- * greeting costs itself: nothing of the price is sent from the page.
+ * greeting costs itself: the amount the page sends is the one it showed, compared and never charged.
  */
 export async function orderGreeting(
   pool: DbPool,
@@ -280,6 +297,7 @@ export async function orderGreeting(
       greetingText: input.greetingText,
       ...(input.attachedToId === undefined ? {} : { attachedToId: input.attachedToId }),
       ...(input.receiptEmail == null ? {} : { receiptEmail: input.receiptEmail }),
+      ...(input.seenMinor === undefined ? {} : { seenMinor: input.seenMinor }),
       handleHash: hashPaymentHandle(handle),
     },
     guestContext(input),

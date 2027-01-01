@@ -75,6 +75,7 @@ describe.skipIf(!hasDatabase)('a guest’s phone after the menu’s main languag
       phone,
       email: 'mira@example.com',
       note: null,
+      seenPrepaymentMinor: 0,
       humanToken: 'token',
       humanCheck: async () => 'passed',
       now: NOW,
