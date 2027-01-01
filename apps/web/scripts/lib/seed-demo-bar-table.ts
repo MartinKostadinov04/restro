@@ -94,6 +94,11 @@ export interface DemoBarTable {
    * takes no order (#1338). Hours given here win.
    */
   readonly ordering: Record<string, unknown>
+  /**
+   * The simulator scenario whose switches the worker's connector declares: the one the test loads,
+   * where it turns a switch on. Demo Bar's when left out.
+   */
+  readonly scenario?: string
   /** The venue's `service_day_ends_at` for a seeding now, where the fixture moves it itself. */
   readonly serviceDayEndsAt?: (now: Date, timeZone: string) => string
   readonly features: Parameters<typeof setGuestFeatures>[2]['features']
@@ -178,10 +183,10 @@ export async function seedDemoBarTable(
       [tenantId, organizationName, organizationSlug],
     )
     const demo = await ensureDemoBar(pool, tenantId)
-    // The instance points at the test's simulator; any of the scenarios shares Demo Bar's switches.
+    // The instance points at the test's simulator; most scenarios share Demo Bar's switches.
     await updateIntegration(pool, tenantId, demo.integrationId, {
       host: simHost,
-      config: { sim_scenario: 'demo-bar' },
+      config: { sim_scenario: options.scenario ?? 'demo-bar' },
       status: 'connected',
     })
 
