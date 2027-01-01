@@ -722,6 +722,19 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       },
     )
 
+    it('is told as answered in the bin too', async () => {
+      const id = await addBooking({ state: 'outcome_unknown' })
+      await run('update restro.reservations set deleted_at = now() where id = $1', [id])
+      const binned = async () => {
+        const list = await readReservationNight(world.app, input())
+        if (!list.ok) throw new Error('refused')
+        return list.night.deleted.find((one) => one.id === id)?.paymentLook
+      }
+      expect(await binned()).toBe('unknown')
+      await answers(paymentOf.get(id) as string, 'not_charged')
+      expect(await binned()).toBe('unknown_answered')
+    })
+
     it('is listed in the same number of statements, however many are not known', async () => {
       const list = () => readReservationNight(world.app, input())
       await addBooking({ state: 'outcome_unknown' })
