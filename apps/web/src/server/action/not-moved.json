@@ -1,60 +1,6 @@
 {
-  "src/composer/actions.ts": [
-    "placeItemAction",
-    "moveSectionAction",
-    "createSectionAction",
-    "createItemAction",
-    "setItemHiddenAction",
-    "setSectionHiddenAction",
-    "setSectionLayoutAction",
-    "renameSectionAction",
-    "deleteSectionAction",
-    "renameItemAction",
-    "deleteItemAction",
-    "restoreItemAction",
-    "restoreSectionAction"
-  ],
-  "src/composer/payment-mode-actions.ts": ["setItemPaymentModeAction"],
-  "src/composer/sold-out-actions.ts": ["setItemsSoldOutAction"],
-  "src/composer/tag-actions.ts": [
-    "createTagAction",
-    "updateTagAction",
-    "moveTagAction",
-    "setTagArchivedAction"
-  ],
   "src/connectors/sim-pay/onboarding-actions.ts": ["finishSimPayFormAction"],
   "src/music/actions.ts": ["searchSongsAction"],
-  "src/server/design/actions.ts": ["saveDesignAction", "saveStyleAction", "setStyleStatusAction"],
-  "src/server/fill/actions.ts": [
-    "storedFillPicturesAction",
-    "loadFillListAction",
-    "previewFillAction",
-    "startFillRunAction",
-    "saveFillRowsAction",
-    "finishFillRunAction",
-    "undoFillRunAction",
-    "listFillRunsAction"
-  ],
-  "src/server/item-sheet/actions.ts": ["loadItemSheetAction", "loadItemHistoryAction"],
-  "src/server/menus-actions.ts": [
-    "createMenuAction",
-    "renameMenuAction",
-    "moveMenuAction",
-    "deleteMenuAction",
-    "restoreMenuAction",
-    "setLiveMenuAction",
-    "importMenuAction",
-    "listImportSourcesAction"
-  ],
-  "src/server/publish/actions.ts": [
-    "publishNowAction",
-    "approveHeldAction",
-    "rejectHeldAction",
-    "rollbackAction",
-    "saveAutomationAction",
-    "resumeAutoPublishAction",
-    "previewDraftAction"
-  ],
   "src/server/reservations/actions.ts": [
     "reservationNightAction",
     "reservationDetailAction",

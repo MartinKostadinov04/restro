@@ -37,6 +37,7 @@ import { isAdminLocale, toDataLocale } from '@/i18n/locales'
 import { cn } from '@/lib/utils'
 import type { ItemSheetData, SheetField } from '@/server/item-sheet/types'
 
+import { useFieldMay } from './field-may'
 import {
   abvOf,
   choiceKey,
@@ -179,7 +180,9 @@ function KeepOrTake({
 }
 
 function Beside({ fieldKey, language, ...props }: Props & { fieldKey: string; language: Locale }) {
-  const { data, readOnly } = props
+  const { data } = props
+  const may = useFieldMay()
+  const readOnly = props.readOnly || !may(fieldKey, language)
   const field = fieldOf(data, fieldKey)
   const t = useTranslations('itemSheet.details')
   const source = useTillLabel()
@@ -216,6 +219,7 @@ function Beside({ fieldKey, language, ...props }: Props & { fieldKey: string; la
             >
               <KeepOrTake
                 {...props}
+                readOnly={readOnly}
                 language={language}
                 field={field}
                 locale={locale}
@@ -231,6 +235,7 @@ function Beside({ fieldKey, language, ...props }: Props & { fieldKey: string; la
       ) : field.canRevert ? (
         <KeepOrTake
           {...props}
+          readOnly={readOnly}
           language={language}
           field={field}
           label={label}
@@ -371,13 +376,14 @@ function TextField({ fieldKey, ...props }: Props & { fieldKey: 'name' | 'descrip
   const source = useTillLabel()
   const uiLanguage = useLocale()
   const id = useId()
+  const may = useFieldMay()
   const field = fieldOf(data, fieldKey)
   if (!field) return null
   const cell = data.translations.find((row) => row.fieldKey === fieldKey)?.cells[language]
   const value = shownText(data, draft, fieldKey, language)
   const typed = draft.texts[fieldKey]?.[language] !== undefined
   const confirmed = draft.confirms[choiceKey(fieldKey, language)] === true
-  const editable = !readOnly && field.access.kind === 'edit'
+  const editable = !readOnly && may(fieldKey, language) && field.access.kind === 'edit'
   // Where the POS writes this name, the box left empty shows it.
   const tillName =
     fieldKey === 'name' && data.linkedToTill
@@ -487,11 +493,12 @@ function Price(props: Props) {
   const source = useTillLabel()
   const uiLanguage = useLocale()
   const id = useId()
+  const may = useFieldMay()
   const field = fieldOf(data, 'price')
   if (!field) return null
   const dataLocale = toDataLocale(isAdminLocale(uiLanguage) ? uiLanguage : 'bg')
   const value = shownValue(data, draft, 'price') as { amount_minor: number } | null
-  const editable = !readOnly && field.access.kind === 'edit'
+  const editable = !readOnly && may('price') && field.access.kind === 'edit'
   const locked = field.access.kind === 'readonly' && field.access.reason === 'locked_to_till'
   const text =
     draft.values.price ??
@@ -581,10 +588,11 @@ function Chips({ fieldKey, ...props }: Props & { fieldKey: 'allergens' | 'dietar
   const t = useTranslations('itemSheet.panel')
   const option = useOptionLabel((field ?? data.fields[0]!).definition)
   const headingId = useId()
+  const may = useFieldMay()
   if (!field) return null
   const codes = codesOf(data, draft, fieldKey)
   const options = field.definition.options ?? []
-  const disabled = readOnly || busy || field.access.kind !== 'edit'
+  const disabled = readOnly || !may(fieldKey) || busy || field.access.kind !== 'edit'
   const set = (next: readonly string[] | null) =>
     onDraft((current) => setValue(data, current, fieldKey, next))
   const toggle = (code: string) => {
@@ -639,6 +647,7 @@ function Chips({ fieldKey, ...props }: Props & { fieldKey: 'allergens' | 'dietar
 function Tags(props: Props) {
   const { data, draft, onDraft, readOnly, busy } = props
   const id = useId()
+  const may = useFieldMay()
   const field = fieldOf(data, 'tags')
   if (!field) return null
   const codes = codesOf(data, draft, 'tags')
@@ -650,7 +659,7 @@ function Tags(props: Props) {
       data-field-key="tags"
     >
       <Head field={field} />
-      {readOnly || field.access.kind !== 'edit' ? (
+      {readOnly || !may('tags') || field.access.kind !== 'edit' ? (
         <FieldValueView definition={field.definition} value={codes ?? []} />
       ) : (
         <fieldset className="m-0 min-w-0 border-0 p-0" disabled={busy}>
@@ -721,6 +730,9 @@ function PortionAndAlcohol(props: Props & { open: boolean; onFold: (fold: Fold) 
   const units = useTranslations('fields.units')
   const uiLanguage = useLocale()
   const id = useId()
+  const may = useFieldMay()
+  // Both are the item's text (`menu.item_text`).
+  const fixed = readOnly || !may('portion')
   const portionField = fieldOf(data, 'portion')
   const abvField = fieldOf(data, 'abv')
   if (!portionField || !abvField) return null
@@ -755,7 +767,7 @@ function PortionAndAlcohol(props: Props & { open: boolean; onFold: (fold: Fold) 
             autoComplete="off"
             className={cn(touch, 'min-w-0 max-w-40')}
             value={portion.n}
-            readOnly={readOnly}
+            readOnly={fixed}
             disabled={busy}
             aria-invalid={errors.portion ? true : undefined}
             aria-describedby={errors.portion ? `${id}-portion-problem` : undefined}
@@ -763,7 +775,7 @@ function PortionAndAlcohol(props: Props & { open: boolean; onFold: (fold: Fold) 
           />
           <Select
             value={portion.unit}
-            disabled={readOnly || busy}
+            disabled={fixed || busy}
             onValueChange={(unit) => set({ ...portion, unit: unit as MeasurementUnit })}
           >
             <SelectTrigger className="w-24 data-[size=default]:h-11" aria-label={t('unit')}>
@@ -794,7 +806,7 @@ function PortionAndAlcohol(props: Props & { open: boolean; onFold: (fold: Fold) 
           autoComplete="off"
           className={cn(touch, 'max-w-40')}
           value={abv}
-          readOnly={readOnly}
+          readOnly={fixed}
           disabled={busy}
           aria-invalid={errors.abv ? true : undefined}
           aria-describedby={errors.abv ? `${id}-abv-problem` : undefined}
@@ -860,6 +872,7 @@ function OrderingAndPaying(props: Props & { open: boolean; onFold: (fold: Fold) 
   const owner = useTranslations('ownerSettings')
   const source = useTillLabel()
   const uiLanguage = useLocale()
+  const may = useFieldMay()
   const orderField = fieldOf(data, 'order_mode')
   if (!orderField) return null
   const paymentField = fieldOf(data, 'payment_mode')
@@ -896,7 +909,7 @@ function OrderingAndPaying(props: Props & { open: boolean; onFold: (fold: Fold) 
         <Radios
           legend={t('howOrdered')}
           value={mode}
-          disabled={readOnly || busy || orderField.access.kind !== 'edit'}
+          disabled={readOnly || !may('order_mode') || busy || orderField.access.kind !== 'edit'}
           onChange={(next) => onDraft((current) => setValue(data, current, 'order_mode', next))}
           options={[
             { value: 'orderable', title: t('canBeOrdered'), testId: 'order-mode-orderable' },
@@ -920,7 +933,9 @@ function OrderingAndPaying(props: Props & { open: boolean; onFold: (fold: Fold) 
           <Radios
             legend={t('howPaid')}
             value={payment ?? 'same'}
-            disabled={readOnly || busy || paymentField.access.kind !== 'edit'}
+            disabled={
+              readOnly || !may('payment_mode') || busy || paymentField.access.kind !== 'edit'
+            }
             onChange={(next) =>
               onDraft((current) =>
                 setValue(data, current, 'payment_mode', next === 'same' ? null : next),
@@ -971,6 +986,7 @@ function InternalNote(props: Props & { open: boolean; onFold: (fold: Fold) => vo
   const t = useTranslations('itemSheet.panel')
   const common = useTranslations('common')
   const id = useId()
+  const may = useFieldMay()
   if (!fieldOf(data, 'internal_note')) return null
   const note = noteOf(data, draft)
   return (
@@ -992,7 +1008,7 @@ function InternalNote(props: Props & { open: boolean; onFold: (fold: Fold) => vo
           aria-label={t('internalNote')}
           aria-describedby={`${id}-hint`}
           value={note}
-          readOnly={readOnly}
+          readOnly={readOnly || !may('internal_note')}
           disabled={busy}
           onChange={(event) =>
             onDraft((current) => setValue(data, current, 'internal_note', event.target.value))

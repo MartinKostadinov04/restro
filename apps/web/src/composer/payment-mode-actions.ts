@@ -1,26 +1,24 @@
 'use server'
 
 // The composer's payment-mode write for a selection of items (#218; D113, D122 §5): the selection
-// bar's "Payment mode…". In the shape of ./tag-actions.ts: it checks who is asking (requireTenant),
-// that their role may edit the menu (owners and admins, `canEditMenu`; RR-70), that the venue is
-// theirs, parses its input with Zod and hands it to core's `setItemPaymentMode`,
+// bar's "Payment mode…". Made with `action()`: it asks for `menu.item_pay_rule` at the venue,
+// checks that the venue is
+// theirs and hands it to core's `setItemPaymentMode`,
 // one atomic change set for `apply()` (rule 1). Then it revalidates the venue page.
 
 import { idSchema, PAYMENT_MODES } from '@restro/core'
 import { ApplyError, itemsOfVenue, PaymentModeError, setItemPaymentMode } from '@restro/core/apply'
 import { z } from 'zod'
+import { action } from '@/server/action'
 import { readItemPayFirstDefault } from '@/server/composer/pay-first'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
 import { menuAuthorityOf, refusedPermission } from '@/server/menu-authority'
 import { personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
-import { canEditMenu } from '@/server/roles'
-import { requireTenant } from '@/server/session'
-import { onSharedDevice } from '@/server/staff/shared-device'
 import { getVenue } from '@/server/venues'
 
-import type { ActionResult } from './action-result'
+import { type ActionResult, refused } from './action-result'
 
 const SetItemPaymentModeInput = z.strictObject({
   venueId: idSchema('vn'),
@@ -30,16 +28,17 @@ const SetItemPaymentModeInput = z.strictObject({
 })
 
 /** Sets the payment mode of a selection of items, or takes it away: every item changes, or none. */
-export async function setItemPaymentModeAction(input: unknown): Promise<ActionResult> {
-  const parsed = SetItemPaymentModeInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId, itemIds, mode } = parsed.data
-  try {
-    const { organization, user, sessionId } = await requireTenant()
-    if (!canEditMenu(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
-    }
+export const setItemPaymentModeAction = action(
+  {
+    permission: 'menu.item_pay_rule',
+    input: SetItemPaymentModeInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_payment_mode_failed',
+  },
+  async ({ input, person }): Promise<ActionResult> => {
+    const { organization, user, sessionId } = person
+    const { venueId, itemIds, mode } = input
     const venue = await getVenue(organization.id, venueId)
     if (!venue) return { ok: false, error: 'not_found' }
     // Only this venue's items (RR-72): an unplaced item of another venue is refused too (S24).
@@ -73,10 +72,5 @@ export async function setItemPaymentModeAction(input: unknown): Promise<ActionRe
     }
     revalidateVenueScreens(venue.id)
     return { ok: true }
-  } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('composer_payment_mode_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)

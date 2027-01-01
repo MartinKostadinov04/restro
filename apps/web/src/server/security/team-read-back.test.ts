@@ -147,14 +147,14 @@ describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', 
     const saved = await saveDesignAction({ venueId: one.id, expectedRevision: 0, design: DESIGN })
     expect(saved).toMatchObject({ ok: true })
 
-    const view = await loadDesign(app, org.tenantId, await venueOf(one.id), noStore, 'owner')
+    const view = await loadDesign(app, org.tenantId, await venueOf(one.id), noStore, true)
     expect(view).toMatchObject({ revision: 1, design: DESIGN })
     // Not "your design needs saving again", which is what an unreadable one says.
     expect(view.repair).toBeUndefined()
     const others = await loadVenueStyles(app, org.tenantId, two.id)
     expect(others.find((venue) => venue.venueId === one.id)?.values.general.corners).toBe('extra')
 
-    const preview = await previewDraftAction(one.id, one.menu)
+    const preview = await previewDraftAction({ venueId: one.id, menuId: one.menu })
     if (!preview.ok) throw new Error(preview.error)
     expect(preview.snapshot.design).toEqual(VALUES)
 
@@ -194,10 +194,10 @@ describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', 
     const menu = { venueId: one.id, menuId: one.menu }
     const name = { bg_BG: 'Името от екипа' }
     expect(await saveName(menu, one.item, name.bg_BG)).toMatchObject({ ok: true })
-    const sheet = await loadItemSheetAction(menu, one.item)
+    const sheet = await loadItemSheetAction({ target: menu, itemId: one.item })
     expect(sheet).toMatchObject({ title: name.bg_BG })
-    const history = await loadItemHistoryAction(menu, one.item)
-    expect(history.entries[0]).toMatchObject({
+    const history = await loadItemHistoryAction({ target: menu, itemId: one.item })
+    expect(history?.entries[0]).toMatchObject({
       fieldKey: 'name',
       newValue: name,
       actor: { kind: 'restro_team', name: null },
@@ -227,8 +227,8 @@ describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', 
     })
     expect(await undoFillRunAction(run)).toMatchObject({ ok: true, restored: 1 })
     // The item's history: the value put back, and before it the value the upload wrote.
-    const { entries } = await loadItemHistoryAction(menu, one.item)
-    expect(entries.slice(0, 2)).toMatchObject([
+    const entries = (await loadItemHistoryAction({ target: menu, itemId: one.item }))?.entries
+    expect(entries?.slice(0, 2)).toMatchObject([
       { fieldKey: 'description', actor: { kind: 'restro_team', name: null } },
       { fieldKey: 'description', actor: { kind: 'restro_team', name: null } },
     ])
@@ -236,7 +236,9 @@ describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', 
 
   it('a publish, the return to an earlier version, and a held version turned down', async () => {
     // The seeded rows have no menu in them; the one waiting stays, to be turned down.
-    expect(await rejectHeldAction(two.id, two.heldSnapshot)).toMatchObject({ ok: true })
+    expect(await rejectHeldAction({ venueId: two.id, snapshotId: two.heldSnapshot })).toMatchObject(
+      { ok: true },
+    )
     const { snapshots } = await listSnapshots(app, seedCan('publish.see', org.tenantId, two.id), {
       menuId: two.menu,
     })
@@ -248,18 +250,24 @@ describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', 
       await owner.query(`delete from restro.${table} where venue_id = $1`, [two.id])
     }
 
-    expect(await publishNowAction(two.id, two.menu)).toMatchObject({ ok: true })
+    expect(await publishNowAction({ venueId: two.id, menuId: two.menu })).toMatchObject({
+      ok: true,
+    })
     const first = await runQueuedPublish()
     expect(first.status).toBe('published')
     expect((await versionsOf(two.id))?.liveVersion?.actor).toEqual({ kind: 'restro_team' })
 
     const menu = { venueId: two.id, menuId: two.menu }
     expect(await saveName(menu, two.item, 'Второ име')).toMatchObject({ ok: true })
-    expect(await publishNowAction(two.id, two.menu)).toMatchObject({ ok: true })
+    expect(await publishNowAction({ venueId: two.id, menuId: two.menu })).toMatchObject({
+      ok: true,
+    })
     expect((await runQueuedPublish()).status).toBe('published')
 
     const earlier = (await versionsOf(two.id))?.entries.at(-1)
-    expect(await rollbackAction(two.id, earlier?.id ?? '')).toMatchObject({ ok: true })
+    expect(await rollbackAction({ venueId: two.id, snapshotId: earlier?.id ?? '' })).toMatchObject({
+      ok: true,
+    })
     const now = await versionsOf(two.id)
     expect(now?.liveVersion?.returned?.actor).toEqual({ kind: 'restro_team' })
     expect(now?.entries.map((entry) => entry.actor.kind)).toEqual(

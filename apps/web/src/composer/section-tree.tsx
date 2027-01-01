@@ -39,7 +39,8 @@ function Count({ value }: { value: number }) {
 
 function SectionNode({ id, index }: { id: NodeId; index: number }) {
   const t = useTranslations('composer')
-  const { view, selection, expanded, select, toggleExpanded, overTarget, canEdit } = useComposer()
+  const { view, selection, expanded, select, toggleExpanded, overTarget, can } = useComposer()
+  const moves = can('menu.section_move')
   const section = view.sections[id]
   if (!section) return null
   const title = sectionTitle(view, id, t('untitledSection'))
@@ -49,8 +50,8 @@ function SectionNode({ id, index }: { id: NodeId; index: number }) {
   const selected = selection === id
 
   return (
-    // A member changes nothing (RR-70): no handle, no drag, no "…" menu.
-    <Draggable draggableId={`section:${id}`} index={index} isDragDisabled={!canEdit}>
+    // No handle and no drag without `menu.section_move`.
+    <Draggable draggableId={`section:${id}`} index={index} isDragDisabled={!moves}>
       {(drag, snapshot) => (
         <li
           ref={drag.innerRef}
@@ -76,7 +77,7 @@ function SectionNode({ id, index }: { id: NodeId; index: number }) {
                     'bg-accent ring-2 ring-ring',
                 )}
               >
-                {canEdit ? (
+                {moves ? (
                   // A div, not a button: the library does not start a drag from an interactive element.
                   // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the handle props add role="button" and tabIndex
                   <div
@@ -141,7 +142,7 @@ function SectionNode({ id, index }: { id: NodeId; index: number }) {
                   <EyeOffIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 ) : null}
                 <Count value={view.placements[id]?.length ?? 0} />
-                {canEdit ? <SectionMenu sectionId={id} /> : null}
+                <SectionMenu sectionId={id} />
                 {/* The library appends its drop placeholder here; it must not move the row. */}
                 <div className="pointer-events-none absolute h-0 w-0 overflow-hidden">
                   {drop.placeholder}
@@ -223,7 +224,7 @@ function UnsortedRow() {
  */
 function GoneNode({ id, depth }: { id: NodeId; depth: number }) {
   const t = useTranslations('composer')
-  const { view, selection, select, canEdit } = useComposer()
+  const { view, selection, select } = useComposer()
   const title = sectionTitle(view, id, t('untitledSection'))
   const selected = selection === id
   return (
@@ -246,7 +247,7 @@ function GoneNode({ id, depth }: { id: NodeId; depth: number }) {
         {title}
       </button>
       <Count value={view.placements[id]?.length ?? 0} />
-      {canEdit ? <SectionMenu sectionId={id} /> : null}
+      <SectionMenu sectionId={id} />
     </li>
   )
 }

@@ -51,11 +51,8 @@ const PUBLISH_WRITES = [
 
 type Who = 'owner' | 'admin' | 'manager' | 'staff' | 'member' | 'tablet'
 
-/** The item sheet answers null, its history an empty page, the preview `{ ok: false }`. */
-function refused(action: (typeof STUDIO_READS)[number], answer: unknown): boolean {
-  if (action === 'loadItemHistoryAction') {
-    return JSON.stringify(answer) === JSON.stringify({ entries: [], nextBefore: null })
-  }
+/** The item sheet and its history answer null, the preview `{ ok: false }`. */
+function refused(answer: unknown): boolean {
   return answer === null || (answer as { ok?: unknown }).ok === false
 }
 
@@ -142,7 +139,7 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
       as(org, who)
       for (const action of STUDIO_READS) {
         const answer = await call(org, action)
-        expect(refused(action, answer), `${action} answered ${JSON.stringify(answer)}`).toBe(true)
+        expect(refused(answer), `${action} answered ${JSON.stringify(answer)}`).toBe(true)
       }
     }, 60_000)
 

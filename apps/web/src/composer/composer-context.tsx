@@ -7,6 +7,7 @@ import type { Locale, NodeId, PaymentMode, SectionLayout, TagId } from '@restro/
 import { createContext, type ReactNode, useContext } from 'react'
 
 import type { TagDraft } from '@/fields/environment'
+import type { MenuKey } from '@/lib/held'
 
 import type { FinishKind } from './to-finish'
 import type { ComposerView } from './view-model'
@@ -111,26 +112,14 @@ export interface ComposerState extends ComposerActions {
   /** The languages guests see, the main one first: what a missing text is reported for (D218). */
   readonly shownLanguages: readonly Locale[]
   /**
-   * The person may change the menu here (owner or admin, `canEditMenu`; RR-70). Without it the
-   * Structure is read-only: no drag handle, switch, section "…" menu, rename, ticking or "New" is
-   * drawn, and an item's "…" menu only opens the item (docs/guides/operational-screens.md: a role
-   * that may not act is never shown a disabled control; RR-90).
+   * Whether the person holds this permission here (D212): each control asks its own key. A control
+   * they may not use is not drawn (docs/guides/operational-screens.md; RR-90).
    */
-  readonly canEdit: boolean
-  /** The person may mark items sold out tonight and take the mark off (owner or admin). */
-  readonly canMarkSoldOut: boolean
-  /**
-   * The person may create items by hand here: an owner or admin, in a venue without a till
-   * (CF-01, D66).
-   */
+  readonly can: (key: MenuKey) => boolean
+  /** The person may create items by hand here, in a venue without a till (CF-01, D66). */
   readonly canCreateItem: boolean
   /** The venue has a till: its items come from the till (the empty states say so). */
   readonly hasTill: boolean
-  /**
-   * The person may delete: sections (a venue without a till: any; with one: its own sections) and
-   * items made by hand. Owners and admins.
-   */
-  readonly canDelete: boolean
   /**
    * The venue's item default, where pay first can take effect (D122 §8); null hides "Payment
    * mode…" on the selection bar.

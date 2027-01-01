@@ -15,6 +15,7 @@ import { moveSectionAction, setItemHiddenAction } from './actions'
 import { Composer } from './composer'
 import { ComposerSubtabs } from './composer-subtabs'
 import * as soldOut from './sold-out-actions'
+import { allBut } from './test-state'
 import { makeTestView } from './test-view'
 import type { ComposerItem, ComposerSection, ComposerView } from './view-model'
 
@@ -85,11 +86,14 @@ function screenOf(view: ComposerView, { canEdit = true, canMarkSoldOut = true }:
       enabledLocales={['en_US']}
       shownLocales={['en_US']}
       currency="EUR"
-      canEdit={canEdit}
-      canMarkSoldOut={canMarkSoldOut}
-      canCreateItem={false}
+      held={
+        canEdit
+          ? allBut('menu.item_add', ...(canMarkSoldOut ? [] : (['menu.item_sold_out'] as const)))
+          : canMarkSoldOut
+            ? ['menu.item_sold_out']
+            : []
+      }
       hasTill
-      canDelete={canEdit}
       payFirstDefault={null}
     />
   )

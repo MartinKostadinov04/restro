@@ -425,8 +425,24 @@ export const ATTACKS: readonly Attack[] = [
       }),
   },
   {
+    action: 'updateStyleAction',
+    call: (v) =>
+      design.updateStyleAction({
+        organizationId: attackersOwn(),
+        styleId: v.styleId,
+        name: 'Attack',
+        style: 'basic',
+        values: styleValuesOf(DEFAULT_DESIGN.values),
+      }),
+  },
+  {
     action: 'setStyleStatusAction',
-    call: (v) => design.setStyleStatusAction({ styleId: v.styleId, status: 'removed' }),
+    call: (v) =>
+      design.setStyleStatusAction({
+        organizationId: attackersOwn(),
+        styleId: v.styleId,
+        status: 'removed',
+      }),
   },
 
   // Integrations.
@@ -489,14 +505,20 @@ export const ATTACKS: readonly Attack[] = [
     action: 'loadItemSheetAction',
     call: (v) => {
       const x = v.venues[0]
-      return sheet.loadItemSheetAction({ venueId: x.id, menuId: x.menu }, x.item)
+      return sheet.loadItemSheetAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: x.item,
+      })
     },
   },
   {
     action: 'loadItemHistoryAction',
     call: (v) => {
       const x = v.venues[0]
-      return sheet.loadItemHistoryAction({ venueId: x.id, menuId: x.menu }, x.item)
+      return sheet.loadItemHistoryAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: x.item,
+      })
     },
   },
   {
@@ -664,28 +686,28 @@ export const ATTACKS: readonly Attack[] = [
     action: 'publishNowAction',
     call: (v) => {
       const x = v.venues[0]
-      return publish.publishNowAction(x.id, x.menu)
+      return publish.publishNowAction({ venueId: x.id, menuId: x.menu })
     },
   },
   {
     action: 'approveHeldAction',
     call: (v) => {
       const x = v.venues[0]
-      return publish.approveHeldAction(x.id, x.heldSnapshot)
+      return publish.approveHeldAction({ venueId: x.id, snapshotId: x.heldSnapshot })
     },
   },
   {
     action: 'rejectHeldAction',
     call: (v) => {
       const x = v.venues[0]
-      return publish.rejectHeldAction(x.id, x.heldSnapshot)
+      return publish.rejectHeldAction({ venueId: x.id, snapshotId: x.heldSnapshot })
     },
   },
   {
     action: 'rollbackAction',
     call: (v) => {
       const x = v.venues[0]
-      return publish.rollbackAction(x.id, x.publishedSnapshot)
+      return publish.rollbackAction({ venueId: x.id, snapshotId: x.publishedSnapshot })
     },
   },
   {
@@ -705,7 +727,7 @@ export const ATTACKS: readonly Attack[] = [
     action: 'previewDraftAction',
     call: (v) => {
       const x = v.venues[0]
-      return publish.previewDraftAction(x.id, x.menu)
+      return publish.previewDraftAction({ venueId: x.id, menuId: x.menu })
     },
   },
 
@@ -2482,14 +2504,20 @@ export const MIXED: readonly Attack[] = [
     action: 'loadItemSheetAction',
     call: (v, a) => {
       const m = a.venues[0]
-      return sheet.loadItemSheetAction({ venueId: m.id, menuId: m.menu }, v.venues[0].item)
+      return sheet.loadItemSheetAction({
+        target: { venueId: m.id, menuId: m.menu },
+        itemId: v.venues[0].item,
+      })
     },
   },
   {
     action: 'loadItemHistoryAction',
     call: (v, a) => {
       const m = a.venues[0]
-      return sheet.loadItemHistoryAction({ venueId: m.id, menuId: m.menu }, v.venues[0].item)
+      return sheet.loadItemHistoryAction({
+        target: { venueId: m.id, menuId: m.menu },
+        itemId: v.venues[0].item,
+      })
     },
   },
   {
@@ -2703,24 +2731,31 @@ export const MIXED: readonly Attack[] = [
   {
     action: 'publishNowAction',
     how: 'my venue, victim menu',
-    call: (v, a) => publish.publishNowAction(a.venues[0].id, v.venues[0].menu),
+    call: (v, a) => publish.publishNowAction({ venueId: a.venues[0].id, menuId: v.venues[0].menu }),
   },
   {
     action: 'previewDraftAction',
     how: 'my venue, victim menu',
-    call: (v, a) => publish.previewDraftAction(a.venues[0].id, v.venues[0].menu),
+    call: (v, a) =>
+      publish.previewDraftAction({ venueId: a.venues[0].id, menuId: v.venues[0].menu }),
   },
   {
     action: 'approveHeldAction',
-    call: (v, a) => publish.approveHeldAction(a.venues[0].id, v.venues[0].heldSnapshot),
+    call: (v, a) =>
+      publish.approveHeldAction({ venueId: a.venues[0].id, snapshotId: v.venues[0].heldSnapshot }),
   },
   {
     action: 'rejectHeldAction',
-    call: (v, a) => publish.rejectHeldAction(a.venues[0].id, v.venues[0].heldSnapshot),
+    call: (v, a) =>
+      publish.rejectHeldAction({ venueId: a.venues[0].id, snapshotId: v.venues[0].heldSnapshot }),
   },
   {
     action: 'rollbackAction',
-    call: (v, a) => publish.rollbackAction(a.venues[0].id, v.venues[0].publishedSnapshot),
+    call: (v, a) =>
+      publish.rollbackAction({
+        venueId: a.venues[0].id,
+        snapshotId: v.venues[0].publishedSnapshot,
+      }),
   },
   {
     action: 'setRecipientsAction',

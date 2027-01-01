@@ -1,7 +1,7 @@
 'use server'
 
-// The composer's writes. Each is a server action: it checks who is asking (requireTenant), that
-// their role may edit the menu (owners and admins, `canEditMenu`; RR-70), that the venue is theirs
+// The composer's writes. Each is a server action made with `action()`: it names its own permission
+// (D212), and `perform` checks that the venue is theirs
 // and that the menu it names is one of the venue's menus in use (the composer works on the menu in
 // its URL, D88, brief S6), builds a manual change set (source `manual`,
 // actor = the user, a fresh `jb_` job) from ./ops.ts or `@/server/composer/structure` and hands
@@ -39,11 +39,11 @@ import {
   itemsOfVenue,
   loadMenuDocument,
   loadUnplacedItems,
+  showedHeldNew,
 } from '@restro/core/apply'
 import { z } from 'zod'
 import { parseMoneyInput } from '@/fields/money-input'
-import { action, type Refusal } from '@/server/action'
-import { menuReadsOf } from '@/server/composer/access'
+import { action } from '@/server/action'
 import { menuInUse } from '@/server/composer/menu'
 import {
   deleteSectionPlan,
@@ -63,12 +63,10 @@ import {
 import { getNodeBasics, isNodeInMenu } from '@/server/menus'
 import { personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
-import { canEditMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
-import { onSharedDevice } from '@/server/staff/shared-device'
 import { getVenue, venueHasTill } from '@/server/venues'
 
-import type { ActionResult } from './action-result'
+import { type ActionResult, refused } from './action-result'
 import {
   createItemOps,
   createSectionOps,
@@ -233,36 +231,25 @@ function stale(venueId: string): ActionResult {
  * Runs one composer intent: checks the venue and its menu, builds the ops, applies them as one
  * atomic manual change set, and refreshes the page. `build` returns null for a request that makes
  * no sense (the intent is refused as invalid), or an answer of its own (an `ActionResult`: a
- * refusal, or `UNCHANGED`). A person who is not an owner or admin of the organisation is refused
- * with `not_allowed` before anything is read (Martin 11-06, RR-70: owner and admin edit the menu).
+ * refusal, or `UNCHANGED`). The wrapper refused whoever lacks the action's permission, and core
+ * asks again, change by change, inside its own transaction.
  */
 async function perform(
   scope: { readonly venueId: string; readonly menuId: string },
+  /** What the wrapper read of the person. */
+  access: Access,
   build: (context: Context) => Promise<Built> | Built,
   /** Recorded as Restro's own hiding instead of the person's change (`HELD_NEW_ACTOR`). */
-  {
-    asNew = false,
-    access,
-  }: {
-    readonly asNew?: boolean
-    /** What an action made through the wrapper already read of the person. */
-    readonly access?: Access
-  } = {},
+  { asNew = false }: { readonly asNew?: boolean } = {},
 ): Promise<ActionResult> {
   try {
-    const { organization, user, sessionId, facts } = await requireTenant()
-    if (!canEditMenu(organization.role)) return NOT_ALLOWED
-    // A shared tablet never edits the menu (D122 §7, RR-83): the person's own sign-in does.
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) return NOT_ALLOWED
+    const { organization, user, sessionId } = await requireTenant()
     const venue = await getVenue(organization.id, scope.venueId)
     if (!venue) return NOT_FOUND
     // The menu the composer shows: one of this venue's menus in use (never a binned one, another
     // venue's or another organisation's).
     const signIn = { tenantId: organization.id, userId: user.id, sessionId, venueId: venue.id }
-    const see =
-      access === undefined
-        ? (await menuReadsOf({ ...signIn, facts })).see
-        : access.check('menu.see', { venueId: venue.id })
+    const see = access.check('menu.see', { venueId: venue.id })
     if (see === null) return NOT_ALLOWED
     const menuId = await menuInUse(see, scope.menuId)
     if (!menuId) return NOT_FOUND
@@ -357,214 +344,273 @@ async function composerDocument(context: Context) {
 }
 
 /** Puts an item in a section (or reorders it there), and takes it out of the section it left. */
-export async function placeItemAction(input: unknown): Promise<ActionResult> {
-  const parsed = PlaceItemInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, ...move } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    if (!(await inMenu(context, move.fromSectionId, move.toSectionId))) return null
-    // Every key is written as a placement, so every key's item must be this venue's, not only
-    // the one being moved (screen review 11-18, S27).
-    const itemIds = [move.itemId, ...move.keys.map((entry) => entry.id)]
-    if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
-    return placeItemOps(move)
-  })
-}
+export const placeItemAction = action(
+  {
+    permission: 'menu.item_place',
+    input: PlaceItemInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, ...move } = input
+    return perform({ venueId, menuId }, access, async (context) => {
+      if (!(await inMenu(context, move.fromSectionId, move.toSectionId))) return null
+      // Every key is written as a placement, so every key's item must be this venue's, not only
+      // the one being moved (screen review 11-18, S27).
+      const itemIds = [move.itemId, ...move.keys.map((entry) => entry.id)]
+      if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
+      return placeItemOps(move)
+    })
+  },
+)
 
 /** Moves a section under another (or to the top level) and/or to a new place among its siblings. */
-export async function moveSectionAction(input: unknown): Promise<ActionResult> {
-  const parsed = MoveSectionInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, ...move } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    if (!(await inMenu(context, move.sectionId, move.parentId))) return null
-    // A key from another menu is refused by apply()'s own root check (S27; attack-table).
-    return moveSectionOps({ ...move, menuId: context.menuId })
-  })
-}
+export const moveSectionAction = action(
+  {
+    permission: 'menu.section_move',
+    input: MoveSectionInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, ...move } = input
+    return perform({ venueId, menuId }, access, async (context) => {
+      if (!(await inMenu(context, move.sectionId, move.parentId))) return null
+      // A key from another menu is refused by apply()'s own root check (S27; attack-table).
+      return moveSectionOps({ ...move, menuId: context.menuId })
+    })
+  },
+)
 
 /** Creates a curated section (no till counterpart), titled in the venue's languages. */
-export async function createSectionAction(input: unknown): Promise<ActionResult> {
-  const parsed = CreateSectionInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, ...section } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    const title = section.title as LocalizedText
-    // A new section needs a title in the venue's main language, and only in listed languages.
-    const keys = Object.keys(title)
-    if (!title[context.defaultLocale as keyof LocalizedText]) return null
-    if (keys.some((locale) => !context.enabledLocales.includes(locale))) return null
-    if (!(await inMenu(context, section.parentId))) return null
-    // The id is the client's: a new section, never an existing node. apply() treats a repeated
-    // createNode under the same parent as done, and the title after it would overwrite that
-    // section's (screen review 11-18, S28). Another organisation's id is hidden by RLS here and
-    // stopped by the nodes primary key in apply().
-    if (await getNodeBasics(context.tenantId, section.id)) return null
-    return createSectionOps({ ...section, menuId: context.menuId, title })
-  })
-}
+export const createSectionAction = action(
+  {
+    permission: 'menu.section_add',
+    input: CreateSectionInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, ...section } = input
+    return perform({ venueId, menuId }, access, async (context) => {
+      const title = section.title as LocalizedText
+      // A new section needs a title in the venue's main language, and only in listed languages.
+      const keys = Object.keys(title)
+      if (!title[context.defaultLocale as keyof LocalizedText]) return null
+      if (keys.some((locale) => !context.enabledLocales.includes(locale))) return null
+      if (!(await inMenu(context, section.parentId))) return null
+      // The id is the client's: a new section, never an existing node. apply() treats a repeated
+      // createNode under the same parent as done, and the title after it would overwrite that
+      // section's (screen review 11-18, S28). Another organisation's id is hidden by RLS here and
+      // stopped by the nodes primary key in apply().
+      if (await getNodeBasics(context.tenantId, section.id)) return null
+      return createSectionOps({ ...section, menuId: context.menuId, title })
+    })
+  },
+)
 
 /**
- * Creates an item by hand (owner or admin): its name per language, an optional price and its
+ * Creates an item by hand: its name per language, an optional price and its
  * place at the end of a section (or none: it starts in Unsorted). It has no till link, so it is
  * display-only and stays off the ordering path (rule 5). The price arrives as the text the
  * person typed and is converted by core's money module (rule 8), never as a float.
  */
-export async function createItemAction(input: unknown): Promise<ActionResult> {
-  const parsed = CreateItemInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, ...item } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    // A venue with a till gets its items from the till only (D66): hand-made items cannot reach
-    // the POS. One check, here; a later setting for display-only items on a till venue flips it.
-    if (await venueHasTill(context.tenantId, context.venueId)) return TILL_VENUE
-    // The id is the client's: a new item, never an existing node (apply() would treat a repeated
-    // createNode as done and go on to overwrite that node's name and price).
-    if (await getNodeBasics(context.tenantId, item.id)) return null
-    const name = item.name as LocalizedText
-    // A new item needs a name in the venue's main language, and only in listed languages.
-    if (!name[context.defaultLocale as keyof LocalizedText]) return null
-    if (Object.keys(name).some((locale) => !context.enabledLocales.includes(locale))) return null
+export const createItemAction = action(
+  {
+    permission: 'menu.item_add',
+    input: CreateItemInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, ...item } = input
+    return perform({ venueId, menuId }, access, async (context) => {
+      // A venue with a till gets its items from the till only (D66): hand-made items cannot reach
+      // the POS. One check, here; a later setting for display-only items on a till venue flips it.
+      if (await venueHasTill(context.tenantId, context.venueId)) return TILL_VENUE
+      // The id is the client's: a new item, never an existing node (apply() would treat a repeated
+      // createNode as done and go on to overwrite that node's name and price).
+      if (await getNodeBasics(context.tenantId, item.id)) return null
+      const name = item.name as LocalizedText
+      // A new item needs a name in the venue's main language, and only in listed languages.
+      if (!name[context.defaultLocale as keyof LocalizedText]) return null
+      if (Object.keys(name).some((locale) => !context.enabledLocales.includes(locale))) return null
 
-    const currency = CurrencySchema.safeParse(context.currency)
-    if (!currency.success) return null
-    const price = item.price === undefined ? undefined : parseMoneyInput(item.price, currency.data)
-    if (price === 'invalid') return null
+      const currency = CurrencySchema.safeParse(context.currency)
+      if (!currency.success) return null
+      const price =
+        item.price === undefined ? undefined : parseMoneyInput(item.price, currency.data)
+      if (price === 'invalid') return null
 
-    // The section must be a live section of THIS menu: an id from another menu (or another
-    // venue's) is refused, never trusted.
-    if (item.sectionId !== null && !(await liveSection(context, item.sectionId))) return null
-    return createItemOps({
-      id: item.id,
-      sectionId: item.sectionId,
-      name,
-      price: price ?? null,
-      sortKey: item.sortKey,
+      // The section must be a live section of THIS menu: an id from another menu (or another
+      // venue's) is refused, never trusted.
+      if (item.sectionId !== null && !(await liveSection(context, item.sectionId))) return null
+      return createItemOps({
+        id: item.id,
+        sectionId: item.sectionId,
+        name,
+        price: price ?? null,
+        sortKey: item.sortKey,
+      })
     })
-  })
-}
+  },
+)
 
 /**
  * Hides or shows an item. Showing clears the builder's own hide only: an item that the till hides
  * stays hidden whatever is sent here (rule 5), so a forged request cannot un-hide it.
  */
-export async function setItemHiddenAction(input: unknown): Promise<ActionResult> {
-  const parsed = SetItemHiddenInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, itemId, hidden, held, setting } = parsed.data
-  const asNew = hidden && held === true
-  return perform(
-    { venueId, menuId },
-    async (context) => {
-      const node = await getNodeBasics(context.tenantId, itemId)
-      if (node?.type !== 'item' || node.status === 'archived') return null
-      if (!(await ofVenue(context, itemId))) return NOT_FOUND
-      // The hide as the sync writes it: who wrote it is what marks the item as new (D75).
-      if (asNew) {
-        return [
-          ...heldNewItemOps([itemId]),
-          ...(setting
-            ? setItemHiddenOps({ itemId, hidden, status: node.status, setting: 'alone' })
-            : []),
-        ]
-      }
-      // Showing clears a stored "hidden" ordering setting with the rest (#1370): read here, never
-      // taken from the screen.
-      const settingScopes = hidden
-        ? []
-        : (await loadMenuDocument(getPool(), context.tenantId, context.menuId)).values
-            .filter(
-              (row) =>
-                row.nodeId === itemId &&
-                row.fieldKey === 'order_mode' &&
-                row.layer === 'manual' &&
-                row.value === 'hidden',
-            )
-            .map((row) => row.scope)
-      return setItemHiddenOps({
-        itemId,
-        hidden,
-        status: node.status,
-        settingScopes,
-        ...(setting ? { setting } : {}),
-      })
-    },
-    { asNew },
-  )
-}
+export const setItemHiddenAction = action(
+  {
+    permission: 'menu.item_hide',
+    input: SetItemHiddenInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access, person }): Promise<ActionResult> => {
+    const { venueId, menuId, itemId, hidden, held, setting } = input
+    // The server decides whether the hide is held: only the Undo of showing a held item is.
+    const signIn = {
+      tenantId: person.organization.id,
+      userId: person.user.id,
+      sessionId: person.sessionId,
+    }
+    const asNew =
+      hidden &&
+      held === true &&
+      (await showedHeldNew(getPool(), signIn.tenantId, itemId, (await personRecord(signIn)).actor))
+    return perform(
+      { venueId, menuId },
+      access,
+      async (context) => {
+        const node = await getNodeBasics(context.tenantId, itemId)
+        if (node?.type !== 'item' || node.status === 'archived') return null
+        if (!(await ofVenue(context, itemId))) return NOT_FOUND
+        // The hide as the sync writes it: who wrote it is what marks the item as new (D75).
+        if (asNew) {
+          return [
+            ...heldNewItemOps([itemId]),
+            ...(setting
+              ? setItemHiddenOps({ itemId, hidden, status: node.status, setting: 'alone' })
+              : []),
+          ]
+        }
+        // Showing clears a stored "hidden" ordering setting with the rest (#1370): read here, never
+        // taken from the screen.
+        const settingScopes = hidden
+          ? []
+          : (await loadMenuDocument(getPool(), context.tenantId, context.menuId)).values
+              .filter(
+                (row) =>
+                  row.nodeId === itemId &&
+                  row.fieldKey === 'order_mode' &&
+                  row.layer === 'manual' &&
+                  row.value === 'hidden',
+              )
+              .map((row) => row.scope)
+        return setItemHiddenOps({
+          itemId,
+          hidden,
+          status: node.status,
+          settingScopes,
+          ...(setting ? { setting } : {}),
+        })
+      },
+      { asNew },
+    )
+  },
+)
 
 /** Hides or shows a section (its status). */
-export async function setSectionHiddenAction(input: unknown): Promise<ActionResult> {
-  const parsed = SetSectionHiddenInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, sectionId, hidden } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    if (!(await liveSection(context, sectionId))) return null
-    return setSectionHiddenOps({ sectionId, hidden })
-  })
-}
+export const setSectionHiddenAction = action(
+  {
+    permission: 'menu.section_hide',
+    input: SetSectionHiddenInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, sectionId, hidden } = input
+    return perform({ venueId, menuId }, access, async (context) => {
+      if (!(await liveSection(context, sectionId))) return null
+      return setSectionHiddenOps({ sectionId, hidden })
+    })
+  },
+)
 
 /**
  * Lays a section out as a vertical list or a horizontal row (D92: the guest page draws a
  * horizontal section as its strip). Ours on every venue, for its own sections and the till's.
  */
-export async function setSectionLayoutAction(input: unknown): Promise<ActionResult> {
-  const parsed = SetSectionLayoutInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, sectionId, layout } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    if (!(await liveSection(context, sectionId))) return null
-    return [
-      {
-        op: 'setField',
-        node: { id: sectionId },
-        fieldKey: 'layout',
-        layer: 'manual',
-        scope: 'master',
-        value: layout,
-      },
-    ]
-  })
-}
+export const setSectionLayoutAction = action(
+  {
+    permission: 'menu.section_layout',
+    input: SetSectionLayoutInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, sectionId, layout } = input
+    return perform({ venueId, menuId }, access, async (context) => {
+      if (!(await liveSection(context, sectionId))) return null
+      return [
+        {
+          op: 'setField',
+          node: { id: sectionId },
+          fieldKey: 'layout',
+          layer: 'manual',
+          scope: 'master',
+          value: layout,
+        },
+      ]
+    })
+  },
+)
 
 /**
  * Renames a section in the languages given. A section of the venue's own gets our title; a
  * section that mirrors the till's category gets our name over the till's (the dictionary of a POS
  * venue, D90, D91), which a later sync never overwrites.
  */
-export async function renameSectionAction(input: unknown): Promise<ActionResult> {
-  const parsed = RenameSectionInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, sectionId, title, clear, loaded, keep, take } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    if (!(await liveSection(context, sectionId))) return null
-    const plan = renamePlan({
-      doc: await loadMenuDocument(getPool(), context.tenantId, context.menuId),
-      nodeId: sectionId,
-      nodeType: 'section',
-      venueId: context.venueId,
-      text: title as LocalizedText,
-      ...(clear === undefined ? {} : { clear }),
-      ...(loaded === undefined ? {} : { loaded: loaded as NodeNames }),
-      ...(keep === undefined ? {} : { keep }),
-      ...(take === undefined ? {} : { take }),
-      languages: context.enabledLocales,
+export const renameSectionAction = action(
+  {
+    permission: 'menu.section_name',
+    input: RenameSectionInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, sectionId, title, clear, loaded, keep, take } = input
+    return perform({ venueId, menuId }, access, async (context) => {
+      if (!(await liveSection(context, sectionId))) return null
+      const plan = renamePlan({
+        doc: await loadMenuDocument(getPool(), context.tenantId, context.menuId),
+        nodeId: sectionId,
+        nodeType: 'section',
+        venueId: context.venueId,
+        text: title as LocalizedText,
+        ...(clear === undefined ? {} : { clear }),
+        ...(loaded === undefined ? {} : { loaded: loaded as NodeNames }),
+        ...(keep === undefined ? {} : { keep }),
+        ...(take === undefined ? {} : { take }),
+        languages: context.enabledLocales,
+      })
+      // The page is read again, so the person sees what is there now.
+      if (!plan.ok && plan.stale) return stale(context.venueId)
+      if (!plan.ok) return null
+      if (plan.ops.length === 0) return UNCHANGED
+      return plan.undo === undefined ? plan.ops : { ops: plan.ops, undo: plan.undo }
     })
-    // The page is read again, so the person sees what is there now.
-    if (!plan.ok && plan.stale) return stale(context.venueId)
-    if (!plan.ok) return null
-    if (plan.ops.length === 0) return UNCHANGED
-    return plan.undo === undefined ? plan.ops : { ops: plan.ops, undo: plan.undo }
-  })
-}
-
-/** What the wrapper's refusals say in the composer's own answers. */
-function refused(why: readonly Refusal[]): ActionResult {
-  if (why.includes('failed')) return { ok: false, error: 'failed' }
-  if (why.includes('invalid')) return INVALID
-  if (why.every((reason) => reason === 'venue_missing')) return NOT_FOUND
-  return NOT_ALLOWED
-}
+  },
+)
 
 /** Takes back the answers given about a section's names, with the references they had (#1370). */
 export const undoSectionNamesAction = action(
@@ -577,15 +623,11 @@ export const undoSectionNamesAction = action(
   },
   async ({ input, access }): Promise<ActionResult> => {
     const { venueId, menuId, sectionId, steps } = input
-    return perform(
-      { venueId, menuId },
-      async (context) => {
-        if (!(await liveSection(context, sectionId))) return null
-        const doc = await loadMenuDocument(getPool(), context.tenantId, context.menuId)
-        return sectionUndoOps(doc, sectionId, `venue:${context.venueId}`, steps)
-      },
-      { access },
-    )
+    return perform({ venueId, menuId }, access, async (context) => {
+      if (!(await liveSection(context, sectionId))) return null
+      const doc = await loadMenuDocument(getPool(), context.tenantId, context.menuId)
+      return sectionUndoOps(doc, sectionId, `venue:${context.venueId}`, steps)
+    })
   },
 )
 
@@ -600,38 +642,41 @@ export const moveItemsAction = action(
   },
   async ({ input, access }): Promise<ActionResult> => {
     const { venueId, menuId, ...move } = input
-    return perform(
-      { venueId, menuId },
-      async (context) => {
-        if (!(await inMenu(context, move.fromSectionId, move.toSectionId))) return null
-        const itemIds = [...move.place.map((entry) => entry.id), ...move.remove]
-        if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
-        return moveItemsOps(move)
-      },
-      { access },
-    )
+    return perform({ venueId, menuId }, access, async (context) => {
+      if (!(await inMenu(context, move.fromSectionId, move.toSectionId))) return null
+      const itemIds = [...move.place.map((entry) => entry.id), ...move.remove]
+      if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
+      return moveItemsOps(move)
+    })
   },
 )
 
 /**
- * Deletes a section (owner or admin): it and the sections under it leave the menu, and their
+ * Deletes a section: it and the sections under it leave the menu, and their
  * items go to Unsorted unless they are placed elsewhere; the history keeps the record (rule 2).
  * A section that mirrors a category of the till is only ever hidden (`till_section`, D92).
  */
-export async function deleteSectionAction(input: unknown): Promise<ActionResult> {
-  const parsed = SectionInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, sectionId } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    if (!(await liveSection(context, sectionId))) return null
-    const plan = deleteSectionPlan(
-      await loadMenuDocument(getPool(), context.tenantId, context.menuId),
-      sectionId,
-    )
-    if (!plan.ok) return plan.error === 'till_section' ? TILL_SECTION : null
-    return plan.ops
-  })
-}
+export const deleteSectionAction = action(
+  {
+    permission: 'menu.section_delete',
+    input: SectionInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, sectionId } = input
+    return perform({ venueId, menuId }, access, async (context) => {
+      if (!(await liveSection(context, sectionId))) return null
+      const plan = deleteSectionPlan(
+        await loadMenuDocument(getPool(), context.tenantId, context.menuId),
+        sectionId,
+      )
+      if (!plan.ok) return plan.error === 'till_section' ? TILL_SECTION : null
+      return plan.ops
+    })
+  },
+)
 
 /**
  * An item of a venue without a till that this menu shows (placed in it, or in its Unsorted), or a
@@ -651,41 +696,55 @@ async function handMadeItem(context: Context, itemId: NodeId) {
  * Renames an item made by hand, in the languages given (a venue without a till, D89). An item
  * of the till is named in its sheet, over the till's text.
  */
-export async function renameItemAction(input: unknown): Promise<ActionResult> {
-  const parsed = RenameItemInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, itemId, name, clear } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    const doc = await handMadeItem(context, itemId)
-    if (doc === null || !('nodes' in doc)) return doc
-    const plan = renamePlan({
-      doc,
-      nodeId: itemId,
-      nodeType: 'item',
-      venueId: context.venueId,
-      text: name as LocalizedText,
-      ...(clear === undefined ? {} : { clear }),
-      languages: context.enabledLocales,
+export const renameItemAction = action(
+  {
+    permission: 'menu.item_name',
+    input: RenameItemInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, itemId, name, clear } = input
+    return perform({ venueId, menuId }, access, async (context) => {
+      const doc = await handMadeItem(context, itemId)
+      if (doc === null || !('nodes' in doc)) return doc
+      const plan = renamePlan({
+        doc,
+        nodeId: itemId,
+        nodeType: 'item',
+        venueId: context.venueId,
+        text: name as LocalizedText,
+        ...(clear === undefined ? {} : { clear }),
+        languages: context.enabledLocales,
+      })
+      if (!plan.ok) return null
+      return plan.ops.length === 0 ? UNCHANGED : plan.ops
     })
-    if (!plan.ok) return null
-    return plan.ops.length === 0 ? UNCHANGED : plan.ops
-  })
-}
+  },
+)
 
 /**
- * Deletes an item made by hand (owner or admin, a venue without a till, D89): it leaves every
+ * Deletes an item made by hand (a venue without a till, D89): it leaves every
  * menu and the admin (status `archived`); the history keeps the record (rule 2).
  */
-export async function deleteItemAction(input: unknown): Promise<ActionResult> {
-  const parsed = ItemInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, itemId } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    const doc = await handMadeItem(context, itemId)
-    if (doc === null || !('nodes' in doc)) return doc
-    return [{ op: 'setNodeStatus', node: { id: itemId }, status: 'archived' }]
-  })
-}
+export const deleteItemAction = action(
+  {
+    permission: 'menu.item_delete',
+    input: ItemInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, itemId } = input
+    return perform({ venueId, menuId }, access, async (context) => {
+      const doc = await handMadeItem(context, itemId)
+      if (doc === null || !('nodes' in doc)) return doc
+      return [{ op: 'setNodeStatus', node: { id: itemId }, status: 'archived' }]
+    })
+  },
+)
 
 /** A refusal for an Undo that finds the thing no longer as the delete left it. */
 const STALE: ActionResult = { ok: false, error: 'stale' }
@@ -695,19 +754,26 @@ const STALE: ActionResult = { ok: false, error: 'stale' }
  * venue without a till (the only place a delete is allowed, D89). An item that is not deleted any
  * more is left as it is: `stale`, never written over.
  */
-export async function restoreItemAction(input: unknown): Promise<ActionResult> {
-  const parsed = RestoreItemInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, itemId, hidden } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    if (await venueHasTill(context.tenantId, context.venueId)) return TILL_VENUE
-    const node = await getNodeBasics(context.tenantId, itemId)
-    if (node?.type !== 'item') return null
-    if (!(await ofVenue(context, itemId))) return NOT_FOUND
-    if (node.status !== 'archived') return STALE
-    return restoreItemOps({ itemId, hidden })
-  })
-}
+export const restoreItemAction = action(
+  {
+    permission: 'menu.item_delete',
+    input: RestoreItemInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, itemId, hidden } = input
+    return perform({ venueId, menuId }, access, async (context) => {
+      if (await venueHasTill(context.tenantId, context.venueId)) return TILL_VENUE
+      const node = await getNodeBasics(context.tenantId, itemId)
+      if (node?.type !== 'item') return null
+      if (!(await ofVenue(context, itemId))) return NOT_FOUND
+      if (node.status !== 'archived') return STALE
+      return restoreItemOps({ itemId, hidden })
+    })
+  },
+)
 
 /**
  * Takes a deleted section, and the sections that went with it, back (the Undo of "Delete
@@ -715,45 +781,52 @@ export async function restoreItemAction(input: unknown): Promise<ActionResult> {
  * and the section it sat under must still be there; every item named must be a live item of the
  * menu. Anything else is `stale`: nothing is written.
  */
-export async function restoreSectionAction(input: unknown): Promise<ActionResult> {
-  const parsed = RestoreSectionInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, sections, parentId, placements } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    const ids = sections.map((section) => section.id)
-    if (new Set(ids).size !== ids.length) return null
-    // Everything below is read from the menu's own document, never from what the client says.
-    const doc = await composerDocument(context)
-    const byId = new Map(doc.nodes.map((node) => [node.id, node]))
-    for (const id of ids) {
-      const node = byId.get(id)
-      if (node?.type !== 'section') return null
-      if (node.status !== 'archived') return STALE
-    }
-    // The first section is the one that was deleted; the others went with it, each under one of
-    // the list (so no other deleted section is brought back by the way).
-    const [top, ...rest] = ids
-    if (top === undefined) return null
-    for (const id of rest) {
-      const parent = byId.get(id)?.parentId ?? null
-      if (parent === null || !ids.includes(parent)) return null
-    }
-    if (byId.get(top)?.parentId !== (parentId ?? context.menuId)) return null
-    if (parentId !== null) {
-      const parent = byId.get(parentId)
-      if (parent?.type !== 'section' || parent.status === 'archived') return STALE
-    }
-    // A section that mirrors a category of the till is not ours to bring back (D92, rule 6).
-    if (ids.some((id) => isTillLinked(doc, id))) return TILL_SECTION
-    if (placements.some((placement) => !ids.includes(placement.sectionId))) return null
-    const itemIds = [...new Set(placements.map((placement) => placement.itemId))]
-    if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
-    // A live item of this menu: one deleted meanwhile is not placed back into a section.
-    const live = (id: NodeId) => {
-      const node = byId.get(id)
-      return node?.type === 'item' && node.status !== 'archived'
-    }
-    if (!itemIds.every(live)) return STALE
-    return restoreSectionOps({ sections, placements })
-  })
-}
+export const restoreSectionAction = action(
+  {
+    permission: 'menu.section_delete',
+    input: RestoreSectionInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, sections, parentId, placements } = input
+    return perform({ venueId, menuId }, access, async (context) => {
+      const ids = sections.map((section) => section.id)
+      if (new Set(ids).size !== ids.length) return null
+      // Everything below is read from the menu's own document, never from what the client says.
+      const doc = await composerDocument(context)
+      const byId = new Map(doc.nodes.map((node) => [node.id, node]))
+      for (const id of ids) {
+        const node = byId.get(id)
+        if (node?.type !== 'section') return null
+        if (node.status !== 'archived') return STALE
+      }
+      // The first section is the one that was deleted; the others went with it, each under one of
+      // the list (so no other deleted section is brought back by the way).
+      const [top, ...rest] = ids
+      if (top === undefined) return null
+      for (const id of rest) {
+        const parent = byId.get(id)?.parentId ?? null
+        if (parent === null || !ids.includes(parent)) return null
+      }
+      if (byId.get(top)?.parentId !== (parentId ?? context.menuId)) return null
+      if (parentId !== null) {
+        const parent = byId.get(parentId)
+        if (parent?.type !== 'section' || parent.status === 'archived') return STALE
+      }
+      // A section that mirrors a category of the till is not ours to bring back (D92, rule 6).
+      if (ids.some((id) => isTillLinked(doc, id))) return TILL_SECTION
+      if (placements.some((placement) => !ids.includes(placement.sectionId))) return null
+      const itemIds = [...new Set(placements.map((placement) => placement.itemId))]
+      if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
+      // A live item of this menu: one deleted meanwhile is not placed back into a section.
+      const live = (id: NodeId) => {
+        const node = byId.get(id)
+        return node?.type === 'item' && node.status !== 'archived'
+      }
+      if (!itemIds.every(live)) return STALE
+      return restoreSectionOps({ sections, placements })
+    })
+  },
+)

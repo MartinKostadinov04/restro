@@ -82,8 +82,10 @@ export interface TagsViewProps {
   readonly locales: readonly Locale[]
   /** The ones guests see; the others are still being written, so nothing is missing in them. */
   readonly shownLocales: readonly Locale[]
-  /** The person may change the menu; without it tags and items are read only. */
+  /** The person may change the tags themselves (`menu.tags_edit`). */
   readonly canEdit: boolean
+  /** The person may put a tag on an item and take it off (`menu.item_tags`). */
+  readonly canAssign: boolean
   readonly features: GuestFeatures
   /** The person may change the venue's guest features. */
   readonly canSwitchFilter: boolean
@@ -112,6 +114,7 @@ export function TagsView({
   locales: languages,
   shownLocales,
   canEdit,
+  canAssign,
   features,
   canSwitchFilter,
 }: TagsViewProps) {
@@ -565,7 +568,7 @@ export function TagsView({
               data={data}
               tag={selected}
               // An archived tag's items stay as they are: taking one off could not be undone.
-              canEdit={canEdit && !selected.archived}
+              canEdit={canAssign && !selected.archived}
               addRef={addButton}
               onAdd={() => setAdding(true)}
               onRemove={(itemId, itemName) => untag(selected, itemId, itemName)}

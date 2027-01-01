@@ -42,7 +42,7 @@ import {
   staffMembers,
   venues,
 } from '@restro/db'
-import { and, asc, eq, gte, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { PERMISSION_LIST_VERSION, type ShippedRole, shippedRole, type VenueKey } from '../access'
 import { dropAlertRecipientIn } from '../apply/ordering-settings'
@@ -228,7 +228,8 @@ async function assignmentsOf(
 
 /**
  * Whether the actor may manage this person: the permission of what they do, and everything the
- * person holds, at every venue the person works at.
+ * person holds, at every venue the person works at. A deleted venue gives nobody a permission of
+ * its own, so there both have to be covered by what the actor holds for the whole organisation.
  */
 async function mayManage(
   stx: ServiceTx,
@@ -236,9 +237,15 @@ async function mayManage(
   key: VenueKey,
 ): Promise<boolean> {
   const standing = await standingOf(stx)
-  return [...assignments].every(
-    ([venueId, { keys }]) =>
-      standing.access.holds(key, { venueId }) && standing.holdsAllOf([{ venueId, keys }]),
+  const deleted = await stx.tx
+    .select({ id: venues.id })
+    .from(venues)
+    .where(isNotNull(venues.archivedAt))
+  const gone = new Set<string>(deleted.map(({ id }) => id))
+  return [...assignments].every(([venueId, { keys }]) =>
+    gone.has(venueId)
+      ? standing.holdsAllOf([{ venueId, keys: [key, ...keys] }])
+      : standing.access.holds(key, { venueId }) && standing.holdsAllOf([{ venueId, keys }]),
   )
 }
 
