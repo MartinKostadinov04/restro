@@ -83,6 +83,7 @@ describe.skipIf(!hasDatabase)(
         phone: phone(),
         email: 'maria@example.com',
         note: null,
+        seenPrepaymentMinor: 0,
         humanToken: 'token',
         humanCheck: passes,
         now: NOW,

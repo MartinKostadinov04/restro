@@ -5,6 +5,7 @@
 // actions in `reservations-actions.ts`, which the service write path checks again. Part 2's values
 // are not read here: no screen shows them (spec #321, decision 9).
 import {
+  type Can,
   guestBookingPath,
   hoursConfigured,
   readModules,
@@ -94,6 +95,8 @@ export function bookingAddressOf(
 
 /** The venue's Reservations view. */
 export async function loadReservationsView(input: {
+  /** For the organisation's address, which the booking link starts with. */
+  readonly can: Can<'venue.see'>
   readonly tenantId: string
   readonly venue: Venue
   readonly canChange: boolean
@@ -103,7 +106,7 @@ export async function loadReservationsView(input: {
   const [settings, plan, organization, prepayment] = await Promise.all([
     readReservationSettings(getPool(), input.tenantId, input.venue.id),
     readPlanEditor(getPool(), input.tenantId, input.venue.id, today),
-    organizationAddress(getPool(), input.tenantId),
+    organizationAddress(getPool(), input.can),
     prepaymentTermsOf(input.tenantId, input.venue),
   ])
   return {

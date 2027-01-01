@@ -33,7 +33,7 @@ export async function seedDemoMenu(
   userId: string,
 ): Promise<{ sections: number; articles: number; created: number }> {
   const menu = await prepareMenu(pool, tenantId, venueId)
-  const integration = await createIntegration(pool, tenantId, {
+  const integration = await createIntegration(pool, seedAuthority(tenantId), {
     kind: 'barsy',
     host: DEMO_BARSY_HOST,
   })
@@ -41,7 +41,7 @@ export async function seedDemoMenu(
   const categoryRecords = new Map<string, string>()
   const articleRecords = new Map<string, string>()
   for (const record of demoSourceRecords()) {
-    const [stored] = await appendSourceRecords(pool, tenantId, integration.id, [
+    const [stored] = await appendSourceRecords(pool, seedAuthority(tenantId), integration.id, [
       {
         externalType: record.externalType,
         externalId: record.externalId,

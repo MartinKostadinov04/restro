@@ -234,9 +234,13 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
       name: 'Tables tab venue',
       slug: testSlug('tables-tab'),
     })
-    integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 'tt.test' })).id
-    await upsertBarsyVenues(app, tenant, integrationId, [{ bid: 5, name: 'Barsy five' }])
-    await mapBarsyVenue(app, tenant, integrationId, 5, venue.id)
+    integrationId = (
+      await createIntegration(app, seedAuthority(tenant), { kind: 'barsy', host: 'tt.test' })
+    ).id
+    await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [
+      { bid: 5, name: 'Barsy five' },
+    ])
+    await mapBarsyVenue(app, seedAuthority(tenant), integrationId, 5, venue.id)
     const place = (id: string, num: string | null, salon: string | null) => ({
       placeId: id,
       placeNum: num,
@@ -245,7 +249,7 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
     })
     await upsertPlaces(
       app,
-      tenant,
+      seedAuthority(tenant),
       integrationId,
       5,
       [

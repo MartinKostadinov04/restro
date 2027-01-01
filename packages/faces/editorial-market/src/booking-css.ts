@@ -145,8 +145,36 @@ export const BOOKING_CSS = `
   cursor: pointer;
   touch-action: manipulation;
 }
-.bk-answer .bk-send {
+.bk-answer .bk-send,
+.bk-changed .bk-send {
   margin-top: 16px;
+}
+.bk-changed {
+  padding: 12px 14px;
+  border: 1px solid var(--rm-accent-text);
+  border-radius: var(--rm-radius);
+  overflow-wrap: anywhere;
+}
+.bk-changed p {
+  margin: 8px 0 0;
+}
+.bk-page .bk-back {
+  box-sizing: border-box;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 8px 16px;
+  border: 1px solid var(--rm-accent-text);
+  border-radius: var(--rm-pill);
+  background: transparent;
+  color: var(--rm-accent-text);
+  font: inherit;
+  font-weight: var(--rm-subheading-weight);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.bk-back:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .bk-send:active:not(:disabled) {
   transform: scale(0.97);

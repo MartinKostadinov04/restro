@@ -2,8 +2,8 @@
 // the worker sends at its start and runs every hour. A run past the threshold is failed with the
 // note `run_interrupted` and keeps the details it had; a younger one, and a finished one, stay as
 // they are; and the job that opened the failed run can no longer overwrite it.
-import { tmpdir } from 'node:os'
 
+import { tmpdir } from 'node:os'
 import { JOB_NAMES } from '@restro/core'
 import {
   finishJobRun,
@@ -11,6 +11,7 @@ import {
   RUN_INTERRUPTED_NOTE,
   startJobRun,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import type { WorkerConfig } from '../src/config'
@@ -87,20 +88,22 @@ describe.skipIf(!hasDatabase)('failing stuck job runs (#821)', () => {
   it('fails a run past the threshold, leaves a younger and a finished one, and does it once', async () => {
     const now = new Date()
     const ago = (ms: number) => new Date(now.getTime() - ms)
-    const stuck = await startJobRun(world.pool, world.tenantId, {
+    const stuck = await startJobRun(world.pool, seedAuthority(world.tenantId, 'floor'), {
       kind: 'floor_read',
       venueId: world.venueId,
       startedAt: ago(JOB_RUN_STUCK_AFTER_MS + 60_000),
     })
-    const young = await startJobRun(world.pool, world.tenantId, {
+    const young = await startJobRun(world.pool, seedAuthority(world.tenantId, 'floor'), {
       kind: 'floor_read',
       startedAt: ago(JOB_RUN_STUCK_AFTER_MS - 60_000),
     })
-    const done = await startJobRun(world.pool, world.tenantId, {
+    const done = await startJobRun(world.pool, seedAuthority(world.tenantId, 'floor'), {
       kind: 'floor_read',
       startedAt: ago(3 * JOB_RUN_STUCK_AFTER_MS),
     })
-    await finishJobRun(world.pool, world.tenantId, done.id, { status: 'completed' })
+    await finishJobRun(world.pool, seedAuthority(world.tenantId, 'floor'), done.id, {
+      status: 'completed',
+    })
 
     expect(await sweepStuckJobRuns(world.pool, now)).toEqual({ failed: 1, errors: 0 })
 
@@ -119,18 +122,20 @@ describe.skipIf(!hasDatabase)('failing stuck job runs (#821)', () => {
 
     // The job that opened it cannot write over the failure, and a second sweep finds nothing.
     expect(
-      await finishJobRun(world.pool, world.tenantId, stuck.id, { status: 'completed' }),
+      await finishJobRun(world.pool, seedAuthority(world.tenantId, 'floor'), stuck.id, {
+        status: 'completed',
+      }),
     ).toBeNull()
     expect(await sweepStuckJobRuns(world.pool, now)).toEqual({ failed: 0, errors: 0 })
   })
 
   it('adds the note to a run with no details and to one that already had notes', async () => {
     const old = new Date(Date.now() - JOB_RUN_STUCK_AFTER_MS - 60_000)
-    const bare = await startJobRun(world.pool, world.tenantId, {
+    const bare = await startJobRun(world.pool, seedAuthority(world.tenantId, 'floor'), {
       kind: 'barsy_full_pull',
       startedAt: old,
     })
-    const noted = await startJobRun(world.pool, world.tenantId, {
+    const noted = await startJobRun(world.pool, seedAuthority(world.tenantId, 'floor'), {
       kind: 'floor_read',
       startedAt: old,
     })

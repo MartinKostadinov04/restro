@@ -145,6 +145,8 @@ export const SONG_COMMANDS = {
       type: z.literal('song_request.ask'),
       actionId: z.uuid(),
       sessionHash,
+      /** The amount the guest's button showed, 0 for free: compared, never charged (D222 point 6). */
+      seenMinor: minor.optional(),
       songId,
       guestName: guestName.optional(),
       receiptEmail: receiptEmail.optional(),
@@ -166,6 +168,8 @@ export const SONG_COMMANDS = {
       type: z.literal('song_request.support'),
       actionId: z.uuid(),
       sessionHash,
+      /** The amount the guest's button showed, 0 for free: compared, never charged (D222 point 6). */
+      seenMinor: minor.optional(),
       songRequestId,
       guestName: guestName.optional(),
       receiptEmail: receiptEmail.optional(),
@@ -204,6 +208,8 @@ export const SONG_COMMANDS = {
       type: z.literal('song_request.order_greeting'),
       actionId: z.uuid(),
       sessionHash,
+      /** The amount the guest's button showed, 0 for free: compared, never charged (D222 point 6). */
+      seenMinor: minor.optional(),
       greetingText,
       /**
        * The guest's own song request this greeting is to be read with (D203), or left out for one

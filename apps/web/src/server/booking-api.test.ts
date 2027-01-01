@@ -154,6 +154,37 @@ describe('GET /api/booking/night', () => {
 })
 
 describe('POST /api/booking', () => {
+  it('hands on what the form showed, and answers a changed prepayment with both amounts (D222)', async () => {
+    const change = { oldMinor: 500, newMinor: 700, currency: 'EUR' }
+    core.requestBooking.mockResolvedValue({
+      status: 'refused',
+      actionId: ACTION,
+      code: 'price_changed',
+      details: change,
+    })
+    const response = await handleBookingRequest(post({ ...FORM, seenPrepaymentMinor: 500 }), deps())
+    expect(core.requestBooking.mock.calls[0]?.[1]).toMatchObject({ seenPrepaymentMinor: 500 })
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ ok: false, refusal: 'price_changed', change })
+  })
+
+  it('leaves a page that sends no amount to the command, and refuses one that is no amount', async () => {
+    core.requestBooking.mockResolvedValue({
+      status: 'refused',
+      actionId: ACTION,
+      code: 'page_outdated',
+      details: {},
+    })
+    const response = await handleBookingRequest(post(FORM), deps())
+    expect(core.requestBooking.mock.calls[0]?.[1]).toMatchObject({ seenPrepaymentMinor: undefined })
+    expect(await response.json()).toEqual({ ok: false, refusal: 'page_outdated' })
+    for (const seenPrepaymentMinor of [-1, 4.5, '500', null]) {
+      const wrong = await handleBookingRequest(post({ ...FORM, seenPrepaymentMinor }), deps())
+      expect(wrong.status).toBe(400)
+    }
+    expect(core.requestBooking).toHaveBeenCalledTimes(1)
+  })
+
   it('passes the request to core with Turnstile and answers ok', async () => {
     core.requestBooking.mockResolvedValue({
       status: 'accepted',

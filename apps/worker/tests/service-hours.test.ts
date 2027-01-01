@@ -277,15 +277,22 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
       await query(`update restro.venues set settings = settings - 'ordering' - 'modules'`)
       host += 1
       const integrationId = (
-        await createIntegration(pool, tenantId, { kind: 'sim', host: `127.0.0.1:${9500 + host}` })
+        await createIntegration(pool, seedAuthority(tenantId), {
+          kind: 'sim',
+          host: `127.0.0.1:${9500 + host}`,
+        })
       ).id
       const venue = await prepareVenue(pool, tenantId, {
         name: 'Opening Bar',
         slug: testSlug('opening'),
       })
       await setOrdering(venue.id, HOURS)
-      await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Opening Bar' }])
-      expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
+      await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
+        { bid: 1, name: 'Opening Bar' },
+      ])
+      expect(
+        (await mapBarsyVenue(pool, seedAuthority(tenantId), integrationId, 1, venue.id)).ok,
+      ).toBe(true)
       demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
       answer = LIVE
       probes = 0

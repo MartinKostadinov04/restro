@@ -211,6 +211,7 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
       phone: `+35988${Math.floor(1_000_000 + Math.random() * 8_999_999)}`,
       email: 'maria-1290@example.test',
       note: null,
+      seenPrepaymentMinor: 2000,
       humanToken: 'token',
       humanCheck: async () => 'passed',
       now: new Date(),

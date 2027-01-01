@@ -9,6 +9,7 @@ import { createIntegration, upsertBarsyVenues } from '@restro/core/apply'
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { parseSealPublicKey, sealBarsyCredentials } from '@restro/core/seal'
 import { generateSealKeyPair, parseSealPrivateKey } from '@restro/core/seal-open'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type { Job } from 'pg-boss'
 import type { BarsyPolicy, SealKeys } from '../src/config'
@@ -122,13 +123,15 @@ export async function createWorld(
     { user: 'demo', password: fake.password },
     { tenantId, integrationId, host: fake.host, publicKey: pair.publicKey },
   )
-  await createIntegration(pool, tenantId, {
+  await createIntegration(pool, seedAuthority(tenantId), {
     kind: 'barsy',
     host: fake.host,
     id: integrationId,
     credentialsSealed: sealed,
   })
-  await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: DEMO_BID, name: 'Demo' }])
+  await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
+    { bid: DEMO_BID, name: 'Demo' },
+  ])
   const query = <Row extends object = Record<string, unknown>>(
     sql: string,
     values: unknown[] = [],

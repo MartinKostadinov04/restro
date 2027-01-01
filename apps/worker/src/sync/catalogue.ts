@@ -614,7 +614,7 @@ async function syncFetched(
   }
   const appended = await appendSourceRecords(
     env.pool,
-    tenantId,
+    authority,
     integrationId,
     descriptors.map((record) => ({
       id: record.id,
@@ -998,7 +998,7 @@ export async function runFullPull(ctx: PullContext): Promise<PullOutcome> {
 
   await storeCachedTree(
     env.pool,
-    session.tenantId,
+    systemAuthority({ tenantId: session.tenantId, reason: 'sync' }),
     session.integration.id,
     target.bid,
     cachedTreeOf(tree, ctx.start),
@@ -1040,6 +1040,7 @@ export async function syncPlaces(target: {
   const counters: Record<string, number> = {}
   const noteCodes: RunNoteCode[] = []
   const placesPagesOk: boolean[] = []
+  const authority = systemAuthority({ tenantId: session.tenantId, reason: 'sync' })
   try {
     const places = await session.reader.getPlaces(venue.bid)
     placesPagesOk.push(true)
@@ -1049,7 +1050,7 @@ export async function syncPlaces(target: {
     })
     await appendSourceRecords(
       env.pool,
-      session.tenantId,
+      authority,
       session.integration.id,
       described.map(({ sourceRecord: record }) => ({
         id: record.id,
@@ -1062,7 +1063,7 @@ export async function syncPlaces(target: {
     )
     const stored = await upsertPlaces(
       env.pool,
-      session.tenantId,
+      authority,
       session.integration.id,
       venue.bid,
       described,
@@ -1073,7 +1074,7 @@ export async function syncPlaces(target: {
     counters.places_created = stored.created
     counters.places_missing = stored.missing
     counters.places_deleted = stored.deleted
-    await updateSyncState(env.pool, session.tenantId, session.integration.id, venue.bid, {
+    await updateSyncState(env.pool, authority, session.integration.id, venue.bid, {
       places_read_at: target.now.toISOString(),
     })
     // A table's code file says its name (barsy's number unless the manager chose one), and a table
@@ -1147,7 +1148,8 @@ export async function recordSuccess(
 ): Promise<void> {
   const { env, session, target, start } = ctx
   const iso = start.toISOString()
-  await updateSyncState(env.pool, session.tenantId, session.integration.id, target.bid, {
+  const authority = systemAuthority({ tenantId: session.tenantId, reason: 'sync' })
+  await updateSyncState(env.pool, authority, session.integration.id, target.bid, {
     tree_hash: outcome.treeHash,
     // The cursor moves only when every page was read: otherwise the next run looks further back.
     ...(outcome.complete ? { cursor: iso } : {}),

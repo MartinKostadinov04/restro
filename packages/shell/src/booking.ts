@@ -36,6 +36,7 @@ import { z } from 'zod'
 /** The most spots one request picks (the file's own cap), for a face to stop the picker at. */
 export { BOOKING_SPOTS_PICKED_MAX }
 
+import { type AmountChange, AmountChangedRefusalSchema } from './amount-change'
 import type { VenueLegal } from './legal-links'
 import { PREPAYMENT_STOPS, type PrepaymentStop } from './service-vocabulary'
 import type { PayFormSlot } from './services'
@@ -128,6 +129,12 @@ export const BookingRequestSchema = BookingFormSchema.extend({
   /** Made once per form by the page: a retry of the same request is the same request. */
   actionId: z.uuid(),
   humanToken: z.string().min(1).max(HUMAN_TOKEN_MAX).optional(),
+  /**
+   * The prepayment the page showed, in minor units, 0 where it showed none: compared with what the
+   * booking would be asked and never charged (D222 point 6). A page that sends none is refused as
+   * out of date.
+   */
+  seenPrepaymentMinor: z.int().nonnegative().optional(),
 })
 
 export type BookingRequest = z.output<typeof BookingRequestSchema>
@@ -148,6 +155,8 @@ export const BOOKING_REFUSALS = [
   'unavailable',
   'spot_taken',
   'already_requested',
+  /** The page sent no amount to compare (D222): one opened before prepayments were confirmed. */
+  'page_outdated',
 ] as const
 
 export type BookingRefusal = (typeof BOOKING_REFUSALS)[number]
@@ -166,7 +175,11 @@ export const BookingReplySchema = z.discriminatedUnion('ok', [
      */
     prepayment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).optional(),
   }),
-  z.strictObject({ ok: z.literal(false), refusal: z.enum(BOOKING_REFUSALS) }),
+  z.discriminatedUnion('refusal', [
+    z.strictObject({ ok: z.literal(false), refusal: z.enum(BOOKING_REFUSALS) }),
+    // The prepayment is not the one the page showed: the guest confirms the new one (D222 point 6).
+    AmountChangedRefusalSchema,
+  ]),
 ])
 
 export type BookingReply = z.output<typeof BookingReplySchema>
@@ -267,6 +280,44 @@ export function bookingPrepaymentViewOf(
     wording: wordingIn(prepayment.wording, locale),
     refundWording: wordingIn(prepayment.refund_wording, locale),
     receiptEmail: prepayment.receipt_email,
+  }
+}
+
+/** What the form shows as the prepayment, in minor units: 0 where it shows none. */
+export function shownPrepaymentMinor(
+  file: Pick<BookingFile, 'prepayment'> | null,
+  locale: Locale,
+): number {
+  if (file === null || bookingPrepaymentViewOf(file, locale) === null) return 0
+  return file.prepayment?.amount_minor ?? 0
+}
+
+/** A changed prepayment as the page shows it. */
+export function prepaymentChangeViewOf(
+  change: AmountChange,
+  locale: Locale,
+): BookingPrepaymentChange {
+  const text = (minor: number) => (minor === 0 ? null : formatMoney(minor, change.currency, locale))
+  return { was: text(change.oldMinor), now: text(change.newMinor) }
+}
+
+/**
+ * The form's prepayment once the server answered with a newer amount (D222 point 6): the club's
+ * words stay as the published file has them, and none is shown where nothing is asked any more.
+ */
+export function prepaymentViewAfter(
+  shown: BookingPrepaymentView | null,
+  change: AmountChange,
+  locale: Locale,
+): BookingPrepaymentView | null {
+  const { now } = prepaymentChangeViewOf(change, locale)
+  if (now === null) return null
+  return {
+    wording: null,
+    refundWording: null,
+    receiptEmail: false,
+    ...shown,
+    amount: now,
   }
 }
 
@@ -471,6 +522,20 @@ export interface BookingBinding {
    * fills it. Absent where the host has no form.
    */
   readonly payForm?: PayFormSlot
+  /**
+   * The prepayment is not the one the page showed when the guest sent (D222 point 6): nothing was
+   * sent, and the same form sent again carries the new one. Null or absent while there is nothing
+   * to confirm. `booking.prepayment` is the new one from then on.
+   */
+  readonly prepaymentChange?: BookingPrepaymentChange | null
+  /** Closes that question without sending; the form keeps everything typed. */
+  readonly stepBack?: () => void
+}
+
+/** A changed prepayment as the page shows it: both amounts as text, null for none asked. */
+export interface BookingPrepaymentChange {
+  readonly was: string | null
+  readonly now: string | null
 }
 
 // ─── The guest's own link (#579; spec #322 stories 8 and 34) ─────────────────────────────────────

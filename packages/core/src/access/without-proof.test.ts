@@ -1,7 +1,7 @@
 // Every function of core/apply that writes asks for a proof of the permission it needs (the
-// permissions plan, §4). Those that don't yet are in `without-proof.json`, which only shrinks: here
-// a line has to go once its writer takes a proof, and `scripts/not-moved.mjs` lets CI refuse a line
-// the base branch doesn't have. Needs no database.
+// permissions plan, §4). There is no list of those that don't: one that writes is refused here until
+// it takes its proof. `WRITES_NOTHING` is no way round that: a line on it for something that writes is
+// refused too. Needs no database.
 //
 // This covers core/apply and what leaves core by its main door. What core/service and core/events
 // write is not checked here: most of it goes through `applyService` and `applyOrganization`, but not
@@ -15,7 +15,6 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { type Writer, writersOf } from '../testing/writers'
-import withoutProof from './without-proof.json'
 
 const SRC = fileURLToPath(new URL('../', import.meta.url)).replaceAll('\\', '/')
 const at = ({ name, file }: Pick<Writer, 'name' | 'file'>) => `${name}, in ${file.replace(SRC, '')}`
@@ -30,15 +29,12 @@ const WRITES_NOTHING: Readonly<Record<string, string>> = {
 }
 
 const writers = writersOf(SRC, 'apply/index.ts')
-const listed = new Set(
-  Object.entries(withoutProof).flatMap(([file, names]) => names.map((name) => at({ name, file }))),
-)
 
 describe('every writer of core/apply asks for a proof', () => {
-  it('takes one that cannot be left out, unless it is on the list of those that do not yet', () => {
+  it('takes one that cannot be left out', () => {
     const open = writers.filter(({ proof }) => !proof).map(at)
     expect(
-      open.filter((writer) => !listed.has(writer) && WRITES_NOTHING[writer] === undefined),
+      open.filter((writer) => WRITES_NOTHING[writer] === undefined),
       'let it take the proof of the permission it needs',
     ).toEqual([])
   })
@@ -49,13 +45,6 @@ describe('every writer of core/apply asks for a proof', () => {
       Object.keys(WRITES_NOTHING).filter((name) => !taking.includes(name)),
       'it writes, takes no writable transaction any more, or is gone: take its line out',
     ).toEqual([])
-    expect(Object.keys(WRITES_NOTHING).filter((name) => listed.has(name))).toEqual([])
-  })
-
-  it('leaves the list once it asks for one, or is gone', () => {
-    const open = new Set(writers.filter(({ proof }) => !proof).map(at))
-    const stale = [...listed].filter((writer) => !open.has(writer))
-    expect(stale, 'take these lines out of without-proof.json').toEqual([])
   })
 
   it('finds the writers there are', () => {

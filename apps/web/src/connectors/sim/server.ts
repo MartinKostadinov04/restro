@@ -48,8 +48,8 @@ export const simServer: ConnectorServer = {
     })
   },
 
-  async forgetInstallation(pool, tenantId, integrationId) {
-    await clearBarsyVenueChoices(pool, tenantId, integrationId)
+  async forgetInstallation(pool, authority, integrationId) {
+    await clearBarsyVenueChoices(pool, authority, integrationId)
   },
 
   canPull: () => true,

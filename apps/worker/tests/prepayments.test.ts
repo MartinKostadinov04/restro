@@ -184,6 +184,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
       phone: request.phone ?? somePhone(),
       email: 'maria-582@example.test',
       note: null,
+      seenPrepaymentMinor: AMOUNT_MINOR,
       humanToken: 'token',
       humanCheck: async () => 'passed',
       now: new Date(),

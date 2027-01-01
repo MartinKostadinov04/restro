@@ -35,6 +35,7 @@ import {
   type MenuSnapshot,
 } from '@restro/core'
 import {
+  type AmountChange,
   type BookingBinding,
   type BookingForm,
   type BookingHostProps,
@@ -63,6 +64,9 @@ import {
   type GuestPayRequest,
   guestLinkPrepaymentAmount,
   type PayFormSlot,
+  prepaymentChangeViewOf,
+  prepaymentViewAfter,
+  shownPrepaymentMinor,
   stringsFor,
   TURNSTILE_BOOKING_ACTION,
   TURNSTILE_BOOKING_CANCEL_ACTION,
@@ -210,7 +214,7 @@ export function useBookingBinding(
   locale: Locale,
   /** Bumped when a guest's link kept a new prepayment to follow (#583). */
   resume = 0,
-): BookingBinding | undefined {
+): (BookingBinding & { readonly prepaymentNow: AmountChange | null }) | undefined {
   const [stage, setStage] = useState<BookingStage>('form')
   const [refusal, setRefusal] = useState<BookingRefusal | null>(null)
   const [night, setNight] = useState<BookingNightReply | null>(null)
@@ -223,6 +227,10 @@ export function useBookingBinding(
   const [refunded, setRefunded] = useState(false)
   // What it asks for, as the server says it: the file was read once, maybe before the club set it.
   const [terms, setTerms] = useState<BookingPaymentReply['terms']>(null)
+  // The prepayment the server last answered with in place of the published one (D222 point 6): the
+  // form shows it from then on, and the next send carries it.
+  const [prepaymentNow, setPrepaymentNow] = useState<AmountChange | null>(null)
+  const [confirming, setConfirming] = useState(false)
   // The guest is back from the card form: the next ask is a POST, so the check runs at once.
   const returned = useRef(false)
   const [nudge, setNudge] = useState(0)
@@ -369,6 +377,10 @@ export function useBookingBinding(
     [organizationId, venueId],
   )
 
+  const seenPrepaymentMinor =
+    prepaymentNow?.newMinor ?? shownPrepaymentMinor(loaded?.file ?? null, locale)
+  const stepBack = useCallback(() => setConfirming(false), [])
+
   const send = useCallback(
     (form: BookingForm) => {
       if (organizationId === null || venueId === null) return
@@ -385,6 +397,7 @@ export function useBookingBinding(
           venue: venueId as BookingRequest['venue'],
           actionId: id,
           ...(humanToken === null ? {} : { humanToken }),
+          seenPrepaymentMinor,
         }
         try {
           const response = await fetch('/api/booking', {
@@ -414,6 +427,13 @@ export function useBookingBinding(
             setStage(confirmed ? 'confirmed' : 'sent')
             return
           }
+          if (parsed.data.refusal === 'price_changed') {
+            setPrepaymentNow(parsed.data.change)
+            setConfirming(true)
+            setStage('form')
+            return
+          }
+          setConfirming(false)
           setRefusal(parsed.data.refusal)
           // Somebody took the spot meanwhile: read the night again, so the plan shows it taken.
           if (parsed.data.refusal === 'spot_taken') checkNight(form.night)
@@ -423,7 +443,7 @@ export function useBookingBinding(
         setStage('form')
       })()
     },
-    [organizationId, venueId, checkNight],
+    [organizationId, venueId, checkNight, seenPrepaymentMinor],
   )
 
   const prepaymentTerms = useMemo(() => bookingPaymentTermsOf({ terms }, locale), [terms, locale])
@@ -440,6 +460,10 @@ export function useBookingBinding(
     prepaymentRefunded: refunded,
     prepaymentTerms,
     payForm,
+    prepaymentNow,
+    prepaymentChange:
+      confirming && prepaymentNow !== null ? prepaymentChangeViewOf(prepaymentNow, locale) : null,
+    stepBack,
   }
 }
 
@@ -758,8 +782,16 @@ export function BookingPage({
   // The paying screen of a link names the booking's own amount, which the club may have set apart
   // from the page's (a phone booking, a changed amount).
   const linkPrepayment = guestLink?.booking?.prepayment ?? null
+  const prepaymentNow = binding?.prepaymentNow ?? null
   const payingBooking = useMemo(() => {
-    if (booking === null || !linkPaying) return booking
+    if (booking === null) return null
+    if (!linkPaying) {
+      if (prepaymentNow === null) return booking
+      return {
+        ...booking,
+        prepayment: prepaymentViewAfter(booking.prepayment, prepaymentNow, booking.locale),
+      }
+    }
     const amount =
       linkPrepayment === null
         ? (booking.prepayment?.amount ?? '')
@@ -776,7 +808,7 @@ export function BookingPage({
         receiptEmail: false,
       },
     }
-  }, [booking, linkPaying, linkPrepayment])
+  }, [booking, linkPaying, linkPrepayment, prepaymentNow])
 
   // The page around the template is ours, as on the menu page (globals.css).
   useEffect(() => {

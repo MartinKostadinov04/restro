@@ -27,6 +27,7 @@ const SIGNS: Record<JobReason, (source: string, actor: string) => boolean> = {
   // None of these writes a menu change: their own writers ask `isJob`.
   floor: () => false,
   upkeep: () => false,
+  purge: () => false,
   publish: () => false,
   telegram: () => false,
 }
@@ -35,7 +36,11 @@ const SIGNS: Record<JobReason, (source: string, actor: string) => boolean> = {
 type PurposeOf<R extends JobReason> = R extends JobPurpose ? R : 'edit'
 
 const isOwnPurpose = (reason: JobReason): reason is JobPurpose =>
-  reason === 'floor' || reason === 'upkeep' || reason === 'publish' || reason === 'telegram'
+  reason === 'floor' ||
+  reason === 'upkeep' ||
+  reason === 'purge' ||
+  reason === 'publish' ||
+  reason === 'telegram'
 
 export function systemAuthority<R extends JobReason>(input: {
   readonly tenantId: string

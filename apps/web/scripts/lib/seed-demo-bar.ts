@@ -54,22 +54,28 @@ export async function seedDemoBar(pool: DbPool, tenantId: string): Promise<Seede
 
   // The instance: a simulated POS on this machine. The worker reads its switches from the scenario
   // the instance names, and refuses the kind in production.
-  const integration = await createIntegration(pool, tenantId, {
+  const integration = await createIntegration(pool, seedAuthority(tenantId), {
     kind: 'sim',
     name: DEMO_BAR_INSTANCE_NAME,
     host: DEMO_BAR_HOST,
   })
-  await updateIntegration(pool, tenantId, integration.id, {
+  await updateIntegration(pool, seedAuthority(tenantId), integration.id, {
     config: { sim_scenario: DEMO_BAR_SCENARIO },
     status: 'connected',
   })
 
   // The till venue Demo Bar serves, and the venue's floor source: the whole floor, with the POS's
   // payment tables named so they are marked when they first appear.
-  await upsertBarsyVenues(pool, tenantId, integration.id, [
+  await upsertBarsyVenues(pool, seedAuthority(tenantId), integration.id, [
     { bid: DEMO_BAR_BID, name: DEMO_BAR_VENUE.name },
   ])
-  const mapped = await mapBarsyVenue(pool, tenantId, integration.id, DEMO_BAR_BID, venueId)
+  const mapped = await mapBarsyVenue(
+    pool,
+    seedAuthority(tenantId),
+    integration.id,
+    DEMO_BAR_BID,
+    venueId,
+  )
   if (!mapped.ok) throw new Error(`Demo Bar could not be linked to its till venue: ${mapped.error}`)
   await setFloorSource(pool, seedAuthority(tenantId), {
     venueId,
@@ -79,7 +85,7 @@ export async function seedDemoBar(pool: DbPool, tenantId: string): Promise<Seede
   // The menu: tier-1 records, then one change set through apply() under the instance's till source.
   const records = new Map<string, string>()
   for (const record of demoBarSourceRecords(scenario)) {
-    const [stored] = await appendSourceRecords(pool, tenantId, integration.id, [
+    const [stored] = await appendSourceRecords(pool, seedAuthority(tenantId), integration.id, [
       {
         externalType: record.externalType,
         externalId: record.externalId,

@@ -84,15 +84,20 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
   /** A POS instance of its own, so one test's tables are never another's. */
   let nextHost = 1
   const instance = async () =>
-    (await createIntegration(app, tenant, { kind: 'sim', host: `floor-${nextHost++}.test` })).id
+    (
+      await createIntegration(app, seedAuthority(tenant), {
+        kind: 'sim',
+        host: `floor-${nextHost++}.test`,
+      })
+    ).id
 
   /** A venue served by a fresh till venue of an instance (a new one unless given). */
   async function venue(name: string, integrationId?: string) {
     const instanceId = integrationId ?? (await instance())
     const created = await prepareVenue(app, tenant, { name, slug: testSlug('floor') })
     const bid = nextBid++
-    await upsertBarsyVenues(app, tenant, instanceId, [{ bid, name }])
-    const mapped = await mapBarsyVenue(app, tenant, instanceId, bid, created.id)
+    await upsertBarsyVenues(app, seedAuthority(tenant), instanceId, [{ bid, name }])
+    const mapped = await mapBarsyVenue(app, seedAuthority(tenant), instanceId, bid, created.id)
     expect(mapped.ok).toBe(true)
     return { venueId: created.id, bid, integrationId: instanceId }
   }
@@ -348,7 +353,9 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
   it("records the connector's declaration with a complete reading, once, leaving config.sync alone (#78)", async () => {
     const at = await venue('Capabilities Bar')
     const cursor = '2026-10-26T20:00:00.000+00:00'
-    expect(await updateSyncState(app, tenant, at.integrationId, at.bid, { cursor })).toBe(true)
+    expect(
+      await updateSyncState(app, seedAuthority(tenant), at.integrationId, at.bid, { cursor }),
+    ).toBe(true)
     const configOf = async () =>
       (
         await owner.query('select config from restro.integrations where id = $1', [
@@ -629,7 +636,7 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
   it('answers not_linked for a till venue that serves no venue', async () => {
     const integrationId = await instance()
     const bid = nextBid++
-    await upsertBarsyVenues(app, tenant, integrationId, [{ bid, name: 'Unmapped' }])
+    await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [{ bid, name: 'Unmapped' }])
     expect(await read({ bid, integrationId }, complete(FLOOR))).toMatchObject({
       kind: 'not_linked',
     })

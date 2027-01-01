@@ -4,6 +4,7 @@
 // service write path checks again.
 import type { Venue } from '@restro/db'
 
+import { venueToShow } from '@/server/composer/access'
 import { loadReservationsView } from '@/server/settings/reservations-view'
 import { SectionFailed } from '@/service/section-notices'
 import { ReservationsPanel } from './reservations-panel'
@@ -20,7 +21,10 @@ export async function ReservationsSection({
   canChange: boolean
   email: string
 }) {
-  const view = await loadReservationsView({ tenantId, venue, canChange, email }).catch(() => null)
+  const can = await venueToShow(venue.id)
+  const view = await loadReservationsView({ can, tenantId, venue, canChange, email }).catch(
+    () => null,
+  )
   if (view === null) return <SectionFailed what="settings" />
   return <ReservationsPanel view={view} />
 }

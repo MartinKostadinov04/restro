@@ -57,14 +57,15 @@ describe.skipIf(!hasDatabase)('the organisation’s address names (as the restro
   })
 
   it('knows the current slug and, at first, no earlier one', async () => {
-    expect(await organizationAddress(app, tenant)).toEqual({
+    expect(await organizationAddress(app, seedOrganizationCan('owner.rename', tenant))).toEqual({
       organizationId: tenant,
       name: 'Night group',
       slug,
       oldSlugs: [],
     })
-    expect(await organizationAddress(app, newId('tn'))).toBeNull()
-    expect(await organizationAddress(app, 'nope')).toBeNull()
+    expect(
+      await organizationAddress(app, seedOrganizationCan('owner.rename', newId('tn'))),
+    ).toBeNull()
   })
 
   it('records an earlier slug once; the current slug and a repeat record nothing', async () => {
@@ -81,7 +82,9 @@ describe.skipIf(!hasDatabase)('the organisation’s address names (as the restro
       ok: true,
       recorded: false,
     })
-    expect((await organizationAddress(app, tenant))?.oldSlugs).toEqual([old])
+    expect(
+      (await organizationAddress(app, seedOrganizationCan('owner.rename', tenant)))?.oldSlugs,
+    ).toEqual([old])
 
     // Another organisation's earlier name is not ours to redirect, and not free either.
     expect(await recordOrganizationSlug(app, seedAuthority(other), old)).toMatchObject({

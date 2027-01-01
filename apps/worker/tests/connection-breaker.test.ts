@@ -5,6 +5,7 @@
 // it and the watch goes on; a pause Restro's team lifted by hand closes the breaker at the next
 // probe; a minute of failed calls pauses it; the tick queues a probe for each paused connection.
 // The probes go to a fake connector: what a POS answers is the connector tests' business.
+
 import {
   type IntegrationId,
   newId,
@@ -14,6 +15,7 @@ import {
 } from '@restro/core'
 import { createIntegration, mapBarsyVenue, upsertBarsyVenues } from '@restro/core/apply'
 import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { BREAKER, BREAKER_CAUSES } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -146,14 +148,21 @@ describe.skipIf(!hasDatabase)('the connection breaker', () => {
     // A fresh instance and venue per test: no pause, no history.
     host += 1
     const integrationId = (
-      await createIntegration(pool, tenantId, { kind: 'sim', host: `127.0.0.1:${9000 + host}` })
+      await createIntegration(pool, seedAuthority(tenantId), {
+        kind: 'sim',
+        host: `127.0.0.1:${9000 + host}`,
+      })
     ).id
     const venue = await prepareVenue(pool, tenantId, {
       name: 'Breaker Bar',
       slug: testSlug('breaker'),
     })
-    await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Breaker Bar' }])
-    expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
+    await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
+      { bid: 1, name: 'Breaker Bar' },
+    ])
+    expect(
+      (await mapBarsyVenue(pool, seedAuthority(tenantId), integrationId, 1, venue.id)).ok,
+    ).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
     at = Date.now()
     sent.length = 0

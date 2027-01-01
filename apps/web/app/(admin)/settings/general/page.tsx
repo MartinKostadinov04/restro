@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 
 import { OrganizationGeneral } from '@/components/admin/organization-general'
+import { organizationToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { canManageOrganization } from '@/server/roles'
 import { organizationSettingsGuard } from '@/server/venue-page-guard'
@@ -21,7 +22,7 @@ export default async function SettingsGeneralPage() {
   const tenant = await organizationSettingsGuard()
   const { organization } = tenant
   const t = await getTranslations('settings')
-  const address = await organizationAddress(getPool(), organization.id)
+  const address = await organizationAddress(getPool(), await organizationToShow())
   if (address === null) notFound()
 
   return (

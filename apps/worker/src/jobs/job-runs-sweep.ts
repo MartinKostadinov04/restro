@@ -11,6 +11,7 @@
 // second worker's live run is safe. The log carries counts only.
 import { JOB_NAMES } from '@restro/core'
 import { failStuckJobRuns } from '@restro/core/apply'
+import { systemAuthority } from '@restro/core/system-authority'
 import { authOrganization, type DbPool, withSystem } from '@restro/db'
 
 import { defineJob } from './types'
@@ -36,7 +37,11 @@ export async function sweepStuckJobRuns(
   let errors = 0
   for (const { id } of organisations) {
     try {
-      failed += await failStuckJobRuns(pool, id, now)
+      failed += await failStuckJobRuns(
+        pool,
+        systemAuthority({ tenantId: id, reason: 'upkeep' }),
+        now,
+      )
     } catch (error) {
       errors += 1
       onError(error)
