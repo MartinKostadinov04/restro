@@ -159,7 +159,12 @@ export function rvFrameOf(
   return {
     ...(access.cardsStopped == null
       ? {}
-      : { flag: payingFlagOf(access.cardsStopped, { source, held, device: access.device }) }),
+      : {
+          flag: payingFlagOf(access.cardsStopped, {
+            source,
+            canReconnect: !access.device && held.has('settings.connect_payments'),
+          }),
+        }),
     venueId,
     timezone: access.venue.timezone,
     today: access.today,

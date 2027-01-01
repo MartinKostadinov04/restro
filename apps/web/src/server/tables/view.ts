@@ -3,6 +3,8 @@
 //
 // Nothing here carries a till id (rule 3): a table is its `tb_` id, its number as the till or
 // the owner gave it ("12", "VIP"), its area, and its QR token (the admin may read its own tokens).
+import type { VenueKey } from '@restro/core'
+
 import type { LookView, PayingFlagView } from '../paying-flag'
 
 /** Where the menu a table or an area shows comes from (D95): its own entry, the area's, the venue's. */
@@ -66,7 +68,7 @@ export interface TableRowView {
   readonly codeKey: string | null
   /**
    * The address the code carries, or null: no code, the installation has no address yet, or the
-   * code was not revealed (only owners and admins see codes, through the worker).
+   * code was not revealed (only for `codes.see`, through the worker).
    */
   readonly address: string | null
   /** The code as SVG markup (dark on light, always), or null when there is no address or the table is hidden. */
@@ -105,10 +107,27 @@ export interface HallView {
   readonly tables: readonly TableRowView[]
 }
 
+/** What the tab draws something for: each control asks for its own (D212). */
+export const TABLES_KEYS = [
+  'tables.area_edit',
+  'tables.area_delete',
+  'tables.table_edit',
+  'tables.table_delete',
+  'tables.payment_table',
+  'tables.pos_tables',
+  'tables.pay_first',
+  'codes.see',
+  'codes.create',
+  'codes.replace',
+  'menu.menu_route',
+  'account.connect',
+] as const satisfies readonly VenueKey[]
+
+/** One of them. */
+export type TablesKey = (typeof TABLES_KEYS)[number]
+
 /** What paying adds to the tab; null where the venue's connector can't take payments (D122 §3). */
 export interface PaymentTablesView {
-  /** The signed-in person holds `settings.payment_tables` on their own sign-in (never a PIN). */
-  readonly canMark: boolean
   /** The signed-in person's email, for the password again. */
   readonly email: string
   /**
@@ -120,16 +139,12 @@ export interface PaymentTablesView {
 
 /** What pay first adds to the tab; null where it can't take effect: card payments off, or no POS opens a bill (#217). */
 export interface PayFirstTabView {
-  /** The signed-in person holds `settings.payment_tables` on their own sign-in (never a PIN). */
-  readonly canSet: boolean
   /** The signed-in person's email, for the password again. */
   readonly email: string
 }
 
 /** What the tags add to the tab at a venue a POS serves (D194, D195). */
 export interface TagsView {
-  /** The signed-in person holds `settings.payment_tables` on their own sign-in (never a PIN). */
-  readonly canTag: boolean
   /** The signed-in person's email, for the password again. */
   readonly email: string
   /**
@@ -143,8 +158,8 @@ export interface TagsView {
 export interface TablesView {
   readonly venueId: string
   readonly venueName: string
-  /** An owner or admin: may create, change and turn off codes and edit areas and tables. */
-  readonly canManage: boolean
+  /** What the signed-in person holds at the venue, whatever their sign-in's age (`canOf`). */
+  readonly held: readonly TablesKey[]
   /** True when a till serves the venue: its areas and tables are the till's (D95). */
   readonly fromTill: boolean
   /** The till's name for `{source}`; '' when the venue is made by hand. */
@@ -194,7 +209,7 @@ export interface RevealedCode {
 /** What the reveal answers: the codes it could open (a table left out draws none). */
 export type RevealCodesResult =
   | { readonly ok: true; readonly codes: readonly RevealedCode[] }
-  | { readonly ok: false; readonly error: 'invalid' | 'forbidden' | 'not_found' | 'failed' }
+  | { readonly ok: false; readonly error: TablesErrorCode }
 
 /**
  * The tab with the revealed codes drawn in: each card whose `codeKey` has a code gets its address
@@ -221,7 +236,7 @@ export function withRevealed(
 export type TablesErrorCode =
   /** The input is not what the action takes. */
   | 'invalid'
-  /** Only owners and admins may do this. */
+  /** The person's role does not include this. */
   | 'forbidden'
   /** The table, area or venue is not there (any more). */
   | 'not_found'

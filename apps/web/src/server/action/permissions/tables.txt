@@ -1,0 +1,19 @@
+createAllCodesAction | codes.create | src/server/tables/actions.ts
+createAreaAction | tables.area_edit | src/server/tables/actions.ts
+createTableAction | tables.table_edit | src/server/tables/actions.ts
+deleteAreaAction | tables.area_delete | src/server/tables/actions.ts
+deleteTableAction | tables.table_delete | src/server/tables/actions.ts
+issueCodeAction | codes.create or codes.replace | src/server/tables/actions.ts
+linkTableAction | tables.pos_tables | src/server/tables/tag-actions.ts
+moveAreaAction | tables.area_edit | src/server/tables/actions.ts
+moveTableAction | tables.table_edit | src/server/tables/actions.ts
+removeGoneTablesAction | tables.pos_tables | src/server/tables/tag-actions.ts
+renameAreaAction | tables.area_edit | src/server/tables/actions.ts
+renameTableAction | tables.table_edit | src/server/tables/actions.ts
+revealCodesAction | codes.see | src/server/tables/actions.ts
+setAreaHiddenAction | tables.area_edit | src/server/tables/actions.ts
+setMenuRouteAction | menu.menu_route | src/server/tables/actions.ts
+setTableHiddenAction | tables.table_edit | src/server/tables/actions.ts
+setTableNumberAction | tables.table_edit | src/server/tables/actions.ts
+setTableTagAction | tables.payment_table | src/server/tables/tag-actions.ts
+turnOffCodeAction | codes.replace | src/server/tables/actions.ts

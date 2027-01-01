@@ -8,8 +8,7 @@
 //    code must still be the table's and the table must still have a guest page (`code_retired`);
 //    for a located guest command, the sitting its location pass names must still be the table's
 //    open sitting (`location_needed`, #76);
-// 4. the permission, read in the same transaction, and for a command whose proof is `asked`, the
-//    permission that proof names;
+// 4. the permission, read in the same transaction;
 // 5. `not_built` for a command whose ticket hasn't built it;
 // 6. the repeat check: the order row's ring of action ids, or the sent order made by the same
 //    action id; a repeat gets the first answer. Then the tap's age (`stale_action`) and, for an
@@ -47,7 +46,7 @@ import { readModules, type VenueModule } from '../modules'
 import { serviceDate } from '../service-day'
 import { ORDER_CHANGES_PER_MINUTE } from '../table-order'
 import { standingIn } from './access'
-import { askForProof, proofOfCommand } from './access/passed'
+import { proofOfCommand } from './access/passed'
 import { actionsSince, findInRing, pushToRing } from './action-ring'
 import {
   isFreshSignIn,
@@ -336,17 +335,6 @@ export async function executeCommand(
       }
 
       const proves = definition.provesOf?.(parsed.data) ?? definition.proves
-      const asked =
-        proves?.asked === true
-          ? await askForProof(tx, proves.key, venue.id, {
-              tenantId: context.tenantId,
-              actor: context.actor,
-              signedInAt: context.signedInAt,
-              now,
-            })
-          : null
-      if (asked?.ok === false) throw new Refusal(refused(actionId, asked.code))
-
       if (definition.handle === null) throw new Refusal(refused(actionId, 'not_built'))
 
       // The person's own session on a shared device keeps going while they work (D141 12.11,
@@ -398,7 +386,6 @@ export async function executeCommand(
             key,
             { tenantId: context.tenantId, venueId: venue.id },
             context.actor,
-            asked?.can,
           ),
         sealPublicKey: options.sealPublicKey ?? null,
         pinPepper: options.pinPepper ?? null,

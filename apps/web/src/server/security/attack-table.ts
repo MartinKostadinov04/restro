@@ -1102,15 +1102,20 @@ export const ATTACKS: readonly Attack[] = [
   },
   {
     action: 'issueCodeAction',
-    call: (v) => tables.issueCodeAction({ tableId: v.venues[0].table }),
+    call: (v) => tables.issueCodeAction({ venueId: v.venues[0].id, tableId: v.venues[0].table }),
   },
   {
     action: 'turnOffCodeAction',
-    call: (v) => tables.turnOffCodeAction({ tableId: v.venues[0].table }),
+    call: (v) => tables.turnOffCodeAction({ venueId: v.venues[0].id, tableId: v.venues[0].table }),
   },
   {
     action: 'renameTableAction',
-    call: (v) => tables.renameTableAction({ tableId: v.venues[0].table, label: 'attack' }),
+    call: (v) =>
+      tables.renameTableAction({
+        venueId: v.venues[0].id,
+        tableId: v.venues[0].table,
+        label: 'attack',
+      }),
   },
   {
     action: 'createAreaAction',
@@ -2859,6 +2864,24 @@ export const MIXED: readonly Attack[] = [
     action: 'revealCodesAction',
     call: (v, a) =>
       tables.revealCodesAction({ venueId: a.venues[0].id, tableIds: [v.venues[0].table] }),
+  },
+  {
+    action: 'issueCodeAction',
+    call: (v, a) => tables.issueCodeAction({ venueId: a.venues[0].id, tableId: v.venues[0].table }),
+  },
+  {
+    action: 'turnOffCodeAction',
+    call: (v, a) =>
+      tables.turnOffCodeAction({ venueId: a.venues[0].id, tableId: v.venues[0].table }),
+  },
+  {
+    action: 'renameTableAction',
+    call: (v, a) =>
+      tables.renameTableAction({
+        venueId: a.venues[0].id,
+        tableId: v.venues[0].table,
+        label: 'attack',
+      }),
   },
   {
     action: 'renameAreaAction',

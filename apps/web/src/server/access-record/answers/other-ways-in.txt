@@ -247,7 +247,7 @@ table.new_guests | from staff | tables.open_close; no PIN on a tablet
 table.open | from staff | tables.open_close; no PIN on a tablet
 table.resume | from staff | tables.resume
 table.set_tag | from staff | settings.payment_tables; a fresh sign-in
-table_code.reissue | from staff | settings.codes
+table_code.reissue | from staff | settings.codes; a fresh sign-in
 table_code.reveal | from staff | settings.codes
 tables.close_all | from staff | tables.open_close
 tables.open_all | from staff | tables.open_close

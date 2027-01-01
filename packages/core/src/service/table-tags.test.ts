@@ -9,6 +9,7 @@ import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { hasDatabase } from '../apply/test-database'
+import { MODULES_BEFORE_THE_SWITCH } from '../modules'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import { applyService, readTonight, type ServiceCommand } from './index'
@@ -251,6 +252,31 @@ describe.skipIf(!hasDatabase)('table tags (as the restro_app role)', () => {
       }
       expect(await rowOf(tableId)).toMatchObject({ tag: 'guest', code })
       await accepted({ type: 'table.close', tableId })
+    })
+
+    it('tags tables whatever the venue’s modules, where the payment mark is ordering’s (D155, D194)', async () => {
+      const tableId = table(3)
+      const switchOrdering = (ordering: boolean) =>
+        world.owner.query(
+          "update restro.venues set settings = jsonb_set(settings, '{modules}', $2::jsonb) where id = $1",
+          [world.venueId, JSON.stringify({ ...MODULES_BEFORE_THE_SWITCH, ordering })],
+        )
+      await switchOrdering(false)
+      try {
+        for (const tag of ['not_assigned', 'guest'] as const) {
+          expect(await accepted({ type: 'table.set_tag', tableId, tag })).toMatchObject({
+            changed: true,
+          })
+        }
+        expect(
+          await run({ type: 'table.set_tag', tableId, tag: 'payment' }, user(managerId)),
+        ).toMatchObject({ code: 'permission_denied' })
+        expect(
+          await run({ type: 'table.mark_payment', tableId, isPaymentTable: true }),
+        ).toMatchObject({ code: 'module_off' })
+      } finally {
+        await switchOrdering(true)
+      }
     })
   })
 })

@@ -3,9 +3,9 @@
 // The Table manager (briefs S3-07, S5; D94, D95, D194): at a venue made by hand, the venue's areas
 // as sections, each with its tables as a grid of cards, the menu each area and table shows, and
 // the card that says where the codes lead; at a venue a POS serves, the tables the POS lists,
-// grouped by bar, each with a tag (table-manager.tsx). An index of the areas at the top jumps to each (screen review 11-18, S14). Owners and
-// admins see, create, change, turn off and print codes and edit areas, tables and menus; everyone
-// else reads the tables and menus, without codes (S25). On a venue with a till the areas and tables are the
+// grouped by bar, each with a tag (table-manager.tsx). An index of the areas at the top jumps to each (screen review 11-18, S14). Every
+// control asks for its own permission (D212): somebody who holds none of them reads the tables and
+// menus, without codes (S25). On a venue with a till the areas and tables are the
 // till's (renamed, reordered and hidden here); on a venue made by hand the owner makes them. The
 // data comes from the server component (tables-tab.tsx); every change is a server action that
 // refreshes it. The codes themselves come from the worker once the page is up (use-revealed-codes).
@@ -29,6 +29,7 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { TillLabelProvider } from '@/fields/till-label'
+import { canOf } from '@/lib/held'
 import { createAllCodesAction } from '@/server/tables/actions'
 import { type TablesView, withRevealed } from '@/server/tables/view'
 import { PayingFlag } from '@/service/paying-flag'
@@ -207,18 +208,16 @@ function Panel({ view: given }: { view: TablesView }) {
     tableCount: hall.tables.length,
   }))
   const live = view.menus.find((menu) => menu.live)
-  const canAddAreas = view.canManage && !view.fromTill
-  // Codes are drawn only for owners and admins (#70): everyone else gets no code, no print sheet
-  // and no address card, and one line that says so (S25).
-  const seesCodes = view.canManage
+  const can = canOf(view.held)
+  const canAddAreas = can('tables.area_edit') && !view.fromTill
+  // Codes are drawn only for somebody who may see them (#70): everyone else gets no code, no print
+  // sheet and no address card, and one line that says so (S25).
+  const seesCodes = can('codes.see')
   // At a POS venue the tag gives a table its code, so "Create the missing codes" is not offered.
   const tagged = view.tags !== null
-  const missing = tagged ? 0 : missingCodes(view)
+  const missing = tagged || !can('codes.create') ? 0 : missingCodes(view)
   // One primary action: the missing codes while there are any, else the print sheet (R1).
   const printPrimary = seesCodes && missing === 0
-
-  const payment =
-    view.paying === null ? null : { canMark: view.paying.canMark, email: view.paying.email }
 
   return (
     <div className="space-y-8" data-testid="tables-tab">
@@ -240,12 +239,12 @@ function Panel({ view: given }: { view: TablesView }) {
             {t('summary', { total: view.guestTotal, coded: view.coded })}
           </p>
           {seesCodes ? null : (
-            <p className="mt-2 text-sm text-muted-foreground" data-testid="tables-read-only">
-              <span data-testid="tables-codes-hidden">{t('codesOwnersOnly')}</span> {t('readOnly')}
+            <p className="mt-2 text-sm text-muted-foreground" data-testid="tables-codes-hidden">
+              {t('codesOwnersOnly')}
             </p>
           )}
         </div>
-        {seesCodes && (missing > 0 || view.coded > 0) ? (
+        {missing > 0 || (seesCodes && view.coded > 0) ? (
           <div className="flex flex-wrap items-center gap-2">
             {missing > 0 ? (
               <Button type="button" disabled={pending} onClick={createAll} data-testid="create-all">
@@ -254,7 +253,7 @@ function Panel({ view: given }: { view: TablesView }) {
               </Button>
             ) : null}
             {/* No sheet to print before a code exists, so no button either (R2). */}
-            {view.coded > 0 ? (
+            {seesCodes && view.coded > 0 ? (
               <Button asChild variant={printPrimary ? 'default' : 'outline'}>
                 <a
                   href={venuePath(view.venueId, 'tables-print')}
@@ -294,11 +293,11 @@ function Panel({ view: given }: { view: TablesView }) {
               index={index}
               count={view.halls.length}
               venueId={view.venueId}
-              canManage={view.canManage}
+              can={can}
               fromTill={view.fromTill}
               menus={view.menus}
               areas={areas}
-              payment={payment}
+              payment={view.paying}
               payFirst={view.payFirst}
             />
           ))}

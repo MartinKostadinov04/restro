@@ -20,16 +20,14 @@ export function payingFlagOf(
   stopped: CardsStopped,
   who: {
     readonly source: string | null
-    readonly held: readonly string[] | ReadonlySet<string>
-    readonly device: boolean
+    readonly canReconnect: boolean
   },
 ): PayingFlagView {
-  const held = new Set(who.held)
   return {
     state: stopped.problem,
     provider: providerDisplayName(stopped.providerKind),
     source: who.source,
-    canReconnect: !who.device && held.has('settings.connect_payments'),
+    canReconnect: who.canReconnect,
   }
 }
 

@@ -72,12 +72,6 @@ describe('the address card (D94)', () => {
     expect((screen.getByTestId('open-test-link') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('looks the same to a member who may not manage codes', () => {
-    renderWithIntl(<QrAddressCard view={view({ canManage: false })} />)
-    expect(screen.getByTestId('qr-address').textContent).toBe('http://localhost:3000/t/<code>')
-    expect(screen.getByTestId('open-test-link')).toBeTruthy()
-  })
-
   it('reads in Bulgarian', () => {
     renderWithIntl(<QrAddressCard view={view()} />, { locale: 'bg' })
     expect(screen.getByText('Адрес в кодовете')).toBeTruthy()

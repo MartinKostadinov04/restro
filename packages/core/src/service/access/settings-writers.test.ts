@@ -209,7 +209,7 @@ describe.skipIf(!hasDatabase)(
     const jobProof = (key: VenueKey, venueId: string, reason: JobReason) => {
       const { tenantId } = world
       const at = { tenantId, venueId }
-      return proofOfCommand({ key, reason }, key, at, { kind: 'system' }, undefined) as Can<never>
+      return proofOfCommand({ key, reason }, key, at, { kind: 'system' }) as Can<never>
     }
     const run = (write: Write, given: Given, venueId: string) =>
       withTenantWrite(world.app, world.tenantId, (tx) => write(tx, given, venueId))

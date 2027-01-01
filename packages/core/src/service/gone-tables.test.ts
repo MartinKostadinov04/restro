@@ -12,6 +12,7 @@ import { seedAuthority } from '../access/seed-authority'
 import { archivedCodeFiles } from '../apply/pos-tables'
 import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
+import { newId } from '../ids'
 import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
@@ -321,9 +322,16 @@ describe.skipIf(!hasDatabase)('gone tables and the link (as the restro_app role)
       if (!made.ok) throw new Error('table refused')
       const theirs = made.table.id as `tb_${string}`
       const busy = await world.owner.connect()
+      const sitting = newId('st')
+      await world.owner.query(
+        `insert into restro.sittings (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+         values ($1, $2, $3, $4, current_date, 'one', 'restro', 'system', 'test-seed')`,
+        [sitting, world.tenantId, venue.id, theirs],
+      )
       try {
         await busy.query('begin')
         await busy.query('select id from restro.tables where id = $1 for update', [theirs])
+        await busy.query('select id from restro.sittings where id = $1 for update', [sitting])
         for (const [tableId, toTableId] of [
           [table(5), theirs],
           [theirs, table(6)],
