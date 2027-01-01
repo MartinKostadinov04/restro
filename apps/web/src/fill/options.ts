@@ -1,0 +1,168 @@
+// The names of an item's single options in a cell of a file, one cell for each language (D220).
+// Pure, and shared: the page asks about the cells it finds here (`./options-question`), and the server
+// reads them again, so a name is never on an option nobody matched it with, however the upload was
+// sent. Which options there are is the POS's; a file only names them.
+import { LOCALES, type Locale } from '@restro/core'
+
+import {
+  FILL_LIMITS,
+  type FillKey,
+  type FillList,
+  type FillListOption,
+  type FillMatched,
+  type FillRow,
+} from './rows'
+
+/** The cell of a row that names the options in a language. */
+export const optionsCell = (language: Locale) => `options.${language}` as const
+
+/** What stands between the names in a list Restro writes, and what alone is read: "0,5 L" is a name. */
+const BETWEEN = ';'
+
+/** A name on one line, without what nobody sees; '' when there is nothing else in it. */
+export function tidyName(name: string): string {
+  const shown = name.normalize('NFC').replace(/[\u200B\u2060\uFEFF\u00AD]/gu, '')
+  return /^[\s\p{C}]*$/u.test(shown) ? '' : shown.replace(/\s+/gu, ' ').trim()
+}
+
+/**
+ * The names of a cell in their places; '' = a place left empty on purpose, as Restro's own list
+ * prints an option without a name. What is empty at the end is nobody's place.
+ */
+export function readNames(cell: string | undefined): string[] {
+  const names = (cell ?? '').split(BETWEEN).map(tidyName)
+  return names.slice(0, names.findLastIndex((name) => name !== '') + 1)
+}
+
+/**
+ * The names of an item's options as a cell, in the order of the POS; undefined = none has one, or a
+ * name has a semicolon in it and can't be read back.
+ */
+export function writeNames(names: readonly (string | undefined)[]): string | undefined {
+  const all = names.map((name) => tidyName(name ?? ''))
+  if (all.every((name) => name === '') || all.some((name) => name.includes(BETWEEN)))
+    return undefined
+  return all.join(`${BETWEEN} `).trim()
+}
+
+/** A cell that is longer is not used at all. */
+export const optionsFit = (cell: string): boolean => cell.trim().length <= FILL_LIMITS.optionsLength
+
+/** What a cell says of an item's options. */
+export type FillCellNames =
+  /** One place for each option, in the POS's order; '' = no name for it. */
+  | { readonly kind: 'placed'; readonly names: readonly string[] }
+  /** As many names as there are options it is not: a person says which is which. */
+  | {
+      readonly kind: 'differs'
+      readonly names: readonly string[]
+      /** Its places, one left empty between two names counted too. */
+      readonly places: number
+    }
+
+/** `held`: the cell as Restro would print it today, which given back untouched asks nothing. */
+export function namesIn(cell: string, options: number, held: string | undefined): FillCellNames {
+  const names = readNames(cell)
+  const now = readNames(held)
+  const untouched = names.length === now.length && names.every((name, at) => name === now[at])
+  return names.length === options || (untouched && names.length < options)
+    ? { kind: 'placed', names: [...names, ...Array(options - names.length).fill('')] }
+    : { kind: 'differs', names: names.filter((name) => name !== ''), places: names.length }
+}
+
+/**
+ * The name of each option by a person's answer, in the order of `options`; null when the answer is
+ * not about exactly these options and these names, each name at most once.
+ */
+export function matchedNames(
+  names: readonly string[],
+  options: readonly string[],
+  matched: FillMatched[number] | undefined,
+): readonly string[] | null {
+  if (matched === undefined || matched.options.length !== options.length) return null
+  const nameOf = new Map(matched.options.map(({ id, name }) => [id, name]))
+  const given = matched.options.flatMap(({ name }) => (name === null ? [] : [name]))
+  if (new Set(given).size !== given.length || given.some((at) => names[at] === undefined))
+    return null
+  if (!options.every((id) => nameOf.has(id))) return null
+  return options.map((id) => names[nameOf.get(id) ?? -1] ?? '')
+}
+
+// --- the step "Words" ----------------------------------------------------------------------------
+
+/** A cell of an item with more or fewer names than it has options. */
+export interface FillOptionsQuestion {
+  /** One for the same cell of the same item: another file, or another column, asks again. */
+  readonly key: string
+  readonly language: Locale
+  readonly names: readonly string[]
+  /** How many the file has: more than `names` where a place between two is empty. */
+  readonly places: number
+}
+
+/** An item whose options a person matches, or leaves as they are. */
+export interface FillOptionsItem {
+  readonly itemId: string
+  readonly name: string
+  readonly options: readonly FillListOption[]
+  readonly questions: readonly FillOptionsQuestion[]
+}
+
+/** What a person said so far: of a question, the name of each option by its place, null = no name. */
+export type FillOptionsSaid = ReadonlyMap<string, ReadonlyMap<string, number | null>>
+
+/** The items of the rows that are used whose numbers differ. One without options has none to match. */
+export function optionsIn(
+  rows: readonly { readonly itemId: string; readonly cells: FillRow }[],
+  { items, languages }: Pick<FillList, 'items' | 'languages'>,
+  may: (column: FillKey) => boolean,
+): FillOptionsItem[] {
+  const itemOf = new Map(items.map((item) => [item.code, item]))
+  return rows.flatMap(({ itemId, cells }): FillOptionsItem[] => {
+    const item = itemOf.get(itemId)
+    const options = item?.option_list ?? []
+    if (item === undefined || options.length === 0) return []
+    const questions = LOCALES.flatMap((language): FillOptionsQuestion[] => {
+      const column = optionsCell(language)
+      const cell = cells[column]
+      if (cell === undefined || !languages.includes(language) || !may(column)) return []
+      if (!optionsFit(cell)) return []
+      const said = namesIn(cell, options.length, item[column])
+      if (said.kind === 'placed' || said.names.length === 0) return []
+      const { names, places } = said
+      return [{ key: JSON.stringify([itemId, language, names]), language, names, places }]
+    })
+    return questions.length === 0 ? [] : [{ itemId, name: item.name ?? '', options, questions }]
+  })
+}
+
+/** Every name has its option, or every option its answer. */
+export function questionSettled(
+  { key, names }: FillOptionsQuestion,
+  options: readonly FillListOption[],
+  said: FillOptionsSaid,
+): boolean {
+  const own = said.get(key)
+  const given = [...(own?.values() ?? [])].filter((name) => name !== null).length
+  return given === names.length || options.every(({ id }) => own?.has(id))
+}
+
+/** What goes with a row: 'leave' = its options stay as they are, whatever its cells say. */
+export function matchedFor(
+  { options, questions }: FillOptionsItem,
+  said: FillOptionsSaid,
+): FillMatched {
+  return questions.flatMap((question) =>
+    questionSettled(question, options, said)
+      ? [
+          {
+            language: question.language,
+            options: options.map(({ id }) => ({
+              id,
+              name: said.get(question.key)?.get(id) ?? null,
+            })),
+          },
+        ]
+      : [],
+  )
+}

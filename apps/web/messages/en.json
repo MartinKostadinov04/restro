@@ -4661,7 +4661,7 @@
   "fill": {
     "button": "Fill in from a file",
     "title": "Fill in from a file",
-    "intro": "Add names, descriptions, translations, alcohol %, portions and pictures to many items at once, and name your sections. Prices stay as they are, and nothing is moved.",
+    "intro": "Add names, names of options, descriptions, translations, alcohol %, allergens, labels and tags, portions and pictures to many items at once, and name your sections. Prices stay as they are, and nothing is moved.",
     "stepFiles": "Files",
     "stepMatch": "What is what",
     "stepChoose": "Which items",
@@ -4709,7 +4709,8 @@
       "section_name": "Section name, {language}",
       "sectionFinds": "Section (finds the section)",
       "allergens": "Allergens",
-      "labels": "Labels and tags"
+      "labels": "Labels and tags",
+      "options": "Options, {language}"
     },
     "swapped": "The two swapped places.",
     "showAll": "Show all {count}",
@@ -4769,7 +4770,7 @@
       "section": "Section",
       "name": "Name",
       "price": "Price",
-      "guide": "Fill in the empty values for each item. Keep code, section, name and price as they are. Leave a value empty when you are not sure. Write a portion as a number and a unit: g, kg, ml, cl, l or pcs. Do not add items or fields. picture is the name of a picture file. alt describes the picture for a person who can't see it.",
+      "guide": "Fill in the empty values for each item. Keep code, section, name and price as they are. Leave a value empty when you are not sure. Write a portion as a number and a unit: g, kg, ml, cl, l or pcs. Do not add items or fields. picture is the name of a picture file. alt describes the picture for a person who can't see it. Separate several allergens, labels or tags with a semicolon.",
       "picture_now": "Has a picture",
       "yes": "yes",
       "no": "no"
@@ -4814,6 +4815,11 @@
     "goesAway": "Goes away: {list}",
     "undonePart": "Partly undone",
     "sectionRowsHint": "Which section of the menu each row is about.",
-    "noSection": "No section is called that."
+    "noSection": "No section is called that.",
+    "numbersDiffer": "The numbers differ",
+    "optionsDiffer": "{source} has {options}, your file has {names}. Say which is which.",
+    "nameInFile": "Name in your file",
+    "noOptionName": "No name",
+    "leaveOptions": "Leave this item's options as they are"
   }
 }

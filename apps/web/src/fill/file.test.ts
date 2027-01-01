@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import { rowsOfTable, suggestColumns } from './columns'
 import { FILL_COLUMNS, type FillTable, fillFileName } from './file'
+import { readNames } from './options'
 import { readFillList } from './read'
 import { FILL_LIMITS, type FillList, type FillListItem, type FillRow } from './rows'
 import { type FillWords, writeFillCsv, writeFillJson } from './write'
@@ -115,8 +116,9 @@ describe('a list written and read back', () => {
     expect(new TextDecoder().decode(bytes)).toBe(
       'H [code];H [section];H [name];H [price];H [menu_name.bg_BG];H [menu_name.en_US];H [abv];' +
         'H [description.bg_BG];H [description.en_US];' +
-        'H [portion];H [allergens];H [labels];H [picture_now];H [picture];H [alt.bg_BG];H [alt.en_US]\r\n' +
-        'nd_one;Несортирани;\'=1+1;;;;;"\'\'-не; ""да""\r\nред";;;;;да;;;\r\n',
+        'H [portion];H [options_now];H [options.bg_BG];H [options.en_US];' +
+        'H [allergens];H [labels];H [picture_now];H [picture];H [alt.bg_BG];H [alt.en_US]\r\n' +
+        'nd_one;Несортирани;\'=1+1;;;;;"\'\'-не; ""да""\r\nред";;;;;;;;да;;;\r\n',
     )
   })
 
@@ -132,6 +134,9 @@ describe('a list written and read back', () => {
       'description.bg_BG',
       'description.en_US',
       'portion',
+      'options_now',
+      'options.bg_BG',
+      'options.en_US',
       'allergens',
       'labels',
       'picture_now',
@@ -188,6 +193,33 @@ describe('a list written and read back', () => {
     const named = item({ name: 'Кола', pos_name: 'КОЛА 0.33', 'menu_name.bg_BG': 'Кола' })
     const table = await tableOf(writeFillCsv({ ...list, items: [named] }, WORDS))
     expect(rowsOf(table)).toMatchObject([{ name: 'КОЛА 0.33', 'menu_name.bg_BG': 'Кола' }])
+  })
+
+  it('prints the options of the POS to read, and our names of them in a cell that reads back', async () => {
+    const options = ['Малка', 'Средна; 0,5 л', 'Голяма'].map((name, at) => ({
+      id: `nd_${at}`,
+      groupId: 'nd_size',
+      name,
+    }))
+    const written = item({ name: 'Кола', option_list: options, 'options.en_US': 'Small; ; Large' })
+    for (const bytes of [
+      writeFillCsv({ ...list, items: [written] }, WORDS),
+      writeFillJson({ ...list, items: [written] }, WORDS),
+    ]) {
+      const table = await tableOf(bytes)
+      const at = table.headings.findIndex((heading) => heading.includes('options_now'))
+      expect(table.rows[0]?.[at]).toBe('Малка; Средна, 0,5 л; Голяма')
+      // What is only read is no cell of the row.
+      expect(rowsOf(table)).toEqual([
+        {
+          code: 'nd_one',
+          section: 'Несортирани',
+          name: 'Кола',
+          'options.en_US': 'Small; ; Large',
+        },
+      ])
+      expect(readNames(rowsOf(table)[0]?.['options.en_US'])).toEqual(['Small', '', 'Large'])
+    }
   })
 
   it('takes the mark off in our own list only, however Excel saved it again', async () => {

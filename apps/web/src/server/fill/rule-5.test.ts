@@ -29,6 +29,7 @@ const OPTIONS: Omit<FillOptions, 'replace'> = {
 const WRITABLE = {
   item: ['name', 'abv', 'description', 'portion', 'allergens', 'dietary', 'tags', 'image'],
   section: ['title'],
+  option: ['name'],
 }
 /** What sells, shows, prices or hides something, on any kind of node. */
 const GUARDED = [
@@ -60,6 +61,13 @@ const on = (nodeType: FillItem['nodeType'], linkedToTill: boolean): FillItem => 
   nodeType,
   linkedToTill,
   layers: {},
+  options: ['nd_small', 'nd_large'].map((id) => ({
+    id,
+    groupId: 'nd_size',
+    linkedToTill,
+    name: {},
+    groupName: {},
+  })),
 })
 
 it('no kind of information names a price, a sale state or what is shown', () => {
@@ -76,6 +84,7 @@ it('no kind of information names a price, a sale state or what is shown', () => 
 
 it('no file writes anything but the values of the kinds', () => {
   let written = 0
+  let named = 0
   fc.assert(
     fc.property(
       table,
@@ -88,9 +97,11 @@ it('no file writes anything but the values of the kinds', () => {
         const meanings = suggestColumns(given.headings, LANGUAGES, list)
         for (const row of rowsOfTable(given, meanings)) {
           const options = { ...OPTIONS, replace }
-          for (const { fieldKey, writes } of planFill(on(nodeType, linked), row, options).fields) {
-            expect(WRITABLE[nodeType]).toContain(fieldKey)
+          const { fields } = planFill(on(nodeType, linked), row, options)
+          for (const { fieldKey, optionId, writes } of fields) {
+            expect(WRITABLE[optionId === undefined ? nodeType : 'option']).toContain(fieldKey)
             written += writes.length
+            if (optionId !== undefined) named += 1
           }
         }
       },
@@ -99,6 +110,7 @@ it('no file writes anything but the values of the kinds', () => {
   )
   // Not for want of anything to write.
   expect(written).toBeGreaterThan(50)
+  expect(named).toBeGreaterThan(10)
 })
 
 it('a row that names a guarded value itself is no row, past the browser too', () => {

@@ -20,6 +20,7 @@ import {
   type FillTextKind,
   filledFields,
   findField,
+  type ItemOption,
   isTillSource,
   LOCALES,
   type Locale,
@@ -32,10 +33,20 @@ import {
   VENUE_MENU_TEMPLATE,
 } from '@restro/core'
 
+import { pickLocalized } from '@/fields/localized'
+import {
+  matchedNames,
+  namesIn,
+  optionsCell,
+  optionsFit,
+  tidyName,
+  writeNames,
+} from '@/fill/options'
 import {
   FILL_LIMITS,
   type FillCell,
   type FillKey,
+  type FillMatched,
   type FillRow,
   type FillSettled,
   type FillTag,
@@ -49,7 +60,7 @@ import {
   wordsFit,
 } from '@/fill/words'
 import { type LayerView, layerMap, layerView } from '../item-sheet/layers'
-import { type Plan, type PlannedWrite, planFieldSave } from '../item-sheet/plan'
+import { ourText, type Plan, type PlannedWrite, planFieldSave, shownText } from '../item-sheet/plan'
 import { parsePercent, parsePortion, percentText, portionText } from './portion'
 
 /** What a row can be about. */
@@ -62,6 +73,18 @@ export interface FillItem {
   readonly linkedToTill: boolean
   /** By the key of each field a file can fill in on it. */
   readonly layers: Readonly<Record<string, LayerView>>
+  /** Its options, group by group in the POS's order; undefined = it has none. */
+  readonly options?: readonly FillItemOption[]
+}
+
+/** What the planner reads of an option. */
+export interface FillItemOption {
+  readonly id: string
+  readonly groupId: string
+  readonly linkedToTill: boolean
+  readonly name: LayerView
+  /** The heading of its group. */
+  readonly groupName: LayerView
 }
 
 /**
@@ -80,6 +103,8 @@ export interface FillOptions {
   readonly tags: readonly FillTag[]
   /** What the person said the row's unknown words of allergens mean. */
   readonly settled: readonly FillSettled[]
+  /** What they said the names of its options are for, where the numbers differ. */
+  readonly matched?: 'leave' | FillMatched | undefined
   /** Of "Labels and tags", which the person may fill in. */
   readonly may: MayFill
 }
@@ -103,6 +128,10 @@ export type FillRefusal =
   | 'no_own_picture'
   /** Words of allergens nobody settled. The server refuses the rows before it comes to this. */
   | 'not_settled'
+  /** More or fewer names than the item has options, and nobody has said which is which. */
+  | 'options_differ'
+  /** Somebody said which is which of other options than the item has now. */
+  | 'options_changed'
 
 /** Why some words of a cell are left out, while the rest of it goes in. */
 export type FillWordsRefusal = 'dietary_not_allowed' | 'tags_not_allowed' | 'new_tags_not_allowed'
@@ -120,7 +149,16 @@ export interface FillListChange {
   readonly goes: readonly FillListWord[]
 }
 
-/** What becomes of one filled cell. Texts, portions and numbers as they print; a picture as its asset id; a list in `list`. */
+/** The name one option gets. */
+export interface FillOptionChange {
+  /** What the option is called, and its group where the item has several; undefined = nothing. */
+  readonly option: string | undefined
+  readonly group?: string
+  readonly now: string | null
+  readonly after: string
+}
+
+/** What becomes of one filled cell. Texts, portions and numbers as they print; a picture as its asset id; a list in `list`, and the names of options in `names`, those that change alone. */
 export type FillAnswer =
   | {
       readonly cell: FillCell
@@ -130,6 +168,7 @@ export type FillAnswer =
       /** What the file says; null = a picture that has no asset yet. */
       readonly after: string | null
       readonly list?: FillListChange
+      readonly names?: readonly FillOptionChange[]
     }
   | { readonly cell: FillCell; readonly answer: 'unusable'; readonly reason: FillRefusal }
   | {
@@ -145,28 +184,48 @@ export interface FillPlan {
   /** The fields to write, each with at least one write. */
   readonly fields: readonly {
     readonly fieldKey: string
+    /** The option it is a field of; undefined = the item's or the section's own. */
+    readonly optionId?: string
     readonly writes: readonly PlannedWrite[]
   }[]
 }
 
 type ImageValue = FieldValueOf<'image'>
 
-function definitionOf(nodeType: FillNodeType, fieldKey: string): FieldDefinition {
+function definitionOf(nodeType: NodeType, fieldKey: string): FieldDefinition {
   const definition = findField(VENUE_MENU_TEMPLATE, nodeType, fieldKey)
   if (definition === undefined) throw new Error(`the template has no ${nodeType} field ${fieldKey}`)
   return definition
 }
 
-/** What the planner reads of an item or section, from a loaded menu or it alone, for `venueScope`. */
+/**
+ * What the planner reads of an item or section, from a loaded menu or it alone, for `venueScope`.
+ * `options`: those the item has (`itemOptions`).
+ */
 export function fillItemOf(
   doc: Pick<MenuDocument, 'values' | 'links'>,
   nodeType: FillNodeType,
   itemId: string,
   venueScope: Scope,
+  options: readonly ItemOption[] = [],
 ): FillItem {
+  const linked = (id: string) =>
+    doc.links.some((link) => link.nodeId === id && isTillSource(link.source))
+  const nameOf = (id: string) => layerView(doc, id, 'name', venueScope)
   return {
     nodeType,
-    linkedToTill: doc.links.some((link) => link.nodeId === itemId && isTillSource(link.source)),
+    linkedToTill: linked(itemId),
+    ...(options.length === 0
+      ? {}
+      : {
+          options: options.map(({ id, groupId }) => ({
+            id,
+            groupId,
+            linkedToTill: linked(id),
+            name: nameOf(id),
+            groupName: nameOf(groupId),
+          })),
+        }),
     layers: Object.fromEntries(
       filledFields(nodeType).map((fieldKey) => [
         fieldKey,
@@ -183,9 +242,12 @@ const contextOf = ({ nodeType, linkedToTill, layers }: FillItem, fieldKey: strin
   layers: layers[fieldKey] ?? {},
 })
 
-/** What the item shows in a field: the resolver's own answer from its layers. */
-function shownIn(item: FillItem, fieldKey: string): ResolvedField {
-  const { definition, linkedToTill, layers } = contextOf(item, fieldKey)
+/** What the item shows in a field. */
+const shownIn = (item: FillItem, fieldKey: string): ResolvedField =>
+  shownOf(contextOf(item, fieldKey))
+
+/** What is shown of a field: the resolver's own answer from its layers. */
+function shownOf({ definition, linkedToTill, layers }: ReturnType<typeof contextOf>) {
   const read = new Map(
     [...layerMap(layers)].filter(([layer]) => readsLayer(definition, linkedToTill, layer)),
   )
@@ -223,13 +285,16 @@ function writesOf(plan: Plan): readonly PlannedWrite[] {
   return plan.writes
 }
 
+/** The texts of the item or the section itself. */
+type FillItemTextKind = Exclude<FillTextKind, 'options'>
+
 /**
  * The cells of a text per language, judged one language at a time, and the texts to use.
  * `refusal`: why no text that differs from what is there can be used.
  */
 function planTexts(
   row: FillRow,
-  { key, cell: read }: FillKind & { readonly key: FillTextKind },
+  { key, cell: read }: FillKind & { readonly key: FillItemTextKind },
   shown: LocalizedText,
   options: FillOptions,
   refusal?: FillRefusal,
@@ -272,7 +337,7 @@ interface FieldPlan {
 /** A field that is a text per language. */
 function planText(
   item: FillItem,
-  kind: FillKind & { readonly key: FillTextKind },
+  kind: FillKind & { readonly key: FillItemTextKind },
   fieldKey: string,
   row: FillRow,
   options: FillOptions,
@@ -536,6 +601,129 @@ function planLabels(
   }
 }
 
+// --- the names of its options ---------------------------------------------------------------------
+
+/** An option's name, as the shared planner takes it. */
+const optionContext = ({ linkedToTill, name }: FillItemOption) => ({
+  definition: definitionOf('option', 'name'),
+  linkedToTill,
+  layers: name,
+})
+
+/** What an option or its group is called: by the POS, else as it shows. */
+function calledIn(layers: LayerView, main: Locale): string | undefined {
+  const pick = (value: unknown) =>
+    pickLocalized(
+      Object.fromEntries(
+        Object.entries((value ?? {}) as LocalizedText).filter(([, text]) => text?.trim()),
+      ),
+      main,
+    )
+  return pick(layers.till?.value) ?? pick(shownText(layers))
+}
+
+/** What the options of an item are called, each with the heading of its group. */
+export const optionsCalled = (
+  options: readonly FillItemOption[],
+  main: Locale,
+): { readonly name: string | undefined; readonly group: string | undefined }[] =>
+  options.map(({ name, groupName }) => ({
+    name: calledIn(name, main),
+    group: calledIn(groupName, main),
+  }))
+
+/** Restro's own names of an item's options in a language, as the list prints them. */
+export const ownNames = (options: readonly FillItemOption[], locale: Locale): string | undefined =>
+  writeNames(options.map(({ name }) => ourText(name)[locale]))
+
+/**
+ * The names of its options, a cell for each language: each goes to the option at its place, or to the
+ * one a person matched it with. A cell that fits neither way is answered as such and writes nothing,
+ * and no place without a name changes an option.
+ */
+function planOptions(
+  { options = [] }: FillItem,
+  row: FillRow,
+  { languages, replace, matched }: FillOptions,
+): { readonly answers: readonly FillAnswer[]; readonly fields: FillPlan['fields'] } {
+  const answers: FillAnswer[] = []
+  const [main = 'bg_BG'] = languages
+  const ids = options.map(({ id }) => id)
+  const shown = options.map(
+    (option) => (shownOf(optionContext(option)).value ?? {}) as LocalizedText,
+  )
+  const used = options.map((): LocalizedText => ({}))
+  const called = optionsCalled(options, main)
+  const several = new Set(options.map(({ groupId }) => groupId)).size > 1
+  for (const locale of matched === 'leave' ? [] : LOCALES) {
+    const cell = optionsCell(locale)
+    const text = row[cell]
+    if (text === undefined) continue
+    const refuse = (reason: FillRefusal) => answers.push({ cell, answer: 'unusable', reason })
+    if (!languages.includes(locale)) {
+      refuse('language_off')
+      continue
+    }
+    if (!optionsFit(text)) {
+      refuse('too_long')
+      continue
+    }
+    const said = namesIn(text, options.length, ownNames(options, locale))
+    // Nothing but separators: an empty cell.
+    if (said.names.every((name) => name === '')) continue
+    const answer =
+      matched === 'leave' ? undefined : matched?.find(({ language }) => language === locale)
+    // An answer is about a cell whose numbers differed: where they no longer do, the item's options
+    // are others than the person saw, and the order alone would put a name on the wrong one.
+    const names =
+      answer !== undefined
+        ? said.kind === 'differs'
+          ? matchedNames(said.names, ids, answer)
+          : null
+        : said.kind === 'placed'
+          ? said.names
+          : undefined
+    if (names === undefined || names === null) {
+      refuse(names === null ? 'options_changed' : 'options_differ')
+      continue
+    }
+    // The person left every name of it out.
+    if (names.every((name) => name === '')) continue
+    if (names.some((name) => name.length > FILL_LIMITS.nameLength)) {
+      refuse('too_long')
+      continue
+    }
+    const changes = names.flatMap((after, at) => {
+      const now = shown[at]?.[locale]?.trim() || null
+      return after === '' || after === tidyName(now ?? '') ? [] : [{ at, now, after }]
+    })
+    if (changes.length === 0) {
+      answers.push({ cell, answer: 'same', now: null, after: null })
+      continue
+    }
+    const some = changes.some(({ now }) => now !== null)
+    answers.push({
+      cell,
+      answer: !some ? 'new' : replace ? 'replaces' : 'kept',
+      now: null,
+      after: null,
+      names: changes.map(({ at, now, after }) => {
+        const { name, group } = called[at] ?? {}
+        return { option: name, ...(several && group ? { group } : {}), now, after }
+      }),
+    })
+    if (some && !replace) continue
+    for (const { at, after } of changes) used[at] = { ...used[at], [locale]: after }
+  }
+  const fields = options.flatMap((option, at) => {
+    const texts = used[at] ?? {}
+    if (Object.keys(texts).length === 0) return []
+    const writes = writesOf(planFieldSave(optionContext(option), { ...shown[at], ...texts }))
+    return writes.length === 0 ? [] : [{ fieldKey: 'name', optionId: option.id, writes }]
+  })
+  return { answers, fields }
+}
+
 /** One field, from the cells of the kinds that fill it in. */
 function planField(
   item: FillItem,
@@ -546,7 +734,8 @@ function planField(
   const kind = FILL_KINDS.find(
     (one: FillKind) => one.of === item.nodeType && one.fields.includes(fieldKey),
   )
-  if (kind === undefined) return { answers: [], writes: [] }
+  // The names of options are fields of the options: `planOptions`.
+  if (kind === undefined || kind.cell === 'options') return { answers: [], writes: [] }
   if (kind.cell === 'picture') return planImage(item, row, options)
   if (kind.cell === 'allergens') return planAllergens(item, row, options)
   if (kind.cell === 'labels') {
@@ -570,10 +759,15 @@ export function planFill(item: FillItem, row: FillRow, options: FillOptions): Fi
     fieldKey,
     ...planField(item, fieldKey, row, options),
   }))
+  const named =
+    item.nodeType === 'item' ? planOptions(item, row, options) : { answers: [], fields: [] }
   return {
-    cells: planned.flatMap(({ answers }) => answers),
-    fields: planned.flatMap(({ fieldKey, writes }) =>
-      writes.length > 0 ? [{ fieldKey, writes }] : [],
-    ),
+    cells: [...planned.flatMap(({ answers }) => answers), ...named.answers],
+    fields: [
+      ...planned.flatMap(({ fieldKey, writes }) =>
+        writes.length > 0 ? [{ fieldKey, writes }] : [],
+      ),
+      ...named.fields,
+    ],
   }
 }

@@ -1,7 +1,8 @@
 'use client'
 
 // The step "Words" (D220): what Restro doesn't know of the allergens, each word once, with a
-// suggestion only where one is close; then the tags the upload would add, and those it leaves out.
+// suggestion only where one is close; then the items with more or fewer names than options; then the
+// tags the upload would add, and those it leaves out.
 // No word becomes an allergen here without a press.
 import { ALLERGENS, type Allergen } from '@restro/core'
 import { ChevronDownIcon } from 'lucide-react'
@@ -17,9 +18,11 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useOptionLabel } from '@/fields/option-label'
 import { cn } from '@/lib/utils'
-
+import type { FillOptionsAnswers } from './draft'
 import { ShowAll, useShowAll } from './list-parts'
 import { Group, Line } from './match-step'
+import type { FillOptionsItem } from './options'
+import { OptionsQuestions } from './options-question'
 import type { FillQuestion, FillWord, FillWordsFound } from './words'
 
 const TALL = 'h-auto min-h-9 whitespace-normal phone:h-auto phone:min-h-11'
@@ -171,6 +174,11 @@ export function WordsStep({
   mayAdd,
   tooMany,
   onSettle,
+  items,
+  named,
+  source,
+  onName,
+  onLeave,
 }: {
   words: FillWordsFound
   answers: ReadonlyMap<string, readonly Allergen[]>
@@ -179,6 +187,12 @@ export function WordsStep({
   /** The file would add more tags than one may: there is no way on. */
   tooMany: boolean
   onSettle: (key: string, allergens: readonly Allergen[] | undefined) => void
+  /** The items whose numbers of options and names differ, and what the person said of them. */
+  items: readonly FillOptionsItem[]
+  named: FillOptionsAnswers
+  source: string
+  onName: (itemId: string, key: string, optionId: string, name: number | null) => void
+  onLeave: (item: FillOptionsItem) => void
 }) {
   const t = useTranslations('fill')
   const wordId = (question: FillQuestion) => `fill-word-${questions.indexOf(question)}`
@@ -205,6 +219,13 @@ export function WordsStep({
           {listed.hidden > 0 ? <ShowAll count={questions.length} onClick={listed.expand} /> : null}
         </Group>
       )}
+      <OptionsQuestions
+        items={items}
+        answers={named}
+        source={source}
+        onName={onName}
+        onLeave={onLeave}
+      />
       <Words
         id="fill-new-tags"
         title={t('newTags')}

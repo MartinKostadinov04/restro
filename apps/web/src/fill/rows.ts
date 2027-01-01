@@ -8,6 +8,8 @@ import {
   type FillFinderKey,
   type FillTextKind,
   fillColumns,
+  idSchema,
+  LOCALES,
   type Locale,
 } from '@restro/core'
 import { z } from 'zod'
@@ -15,7 +17,7 @@ import { z } from 'zod'
 /** What one upload may hold, the rows of both its lists together. A preview and a Save take rows in batches: an action's body is 1 MB. */
 export const FILL_LIMITS = {
   rows: 2000,
-  /** The most columns of a list: Restro's own has fewer than half of them in every language. `fill.tooManyColumns` says the number. */
+  /** The most columns of a list: Restro's own, in every language, has little more than half of them. `fill.tooManyColumns` says the number. */
   columns: 100,
   listBytes: 5 * 1024 * 1024,
   pictures: 500,
@@ -27,6 +29,10 @@ export const FILL_LIMITS = {
   altLength: 300,
   /** The most characters of a cell of allergens, or of labels and tags. */
   wordsLength: 2000,
+  /** The most characters of a cell with the names of an item's options. */
+  optionsLength: 5000,
+  /** The most options of one item a person's answer is about. */
+  options: 500,
   /** The most tags one file adds to the venue's. `fill.tooManyNewTags` says the number. */
   newTags: 100,
   previewRows: 100,
@@ -82,6 +88,35 @@ export const FillSettledSchema = z
   )
   .max(FILL_LIMITS.wordsLength)
 
+/**
+ * What a person said the names of a cell of options belong to, where there are more or fewer than
+ * the item has options: every option of it, with the place of its name among those of the cell.
+ */
+export type FillMatched = readonly {
+  readonly language: Locale
+  readonly options: readonly { readonly id: string; readonly name: number | null }[]
+}[]
+
+/** The answer that goes with a row; 'leave' = the item's options stay as they are. */
+export const FillMatchedSchema = z.union([
+  z.literal('leave'),
+  z
+    .array(
+      z.strictObject({
+        language: z.enum(LOCALES),
+        options: z
+          .array(
+            z.strictObject({
+              id: idSchema('nd'),
+              name: z.int().min(0).max(FILL_LIMITS.optionsLength).nullable(),
+            }),
+          )
+          .max(FILL_LIMITS.options),
+      }),
+    )
+    .max(LOCALES.length),
+])
+
 /** A tag of the venue, with its names in every language. */
 export interface FillTag {
   readonly id: string
@@ -89,6 +124,16 @@ export interface FillTag {
   readonly name: string
   readonly names: readonly string[]
   readonly archived: boolean
+}
+
+/** An option of an item, as the POS has it: what a name in a file is matched with. */
+export interface FillListOption {
+  readonly id: string
+  /** What the POS calls it, else what it is called; undefined = nothing. */
+  readonly name?: string
+  readonly groupId: string
+  /** The heading of its group. */
+  readonly group?: string
 }
 
 /**
@@ -102,6 +147,8 @@ export interface FillListItem extends FillRow {
   readonly pos_name?: string
   /** The item shows a picture today. */
   readonly picture_now: boolean
+  /** Its options, group by group in the POS's order; undefined = it has none. */
+  readonly option_list?: readonly FillListOption[]
   /** Where that picture is read from, for a signed-in person, for a limited time. */
   readonly picture_url?: string
   /** The item's names in every language: what rows and picture files are matched with. */

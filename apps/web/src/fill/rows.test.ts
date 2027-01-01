@@ -14,6 +14,7 @@ describe('a row of the list', () => {
       'abv',
       ...LOCALES.map((locale) => `description.${locale}`),
       'portion',
+      ...LOCALES.map((locale) => `options.${locale}`),
       'allergens',
       'labels',
       'picture',
@@ -49,6 +50,7 @@ describe('a row of the list', () => {
     for (const row of [
       { visible: 'true' },
       { picture_now: 'yes' },
+      { options_now: 'Малка; Голяма' },
       { description: 'no language' },
       { 'description.pl_PL': 'not a language of ours' },
       { portion: 330 },

@@ -14,7 +14,9 @@ import {
   filledFields,
   fillKindOf,
   formatMoney,
+  type ItemOption,
   isLocale,
+  itemOptions,
   LOCALES,
   type Locale,
   type LocalizedText,
@@ -43,12 +45,15 @@ import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import { pickLocalized } from '@/fields/localized'
 import { type FillCandidate, type FillMatch, matchRow } from '@/fill/match'
+import { optionsCell } from '@/fill/options'
 import type {
   FillCell,
   FillKey,
   FillList,
   FillListItem,
+  FillListOption,
   FillListSection,
+  FillMatched,
   FillRow,
   FillSettled,
   FillStoredPicture,
@@ -62,7 +67,14 @@ import { type LayerView, layerView, loadedValues } from '../item-sheet/layers'
 import { ourText } from '../item-sheet/plan'
 import type { SheetLoadedValues } from '../item-sheet/types'
 import { logError } from '../log'
-import { type FillAnswer, type FillNodeType, fillItemOf, planFill } from './plan'
+import {
+  type FillAnswer,
+  type FillNodeType,
+  fillItemOf,
+  optionsCalled,
+  ownNames,
+  planFill,
+} from './plan'
 import { percentText, portionText } from './portion'
 
 /** Which menu of which venue, for which tenant. */
@@ -108,8 +120,12 @@ export interface FillMenu {
   readonly menuSections: readonly FillMenuSection[]
   /** The venue's tags in their order, the archived ones too. */
   readonly tags: readonly FillTag[]
-  /** The stored values of each item and section. */
+  /** The stored values of each item, section, group of options and option. */
   readonly valuesOf: ReadonlyMap<string, MenuDocument['values']>
+  /** Which source each of them comes from. */
+  readonly linksOf: ReadonlyMap<string, MenuDocument['links']>
+  /** The options of each item that has any. */
+  readonly optionsOf: ReadonlyMap<string, readonly ItemOption[]>
 }
 
 /** The texts of a localized value that hold something, in every language. */
@@ -148,6 +164,10 @@ export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
     now: new Date().toISOString(),
   })
 
+  const linksOf = new Map<string, MenuDocument['links'][number][]>()
+  for (const link of doc.links) {
+    linksOf.set(link.nodeId, [...(linksOf.get(link.nodeId) ?? []), link])
+  }
   const valuesOf = new Map<string, MenuDocument['values'][number][]>()
   for (const row of doc.values) {
     const rows = valuesOf.get(row.nodeId)
@@ -219,7 +239,20 @@ export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
       archived,
     })),
     valuesOf,
+    linksOf,
+    optionsOf: itemOptions(doc),
   }
+}
+
+/** One item or section of the menu, as the planner and the list read it: its own values alone. */
+function partOfMenu(menu: FillMenu, id: string, nodeType: FillNodeType) {
+  const options = menu.optionsOf.get(id) ?? []
+  const ids = new Set<string>([id, ...options.flatMap((one) => [one.id, one.groupId])])
+  const doc = {
+    values: [...ids].flatMap((one) => menu.valuesOf.get(one) ?? []),
+    links: [...ids].flatMap((one) => menu.linksOf.get(one) ?? []),
+  }
+  return { doc, options, part: fillItemOf(doc, nodeType, id, menu.venueScope, options) }
 }
 
 const fillTextKey = <P extends 'menu_name' | 'description' | 'alt' | 'section_name'>(
@@ -267,6 +300,28 @@ function wordCells(menu: FillMenu, fields: ResolvedItem['fields']): FillRow {
   }
 }
 
+/** The options of an item, as the POS calls them, and Restro's own names of them in each language. */
+function optionCells(menu: FillMenu, id: string): Partial<FillListItem> {
+  // The menu's other items are not read for one without options.
+  if (!menu.optionsOf.has(id)) return {}
+  const { options = [] } = partOfMenu(menu, id, 'item').part
+  const called = optionsCalled(options, menu.languages[0] ?? 'bg_BG')
+  const list = options.map(({ id: option, groupId }, at): FillListOption => {
+    const { name, group } = called[at] ?? {}
+    return {
+      id: option,
+      groupId,
+      ...(name === undefined ? {} : { name }),
+      ...(group === undefined ? {} : { group }),
+    }
+  })
+  const names = menu.languages.flatMap((locale) => {
+    const text = ownNames(options, locale)
+    return text === undefined ? [] : [[optionsCell(locale), text]]
+  })
+  return { option_list: list, ...Object.fromEntries(names) }
+}
+
 /** The list of the menu, as the file prints it; `withPictures` adds the pictures' addresses. */
 export function fillListOf(menu: FillMenu): FillList {
   const { languages } = menu
@@ -288,6 +343,7 @@ export function fillListOf(menu: FillMenu): FillList {
         ...(typeof abv === 'number' ? { abv: percentText(abv, main) } : {}),
         ...textCells('description', textsOf(fields.description), languages),
         ...(portion ? { portion: portionText(portion) } : {}),
+        ...optionCells(menu, id),
         ...wordCells(menu, fields),
         ...textCells('alt', picture?.alt ?? {}, languages),
         picture_now: Boolean(picture),
@@ -427,6 +483,8 @@ export interface FillRowInput {
   readonly asset?: AssetId | 'pending' | undefined
   /** What the person said the words of its allergens mean that Restro doesn't know. */
   readonly settled?: readonly FillSettled[]
+  /** What they said the names of its options are for; 'leave' = the options stay as they are. */
+  readonly matched?: 'leave' | FillMatched | undefined
   /** "Also replace what is already there", for this row. */
   readonly replace: boolean
 }
@@ -449,6 +507,20 @@ export function allowedCells(
   }
 }
 
+/** An option of an item as a preview showed it: what Save writes its name over. */
+export interface FillLoadedOption {
+  readonly id: string
+  readonly groupId: string
+  readonly name: SheetLoadedValues
+}
+
+/** The options of an item with what each name holds, in the POS's order. */
+export const loadedOptions = (
+  doc: Pick<MenuDocument, 'values'>,
+  options: readonly ItemOption[],
+): FillLoadedOption[] =>
+  options.map(({ id, groupId }) => ({ id, groupId, name: loadedValues(doc, id, 'name') }))
+
 /** What one row would do. */
 export type FillRowPreview =
   | Extract<FillChoice, { kind: 'left_out' }>
@@ -459,7 +531,13 @@ export type FillRowPreview =
       readonly cells: readonly FillAnswer[]
       /** What each field held: what Apply is based on. */
       readonly loaded: Readonly<Record<string, SheetLoadedValues>>
+      /** Its options, when the row names them: the same ones must be there when it is saved. */
+      readonly options?: readonly FillLoadedOption[]
     })
+
+/** Whether a row names the options of its item. */
+export const namesOptions = (cells: FillRow): boolean =>
+  Object.keys(cells).some((key) => fillKindOf(key)?.kind.of === 'option')
 
 /**
  * What `rows` would do to the menu, row by row in their order. A cell the person may not fill in is
@@ -470,28 +548,30 @@ export function previewRows(
   rows: readonly FillRowInput[],
   may: MayFill,
 ): FillRowPreview[] {
-  return rows.map(({ cells: given, itemId: chosen, asset = null, replace, settled = [] }) => {
+  return rows.map((row) => {
+    const { cells: given, itemId: chosen, asset = null, replace, settled = [], matched } = row
     const match = itemOfRow(menu, { cells: given, itemId: chosen })
     if (match.kind === 'left_out') return match
     const { itemId } = match
     const { cells, refused } = allowedCells(given, may)
     const nodeType = typeOnMenu(menu, itemId) ?? 'item'
     // Only this item's values: the layers are looked up field by field, for up to 100 rows.
-    const doc = { ...menu.doc, values: menu.valuesOf.get(itemId) ?? [] }
+    const { doc, options: itsOptions, part } = partOfMenu(menu, itemId, nodeType)
     const item = menu.items.find((candidate) => candidate.id === itemId)
     const section = menu.menuSections.find((candidate) => candidate.id === itemId)
-    const { languages, venueScope, tags } = menu
-    const options = { languages, replace, asset, settled, tags, may }
+    const { languages, tags } = menu
+    const options = { languages, replace, asset, settled, matched, tags, may }
     return {
       ...match,
       item: { name: item?.name ?? section?.name, section: item?.section },
       cells: [
-        ...planFill(fillItemOf(doc, nodeType, itemId, venueScope), cells, options).cells,
+        ...planFill(part, cells, options).cells,
         ...refused.map((cell): FillAnswer => ({ cell, answer: 'unusable', reason: 'not_allowed' })),
       ],
       loaded: Object.fromEntries(
         filledFields(nodeType).map((fieldKey) => [fieldKey, loadedValues(doc, itemId, fieldKey)]),
       ),
+      ...(namesOptions(cells) ? { options: loadedOptions(doc, itsOptions) } : {}),
     }
   })
 }

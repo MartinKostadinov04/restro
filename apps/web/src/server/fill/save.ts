@@ -6,9 +6,11 @@
 import {
   type Actor,
   FILL_KINDS,
+  type FieldDefinition,
   type FillKind,
   fillKindOf,
   findField,
+  itemOptions,
   LOCALES,
   type LocalizedText,
   type NodeId,
@@ -34,11 +36,14 @@ import type { SheetLoadedValues } from '../item-sheet/types'
 import { type FillNodeType, fillItemOf, planFill, wordsRefused } from './plan'
 import {
   allowedCells,
+  type FillLoadedOption,
   type FillMenu,
   type FillRowInput,
   type FillScope,
   itemOfRow,
+  loadedOptions,
   type MayFill,
+  namesOptions,
   previewRows,
   typeOnMenu,
 } from './service'
@@ -51,6 +56,8 @@ export interface FillSaveRow extends Omit<FillRowInput, 'asset'> {
    * writes nothing.
    */
   readonly loaded: Readonly<Partial<Record<string, SheetLoadedValues>>>
+  /** The options it showed, when the row names them: with others, or changed, it writes nothing. */
+  readonly options?: readonly FillLoadedOption[] | undefined
 }
 
 /** Why a row wrote nothing. */
@@ -208,7 +215,11 @@ export async function saveFillRows(
       continue
     }
     // One text may have left two layers of ours at once: its cell is named once.
-    const written = [...new Set(outcome.changes.flatMap((one) => cellsOf(nodeType, one)))]
+    const written = [
+      ...new Set(
+        outcome.changes.flatMap((one) => cellsOf(one.nodeId === itemId ? nodeType : 'option', one)),
+      ),
+    ]
     results.push({ kind: 'saved', itemId, written, ...note })
   }
   return { ok: true, rows: results }
@@ -241,7 +252,7 @@ function planRow(
   held: EnrichmentHeld,
   may: MayFill,
 ) {
-  const { cells, loaded, replace, asset = null, settled = [] } = row
+  const { cells, loaded, replace, asset = null, settled = [], matched } = row
   const { venueScope, languages, tags } = menu
   const filled = new Set(
     Object.keys(cells).flatMap((cell) => {
@@ -253,16 +264,42 @@ function planRow(
     const seen = loaded[fieldKey]
     if (seen === undefined || !sameLoaded(held, { itemId, nodeType }, fieldKey, seen)) return null
   }
-  const { fields } = planFill(fillItemOf(held, nodeType, itemId, venueScope), cells, {
+  const options = itemOptions(held).get(itemId as NodeId) ?? []
+  // By their place a name goes to an option, so these are still the same ones, in the same order.
+  const named = matched !== 'leave' && namesOptions(cells)
+  if (named && !sameOptions(row.options, loadedOptions(held, options))) return null
+  const { fields } = planFill(fillItemOf(held, nodeType, itemId, venueScope, options), cells, {
     languages,
     replace,
     asset,
     settled,
+    matched,
     tags,
     may,
   })
-  return fields.flatMap(({ fieldKey, writes }) =>
-    opsFor(itemId, fieldKey, writes, loaded[fieldKey]),
+  return fields.flatMap(({ fieldKey, optionId, writes }) =>
+    optionId === undefined
+      ? opsFor(itemId, fieldKey, writes, loaded[fieldKey])
+      : opsFor(optionId, fieldKey, writes, row.options?.find(({ id }) => id === optionId)?.name),
+  )
+}
+
+/** Whether an item has the options the preview showed, each in its place and called as it was. */
+function sameOptions(
+  seen: readonly FillLoadedOption[] | undefined,
+  now: readonly FillLoadedOption[],
+): boolean {
+  const definition = findField(VENUE_MENU_TEMPLATE, 'option', 'name')
+  return (
+    definition !== undefined &&
+    seen !== undefined &&
+    seen.length === now.length &&
+    now.every(({ id, groupId, name }, at) => {
+      const before = seen[at]
+      return (
+        before?.id === id && before.groupId === groupId && sameValues(definition, before.name, name)
+      )
+    })
   )
 }
 
@@ -274,15 +311,21 @@ function sameLoaded(
 ): boolean {
   const definition = findField(VENUE_MENU_TEMPLATE, nodeType, fieldKey)
   if (definition === undefined) return false
-  const now = loadedValues(held, itemId, fieldKey)
-  return (['manual', 'override', 'till'] as const).every((layer) =>
-    sameFieldValue(definition, loaded[layer], now[layer]),
-  )
+  return sameValues(definition, loaded, loadedValues(held, itemId, fieldKey))
 }
+
+const sameValues = (
+  definition: FieldDefinition,
+  seen: SheetLoadedValues,
+  now: SheetLoadedValues,
+): boolean =>
+  (['manual', 'override', 'till'] as const).every((layer) =>
+    sameFieldValue(definition, seen[layer], now[layer]),
+  )
 
 /** The cells one change of the changelog stands for. */
 function cellsOf(
-  nodeType: FillNodeType,
+  nodeType: FillNodeType | 'option',
   { fieldKey, oldValue, newValue }: EnrichmentChange,
 ): FillCell[] {
   const kinds = FILL_KINDS.filter(

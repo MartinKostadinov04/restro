@@ -1,0 +1,118 @@
+// The names of options in a cell (D220). Everything here is made up (D190).
+import fc from 'fast-check'
+import { describe, expect, it } from 'vitest'
+
+import { type FillDraft, leaveOptions, nameOption, optionsLeft, withOptions } from './draft'
+import { namesIn, optionsIn, readNames, writeNames } from './options'
+import type { FillListItem, FillListOption } from './rows'
+
+describe('a cell of names', () => {
+  it('is split at a semicolon only', () => {
+    expect(readNames('0,5 L; 1,0 L')).toEqual(['0,5 L', '1,0 L'])
+    expect(readNames('Small/Large, with ice\nor not')).toEqual(['Small/Large, with ice or not'])
+  })
+
+  it('keeps an empty place between two names, and none at the end', () => {
+    expect(readNames('; Large ;;')).toEqual(['', 'Large'])
+    expect(readNames(' ; \u200b ;')).toEqual([])
+    expect(readNames(undefined)).toEqual([])
+  })
+
+  it('reads hidden characters, double spaces and a letter in two parts as the plain name', () => {
+    expect(readNames('\ufeffМалка\u00a0  чаша\u00ad; Cafe\u0301')).toEqual(['Малка чаша', 'Café'])
+    // Cyrillic stays Cyrillic: the name is what a guest reads.
+    expect(readNames('САЛАТА; CAЛATA')).toEqual(['САЛАТА', 'CAЛATA'])
+  })
+
+  it('that Restro wrote reads back in the same places', () => {
+    const name = fc.option(fc.string({ maxLength: 12 }), { nil: undefined })
+    fc.assert(
+      fc.property(fc.array(name, { minLength: 1, maxLength: 12 }), (names) => {
+        const cell = writeNames(names)
+        if (cell === undefined) return
+        // Given back untouched it asks nothing, and every option gets its own name again.
+        const read = namesIn(cell, names.length, cell)
+        expect(read).toMatchObject({ kind: 'placed', names: { length: names.length } })
+        expect(writeNames(read.names)).toBe(cell)
+      }),
+    )
+  })
+
+  it('is not written at all when a name has a semicolon in it, or none has a name', () => {
+    expect(writeNames(['Small; cold', 'Large'])).toBeUndefined()
+    expect(writeNames(['', undefined])).toBeUndefined()
+  })
+})
+
+describe('the items whose numbers differ', () => {
+  const option = (id: string): FillListOption => ({ id, groupId: 'nd_size', name: id })
+  const tea: FillListItem = {
+    code: 'nd_tea',
+    name: 'Tea',
+    names: [],
+    sections: [],
+    picture_now: false,
+    option_list: [option('nd_s'), option('nd_m'), option('nd_l')],
+    'options.en_US': 'Small',
+  }
+  const list = { items: [tea], languages: ['bg_BG', 'en_US'] as const }
+  const asked = (cells: object, may = () => true) =>
+    optionsIn([{ itemId: 'nd_tea', cells }], list, may)
+
+  it('are those alone: not equal numbers, an untouched cell, or one nobody may fill in', () => {
+    expect(asked({ 'options.en_US': 'S; M; L' })).toEqual([])
+    expect(asked({ 'options.en_US': 'Small' })).toEqual([])
+    expect(asked({ 'options.bg_BG': 'Малка' }, () => false)).toEqual([])
+    expect(asked({ 'options.de_DE': 'Klein' })).toEqual([])
+    expect(asked({ 'options.bg_BG': 'Малка', 'options.en_US': 'S;; M; L' })).toMatchObject([
+      {
+        itemId: 'nd_tea',
+        questions: [
+          { language: 'bg_BG', names: ['Малка'], places: 1 },
+          { language: 'en_US', names: ['S', 'M', 'L'], places: 4 },
+        ],
+      },
+    ])
+  })
+
+  it('wait until every name has its option, every option its answer, or the item is left', () => {
+    const items = asked({ 'options.bg_BG': 'Малка; Голяма' })
+    const [item] = items
+    const question = item?.questions[0]
+    if (item === undefined || question === undefined) throw new Error('no question')
+    const rows = [{ itemId: 'nd_tea', cells: {}, replace: true as const }]
+    // Only the answers of the draft are read here.
+    const empty = { options: { said: new Map(), left: new Set() } } as unknown as FillDraft
+    const say = (draft: FillDraft, id: string, name: number | null) =>
+      nameOption(draft, 'nd_tea', question.key, id, name)
+    const sentOf = (draft: FillDraft) => withOptions(rows, items, draft.options)[0]?.matched
+    const left = (draft: FillDraft) => optionsLeft(items, draft.options)
+
+    expect(left(empty)).toBe(1)
+    expect(sentOf(empty)).toEqual([])
+    const one = say(empty, 'nd_s', 0)
+    expect(left(one)).toBe(1)
+    // The name of another option leaves that one, which waits again.
+    const moved = say(one, 'nd_l', 0)
+    expect(left(moved)).toBe(1)
+    const both = say(moved, 'nd_s', 1)
+    expect(left(both)).toBe(0)
+    expect(sentOf(both)).toEqual([
+      {
+        language: 'bg_BG',
+        options: [
+          { id: 'nd_s', name: 1 },
+          { id: 'nd_m', name: null },
+          { id: 'nd_l', name: 0 },
+        ],
+      },
+    ])
+    const none = ['nd_s', 'nd_m', 'nd_l'].reduce((draft, id) => say(draft, id, null), empty)
+    expect(left(none)).toBe(0)
+    const alone = leaveOptions(both, item)
+    expect(left(alone)).toBe(0)
+    expect(sentOf(alone)).toBe('leave')
+    // A name chosen after that is an answer again.
+    expect(left(say(alone, 'nd_s', 0))).toBe(1)
+  })
+})

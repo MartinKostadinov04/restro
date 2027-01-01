@@ -1284,6 +1284,137 @@ describe('the step "Words"', () => {
   })
 })
 
+describe('the names of options (#1446)', () => {
+  const option = (id: string, name: string, group = ['nd_size', 'Размер']) => ({
+    id,
+    name,
+    groupId: group[0] as string,
+    group: group[1] as string,
+  })
+  const EXTRA = ['nd_extra', 'Добавки']
+  const TEA = item('nd_tea', 'Tea', {
+    option_list: [option('nd_s', 'Малка'), option('nd_l', 'Голяма')],
+  })
+  const BURGER = item('nd_burger', 'Burger', {
+    option_list: [option('nd_one', 'Единичен'), option('nd_cheese', 'Сирене', EXTRA)],
+  })
+  const differing = () =>
+    within(document.getElementById('fill-options')?.closest('section') as HTMLElement)
+  const next = () => bar().getByRole('button', { name: 'Choose the items' })
+  async function openOptions(lines: string[], props: Partial<FillPageProps> = {}) {
+    use([TEA, BURGER, CAKE])
+    return open(lines, { source: 'Demo POS', ...props })
+  }
+  const sentRows = () => actions.previewFillAction.mock.calls.at(-1)?.[0].rows
+
+  it('as many names as options ask nothing', async () => {
+    const user = await openOptions(['Name,"Options, English"', 'Tea,"0,5 L; 1,0 L"'])
+    expect(screen.queryByRole('button', { name: /Words/ })).toBeNull()
+    await toStep3(user)
+    expect(sentRows()).toEqual([
+      expect.objectContaining({ cells: { 'options.en_US': '0,5 L; 1,0 L' } }),
+    ])
+    expect(sentRows()[0]).not.toHaveProperty('matched')
+  })
+
+  it('with other numbers nothing is chosen, and there is no way on before each has its answer', async () => {
+    const user = await openOptions(['Name,"Options, English"', 'Tea,Small; Medium; Large'])
+    await user.click(button('Words'))
+    expect(differing().getByText('The numbers differ')).toBeTruthy()
+    expect(
+      differing().getByText('Demo POS has 2, your file has 3. Say which is which.'),
+    ).toBeTruthy()
+    expect(differing().getAllByText('Choose…')).toHaveLength(2)
+    expect(next()).toHaveProperty('disabled', true)
+    await choose(user, /^Малка/, 'Small')
+    expect(next()).toHaveProperty('disabled', true)
+    // A name has one option: taken for another, the first waits again.
+    await choose(user, /^Голяма/, 'Small')
+    expect(screen.getByRole('combobox', { name: /^Малка/ }).textContent).toBe('Choose…')
+    expect(next()).toHaveProperty('disabled', true)
+    await choose(user, /^Малка/, 'No name')
+    expect(next()).toHaveProperty('disabled', false)
+    expect(differing().getByText('Not used: Medium · Large')).toBeTruthy()
+    await toStep3(user)
+    expect(sentRows()[0].matched).toEqual([
+      {
+        language: 'en_US',
+        options: [
+          { id: 'nd_s', name: null },
+          { id: 'nd_l', name: 0 },
+        ],
+      },
+    ])
+  })
+
+  it('two groups are shown one by one, each option under its own heading', async () => {
+    const user = await openOptions(['Name,"Options, English"', 'Burger,Single'])
+    await user.click(button('Words'))
+    expect(screen.getByRole('combobox', { name: /^Размер Единичен/ })).toBeTruthy()
+    await choose(user, /^Добавки Сирене/, 'Single')
+    // Every name has its option now, so the other is left without one.
+    expect(next()).toHaveProperty('disabled', false)
+    expect(screen.getByRole('combobox', { name: /^Размер Единичен/ }).textContent).toBe('No name')
+  })
+
+  it('an item left as it is sends none of its names, and the next one still waits', async () => {
+    const user = await openOptions(['Name,"Options, English"', 'Tea,Small', 'Burger,Single'])
+    await user.click(button('Words'))
+    expect(bar().getByText('To choose: 2')).toBeTruthy()
+    const leave = () =>
+      differing().getAllByRole('button', { name: "Leave this item's options as they are" })
+    await user.click(leave()[0] as HTMLElement)
+    expect(leave()[0]?.getAttribute('aria-pressed')).toBe('true')
+    expect(next()).toHaveProperty('disabled', true)
+    await user.click(leave()[1] as HTMLElement)
+    await toStep3(user)
+    expect(sentRows().map((row: { matched: unknown }) => row.matched)).toEqual(['leave', 'leave'])
+  })
+
+  it('on a menu made by hand the options are Restro’s', async () => {
+    const user = await openOptions(['Name,"Options, English"', 'Tea,Small'], { source: '' })
+    await user.click(button('Words'))
+    expect(differing().getByText('Restro has 2, your file has 1. Say which is which.')).toBeTruthy()
+  })
+
+  it('whoever may not name options is told so at the column, and asked nothing', async () => {
+    const held = HELD.filter((key) => key !== 'menu.item_options' && key !== 'menu.item_translate')
+    await openOptions(['Name,"Options, English","Description, English"', 'Tea,Small,Warm'], {
+      held,
+    })
+    expect(
+      screen.getByText("You don't have permission to change this, so it is left out."),
+    ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Words/ })).toBeNull()
+  })
+
+  it('the preview names each option beside its new name, and Save sends what it showed', async () => {
+    const options = [{ id: 'nd_s', groupId: 'nd_size', name: {} }]
+    actions.previewFillAction.mockImplementation(async (input) => {
+      const answer = await previewOf(current)(input)
+      const names = [
+        { option: 'Малка', now: 'Tiny', after: 'Small' },
+        { option: 'Голяма', now: null, after: 'Large' },
+      ]
+      const cells: FillAnswer[] = [
+        { cell: 'options.en_US', answer: 'replaces', now: null, after: null, names },
+        { cell: 'options.bg_BG', answer: 'unusable', reason: 'options_differ' },
+      ]
+      return { ...answer, rows: answer.rows.map((row) => ({ ...row, cells, options })) }
+    })
+    const user = await openOptions(['Name,"Options, English"', 'Tea,Small; Large'])
+    await toStep3(user)
+    const text = screen.getByTestId('fill-choose').textContent
+    expect(text).toContain('Малка: Tiny\nГоляма: No name')
+    expect(text).toContain('Малка: Small\nГоляма: Large')
+    expect(text).toMatch(/Options.*: The numbers differ/)
+    await user.click(screen.getByRole('checkbox', { name: 'Tea' }))
+    await user.click(button(/^Save/))
+    await waitFor(() => expect(written()).toHaveLength(1))
+    expect(written()[0]).toMatchObject({ itemId: 'nd_tea', options })
+  })
+})
+
 describe('what an Undo says', () => {
   const undone = async (result: object) => {
     actions.undoFillRunAction.mockResolvedValue({ ok: true, next: null, left: [], ...result })

@@ -3,10 +3,13 @@ import { z } from 'zod'
 
 import { FILL_KEYS, type FillKey } from './rows'
 
-/** A column of a list Restro writes: a row's cell, or `picture_now`, which is only read. */
-export type FillColumn = FillKey | 'picture_now'
+/** The columns of a list Restro writes that are only read: its picture, and the options of the POS. */
+export const READ_COLUMNS = ['picture_now', 'options_now'] as const
 
-export const FILL_COLUMNS: readonly string[] = [...FILL_KEYS, 'picture_now']
+/** A column of a list Restro writes: a row's cell, or one that is only read. */
+export type FillColumn = FillKey | (typeof READ_COLUMNS)[number]
+
+export const FILL_COLUMNS: readonly string[] = [...FILL_KEYS, ...READ_COLUMNS]
 
 export const JSON_FORMAT = 'restro-fill'
 export const JSON_VERSION = 1
