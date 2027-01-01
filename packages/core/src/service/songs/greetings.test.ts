@@ -23,13 +23,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { seenNow } from '../../testing/song-seen'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { orderGreeting as orderGreetingAs, readGuestSongs } from './guest'
 import { readSongQueue } from './read'
 import { MARK_UNDO_MS, songPaymentStep } from './rows'
 import { cardOf, confirmCard, confirmCardIfPaid } from './test-cards'
-import { seenNow } from './test-seen'
 
 /** The two halves of `songPaymentStep`'s input, read off the stored rows rather than retyped. */
 type StepRequest = Parameters<typeof songPaymentStep>[0]

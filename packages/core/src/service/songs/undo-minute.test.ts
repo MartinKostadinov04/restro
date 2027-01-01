@@ -25,13 +25,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { seenNow } from '../../testing/song-seen'
 import { PAYMENT_STUCK_MS } from '../alert-rules'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import type { ServiceResult } from '../results'
 import { MARK_UNDO_MS, SONG_TAKE_AFTER_MS } from './rows'
 import { cardOf, confirmCard, endCard, workerRuns } from './test-cards'
-import { seenNow } from './test-seen'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>

@@ -1,8 +1,8 @@
 // For tests only: sends a song command as a page that has just read the venue's price would, with
-// the amount its button shows (D222 point 6, #1480). Most tests of this folder are about something
+// the amount its button shows (D222 point 6, #1480). Most tests in service/songs are about something
 // other than a changed price, and every command of theirs comes from an up-to-date page; the ones
 // about a changed price send their own `seenMinor`, which is left alone here.
-import type { ServiceWorld } from '../../testing/service-world'
+import type { ServiceWorld } from './service-world'
 
 /** The command with the amount the guest's button shows now, as the face works it out. */
 export async function seenNow(

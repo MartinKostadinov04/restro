@@ -33,11 +33,11 @@ import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { prepareModules } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { seenNow } from '../../testing/song-seen'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
 import { confirmCard } from './test-cards'
-import { seenNow } from './test-seen'
 
 /** A session hash as the guest page sends one: the sha-256 of its cookie, never the cookie. */
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')

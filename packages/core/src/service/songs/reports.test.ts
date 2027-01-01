@@ -20,12 +20,12 @@ import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { SONG_REPORT_REASONS } from '../../song-report'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { seenNow } from '../../testing/song-seen'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readLog } from '../night-read'
 import { readTonight } from '../read'
 import { readGuestSongs } from './guest'
-import { seenNow } from './test-seen'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>

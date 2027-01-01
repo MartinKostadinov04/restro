@@ -26,11 +26,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { seenNow } from '../../testing/song-seen'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
 import { MARK_UNDO_MS } from './rows'
-import { seenNow } from './test-seen'
 
 const ADDRESS = 'guest.unique.address@example.com'
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')

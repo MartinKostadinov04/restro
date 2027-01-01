@@ -25,6 +25,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { seenNow } from '../../testing/song-seen'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
@@ -32,7 +33,6 @@ import { readSongQueueFile } from './queue-file'
 import { readSongQueue } from './read'
 import { SONG_TAKE_AFTER_MS } from './rows'
 import { cardOf, confirmCard, endCard, heldReading, openCardForm, workerRuns } from './test-cards'
-import { seenNow } from './test-seen'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
