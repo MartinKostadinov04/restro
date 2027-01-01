@@ -367,7 +367,7 @@ async function seedFloor(
     reading: { complete: true, value: clubFloorReading(floor) },
     capabilities: DEMO_CAPABILITIES,
   })
-  await finishJobRun(pool, seedAuthority(tenantId), run.id, {
+  await finishJobRun(pool, seedAuthority(tenantId, 'floor'), run.id, {
     status: 'completed',
     venueId,
     // The counters the worker's floor read records, so the run reads as one in the history.

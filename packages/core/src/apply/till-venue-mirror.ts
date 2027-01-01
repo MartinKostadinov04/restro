@@ -2,11 +2,12 @@
 // (D95). It asks nobody, so `index.ts` leaves it out: each writer that calls it has asked for its own
 // permission, or the job it serves, in the same transaction.
 
-import { places, barsyVenues as venueLinks } from '@restro/db'
+import { places } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
 import { and, eq } from 'drizzle-orm'
 
 import type { LinkStateName } from '../change-set'
+import { tillVenueLinks } from '../connectors/till-venues'
 import { mirrorTillTables } from './till-tables'
 
 /** What `mirrorTillVenueIn` did beyond its rows. */
@@ -32,9 +33,9 @@ export async function mirrorTillVenueIn(
   { sweepEmptyZones = false }: { readonly sweepEmptyZones?: boolean } = {},
 ): Promise<TillVenueMirrored> {
   const [link] = await tx
-    .select({ venueId: venueLinks.venueId })
-    .from(venueLinks)
-    .where(and(eq(venueLinks.integrationId, integrationId), eq(venueLinks.bid, bid)))
+    .select({ venueId: tillVenueLinks.venueId })
+    .from(tillVenueLinks)
+    .where(and(eq(tillVenueLinks.integrationId, integrationId), eq(tillVenueLinks.bid, bid)))
   if (link === undefined || link.venueId === null) return { retiredTokens: [], zonesChanged: false }
   const rows = await tx
     .select()

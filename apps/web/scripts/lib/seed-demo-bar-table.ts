@@ -196,7 +196,7 @@ export async function seedDemoBarTable(
       jobId: run.id,
       reading: { complete: true, value: FLOOR },
     })
-    await finishJobRun(pool, seedAuthority(tenantId), run.id, {
+    await finishJobRun(pool, seedAuthority(tenantId, 'floor'), run.id, {
       status: 'completed',
       venueId: demo.venueId,
     })
