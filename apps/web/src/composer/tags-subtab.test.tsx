@@ -145,6 +145,7 @@ describe('the headings from the POS', () => {
     label: {},
     open: languages,
     lacking: languages,
+    guestsRead: { bg_BG: 'Choose a bread', de_DE: 'Choose a bread' },
   }
   const show = async (held: string[]) => {
     listed.headings = [heading]
