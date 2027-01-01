@@ -63,7 +63,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D56](decisions/D56.md) | Read public catalogue data only | firm; refined by D88 (a venue's menus are barsy's designated roots) |
 | [D57](decisions/D57.md) | Menu photos in private R2 bucket restro-assets-staging | applied |
 | [D58](decisions/D58.md) | Haiku for simple exactly specified tasks, Sonnet by default, Opus only for genuinely… | firm; refined by D104 (planning tiers) and D133 |
-| [D59](decisions/D59.md) | Publishing is a sync setting | firm; refined by D82 (allergen key per instance) and D77 (languages) |
+| [D59](decisions/D59.md) | Publishing is a sync setting | firm; refined by D82 (allergen key per instance) and D77 (languages); the daily read's time when nobody set one refined by D222 |
 | [D60](decisions/D60.md) | Venue-defined tags and dietary labels are assigned in the composer and shown on the… | firm |
 | [D61](decisions/D61.md) | QR links: ours (/t/<token>, default) or the venue's own link, both supported with a… | firm; refined by D80 (custom domains) |
 | [D62](decisions/D62.md) | Stage 3 plan approved | firm |
@@ -86,7 +86,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D79](decisions/D79.md) | The pilot's till is Mistral / Zamboo | firm |
 | [D80](decisions/D80.md) | Custom domains (owner self-service, subdomains only, guest menu and table codes only) | firm |
 | [D81](decisions/D81.md) | Settings › Integrations is source-agnostic now | firm |
-| [D82](decisions/D82.md) | Instance settings = the whole connection | firm |
+| [D82](decisions/D82.md) | Instance settings = the whole connection | firm; the daily read's time when nobody set one refined by D222 |
 | [D83](decisions/D83.md) | A deleted venue is restorable 30 days, then purged by a worker job | firm |
 | [D84](decisions/D84.md) | Guest address = <our domain>/m/<organisation>/<venue> | firm |
 | [D85](decisions/D85.md) | New venue: from a POS, pick instance and venue, nothing typed | firm |
@@ -115,13 +115,13 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D108](decisions/D108.md) | Planning climbs one rung at a time; the rung is sticky; the lead switches itself | firm; refines D104; refined by D133 |
 | [D109](decisions/D109.md) | What enters from Emil Kowalski's skills, where, and what stays out | firm; refines D106, D105, D107 |
 | [D110](decisions/D110.md) | Restro writes into a POS only as a waiter would | firm; rewrites rule 7; refines D41; refined by D125 (scope line, provider notices) |
-| [D111](decisions/D111.md) | A bill is the table's view of the POS's bills; Restro keeps only its own orders and payments | firm; supersedes D5 with D112 and D113; refined by D115 (no visit, no bar counter) and D120 (table and venue pauses); refined by D122 |
+| [D111](decisions/D111.md) | A bill is the table's view of the POS's bills; Restro keeps only its own orders and payments | firm; supersedes D5 with D112 and D113; refined by D115 (no visit, no bar counter) and D120 (table and venue pauses); refined by D122; its line on prices within the night refined by D222 |
 | [D112](decisions/D112.md) | How an order reaches the POS and how a bill is paid | firm; supersedes D5 with D111 and D113; refines D14; reopens D30; refined by D115 (rounds on the table's POS bill), D116 and D117 (the shared bag; a mixed bag no longer waits); refined by D122 |
 | [D113](decisions/D113.md) | Payment mode per item, with one switch per table; Restro is the gatekeeper | firm; supersedes D5 with D111 and D112; refines D29; refined by D122 |
 | [D114](decisions/D114.md) | Agents' deliverables are filed in docs/deliverables and kept for revisiting | firm |
 | [D115](decisions/D115.md) | No table visit: the bill is the table's open POS bills, and a guest's order joins the table's POS bill like a waiter's | firm; refines D111 and D112; refined by D117 and D118 (only at open tables; the location check); refined by D122 |
-| [D116](decisions/D116.md) | The life of an order: its states, what the guest sees, no cancelling after Send, and approval at the bar as a venue setting | firm; supersedes D13; refines D112; refined by D120 (Unconfirmed orders, the Log); refined by D122 |
-| [D117](decisions/D117.md) | One shared bag per table, guarded by server locks; pay-first lines stay in the bag until someone pays them | firm; refines D112 and D115; refined by D120 (how a table pause lifts) and D121 (bag edits show at once; an order's progress on the sending phone); refined by D122 |
+| [D116](decisions/D116.md) | The life of an order: its states, what the guest sees, no cancelling after Send, and approval at the bar as a venue setting | firm; supersedes D13; refines D112; refined by D120 (Unconfirmed orders, the Log); refined by D122; its line on a changed price replaced by D222 |
+| [D117](decisions/D117.md) | One shared bag per table, guarded by server locks; pay-first lines stay in the bag until someone pays them | firm; refines D112 and D115; refined by D120 (how a table pause lifts) and D121 (bag edits show at once; an order's progress on the sending phone); refined by D122; its line on a changed price at Pay replaced by D222 |
 | [D118](decisions/D118.md) | Guards against fake orders on the bill: only at open tables, a location check, a cap per round and a pace limit per table | firm; refines D115; supersedes D27; refined by D119 and D121 (the location pass); refined by D122 |
 | [D119](decisions/D119.md) | The location check's consent screen, its proof and paperwork, and Turnstile's settings | firm; refines D118; refined by D121 (a shorter consent screen); refined by D122 |
 | [D120](decisions/D120.md) | Failure and pause during service: a table pause and a venue pause, how each starts and lifts, alerts to everyone, and the venue's Log | firm; refines D102, D111, D116 and D117; refined by D122 |
@@ -153,7 +153,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D146](decisions/D146.md) | Screens are reviewed in rounds by an explorer and an independent reviewer, with Anthropic's design-critique, accessibility-review and ux-copy vendored whole; the design plugins switched off in Restro | firm; refines D106, D109, D123; contradicts D123 on vendoring |
 | [D147](decisions/D147.md) | Staff mark an item sold out, and it is sold out for the whole club that night | firm; narrows D124 |
 | [D148](decisions/D148.md) | If a payment went through Restro and staff mark the line undeliverable, Restro sends the money back | firm (Martin 11-18: the guard narrowed to one step; "No, never block": nothing stops a confirmed refund); refined by #503 (Martin 11-28: the IP lock is set but not relied on; only Restro's team switches the route back on); refines D112, D122 §8, D124 §4, D125 3.5, D126, D127 4.4 and 6.1, D132 and D136 |
-| [D149](decisions/D149.md) | Prices are kept right by asking the POS often, and a till-only happy hour waits | firm |
+| [D149](decisions/D149.md) | Prices are kept right by asking the POS often, and a till-only happy hour waits | firm; what a guest sees when a price changes answered by D222 |
 | [D150](decisions/D150.md) | No POS is connected without first being tested in a test environment | firm |
 | [D151](decisions/D151.md) | Carrying a printed receipt to the guest is not Restro's work | firm |
 | [D152](decisions/D152.md) | Restro never puts a badge on a menu item by itself | firm |
@@ -229,3 +229,4 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D219](decisions/D219.md) | One database schema, with every table's area in a list; and no scanning to relink a table | firm (Martin 12-27, "go on with everything"); amends D103 (the split into separate Postgres schemas is no longer planned) and D194 point 9 (a table is relinked from the list, not by scanning its code) |
 | [D220](decisions/D220.md) | A file fills in every kind of information Restro adds to an item, and a column can become a new attribute | firm (Martin 12-28, "Approve the plan" and Martin's answers); amends D208 (allergens may come from a file, which fields a file fills in, who may do it) and refines D218 (a tag is hidden in a language it has no name in) |
 | [D221](decisions/D221.md) | A whole bill is paid on the guests' own table, and an empty, paid bill is closed | firm (Martin 12-29, "a solid rule that allows you once a bill is empty and the money have been paid to close a bill"); amends D122 §8, and D127 3.1, D160 §2 and D202 where they rest on it; an item added after the money is taken, and the two facts each POS declares, are the lead's calls |
+| [D222](decisions/D222.md) | A guest who has not ordered yet confirms a changed price; an order keeps its price | firm (Martin 12-28, "only after a popup that lets them know"); replaces the changed-price lines of D116 and D117; refines D111, D59 and D82; answers what D149 left open; how it is noticed and what happens when a read fails are the lead's calls |
