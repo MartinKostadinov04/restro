@@ -5,11 +5,12 @@
 // made here, because its seeded organisation has no such system. The session, the job queue and pay
 // first being possible are the only fakes; everything is written as the restro_app role on a real
 // Postgres.
-import { generateKeyPairSync } from 'node:crypto'
 
+import { generateKeyPairSync } from 'node:crypto'
 import { newId } from '@restro/core'
 import { upsertBarsyVenues, upsertPlaces } from '@restro/core/apply'
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -167,7 +168,9 @@ describe.skipIf(!hasDatabase)('what Restro’s team changes on a barsy organisat
     await owner.query("update restro.integrations set status = 'connected' where id = $1", [
       integrationId,
     ])
-    await upsertBarsyVenues(getPool(), tenant, integrationId, [{ bid: 5, name: 'Till bar' }])
+    await upsertBarsyVenues(getPool(), seedAuthority(tenant), integrationId, [
+      { bid: 5, name: 'Till bar' },
+    ])
     const lines = await added(async () => {
       const made = await createVenueAction({
         organizationId: tenant,
@@ -202,7 +205,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changes on a barsy organisat
   it('tagging a hidden table Guest: the tag, and that the table is shown again', async () => {
     await upsertPlaces(
       getPool(),
-      tenant,
+      seedAuthority(tenant),
       integrationId,
       5,
       [{ placeId: '1', placeNum: '1', salonName: 'Main hall', isPublic: false }],

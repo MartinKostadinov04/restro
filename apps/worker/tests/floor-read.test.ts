@@ -98,7 +98,7 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
   async function instance(): Promise<string> {
     // Hosts differ by a harmless suffix label so two instances stay two rows: createIntegration
     // returns the existing row for the same kind and host.
-    const created = await createIntegration(pool, tenantId, {
+    const created = await createIntegration(pool, seedAuthority(tenantId), {
       kind: 'sim',
       host: `${host.replace('127.0.0.1', `i${nextInstance++}.localhost`)}`,
     })
@@ -115,14 +115,20 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
       'update restro.integrations set removed_at = now() where host = $1 and removed_at is null',
       [host],
     )
-    return (await createIntegration(pool, tenantId, { kind: 'sim', host })).id
+    return (await createIntegration(pool, seedAuthority(tenantId), { kind: 'sim', host })).id
   }
 
   async function venue(name: string, integrationId: string) {
     const created = await prepareVenue(pool, tenantId, { name, slug: testSlug('floor') })
     const bid = nextBid++
-    await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid, name }])
-    const mapped = await mapBarsyVenue(pool, tenantId, integrationId, bid, created.id)
+    await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [{ bid, name }])
+    const mapped = await mapBarsyVenue(
+      pool,
+      seedAuthority(tenantId),
+      integrationId,
+      bid,
+      created.id,
+    )
     expect(mapped.ok).toBe(true)
     return {
       venueId: created.id as VenueId,
@@ -648,7 +654,10 @@ describe.skipIf(!hasDatabase)('the floor reading job', () => {
   it('refuses a host the worker does not allow', async () => {
     resetSim()
     const integrationId = (
-      await createIntegration(pool, tenantId, { kind: 'sim', host: 'sim.not-allowed.example' })
+      await createIntegration(pool, seedAuthority(tenantId), {
+        kind: 'sim',
+        host: 'sim.not-allowed.example',
+      })
     ).id
     const stranger = await venue('Stranger Bar', integrationId)
     const outcome = await read(stranger)

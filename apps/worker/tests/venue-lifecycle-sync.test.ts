@@ -8,7 +8,7 @@
 //     sections; the deleted venue's nodes are neither moved nor reused (the CF-16 keys).
 
 import { JOB_NAMES, type NodeId } from '@restro/core'
-import { mapBarsyVenue, restoreVenue, setCatalogueRoot } from '@restro/core/apply'
+import { mapBarsyVenue, restoreVenue } from '@restro/core/apply'
 import { prepareDeletedVenue, prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
@@ -240,11 +240,18 @@ describe.skipIf(!hasDatabase)('a deleted venue and the sync (CF-18)', () => {
       ).id
       const menuB = (await prepareMenu(world.pool, world.tenantId, venueB)).id
       expect(
-        await mapBarsyVenue(world.pool, world.tenantId, world.integrationId, DEMO_BID, venueB),
+        await mapBarsyVenue(
+          world.pool,
+          seedAuthority(world.tenantId),
+          world.integrationId,
+          DEMO_BID,
+          venueB,
+        ),
       ).toMatchObject({ ok: true })
-      expect(
-        await setCatalogueRoot(world.pool, world.tenantId, world.integrationId, DEMO_BID, C72_ROOT),
-      ).toMatchObject({ ok: true })
+      await world.query(
+        'update restro.barsy_venues set catalogue_root_cat_id = $3 where integration_id = $1 and bid = $2',
+        [world.integrationId, DEMO_BID, C72_ROOT],
+      )
       world.clock = new Date(world.clock.getTime() + 60_000)
       await world.run(JOB_NAMES.barsyFullPull, payload(venueB))
       expect((await runs()).filter((run) => run.status === 'failed')).toEqual([])

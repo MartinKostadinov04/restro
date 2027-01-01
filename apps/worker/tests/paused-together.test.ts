@@ -2,9 +2,11 @@
 // organisations are found by the worker, which raises one alert to Restro's team in the
 // organisation and venue of the newest pause. The alert holds the count, the POS kind and the
 // reason, never a venue; it is raised again only when the count grew and 10 minutes passed.
+
 import { type IntegrationId, newId, type VenueId } from '@restro/core'
 import { createIntegration, mapBarsyVenue, upsertBarsyVenues } from '@restro/core/apply'
 import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -53,14 +55,21 @@ describe.skipIf(!hasDatabase)('one team alert when venues on one POS pause toget
     )
     host += 1
     const integrationId = (
-      await createIntegration(pool, tenantId, { kind: 'sim', host: `127.0.0.1:${9500 + host}` })
+      await createIntegration(pool, seedAuthority(tenantId), {
+        kind: 'sim',
+        host: `127.0.0.1:${9500 + host}`,
+      })
     ).id
     const venue = await prepareVenue(pool, tenantId, {
       name: 'Secret Venue Name',
       slug: testSlug('together'),
     })
-    await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Secret Venue Name' }])
-    expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
+    await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
+      { bid: 1, name: 'Secret Venue Name' },
+    ])
+    expect(
+      (await mapBarsyVenue(pool, seedAuthority(tenantId), integrationId, 1, venue.id)).ok,
+    ).toBe(true)
     return {
       tenantId,
       venueId: venue.id as VenueId,

@@ -241,13 +241,19 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
     sim = createSimServer({ scenario: 'demo-bar', print: () => {}, clock: simClock })
     const host = `127.0.0.1:${await sim.listen(0)}`
 
-    const integrationId = (await createIntegration(pool, tenantId, { kind: 'sim', host })).id
+    const integrationId = (
+      await createIntegration(pool, seedAuthority(tenantId), { kind: 'sim', host })
+    ).id
     const venue = await prepareVenue(pool, tenantId, {
       name: 'Demo Bar',
       slug: testSlug('grouppay'),
     })
-    await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
-    expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
+    await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
+      { bid: 1, name: 'Demo Bar' },
+    ])
+    expect(
+      (await mapBarsyVenue(pool, seedAuthority(tenantId), integrationId, 1, venue.id)).ok,
+    ).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
     await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,

@@ -173,7 +173,9 @@ describe.skipIf(!hasDatabase).each([
     })
     sim = createSimServer({ scenario: scenario, print: () => {}, clock: simClock })
     const host = `127.0.0.1:${await sim.listen(0)}`
-    const integrationId = (await createIntegration(pool, tenantId, { kind: 'sim', host })).id
+    const integrationId = (
+      await createIntegration(pool, seedAuthority(tenantId), { kind: 'sim', host })
+    ).id
     // The connector declares what the scenario's switches say (`sim_scenario`).
     await query(`update restro.integrations set config = config || $2::jsonb where id = $1`, [
       integrationId,
@@ -183,8 +185,12 @@ describe.skipIf(!hasDatabase).each([
       name: 'Demo Bar',
       slug: testSlug('receipt'),
     })
-    await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
-    expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
+    await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
+      { bid: 1, name: 'Demo Bar' },
+    ])
+    expect(
+      (await mapBarsyVenue(pool, seedAuthority(tenantId), integrationId, 1, venue.id)).ok,
+    ).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
     await setFloorSource(pool, seedAuthority(tenantId), {
       venueId: demo.venueId,

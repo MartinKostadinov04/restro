@@ -168,11 +168,10 @@ jobs:
       - name: Import rules
         run: pnpm deps:check
 
-      # The actions that don't name their permission yet (#1269) and the writers of core that don't
-      # ask for a proof of it yet (#1273) are two lists that may only get shorter. They are
-      # compared with the pull request's base, or the commit before a push. A new branch has no
-      # commit before it (all zeros): they are compared with where it left staging.
-      - name: The lists of what is not moved yet have not grown
+      # The actions that don't name their permission yet (#1269) are a list that may only get shorter.
+      # It is compared with the pull request's base, or the commit before a push. A new branch has no
+      # commit before it (all zeros): it is compared with where it left staging.
+      - name: The list of what is not moved yet has not grown
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |

@@ -1,7 +1,7 @@
 // A read of a venue's tables, areas, codes, menu routes, menu list, tags, languages, fill runs,
-// publishing, modules, pay-first choices or the organisation's address name, and a writer of them, do
-// not compile without their proof (D212; the permissions plan, §4). Each function below is never
-// called: `tsc` is what tests it, because an `@ts-expect-error` above a line that compiles is itself
+// publishing, modules, pay-first choices, the organisation's address name or its chosen POS systems,
+// and a writer of them or of a POS connection, do not compile without their proof (D212; the
+// permissions plan, §4). Each function below is never called: `tsc` is what tests it, because an `@ts-expect-error` above a line that compiles is itself
 // an error.
 
 import type { DbPool } from '@restro/db'
@@ -11,11 +11,16 @@ import { expect, it } from 'vitest'
 import type { Authority, Can } from '../../access'
 import { setAssetVariants } from '../../apply/create-asset'
 import { listEnrichmentRuns, startEnrichmentRun } from '../../apply/enrichment-runs'
+import { failStuckJobRuns, startJobRun } from '../../apply/job-runs'
 import { readLanguageList, readVenueLanguages } from '../../apply/languages'
 import { areaNamesByMenu, listMenuRoutes, resolveRoutes } from '../../apply/menu-routes'
 import { createMenu, listMenus, listMenusForPublishing } from '../../apply/menus'
 import { readModulesView } from '../../apply/modules'
-import { organizationSlugIsFree } from '../../apply/organization'
+import {
+  organizationAddress,
+  organizationSlugIsFree,
+  readOrganizationSystems,
+} from '../../apply/organization'
 import { archivedCodeFiles, archiveTablesIn } from '../../apply/pos-tables'
 import { provisionMenu, provisionTenant, provisionVenue } from '../../apply/provision'
 import {
@@ -27,6 +32,9 @@ import {
   requestPublish,
   rollbackTo,
 } from '../../apply/publish'
+import { requestVenueSync } from '../../apply/request-sync'
+import { removeIntegration } from '../../apply/sources'
+import { updateSyncState } from '../../apply/sync-config'
 import {
   createArea,
   findVenueTable,
@@ -51,6 +59,7 @@ declare const publishJob: Authority<'publish'>
 declare const bookings: Can<'bookings.see'>
 declare const upkeep: Authority<'upkeep'>
 declare const signUp: Authority<'sign_up'>
+declare const owed: () => Promise<void>
 const at = { tenantId: 'tn_x', venueId: 'vn_x' }
 const files = { venueId: 'vn_x', tableIds: [] }
 const sizes = { thumb: 320, card: 640, full: 800 }
@@ -170,6 +179,25 @@ const neverCalled = [
   // @ts-expect-error a sign-up is not a person's edit
   () => provisionMenu(pool, signUp, 'vn_x'),
 
+  // @ts-expect-error the organisation's address needs a proof
+  () => organizationAddress(pool, at),
+  // @ts-expect-error seeing the menu is not seeing where the organisation is published
+  () => organizationAddress(pool, menu),
+  // @ts-expect-error the chosen systems need a proof
+  () => readOrganizationSystems(pool, at),
+  // @ts-expect-error seeing the menu is not seeing the POS
+  () => readOrganizationSystems(pool, menu),
+  // @ts-expect-error naming the organisation is not a proof
+  () => removeIntegration(pool, at, 'in_x'),
+  // @ts-expect-error seeing the menu is not writing what the POS said
+  () => updateSyncState(pool, menu, 'in_x', 1, {}),
+  // @ts-expect-error the job that publishes does not ask for a sync
+  () => requestVenueSync(pool, publishJob, { integrationId: 'in_x', venueId: 'vn_x' }, owed),
+  // @ts-expect-error a sign-up opens no run
+  () => startJobRun(pool, signUp, { kind: 'publish_menu' }),
+  // @ts-expect-error a person's edit is not a job of ours
+  () => failStuckJobRuns(pool, edit),
+
   // Nobody makes one by writing it down, or by an answer that may be a no.
   // @ts-expect-error an object of the same shape is no proof
   () => listVenueTables(pool, { ...see }),
@@ -178,5 +206,5 @@ const neverCalled = [
 ]
 
 it('a read or a writer of a venue without its proof does not compile', () => {
-  expect(neverCalled).toHaveLength(54)
+  expect(neverCalled).toHaveLength(63)
 })

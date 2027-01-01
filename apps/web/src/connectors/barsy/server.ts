@@ -86,8 +86,8 @@ export const barsyServer: ConnectorServer = {
     })
   },
 
-  async forgetInstallation(pool, tenantId, integrationId) {
-    await clearBarsyVenueChoices(pool, tenantId, integrationId)
+  async forgetInstallation(pool, authority, integrationId) {
+    await clearBarsyVenueChoices(pool, authority, integrationId)
   },
 
   // A pull needs the menu roots barsy designates for the venue (D88), or the old picker's choice
@@ -118,7 +118,7 @@ export const barsyServer: ConnectorServer = {
     }
   },
 
-  async saveInstanceSettings({ pool, tenantId, integration, trace }, input) {
+  async saveInstanceSettings({ pool, tenantId, authority, integration, trace }, input) {
     const parsed = InstanceSettingsInput.safeParse(input)
     if (!parsed.success || !isLocale(parsed.data.defaultLocale)) return 'invalid'
     const { allergenKey, defaultLocale } = parsed.data
@@ -130,7 +130,7 @@ export const barsyServer: ConnectorServer = {
     }
     const updated = await updateIntegration(
       pool,
-      tenantId,
+      authority,
       integration.id,
       {
         // null removes the key: the sync detects the characteristic by its name again.
@@ -149,12 +149,12 @@ export const barsyServer: ConnectorServer = {
     }
   },
 
-  async saveVenueSource({ pool, tenantId, integration, link, trace }, input) {
+  async saveVenueSource({ pool, authority, integration, link, trace }, input) {
     const parsed = VenueSourceInput.safeParse(input)
     if (!parsed.success) return 'invalid'
     const stored = await setVenuePriceSource(
       pool,
-      tenantId,
+      authority,
       integration.id,
       link.bid,
       parsed.data.priceSource,

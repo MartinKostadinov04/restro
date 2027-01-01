@@ -172,7 +172,7 @@ describe.skipIf(!hasDatabase)('migration 0016 and the first sync after it (CF-16
     })
     venueId = venue.id
     menuId = (await prepareMenu(pool, tenantId, venueId)).rootNodeId
-    await createIntegration(pool, tenantId, {
+    await createIntegration(pool, seedAuthority(tenantId), {
       kind: 'barsy',
       host: fake.host,
       id: integrationId,
@@ -181,7 +181,7 @@ describe.skipIf(!hasDatabase)('migration 0016 and the first sync after it (CF-16
         { tenantId, integrationId, host: fake.host, publicKey: pair.publicKey },
       ),
     })
-    await updateIntegration(pool, tenantId, integrationId, {
+    await updateIntegration(pool, seedAuthority(tenantId), integrationId, {
       status: 'connected',
       config: { price_source: 'current_price' },
     })
@@ -196,7 +196,7 @@ describe.skipIf(!hasDatabase)('migration 0016 and the first sync after it (CF-16
     // What the connection check stored about the venues (tier 1), as it did before CF-16.
     await appendSourceRecords(
       pool,
-      tenantId,
+      seedAuthority(tenantId),
       integrationId,
       fake.venues.map((venue) => {
         const raw = canonicalJson(venue)
@@ -253,7 +253,7 @@ describe.skipIf(!hasDatabase)('migration 0016 and the first sync after it (CF-16
     )
     await appendSourceRecords(
       pool,
-      tenantId,
+      seedAuthority(tenantId),
       integrationId,
       [
         ...mapping.sourceRecords,

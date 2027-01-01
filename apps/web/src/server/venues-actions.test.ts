@@ -270,7 +270,7 @@ describe.skipIf(!hasDatabase)('createVenueAction from a POS venue (as the restro
   /** A venue of the POS instance, linked to nothing yet; the bid is the till's own number. */
   const tillVenue = async (name: string, instance = english, tenantId = tenant) => {
     bid += 1
-    await upsertBarsyVenues(getPool(), tenantId, instance, [{ bid, name }])
+    await upsertBarsyVenues(getPool(), seedAuthority(tenantId), instance, [{ bid, name }])
     return bid
   }
   const instanceSource = (integrationId: string, tillBid: number) => ({
@@ -322,13 +322,24 @@ describe.skipIf(!hasDatabase)('createVenueAction from a POS venue (as the restro
     await prepareTenant(getPool(), { tenantId: tenant, name: 'S2 club' })
     await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     const connect = async (tenantId: string, host: string, config: Record<string, unknown>) => {
-      const created = await createIntegration(getPool(), tenantId, { kind: 'barsy', host })
-      await updateIntegration(getPool(), tenantId, created.id, { status: 'connected', config })
+      const created = await createIntegration(getPool(), seedAuthority(tenantId), {
+        kind: 'barsy',
+        host,
+      })
+      await updateIntegration(getPool(), seedAuthority(tenantId), created.id, {
+        status: 'connected',
+        config,
+      })
       return created.id
     }
     english = await connect(tenant, 's2-english.test', { default_locale: 'en_US' })
     plain = await connect(tenant, 's2-plain.test', {})
-    idle = (await createIntegration(getPool(), tenant, { kind: 'barsy', host: 's2-idle.test' })).id
+    idle = (
+      await createIntegration(getPool(), seedAuthority(tenant), {
+        kind: 'barsy',
+        host: 's2-idle.test',
+      })
+    ).id
     foreign = await connect(otherTenant, 's2-foreign.test', {})
     asked.tenantId = tenant
     asked.people = await addPeople(owner, tenant)
@@ -550,6 +561,8 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
   const otherTenant = newId('tn')
   const organizationSlug = testSlug('night-group')
   let owner: pg.Pool
+  let people: typeof asked.people
+  let otherPeople: typeof asked.people
   let sofia: string
   let varna: string
   let linkedVenueId: string
@@ -566,14 +579,20 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
       organizationSlug,
     ])
     const connect = async (tenantId: string, host: string, name: string) => {
-      const created = await createIntegration(getPool(), tenantId, { kind: 'barsy', host, name })
-      await updateIntegration(getPool(), tenantId, created.id, { status: 'connected' })
+      const created = await createIntegration(getPool(), seedAuthority(tenantId), {
+        kind: 'barsy',
+        host,
+        name,
+      })
+      await updateIntegration(getPool(), seedAuthority(tenantId), created.id, {
+        status: 'connected',
+      })
       return created.id
     }
     // Names that sort the same in every collation.
     varna = await connect(tenant, 's2-sources-varna.test', 'Till B')
     sofia = await connect(tenant, 's2-sources-sofia.test', 'Till A')
-    const idle = await createIntegration(getPool(), tenant, {
+    const idle = await createIntegration(getPool(), seedAuthority(tenant), {
       kind: 'barsy',
       host: 's2-sources-idle.test',
       name: 'Till C',
@@ -584,25 +603,32 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
       slug: testSlug('linked'),
     })
     linkedVenueId = venue.id
-    await upsertBarsyVenues(getPool(), tenant, sofia, [
+    await upsertBarsyVenues(getPool(), seedAuthority(tenant), sofia, [
       { bid: 8002, name: 'Beta' },
       { bid: 8001, name: 'Alpha' },
     ])
-    await upsertBarsyVenues(getPool(), tenant, idle.id, [{ bid: 8003, name: 'Hidden' }])
-    await upsertBarsyVenues(getPool(), otherTenant, foreign, [{ bid: 8004, name: 'Foreign' }])
-    await mapBarsyVenue(getPool(), tenant, sofia, 8002, linkedVenueId)
+    await upsertBarsyVenues(getPool(), seedAuthority(tenant), idle.id, [
+      { bid: 8003, name: 'Hidden' },
+    ])
+    await upsertBarsyVenues(getPool(), seedAuthority(otherTenant), foreign, [
+      { bid: 8004, name: 'Foreign' },
+    ])
+    await mapBarsyVenue(getPool(), seedAuthority(tenant), sofia, 8002, linkedVenueId)
     asked.tenantId = tenant
-    asked.people = await addPeople(owner, tenant)
+    people = await addPeople(owner, tenant)
+    otherPeople = await addPeople(owner, otherTenant)
   })
 
   beforeEach(() => {
     asked.role = 'owner'
     asked.tenantId = tenant
+    asked.people = people
   })
 
   afterAll(async () => {
     if (owner) {
       await removePeople(owner, tenant)
+      await removePeople(owner, otherTenant)
       const tenants = [tenant, otherTenant]
       for (const table of ['barsy_venues', 'integrations', 'venues']) {
         await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [tenants])
@@ -641,12 +667,13 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
 
   it('shows another organisation only its own instances', async () => {
     asked.tenantId = otherTenant
+    asked.people = otherPeople
     const answer = await loadNewVenueSourcesAction()
     expect(answer.ok).toBe(true)
     if (!answer.ok) return
     expect(answer.sources.instances.map((instance) => instance.name)).toEqual(['Till Z'])
-    // That organisation has no row of Better Auth's here: no slug to preview.
-    expect(answer.sources.organizationSlug).toBeNull()
+    // Its own address name to preview (`addPeople` makes it from the id), never the first one's.
+    expect(answer.sources.organizationSlug).toBe(otherTenant.toLowerCase().replace('_', '-'))
   })
 })
 

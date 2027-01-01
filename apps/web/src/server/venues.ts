@@ -5,7 +5,7 @@
 // A deleted venue is only archived (`venues.archived_at`, D76). `listVenues` and `getVenue` leave
 // it out, so the sidebar, every venue page (`notFound`), every list and every action that looks
 // the venue up through `getVenue` treat it as gone; `listArchivedVenues` is the restore list.
-import { guestMenuPath, isId, isLocale, type Locale, venueStateOf } from '@restro/core'
+import { type Can, guestMenuPath, isId, isLocale, type Locale, venueStateOf } from '@restro/core'
 import { organizationAddressIn } from '@restro/core/apply'
 import {
   type DbPool,
@@ -99,7 +99,11 @@ export function listVenueCards(pool: DbPool, tenantId: string): Promise<VenueCar
  * each already serves, and the organisation's slug for a hand-made venue's address preview. Two
  * queries and the slug, whatever the number of instances.
  */
-export function listNewVenueSources(pool: DbPool, tenantId: string): Promise<NewVenueSources> {
+export function listNewVenueSources(
+  pool: DbPool,
+  can: Can<'venues.create'>,
+): Promise<NewVenueSources> {
+  const { tenantId } = can
   return withTenant(pool, tenantId, async (tx) => {
     const instances = await tx
       .select({ id: integrations.id, name: integrations.name })
@@ -149,12 +153,12 @@ export interface TillVenueToAdd {
  */
 export async function loadTillVenueToAdd(
   pool: DbPool,
-  tenantId: string,
+  can: Can<'venues.create'>,
   integrationId: string,
   bid: number,
 ): Promise<TillVenueToAdd | null> {
   if (!isId('in', integrationId)) return null
-  const [row] = await withTenant(pool, tenantId, (tx) =>
+  const [row] = await withTenant(pool, can.tenantId, (tx) =>
     tx
       .select({
         name: tillVenueLinks.name,

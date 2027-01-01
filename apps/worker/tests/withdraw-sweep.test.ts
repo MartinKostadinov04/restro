@@ -73,7 +73,7 @@ describe.skipIf(!hasDatabase)('the guest files of deleted venues, withdrawn agai
     )
     await upsertPlaces(
       world.pool,
-      world.tenantId,
+      seedAuthority(world.tenantId),
       world.integrationId,
       DEMO_BID,
       [

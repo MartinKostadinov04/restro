@@ -43,21 +43,29 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
     )[0]
 
   it('createIntegration creates one integration per host and returns it again', async () => {
-    const first = await createIntegration(app, tenant, { kind: 'barsy', host: 'seed.test' })
+    const first = await createIntegration(app, seedAuthority(tenant), {
+      kind: 'barsy',
+      host: 'seed.test',
+    })
     expect(first).toMatchObject({ kind: 'barsy', host: 'seed.test', created: true })
     expect(first.id).toMatch(/^in_[0-9A-Za-z]{22}$/)
-    expect(await createIntegration(app, tenant, { kind: 'barsy', host: 'seed.test' })).toEqual({
+    expect(
+      await createIntegration(app, seedAuthority(tenant), { kind: 'barsy', host: 'seed.test' }),
+    ).toEqual({
       ...first,
       created: false,
     })
-    const second = await createIntegration(app, tenant, { kind: 'barsy', host: 'other.test' })
+    const second = await createIntegration(app, seedAuthority(tenant), {
+      kind: 'barsy',
+      host: 'other.test',
+    })
     expect(second.id).not.toBe(first.id)
     expect(await row(first.id)).toMatchObject({ status: 'new', credentialsSealed: null })
   })
 
   it('createIntegration takes a pre-made id and sealed credentials', async () => {
     const id = newId('in')
-    const created = await createIntegration(app, tenant, {
+    const created = await createIntegration(app, seedAuthority(tenant), {
       kind: 'barsy',
       host: 'sealed.test',
       id,
@@ -66,10 +74,14 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
     expect(created).toMatchObject({ id, created: true })
     expect(await row(id)).toMatchObject({ credentialsSealed: 'rs1.AAAA' })
     await expect(
-      createIntegration(app, tenant, { kind: 'barsy', host: 'bad.test', id: 'in_nope' }),
+      createIntegration(app, seedAuthority(tenant), {
+        kind: 'barsy',
+        host: 'bad.test',
+        id: 'in_nope',
+      }),
     ).rejects.toMatchObject({ code: 'invalid_input' })
     await expect(
-      createIntegration(app, tenant, {
+      createIntegration(app, seedAuthority(tenant), {
         kind: 'barsy',
         host: 'bad.test',
         credentialsSealed: 'has a space',
@@ -78,24 +90,32 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
   })
 
   it('createIntegration keeps tenants apart and refuses a host that is not a bare name', async () => {
-    const mine = await createIntegration(app, tenant, { kind: 'barsy', host: 'shared.test' })
-    const theirs = await createIntegration(app, otherTenant, {
+    const mine = await createIntegration(app, seedAuthority(tenant), {
+      kind: 'barsy',
+      host: 'shared.test',
+    })
+    const theirs = await createIntegration(app, seedAuthority(otherTenant), {
       kind: 'barsy',
       host: 'shared.test',
     })
     expect(theirs.created).toBe(true)
     expect(theirs.id).not.toBe(mine.id)
     for (const host of ['', '  ', 'https://x.test/y', 'user@x.test', 'a b']) {
-      await expect(createIntegration(app, tenant, { kind: 'barsy', host })).rejects.toMatchObject({
+      await expect(
+        createIntegration(app, seedAuthority(tenant), { kind: 'barsy', host }),
+      ).rejects.toMatchObject({
         code: 'invalid_input',
       })
     }
   })
 
   it('updateIntegration changes only the fields it names', async () => {
-    const { id } = await createIntegration(app, tenant, { kind: 'barsy', host: 'update.test' })
+    const { id } = await createIntegration(app, seedAuthority(tenant), {
+      kind: 'barsy',
+      host: 'update.test',
+    })
     const checked = new Date('2026-10-09T10:00:00Z')
-    const updated = await updateIntegration(app, tenant, id, {
+    const updated = await updateIntegration(app, seedAuthority(tenant), id, {
       status: 'error',
       statusDetail: 'Wrong user or password',
       lastCheckedAt: checked,
@@ -111,7 +131,7 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
     expect(updated?.lastCheckedAt?.toISOString()).toBe(checked.toISOString())
 
     // Only the status: everything else stays.
-    const connected = await updateIntegration(app, tenant, id, {
+    const connected = await updateIntegration(app, seedAuthority(tenant), id, {
       status: 'connected',
       statusDetail: null,
     })
@@ -121,36 +141,58 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
       credentialsSealed: 'rs1.BBBB',
     })
     // Credentials can be forgotten.
-    expect(await updateIntegration(app, tenant, id, { credentialsSealed: null })).toMatchObject({
+    expect(
+      await updateIntegration(app, seedAuthority(tenant), id, { credentialsSealed: null }),
+    ).toMatchObject({
       credentialsSealed: null,
     })
   })
 
   it('updateIntegration merges config at the top level; null removes a key', async () => {
-    const { id } = await createIntegration(app, tenant, { kind: 'barsy', host: 'config.test' })
-    await updateIntegration(app, tenant, id, { config: { price_source: 'actual_price', a: 1 } })
-    await updateIntegration(app, tenant, id, { config: { a: null, b: { c: 2 } } })
+    const { id } = await createIntegration(app, seedAuthority(tenant), {
+      kind: 'barsy',
+      host: 'config.test',
+    })
+    await updateIntegration(app, seedAuthority(tenant), id, {
+      config: { price_source: 'actual_price', a: 1 },
+    })
+    await updateIntegration(app, seedAuthority(tenant), id, { config: { a: null, b: { c: 2 } } })
     expect((await row(id))?.config).toEqual({ price_source: 'actual_price', b: { c: 2 } })
   })
 
   it('updateIntegration cuts a long detail, finds nothing for a foreign id and refuses an empty patch', async () => {
-    const { id } = await createIntegration(app, tenant, { kind: 'barsy', host: 'edge.test' })
-    const updated = await updateIntegration(app, tenant, id, { statusDetail: 'x'.repeat(900) })
+    const { id } = await createIntegration(app, seedAuthority(tenant), {
+      kind: 'barsy',
+      host: 'edge.test',
+    })
+    const updated = await updateIntegration(app, seedAuthority(tenant), id, {
+      statusDetail: 'x'.repeat(900),
+    })
     expect(updated?.statusDetail).toHaveLength(500)
-    expect(await updateIntegration(app, tenant, newId('in'), { status: 'connected' })).toBeNull()
+    expect(
+      await updateIntegration(app, seedAuthority(tenant), newId('in'), { status: 'connected' }),
+    ).toBeNull()
     // Another tenant's integration is invisible: nothing is updated.
-    const theirs = await createIntegration(app, otherTenant, { kind: 'barsy', host: 'theirs.test' })
-    expect(await updateIntegration(app, tenant, theirs.id, { status: 'error' })).toBeNull()
-    await expect(updateIntegration(app, tenant, id, {})).rejects.toMatchObject({
+    const theirs = await createIntegration(app, seedAuthority(otherTenant), {
+      kind: 'barsy',
+      host: 'theirs.test',
+    })
+    expect(
+      await updateIntegration(app, seedAuthority(tenant), theirs.id, { status: 'error' }),
+    ).toBeNull()
+    await expect(updateIntegration(app, seedAuthority(tenant), id, {})).rejects.toMatchObject({
       code: 'invalid_input',
     })
     await expect(
-      updateIntegration(app, tenant, id, { status: 'bogus' as never }),
+      updateIntegration(app, seedAuthority(tenant), id, { status: 'bogus' as never }),
     ).rejects.toMatchObject({ code: 'invalid_input' })
   })
 
   it('appendSourceRecords appends a record only when its content is new', async () => {
-    const integration = await createIntegration(app, tenant, { kind: 'barsy', host: 'rec.test' })
+    const integration = await createIntegration(app, seedAuthority(tenant), {
+      kind: 'barsy',
+      host: 'rec.test',
+    })
     const input = {
       externalType: 'article',
       externalId: '4711',
@@ -158,14 +200,14 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
       raw: '{"article_id":4711,"actual_price":2.40}',
       payload: { article_id: 4711, actual_price: 2.4 },
     }
-    const [first] = await appendSourceRecords(app, tenant, integration.id, [input])
+    const [first] = await appendSourceRecords(app, seedAuthority(tenant), integration.id, [input])
     expect(first?.created).toBe(true)
     expect(first?.id).toMatch(/^sr_[0-9A-Za-z]{22}$/)
-    expect(await appendSourceRecords(app, tenant, integration.id, [input])).toEqual([
+    expect(await appendSourceRecords(app, seedAuthority(tenant), integration.id, [input])).toEqual([
       { id: first?.id, created: false },
     ])
 
-    const [changed] = await appendSourceRecords(app, tenant, integration.id, [
+    const [changed] = await appendSourceRecords(app, seedAuthority(tenant), integration.id, [
       {
         ...input,
         raw: '{"article_id":4711,"actual_price":2.50}',
@@ -188,7 +230,10 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
   })
 
   it('an object that goes A, B, A reuses record A (recency is not read from this table)', async () => {
-    const integration = await createIntegration(app, tenant, { kind: 'barsy', host: 'aba.test' })
+    const integration = await createIntegration(app, seedAuthority(tenant), {
+      kind: 'barsy',
+      host: 'aba.test',
+    })
     const version = (price: string) => ({
       externalType: 'article',
       externalId: '1',
@@ -196,9 +241,15 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
       raw: `{"p":${price}}`,
       payload: { p: Number(price) },
     })
-    const [a] = await appendSourceRecords(app, tenant, integration.id, [version('1.10')])
-    const [b] = await appendSourceRecords(app, tenant, integration.id, [version('1.20')])
-    const [again] = await appendSourceRecords(app, tenant, integration.id, [version('1.10')])
+    const [a] = await appendSourceRecords(app, seedAuthority(tenant), integration.id, [
+      version('1.10'),
+    ])
+    const [b] = await appendSourceRecords(app, seedAuthority(tenant), integration.id, [
+      version('1.20'),
+    ])
+    const [again] = await appendSourceRecords(app, seedAuthority(tenant), integration.id, [
+      version('1.10'),
+    ])
     expect(b?.created).toBe(true)
     expect(again).toEqual({ id: a?.id, created: false })
     const stored = await withTenant(app, tenant, (tx) =>
@@ -208,7 +259,10 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
   })
 
   it('appendSourceRecords takes content-derived ids, answers in order and survives duplicates', async () => {
-    const integration = await createIntegration(app, tenant, { kind: 'barsy', host: 'batch.test' })
+    const integration = await createIntegration(app, seedAuthority(tenant), {
+      kind: 'barsy',
+      host: 'batch.test',
+    })
     const id = newId('sr')
     const same = {
       id,
@@ -225,24 +279,33 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
       raw: '{"cat_id":10}',
       payload: { cat_id: 10 },
     }
-    const results = await appendSourceRecords(app, tenant, integration.id, [same, other, same])
+    const results = await appendSourceRecords(app, seedAuthority(tenant), integration.id, [
+      same,
+      other,
+      same,
+    ])
     expect(results[0]).toEqual({ id, created: true })
     expect(results[1]?.created).toBe(true)
     expect(results[2]).toEqual({ id, created: false })
     // A repeated batch stores nothing.
     expect(
-      (await appendSourceRecords(app, tenant, integration.id, [same, other])).map((r) => r.created),
+      (await appendSourceRecords(app, seedAuthority(tenant), integration.id, [same, other])).map(
+        (r) => r.created,
+      ),
     ).toEqual([false, false])
-    expect(await appendSourceRecords(app, tenant, integration.id, [])).toEqual([])
+    expect(await appendSourceRecords(app, seedAuthority(tenant), integration.id, [])).toEqual([])
     // A scope is part of the identity: the same content in another scope is another record.
-    const venueScoped = await appendSourceRecords(app, tenant, integration.id, [
+    const venueScoped = await appendSourceRecords(app, seedAuthority(tenant), integration.id, [
       { ...other, scope: `venue:vn_${'a'.repeat(22)}` },
     ])
     expect(venueScoped[0]?.created).toBe(true)
   })
 
   it('a record with a content-derived id is stored under that id even if the content exists under another', async () => {
-    const integration = await createIntegration(app, tenant, { kind: 'barsy', host: 'ids.test' })
+    const integration = await createIntegration(app, seedAuthority(tenant), {
+      kind: 'barsy',
+      host: 'ids.test',
+    })
     const content = {
       externalType: 'article',
       externalId: '77',
@@ -251,28 +314,32 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
       payload: { article_id: 77 },
     }
     // A writer without ids (the dev seed) stored it first, under a random id.
-    const [random] = await appendSourceRecords(app, tenant, integration.id, [content])
+    const [random] = await appendSourceRecords(app, seedAuthority(tenant), integration.id, [
+      content,
+    ])
     // The sync names the record by an id derived from the content: change sets cite that id, so
     // it must exist; the random-id row with the same content does not stand in for it.
     const derived = newId('sr')
-    const [named] = await appendSourceRecords(app, tenant, integration.id, [
+    const [named] = await appendSourceRecords(app, seedAuthority(tenant), integration.id, [
       { ...content, id: derived },
     ])
     expect(named).toEqual({ id: derived, created: true })
     expect(derived).not.toBe(random?.id)
     expect(
-      await appendSourceRecords(app, tenant, integration.id, [{ ...content, id: derived }]),
+      await appendSourceRecords(app, seedAuthority(tenant), integration.id, [
+        { ...content, id: derived },
+      ]),
     ).toEqual([{ id: derived, created: false }])
   })
 
   it('a barsy change set can cite the record it recorded', async () => {
     const venue = await prepareVenue(app, tenant, { name: 'Seeded', slug: testSlug('seeded') })
     const menu = await prepareMenu(app, tenant, venue.id)
-    const integration = await createIntegration(app, tenant, {
+    const integration = await createIntegration(app, seedAuthority(tenant), {
       kind: 'barsy',
       host: 'cite.test',
     })
-    const [record] = await appendSourceRecords(app, tenant, integration.id, [
+    const [record] = await appendSourceRecords(app, seedAuthority(tenant), integration.id, [
       {
         externalType: 'category',
         externalId: '12',
@@ -321,7 +388,7 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
 
   it('refuses a malformed tenant id, scope and record id', async () => {
     await expect(
-      createIntegration(app, 'tn_nope', { kind: 'barsy', host: 'x.test' }),
+      createIntegration(app, seedAuthority('tn_nope'), { kind: 'barsy', host: 'x.test' }),
     ).rejects.toMatchObject({ code: 'invalid_input' })
     const bad = {
       externalType: 'article',
@@ -330,10 +397,14 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
       payload: {},
     }
     await expect(
-      appendSourceRecords(app, tenant, newId('in'), [{ ...bad, scope: 'venue:nope' as never }]),
+      appendSourceRecords(app, seedAuthority(tenant), newId('in'), [
+        { ...bad, scope: 'venue:nope' as never },
+      ]),
     ).rejects.toMatchObject({ code: 'invalid_input' })
     await expect(
-      appendSourceRecords(app, tenant, newId('in'), [{ ...bad, scope: 'master', id: 'sr_short' }]),
+      appendSourceRecords(app, seedAuthority(tenant), newId('in'), [
+        { ...bad, scope: 'master', id: 'sr_short' },
+      ]),
     ).rejects.toMatchObject({ code: 'invalid_input' })
   })
 })

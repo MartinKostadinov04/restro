@@ -93,7 +93,7 @@ describe.skipIf(!hasDatabase)('several venues on one barsy account (CF-16)', () 
     })
     venueB = second.id
     menuB = (await prepareMenu(world.pool, world.tenantId, venueB)).rootNodeId
-    await upsertBarsyVenues(world.pool, world.tenantId, world.integrationId, [
+    await upsertBarsyVenues(world.pool, seedAuthority(world.tenantId), world.integrationId, [
       { bid: BID_B, name: 'Burgers' },
     ])
     await world.query(
@@ -468,7 +468,7 @@ describe.skipIf(!hasDatabase)('several venues on one barsy account (CF-16)', () 
       name: 'Catering',
       slug: testSlug('catering'),
     })
-    await upsertBarsyVenues(world.pool, world.tenantId, world.integrationId, [
+    await upsertBarsyVenues(world.pool, seedAuthority(world.tenantId), world.integrationId, [
       { bid: 70, name: 'Catering' },
     ])
     await world.query(

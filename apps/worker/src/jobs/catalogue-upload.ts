@@ -334,6 +334,7 @@ async function upload(
 ): Promise<CatalogueUploadOutcome> {
   const { pool, log } = env
   const { tenantId, integrationId, venueId, userId } = payload
+  const authority = systemAuthority({ tenantId, reason: 'catalogue_upload' })
 
   const [integration] = await withTenant(pool, tenantId, (tx) =>
     tx.select().from(integrations).where(eq(integrations.id, integrationId)),
@@ -344,7 +345,7 @@ async function upload(
 
   const start = env.now()
   const startIso = start.toISOString()
-  const run = await startJobRun(pool, tenantId, {
+  const run = await startJobRun(pool, authority, {
     kind: CATALOGUE_UPLOAD_RUN_KIND,
     integrationId,
     venueId,
@@ -352,7 +353,7 @@ async function upload(
   })
   // The run stores the code (and the loader's own message for `upload_file_invalid`), nothing else.
   const fail = async (refused: UploadRefused): Promise<CatalogueUploadOutcome> => {
-    await finishJobRun(pool, tenantId, run.id, {
+    await finishJobRun(pool, authority, run.id, {
       status: 'failed',
       noteCodes: [
         { code: refused.code, ...(refused.count === undefined ? {} : { count: refused.count }) },
@@ -450,7 +451,7 @@ async function upload(
       }
       return refuse(UPLOAD_NOTE.unconfirmed)
     }
-    await updateIntegration(pool, tenantId, integrationId, {
+    await updateIntegration(pool, authority, integrationId, {
       config: { [SIM_SCENARIO_KEY]: name },
     })
 
@@ -495,7 +496,7 @@ async function upload(
 
     // 7. The run. A big change is in its details, so the run history words it in the reader's
     // language; the refused writes are in its counter. Neither needs a note.
-    await finishJobRun(pool, tenantId, run.id, {
+    await finishJobRun(pool, authority, run.id, {
       status: 'completed',
       counters: counters.counters,
       noteCodes: alertCodes,
@@ -546,7 +547,7 @@ async function writeMenu(
   const sourceRecords = simCatalogueSourceRecords(catalogue)
   const stored = await appendSourceRecords(
     pool,
-    tenantId,
+    authority,
     integrationId,
     sourceRecords.map((record) => ({
       externalType: record.externalType,

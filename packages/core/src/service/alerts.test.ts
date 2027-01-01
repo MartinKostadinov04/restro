@@ -1,9 +1,10 @@
 // The lifecycle of alerts (#83; D120, D122 §7) on a real Postgres, as the restro_app role: Done in
 // Tonight and from Telegram, what the worker records it sent, the pauses kept as alerts, and the
 // staff devices for Web Push. Skipped without a database.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { createIntegration } from '../apply/sources'
 import { hasDatabase, testSlug } from '../apply/test-database'
@@ -384,7 +385,10 @@ describe.skipIf(!hasDatabase)('alerts (as the restro_app role)', () => {
         })
       ).id
       integrationId = (
-        await createIntegration(world.app, world.tenantId, { kind: 'sim', host: '127.0.0.1:9432' })
+        await createIntegration(world.app, seedAuthority(world.tenantId), {
+          kind: 'sim',
+          host: '127.0.0.1:9432',
+        })
       ).id
     })
     beforeEach(async () => {
