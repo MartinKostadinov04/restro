@@ -545,6 +545,8 @@ export function FillPage(props: FillPageProps) {
 
   /** The names of the attributes sent to be made without an answer that says what became of them. */
   const tried = useRef<readonly LocalizedText[]>([])
+  /** The venue's attributes before the first of them was sent: this upload made none of these. */
+  const hadBefore = useRef<ReadonlySet<string>>(new Set())
 
   async function send(run: SaveRun<SaveRow>) {
     // Every ticked item was left out for its picture: there is no upload to open.
@@ -561,6 +563,8 @@ export function FillPage(props: FillPageProps) {
           const itemIds = rows.map(({ itemId }) => itemId)
           // Until an answer says so, each of these may have been made or not.
           const earlier = tried.current
+          if (earlier.length === 0)
+            hadBefore.current = new Set(list.attributes.map(({ key }) => key))
           tried.current = [...earlier, ...attributes.map(({ label }) => label)]
           const answer = await startFillRunAction({ ...scope, itemIds, attributes })
           if (!answer.ok) {
@@ -569,7 +573,11 @@ export function FillPage(props: FillPageProps) {
           }
           tried.current = []
           const own = new Map(answer.attributes.map((one) => [one.asked, one.key]))
-          // An earlier try of this Save may have made one: it is there by now, or was found.
+          // An earlier try of this Save may have made one: it is there by now, or was found. Only
+          // the venue's list says whether it has values, so somebody else's could be among them.
+          const now =
+            earlier.length === 0 ? null : await loadFillListAction(scope).catch(() => null)
+          const ours = (key: string) => now?.ok === true && madeAndEmpty(key, now.list)
           const byEarlier = (label: LocalizedText) =>
             findAttributeByName(
               earlier.map((one) => ({ label: one })),
@@ -580,10 +588,11 @@ export function FillPage(props: FillPageProps) {
             runId: answer.runId,
             rows: rows.map((row) => keyed(row, (key) => own.get(key) ?? key)),
             made: [
-              ...goingBy(earlier),
+              ...goingBy(earlier).filter(({ key }) => ours(key)),
               ...answer.attributes.flatMap(({ asked, key, made: isNew }) => {
                 const label = made.find((one) => one.key === asked)?.label ?? {}
-                return isNew || byEarlier(label) ? [{ key, name: nameIn(label) }] : []
+                const stays = isNew || (byEarlier(label) && ours(key))
+                return stays ? [{ key, name: nameIn(label) }] : []
               }),
             ],
           }
@@ -612,6 +621,14 @@ export function FillPage(props: FillPageProps) {
       const named = labels.some((one) => findAttributeByName([{ label }], one) !== undefined)
       return named ? [{ key, name: nameIn(label, from.languages) }] : []
     })
+  }
+
+  /** One this upload may have made, with no value on anything the list holds. */
+  function madeAndEmpty(key: string, { items }: FillList): boolean {
+    return (
+      !hadBefore.current.has(key) &&
+      !items.some((item) => Object.keys(item).some((cell) => cell.startsWith(`${key}.`)))
+    )
   }
 
   async function undo(runId: string) {
@@ -666,12 +683,14 @@ export function FillPage(props: FillPageProps) {
 
   /**
    * After a Save that never opened: "Nothing was changed" is not known, so the venue is asked which
-   * of its attributes are there by now. No answer, or none of them: nothing is said.
+   * of its attributes are there by now. None of them: nothing is said. No answer: that is said.
    */
   async function sayMade(labels: readonly LocalizedText[]) {
     const answer = await loadFillListAction(scope).catch(() => null)
-    if (!answer?.ok) return
-    for (const { name } of goingBy(labels, answer.list)) toast(t('attributeStays', { name }))
+    if (!answer?.ok) return void toast(t('startUnchecked'))
+    for (const { key, name } of goingBy(labels, answer.list)) {
+      if (madeAndEmpty(key, answer.list)) toast(t('attributeStays', { name }))
+    }
   }
 
   const sectionNames = useMemo(

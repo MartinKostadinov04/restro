@@ -4834,6 +4834,7 @@
     "attributeTaken": "You already have an attribute with this name.",
     "attributesNotAllowed": "You don't have permission to make attributes.",
     "attributeStays": "The attribute “{name}” stays in your list, without values.",
+    "startUnchecked": "Restro could not check whether anything was changed. Reload the page to see your list.",
     "optionsOrder": "The order alone does not show which name goes with which option. Say which is which.",
     "tooManyOptions": "This item has more than {max} options, so their names are left out."
   }

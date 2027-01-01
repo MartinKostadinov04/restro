@@ -990,6 +990,69 @@ describe('a new attribute from a column (#1448)', () => {
     await waitFor(() => expect(toast.mock.calls).toEqual(made ? [[STAYS]] : []))
   })
 
+  /** Somebody else's "Grape", with a value on an item of the menu. */
+  const theirs = () => ({
+    ...current,
+    attributes: [grape()],
+    items: current.items.map((item, at) =>
+      at === 0 ? { ...item, [`${grape().key}.en_US`]: 'Mavrud' } : item,
+    ),
+  })
+
+  it('Cancel does not say it of a filled attribute that somebody else made', async () => {
+    actions.startFillRunAction.mockRejectedValueOnce(new Error('offline'))
+    const user = await toSave()
+    await user.click(button('Save'))
+    await screen.findByText(/Saving stopped at 0 of 2/)
+    current = theirs()
+    const asked = actions.loadFillListAction.mock.calls.length
+    await user.click(button('Cancel'))
+    await waitFor(() => expect(actions.loadFillListAction.mock.calls.length).toBe(asked + 1))
+    expect(toast.mock.calls).toEqual([])
+  })
+
+  it.each([
+    ['is refused', () => Promise.resolve({ ok: false, error: 'failed' })],
+    ['never arrives', () => Promise.reject(new Error('offline'))],
+  ])('Cancel says that nothing could be checked when the list %s', async (_, answer) => {
+    actions.startFillRunAction.mockRejectedValueOnce(new Error('offline'))
+    const user = await toSave()
+    await user.click(button('Save'))
+    await screen.findByText(/Saving stopped at 0 of 2/)
+    actions.loadFillListAction.mockImplementationOnce(answer)
+    await user.click(button('Cancel'))
+    await waitFor(() =>
+      expect(toast.mock.calls).toEqual([
+        ['Restro could not check whether anything was changed. Reload the page to see your list.'],
+      ]),
+    )
+  })
+
+  it('the next try does not say it of a filled attribute that somebody else made', async () => {
+    actions.startFillRunAction
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(async ({ attributes }) => ({
+        ok: true,
+        runId: 'jb_1',
+        attributes: [{ asked: attributes[0].key, key: grape().key, made: false }],
+      }))
+    actions.saveFillRowsAction.mockImplementation(async ({ rows }) => ({
+      ok: true,
+      rows: (rows as { itemId: string }[]).map(({ itemId }) => ({
+        kind: 'left_out',
+        itemId,
+        reason: 'changed_since',
+      })),
+    }))
+    const user = await toSave()
+    await user.click(button('Save'))
+    await screen.findByText(/Saving stopped at 0 of 2/)
+    current = theirs()
+    await user.click(button('Save'))
+    await screen.findByText(/Saved. Items filled in: 0/)
+    expect(screen.queryByText(STAYS)).toBeNull()
+  })
+
   it('says of an attribute an earlier try made that it stays, if nothing went under it', async () => {
     actions.startFillRunAction
       .mockRejectedValueOnce(new Error('offline'))

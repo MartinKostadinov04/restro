@@ -70,11 +70,27 @@ const ALONE = wordSet(
     'сума',
     'продажна',
   ],
-  // "Ron" is a rum too.
-  ...['доставна', 'единична', 'крайна', 'покупна', 'value', 'ron'],
+  ...['доставна', 'единична', 'крайна', 'покупна', 'value'],
 )
 /** What may stand between them. */
 const BETWEEN = wordSet('в', 'на', 'за', 'с', 'без', 'ддс', 'vat', 'in', 'per', 'бр', 'брой', 'ед')
+
+/**
+ * "Ron" is rum in Spanish, so the Romanian currency counts only where nothing else explains the
+ * word: written in capitals, as a currency's code is, and in a text only beside an amount with a
+ * fraction ("12,50 RON", "RON 12,50") or alone with its number ("12 RON").
+ */
+const RON = String.raw`(?<!\p{L})R[OОΟ]N(?!\p{L})`
+const RON_CODE = new RegExp(RON, 'u')
+const RON_AMOUNT = new RegExp(
+  [
+    String.raw`\d[.,]\d{2}[\s(\[]*${RON}`,
+    // A percent after the number is a strength.
+    String.raw`${RON}[\s:=]*\d+[.,]\d+(?![.,]?\d|\s*%)`,
+    String.raw`^\s*\d+\s*${RON}\.?\s*$`,
+  ].join('|'),
+  'u',
+)
 
 const SIGN = /\p{Sc}/u
 
@@ -85,10 +101,8 @@ export function namesPrice(name: string): boolean {
   return [name, name.toLowerCase()].some((text) => {
     const words = plain(text).match(/\p{L}+/gu) ?? []
     if (words.some((word) => PRICE_WORDS.has(word) || CURRENCIES.has(word))) return true
-    return (
-      words.some((word) => ALONE.has(word)) &&
-      words.every((word) => ALONE.has(word) || BETWEEN.has(word))
-    )
+    const alone = (word: string) => ALONE.has(word) || (word === 'ron' && RON_CODE.test(name))
+    return words.some(alone) && words.every((word) => alone(word) || BETWEEN.has(word))
   })
 }
 
@@ -101,20 +115,16 @@ const CODES = [
 ]
 /** Also a championship and the like: "Euro 2024". */
 const EUROS = wordSet('евро', 'euro', 'euros')
-/** Also a rum: "Ron 12". */
-const RON = wordSet('ron')
 /** What may stand between a currency and its number. */
 const GAP = String.raw`[\s:=()\[\]~+\-–—]*`
 /** A number beside a currency, in either order, whatever else the text says. */
 const MONEY = new RegExp(
   [
     // The amount first: "12.50 lv", "5,- €", "12.50 (EUR)".
-    String.raw`\d(?:\s*[.,]?\s*[-–—]+)?[\s(\[]*(?:\p{Sc}|${asWord([...CODES, ...EUROS, ...RON])})`,
+    String.raw`\d(?:\s*[.,]?\s*[-–—]+)?[\s(\[]*(?:\p{Sc}|${asWord([...CODES, ...EUROS])})`,
     String.raw`(?:\p{Sc}|(?<!\p{L})${asWord(CODES)})${GAP}\d`,
     // A year after "euro" is none.
     String.raw`(?<!\p{L})${asWord(EUROS)}${GAP}(?!(?:19|20)\d\d(?!\d|[.,]\d))\d`,
-    // Before a number, "ron" is money only with a fraction.
-    String.raw`(?<!\p{L})${asWord(RON)}${GAP}\d+[.,]\d`,
   ].join('|'),
   'u',
 )
@@ -122,7 +132,9 @@ const MONEY = new RegExp(
 /** Whether a text holds an amount of money: "12,50 лв.", "€ 5", "чаша 12.50 €/порция". */
 export function isPriceText(text: string): boolean {
   // A longer one is no value of an attribute at all.
-  return text.length <= MAX_ATTRIBUTE_VALUE_LENGTH && MONEY.test(plain(text))
+  if (text.length > MAX_ATTRIBUTE_VALUE_LENGTH) return false
+  // `plain` loses the capitals.
+  return MONEY.test(plain(text)) || RON_AMOUNT.test(text.normalize('NFKC').replace(/\p{Cf}/gu, ''))
 }
 
 const BARE = /^(\d{1,3}(?:[ .,'\u00A0]\d{3})+|\d+)[.,](\d{1,2})$/
