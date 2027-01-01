@@ -3,12 +3,14 @@
 // onto a wrong row. Where two items share the name, the section and the price must leave only this one.
 // Anything less is a suggestion a person ticks, or is left out: a similar name is only ever a
 // suggestion, and there is never a new item.
+import { type FillListName, LOCALES } from '@restro/core'
+
 import type { FillRow } from './rows'
 
-/** What a row is compared with: one item of the open menu. */
+/** What a row is compared with: one item of the open menu, or one section of it. */
 export interface FillCandidate {
   readonly id: string
-  /** Its names, in every language. */
+  /** Its names, in every language, the POS's included. */
   readonly names: readonly string[]
   /** The titles of the sections it is in, in every language; empty = in no section. */
   readonly sections: readonly string[]
@@ -28,7 +30,7 @@ export type FillMatch =
   | { readonly kind: 'left_out'; readonly reason: 'no_name' | 'no_match' | 'several_matches' }
 
 /** A text as names are compared: spaces and case ignored, one Unicode form (a Mac's „й“ is two). */
-function fold(text: string): string {
+export function fold(text: string): string {
   return text.normalize('NFC').replace(/\s+/g, '').toLowerCase()
 }
 
@@ -130,8 +132,43 @@ export function itemsNamed(
   }
 }
 
-/** The item `row` is about, among the items of the open menu. */
-export function matchRow(row: FillRow, items: readonly FillCandidate[]): FillMatch {
+/**
+ * The item `row` is about, among the items of the open menu, or the section among its sections. A
+ * row that only brings new names is found by them: the name in one language is often as it was.
+ */
+export function matchRow(
+  row: FillRow,
+  candidates: readonly FillCandidate[],
+  list: FillListName = 'items',
+): FillMatch {
+  const about: FillRow =
+    list === 'items'
+      ? row
+      : {
+          ...(row.code === undefined ? {} : { code: row.code }),
+          ...(row.section === undefined ? {} : { name: row.section }),
+        }
+  const first = matchNamed(about, candidates)
+  if (first.kind !== 'left_out' || first.reason !== 'no_name') return first
+  const kind = list === 'items' ? 'menu_name' : 'section_name'
+  const matches = LOCALES.flatMap((locale) => {
+    const name = row[`${kind}.${locale}`]
+    return name === undefined ? [] : [matchNamed({ ...about, name }, candidates)]
+  })
+  for (const reason of ['no_known_code', 'similar_name'] as const) {
+    const found = matches.filter((match) => match.kind === 'suggested' && match.reason === reason)
+    const ids = new Set(found.map((match) => match.kind === 'suggested' && match.itemId))
+    if (ids.size > 1) return { kind: 'left_out', reason: 'several_matches' }
+    if (found[0] !== undefined) return found[0]
+  }
+  return (
+    matches.find((match) => match.kind === 'left_out' && match.reason === 'several_matches') ??
+    matches[0] ??
+    first
+  )
+}
+
+function matchNamed(row: FillRow, items: readonly FillCandidate[]): FillMatch {
   const { byId, byName, facts, sections } = indexOf(items)
   const name = fold(row.name ?? '')
   const namesakes = byName.get(name) ?? []

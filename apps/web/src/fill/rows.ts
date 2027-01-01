@@ -1,14 +1,22 @@
 // One row of the list "Fill in from a file" gives and takes back (D208), as the browser and the
 // server share it. The browser turns a CSV or JSON file into these rows; the server accepts only
 // them. Runs in the browser too: nothing here may import server code.
-import { LOCALES, type Locale } from '@restro/core'
+import {
+  type FillColumnKey,
+  type FillFinderKey,
+  type FillTextKind,
+  fillColumns,
+  type Locale,
+} from '@restro/core'
 import { z } from 'zod'
 
-/** What one upload may hold. A preview and a Save take rows in batches: an action's body is 1 MB. */
+/** What one upload may hold, the rows of both its lists together. A preview and a Save take rows in batches: an action's body is 1 MB. */
 export const FILL_LIMITS = {
   rows: 2000,
   listBytes: 5 * 1024 * 1024,
   pictures: 500,
+  /** The most characters of a name, as renaming by hand takes. */
+  nameLength: 120,
   /** The most characters of a description, as the item sheet's own save takes. */
   descriptionLength: 5000,
   /** The most characters of an alternative text, as the Media tab takes. */
@@ -19,32 +27,17 @@ export const FILL_LIMITS = {
 } as const
 
 /** The cells that hold a text per language. */
-export type FillTextKey<P extends 'description' | 'alt'> = `${P}.${Locale}`
+export type FillTextKey<P extends FillTextKind> = `${P}.${Locale}`
 
-/** Every cell of a row, by its key in the file. */
-export type FillKey =
-  | 'code'
-  | 'section'
-  | 'name'
-  | 'price'
-  | FillTextKey<'description'>
-  | 'portion'
-  | 'picture'
-  | FillTextKey<'alt'>
+/** Every cell of a row, by its key in the file: the columns of core's one list of kinds. */
+export type FillKey = FillColumnKey
 
-/** The cells of a row that change an item; the others say which item it is. */
-export type FillCell = Exclude<FillKey, 'code' | 'section' | 'name' | 'price'>
+/** The cells of a row that change something; the others say what the row is about. */
+export type FillCell = Exclude<FillKey, FillFinderKey>
 
-/** The keys of a row, in the order of the list's columns. */
+/** The keys of a row about an item or a section, each once, in the order of the lists' columns. */
 export const FILL_KEYS: readonly FillKey[] = [
-  'code',
-  'section',
-  'name',
-  'price',
-  ...LOCALES.map((locale) => `description.${locale}` as const),
-  'portion',
-  'picture',
-  ...LOCALES.map((locale) => `alt.${locale}` as const),
+  ...new Set([...fillColumns('items'), ...fillColumns('sections')]),
 ]
 
 /** A row's filled cells. An empty cell is never here: it changes nothing, like a missing one. */
@@ -72,6 +65,8 @@ export const FillRowSchema = Cells.transform(
 export interface FillListItem extends FillRow {
   readonly code: string
   // The rest is for reading only: never a cell of a row given back.
+  /** The name the POS gave it, which the list prints as its `name`: what it shows may be ours. */
+  readonly pos_name?: string
   /** The item shows a picture today. */
   readonly picture_now: boolean
   /** Where that picture is read from, for a signed-in person, for a limited time. */
@@ -82,6 +77,13 @@ export interface FillListItem extends FillRow {
   readonly sections: readonly string[]
 }
 
+/** One section as the list prints it, with what it has of ours; `section` is what it is called. */
+export interface FillListSection extends FillRow {
+  readonly code: string
+  /** Its names in every language, the POS's included: what rows are matched with. */
+  readonly names: readonly string[]
+}
+
 /** A picture this organisation has stored, by the SHA-256 of its bytes. */
 export interface FillStoredPicture {
   readonly checksum: string
@@ -90,9 +92,10 @@ export interface FillStoredPicture {
   readonly ready: boolean
 }
 
-/** The list of one menu: every item once, in the menu's order. */
+/** The list of one menu: every item and every section once, in the menu's order. */
 export interface FillList {
   /** Every language on the venue's list, its main one first (D218): the list's text columns. */
   readonly languages: readonly Locale[]
   readonly items: readonly FillListItem[]
+  readonly sections: readonly FillListSection[]
 }

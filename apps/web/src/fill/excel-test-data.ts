@@ -65,8 +65,13 @@ const FORMATS = [
   '0 "g"',
   '000\\-0.0" cl"',
   14,
+  10,
+  '0"%"',
+  '0.0%',
 ] as const
-export const [ML, ABOUT, SECTIONS, EURO, GRAMS, DASHED, DATE] = [1, 2, 3, 4, 5, 6, 7]
+export const [ML, ABOUT, SECTIONS, EURO, GRAMS, DASHED, DATE, PERCENT, SIGN, OWN_PERCENT] = [
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+]
 
 const STYLES = `<styleSheet><numFmts>${FORMATS.map((format, at) =>
   typeof format === 'string'

@@ -15,6 +15,7 @@ import {
   type Actor,
   type AssetId,
   type Can,
+  filledFields,
   idSchema,
   JOB_NAMES,
   type TenantId,
@@ -50,6 +51,8 @@ import {
   type FillRowPreview,
   type FillScope,
   fillListOf,
+  type MayFill,
+  mayFillOf,
   previewRows,
   readFillMenu,
   storedPictures,
@@ -76,6 +79,11 @@ const PreviewInput = Scope.extend({
 
 /** A field's layers as the preview showed them (`FillRowPreview.loaded`). */
 const Loaded = z.strictObject({ manual: z.json(), override: z.json(), till: z.json() })
+/** By the key of each field a file can fill in. */
+const LoadedFields = z.partialRecord(
+  z.enum([...filledFields('item'), ...filledFields('section')]),
+  Loaded,
+)
 const StartInput = Scope.extend({
   itemIds: z.array(idSchema('nd')).min(1).max(MAX_ENRICHMENT_ITEMS),
 })
@@ -89,7 +97,7 @@ const SaveInput = RunInput.extend({
         /** The picture the row names: Save waits until it is up. */
         asset: idSchema('as').optional(),
         replace: z.boolean(),
-        loaded: z.strictObject({ description: Loaded, portion: Loaded, image: Loaded }),
+        loaded: LoadedFields,
       }),
     )
     .min(1)
@@ -129,6 +137,8 @@ interface Asked {
   readonly signIn: SignInAt
   /** That they may fill in from a file here: what the list of uploads asks for. */
   readonly fill: Can<'menu.fill_from_file'>
+  /** Which columns of a file they may fill in here (D220). */
+  readonly may: MayFill
 }
 
 /** The signed-in person who asks, and what they may do. */
@@ -189,7 +199,8 @@ function withMenu<T extends { readonly ok: true }>(
     const menu = await readFillMenu(scope)
     if (menu === null) return { ok: false, error: 'not_found' }
     const { actor } = await personRecord(signIn)
-    const answered = await answer(menu, { scope, actor, signIn, fill: editor.fill })
+    const may = mayFillOf((key) => editor.access.check(key, { venueId }) !== null, menu)
+    const answered = await answer(menu, { scope, actor, signIn, fill: editor.fill, may })
     return answered.ok ? answered : { ok: false, error: REFUSALS[answered.error] }
   })
 }
@@ -236,7 +247,7 @@ export const storedFillPicturesAction = action(
   },
 )
 
-/** The list of the open menu: every item once, with what it has now and its picture's address. */
+/** The list of the open menu: every item and section once, with what it has now and its picture's address. */
 export const loadFillListAction = action(
   {
     permission: 'menu.fill_from_file',
@@ -276,11 +287,14 @@ export const previewFillAction = action(
   }): Promise<{ readonly ok: true; readonly rows: readonly FillRowPreview[] } | Refused> => {
     const editor: Editor = { person, access, fill: can }
     const { rows, ...scope } = input
-    return withMenu(scope, editor, (menu) => ({ ok: true, rows: previewRows(menu, rows) }))
+    return withMenu(scope, editor, (menu, { may }) => ({
+      ok: true,
+      rows: previewRows(menu, rows, may),
+    }))
   },
 )
 
-/** Opens the run of a Save, over the items it means to change; those not on the menu are left out. */
+/** Opens the run of a Save, over the items and sections it means to change; those not on the menu are left out. */
 export const startFillRunAction = action(
   {
     permission: 'menu.fill_from_file',
@@ -323,8 +337,8 @@ export const saveFillRowsAction = action(
   }): Promise<{ readonly ok: true; readonly rows: readonly FillRowResult[] } | Refused> => {
     const editor: Editor = { person, access, fill: can }
     const { rows, runId, ...target } = input
-    const answer = await withMenu(target, editor, async (menu, { scope, actor, signIn }) =>
-      saveFillRows(scope, menu, { runId, actor, rows }, await fillAuthorityOf(signIn)),
+    const answer = await withMenu(target, editor, async (menu, { scope, actor, signIn, may }) =>
+      saveFillRows(scope, menu, { runId, actor, rows, may }, await fillAuthorityOf(signIn)),
     )
     if (answer.ok && answer.rows.some((row) => row.kind === 'saved')) {
       revalidateVenueScreens(target.venueId)
@@ -356,11 +370,13 @@ export const finishFillRunAction = action(
   },
 )
 
-/** A batch of an Undo: what it left as it is, with the item's name if it is still on the menu. */
+/** A batch of an Undo: what it left as it is, with its name if it is still on the menu. */
 export interface FillUndoBatch {
   readonly ok: true
   /** How many items of this batch have something put back. */
   readonly restored: number
+  /** And how many sections. */
+  readonly restoredSections: number
   readonly left: readonly (EnrichmentLeft & { readonly name: string | undefined })[]
   /** Send it as `from` for the next batch; null = the Undo has finished. */
   readonly next: number | null
@@ -387,11 +403,13 @@ export const undoFillRunAction = action(
         const input = { ...target, runId, actor, from }
         const batch = await undoEnrichmentRun(pool, tenantId, input, authority)
         if (!batch.ok) return batch
-        const nameOf = (id: string) => menu.items.find((item) => item.id === id)?.name
+        const nameOf = (id: string) =>
+          [...menu.items, ...menu.menuSections].find((one) => one.id === id)?.name
         return { ...batch, left: batch.left.map((one) => ({ ...one, name: nameOf(one.itemId) })) }
       },
     )
-    if (answer.ok && answer.restored > 0) revalidateVenueScreens(target.venueId)
+    if (answer.ok && answer.restored + answer.restoredSections > 0)
+      revalidateVenueScreens(target.venueId)
     return answer
   },
 )
@@ -406,6 +424,7 @@ export interface FillRunView {
   /** A person of Restro's team did it, who is not named (D211). */
   readonly byRestroTeam: boolean
   readonly items: number
+  readonly sections: number
   readonly undone: boolean
 }
 
@@ -433,12 +452,13 @@ export const listFillRunsAction = action(
       ])
       return {
         ok: true,
-        runs: runs.map(({ runId, startedAt, actor, items, undone }) => ({
+        runs: runs.map(({ runId, startedAt, actor, items, sections, undone }) => ({
           runId,
           at: startedAt.toISOString(),
           by: names.get(userOf(actor)) ?? null,
           byRestroTeam: actor.startsWith('operator:'),
           items,
+          sections,
           undone,
         })),
       }

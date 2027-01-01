@@ -187,6 +187,46 @@ describe('a row without a code this menu has', () => {
   })
 })
 
+describe('a row with no column that finds', () => {
+  const menu: FillCandidate[] = [
+    { id: 'nd_a', names: ['Кока-Кола', 'Coke'], sections: [], price: undefined },
+    { id: 'nd_b', names: ['Фанта'], sections: [], price: undefined },
+  ]
+
+  it('is found by the names it brings: the one that is as it was says which item', () => {
+    const row = { 'menu_name.bg_BG': 'Кока-Кола', 'menu_name.en_US': 'Coca-Cola' }
+    expect(matchRow(row, menu)).toEqual({
+      kind: 'suggested',
+      itemId: 'nd_a',
+      reason: 'no_known_code',
+    })
+  })
+
+  it('is left out when its names fit two items', () => {
+    const row = { 'menu_name.bg_BG': 'Фанта', 'menu_name.en_US': 'Coke' }
+    expect(matchRow(row, menu)).toEqual({ kind: 'left_out', reason: 'several_matches' })
+  })
+})
+
+describe('a row about a section', () => {
+  const menu: FillCandidate[] = [
+    { id: 'nd_x', names: ['Напитки', 'Drinks'], sections: [], price: undefined },
+    { id: 'nd_y', names: ['Кухня'], sections: [], price: undefined },
+  ]
+
+  it('is found by Restro’s code with its name, or by its name', () => {
+    expect(matchRow({ code: 'nd_x', section: 'Напитки' }, menu, 'sections')).toEqual({
+      kind: 'matched',
+      itemId: 'nd_x',
+    })
+    expect(matchRow({ section: 'кухня' }, menu, 'sections')).toMatchObject({ itemId: 'nd_y' })
+    expect(matchRow({ 'section_name.en_US': 'Drinks' }, menu, 'sections')).toMatchObject({
+      itemId: 'nd_x',
+    })
+    expect(matchRow({ section: 'Десерти' }, menu, 'sections')).toMatchObject({ kind: 'left_out' })
+  })
+})
+
 describe('the rows that landed on one item', () => {
   it('are found over the whole list, by their places in it', () => {
     expect(rowsOnOneItem(['nd_a', 'nd_b', null, 'nd_a', null, 'nd_c', 'nd_b', 'nd_a'])).toEqual([

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The states of "Fill in from a file" (D208, #1223), with the server's actions stood in: what the
 // page shows, what it sends and what it never sends.
+import { PERMISSION_KEYS } from '@restro/core'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +10,7 @@ import type { FillAnswer } from '@/server/fill/plan'
 import { parsePortion, portionText } from '@/server/fill/portion'
 import { renderWithIntl } from '@/test-utils'
 
+import { text, workbook } from './excel-test-data'
 import { FillPage, type FillPageProps } from './fill-page'
 import { readFillList } from './read'
 import type { FillList, FillListItem, FillRow } from './rows'
@@ -55,14 +57,24 @@ const CAKE = item('nd_cake', 'Cake')
 const list = (items = [LEMONADE, SOUP, CAKE]): FillList => ({
   languages: ['en_US', 'bg_BG'],
   items,
+  sections: [
+    { code: 'nd_drinks', section: 'Drinks', names: ['Drinks', 'Напитки'] },
+    { code: 'nd_kitchen', section: 'Kitchen', names: ['Kitchen'] },
+  ],
 })
+
+/** Everything a file can fill in. */
+const HELD = PERMISSION_KEYS.filter((key) => key.startsWith('menu.'))
 
 /** The preview's answers as the server gives them: what each cell would do. */
 function previewOf(current: FillList) {
   return async ({ rows }: { rows: { itemId: string; cells: FillRow; asset?: string }[] }) => ({
     ok: true,
     rows: rows.map(({ itemId, cells, asset }) => {
-      const found = current.items.find((one) => one.code === itemId)
+      const section = current.sections.find((one) => one.code === itemId)
+      const found =
+        current.items.find((one) => one.code === itemId) ??
+        (section && item(section.code, section.section ?? ''))
       if (!found) return { kind: 'left_out', reason: 'not_on_menu' }
       const answers = Object.entries(cells).map(([cell, text]): FillAnswer => {
         if (cell === 'picture') {
@@ -110,6 +122,7 @@ const PROPS: FillPageProps = {
   publishesItself: false,
   names: {},
   studioHref: '/venues/vn_1/studio',
+  held: HELD,
 }
 
 let current = list()
@@ -126,7 +139,13 @@ beforeEach(() => {
   actions.saveFillRowsAction.mockImplementation(saved)
   actions.finishFillRunAction.mockResolvedValue({ ok: true })
   actions.listFillRunsAction.mockResolvedValue({ ok: true, runs: [] })
-  actions.undoFillRunAction.mockResolvedValue({ ok: true, restored: 1, left: [], next: null })
+  actions.undoFillRunAction.mockResolvedValue({
+    ok: true,
+    restored: 1,
+    restoredSections: 0,
+    left: [],
+    next: null,
+  })
   store = new Map()
   actions.storedFillPicturesAction.mockImplementation(async ({ checksums }) => ({
     ok: true,
@@ -474,6 +493,7 @@ describe('step 3', () => {
     actions.undoFillRunAction.mockResolvedValue({
       ok: true,
       restored: 0,
+      restoredSections: 0,
       left: [{ itemId: 'nd_cake', fieldKey: 'portion', reason: 'changed_since', name: 'Cake' }],
       next: null,
     })
@@ -560,6 +580,7 @@ describe('earlier uploads', () => {
     by: 'Sam',
     byRestroTeam: false,
     items: 30,
+    sections: 0,
     undone,
   })
 
@@ -586,9 +607,9 @@ describe('earlier uploads', () => {
   it('goes on with an Undo that stopped halfway', async () => {
     actions.listFillRunsAction.mockResolvedValue({ ok: true, runs: [run('jb_1')] })
     actions.undoFillRunAction
-      .mockResolvedValueOnce({ ok: true, restored: 25, left: [], next: 25 })
+      .mockResolvedValueOnce({ ok: true, restored: 25, restoredSections: 0, left: [], next: 25 })
       .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce({ ok: true, restored: 5, left: [], next: null })
+      .mockResolvedValueOnce({ ok: true, restored: 5, restoredSections: 0, left: [], next: null })
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
     await user.click(await screen.findByRole('button', { name: 'Undo' }))
@@ -605,6 +626,146 @@ describe('earlier uploads', () => {
     renderWithIntl(<FillPage {...PROPS} />)
     await user.click(await screen.findByRole('button', { name: 'Undo' }))
     expect(await screen.findByText('This upload is already undone.')).toBeTruthy()
+  })
+})
+
+describe('names, alcohol % and sections', () => {
+  const book = (items: string[][], sections: string[][]) => {
+    const cells = (rows: string[][]) => rows.map((row) => row.map(text))
+    return new File([new Uint8Array(workbook(cells(items), cells(sections)))], 'list.xlsx')
+  }
+
+  it('says which column is from the POS, and nothing of the kind on a hand-made venue', async () => {
+    await open(['Name,Section,Name EN', 'Cake,Kitchen,Cheesecake'], { source: 'Till X' })
+    const columns = within(screen.getByTestId('fill-columns'))
+    expect(columns.getAllByText('From Till X. Only helps to find the item.')).toHaveLength(2)
+  })
+
+  it('leaves out an alcohol % that is not one, and a name that is too long, each on its row', async () => {
+    actions.previewFillAction.mockImplementation(async (input) => {
+      const answer = await previewOf(current)(input)
+      const cells: FillAnswer[] = [
+        { cell: 'menu_name.en_US', answer: 'unusable', reason: 'too_long' },
+        { cell: 'abv', answer: 'unusable', reason: 'not_a_percent' },
+      ]
+      return { ...answer, rows: answer.rows.map((row) => ({ ...row, cells })) }
+    })
+    const user = await open(['Name,Name EN,Alcohol %', `Cake,${'a'.repeat(130)},150`])
+    await toStep3(user)
+    expect(screen.getByText('Alcohol, %: 150 · A number from 0 to 100')).toBeTruthy()
+    expect(screen.getByText('Name on the menu, English: Up to 120 characters')).toBeTruthy()
+  })
+
+  it('takes items and sections from one workbook, and counts each by itself', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<FillPage {...PROPS} />)
+    const file = book(
+      [
+        ['Name', 'Portion'],
+        ['Cake', '120 g'],
+      ],
+      [
+        ['Section', 'Section BG'],
+        ['Drinks', 'Напитки'],
+        ['Kitchen', 'Кухня'],
+      ],
+    )
+    await give(user, [file])
+    const columns = within(await screen.findByTestId('fill-section-columns'))
+    expect(columns.getByText('The columns in the file · Sections')).toBeTruthy()
+    expect(columns.getByText('Section (finds the section)')).toBeTruthy()
+    expect(columns.getByText('Section name, Bulgarian')).toBeTruthy()
+    await toStep3(user)
+    expect(bar().getByText('Unsaved. Items chosen: 1 · 2 sections')).toBeTruthy()
+    await user.click(button('Save'))
+    expect(await screen.findByText('Saved. Items filled in: 1 · 2 sections')).toBeTruthy()
+    expect(actions.startFillRunAction.mock.calls[0]?.[0].itemIds).toEqual([
+      'nd_cake',
+      'nd_drinks',
+      'nd_kitchen',
+    ])
+    actions.undoFillRunAction.mockResolvedValue({
+      ok: true,
+      restored: 1,
+      restoredSections: 2,
+      left: [],
+      next: null,
+    })
+    await user.click(button('Undo'))
+    expect(await screen.findByText('1 item is back as it was. Undone · 2 sections')).toBeTruthy()
+  })
+
+  it('takes a list of sections alone, without an item to show', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<FillPage {...PROPS} />)
+    await give(user, [csv(['Section,Section BG', 'Drinks,Напитки'])])
+    await screen.findByTestId('fill-section-rows')
+    expect(screen.queryByTestId('fill-rows')).toBeNull()
+    expect(screen.queryByTestId('fill-example')).toBeNull()
+    await toStep3(user)
+    expect(bar().getByText('Unsaved · 1 section')).toBeTruthy()
+    expect(screen.getByText('No change, the file has nothing for them: Kitchen.')).toBeTruthy()
+    await user.click(button('Save'))
+    expect(await screen.findByText('Saved · 1 section')).toBeTruthy()
+  })
+})
+
+describe('without a permission', () => {
+  const FILE = ['Name,Name BG,Name EN,Alcohol %', 'Cake,Торта,Cheesecake,0']
+  const REFUSED = "You don't have permission to change this, so it is left out."
+
+  it('a column says so, cannot be chosen, and is not sent; the rest of the row is', async () => {
+    const user = await open(FILE, { held: ['menu.fill_from_file', 'menu.item_translate'] })
+    const columns = within(screen.getByTestId('fill-columns'))
+    // The venue's main language is English: a translator changes Bulgarian only.
+    expect(columns.getAllByText(REFUSED)).toHaveLength(2)
+    await user.click(screen.getByRole('combobox', { name: /^Name BG/ }))
+    const alcohol = await screen.findByRole('option', { name: 'Alcohol, %' })
+    expect(alcohol.getAttribute('aria-disabled')).toBe('true')
+    await user.keyboard('{Escape}')
+    await toStep3(user)
+    expect(actions.previewFillAction.mock.calls[0]?.[0].rows).toEqual([
+      expect.objectContaining({ cells: { 'menu_name.bg_BG': 'Торта' } }),
+    ])
+  })
+
+  it('to anything in the file, the step says it and there is no way on', async () => {
+    await open(FILE, { held: ['menu.fill_from_file'] })
+    expect(bar().getByText(/Nothing in this file is something you may change/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Choose the items' })).toBeNull()
+    expect(button('3. Which items')).toHaveProperty('disabled', true)
+  })
+
+  it('to a picture, none is matched or uploaded', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<FillPage {...PROPS} held={['menu.fill_from_file']} />)
+    await give(user, [picture('cake.png')])
+    expect(within(await screen.findByTestId('fill-pictures')).getByText(REFUSED)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Choose the items' })).toBeNull()
+    expect(actions.storedFillPicturesAction).not.toHaveBeenCalled()
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('that went away meanwhile, Save and Undo name what was left out', async () => {
+    actions.saveFillRowsAction.mockImplementation(async () => ({
+      ok: true,
+      rows: [{ kind: 'saved', itemId: 'nd_cake', written: [], notAllowed: true }],
+    }))
+    actions.undoFillRunAction.mockResolvedValue({
+      ok: true,
+      restored: 1,
+      restoredSections: 0,
+      left: [{ itemId: 'nd_cake', fieldKey: 'name', reason: 'not_allowed', name: 'Cake' }],
+      next: null,
+    })
+    const user = await open(FILE)
+    await toStep3(user)
+    await user.click(button('Save'))
+    expect(await screen.findByText(`Cake: ${REFUSED}`)).toBeTruthy()
+    await user.click(button('Undo'))
+    await screen.findByText('1 item is back as it was.')
+    expect(screen.getAllByText(`Cake: ${REFUSED}`)).toHaveLength(2)
+    expect(screen.queryByText(/Changed since/)).toBeNull()
   })
 })
 

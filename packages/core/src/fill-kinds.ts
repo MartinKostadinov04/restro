@@ -33,7 +33,7 @@ export interface FillKind {
 }
 
 const ITEM_WORDS = {
-  bg: ['име', 'артикул', 'напитка'],
+  bg: ['име', 'наименование', 'артикул', 'напитка'],
   en: ['name', 'item', 'drink'],
 } as const
 const SECTION_WORDS = {

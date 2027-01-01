@@ -5,7 +5,7 @@
 // preview of what the rows would do, and to write them, always in batches (`./run`). Pictures go
 // up while the person is choosing (`./use-pictures`), and Save waits for those of the ticked items
 // (`./wait`) before it opens the run.
-import { serviceDate } from '@restro/core'
+import { type FillListName, serviceDate } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -28,7 +28,6 @@ import type { FillAnswer } from '@/server/fill/plan'
 import type { FillRowPreview } from '@/server/fill/service'
 
 import { ChooseStep, type FillCheck, type FillEntry, isListed } from './choose-step'
-import { fillColumnKeys } from './columns'
 import {
   changesOf,
   chooseColumn,
@@ -42,7 +41,9 @@ import {
   type FillSentRow,
   filledRows,
   isTicked,
+  nothingAllowed,
   pictureViews,
+  refusedColumns,
   rowViews,
   rowWaits,
   sentRows,
@@ -57,13 +58,13 @@ import { FilesStep, type FillFileError } from './files-step'
 import { MatchStep } from './match-step'
 import { PictureWait } from './picture-wait'
 import { isPicture, sameFile, takePictures } from './pictures'
-import { type FillRead, type FillTable, readFillList } from './read'
+import { type FillRead, readFillList } from './read'
 import { Result } from './result'
-import { FILL_LIMITS, type FillCell, type FillList } from './rows'
+import { FILL_KEYS, FILL_LIMITS, type FillCell, type FillList } from './rows'
 import { previewAll, type SaveRun, saveRun, summaryOf, type UndoState, undoRun } from './run'
 import { PAGE_DEPS, usePictures } from './use-pictures'
 import { type FillToSave, picturesNow, readyRows, waitForPictures } from './wait'
-import { writeFillCsv, writeFillJson } from './write'
+import { writeFillCsv, writeFillJson, writtenColumns } from './write'
 
 export interface FillPageProps {
   readonly venueId: string
@@ -78,6 +79,8 @@ export interface FillPageProps {
   readonly publishesItself: boolean
   readonly names: FillNames
   readonly studioHref: string
+  /** The menu permissions the person holds here: what they may not change is shown as left out. */
+  readonly held: readonly string[]
 }
 
 type Step = 1 | 2 | 3
@@ -102,18 +105,27 @@ interface Waiting {
 
 type Notes = Pick<ReturnType<typeof takePictures>, 'refused' | 'tooMany'>
 
-/** The table of an upload of pictures alone. */
-const NO_TABLE: FillTable = { headings: [], rows: [] }
+/** The tables of a file. */
+type Tables = Parameters<typeof draftOf>[1]
 const NO_NOTES: Notes = { refused: [], tooMany: false }
 
 const NONE: Pick<
   FillDraft,
-  'table' | 'columns' | 'candidates' | 'choices' | 'pictures' | 'pictureChoices'
+  | 'table'
+  | 'columns'
+  | 'candidates'
+  | 'choices'
+  | 'sections'
+  | 'refused'
+  | 'pictures'
+  | 'pictureChoices'
 > = {
-  table: NO_TABLE,
+  table: { headings: [], rows: [] },
   columns: [],
   candidates: [],
   choices: new Map(),
+  sections: undefined,
+  refused: new Set(),
   pictures: [],
   pictureChoices: new Map(),
 }
@@ -124,6 +136,7 @@ export function FillPage(props: FillPageProps) {
   const t = useTranslations('fill')
   const tComposer = useTranslations('composer')
   const tUpload = useTranslations('itemSheet.media.errors')
+  const tOwner = useTranslations('ownerSettings')
   const fieldName = useFieldName()
   const { queue, states, reset: dropUploads } = usePictures(venueId)
 
@@ -157,13 +170,30 @@ export function FillPage(props: FillPageProps) {
   useEffect(() => () => waitStop.current?.abort(), [])
 
   const { table, columns, candidates, choices, pictures: files, pictureChoices } = draft ?? NONE
-  const filled = useMemo(() => filledRows({ table, columns }), [table, columns])
+  const { sections, refused } = draft ?? NONE
+  const filled = useMemo(() => filledRows({ table, columns }, refused), [table, columns, refused])
   const views = useMemo(() => rowViews(filled, candidates, choices), [filled, candidates, choices])
-  const pictured = useMemo(
-    () => pictureViews(files, candidates, views, pictureChoices),
-    [files, candidates, views, pictureChoices],
+  const sectionViews = useMemo(
+    () =>
+      sections === undefined
+        ? []
+        : rowViews(
+            filledRows(sections, refused),
+            sections.candidates,
+            sections.choices,
+            'sections',
+          ),
+    [sections, refused],
   )
-  const sent = useMemo(() => sentRows(views, pictured), [views, pictured])
+  // Pictures the person may not change are neither matched nor sent.
+  const pictured = useMemo(
+    () => (refused.has('picture') ? [] : pictureViews(files, candidates, views, pictureChoices)),
+    [files, candidates, views, pictureChoices, refused],
+  )
+  const sent = useMemo(
+    () => [...sentRows(views, pictured), ...sentRows(sectionViews)],
+    [views, pictured, sectionViews],
+  )
 
   /** The picture of each item that has one. */
   const pictureOf = useMemo(
@@ -177,8 +207,8 @@ export function FillPage(props: FillPageProps) {
   )
   const withItem = useMemo(() => [...pictureOf.values()].sort((a, b) => a - b), [pictureOf])
   useEffect(() => {
-    queue.add(files)
-  }, [queue, files])
+    if (!refused.has('picture')) queue.add(files)
+  }, [queue, files, refused])
   useEffect(() => {
     queue.want(withItem)
   }, [queue, withItem])
@@ -251,7 +281,7 @@ export function FillPage(props: FillPageProps) {
   }
 
   /** `added`: the pictures that came with the list. Those in hand stay, with their choices. */
-  async function loadList(name: string | undefined, read: FillTable, added: readonly File[]) {
+  async function loadList(name: string | undefined, read: Tables, added: readonly File[]) {
     setReading(true)
     setFileError(null)
     let list: FillList | undefined
@@ -267,7 +297,8 @@ export function FillPage(props: FillPageProps) {
       setFileError('checkFailed')
       return
     }
-    const next = draftOf(name, read, list)
+    const refused = refusedColumns(FILL_KEYS, props.held, list.languages[0] ?? 'bg_BG')
+    const next = draftOf(name, read, list, refused)
     setDraft((before) => ({
       ...next,
       pictures: [...(before?.pictures ?? []), ...added],
@@ -287,7 +318,7 @@ export function FillPage(props: FillPageProps) {
     const file = taken.find((one) => !isPicture(one))
     if (file === undefined) {
       if (added.length === 0) return
-      if (draft === null) return loadList(undefined, NO_TABLE, added)
+      if (draft === null) return loadList(undefined, {}, added)
       setDraft({ ...draft, pictures: [...draft.pictures, ...added] })
       return go(2)
     }
@@ -319,7 +350,7 @@ export function FillPage(props: FillPageProps) {
       )
       return
     }
-    await loadList(file.name, read.table, added)
+    await loadList(file.name, read, added)
   }
 
   async function download(format: 'csv' | 'json') {
@@ -329,7 +360,7 @@ export function FillPage(props: FillPageProps) {
       if (!answer.ok) throw new Error('refused')
       const { list } = answer
       const headings = Object.fromEntries(
-        [...fillColumnKeys(list.languages), 'picture_now' as const].map((key) => [
+        writtenColumns(list, 'items').map((key) => [
           key,
           key === 'code' ||
           key === 'section' ||
@@ -425,7 +456,8 @@ export function FillPage(props: FillPageProps) {
     const runId = saving?.run.runId
     if (saving && runId) {
       finishFillRunAction({ ...scope, runId }).catch(() => undefined)
-      if (summaryOf(saving.run).saved > 0) return setSaving({ run: saving.run, status: 'done' })
+      if (saving.run.answers.some(({ kind }) => kind === 'saved'))
+        return setSaving({ run: saving.run, status: 'done' })
       // An answer may have been lost: the page does not say that nothing was changed.
       reset()
       refreshRuns()
@@ -435,13 +467,19 @@ export function FillPage(props: FillPageProps) {
     toast(t('cancelled'))
   }
 
+  const sectionNames = useMemo(
+    () => new Map(draft?.list.sections.map((one) => [one.code, one.section ?? ''])),
+    [draft?.list],
+  )
   const itemNames = useMemo(
     () => new Map(draft?.list.items.map((item) => [item.code, item.name ?? ''])),
     [draft?.list],
   )
-  const nameOf = (itemId: string) => itemNames.get(itemId) ?? ''
+  const isSection = (id: string) => sectionNames.has(id)
+  const nameOf = (id: string) => itemNames.get(id) ?? sectionNames.get(id) ?? ''
 
-  // What the preview said, item by item, in the menu's order. Once Save is pressed it stands.
+  // What the preview said, item by item and then section by section, in the
+  // menu's order. Once Save is pressed it stands.
   const check: FillCheck =
     checked === null || (saving === null && checked.rows !== asked)
       ? 'checking'
@@ -496,17 +534,22 @@ export function FillPage(props: FillPageProps) {
         problem: problem && t('pictureFailed', problem),
       })
     })
-    const place = new Map(draft.list.items.map((item, at) => [item.code, at]))
+    const place = new Map([...itemNames.keys(), ...sectionNames.keys()].map((id, at) => [id, at]))
     entries.sort((a, b) => (place.get(a.itemId) ?? 0) - (place.get(b.itemId) ?? 0))
   }
   const listed = new Set(entries.map((entry) => entry.itemId))
+  // What the file says nothing about: of sections only when it has a list of them, and the same
+  // for items.
   const unchanged =
     draft && check === 'ready'
-      ? draft.list.items
-          .filter((item) => !listed.has(item.code) && !goneIds.has(item.code))
-          .map((item) => item.name ?? '')
+      ? [
+          ...(table.headings.length > 0 || files.length > 0 ? itemNames : []),
+          ...(sections === undefined ? [] : sectionNames),
+        ].flatMap(([id, name]) => (listed.has(id) || goneIds.has(id) ? [] : [name]))
       : []
   const ticked = entries.filter((entry) => entry.ticked)
+  const tickedSections = ticked.filter((entry) => isSection(entry.itemId)).length
+  const tickedItems = ticked.length - tickedSections
 
   function save() {
     if (saving) return void send(saving.run)
@@ -526,7 +569,10 @@ export function FillPage(props: FillPageProps) {
   }
 
   const example = (() => {
-    if (draft === null || step === 1) return null
+    // A file of sections alone changes no item to show.
+    if (draft === null || step === 1 || (table.headings.length === 0 && files.length === 0)) {
+      return null
+    }
     const brought = [...views, ...pictured].find((view) => view.itemId !== null)?.itemId
     const itemId = draft.shown ?? brought ?? draft.list.items[0]?.code
     const item = draft.list.items.find((one) => one.code === itemId)
@@ -536,11 +582,12 @@ export function FillPage(props: FillPageProps) {
     )
     const cells = views.find((view) => view.itemId === item.code)?.cells
     const key = pictureOf.get(item.code)
+    const [main] = draft.list.languages
     return (
       <Example
         list={draft.list}
         itemId={item.code}
-        example={exampleOf(item, cells, draft.menuLanguage, props.names, blocked)}
+        example={exampleOf(item, cells, draft.menuLanguage, props.names, blocked, main)}
         file={key === undefined || blocked.has('picture') ? undefined : files[key]}
         language={draft.menuLanguage}
         onShow={(shown) => setDraft({ ...draft, shown })}
@@ -551,15 +598,19 @@ export function FillPage(props: FillPageProps) {
 
   const toChoose =
     columns.filter((column) => column.meaning === 'ask').length +
+    (sections?.columns.filter((column) => column.meaning === 'ask').length ?? 0) +
     pictured.filter(rowWaits).length +
-    views.filter(rowWaits).length
+    views.filter(rowWaits).length +
+    sectionViews.filter(rowWaits).length
+  const noWay = draft !== null && nothingAllowed(draft)
+  const viewsOf: Record<FillListName, typeof views> = { items: views, sections: sectionViews }
   const frozen = saving !== null
   const uploaded = withItem.filter((key) => states.get(key)?.at === 'stored').length
 
   if (saved && saving) {
     return (
       <Result
-        summary={summaryOf(saving.run)}
+        summary={summaryOf(saving.run, isSection)}
         nameOf={nameOf}
         total={saving.run.rows.length}
         heldBack={heldBack}
@@ -607,7 +658,9 @@ export function FillPage(props: FillPageProps) {
                 size="sm"
                 className="h-auto min-h-8 whitespace-normal phone:h-auto phone:min-h-11"
                 aria-current={one === step ? 'step' : undefined}
-                disabled={(one > 1 && draft === null) || (frozen && one !== step)}
+                disabled={
+                  (one > 1 && draft === null) || (one === 3 && noWay) || (frozen && one !== step)
+                }
                 onClick={() => setStep(one)}
               >
                 {t(one === 1 ? 'stepFiles' : one === 2 ? 'stepMatch' : 'stepChoose')}
@@ -654,20 +707,24 @@ export function FillPage(props: FillPageProps) {
                 <MatchStep
                   draft={draft}
                   views={views}
+                  sectionViews={sectionViews}
+                  source={props.source}
                   pictures={pictured}
                   uploads={states}
-                  onColumn={(at, meaning) => chosen(chooseColumn(draft, at, meaning))}
+                  onColumn={(list, at, meaning) => chosen(chooseColumn(draft, at, meaning, list))}
                   onPicture={(index, itemId) =>
                     chosen(choosePicture(draft, pictured, index, itemId))
                   }
-                  onRow={(index, itemId) => chosen(chooseRow(draft, views, index, itemId))}
+                  onRow={(list, index, itemId) =>
+                    chosen(chooseRow(draft, viewsOf[list], index, itemId, list))
+                  }
                 />
               ) : (
                 <fieldset disabled={frozen} className="min-w-0">
                   <ChooseStep
                     check={check}
                     entries={entries}
-                    pictures={files.length > 0}
+                    pictures={pictured.length > 0}
                     unchanged={unchanged}
                     gone={gone}
                     source={props.source}
@@ -691,15 +748,22 @@ export function FillPage(props: FillPageProps) {
             <div className="min-w-0 flex-1 basis-56 text-sm [overflow-wrap:anywhere]">
               <p role={saving?.status === 'stopped' ? 'alert' : 'status'}>
                 {step === 2
-                  ? toChoose > 0
-                    ? t('barWaiting', { count: toChoose })
-                    : t('barDone')
+                  ? noWay
+                    ? t('nothingAllowed')
+                    : toChoose > 0
+                      ? t('barWaiting', { count: toChoose })
+                      : t('barDone')
                   : saving
                     ? t(saving.status === 'saving' ? 'saving' : 'stopped', {
                         done: saving.run.answers.length,
                         total: saving.run.rows.length,
                       })
-                    : t('barChosen', { count: ticked.length })}
+                    : tickedItems === 0 && tickedSections > 0
+                      ? `${tOwner('pa_unsaved')} · ${t('sections', { count: tickedSections })}`
+                      : [
+                          t('barChosen', { count: tickedItems }),
+                          ...(tickedSections > 0 ? [t('sections', { count: tickedSections })] : []),
+                        ].join(' · ')}
               </p>
               {uploaded < withItem.length && !saving ? (
                 <p className="text-muted-foreground" data-testid="fill-uploaded">
@@ -716,7 +780,7 @@ export function FillPage(props: FillPageProps) {
               >
                 {t('cancel')}
               </Button>
-              {step === 2 ? (
+              {step === 2 && noWay ? null : step === 2 ? (
                 <Button type="button" onClick={() => go(3)}>
                   {t('chooseItems')}
                 </Button>

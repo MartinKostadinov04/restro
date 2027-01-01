@@ -10,7 +10,7 @@ import type { UndoState } from './run'
 
 /**
  * The button stays while the Undo can still be pressed: after one that stopped halfway, pressing
- * it again goes on. `total` is how many items the upload has.
+ * it again goes on. `total` is how many items and sections the upload has.
  */
 export function Undo({
   state,
@@ -31,7 +31,18 @@ export function Undo({
   useEffect(() => {
     if (over && document.activeElement === document.body) said.current?.focus()
   }, [over])
-  const names = [...(state?.left.values() ?? [])].filter((name) => name !== undefined)
+  const named = (left: UndoState['left'] | undefined) =>
+    [...(left?.values() ?? [])].filter((name) => name !== undefined)
+  const names = named(state?.left)
+  const notAllowed = named(state?.notAllowed)
+  const { restored = 0, restoredSections = 0 } = state ?? {}
+  // The sections after the items, or alone when no item came back.
+  const done = [
+    ...(restored > 0 || restoredSections === 0 ? [t('undone', { count: restored })] : []),
+    ...(restoredSections > 0
+      ? [`${t('uploadUndone')} · ${t('sections', { count: restoredSections })}`]
+      : []),
+  ].join(' ')
 
   return (
     <div className="flex flex-col items-start gap-2" data-testid="fill-undo">
@@ -51,7 +62,7 @@ export function Undo({
         {status === 'running'
           ? t('undoing', { done: Math.min(state?.handled ?? 0, total), total })
           : status === 'done'
-            ? t('undone', { count: state?.restored ?? 0 })
+            ? done
             : status === 'already'
               ? t('alreadyUndone')
               : ''}
@@ -61,6 +72,13 @@ export function Undo({
           {t('leftAlone', { items: names.join(', ') })}
         </p>
       ) : null}
+      {status === 'running'
+        ? null
+        : notAllowed.map((name) => (
+            <p key={name} className="text-sm [overflow-wrap:anywhere]">
+              {name}: {t('notAllowed')}
+            </p>
+          ))}
       {status === 'failed' ? (
         <p role="alert" className="text-sm text-destructive">
           {t('undoFailed')}

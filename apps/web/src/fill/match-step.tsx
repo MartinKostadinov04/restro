@@ -1,9 +1,11 @@
 'use client'
 
 // Step 2, "What is what" (D208): what each column means, which item each picture shows and which
-// item each row is about, with what Restro suggests and what the person changes. What waits for a choice comes first.
+// item or section each row is about, with what Restro suggests and what the person changes. What
+// waits for a choice comes first.
+import { type FillListName, fillColumns, fillsIn } from '@restro/core'
 import { useTranslations } from 'next-intl'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import {
   Select,
   SelectContent,
@@ -14,9 +16,9 @@ import {
 import type { UploadFailure } from '@/composer/item-sheet-support'
 import { cn } from '@/lib/utils'
 
-import { fillColumnKeys } from './columns'
 import {
   type FillDraft,
+  type FillPart,
   type FillPictureView,
   type FillRowView,
   orderedColumns,
@@ -24,7 +26,7 @@ import {
   rowWaits,
 } from './draft'
 import { useFieldName } from './field-name'
-import { ItemPicker } from './item-picker'
+import { ItemPicker, type PickerItem } from './item-picker'
 import { ChoiceTag, ShowAll, useShowAll } from './list-parts'
 import type { FillKey } from './rows'
 import { Thumbnail } from './thumbnail'
@@ -33,13 +35,17 @@ import type { PictureStates } from './upload-queue'
 /** The value of "Not used" in a Select, which takes no empty one. */
 const NOT_USED = 'none'
 
-const columnId = (at: number) => `fill-column-${at}`
-const rowId = (index: number) => `fill-row-${index}`
+const columnId = (list: FillListName, at: number) =>
+  list === 'items' ? `fill-column-${at}` : `fill-section-column-${at}`
+const rowId = (list: FillListName, index: number) =>
+  list === 'items' ? `fill-row-${index}` : `fill-section-row-${index}`
 const pictureId = (index: number) => `fill-picture-${index}`
 /** The cells that only find the item: they come first among the meanings. */
 const FINDS: readonly FillKey[] = ['name', 'code', 'section', 'price']
+/** Those of them the POS gave. */
+const FROM_SOURCE: ReadonlySet<string | null> = new Set(['name', 'section', 'price'])
 
-/** A group: its name, what still waits in it, and a line about it. */
+/** A group: its name, what still waits in it (undefined = nothing can), and a line about it. */
 function Group({
   id,
   title,
@@ -49,9 +55,9 @@ function Group({
 }: {
   id: string
   title: string
-  hint: string
-  waiting: number
-  children: ReactNode
+  hint?: string | undefined
+  waiting: number | undefined
+  children?: ReactNode
 }) {
   const t = useTranslations('fill')
   return (
@@ -60,13 +66,15 @@ function Group({
         <h2 id={id} className="text-base font-semibold">
           {title}
         </h2>
-        <span
-          className={cn('text-sm', waiting > 0 ? 'font-semibold text-warning' : 'text-success')}
-        >
-          {waiting > 0 ? t('toChoose', { count: waiting }) : t('done')}
-        </span>
+        {waiting === undefined ? null : (
+          <span
+            className={cn('text-sm', waiting > 0 ? 'font-semibold text-warning' : 'text-success')}
+          >
+            {waiting > 0 ? t('toChoose', { count: waiting }) : t('done')}
+          </span>
+        )}
       </div>
-      <p className="text-sm text-muted-foreground">{hint}</p>
+      {hint === undefined ? null : <p className="text-sm text-muted-foreground">{hint}</p>}
       {children}
     </section>
   )
@@ -77,6 +85,7 @@ function Line({
   from,
   sample,
   picture,
+  note,
   problem,
   id,
   children,
@@ -84,10 +93,12 @@ function Line({
   from: string
   sample?: string | undefined
   picture?: File | undefined
-  /** Why the picture did not go up. */
+  /** What is good to know about it. */
+  note?: string | undefined
+  /** Why the picture did not go up, or the column is left out. */
   problem?: string | undefined
   id: string
-  children: ReactNode
+  children?: ReactNode
 }) {
   return (
     <li className="grid gap-2 p-3 sm:grid-cols-[minmax(0,1fr)_1.25rem_minmax(0,15rem)] sm:items-center sm:gap-3">
@@ -102,45 +113,233 @@ function Line({
           {sample === undefined ? null : (
             <p className="line-clamp-2 text-sm text-muted-foreground">{sample}</p>
           )}
-          {problem === undefined ? null : <p className="text-sm text-warning">{problem}</p>}
+          {note === undefined ? null : (
+            <p id={`${id}-note`} className="text-sm text-muted-foreground">
+              {note}
+            </p>
+          )}
+          {problem === undefined ? null : (
+            <p id={`${id}-note`} className="text-sm text-warning">
+              {problem}
+            </p>
+          )}
         </div>
       </div>
       <span aria-hidden className="hidden text-muted-foreground sm:block">
         →
       </span>
-      <div className="min-w-0">{children}</div>
+      {children === undefined ? null : <div className="min-w-0">{children}</div>}
     </li>
+  )
+}
+
+/** The name of a group: the one of the sections says so. */
+function useTitle(list: FillListName) {
+  const tComposer = useTranslations('composer')
+  return (title: string) => (list === 'items' ? title : `${title} · ${tComposer('sections')}`)
+}
+
+/** What each column of one table means. */
+function Columns({
+  list,
+  part: { table, columns },
+  languages,
+  refused,
+  source,
+  onColumn,
+}: {
+  list: FillListName
+  part: FillPart
+  languages: FillDraft['list']['languages']
+  refused: FillDraft['refused']
+  source: string
+  onColumn: (at: number, meaning: FillKey | null) => void
+}) {
+  const t = useTranslations('fill')
+  const title = useTitle(list)
+  const fieldName = useFieldName()
+  const [last, setLast] = useState<number>()
+  const meanings = fillColumns(list, languages)
+  // The order of the ticket: what finds the item, then what fills it in.
+  const offered = [
+    ...FINDS.filter((key) => meanings.includes(key)),
+    ...meanings.filter((key) => !FINDS.includes(key)),
+  ]
+  const ordered = useShowAll(
+    orderedColumns(columns),
+    (at) => columnId(list, at),
+    (at) => at === last,
+  )
+  return (
+    <Group
+      id={list === 'items' ? 'fill-columns' : 'fill-section-columns'}
+      title={title(t('columnsTitle'))}
+      hint={t('columnsHint')}
+      waiting={columns.filter((column) => column.meaning === 'ask').length}
+    >
+      <ul className="mt-3 divide-y rounded-lg border bg-card">
+        {ordered.shown.map((at) => {
+          const column = columns[at]
+          if (column === undefined) return null
+          const { meaning, chosen } = column
+          const id = columnId(list, at)
+          const sample = table.rows.map((row) => row[at]?.trim()).find(Boolean)
+          const notAllowed = meaning !== null && meaning !== 'ask' && refused.has(meaning)
+          const fromSource = list === 'items' && source !== '' && FROM_SOURCE.has(meaning)
+          return (
+            <Line
+              key={at}
+              id={id}
+              from={table.headings[at] ?? ''}
+              sample={sample}
+              note={fromSource ? t('fromSource', { source }) : undefined}
+              problem={notAllowed ? t('notAllowed') : undefined}
+            >
+              <Select
+                value={meaning === 'ask' ? '' : (meaning ?? NOT_USED)}
+                onValueChange={(value) => {
+                  setLast(at)
+                  onColumn(at, value === NOT_USED ? null : (value as FillKey))
+                }}
+              >
+                <SelectTrigger
+                  id={id}
+                  aria-labelledby={`${id}-from ${id}`}
+                  aria-describedby={`${id}-tag ${id}-note`}
+                  className="w-full scroll-mb-32 text-left whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-9 phone:data-[size=default]:h-auto phone:data-[size=default]:min-h-11"
+                >
+                  <SelectValue placeholder={t('choose')}>
+                    {meaning === 'ask'
+                      ? undefined
+                      : meaning === null
+                        ? t('notUsed')
+                        : fieldName(meaning, false, list)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NOT_USED}>{t('notUsed')}</SelectItem>
+                  {offered.map((key) => (
+                    <SelectItem key={key} value={key} disabled={refused.has(key)}>
+                      {fieldName(key, false, list)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <ChoiceTag
+                id={`${id}-tag`}
+                of="column"
+                tag={
+                  chosen
+                    ? 'chosen'
+                    : meaning === 'ask'
+                      ? 'unsure'
+                      : meaning === null
+                        ? 'unknown'
+                        : 'suggested'
+                }
+              />
+            </Line>
+          )
+        })}
+      </ul>
+      {ordered.hidden > 0 ? <ShowAll count={columns.length} onClick={ordered.expand} /> : null}
+    </Group>
+  )
+}
+
+/** Which item, or which section, each row of one table is about. */
+function Rows({
+  list,
+  table,
+  views,
+  items,
+  onRow,
+}: {
+  list: FillListName
+  table: FillPart['table']
+  views: readonly FillRowView[]
+  /** What a row can be about. */
+  items: readonly PickerItem[]
+  onRow: (index: number, itemId: string | null) => void
+}) {
+  const t = useTranslations('fill')
+  const title = useTitle(list)
+  const [last, setLast] = useState<number>()
+  const rows = useShowAll(
+    orderedRows(views),
+    (view) => rowId(list, view.index),
+    (view) => view.index === last,
+  )
+  const finds = list === 'items' ? 'name' : 'section'
+  return (
+    <Group
+      id={list === 'items' ? 'fill-rows' : 'fill-section-rows'}
+      title={title(t('rowsTitle'))}
+      hint={list === 'items' ? t('rowsHint') : undefined}
+      waiting={views.filter(rowWaits).length}
+    >
+      {views.length === 0 ? null : (
+        <ul className="mt-3 divide-y rounded-lg border bg-card">
+          {rows.shown.map((view) => {
+            const id = rowId(list, view.index)
+            const { cells } = view
+            const raw = table.rows[view.index] ?? []
+            const from = cells[finds] ?? cells.code ?? raw.find((cell) => cell.trim() !== '') ?? ''
+            const sample = Object.entries(cells).find(
+              ([key, text]) =>
+                key !== 'picture' && !key.startsWith('alt.') && fillsIn(key) && text !== from,
+            )?.[1]
+            return (
+              <Line key={view.index} id={id} from={from} sample={sample}>
+                <ItemPicker
+                  id={id}
+                  labelledBy={`${id}-from`}
+                  describedBy={`${id}-tag`}
+                  items={items}
+                  value={view.itemId}
+                  placeholder={view.tag === 'chosen' ? t('notUsed') : t('choose')}
+                  allowNone
+                  onChoose={(itemId) => {
+                    setLast(view.index)
+                    onRow(view.index, itemId)
+                  }}
+                />
+                <ChoiceTag id={`${id}-tag`} of="row" tag={view.tag} />
+              </Line>
+            )
+          })}
+        </ul>
+      )}
+      {rows.hidden > 0 ? <ShowAll count={views.length} onClick={rows.expand} /> : null}
+    </Group>
   )
 }
 
 export function MatchStep({
   draft,
   views,
+  sectionViews,
   pictures,
   uploads,
+  source,
   onColumn,
   onPicture,
   onRow,
 }: {
   draft: FillDraft
   views: readonly FillRowView[]
+  sectionViews: readonly FillRowView[]
   pictures: readonly FillPictureView[]
   uploads: PictureStates
-  onColumn: (at: number, meaning: FillKey | null) => void
+  /** The POS by its name; '' for a venue without one. */
+  source: string
+  onColumn: (list: FillListName, at: number, meaning: FillKey | null) => void
   onPicture: (index: number, itemId: string | null) => void
-  onRow: (index: number, itemId: string | null) => void
+  onRow: (list: FillListName, index: number, itemId: string | null) => void
 }) {
   const t = useTranslations('fill')
   const tUpload = useTranslations('itemSheet.media.errors')
-  const fieldName = useFieldName()
-  const [lastColumn, setLastColumn] = useState<number>()
   const [lastPicture, setLastPicture] = useState<number>()
-  const [lastRow, setLastRow] = useState<number>()
-  // The order of the ticket: what finds the item, then what fills it in.
-  const offered = FINDS.concat(
-    fillColumnKeys(draft.list.languages).filter((key) => !FINDS.includes(key)),
-  )
-  const columns = useShowAll(orderedColumns(draft.columns), columnId, (at) => at === lastColumn)
   const shownPictures = useShowAll(
     orderedRows(pictures),
     (view) => pictureId(view.index),
@@ -152,84 +351,42 @@ export function MatchStep({
       ? t('pictureFailed', { file, reason: tUpload(state.reason as UploadFailure) })
       : undefined
   }
-  const rows = useShowAll(
-    orderedRows(views),
-    (view) => rowId(view.index),
-    (view) => view.index === lastRow,
+  const { list, refused, sections } = draft
+  // A file of sections alone has no table of items.
+  const items = draft.table.headings.length > 0
+  const asPicked = useMemo(
+    () => list.sections.map(({ code, section, names }) => ({ code, name: section, names })),
+    [list],
   )
+  const common = { languages: list.languages, refused, source }
 
   return (
     <div className="space-y-8">
-      {draft.fileName === undefined ? null : (
-        <Group
-          id="fill-columns"
-          title={t('columnsTitle')}
-          hint={t('columnsHint')}
-          waiting={draft.columns.filter((column) => column.meaning === 'ask').length}
-        >
-          <ul className="mt-3 divide-y rounded-lg border bg-card">
-            {columns.shown.map((at) => {
-              const column = draft.columns[at]
-              if (column === undefined) return null
-              const { meaning, chosen } = column
-              const id = columnId(at)
-              const sample = draft.table.rows.map((row) => row[at]?.trim()).find(Boolean)
-              return (
-                <Line key={at} id={id} from={draft.table.headings[at] ?? ''} sample={sample}>
-                  <Select
-                    value={meaning === 'ask' ? '' : (meaning ?? NOT_USED)}
-                    onValueChange={(value) => {
-                      setLastColumn(at)
-                      onColumn(at, value === NOT_USED ? null : (value as FillKey))
-                    }}
-                  >
-                    <SelectTrigger
-                      id={id}
-                      aria-labelledby={`${id}-from ${id}`}
-                      aria-describedby={`${id}-tag`}
-                      className="w-full scroll-mb-32 text-left whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-9 phone:data-[size=default]:h-auto phone:data-[size=default]:min-h-11"
-                    >
-                      <SelectValue placeholder={t('choose')}>
-                        {meaning === 'ask'
-                          ? undefined
-                          : meaning === null
-                            ? t('notUsed')
-                            : fieldName(meaning)}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NOT_USED}>{t('notUsed')}</SelectItem>
-                      {offered.map((key) => (
-                        <SelectItem key={key} value={key}>
-                          {fieldName(key)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <ChoiceTag
-                    id={`${id}-tag`}
-                    of="column"
-                    tag={
-                      chosen
-                        ? 'chosen'
-                        : meaning === 'ask'
-                          ? 'unsure'
-                          : meaning === null
-                            ? 'unknown'
-                            : 'suggested'
-                    }
-                  />
-                </Line>
-              )
-            })}
-          </ul>
-          {columns.hidden > 0 ? (
-            <ShowAll count={draft.columns.length} onClick={columns.expand} />
-          ) : null}
-        </Group>
+      {items ? (
+        <Columns
+          list="items"
+          part={draft}
+          {...common}
+          onColumn={(at, meaning) => onColumn('items', at, meaning)}
+        />
+      ) : null}
+      {sections === undefined ? null : (
+        <Columns
+          list="sections"
+          part={sections}
+          {...common}
+          onColumn={(at, meaning) => onColumn('sections', at, meaning)}
+        />
       )}
 
-      {pictures.length === 0 ? null : (
+      {draft.pictures.length === 0 ? null : draft.refused.has('picture') ? (
+        <Group
+          id="fill-pictures"
+          title={t('picturesTitle')}
+          hint={t('notAllowed')}
+          waiting={undefined}
+        />
+      ) : (
         <Group
           id="fill-pictures"
           title={t('picturesTitle')}
@@ -271,46 +428,23 @@ export function MatchStep({
         </Group>
       )}
 
-      {draft.fileName === undefined ? null : (
-        <Group
-          id="fill-rows"
-          title={t('rowsTitle')}
-          hint={t('rowsHint')}
-          waiting={views.filter(rowWaits).length}
-        >
-          {views.length === 0 ? null : (
-            <ul className="mt-3 divide-y rounded-lg border bg-card">
-              {rows.shown.map((view) => {
-                const id = rowId(view.index)
-                const raw = draft.table.rows[view.index] ?? []
-                const from =
-                  view.cells.name ?? view.cells.code ?? raw.find((cell) => cell.trim() !== '') ?? ''
-                const sample = Object.entries(view.cells).find(
-                  ([key]) => key.startsWith('description.') || key === 'portion',
-                )?.[1]
-                return (
-                  <Line key={view.index} id={id} from={from} sample={sample}>
-                    <ItemPicker
-                      id={id}
-                      labelledBy={`${id}-from`}
-                      describedBy={`${id}-tag`}
-                      items={draft.list.items}
-                      value={view.itemId}
-                      placeholder={view.tag === 'chosen' ? t('notUsed') : t('choose')}
-                      allowNone
-                      onChoose={(itemId) => {
-                        setLastRow(view.index)
-                        onRow(view.index, itemId)
-                      }}
-                    />
-                    <ChoiceTag id={`${id}-tag`} of="row" tag={view.tag} />
-                  </Line>
-                )
-              })}
-            </ul>
-          )}
-          {rows.hidden > 0 ? <ShowAll count={views.length} onClick={rows.expand} /> : null}
-        </Group>
+      {items ? (
+        <Rows
+          list="items"
+          table={draft.table}
+          views={views}
+          items={list.items}
+          onRow={(index, itemId) => onRow('items', index, itemId)}
+        />
+      ) : null}
+      {sections === undefined ? null : (
+        <Rows
+          list="sections"
+          table={sections.table}
+          views={sectionViews}
+          items={asPicked}
+          onRow={(index, itemId) => onRow('sections', index, itemId)}
+        />
       )}
     </div>
   )
