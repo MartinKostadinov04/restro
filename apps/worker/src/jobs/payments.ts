@@ -137,12 +137,14 @@ import {
   EMPTIED_BILL_BUSY,
   EMPTIED_BILL_TRIES,
   emptiedBillCloses,
+  givesPaymentTableBack,
   HOLD_READ_TRIES,
   isFinalPaymentState,
   LEASE_MARGIN_MS,
   lastCheck as linesCheck,
   matchSentOrder,
   NO_TRY_ANSWERS,
+  onOwnTable,
   PAYMENT_CONFIRM_MS,
   PAYMENT_LONG_WAIT_MS,
   type PAYMENT_STEP_NAMES,
@@ -1887,6 +1889,15 @@ async function wholeRouteOf(
   return withTenant(env.pool, target.tenantId, (tx) => wholeBillRoute({ tx }, payment.id))
 }
 
+/** True while the payment's bill stands on the guests' own table: nothing may have moved (#1510). */
+async function stillOnOwnTable(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+): Promise<boolean> {
+  return withTenant(env.pool, target.tenantId, (tx) => onOwnTable({ tx }, payment))
+}
+
 /** A table's bills as the whole bill's commands take them. */
 function wholeReadings(bills: TableBills) {
   return bills.bills.map((bill) => ({
@@ -2068,23 +2079,23 @@ async function claimTable(
         .orderBy(venueTables.id),
     )
     const holders = tables.flatMap((table) => (table.holder === null ? [] : [table.holder]))
-    const states = new Map(
+    const held = new Map(
       holders.length === 0
         ? []
         : (
             await withTenant(env.pool, target.tenantId, (tx) =>
               tx
-                .select({ id: payments.id, state: payments.state })
+                .select({ id: payments.id, state: payments.state, reason: payments.reason })
                 .from(payments)
                 .where(inArray(payments.id, holders)),
             )
-          ).map((row) => [row.id, row.state]),
+          ).map((row) => [row.id, row]),
     )
     for (const table of tables) {
-      const state = table.holder === null ? null : (states.get(table.holder) ?? null)
-      // Held by a payment still on its way, or unconfirmed (it keeps its table until answered).
-      if (table.holder !== null && (state === null || !isFinalPaymentState(state))) continue
-      if (state === 'unconfirmed') continue
+      const holder = table.holder === null ? undefined : held.get(table.holder)
+      // Held by a payment still on its way, or asked about and not answered yet.
+      if (table.holder !== null && (holder === undefined || !givesPaymentTableBack(holder)))
+        continue
       const reading = await readPos(pos, posRef(table.placeId))
       if (reading.bills.length > 0) continue
       if (table.holder !== null) {
@@ -4048,8 +4059,9 @@ const undoStep: RouteStep = async (env, target, payment, deps) => {
     }
   }
   const { route: taken } = await wholeRouteOf(env, target, payment)
-  if (taken === 'own' || (taken === 'left' && payment.paymentTableId === null)) {
-    // Nothing moved: the lines never left the guests' own table (D221).
+  if (taken !== 'none' && (await stillOnOwnTable(env, target, payment))) {
+    // Nothing moved: the lines never left the guests' own table (D221), even where a payment table
+    // was claimed for them (#1510). None is moved any more: `payment.step` refuses it once undone.
     await route(env, target, { type: 'payment.undone', outcome: 'returned' })
     return 'next'
   }
@@ -6040,7 +6052,7 @@ function routeStep(payment: RouteState): RouteStep | null {
   if (state === 'unconfirmed' && reason === 'no_receipt' && payment.kind === 'on_bill') {
     return undoStep
   }
-  if (state !== 'unconfirmed' && isFinalPaymentState(state) && payment.paymentTableId !== null) {
+  if (givesPaymentTableBack(payment) && payment.paymentTableId !== null) {
     return freeStep
   }
   if (state === 'not_charged' && payment.linesAwaited === true) return lookBackStep

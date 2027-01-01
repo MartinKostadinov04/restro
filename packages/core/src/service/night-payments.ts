@@ -112,6 +112,7 @@ import {
 import { refundWaitsForAccessSql } from './refund-steps'
 import { withoutTipMinor } from './staff-amount'
 import { OWN_TABLE_DETAIL, shownPaymentStep } from './whole-bill'
+import { mayHaveMoved } from './whole-bill-route'
 
 export { PAYMENT_ALERT_KINDS }
 
@@ -1661,10 +1662,11 @@ export async function readPaymentDetail(
       reader.venue.id,
       [row, ...steps].some((one) => one.reason === CANCELLED) ? [row.id] : [],
     )
+    const moved = (await mayHaveMoved({ tx }, [row.id])).has(row.id)
     const stepViews = steps.map((step) => ({
       at: step.at,
       kind: step.kind as PaymentStep['kind'],
-      toState: shownPaymentStep(step.toState, step.details),
+      toState: shownPaymentStep(step.toState, step.details, moved),
       reason: step.reason,
       ...cancelledBy(row, step.reason, cancels),
       who: names.get(step.actor) ?? RESTRO,

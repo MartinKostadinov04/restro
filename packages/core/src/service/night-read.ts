@@ -105,6 +105,7 @@ import {
   stopOfEntry,
 } from './stop-chain'
 import { shownPaymentStep } from './whole-bill'
+import { mayHaveMoved } from './whole-bill-route'
 
 export { type EndedCount, RESTRO, type StopKind, type Who, whoOf }
 
@@ -1082,6 +1083,17 @@ async function logLinesOf(
     reader.venue.id,
     page.flatMap((row) => row.paymentId ?? []),
   )
+  // Only the lines that claim a payment table after the money ask whether anything moved (#1510).
+  const moved = await mayHaveMoved(
+    { tx },
+    page.flatMap((row) =>
+      row.kind === 'payment.state' &&
+      row.paymentId !== null &&
+      typeof row.details.paymentTableId === 'string'
+        ? [row.paymentId]
+        : [],
+    ),
+  )
   const names = await whoOf(
     tx,
     page.map((row) => row.actor),
@@ -1136,7 +1148,9 @@ async function logLinesOf(
       ...songOfPayment(row),
       fromState: row.fromState,
       toState:
-        row.kind === 'payment.state' ? shownPaymentStep(row.toState, row.details) : row.toState,
+        row.kind === 'payment.state'
+          ? shownPaymentStep(row.toState, row.details, moved.has(row.paymentId ?? ''))
+          : row.toState,
       reason: row.reason,
       who: names.get(row.actor) ?? RESTRO,
       via: row.via,

@@ -7,6 +7,7 @@
 import { payments } from '@restro/db'
 import { sql } from 'drizzle-orm'
 
+import { isFinalPaymentState } from './capture-state'
 import { refundedInFull } from './refund-result'
 
 /** The manager's answer, and the payment's reason from then on. */
@@ -20,6 +21,16 @@ export const paidTwice = (payment: {
   readonly state: string
   readonly reason: string | null
 }): boolean => payment.state === 'unconfirmed' && payment.reason === PAID_TWICE
+
+/**
+ * The one rule of when a payment gives its payment table back, once the worker reads it empty
+ * (#1510): when it is final. An unconfirmed payment keeps it until staff answer, for its bill may
+ * stand there. "Paid twice" is the one answer that leaves it unconfirmed, and it is taken only for a
+ * bill on the guests' own table (`onOwnTable`): no move that may have been made was ever sent, and
+ * none can be sent any more, so nothing of the payment stands on the payment table.
+ */
+export const givesPaymentTableBack = (payment: Parameters<typeof paidTwice>[0]): boolean =>
+  isFinalPaymentState(payment.state) && (payment.state !== 'unconfirmed' || paidTwice(payment))
 
 /** `paidTwice` as a condition on `payments` rows. */
 export const paidTwiceSql = sql<boolean>`(${payments.state} = 'unconfirmed'
