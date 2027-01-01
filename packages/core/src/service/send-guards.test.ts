@@ -15,7 +15,7 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS, type OrderingSettings } from '../ordering-settings'
 import { hashTableCode } from '../qr'
-import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { openServiceWorld, type ServiceWorld, shownAt } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
 import { guestResult } from './guest'
@@ -180,7 +180,7 @@ describe.skipIf(!hasDatabase)("Send's guards (as the restro_app role)", () => {
         tableId,
         actionId: randomUUID(),
         ageMs: 50,
-        lines,
+        lines: shownAt(menu, lines),
         ...(options.confirmDuplicateOf === undefined
           ? {}
           : { confirmDuplicateOf: options.confirmDuplicateOf }),

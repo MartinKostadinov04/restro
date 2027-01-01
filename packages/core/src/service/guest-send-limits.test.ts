@@ -89,7 +89,14 @@ describe.skipIf(!hasDatabase)('the Send limits count Sends that go out (RR-26)',
   }
 
   const add = (itemId: string, qty = 1) => act({ type: 'order.add', ...line(itemId, qty) })
-  const sendOf = (...lines: ReturnType<typeof line>[]) => ({ type: 'order.send', lines })
+  /** The till's prices, which the phone shows and sends back (D222). */
+  const PRICES: Record<string, number> = { [beer]: 500, [gin]: 600, [cola]: 700 }
+  const shown = (lines: ReturnType<typeof line>[]) =>
+    lines.map((one) => ({ ...one, seenUnitMinor: PRICES[one.itemId] }))
+  const sendOf = (...lines: ReturnType<typeof line>[]) => ({
+    type: 'order.send',
+    lines: shown(lines),
+  })
 
   /** The phone's key for the limits, as `guestAct` builds it. */
   const subjectOf = async () => `${await hashTableCode(code)}:${PHONE}`
@@ -226,7 +233,7 @@ describe.skipIf(!hasDatabase)('the Send limits count Sends that go out (RR-26)',
           { op: 'createNode', id, nodeType: 'item', parent: null, status: 'active' },
           { op: 'linkSource', node: { id }, link },
           till('name', { bg_BG: `Напитка ${index}`, en_US: `Drink ${index}` }),
-          till('price', { amount_minor: 500 + index * 100, currency: 'EUR' }, here),
+          till('price', { amount_minor: PRICES[id], currency: 'EUR' }, here),
           till('for_sale', true, here),
           till('visible', true),
           till('allergens', []),
@@ -360,7 +367,7 @@ describe.skipIf(!hasDatabase)('the Send limits count Sends that go out (RR-26)',
 
   it('gives a refused Send’s Pay back too: a pay-first part counts only when it goes out', async () => {
     await add(beer)
-    const payFirst = { lines: [line(beer)], tipMinor: 0 }
+    const payFirst = { lines: shown([line(beer)]), tipMinor: 0 }
     const failed = await act({ ...sendOf(), payFirst }, { humanCheck: async () => 'failed' })
     expect(failed.result.code).toBe('human_check')
     const subject = `${await hashTableCode(code)}:${PHONE}`
@@ -373,7 +380,10 @@ describe.skipIf(!hasDatabase)('the Send limits count Sends that go out (RR-26)',
     // The phone is paying for something else and has not finished: its Pay is closed, its Send
     // is not. The pay-first part is dropped before the engine, and must not go with the command.
     limiter.setOpenPayment(await subjectOf(), await openPayment())
-    const sent = await act({ ...sendOf(line(beer)), payFirst: { lines: [line(gin)], tipMinor: 0 } })
+    const sent = await act({
+      ...sendOf(line(beer)),
+      payFirst: { lines: shown([line(gin)]), tipMinor: 0 },
+    })
     expect(sent.result).toMatchObject({ status: 'accepted', payFirstRefused: 'rate_limited' })
     expect(await sentOrderCount()).toBe(1)
   })
@@ -385,7 +395,10 @@ describe.skipIf(!hasDatabase)('the Send limits count Sends that go out (RR-26)',
     // A payment a second ago: `payGap` is full, the Send's own limits are free.
     const paidAt = Date.now() - 1000
     expect(limiter.take(subject, ['payGap', 'pays'], paidAt).ok).toBe(true)
-    const sent = await act({ ...sendOf(line(beer)), payFirst: { lines: [line(gin)], tipMinor: 0 } })
+    const sent = await act({
+      ...sendOf(line(beer)),
+      payFirst: { lines: shown([line(gin)]), tipMinor: 0 },
+    })
     expect(sent.result).toMatchObject({ status: 'accepted', payFirstRefused: 'rate_limited' })
     expect(await sentOrderCount()).toBe(1)
     // The earlier payment's hits are still spent: the Send neither took them again nor freed them.

@@ -15,7 +15,7 @@ import { type Id, newId } from '../../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../../ordering-settings'
 import { hashTableCode } from '../../qr'
 import { serviceDate as serviceDateOf } from '../../service-day'
-import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { openServiceWorld, type ServiceWorld, shownAt } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceActor, ServiceContext } from '../context'
 import type { ServiceCommand } from '../index'
@@ -307,7 +307,7 @@ describe.skipIf(!hasDatabase)('the pay rule a party carries (as the restro_app r
           tableId: tableOf('D1'),
           actionId: randomUUID(),
           ageMs: 50,
-          lines: [{ itemId: gin, optionIds: [], qty: 1, note: '' }],
+          lines: shownAt(MENU, [{ itemId: gin, optionIds: [], qty: 1, note: '' }]),
         } as ServiceCommand,
         await phone(),
         { sendMenu: MENU },

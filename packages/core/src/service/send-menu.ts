@@ -1,7 +1,11 @@
 // What a Send prices its lines with (#77): the table's menu as the guest sees it, the published
 // snapshot plus the live overlay's sold-out marks (rule 4's files, read here from the database
-// they are made from). Read by the guest API before the Send's transaction, never inside it, so
-// the transaction stays short; the handler then checks every line against it (`priceSentLines`).
+// they are made from), with the newest price Restro has read from the POS in place of the
+// published one (D222, #1478): a venue that publishes by hand may still show the old price. An
+// item or option that is not the POS's keeps its published price, so a draft price of a hand-made
+// menu never reaches a guest. Read by the guest API before the Send's transaction, never inside
+// it, so the transaction stays short; the handler then checks every line against it
+// (`changedPrices`, `priceSentLines`).
 //
 // A line's name for the bar and the alerts is the POS's own name where the item came from a POS
 // (its till-layer `name`), else the menu's name in its default language: staff read it against
@@ -12,6 +16,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 
 import { resolveRoutesIn } from '../apply/menu-routes'
 import { loadLiveOverlay, loadSnapshotToServe } from '../apply/publish'
+import type { NodeId } from '../ids'
 import type { LocalizedText } from '../locales'
 import { addMinor, type Currency, multiplyMinor } from '../money'
 import type { PaymentMode } from '../templates/venue-menu'
@@ -24,7 +29,10 @@ export interface SendMenuOption {
 
 /** One item of the table's menu, as a Send prices it. */
 export interface SendMenuItem {
-  /** Null for an item without a price (never orderable). */
+  /**
+   * The newest price Restro has read from the POS, or the published one where the item is not the
+   * POS's (D222). Null for an item without a price (never orderable).
+   */
   readonly priceMinor: number | null
   readonly orderable: boolean
   readonly soldOut: boolean
@@ -69,6 +77,10 @@ export async function loadSendMenu(
   if (snapshot === null || snapshot.body === null) return null
   const live = await loadLiveOverlay(pool, target.tenantId, scope)
   const soldOut = new Set(Object.keys(live?.overlay.items ?? {}))
+  const newest = (id: string, published: number | null): number | null => {
+    const read = live?.posPrices.get(id as NodeId)
+    return read === undefined ? published : read
+  }
   const body = snapshot.body
   const locale = body.locales.default
 
@@ -104,14 +116,14 @@ export async function loadSendMenu(
         const option = body.options[optionId]
         if (option === undefined) continue
         options.set(optionId, {
-          deltaMinor: option.price_delta?.amount_minor ?? 0,
+          deltaMinor: newest(optionId, option.price_delta?.amount_minor ?? null) ?? 0,
           name: nameOf(optionId, option.name),
         })
       }
     }
     items.set(id, {
       requiredOptions: requiresOptions(item.modifier_groups, body.modifier_groups),
-      priceMinor: item.price?.amount_minor ?? null,
+      priceMinor: newest(id, item.price?.amount_minor ?? null),
       orderable: item.orderable,
       soldOut: soldOut.has(id) || item.availability.state === 'sold_out',
       name: nameOf(id, item.name),
@@ -165,6 +177,22 @@ export function lineAvailable(
 }
 
 /**
+ * The price of one of the line's item with its options, or null where the menu can't take the line
+ * tonight (`lineAvailable`). Integer minor units (rule 8).
+ */
+export function unitPriceMinor(
+  menu: SendMenu,
+  line: Pick<SendLineInput, 'itemId' | 'optionIds'>,
+): number | null {
+  const item = menu.items.get(line.itemId)
+  if (item === undefined || item.priceMinor === null || !lineAvailable(menu, line)) return null
+  return line.optionIds.reduce(
+    (unit, optionId) => addMinor(unit, item.options.get(optionId)?.deltaMinor ?? 0),
+    item.priceMinor,
+  )
+}
+
+/**
  * Prices the lines against the menu. A line whose item is not on the menu, not orderable, sold
  * out tonight, or names an option the item does not have is `item_unavailable` (rule 5: Restro
  * never sends what the guest could not order).
@@ -183,17 +211,11 @@ export function priceSentLines(
   let total = 0
   for (const line of lines) {
     const item = menu.items.get(line.itemId)
-    if (item === undefined || item.priceMinor === null || !lineAvailable(menu, line)) {
+    const unit = unitPriceMinor(menu, line)
+    if (item === undefined || unit === null) {
       return { ok: false, code: 'item_unavailable', itemId: line.itemId }
     }
-    let unit = item.priceMinor
-    const optionNames: string[] = []
-    for (const optionId of line.optionIds) {
-      const option = item.options.get(optionId)
-      if (option === undefined) return { ok: false, code: 'item_unavailable', itemId: line.itemId }
-      unit = addMinor(unit, option.deltaMinor)
-      optionNames.push(option.name)
-    }
+    const optionNames = line.optionIds.flatMap((optionId) => item.options.get(optionId)?.name ?? [])
     const lineTotal = multiplyMinor(unit, line.qty)
     total = addMinor(total, lineTotal)
     priced.push({

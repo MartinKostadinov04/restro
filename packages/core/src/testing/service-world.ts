@@ -15,6 +15,7 @@ import { createArea, createTable } from '../apply/tables'
 import { appDatabaseUrl, cleanUp, openOwnerPool, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
+import { type SendMenu, unitPriceMinor } from '../service/send-menu'
 import { storedServiceCapabilities } from '../service-capabilities-config'
 import { serviceDate } from '../service-day'
 import { DEFAULT_GUEST_FEATURES } from '../theme/presentation'
@@ -336,4 +337,14 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
       await owner.end()
     },
   }
+}
+
+/**
+ * Lines of a Send as a phone shows them: each with the price of one it stands at on `menu`, options
+ * included (D222). Zero for a line the menu can't take, which the Send refuses by name.
+ */
+export function shownAt<
+  T extends { readonly itemId: string; readonly optionIds: readonly string[] },
+>(menu: SendMenu, lines: readonly T[]): (T & { readonly seenUnitMinor: number })[] {
+  return lines.map((line) => ({ ...line, seenUnitMinor: unitPriceMinor(menu, line) ?? 0 }))
 }

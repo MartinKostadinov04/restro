@@ -11,7 +11,11 @@
 //    the guest API read before the transaction). A line the menu can't take tonight (gone, not
 //    orderable, sold out) stays on the order and the Send goes without it ("Send the other 4",
 //    #78); a Send that names such a line refuses (`item_unavailable`, with how many others could
-//    go) and the lines stay on the order;
+//    go) and the lines stay on the order. The prices are the newest Restro has read, and the phone
+//    names the price of one it showed for each line (D222): any other price, up or down, on either
+//    part of the Send refuses the whole of it with every changed item (`price_changed`), so the
+//    guest agrees to the new price first; a line without one comes from a page opened before this
+//    and is refused too (`page_outdated`). What the phone names is compared, never charged;
 // 4. the guards (`send-guards.ts`, #78): what the POS can't take goes through the waiter (a note or
 //    options that don't reach the ticket: `order_from_waiter`; a table with no POS bill where
 //    first items don't open one: `needs_first_item`); the same sent order in the last 15 minutes asks
@@ -52,6 +56,7 @@ import {
   type PayFirstSendPart,
   preparePayFirst,
 } from './pay-first'
+import { changedPrices } from './price-check'
 import { payRuleAtTable } from './reservations/pay-rule'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import {
@@ -105,6 +110,9 @@ export const SEND_REFUSALS = [
   'needs_first_item',
   'duplicate_order',
   'guard_tripped',
+  // The price the guest agreed to (D222, #1478).
+  'price_changed',
+  'page_outdated',
   // A Send with pay-first lines (#113).
   ...PAY_FIRST_SEND_REFUSALS,
 ] as const
@@ -201,9 +209,13 @@ async function attemptSend(stx: ServiceTx, command: SendCommand): Promise<Servic
   const keptBack = (line: { readonly itemId: string; readonly optionIds: readonly string[] }) =>
     !lineAvailable(menu, line) || isPayFirst(line)
   const payFirstPart = command.payFirst
-  const named = [...command.lines, ...(payFirstPart?.lines ?? [])].find(
-    (line) => !lineAvailable(menu, line),
+  const asked = [...command.lines, ...(payFirstPart?.lines ?? [])]
+  // What the guest agreed to pay (D222): a page that doesn't say it is never taken at its word.
+  const seen = asked.flatMap(({ seenUnitMinor, ...line }) =>
+    seenUnitMinor === undefined ? [] : [{ ...line, seenUnitMinor }],
   )
+  if (seen.length < asked.length) return refused(actionId, 'page_outdated')
+  const named = asked.find((line) => !lineAvailable(menu, line))
   if (named !== undefined) {
     const others = current.lines.filter(
       (line) => line.removedAt === null && line.heldBy === null && lineAvailable(menu, line),
@@ -212,6 +224,10 @@ async function attemptSend(stx: ServiceTx, command: SendCommand): Promise<Servic
   }
   // A pay-first line named on the bill: the phone's order is not the server's.
   if (command.lines.some(isPayFirst)) return refused(actionId, 'order_changed')
+  // Both parts at once, before anything is written: one popup lists every changed item, whichever
+  // way it is paid and whichever way its price went (D222).
+  const priceChanges = changedPrices(menu, seen)
+  if (priceChanges.length > 0) return { ...refused(actionId, 'price_changed'), priceChanges }
 
   let order = current
   let onBill: { readonly lines: SentOrderLine[]; readonly totalMinor: number } | null = null

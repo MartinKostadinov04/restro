@@ -1,0 +1,41 @@
+// The price a guest agreed to against the newest price Restro has read (D222, #1478). The phone
+// sends, for each line, the unit price it showed; Restro works the price out itself and only
+// compares. Any difference, up or down, goes back to the guest before anything is written: what is
+// charged is always Restro's own price, never the one the phone sent.
+//
+// One comparison for every place a guest agrees to an item's price. Pure: no I/O.
+
+import type { NodeId } from '../ids'
+import { orderLineKey } from '../table-order'
+import type { PriceChange } from './results'
+import { type SendMenu, unitPriceMinor } from './send-menu'
+
+/** One line with the unit price the guest saw: its item's price plus its options', in minor units. */
+export interface SeenPriceLine {
+  readonly itemId: string
+  readonly optionIds: readonly string[]
+  readonly seenUnitMinor: number
+}
+
+/**
+ * Every line whose shown unit price is not the menu's own, in the lines' order; empty when the
+ * guest saw every price right. An item with the same options is named once, however many lines of
+ * it there are (two lines may differ only in their note). A line the menu can't price is left to
+ * the caller's own refusal (`priceSentLines`: `item_unavailable`).
+ */
+export function changedPrices(menu: SendMenu, lines: readonly SeenPriceLine[]): PriceChange[] {
+  const changes = new Map<string, PriceChange>()
+  for (const line of lines) {
+    const newMinor = unitPriceMinor(menu, line)
+    if (newMinor === null || newMinor === line.seenUnitMinor) continue
+    const key = orderLineKey({ ...line, note: '' })
+    if (changes.has(key)) continue
+    changes.set(key, {
+      itemId: line.itemId as NodeId,
+      optionIds: line.optionIds as NodeId[],
+      oldMinor: line.seenUnitMinor,
+      newMinor,
+    })
+  }
+  return [...changes.values()]
+}

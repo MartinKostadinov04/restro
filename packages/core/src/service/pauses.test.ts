@@ -13,7 +13,7 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { hashTableCode } from '../qr'
-import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { openServiceWorld, type ServiceWorld, shownAt } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceActor, ServiceContext } from './context'
 import { CONNECTION_UNSTABLE_ALERT, LIFT_REASONS, STAFF_PAUSE_CAUSE } from './pauses'
@@ -103,7 +103,7 @@ describe.skipIf(!hasDatabase)('pauses (as the restro_app role)', () => {
         tableId,
         actionId: randomUUID(),
         ageMs: 50,
-        lines: [{ itemId: beer, optionIds: [], qty: 1, note: '' }],
+        lines: shownAt(menu, [{ itemId: beer, optionIds: [], qty: 1, note: '' }]),
       },
       guest(tableId),
       { sendMenu: menu },
@@ -121,7 +121,7 @@ describe.skipIf(!hasDatabase)('pauses (as the restro_app role)', () => {
           tableId,
           actionId: randomUUID(),
           ageMs: 50,
-          lines: [{ itemId: beer, optionIds: [], qty: 1, note: '' }],
+          lines: shownAt(menu, [{ itemId: beer, optionIds: [], qty: 1, note: '' }]),
         },
         guest(tableId),
         { sendMenu: menu },

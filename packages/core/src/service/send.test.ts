@@ -14,11 +14,11 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { hashTableCode } from '../qr'
-import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { openServiceWorld, type ServiceWorld, shownAt } from '../testing/service-world'
 import { DEFAULT_GUEST_FEATURES } from '../theme/presentation'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
-import type { SendMenu } from './send-menu'
+import type { SendMenu, SendMenuItem } from './send-menu'
 import { ORDER_UNCONFIRMED_ALERT, ORDER_UNCONFIRMED_CAUSE } from './sent-order'
 
 describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)', () => {
@@ -116,6 +116,8 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
     options: {
       readonly actionId?: string
       readonly sendMenu?: SendMenu | null
+      /** What the phone shows, where that is not the newest menu (D222). */
+      readonly shown?: SendMenu
       readonly now?: Date
     } = {},
   ) {
@@ -133,11 +135,27 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
         tableId,
         actionId: options.actionId ?? randomUUID(),
         ageMs: 50,
-        lines,
+        lines: shownAt(options.shown ?? menu, lines),
       },
       guest(true, options.now),
       sendMenu === null ? {} : { sendMenu },
     )
+  }
+
+  const priced = (id: string): SendMenuItem => {
+    const item = menu.items.get(id)
+    if (item === undefined) throw new Error('not on the menu')
+    return item
+  }
+
+  /** What the sitting's sent orders hold: nothing but Restro's own prices. */
+  async function sentOrders() {
+    const { rows } = await world.owner.query(
+      `select total_minor::int as "totalMinor", lines from restro.sent_orders
+        where sitting_id = $1 order by created_at`,
+      [sittingId],
+    )
+    return rows as { totalMinor: number; lines: { itemId: string; unitMinor: number }[] }[]
   }
 
   async function sentOrder(id: string) {
@@ -339,7 +357,7 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
         tableId,
         actionId,
         ageMs: 50,
-        lines: [{ itemId: beer, optionIds: [], qty: 1, note: '' }],
+        lines: shownAt(menu, [{ itemId: beer, optionIds: [], qty: 1, note: '' }]),
       },
       guest(),
       { sendMenu: menu },
@@ -350,6 +368,88 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
       [actionId],
     )
     expect(rows[0]?.n).toBe(1)
+  })
+
+  /** The menu with the newest prices: the beer went down, the gin's lime up. */
+  const changedMenu: SendMenu = {
+    currency: 'EUR',
+    items: new Map([
+      [beer, { ...priced(beer), priceMinor: 400 }],
+      [gin, { ...priced(gin), options: new Map([[lime, { deltaMinor: 80, name: 'Lime' }]]) }],
+    ]),
+  }
+
+  it('refuses a Send whose prices changed with every changed item, and writes nothing (D222)', async () => {
+    await add(beer, 2)
+    await add(gin, 1, '', [lime])
+    const before = await orderLines()
+    const asked = await send({ sendMenu: changedMenu })
+    expect(asked.result).toEqual({
+      status: 'refused',
+      actionId: expect.any(String),
+      code: 'price_changed',
+      details: {},
+      priceChanges: [
+        { itemId: beer, optionIds: [], oldMinor: 450, newMinor: 400 },
+        { itemId: gin, optionIds: [lime], oldMinor: 750, newMinor: 780 },
+      ],
+    })
+    expect(await orderLines()).toEqual(before)
+    expect(await sentOrders()).toEqual([])
+
+    // Confirmed: the same order with the prices the popup showed goes in at once, at those prices.
+    const confirmed = await send({ sendMenu: changedMenu, shown: changedMenu })
+    expect(confirmed.result.status).toBe('accepted')
+    expect(await sentOrders()).toMatchObject([
+      {
+        totalMinor: 2 * 400 + 780,
+        lines: [
+          { itemId: beer, unitMinor: 400 },
+          { itemId: gin, unitMinor: 780 },
+        ],
+      },
+    ])
+  })
+
+  it('asks again when a confirmed price changes once more (D222)', async () => {
+    await add(beer, 1)
+    const third: SendMenu = {
+      ...menu,
+      items: new Map([[beer, { ...priced(beer), priceMinor: 420 }]]),
+    }
+    expect((await send({ sendMenu: third, shown: changedMenu })).result).toMatchObject({
+      code: 'price_changed',
+      priceChanges: [{ oldMinor: 400, newMinor: 420 }],
+    })
+  })
+
+  it('never takes a price from the phone: a false one is refused, and nothing is stored (D222)', async () => {
+    await add(beer, 1)
+    const sendAt = (seenUnitMinor: number | undefined) =>
+      applyService(
+        world.app,
+        {
+          type: 'order.send',
+          tableId,
+          actionId: randomUUID(),
+          ageMs: 50,
+          lines: [{ itemId: beer, optionIds: [], qty: 1, note: '', seenUnitMinor }],
+        },
+        guest(),
+        { sendMenu: menu },
+      )
+    expect((await sendAt(1)).result).toMatchObject({
+      code: 'price_changed',
+      priceChanges: [{ oldMinor: 1, newMinor: 450 }],
+    })
+    // A page opened before the phone said its prices.
+    expect((await sendAt(undefined)).result).toMatchObject({
+      status: 'refused',
+      code: 'page_outdated',
+    })
+    expect(await sentOrders()).toEqual([])
+    expect((await sendAt(450)).result.status).toBe('accepted')
+    expect(await sentOrders()).toMatchObject([{ totalMinor: 450, lines: [{ unitMinor: 450 }] }])
   })
 
   it('refuses while ordering is paused, without a menu, for a sold-out item or a changed order; the lines stay', async () => {
@@ -370,7 +470,7 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
         tableId,
         actionId: randomUUID(),
         ageMs: 50,
-        lines: [{ itemId: beer, optionIds: [], qty: 3, note: '' }],
+        lines: shownAt(menu, [{ itemId: beer, optionIds: [], qty: 3, note: '' }]),
       },
       guest(),
       { sendMenu: menu },

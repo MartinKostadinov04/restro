@@ -14,7 +14,7 @@ import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { hashTableCode } from '../qr'
 import { ORDER_CHANGES_PER_MINUTE } from '../table-order'
-import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { openServiceWorld, type ServiceWorld, shownAt } from '../testing/service-world'
 import { planDelivery, readDelivery } from './alert-delivery'
 import {
   CONNECTION_UNSTABLE_KIND,
@@ -181,7 +181,7 @@ describe.skipIf(!hasDatabase)("the team's alerts, once per service day (#1333)",
             tableId,
             actionId: randomUUID(),
             ageMs: 50,
-            lines: [{ itemId: beer, optionIds: [], qty: 1, note: '' }],
+            lines: shownAt(menu, [{ itemId: beer, optionIds: [], qty: 1, note: '' }]),
           },
           guest(now),
         ),

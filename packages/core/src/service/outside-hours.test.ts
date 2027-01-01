@@ -16,7 +16,7 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS, type ServiceHours } from '../ordering-settings'
 import { hashTableCode } from '../qr'
-import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { openServiceWorld, type ServiceWorld, shownAt } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
 import { guestState } from './guest'
@@ -233,7 +233,13 @@ describe.skipIf(!hasDatabase)('outside opening hours (as the restro_app role)', 
     expect(added.result.status).toBe('accepted')
     const { result } = await applyService(
       world.app,
-      { type: 'order.send', tableId, actionId: randomUUID(), ageMs: 50, lines: [line] },
+      {
+        type: 'order.send',
+        tableId,
+        actionId: randomUUID(),
+        ageMs: 50,
+        lines: shownAt(menu, [line]),
+      },
       guest(),
       { sendMenu: menu },
     )
