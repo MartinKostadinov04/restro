@@ -96,6 +96,7 @@ payment.stuck | from worker | no permission
 payment.table_freed | from worker | no permission
 payment.turn | from worker | no permission
 payment.undone | from worker | no permission
+payment.whole_bill | from worker | no permission
 payment_account.connect | from staff | settings.connect_payments; a fresh sign-in
 payment_account.disconnect | from staff | settings.connect_payments; a fresh sign-in
 payment_account.domain | from worker | no permission
