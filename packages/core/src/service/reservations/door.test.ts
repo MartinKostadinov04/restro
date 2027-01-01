@@ -846,6 +846,13 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
         name: 'Second club',
         slug: testSlug('door-2'),
       })
+      // Its day ends when the first venue's does: `today` is counted by that end (#1495).
+      await world.owner.query(
+        `update restro.venues
+            set service_day_ends_at = (select service_day_ends_at from restro.venues where id = $2)
+          where id = $1`,
+        [other.id, world.venueId],
+      )
       const there = (): ServiceContext => ({ ...staff(ownerId), venueId: other.id })
       await accept(
         { type: 'reservation_settings.set', turnMinutes: TURN } as ServiceCommand,
