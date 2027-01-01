@@ -150,6 +150,7 @@ describe.skipIf(!hasDatabase)("a booking's money still wanted (#583)", () => {
       phone: somePhone(),
       email: 'maria-583@example.test',
       note: null,
+      seenPrepaymentMinor: AMOUNT_MINOR,
       humanToken: 'token',
       humanCheck: async () => 'passed',
       now: new Date(),

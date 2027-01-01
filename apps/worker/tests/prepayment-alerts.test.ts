@@ -179,6 +179,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
       phone: somePhone(),
       email: 'maria-657@example.test',
       note: null,
+      seenPrepaymentMinor: AMOUNT_MINOR,
       humanToken: 'token',
       humanCheck: async () => 'passed',
       now: new Date(),

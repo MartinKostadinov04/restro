@@ -128,6 +128,7 @@ describe.skipIf(!hasDatabase)('a card dispute on a booking’s prepayment (#656)
       phone: somePhone(),
       email: 'maria-656@example.test',
       note: null,
+      seenPrepaymentMinor: AMOUNT_MINOR,
       humanToken: 'token',
       humanCheck: async () => 'passed',
       now: new Date(),

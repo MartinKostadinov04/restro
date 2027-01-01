@@ -176,6 +176,7 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     const result = await apply(
       {
         type: 'song_request.ask',
+        seenMinor: PRICE_MINOR,
         actionId: randomUUID(),
         sessionHash,
         songId,
