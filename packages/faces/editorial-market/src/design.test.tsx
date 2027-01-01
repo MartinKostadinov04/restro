@@ -295,16 +295,20 @@ describe('a tag shows only its name in the language the guest reads (D220)', () 
   }
 })
 
-/** True when any item at any depth has a photo, the rule the shell sets `guestSwitch` by. */
+/** True when an item outside the strips has a photo, the rule the shell sets `guestSwitch` by. */
 const hasPhoto = (sections: ViewModel['sections']): boolean =>
   sections.some(
-    (section) => section.items.some((item) => item.image !== null) || hasPhoto(section.sections),
+    (section) =>
+      (section.hints.layout !== 'horizontal' &&
+        section.items.some((item) => item.image !== null)) ||
+      hasPhoto(section.sections),
   )
 
 /**
- * #1038: a menu with no photo draws no layout switch (today it drew one that changed nothing), so
- * today's file for such a menu is expected without its one switch block. The block must be there,
- * once, so this can never silently do nothing. A menu with a photo is compared as it is.
+ * #1038 and #1154: a menu with no photo outside its strips draws no layout switch (today it drew
+ * one that changed nothing), so today's file for such a menu is expected without its one switch
+ * block. The block must be there, once, so this can never silently do nothing. Any other menu is
+ * compared as it is.
  */
 function withoutLayoutSwitch(html: string): string {
   const start = '<div class="rm-layout"'
@@ -346,6 +350,24 @@ describe("Editorial against today's look (D128)", () => {
             ),
           },
         }
+  /**
+   * `horizontal-sections` got a photo in an ordinary section after today's file was written
+   * (#1154): today's file is compared with the menu without it. It must be there to take out.
+   */
+  const withoutAddedPhoto = (fixture: Fixture): Fixture => {
+    if (fixture.name !== 'horizontal-sections') return fixture
+    const { sections, menu, items } = fixture.snapshot
+    const first = menu.sections[0]
+    const id = first === undefined ? undefined : sections[first]?.items[0]
+    const item = id === undefined ? undefined : items[id]
+    if (id === undefined || item === undefined || item.image === null) {
+      throw new Error('expected the photo added to the first section')
+    }
+    return {
+      ...fixture,
+      snapshot: { ...fixture.snapshot, items: { ...items, [id]: { ...item, image: null } } },
+    }
+  }
   const values = editorial?.values ?? BASIC_DESIGN_VALUES
 
   /** Today had neither the design's attributes on its root nor the parts' markers. */
@@ -368,7 +390,7 @@ describe("Editorial against today's look (D128)", () => {
   for (const fixture of fixtures.filter((candidate) => candidate.name !== 'big-menu')) {
     it(`draws ${fixture.name} with today's markup`, () => {
       const view = designView(
-        withDesign(everyItemOnSale(fixture), values),
+        withDesign(withoutAddedPhoto(everyItemOnSale(fixture)), values),
         EDITORIAL_MARKET_MANIFEST,
       )
       const file = today(`${fixture.name}.html.snap`)
