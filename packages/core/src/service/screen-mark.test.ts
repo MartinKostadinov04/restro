@@ -217,6 +217,24 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     return result.details
   }
 
+  /** A table of the organisation's other venue, with guests at it. */
+  async function neighbourTable() {
+    const hall = `Hall ${randomUUID()}`
+    const area = await createArea(world.app, seedAuthority(world.tenantId), neighbourId, hall)
+    if (!area.ok) throw new Error('area refused')
+    const table = { areaId: area.area.id, name: null, number: '1' }
+    const made = await createTable(world.app, seedAuthority(world.tenantId), table)
+    if (!made.ok) throw new Error('table refused')
+    const at = { venueId: neighbourId, tableId: made.table.id, sittingId: newId('st') }
+    await run(
+      `insert into restro.sittings
+         (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, 'one', 'worker', 'system', 'test-seed')`,
+      [at.sittingId, world.tenantId, at.venueId, at.tableId, day],
+    )
+    return at
+  }
+
   const provisionNeighbour = async (name: string) =>
     (
       await prepareVenue(world.app, world.tenantId, {
@@ -656,6 +674,52 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
       await moves(says(id, card, 'capture', 'refused', 'access_lost'))
       expect(await lateInLog(id)).toEqual([])
     })
+
+    it.each([
+      ['capture', 'refused', 'card_declined', 'moves'],
+      ['capture', 'unknown', 'gone', 'moves'],
+      ['release', 'done', null, 'moves'],
+      ['release', 'unknown', 'landed', 'moves'],
+      ['capture', 'unknown', 'not_landed', 'stays'],
+      // Asked again for as long as it is refused, which must not read the screen each time.
+      ['release', 'refused', 'access_lost', 'stays'],
+    ] as const)('%s %s, %s: %s', async (step, outcome, answer, mark) => {
+      const id = await addPayment({ state: 'outcome_unknown', ended: true, shared: true })
+      await addCard(id, true)
+      const said = says(id, await addCard(id, false), step, outcome, answer)
+      await (mark === 'moves' ? moves : stays)(said)
+      expect(await lateInLog(id)).toEqual([])
+    })
+
+    it.each([
+      [
+        "a bill of the organisation's other venue",
+        async () => {
+          const at = await neighbourTable()
+          const id = await addPayment({ state: 'outcome_unknown', ended: true, shared: true, at })
+          await addCard(id, true, neighbourId)
+          const card = await addCard(id, false, neighbourId)
+          return says(id, card, 'capture', 'refused', 'card_declined', neighbourId)
+        },
+      ],
+      [
+        'a bill that ended known',
+        async () => {
+          const id = await addPayment({ state: 'not_charged', ended: true, shared: true })
+          return says(id, await addCard(id, false), 'capture', 'refused', 'card_declined')
+        },
+      ],
+      [
+        'a payment of one card, once the Log has its answer',
+        async () => {
+          const id = await addPayment({ state: 'outcome_unknown', ended: true })
+          await says(id, null, 'capture', 'refused', 'card_declined')()
+          return says(id, null, 'capture', 'refused', 'card_declined')
+        },
+      ],
+    ])('stays when the answer is of %s', async (_what, arrange) => {
+      await stays(await arrange())
+    })
   })
 
   it('moves for the reservations when the answer is of a prepayment of that night', async () => {
@@ -680,18 +744,7 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
   })
 
   it("stays when the provider refuses the money of the organisation's other venue", async () => {
-    const area = await createArea(world.app, seedAuthority(world.tenantId), neighbourId, 'Hall')
-    if (!area.ok) throw new Error('area refused')
-    const table = { areaId: area.area.id, name: null, number: '1' }
-    const made = await createTable(world.app, seedAuthority(world.tenantId), table)
-    if (!made.ok) throw new Error('table refused')
-    const at = { venueId: neighbourId, tableId: made.table.id, sittingId: newId('st') }
-    await run(
-      `insert into restro.sittings
-         (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, 'one', 'worker', 'system', 'test-seed')`,
-      [at.sittingId, world.tenantId, at.venueId, at.tableId, day],
-    )
+    const at = await neighbourTable()
     const paymentId = await addPayment({ state: 'closed', at })
     const refused = () =>
       run(

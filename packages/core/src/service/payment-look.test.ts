@@ -3,7 +3,7 @@
 // request, and what does not. Skipped without a database.
 
 import { createHash, randomUUID } from 'node:crypto'
-import { PAYMENT_FINAL_STATES } from '@restro/db'
+import { PAYMENT_FINAL_STATES, withTenant } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { seedAuthority, seedCan } from '../access/seed-authority'
@@ -14,6 +14,7 @@ import { prepareModules, prepareOpenedModules, prepareVenue } from '../testing/p
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceActor } from './context'
+import { endedMoneyOf } from './ended-money'
 import {
   readFloorPlan,
   readGuestList,
@@ -145,20 +146,28 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     return id
   }
 
-  async function addStep(paymentId: string, step: string, outcome: string, answer?: string) {
+  async function addStep(
+    paymentId: string,
+    step: string,
+    outcome: string,
+    answer: string | null = null,
+    /** The card of a group payment it is of, and the venue where it is not the world's own. */
+    of: { readonly holdId?: string; readonly at?: ServiceWorld } = {},
+  ) {
     await run(
       `insert into restro.payment_steps
-         (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
+         (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key, hold_id,
           source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, $7, ${SEED})`,
+       values ($1, $2, $3, $4, $5, $6, $7, $8, ${SEED})`,
       [
         world.tenantId,
-        world.venueId,
+        (of.at ?? world).venueId,
         paymentId,
         step,
         outcome,
-        answer ?? null,
+        answer,
         `${paymentId}:${randomUUID()}`,
+        of.holdId ?? null,
       ],
     )
   }
@@ -169,6 +178,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     state: string,
     chargedMinor: number | null = null,
     madeAt = account,
+    at: ServiceWorld = world,
   ) {
     const id = newId('ph')
     await run(
@@ -180,7 +190,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       [
         id,
         world.tenantId,
-        world.venueId,
+        at.venueId,
         paymentId,
         state,
         sha(id),
@@ -198,6 +208,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     said: 'attempting' | 'charged' | 'not_charged',
     /** The card of a group payment it is of. */
     holdId?: string,
+    at: ServiceWorld = world,
   ) {
     const command = {
       type: 'payment.step',
@@ -210,7 +221,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     } as ServiceCommand
     const { result } = await applyService(world.app, command, {
       tenantId: world.tenantId,
-      venueId: world.venueId,
+      venueId: at.venueId,
       origin: 'worker',
       actor: { kind: 'system' },
       jobId: `jb-${randomUUID()}`,
@@ -493,6 +504,42 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
         expect(await looksOf(1)).toEqual(['unknown'])
         await answers(id, 'not_charged', cards[1])
         expect(await looksOf(1)).toEqual(['unknown_answered'])
+      })
+
+      it.each([
+        ['done', null, 'unknown_answered'],
+        ['unknown', 'landed', 'unknown_answered'],
+        ['refused', 'access_lost', 'unknown'],
+      ])(
+        'reads a card let go as answered, and not one it could not let go: %s %s',
+        async (outcome, answer, look) => {
+          const { id, cards } = await endedBill(['charged', 'unanswered'])
+          await addStep(id, 'release', outcome, answer, { holdId: cards[1] })
+          expect(await looksOf(1)).toEqual([look])
+        },
+      )
+
+      it("is never read with the cards, steps or Log of the organisation's other venue", async () => {
+        const at = await secondVenue()
+        const bill = () => addPayment({ state: 'not_charged', shared: true, at })
+        const [card, step, entry] = [await bill(), await bill(), await bill()]
+        await addCard(card, 'captured', 2000, account, at)
+        const asked = await addCard(step, 'outcome_unknown', null, account, at)
+        await addStep(step, 'capture', 'attempting', null, { holdId: asked, at })
+        await asks(entry, 'charged', await addCard(entry, 'outcome_unknown', null, account, at), at)
+        const moneyAt = async (venueId: string) => {
+          const ended = [card, step, entry].map((id) => ({
+            id,
+            state: 'not_charged',
+            shared: true,
+          }))
+          const money = await withTenant(world.app, world.tenantId, (tx) =>
+            endedMoneyOf(tx, venueId, ended),
+          )
+          return ended.map(({ id }) => money.get(id))
+        }
+        expect(await moneyAt(at.venueId)).toEqual(['charged', 'unknown', 'charged'])
+        expect(await moneyAt(world.venueId)).toEqual(Array(3).fill('not_charged'))
       })
 
       it('is read in the same number of statements, however many there are', async () => {
