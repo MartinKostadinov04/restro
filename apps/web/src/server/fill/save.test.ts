@@ -562,10 +562,36 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
           [row(kept, { labels: 'Ненужен' }), row(other, { labels: 'архивен' })],
           [kept, other],
         ),
-      ).toMatchObject([{ kind: 'unchanged' }, { kind: 'unchanged' }])
+      ).toMatchObject([{ kind: 'unchanged' }, { kind: 'unchanged', archivedTags: ['архивен'] }])
       expect(await tagsCalled('Ненужен')).toEqual([])
       expect(await tagsCalled('Архивен')).toEqual([old?.id])
       expect(await stored(other, 'tags')).toBeUndefined()
+    })
+
+    it('a tag archived after the preview is left out, and the answer names it', async () => {
+      const [old] = await makeTags(['Изчезнал']).then((made) => (made.ok ? made.tags : []))
+      const item = await newItem('Л12')
+      const rows = await rowsFor([row(item, { labels: 'Изчезнал; Веган' })])
+      await owner.query('update restro.tags set archived_at = now() where id = $1', [old?.id])
+      expect(await save(await start([item]), rows)).toEqual([
+        { kind: 'saved', itemId: item, written: ['labels'], archivedTags: ['Изчезнал'] },
+      ])
+      expect((await stored(item, 'dietary'))?.value).toEqual(['vegan'])
+      expect(await stored(item, 'tags')).toBeUndefined()
+    })
+
+    it('more than 100 new tags are refused before one is made', async () => {
+      const item = await newItem('Л13')
+      const names = Array.from({ length: 101 }, (_, at) => `Много ${at}`)
+      const rows = await rowsFor([row(item, { labels: names.join('; ') })])
+      const input = { runId: await start([item]), actor, rows, may, makeTags } as const
+      const authority = seedAuthority(tenant, 'fill', { venueId: scope.venueId })
+      expect(await saveFillRows(scope, await menuOf(), input, authority)).toEqual({
+        ok: false,
+        error: 'invalid_input',
+      })
+      expect(await tagsCalled('Много 0')).toEqual([])
+      expect(await stored(item, 'tags')).toBeUndefined()
     })
 
     it('a tag of another venue is not one of this venue’s', async () => {

@@ -843,12 +843,15 @@ describe('labels and tags', () => {
   })
 
   it('whoever holds one of the two fills it in, and the item’s other list stays', () => {
-    const row = { labels: 'Халал; Люто; Ново' }
+    const row = { labels: 'Халал; Люто; Старо; Ново' }
     const diet = plan(has, row, { tags, replace: true, may: only('labels', 'dietary') })
     expect(diet.fields).toEqual([{ fieldKey: 'dietary', writes: [manual(['halal'])] }])
     expect(diet.cells).toMatchObject([
       { answer: 'replaces', list: { goes: [{ of: 'dietary', word: 'vegan' }] } },
-      { reason: 'tags_not_allowed', words: [{ word: 'Люто' }, { word: 'Ново' }] },
+      {
+        reason: 'tags_not_allowed',
+        words: [{ word: 'Люто' }, { word: 'Старо' }, { word: 'Ново' }],
+      },
     ])
     const tagger = plan(has, row, { tags, replace: true, may: only('labels', 'tags') })
     expect(tagger.fields).toEqual([

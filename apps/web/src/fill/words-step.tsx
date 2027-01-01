@@ -150,12 +150,15 @@ export function WordsStep({
   words: { questions, made, archived },
   answers,
   mayAdd,
+  tooMany,
   onSettle,
 }: {
   words: FillWordsFound
   answers: ReadonlyMap<string, readonly Allergen[]>
   /** They may add to the venue's tags. */
   mayAdd: boolean
+  /** The file would add more tags than one may: there is no way on. */
+  tooMany: boolean
   onSettle: (key: string, allergens: readonly Allergen[]) => void
 }) {
   const t = useTranslations('fill')
@@ -186,7 +189,11 @@ export function WordsStep({
       <Words
         id="fill-new-tags"
         title={t('newTags')}
-        hint={t(mayAdd ? 'newTagsHint' : 'newTagsNotAllowed')}
+        hint={
+          tooMany
+            ? t('tooManyNewTags', { count: made.length })
+            : t(mayAdd ? 'newTagsHint' : 'newTagsNotAllowed')
+        }
         words={made}
       />
       <Words

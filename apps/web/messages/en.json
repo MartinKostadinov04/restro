@@ -4781,6 +4781,7 @@
     "wordsLeft": "{count, plural, one {# word left to settle} other {# words left to settle}}",
     "newTags": "New tags",
     "newTagsHint": "These will be added to your list of tags.",
+    "tooManyNewTags": "The file would add {count} new tags. The most is 100 at a time. Check which column is “Labels and tags”.",
     "tagArchived": "This tag is archived. Restore it in the Studio to use it.",
     "newTagsNotAllowed": "You don't have permission to add tags, so these are left out.",
     "dietaryNotAllowed": "You don't have permission to change dietary labels, so these are left out.",

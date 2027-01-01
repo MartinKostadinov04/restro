@@ -456,10 +456,10 @@ function planAllergens(item: FillItem, row: FillRow, options: FillOptions): Fiel
 
 /** The words of a cell of labels and tags this person may not fill in, by why. */
 export function wordsRefused(
-  { dietary, tags, made }: LabelWords,
+  { dietary, tags, archived, made }: LabelWords,
   may: MayFill,
 ): { readonly reason: FillWordsRefusal; readonly words: readonly FillListWord[] }[] {
-  const named = [...tags.map(({ name }) => name), ...(may('tags') ? [] : made)]
+  const named = [...tags.map(({ name }) => name), ...archived, ...made]
   return [
     {
       reason: 'dietary_not_allowed' as const,

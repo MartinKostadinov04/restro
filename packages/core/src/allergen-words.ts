@@ -314,27 +314,59 @@ export interface AllergenCell {
 }
 
 /**
- * More words of absence, for a cell only: `NEGATIONS` decides what a POS item shows, and stays.
- * Every word that begins with "без" counts as well.
+ * Letters that look alike in Latin and Cyrillic, and the digits written for letters: a word of
+ * absence typed on the wrong keyboard still counts. Accents and invisible marks are dropped.
  */
-const ABSENT: ReadonlySet<string> = new Set([
-  ...NEGATIONS,
-  'няма',
-  'нямат',
-  'липсва',
-  'липсват',
-  'none',
-  'zero',
-  'never',
-  'excluding',
-  'except',
-  'освен',
-  "doesn't",
-  "don't",
-  "isn't",
-  'cannot',
-  "can't",
-])
+const LOOKS_LIKE: Readonly<Record<string, string>> = {
+  ...{ a: 'а', b: 'в', c: 'с', e: 'е', h: 'н', i: 'і', k: 'к', m: 'м', n: 'п', o: 'о', p: 'р' },
+  ...{ r: 'г', t: 'т', u: 'и', x: 'х', y: 'у', '3': 'з', '6': 'б' },
+}
+const fold = (word: string): string =>
+  word
+    .normalize('NFKD')
+    .replace(/[\p{M}\p{Cf}]/gu, '')
+    .toLowerCase()
+    .replace(/[abcehikmnoprtuxy36]/g, (letter) => LOOKS_LIKE[letter] ?? letter)
+
+/** More words of absence, for a cell only: `NEGATIONS` decides what a POS item shows, and stays. */
+const ABSENT: ReadonlySet<string> = new Set(
+  [
+    ...NEGATIONS,
+    ...['ни', 'нито', 'няма', 'нямат', 'никакъв', 'никаква', 'никакво', 'никакви', 'липсва'],
+    ...['липсват', 'освен', 'изключва', 'минус', 'нула', 'нулев', 'нулева', 'нулево', 'нулеви'],
+    ...['свободен', 'свободна', 'свободно', 'свободни', 'ne', 'nyama', 'niama', 'nqma'],
+    ...['none', 'nor', 'neither', 'never', 'nothing', 'nil', 'zero', 'minus', 'excluding'],
+    ...['excludes', 'excluded', 'except', 'absent', 'lacks', 'lacking', 'cannot', 'nope'],
+    ...["doesn't", "don't", "isn't", "aren't", "can't", "won't", 'doesnt', 'dont', 'isnt'],
+    ...['sans', 'ohne', 'senza', 'sin', 'fara'],
+  ].map(fold),
+)
+/** What a word of absence begins or ends with: "безглутеново", "bez", "glutenfree", "eggless". */
+const [WITHOUT, BEZ, FREE, LESS] = ['без', 'bez', 'free', 'less'].map(fold) as [
+  string,
+  string,
+  string,
+  string,
+]
+function isAbsent(token: string): boolean {
+  const word = fold(token).replaceAll(/[’`´]/g, "'")
+  return [word, ...word.split(/[-\u2010-\u2015\u2212'’]/u)].some(
+    (part) =>
+      ABSENT.has(part) ||
+      part.startsWith(WITHOUT) ||
+      part.startsWith(BEZ) ||
+      part.endsWith(FREE) ||
+      part.endsWith(LESS),
+  )
+}
+
+/** "w/o", "n/a", a cross, "0%" and "мляко: -" say it too. Each becomes a word of the same length, so that the
+ * places in the cell stay the same. */
+const SIGNS_OF_ABSENCE =
+  /(?<![\p{L}\p{N}])(?:w\s*\/\s*o|n\s*\/\s*a|н\s*\/\s*а)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}.,])0+(?:[.,]0+)?\s*%?(?![\p{L}\p{N}])|(?<=:\s*)[-\u2010-\u2015\u2212](?=\s*(?:[;,|\n\r]|$))|[✗✘✕✖×❌❎☒🚫⛔∅]/giu
+const withSigns = (cell: string): string =>
+  cell.replace(SIGNS_OF_ABSENCE, (sign) => (sign.length < 2 ? '∅' : ' ∅'.padEnd(sign.length)))
+
 const TRACES: ReadonlySet<string> = new Set([
   'следи',
   'следите',
@@ -370,9 +402,10 @@ interface Segment {
 }
 
 function signOf(tokens: readonly string[]): Segment['sign'] {
-  const parts = tokens.flatMap((token) => token.replaceAll('’', "'").split('-'))
-  if (parts.some((part) => ABSENT.has(part) || part.startsWith('без'))) return 'absent'
-  return parts.some((part) => TRACES.has(part)) ? 'traces' : undefined
+  if (tokens.some((token) => token === '∅' || isAbsent(token))) return 'absent'
+  return tokens.some((token) => token.split('-').some((part) => TRACES.has(part)))
+    ? 'traces'
+    : undefined
 }
 
 /** The segments with a word in them, cut where `parseAllergenText` cuts. */
@@ -397,43 +430,42 @@ function segmentsOf(cell: string): Segment[] {
 
 /** Nothing but signs and filler: it says something about the words next to it. */
 const isBare = ({ tokens }: Segment): boolean =>
-  tokens.every((token) => FILLERS.has(token) || ABSENT.has(token) || TRACES.has(token))
+  tokens.every(
+    (token) => FILLERS.has(token) || TRACES.has(token) || token === '∅' || isAbsent(token),
+  )
 
 const LIST_ENDS = /[;|\n\r\t•·]/
 /** "и", "or", a slash, a bracket: what stands on both sides is one statement. */
 const joins = (separator: string): boolean => !/[,;:|\n\r\t•·.]/.test(separator)
 
 /**
- * The statements of a cell: one segment each, except that "без" and "следи" reach over the words
- * they are said of. "Без глутен и лактоза", "не съдържа: мляко, соя", "следи от ядки, соя" and
- * "мляко (следи)" are one statement each; after "без глутен, мляко" the milk stands alone.
+ * The statements of a cell without a word of absence: one for each comma, except that "следи"
+ * reaches over the words it is said of: "следи от ядки, соя", "мляко (следи)".
  */
 function statementsOf(segments: readonly Segment[]): Segment[][] {
   const statements: Segment[][] = []
-  /** How far the sign of the statement in hand reaches. */
+  /** How far the traces of the statement in hand reach. */
   let reach: 'joined' | 'list' | 'all' = 'joined'
   for (const segment of segments) {
     const { before, tokens, sign } = segment
     const last = statements.at(-1)
     const signed = last?.some((one) => one.sign !== undefined) === true
-    // "Мляко: не", "мляко (следи)", "gluten and lactose free": said of what stands before it.
+    // "Мляко: следи", "мляко (следи)": said of what stands before it.
     const back =
-      last !== undefined &&
-      !signed &&
-      sign !== undefined &&
-      (isBare(segment)
-        ? joins(before) || before.trim() === ':'
-        : tokens.includes('free') && joins(before))
+      !signed && sign !== undefined && isBare(segment) && /^[^,;|\n\r\t•·.]*$/.test(before)
     if (last !== undefined && back) {
       last.push(segment)
       reach = 'joined'
       continue
     }
-    if (last !== undefined && signed && sign === undefined) {
-      if (before.includes(':')) reach = 'all'
-      const stops = tokens.some((token) => CONTAINS.has(token)) || /\./.test(before)
+    if (last !== undefined && sign === undefined) {
+      if (signed && before.includes(':')) reach = 'all'
+      const stops = signed && (tokens.some((token) => CONTAINS.has(token)) || /\./.test(before))
       const reached =
-        reach === 'all' || joins(before) || (reach === 'list' && !LIST_ENDS.test(before))
+        joins(before) ||
+        (signed
+          ? reach === 'all' || (reach === 'list' && !LIST_ENDS.test(before))
+          : before.trim() === ':')
       if (!stops && reached) {
         last.push(segment)
         continue
@@ -444,6 +476,36 @@ function statementsOf(segments: readonly Segment[]): Segment[][] {
     reach = lists ? 'list' : 'joined'
   }
   return statements
+}
+
+/**
+ * The statements of a cell that says somewhere that something is absent. Each part of it, cut only
+ * where a list ends, is one; before "без" with its own word after it, a new one begins. A word of
+ * absence that names nothing itself ("Не съдържа:", "няма") is about the whole cell.
+ */
+function partsOf(segments: readonly Segment[]): Segment[][] {
+  const parts: Segment[][] = []
+  for (const segment of segments) {
+    const last = parts.at(-1)
+    if (last === undefined || LIST_ENDS.test(segment.before) || segment.before.includes('.')) {
+      parts.push([segment])
+    } else last.push(segment)
+  }
+  const ofAll = parts.some((part) => {
+    const [first, second] = part
+    if (first?.sign !== 'absent' || readTokens(first.tokens).found.length > 0) return false
+    const next = second ?? segments[segments.indexOf(first) + 1]
+    return next?.before.includes(':') === true || (second === undefined && isBare(first))
+  })
+  if (ofAll) return [[...segments]]
+  return parts.flatMap((part) => {
+    const at = part.findIndex(({ sign }) => sign === 'absent')
+    const own = part[at]?.tokens.filter((token) => !FILLERS.has(token)) ?? []
+    const last = own.at(-1) ?? ''
+    // "Nut free", "мляко: не": said of what stands before it, so of the whole list.
+    const back = last === '∅' || isAbsent(last)
+    return at <= 0 || back ? [part] : [part.slice(0, at), part.slice(at)]
+  })
 }
 
 /** Single letters to add, drop, change or swap between two words; `most` + 1 when there are more. */
@@ -497,7 +559,10 @@ function closeTo(word: string): readonly Allergen[] {
 
 /** The words as a person reads them: on one line, without the marks around them. */
 function tidy(text: string): string {
-  const line = text.replace(/\s+/gu, ' ').replace(EDGE_PUNCTUATION, '')
+  // The dash of "мляко: -" is what it says.
+  const says = /:\s*[-\u2010-\u2015\u2212]\s*$/u.exec(text)?.[0] ?? ''
+  const own = text.slice(0, text.length - says.length).replace(/\s+/gu, ' ')
+  const line = `${own.replace(EDGE_PUNCTUATION, '')}${says.replace(/\s+/gu, ' ').trimEnd()}`
   return line.includes('(') && !line.includes(')') ? `${line})` : line
 }
 
@@ -508,9 +573,12 @@ export function allergenWordsKey(words: string): string {
 
 /**
  * Reads a cell of allergens from a person's file. The table, and where the text is cut, are those of
- * `parseAllergenText`. What differs is that nothing uncertain is decided here: an unknown word, one
- * about traces and one that says something is absent are each a question. A cell whose words name no
- * allergen and ask nothing ("продукти") is a question as a whole.
+ * `parseAllergenText`. What differs is that nothing uncertain is decided here, and in doubt it asks:
+ * - a cell with a word of absence anywhere gives no allergen by itself. What it says is absent is
+ *   asked about without a suggestion, the rest of it with one;
+ * - words about traces are asked about, and so is an unknown word, together with the known ones
+ *   beside it: it may be a "without" nobody listed here;
+ * - a cell whose words name no allergen and ask nothing ("продукти") is a question as a whole.
  */
 export function readAllergenCell(text: string): AllergenCell {
   const cell = text.normalize('NFC')
@@ -521,26 +589,23 @@ export function readAllergenCell(text: string): AllergenCell {
     const key = allergenWordsKey(own)
     if (!questions.has(key)) questions.set(key, { words: own, suggested: inOrder(suggested) })
   }
-  const segments = segmentsOf(cell)
-  for (const statement of statementsOf(segments)) {
+  const segments = segmentsOf(withSigns(cell))
+  const says = segments.some(({ sign }) => sign === 'absent')
+  for (const statement of says ? partsOf(segments) : statementsOf(segments)) {
     const read = statement.map(({ tokens }) => readTokens(tokens))
     const named = read.flatMap((one) => one.found)
     const unknown = read.flatMap((one) => one.unknown)
     const signs = statement.map(({ sign }) => sign)
-    if (signs.some(Boolean)) {
-      const whole = cell.slice(statement[0]?.from, statement.at(-1)?.to)
-      const traces = !signs.includes('absent')
-      ask(whole, traces ? [...named, ...unknown.flatMap(closeTo)] : [])
-      continue
-    }
-    found.push(...named)
-    for (const { from, to } of statement) {
-      // The same words with their capitals: cut at the same places as the tokens.
-      const own = words(cell.slice(from, to))
-      for (const word of own) {
-        if (unknown.includes(word.toLowerCase())) ask(word, closeTo(word.toLowerCase()))
-      }
-    }
+    if (signs.includes('absent')) {
+      ask(cell.slice(statement[0]?.from, statement.at(-1)?.to), [])
+    } else if (says || signs.includes('traces') || unknown.length > 0) {
+      // Nothing to ask of a word like "алергени" alone.
+      if (named.length + unknown.length + signs.filter(Boolean).length === 0) continue
+      ask(cell.slice(statement[0]?.from, statement.at(-1)?.to), [
+        ...named,
+        ...unknown.flatMap(closeTo),
+      ])
+    } else found.push(...named)
   }
   if (segments.length > 0 && found.length === 0 && questions.size === 0) ask(cell, [])
   return { allergens: inOrder(found), questions: [...questions.values()] }

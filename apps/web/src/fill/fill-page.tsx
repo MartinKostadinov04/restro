@@ -48,6 +48,7 @@ import {
   rowWaits,
   sentRows,
   settleWords,
+  tooManyTags,
   unusableOf,
   withAnswers,
   withTicks,
@@ -216,6 +217,9 @@ export function FillPage(props: FillPageProps) {
   const words = useMemo(() => wordsIn(unanswered, tags, may), [unanswered, tags, may])
   const sent = useMemo(() => withAnswers(unanswered, answers), [unanswered, answers])
   const toSettle = wordsLeft(words, answers)
+  const tooMany = tooManyTags(words, may)
+  /** Until then there is no way on from the words. */
+  const wordsDone = toSettle === 0 && !tooMany
   const steps: readonly Step[] = [
     'files',
     'match',
@@ -642,7 +646,7 @@ export function FillPage(props: FillPageProps) {
   if (saved && saving) {
     return (
       <Result
-        summary={summaryOf(saving.run, isSection)}
+        summary={summaryOf(saving.run, isSection, words.archived)}
         nameOf={nameOf}
         total={saving.run.rows.length}
         heldBack={heldBack}
@@ -693,7 +697,7 @@ export function FillPage(props: FillPageProps) {
                 disabled={
                   (one !== 'files' && draft === null) ||
                   ((one === 'words' || one === 'choose') && noWay) ||
-                  (one === 'choose' && toSettle > 0) ||
+                  (one === 'choose' && !wordsDone) ||
                   (frozen && one !== step)
                 }
                 onClick={() => setStep(one)}
@@ -759,6 +763,7 @@ export function FillPage(props: FillPageProps) {
                   words={words}
                   answers={answers}
                   mayAdd={may('new_tags')}
+                  tooMany={tooMany}
                   onSettle={(key, allergens) => setDraft(settleWords(draft, key, allergens))}
                 />
               ) : (
@@ -798,7 +803,9 @@ export function FillPage(props: FillPageProps) {
                   : step === 'words'
                     ? toSettle > 0
                       ? t('wordsLeft', { count: toSettle })
-                      : t('barDone')
+                      : tooMany
+                        ? t('tooManyNewTags', { count: words.made.length })
+                        : t('barDone')
                     : saving
                       ? t(saving.status === 'saving' ? 'saving' : 'stopped', {
                           done: saving.run.answers.length,
@@ -833,7 +840,7 @@ export function FillPage(props: FillPageProps) {
                   {t('stepWords')}
                 </Button>
               ) : step === 'match' || step === 'words' ? (
-                <Button type="button" disabled={toSettle > 0} onClick={() => go('choose')}>
+                <Button type="button" disabled={!wordsDone} onClick={() => go('choose')}>
                   {t('chooseItems')}
                 </Button>
               ) : (

@@ -27,6 +27,8 @@ export const FILL_LIMITS = {
   altLength: 300,
   /** The most characters of a cell of allergens, or of labels and tags. */
   wordsLength: 2000,
+  /** The most tags one file adds to the venue's. `fill.tooManyNewTags` says the number. */
+  newTags: 100,
   previewRows: 100,
   /** The most items one batch of Save writes. */
   saveRows: 25,

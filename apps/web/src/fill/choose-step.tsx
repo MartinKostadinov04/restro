@@ -159,7 +159,14 @@ function Entry({
         <div id={`${id}-detail`} className="space-y-1 text-sm">
           {added.length === 0 ? null : (
             <p className="text-muted-foreground">
-              {added.map((change) => fieldName(change.cell, true)).join(' · ')}
+              {/* The words of a list are named: one the person settled is seen before Save. */}
+              {added
+                .map((change) =>
+                  change.list === undefined
+                    ? fieldName(change.cell, true)
+                    : about(change.cell, named(change.list.after)),
+                )
+                .join(' · ')}
             </p>
           )}
           {replaced.map((change) => (

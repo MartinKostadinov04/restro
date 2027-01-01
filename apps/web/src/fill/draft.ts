@@ -401,6 +401,10 @@ export const settleWords = (
 export const wordsLeft = ({ questions }: FillWordsFound, answers: FillDraft['answers']): number =>
   questions.filter(({ key }) => !answers.has(key)).length
 
+/** The file would add more tags than one may: most likely another column is taken for the tags. */
+export const tooManyTags = ({ made }: FillWordsFound, may: MayFill): boolean =>
+  made.length > FILL_LIMITS.newTags && may('new_tags')
+
 /** The rows with the person's answers to the words each of them has. */
 export const withAnswers = (
   rows: readonly FillSentRow[],

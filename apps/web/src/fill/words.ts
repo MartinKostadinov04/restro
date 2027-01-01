@@ -154,6 +154,11 @@ export interface LabelWords {
   readonly made: readonly string[]
 }
 
+/** "-", "няма", "n/a": somebody's way to leave a cell empty, and no name for a new tag. */
+const SAYS_NOTHING =
+  /^(?:[\p{P}\p{Sm}\p{Sk}\s]*|0|(?:няма|нищо|не|без)(?: (?:тагове|етикети|диети))?|н ?[/.] ?[ап]\.?|none|no(?: (?:tags|labels))?|nothing|nil|null|empty|n ?[/.]? ?a\.?)$/u
+const saysNothing = (word: string) => SAYS_NOTHING.test(tagNameKey(word))
+
 /** A word too long to be the name of a tag: then its cell is not used. */
 export const tagTooLong = ({ made }: Pick<LabelWords, 'made'>): boolean =>
   made.some((name) => name.length > MAX_TAG_NAME_LENGTH)
@@ -215,8 +220,9 @@ export function readLabels(
     }
     if (own.length > 0) continue
     const [tag] = named
-    if (tag === undefined) made.push(word)
-    else if (tag.archived) archived.push(word)
+    if (tag === undefined) {
+      if (!saysNothing(word)) made.push(word)
+    } else if (tag.archived) archived.push(word)
     else found.add(tag)
   }
   return {

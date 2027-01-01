@@ -25,7 +25,7 @@ import {
 } from '@restro/core/apply'
 
 import { rowsOnOneItem } from '@/fill/match'
-import type { FillCell, FillTag } from '@/fill/rows'
+import { FILL_LIMITS, type FillCell, type FillTag } from '@/fill/rows'
 import { readLabels, unsettled } from '@/fill/words'
 import { loadedValues } from '../item-sheet/layers'
 import { sameFieldValue } from '../item-sheet/plan'
@@ -72,9 +72,16 @@ export type FillRowResult =
       readonly written: readonly FillCell[]
       /** Something of the row was left out, because the person may not change it. */
       readonly notAllowed?: true
+      /** Words of the row that name an archived tag: left out, as it was archived by now. */
+      readonly archivedTags?: readonly string[]
     }
   /** The item holds all of it already, or none of it can be used. */
-  | { readonly kind: 'unchanged'; readonly itemId: string; readonly notAllowed?: true }
+  | {
+      readonly kind: 'unchanged'
+      readonly itemId: string
+      readonly notAllowed?: true
+      readonly archivedTags?: readonly string[]
+    }
   | { readonly kind: 'left_out'; readonly itemId: string | null; readonly reason: FillLeftOut }
 
 type Refused = { readonly ok: false; readonly error: EnrichmentError }
@@ -114,8 +121,8 @@ function newTags(menu: FillMenu, rows: readonly FillSaveRow[], may: MayFill): st
 /**
  * Saves a batch of rows, item by item in their order: one left out does not stop the others. What the
  * person may not fill in is taken out here, before core is asked, so the rest of its row goes in.
- * Rows with words of allergens nobody settled are refused, and their whole batch with them. The
- * venue's new tags are made first, or nothing is written.
+ * Rows with words of allergens nobody settled are refused, and their whole batch with them, and so is
+ * a batch with too many new tags. The venue's new tags are made first, or nothing is written.
  */
 export async function saveFillRows(
   { pool, tenantId, venueId, menuId }: FillScope,
@@ -148,6 +155,7 @@ export async function saveFillRows(
     rows.filter((_, place) => itemIds[place] !== null && !twice.has(place)),
     may,
   )
+  if (wanted.length > FILL_LIMITS.newTags) return { ok: false, error: 'invalid_input' }
   let { tags } = menu
   if (wanted.length > 0) {
     const made = await makeTags(wanted)
@@ -185,11 +193,16 @@ export async function saveFillRows(
     }
     // Core takes out what it refuses too: an item can be on the menus of two venues.
     const read = readLabels(cells.labels ?? '', tags, { dietary: [], tags: [] })
-    const note =
+    const notAllowed =
       refused.length + wordsRefused(read, may).length > 0 ||
       ('notAllowed' in outcome && outcome.notAllowed)
         ? ({ notAllowed: true } as const)
         : {}
+    const { archived } = read
+    const note = {
+      ...notAllowed,
+      ...(archived.length > 0 && may('tags') ? { archivedTags: archived } : {}),
+    }
     if (outcome.kind === 'unchanged') {
       results.push({ kind: 'unchanged', itemId, ...note })
       continue

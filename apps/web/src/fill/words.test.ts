@@ -140,6 +140,23 @@ describe('labels and tags', () => {
     })
   })
 
+  it.each(['-', ' — ', '/', 'няма', 'Няма', 'не', 'none', 'No', 'N/A', 'n.a.', 'н/а', 'нищо', '0'])(
+    '"%s" says that there is nothing, and is no new tag',
+    (word) => {
+      const nothing = { dietary: [], tags: [], archived: [], made: [] }
+      expect(readLabels(word, TAGS, NONE)).toEqual(nothing)
+      expect(readLabels(`Spicy; ${word}`, TAGS, NONE)).toEqual({ ...nothing, tags: [SPICY] })
+      // Unless the venue has a tag of that name.
+      const own = tag('tg_own', [word.trim()])
+      expect(readLabels(word, [own], NONE)).toMatchObject({ tags: [own] })
+    },
+  )
+
+  it('a word that only begins so is a new tag', () => {
+    const made = ['Нямско', 'Без месо', 'No sugar', 'Навън', '0 км', '🌶️']
+    expect(readLabels(made.join('; '), TAGS, NONE).made).toEqual(made)
+  })
+
   it('a new tag has a name that fits', () => {
     const made = [['а'.repeat(MAX_TAG_NAME_LENGTH)], ['а'.repeat(MAX_TAG_NAME_LENGTH + 1)]]
     expect(made.map((names) => tagTooLong({ made: names }))).toEqual([false, true])

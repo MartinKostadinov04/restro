@@ -2,7 +2,7 @@
 // The states of "Fill in from a file" (D208, #1223), with the server's actions stood in: what the
 // page shows, what it sends and what it never sends.
 import { PERMISSION_KEYS } from '@restro/core'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -496,7 +496,7 @@ describe('step 3', () => {
       ok: true,
       rows: [
         { kind: 'left_out', itemId: 'nd_lemonade', reason: 'changed_since' },
-        { kind: 'saved', itemId: 'nd_cake', written: [] },
+        { kind: 'saved', itemId: 'nd_cake', written: [], archivedTags: ['Smoky'] },
       ],
     }))
     actions.undoFillRunAction.mockResolvedValue({
@@ -511,6 +511,9 @@ describe('step 3', () => {
     await user.click(button('Choose all'))
     await user.click(button('Save'))
     expect(await screen.findByText(/Someone changed Lemonade in the meantime/)).toBeTruthy()
+    // A tag archived since the preview.
+    const archived = 'Smoky: This tag is archived. Restore it in the Studio to use it.'
+    expect(screen.getByText(archived)).toBeTruthy()
     await user.click(button('Undo'))
     expect(await screen.findByText('Changed since, so left alone: Cake.')).toBeTruthy()
   })
@@ -1096,6 +1099,32 @@ describe('the step "Words"', () => {
     ).toBeTruthy()
   })
 
+  it('more than 100 new tags close the way on, for whoever may add them', async () => {
+    const many = (count: number) => [
+      'Name,Labels and tags',
+      `Cake,${Array.from({ length: count }, (_, at) => `Tag ${at}`).join('; ')}`,
+    ]
+    const said =
+      'The file would add 101 new tags. The most is 100 at a time. Check which column is “Labels and tags”.'
+    const wayOn = () => bar().getByRole('button', { name: 'Choose the items' })
+    const user = await openWords(many(101))
+    expect(button('4. Which items')).toHaveProperty('disabled', true)
+    await user.click(button('Words'))
+    const made = within(document.getElementById('fill-new-tags')?.closest('section') as HTMLElement)
+    expect(made.getByText(said)).toBeTruthy()
+    expect(bar().getByText(said)).toBeTruthy()
+    expect(wayOn()).toHaveProperty('disabled', true)
+    cleanup()
+
+    await (await openWords(many(100))).click(button('Words'))
+    expect(wayOn()).toHaveProperty('disabled', false)
+    cleanup()
+
+    const held = HELD.filter((key) => key !== 'menu.tags_edit')
+    await (await openWords(many(101), { held })).click(button('Words'))
+    expect(wayOn()).toHaveProperty('disabled', false)
+  })
+
   it('somebody who may not add tags sees the new ones as left out', async () => {
     const held = HELD.filter((key) => key !== 'menu.tags_edit')
     const user = await openWords(['Name,Labels and tags', 'Cake,Smoky'], { held })
@@ -1159,6 +1188,22 @@ describe('the step "Words"', () => {
     await user.click(words().getByRole('button', { name: 'Show all 60' }))
     expect(words().getAllByRole('button', { name: 'Leave it out' })).toHaveLength(60)
     expect(screen.getByRole('button', { name: 'Show all 100' })).toBeTruthy()
+  })
+
+  it('an item that had none names what it gets before Save', async () => {
+    actions.previewFillAction.mockImplementation(async (input) => {
+      const answer = await previewOf(current)(input)
+      const after = ['milk', 'nuts'].map((word) => ({ of: 'allergens' as const, word }))
+      const list = { now: [], after, goes: [] }
+      const cells: FillAnswer[] = [
+        { cell: 'allergens', answer: 'new', now: null, after: null, list },
+        { cell: 'description.en_US', answer: 'new', now: null, after: 'Rich' },
+      ]
+      return { ...answer, rows: answer.rows.map((row) => ({ ...row, cells })) }
+    })
+    const user = await open(['Name,Allergens', 'Cake,"milk, nuts"'])
+    await toStep3(user)
+    expect(screen.getByText(/^Allergens: Milk, Nuts · /)).toBeTruthy()
   })
 
   it('an item that would lose some names them, and starts unticked', async () => {
