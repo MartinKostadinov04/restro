@@ -35,6 +35,7 @@ import type { TonightView } from '@/server/tonight/view'
 
 import { useFailureText } from '@/service/failure'
 import { CLOSE_44 } from '@/service/tab-parts'
+import { pinFor } from '@/service/tonight-asks'
 import { useTonightRun } from './run'
 
 const TOAST_ID = 'night-end'
@@ -145,7 +146,7 @@ export function NightEndDialog({
   }, [open, view.venueId, failureText, onClose])
 
   const lines = preview === null ? null : consequenceLines(say, preview, source)
-  // The PIN sheet repeats the consequence in one paragraph, for a manager who walks over.
+  // The PIN sheet repeats the consequence in one paragraph, for whoever walks over to type it.
   const body =
     lines === null ? null : [t('ne_after'), ...lines.map((line) => line.text)].join(' · ')
 
@@ -154,7 +155,7 @@ export function NightEndDialog({
     onClose()
     run({
       id: TOAST_ID,
-      ...(view.device ? { pin: { level: 'manager' as const, title: t('ne_t'), body } } : {}),
+      ...(view.device ? { pin: { level: pinFor('endNight'), title: t('ne_t'), body } } : {}),
       act: (pin) => endNightAction({ venueId: view.venueId, pin }),
       done: t('ne_toast'),
     })

@@ -79,9 +79,9 @@ describe('a new alert', () => {
   it('goes to the ticked accounts, the venue group and the Restro team', () => {
     const result = plan([alert({ id: 'al_1' })])
     expect(result.steps).toEqual([
-      { receiver: 'push', step: 'new', alertIds: ['al_1'], ownersOnly: false },
-      { receiver: 'venueTelegram', step: 'new', alertIds: ['al_1'], ownersOnly: false },
-      { receiver: 'team', step: 'new', alertIds: ['al_1'], ownersOnly: false },
+      { receiver: 'push', step: 'new', alertIds: ['al_1'], asks: null },
+      { receiver: 'venueTelegram', step: 'new', alertIds: ['al_1'], asks: null },
+      { receiver: 'team', step: 'new', alertIds: ['al_1'], asks: null },
     ])
     expect(result.suppress).toEqual([])
   })
@@ -131,7 +131,7 @@ describe('a new alert', () => {
   it('goes only to the Restro team when it is the team’s alert', () => {
     const result = plan([alert({ id: 'al_1', kind: 'order_pace', audience: 'restro' })])
     expect(result.steps).toEqual([
-      { receiver: 'team', step: 'new', alertIds: ['al_1'], ownersOnly: false },
+      { receiver: 'team', step: 'new', alertIds: ['al_1'], asks: null },
     ])
   })
 
@@ -140,7 +140,7 @@ describe('a new alert', () => {
       reachable: { push: false, venueTelegram: false, team: true },
     })
     expect(result.steps).toEqual([
-      { receiver: 'team', step: 'new', alertIds: ['al_1'], ownersOnly: false },
+      { receiver: 'team', step: 'new', alertIds: ['al_1'], asks: null },
     ])
   })
 
@@ -196,7 +196,7 @@ describe('quiet hours (D120: nothing outside service hours)', () => {
     for (const window of [OPEN_WINDOW, CLOSED_WINDOW]) {
       const result = plan([alert(raised)], { window })
       expect(result.steps).toEqual([
-        { receiver: 'team', step: 'new', alertIds: ['al_t'], ownersOnly: false },
+        { receiver: 'team', step: 'new', alertIds: ['al_t'], asks: null },
       ])
       expect(result.suppress).toEqual([])
       // Told once: no reminder, and nothing more at opening although it was raised before it.
@@ -230,7 +230,7 @@ describe('quiet hours (D120: nothing outside service hours)', () => {
     }
     const result = plan([alert(lost)], { window: CLOSED_WINDOW })
     expect(result.steps).toEqual([
-      { receiver: 'team', step: 'new', alertIds: ['al_o'], ownersOnly: false },
+      { receiver: 'team', step: 'new', alertIds: ['al_o'], asks: null },
     ])
     expect(result.suppress).toEqual([])
     const told = { team: { count: 1, firstAt: iso(7200), lastAt: iso(7200) } }
@@ -244,7 +244,7 @@ describe('quiet hours (D120: nothing outside service hours)', () => {
     const stuck = { kind: PAYMENT_STUCK_KIND, audience: 'restro' as const }
     const both = [alert({ ...stuck, id: 'al_1' }), alert({ ...stuck, id: 'al_2' })]
     expect(plan(both, { window })).toEqual({
-      steps: [{ receiver: 'team', step: 'new', alertIds: ['al_1', 'al_2'], ownersOnly: false }],
+      steps: [{ receiver: 'team', step: 'new', alertIds: ['al_1', 'al_2'], asks: null }],
       suppress: [],
     })
     // One message per 10 minutes: a later one waits its turn, and is never dropped meanwhile.
@@ -262,7 +262,7 @@ describe('quiet hours (D120: nothing outside service hours)', () => {
     }
     expect(next(599)).toEqual({ steps: [], suppress: [] })
     expect(next(600)).toEqual({
-      steps: [{ receiver: 'team', step: 'new', alertIds: ['al_2'], ownersOnly: false }],
+      steps: [{ receiver: 'team', step: 'new', alertIds: ['al_2'], asks: null }],
       suppress: [],
     })
   })
@@ -363,7 +363,7 @@ describe('a venue that has opened no weekday (#1336)', () => {
     })
     const reachable = { push: true, venueTelegram: false, team: false }
     expect(plan([waiting], { window: NO_HOURS, reachable }).steps).toEqual([
-      { receiver: 'push', step: 'reminder', alertIds: ['al_1'], ownersOnly: false },
+      { receiver: 'push', step: 'reminder', alertIds: ['al_1'], asks: null },
     ])
   })
 
@@ -386,7 +386,7 @@ describe('reminders', () => {
       receiver: 'push',
       step: 'reminder',
       alertIds: ['al_1'],
-      ownersOnly: false,
+      asks: null,
     })
   })
 
@@ -411,8 +411,8 @@ describe('reminders', () => {
       alert({ id: 'al_p', kind: PAUSED_KIND, raisedAt: at(hour + 5), delivery: told }),
     ])
     expect(result.steps).toEqual([
-      { receiver: 'push', step: 'reminder', alertIds: ['al_p'], ownersOnly: true },
-      { receiver: 'team', step: 'reminder', alertIds: ['al_p'], ownersOnly: false },
+      { receiver: 'push', step: 'reminder', alertIds: ['al_p'], asks: 'payments.alerts' },
+      { receiver: 'team', step: 'reminder', alertIds: ['al_p'], asks: null },
     ])
     const fourth: DeliveryState = {
       team: { firstAt: iso(4 * hour), lastAt: iso(hour + 1), count: 4 },
@@ -499,7 +499,7 @@ describe('a money alert (D122 §7)', () => {
       { window: CLOSED_WINDOW },
     )
     expect(result.steps).toEqual([
-      { receiver: 'push', step: 'reminder', alertIds: ['al_m'], ownersOnly: true },
+      { receiver: 'push', step: 'reminder', alertIds: ['al_m'], asks: 'payments.alerts' },
     ])
   })
 
@@ -578,7 +578,7 @@ describe('"back" and Done', () => {
       },
     })
     expect(plan([done]).steps).toEqual([
-      { receiver: 'venueTelegram', step: 'done_edit', alertIds: ['al_1'], ownersOnly: false },
+      { receiver: 'venueTelegram', step: 'done_edit', alertIds: ['al_1'], asks: null },
     ])
     const edited = alert({
       id: 'al_1',
@@ -635,24 +635,24 @@ describe('resolved by itself (#1060)', () => {
 
   it('tells each receiver that heard it began, once each, on the next pass', () => {
     expect(plan([accountLost()]).steps).toEqual([
-      { receiver: 'push', step: 'resolved', alertIds: ['al_lost'], ownersOnly: false },
-      { receiver: 'venueTelegram', step: 'resolved', alertIds: ['al_lost'], ownersOnly: false },
-      { receiver: 'team', step: 'resolved', alertIds: ['al_lost'], ownersOnly: false },
+      { receiver: 'push', step: 'resolved', alertIds: ['al_lost'], asks: null },
+      { receiver: 'venueTelegram', step: 'resolved', alertIds: ['al_lost'], asks: null },
+      { receiver: 'team', step: 'resolved', alertIds: ['al_lost'], asks: null },
     ])
     expect(plan([recovery()]).steps).toEqual([
-      { receiver: 'team', step: 'resolved', alertIds: ['al_rec'], ownersOnly: false },
+      { receiver: 'team', step: 'resolved', alertIds: ['al_rec'], asks: null },
     ])
   })
 
   it('tells a receiver at any hour, since it was told the alert began', () => {
     expect(plan([recovery()], { window: CLOSED_WINDOW }).steps).toEqual([
-      { receiver: 'team', step: 'resolved', alertIds: ['al_rec'], ownersOnly: false },
+      { receiver: 'team', step: 'resolved', alertIds: ['al_rec'], asks: null },
     ])
   })
 
   it('tells no receiver that never heard of it', () => {
     expect(plan([accountLost({ delivery: { team: told(1800) } })]).steps).toEqual([
-      { receiver: 'team', step: 'resolved', alertIds: ['al_lost'], ownersOnly: false },
+      { receiver: 'team', step: 'resolved', alertIds: ['al_lost'], asks: null },
     ])
     expect(plan([accountLost({ delivery: { suppressed: true } })]).steps).toEqual([])
     expect(plan([recovery({ delivery: {} })]).steps).toEqual([])
@@ -661,7 +661,7 @@ describe('resolved by itself (#1060)', () => {
   it('tells nobody when a person closed it: the group’s message says who, as before', () => {
     expect(plan([recovery({ closedByItself: false })]).steps).toEqual([])
     expect(plan([accountLost({ closedByItself: false })]).steps).toEqual([
-      { receiver: 'venueTelegram', step: 'done_edit', alertIds: ['al_lost'], ownersOnly: false },
+      { receiver: 'venueTelegram', step: 'done_edit', alertIds: ['al_lost'], asks: null },
     ])
   })
 
@@ -683,7 +683,7 @@ describe('resolved by itself (#1060)', () => {
     expect(
       plan([accountLost({ delivery: { push: once, venueTelegram: once, team: told(1800) } })])
         .steps,
-    ).toEqual([{ receiver: 'team', step: 'resolved', alertIds: ['al_lost'], ownersOnly: false }])
+    ).toEqual([{ receiver: 'team', step: 'resolved', alertIds: ['al_lost'], asks: null }])
   })
 
   it('does not tell of one that closed on another night', () => {
@@ -694,7 +694,7 @@ describe('resolved by itself (#1060)', () => {
   it('tells several of a kind in one message, where the receiver groups', () => {
     const steps = plan([recovery(), recovery({ id: 'al_rec2' })]).steps
     expect(steps).toEqual([
-      { receiver: 'team', step: 'resolved', alertIds: ['al_rec', 'al_rec2'], ownersOnly: false },
+      { receiver: 'team', step: 'resolved', alertIds: ['al_rec', 'al_rec2'], asks: null },
     ])
   })
 
@@ -727,8 +727,8 @@ describe('resolved by itself (#1060)', () => {
 
     it('tells the owners and the team once when the bank dropped the hold', () => {
       expect(plan([refused()]).steps).toEqual([
-        { receiver: 'push', step: 'resolved', alertIds: ['al_rel'], ownersOnly: true },
-        { receiver: 'team', step: 'resolved', alertIds: ['al_rel'], ownersOnly: false },
+        { receiver: 'push', step: 'resolved', alertIds: ['al_rel'], asks: 'payments.alerts' },
+        { receiver: 'team', step: 'resolved', alertIds: ['al_rel'], asks: null },
       ])
       const once = { ...told(1800), resolvedAt: iso(3) }
       expect(plan([refused({ delivery: { push: once, team: once } })]).steps).toEqual([])
@@ -736,7 +736,7 @@ describe('resolved by itself (#1060)', () => {
 
     it('tells only a receiver that heard of it', () => {
       expect(plan([refused({ delivery: { team: told(1800) } })]).steps).toEqual([
-        { receiver: 'team', step: 'resolved', alertIds: ['al_rel'], ownersOnly: false },
+        { receiver: 'team', step: 'resolved', alertIds: ['al_rel'], asks: null },
       ])
       expect(plan([refused({ delivery: {} })]).steps).toEqual([])
     })
@@ -766,8 +766,8 @@ describe('resolved by itself (#1060)', () => {
     it('tells each receiver told "off" once that refunds are back on', () => {
       // The same people as the "off" push: its first message goes to every ticked account.
       expect(plan([stop('operator:us_1')]).steps).toEqual([
-        { receiver: 'push', step: 'resolved', alertIds: ['al_off'], ownersOnly: false },
-        { receiver: 'team', step: 'resolved', alertIds: ['al_off'], ownersOnly: false },
+        { receiver: 'push', step: 'resolved', alertIds: ['al_off'], asks: null },
+        { receiver: 'team', step: 'resolved', alertIds: ['al_off'], asks: null },
       ])
     })
 
@@ -787,7 +787,7 @@ describe('resolved by itself (#1060)', () => {
       delivery: toldEveryone,
     })
     expect(plan([answered]).steps).toEqual([
-      { receiver: 'venueTelegram', step: 'done_edit', alertIds: ['al_1'], ownersOnly: false },
+      { receiver: 'venueTelegram', step: 'done_edit', alertIds: ['al_1'], asks: null },
     ])
   })
 })
@@ -931,7 +931,7 @@ describe('a receiver an alert keeps quiet (#503)', () => {
   it('skips the push of a refund the owners need not be pushed about, and still tells the group', () => {
     const result = plan([refunded('al_own', true)])
     expect(result.steps).toEqual([
-      { receiver: 'venueTelegram', step: 'new', alertIds: ['al_own'], ownersOnly: false },
+      { receiver: 'venueTelegram', step: 'new', alertIds: ['al_own'], asks: null },
     ])
   })
 
@@ -940,9 +940,9 @@ describe('a receiver an alert keeps quiet (#503)', () => {
       window: CLOSED_WINDOW,
     })
     expect(result.steps).toEqual([
-      { receiver: 'push', step: 'new', alertIds: ['al_out'], ownersOnly: true },
-      { receiver: 'venueTelegram', step: 'new', alertIds: ['al_out'], ownersOnly: false },
-      { receiver: 'venueTelegram', step: 'new', alertIds: ['al_own'], ownersOnly: false },
+      { receiver: 'push', step: 'new', alertIds: ['al_out'], asks: 'payments.alerts' },
+      { receiver: 'venueTelegram', step: 'new', alertIds: ['al_out'], asks: null },
+      { receiver: 'venueTelegram', step: 'new', alertIds: ['al_own'], asks: null },
     ])
     expect(result.suppress).toEqual([])
   })

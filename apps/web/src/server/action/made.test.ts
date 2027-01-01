@@ -47,7 +47,8 @@ describe('every action goes through the wrapper', () => {
       const area = door.file.startsWith('app/') ? 'routes' : areaOf(door.file)
       const needs =
         'permission' in says
-          ? [says.permission, says.alternative].filter(Boolean).join(' or ') +
+          ? [says.permission, says.alternative ?? []].flat().join(' or ') +
+            (says.anywhere === true ? ', at any venue' : '') +
             (says.act === undefined ? '' : `, as ${says.act}`)
           : `anybody: ${says.public}`
       byArea.set(area, [...(byArea.get(area) ?? []), `${door.name} | ${needs} | ${door.file}`])
@@ -75,6 +76,16 @@ describe('what a door says of itself', () => {
         "export const save = action({ permission: 'owner.venue_delete', act: 'venue.restore' }, work)",
       ),
     ).toEqual({ permission: 'owner.venue_delete', act: 'venue.restore' })
+    const two = "['songs.see', 'songs.refuse']"
+    expect(
+      says(
+        `export const save = action({ permission: 'songs.play', alternative: ${two}, anywhere: true }, work)`,
+      ),
+    ).toEqual({
+      permission: 'songs.play',
+      alternative: ['songs.see', 'songs.refuse'],
+      anywhere: true,
+    })
     expect(says("export const save = handler({ public: 'A guide.' }, work)", '../action')).toEqual({
       public: 'A guide.',
     })
@@ -84,6 +95,18 @@ describe('what a door says of itself', () => {
     [
       'a second permission that is not written there',
       "export const save = action({ permission: 'songs.play', alternative }, work)",
+    ],
+    [
+      'a list of other permissions of which one is not written there',
+      "export const save = action({ permission: 'songs.play', alternative: ['songs.see', other] }, work)",
+    ],
+    [
+      'an empty list of other permissions',
+      "export const save = action({ permission: 'songs.play', alternative: [] }, work)",
+    ],
+    [
+      'a place worked out when it runs',
+      "export const save = action({ permission: 'songs.play', anywhere }, work)",
     ],
     [
       'an act and a second permission, of which only one would be asked',

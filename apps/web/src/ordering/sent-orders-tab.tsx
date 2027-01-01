@@ -184,7 +184,7 @@ export function SentOrdersTab({
   mark: string | null
 }) {
   return (
-    <RunProvider asks={frame.asks} source={frame.source}>
+    <RunProvider asks={frame.asks} device={frame.device} source={frame.source}>
       <Content initial={initial} frame={frame} mark={mark} />
     </RunProvider>
   )

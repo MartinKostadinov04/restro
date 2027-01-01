@@ -42,6 +42,7 @@ import {
 import { readAttempt, readFailed } from '@/service/read-attempt'
 import { refundStateText } from '@/service/refund-state'
 import { FailedBlock, ReadFailed } from '@/service/tab-parts'
+import { offered, pinFor } from '@/service/tonight-asks'
 import { useWho } from '@/service/who'
 import { DisputeEvidence } from './dispute-evidence'
 import { useOptionalTonightRun } from './run'
@@ -116,15 +117,16 @@ function NotServed({
     recorded === null || answer?.value !== 'not_refunded'
       ? t('py_refund_none')
       : t('ru_said_no', recorded)
-  const offered =
+  const mayGiveBack =
     runner !== null &&
-    frame.can?.answer === true &&
+    frame.can !== undefined &&
+    offered({ device: frame.device === true, can: frame.can }, 'refundLine') &&
     detail.row.state === 'captured' &&
     detail.refundRouteOff !== true &&
     position !== undefined &&
     closedMinor !== undefined &&
     closedMinor !== null
-  if (!offered) {
+  if (!mayGiveBack) {
     return failed ? (
       <span className="flex flex-wrap items-center justify-end gap-2">
         {refundedText}
@@ -139,7 +141,7 @@ function NotServed({
       ...(frame.device === true
         ? {
             pin: {
-              level: 'own' as const,
+              level: pinFor('refundLine'),
               title: t('py_not_served_title'),
               body: t('py_not_served_body', { qty: Number(line.quantity), name: line.name, amt }),
               // Money goes back on this tap: the sheet confirms it, a remembered person or not.

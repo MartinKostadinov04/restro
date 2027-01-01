@@ -1,4 +1,4 @@
-// A payment's amount as a reader without `night.view_full` may see it: the bill without the tip.
+// A payment's amount as a reader without `records.tips` may see it: the bill without the tip.
 // Staff never see tips (decision log 3.4), and a total next to its lines gives the tip away, so
 // the tip is taken off here, in core, before anything leaves it (#220).
 

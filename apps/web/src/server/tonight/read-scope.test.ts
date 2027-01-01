@@ -10,6 +10,17 @@ import { loadSentOrderDetail } from './night-load'
 import { paymentDetailAction } from './payment-actions'
 import { loadPaymentDetail } from './payment-load'
 
+/** What stands in the way of the action's own permission; nothing unless a test says so. */
+const inTheWay = vi.hoisted(() => ({ why: [] as string[] }))
+
+vi.mock('@restro/core/service', async (original) => ({
+  ...(await original<object>()),
+  readStanding: async () => ({
+    access: { check: () => (inTheWay.why.length === 0 ? {} : null) },
+    whyNot: () => inTheWay.why,
+  }),
+}))
+vi.mock('../db', () => ({ getPool: () => ({}) }))
 vi.mock('next-intl/server', () => ({
   getTranslations: async () => (key: string) => key,
   getLocale: async () => 'en',
@@ -54,11 +65,15 @@ const READS = [
 
 beforeEach(() => {
   vi.clearAllMocks()
+  inTheWay.why = []
   vi.mocked(opensScreenAt).mockResolvedValue(true)
 })
 
 describe.each(READS)('$name', ({ ask, event, load }) => {
-  it('answers a refusal without a word of why, from the screen’s rule or the read’s own', async () => {
+  it('answers a refusal without a word of why, from the check, the screen’s rule or the read’s own', async () => {
+    inTheWay.why = ['not_allowed']
+    expect(await ask()).toEqual({ ok: false })
+    inTheWay.why = []
     vi.mocked(opensScreenAt).mockResolvedValueOnce(false)
     expect(await ask()).toEqual({ ok: false })
     expect(load).not.toHaveBeenCalled()

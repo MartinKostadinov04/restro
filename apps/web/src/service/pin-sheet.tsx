@@ -1,10 +1,10 @@
 'use client'
 
 // The PIN sheet on a shared device (plan §5, Patterns row "Who is acting on a shared device"): the
-// action as its title, its consequence in one sentence, "Enter your PIN" or "Enter a manager's
-// PIN", four dots, a 3 × 4 pad of 56 px keys, "Leave it". It submits on the fourth digit, so there
+// action as its title, its consequence in one sentence, "Enter your PIN" or the PIN of somebody
+// whose role includes it, four dots, a 3 × 4 pad of 56 px keys, "Leave it". It submits on the fourth digit, so there
 // is no confirm tap; a wrong PIN clears the dots and says what to do. The pad also takes the
-// keyboard. A staff PIN where a manager's is needed is told so.
+// keyboard. A right PIN whose role doesn't include the action is told so.
 import { DeleteIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -25,10 +25,11 @@ import { useFailureText } from './failure'
 import { CLOSE_44 } from './tab-parts'
 
 /**
- * The PIN a write asks for on a shared device: a person's own, a manager's, or that of somebody
- * else whose role includes this, where the person the device remembered may not.
+ * The PIN a write asks for on a shared device: a person's own, or that of somebody whose role
+ * includes this, where the Staff role doesn't or the person the device remembered may not.
+ * `pinFor` says which, from the permissions the write needs.
  */
-export type PinLevel = 'own' | 'manager' | 'includes'
+export type PinLevel = 'own' | 'includes'
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
 
@@ -81,17 +82,16 @@ export function PinSheet({
       setWaiting(false)
       if (result.ok) return
       setTyped('')
-      // A staff member's PIN where a manager's is needed: the write was refused for the person's
-      // role, which is not a wrong PIN.
+      // The write was refused for the role behind the PIN, which is not a wrong PIN.
       setProblem(
-        result.error === 'permission_denied' && level === 'manager'
+        result.error === 'permission_denied' && wording === undefined
           ? t('pin.staff')
           : result.error === 'pin_wrong'
             ? t('pin.wrong')
             : failureText(result.error, result.retryAfterSeconds, result.details),
       )
     },
-    [failureText, level, onSubmit, setTyped, t],
+    [failureText, onSubmit, setTyped, t, wording],
   )
 
   const press = useCallback(

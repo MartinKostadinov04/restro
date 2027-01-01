@@ -216,6 +216,25 @@ describe('what somebody may do now', () => {
     expect(yes(access([], { way: 'tablet', venueId: A, keys: [] }), A)).toEqual([])
   })
 
+  it('says for whom something is meant, whatever its module and however old the sign-in', () => {
+    const venues = [{ venueId: A, modules: { ...ON, ordering: false } }]
+    const here = { venueId: A } as const
+    const keys = ['calls.see', 'payments.storno', 'tables.pos_tables'] as const
+    const of = (wayIn: PersonWayIn) => {
+      const may = access([club(A, ...keys)], wayIn, { venues })
+      return keys.filter((key) => may.inRole(key, here))
+    }
+    expect(of({ way: 'session', fresh: false })).toEqual([...keys])
+    expect(access([club(A, ...keys)], FRESH, { venues }).holds('calls.see', here)).toBe(false)
+    // A tablet reaches no further than what a PIN opens, and with nobody named than a tap.
+    expect(of({ way: 'tablet_pin', venueId: A, keys: [] })).toEqual([
+      'calls.see',
+      'payments.storno',
+    ])
+    expect(of({ way: 'tablet', venueId: A, keys })).toEqual(['calls.see'])
+    expect(access([OWNER], FRESH, { venues }).inRole('calls.see', { venueId: B })).toBe(false)
+  })
+
   it('gives Restro’s team everything, its own permissions included, by the same sign-in', () => {
     const venues = VENUES.map((venueId) => ({ venueId, modules: ON }))
     const team = (fresh: boolean) =>

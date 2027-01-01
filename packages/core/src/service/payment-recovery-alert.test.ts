@@ -28,7 +28,7 @@ describe('the kind of a recovery phase that keeps failing (#1050)', () => {
     expect(rule.team).toEqual({
       firstDelayMs: 0,
       minGapMs: 0,
-      reminder: { afterMs: 60 * 60_000, max: 3, ownersOnly: false },
+      reminder: { afterMs: 60 * 60_000, max: 3 },
     })
     expect(rule.outsideServiceHours).toBe(true)
     expect(rule.closesItself).toBe(true)

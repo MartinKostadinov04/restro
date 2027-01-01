@@ -73,6 +73,8 @@ export function isWorkspaceTab(value: unknown): value is WorkspaceTabValue {
  */
 export interface WorkspaceRights {
   readonly reservations: boolean
+  /** False where the role doesn't hold `tonight.see`: a shared device then has no Tonight. */
+  readonly tonight?: boolean
   /** `songs.queue` (D171, #526): the song requests are a shared device's third screen (#717). */
   readonly songs?: boolean
 }
@@ -141,7 +143,7 @@ export function sharedDeviceTabsOf(
     workspaceTabsOf(rights) as readonly (WorkspaceTabDef & { readonly value: WorkspaceTabValue })[]
   ).filter(
     (tab) =>
-      (tab.value === 'tonight' && modules.ordering) ||
+      (tab.value === 'tonight' && modules.ordering && rights.tonight !== false) ||
       (tab.value === 'reservations' && modules.reservations),
   )
   return rights.songs === true && modules.song_requests === true

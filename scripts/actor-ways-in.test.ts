@@ -54,8 +54,6 @@ const PLACES: Record<string, readonly string[]> = {
   'apps/web/src/server/songs/catalogue.ts': ['guest'],
   'apps/web/src/server/songs/write.ts': ['tablet_pin'],
   'apps/web/src/server/staff/acting.ts': ['restro', SESSION],
-  'apps/web/src/server/tonight/actions.ts': ['tablet_pin', 'tablet_pin'],
-  'apps/web/src/server/tonight/payment-actions.ts': ['tablet_pin'],
   'apps/worker/src/alerts/deliver.ts': ['system'],
   'apps/worker/src/alerts/telegram-linking.ts': ['system', 'system'],
   'apps/worker/src/alerts/telegram-poller.ts': ['telegram', 'system'],

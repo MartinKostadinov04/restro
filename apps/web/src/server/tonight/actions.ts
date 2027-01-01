@@ -1,12 +1,13 @@
 'use server'
 
-// Tonight's table actions (#73; the screen is #85): thin wrappers. Each checks the input with Zod,
-// finds who is asking (`requireTenant`: the tenant is the person's organisation, never the
-// request's), that the venue is theirs, and on a shared device the person whose PIN came with the
-// action — or, with no PIN, the person whose own short session is still on the device (D141 12.11,
-// #324); then it calls tables.ts, whose service write path checks the permission. The mark of a
-// payment table is a settings change: it takes no PIN, only the person's own sign-in.
-import { idSchema, readModules } from '@restro/core'
+// Tonight's actions (#73; the screen is #85), each made with `action()` and the permission it asks
+// (D212). The wrapper checks the input, finds who is asking (the tenant is the person's
+// organisation, never the request's) and that the venue is theirs: on a shared device the person
+// whose PIN came with the action or, with no PIN, the one whose own short session is still on the
+// device (D141 12.11, #324). Then tables.ts runs the command, and the service write path asks the
+// permission again under its locks. The mark of a payment table is a settings change: it takes no
+// PIN, only the person's own sign-in.
+import { idSchema, type PermissionKey } from '@restro/core'
 import {
   endpointHashOf,
   PushSubscribeSchema,
@@ -15,24 +16,19 @@ import {
   ReceiptNumberSchema,
   readNightEndPreview,
   readTablesTonight,
-  type ServiceActor,
 } from '@restro/core/service'
 import { z } from 'zod'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
-import { type Allowed, action, type Refusal, type RefusalDetail } from '../action'
+import { type Allowed, action, type Refusal } from '../action'
 import { getPool } from '../db'
 import { queuePaymentStep } from '../guest-api'
 import { enqueueJob, enqueueJobIn } from '../jobs'
 import { logError, logWarn } from '../log'
 import { personRecord } from '../restro-record'
-import { requireTenant } from '../session'
-import { signedInActor } from '../staff/acting'
-import { identifyAtSharedDevice, personAtSharedDevice } from '../staff/service'
-import { opensScreenAt, venuePersonOf } from '../venue-viewer'
-import { getVenue } from '../venues'
 import { loadTableSheet, type TableSheetBill, type TableSheetGroup } from './load'
 import { clockIn } from './night-view'
+import { refusedWrite as refused } from './refused'
 import {
   endNight,
   markItemSoldOut,
@@ -69,168 +65,163 @@ const OpenAll = OnVenue.extend({ confirmedOutsideHours })
 const MarkPayment = z.strictObject({ venueId, tableId, isPaymentTable: z.boolean() })
 
 const PushDevice = PushSubscribeSchema.omit({ type: true }).extend({ venueId })
+/** The same, telling of an address at a push service core doesn't know. */
+const PushSubscription = z.unknown().transform((input, context) => {
+  const parsed = PushDevice.safeParse(input)
+  if (parsed.success) return parsed.data
+  logRefusedPushHost(input)
+  context.addIssue({ code: 'custom', message: 'not a push subscription' })
+  return z.NEVER
+})
 const PushEnd = PushDevice.pick({ venueId: true, endpoint: true })
 
-const INVALID: TonightResult = { ok: false, error: 'invalid' }
-const NOT_FOUND: TonightResult = { ok: false, error: 'venue_missing' }
+/** The event a broken write is logged under. */
+const WRITE_FAILED = 'tonight_table_action_failed'
 
-/**
- * Runs one action for a venue of the signed-in person's organisation, as the account or as the
- * person a PIN names, then refreshes the venue's pages. `asAccount` keeps the account acting even
- * while a shared device remembers a person: the device's own work (its push address) and what only
- * Restro's team does are never that person's.
- */
+/** A PIN typed with the action, where its input has one. */
+const pinOf = (input: { readonly venueId: string; readonly pin?: string | undefined }) => input.pin
+const venueOf = (input: { readonly venueId: string }) => input.venueId
+
+/** Whom the check let through, as a write needs them. */
+type Passed = Pick<
+  Allowed<PermissionKey, { readonly venueId: string; readonly pin?: string | undefined }>,
+  'input' | 'person' | 'actor' | 'named'
+>
+
+/** Runs one write as whoever the check let through, then refreshes the venue's pages. */
 async function perform(
-  input: { readonly venueId: string; readonly pin?: string | undefined },
+  { input, person, actor, named }: Passed,
   act: (scope: TonightScope) => Promise<TonightResult>,
-  options: { readonly asAccount?: boolean } = {},
 ): Promise<TonightResult> {
-  try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    // Another tenant's venue and a made-up id both come back as null (row-level security).
-    const venue = await getVenue(organization.id, input.venueId)
-    if (!venue) return NOT_FOUND
-    let actor: ServiceActor = await signedInActor({
-      tenantId: organization.id,
-      userId: user.id,
-      sessionId,
-    })
-    let named: string | null = null
-    /** True when the person acting is the one the device remembers, not a PIN typed just now. */
-    let fromSession = false
-    if (input.pin !== undefined) {
-      const identity = await identifyAtSharedDevice({
-        tenantId: organization.id,
-        venueId: venue.id,
-        userId: user.id,
-        sessionId,
-        pin: input.pin,
-      })
-      if (!identity.ok) {
-        return identity.code === 'device_waiting'
-          ? { ok: false, error: identity.code, retryAfterSeconds: identity.retryAfterSeconds }
-          : { ok: false, error: identity.code }
-      }
-      actor = { kind: 'staff', staffMemberId: identity.staffMemberId, sessionId }
-      named = identity.name
-    } else if (options.asAccount !== true) {
-      // No PIN with this action: on a shared device the person who typed one a moment ago is
-      // still on it, and their own short session acts (D141 12.11). Elsewhere there is no such
-      // person and the account acts, exactly as before.
-      const person = await personAtSharedDevice({
-        tenantId: organization.id,
-        venueId: venue.id,
-        sessionId,
-      })
-      if (person !== null) {
-        actor = { kind: 'staff', staffMemberId: person.staffMemberId, sessionId }
-        named = person.name
-        fromSession = true
-      }
-    }
-    const { actor: account } = await personRecord({
-      tenantId: organization.id,
-      userId: user.id,
-      sessionId,
-    })
-    const result = await act({
-      pool: getPool(),
-      tenantId: organization.id,
-      venueId: venue.id,
-      actor,
-      // A menu change's actor can only be the account, whoever tapped (#437).
-      account,
-      signedInAt,
-    })
-    if (result.ok) revalidateVenueScreens(venue.id)
-    // The person the device remembers may not do this one: the sheet asks for a PIN, so whoever
-    // may (a manager's PIN lifts a pause) can type theirs, instead of the tablet saying no to
-    // somebody who never asked. A PIN typed for this very action keeps its own refusal.
-    if (!result.ok && fromSession && result.error === 'permission_denied') {
-      return { ok: false, error: 'pin_required' }
-    }
-    // The toast names whom the PIN named (plan §5: "· {who}").
-    return result.ok && named !== null
-      ? { ...result, details: { ...result.details, who: named } }
-      : result
-  } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('tonight_table_action_failed', error)
-    return { ok: false, error: 'failed' }
+  const tenantId = person.organization.id
+  const { sessionId, signedInAt } = person
+  // A menu change's actor can only be the account, whoever tapped (#437).
+  const { actor: account } = await personRecord({ tenantId, userId: person.user.id, sessionId })
+  const { venueId } = input
+  const result = await act({ pool: getPool(), tenantId, venueId, actor, account, signedInAt })
+  if (result.ok) revalidateVenueScreens(venueId)
+  // The person the device remembers may not do this one: the sheet asks for a PIN, so whoever
+  // may can type theirs, instead of the tablet saying no to somebody who never asked. A PIN typed
+  // for this very action keeps its own refusal.
+  if (
+    !result.ok &&
+    named !== null &&
+    input.pin === undefined &&
+    result.error === 'permission_denied'
+  ) {
+    return { ok: false, error: 'pin_required' }
   }
+  // The toast names whom the PIN named (plan §5: "· {who}").
+  return result.ok && named !== null
+    ? { ...result, details: { ...result.details, who: named } }
+    : result
 }
 
-function command(scope: TonightScope, value: TableCommand): Promise<TonightResult> {
-  return runTableCommand(scope, value)
-}
+/** Runs one command as whoever the check let through. */
+const send = (allowed: Passed, value: TableCommand): Promise<TonightResult> =>
+  perform(allowed, (scope) => runTableCommand(scope, value))
 
 /**
  * Opens a table for phones; on an open table, says who opened it. Outside opening hours it answers
  * `outside_hours` and opens nothing until the person confirms (#1338).
  */
-export async function openTableAction(input: unknown): Promise<TonightResult> {
-  const parsed = OpenTable.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { tableId: table, undo: token, confirmedOutsideHours } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, {
+export const openTableAction = action(
+  {
+    permission: 'tonight.table_open',
+    input: OpenTable,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { tableId: table, undo: token, confirmedOutsideHours } = allowed.input
+    return send(allowed, {
       type: 'table.open',
       tableId: table,
       ...(token === undefined ? {} : { undo: token }),
       ...(confirmedOutsideHours === undefined ? {} : { confirmedOutsideHours }),
-    }),
-  )
-}
+    })
+  },
+)
 
 /** Closes a table for phones: its sitting ends, its unsent order goes. */
-export async function closeTableAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnTableUndo.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { tableId: table, undo: token } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, {
+export const closeTableAction = action(
+  {
+    permission: 'tonight.table_open',
+    input: OnTableUndo,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { tableId: table, undo: token } = allowed.input
+    return send(allowed, {
       type: 'table.close',
       tableId: table,
       ...(token === undefined ? {} : { undo: token }),
-    }),
-  )
-}
+    })
+  },
+)
 
 /** Ends the sitting shown (`sittingId`) and starts the next group's. */
-export async function newGuestsAction(input: unknown): Promise<TonightResult> {
-  const parsed = NewGuests.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { tableId: table, sittingId, confirmedOutsideHours } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, {
+export const newGuestsAction = action(
+  {
+    permission: 'tonight.new_guests',
+    input: NewGuests,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { tableId: table, sittingId, confirmedOutsideHours } = allowed.input
+    return send(allowed, {
       type: 'table.new_guests',
       tableId: table,
       ...(sittingId === undefined ? {} : { sittingId }),
       ...(confirmedOutsideHours === undefined ? {} : { confirmedOutsideHours }),
-    }),
-  )
-}
+    })
+  },
+)
 
 /** Opens every table phones may use; outside opening hours, once the person confirms. */
-export async function openAllTablesAction(input: unknown): Promise<TonightResult> {
-  const parsed = OpenAll.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { confirmedOutsideHours } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, {
+export const openAllTablesAction = action(
+  {
+    permission: 'tonight.table_all',
+    input: OpenAll,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { confirmedOutsideHours } = allowed.input
+    return send(allowed, {
       type: 'tables.open_all',
       ...(confirmedOutsideHours === undefined ? {} : { confirmedOutsideHours }),
-    }),
-  )
-}
+    })
+  },
+)
 
 /** Closes every table open for phones. */
-export async function closeAllTablesAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnVenue.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(parsed.data, (scope) => command(scope, { type: 'tables.close_all' }))
-}
+export const closeAllTablesAction = action(
+  {
+    permission: 'tonight.table_all',
+    input: OnVenue,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => send(allowed, { type: 'tables.close_all' }),
+)
 
 /** The early end's preview as the dialog draws it (#332): counts, and times in the venue's zone. */
 export interface NightEndPreviewView {
@@ -247,41 +238,41 @@ export interface NightEndPreviewView {
   readonly early: { readonly closes: string; readonly now: string } | null
 }
 
+type NightEndPreviewAnswer =
+  | { readonly ok: true; readonly preview: NightEndPreviewView }
+  | { readonly ok: false; readonly error: string }
+
 const OnVenueRead = z.strictObject({ venueId })
 
 /**
  * What ending the night now would change (#332; RS-48): the dialog's preview, read before she
  * confirms. Read as the account itself: on a shared device the action is present and its write
- * asks for the PIN (D141), so the device's own account reads the preview, whoever typed a PIN last.
- * Nothing is written.
+ * asks for the PIN (D141), so the device's own account, which only sees Tonight, reads the preview,
+ * whoever typed a PIN last. Core refuses anybody else who may not end the night. Nothing is written.
  */
-export async function nightEndPreviewAction(
-  input: unknown,
-): Promise<
-  | { readonly ok: true; readonly preview: NightEndPreviewView }
-  | { readonly ok: false; readonly error: string }
-> {
-  const parsed = OnVenueRead.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  try {
-    const tenant = await requireTenant()
-    const { organization } = tenant
-    const person = venuePersonOf(tenant)
-    const venue = await getVenue(organization.id, parsed.data.venueId)
-    // An off Ordering (D155, #461) is refused like a missing venue: its screens are gone.
-    if (!venue || !readModules(venue.settings).ordering)
-      return { ok: false, error: 'venue_missing' }
+export const nightEndPreviewAction = action(
+  {
+    permission: 'bookings.end_night',
+    alternative: 'tonight.see',
+    input: OnVenueRead,
+    venue: venueOf,
+    refused: (why): NightEndPreviewAnswer => {
+      const said = refused(why)
+      return { ok: false, error: said.ok ? 'failed' : said.error }
+    },
+    event: 'tonight_night_end_preview_failed',
+  },
+  async ({ input, person, actor }): Promise<NightEndPreviewAnswer> => {
     const now = new Date()
     const read = await readNightEndPreview(getPool(), {
-      tenantId: organization.id,
-      venueId: venue.id,
-      actor: await signedInActor(person),
-      facts: person.facts,
+      tenantId: person.organization.id,
+      venueId: input.venueId,
+      actor,
       now,
     })
     if (!read.ok) return { ok: false, error: read.code }
     const { preview } = read
-    const clock = clockIn(venue.timezone)
+    const clock = clockIn(read.timezone)
     return {
       ok: true,
       preview: {
@@ -299,34 +290,50 @@ export async function nightEndPreviewAction(
             : null,
       },
     }
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('tonight_night_end_preview_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)
 
 /**
  * Ends the night now (#332; D138): every table code closes but one a card keeps until its payment
  * ends, and the night's parties are swept. Early when the club's closing hour has not come yet.
  */
-export async function endNightAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnVenue.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(parsed.data, (scope) =>
-    endNight(scope, { enqueueIn: (queue, name, data) => enqueueJobIn(queue, name, data) }),
-  )
-}
+export const endNightAction = action(
+  {
+    permission: 'bookings.end_night',
+    input: OnVenue,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) =>
+    perform(allowed, (scope) =>
+      endNight(scope, { enqueueIn: (queue, name, data) => enqueueJobIn(queue, name, data) }),
+    ),
+)
 
 /** Marks a table as a payment table, or takes the mark away (the person's own sign-in). */
-export async function markPaymentTableAction(input: unknown): Promise<TonightResult> {
-  const parsed = MarkPayment.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...mark } = parsed.data
-  return perform({ venueId: venue }, (scope) =>
-    markPaymentTable(scope, { enqueue: (name, data) => enqueueJob(name, data) }, mark),
-  )
-}
+export const markPaymentTableAction = action(
+  {
+    permission: 'tables.payment_table',
+    input: MarkPayment,
+    venue: venueOf,
+    pinPerson: true,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { tableId: table, isPaymentTable } = allowed.input
+    return perform(allowed, (scope) =>
+      markPaymentTable(
+        scope,
+        { enqueue: (name, data) => enqueueJob(name, data) },
+        { tableId: table, isPaymentTable },
+      ),
+    )
+  },
+)
 
 const OnCall = z.strictObject({ venueId, waiterCallId: idSchema('wc'), pin })
 const OnPause = z.strictObject({ venueId, pauseId: idSchema('pa'), pin })
@@ -340,27 +347,46 @@ const OnSentOrder = z.strictObject({
 const OnItemSoldOut = z.strictObject({ venueId, itemId: idSchema('nd'), soldOut: z.boolean(), pin })
 const UndoOpenAll = z.strictObject({ venueId, pin, undo: undo.unwrap() })
 const OnTableRead = z.strictObject({ venueId, tableId })
+type TableBillAnswer =
+  | {
+      readonly ok: true
+      readonly bill: TableSheetBill | null
+      readonly group?: TableSheetGroup
+    }
+  | { readonly ok: false }
 
 /** Marks a waiter call handled: no PIN, the device's account is named in the Log (D122 §7). */
-export async function handleWaiterCallAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnCall.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(parsed.data, (scope) =>
-    command(scope, { type: 'waiter_call.done', waiterCallId: parsed.data.waiterCallId }),
-  )
-}
+export const handleWaiterCallAction = action(
+  {
+    permission: 'calls.answer',
+    input: OnCall,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) =>
+    send(allowed, { type: 'waiter_call.done', waiterCallId: allowed.input.waiterCallId }),
+)
 
 const UndoCall = z.strictObject({ venueId, waiterCallId: idSchema('wc'), undo: undo.unwrap() })
 
 /** The Undo of "Handled" (RR-58): no PIN, as "Handled" itself. */
-export async function undoWaiterCallAction(input: unknown): Promise<TonightResult> {
-  const parsed = UndoCall.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { waiterCallId, undo: token } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, { type: 'waiter_call.undone', waiterCallId, undo: token }),
-  )
-}
+export const undoWaiterCallAction = action(
+  {
+    permission: 'calls.answer',
+    input: UndoCall,
+    venue: venueOf,
+    pinPerson: true,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { waiterCallId, undo: token } = allowed.input
+    return send(allowed, { type: 'waiter_call.undone', waiterCallId, undo: token })
+  },
+)
 
 const OnReceipt = z.strictObject({ venueId, paymentId: idSchema('py'), undo })
 
@@ -368,13 +394,17 @@ const OnReceipt = z.strictObject({ venueId, paymentId: idSchema('py'), undo })
  * Marks a payment's paper receipt Brought (#200): no PIN, even on a shared device; the Log names
  * the device's account (D122 §7). A repeat changes nothing (`changed: false`).
  */
-export async function receiptBroughtAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnReceipt.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(parsed.data, (scope) =>
-    command(scope, { type: 'receipt.brought', paymentId: parsed.data.paymentId }),
-  )
-}
+export const receiptBroughtAction = action(
+  {
+    permission: 'calls.receipt',
+    input: OnReceipt,
+    venue: venueOf,
+    pinPerson: true,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => send(allowed, { type: 'receipt.brought', paymentId: allowed.input.paymentId }),
+)
 
 const OnPrepaymentReceipt = z.strictObject({
   venueId,
@@ -388,14 +418,20 @@ const OnPrepaymentReceipt = z.strictObject({
  * "Brought", no PIN even on a shared device, and the Log names the device's account. The same
  * number again changes nothing; another one after it is refused (`receipt_entered`).
  */
-export async function prepaymentReceiptNumberAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnPrepaymentReceipt.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { paymentId, receiptNumber } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, { type: 'prepayment.receipt_number', paymentId, receiptNumber }),
-  )
-}
+export const prepaymentReceiptNumberAction = action(
+  {
+    permission: 'calls.receipt_number',
+    input: OnPrepaymentReceipt,
+    venue: venueOf,
+    pinPerson: true,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { paymentId, receiptNumber } = allowed.input
+    return send(allowed, { type: 'prepayment.receipt_number', paymentId, receiptNumber })
+  },
+)
 
 const OnShare = z.strictObject({ venueId, tableId, paymentId: idSchema('py'), pin })
 
@@ -408,137 +444,182 @@ const OnShare = z.strictObject({ venueId, tableId, paymentId: idSchema('py'), pi
  * that was covered meanwhile, is the engine's: its refusal comes back and the sheet shows what the
  * share became.
  */
-export async function cancelShareAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnShare.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { tableId: table, paymentId } = parsed.data
-  return perform(parsed.data, async (scope) => {
-    const result = await command(scope, { type: 'share.cancel', tableId: table, paymentId })
-    if (!result.ok) return result
-    const state = result.details.state
-    if (typeof state === 'string') {
-      const step = paymentWorkerJob({ state, reason: null })
-      if (step !== null) {
-        try {
-          await queuePaymentStep(
-            { tenantId: scope.tenantId, venueId: scope.venueId, paymentId },
-            step,
-          )
-        } catch (error) {
-          // The cancel is saved; the recovery tick picks the share up within a minute.
-          logError('payment_worker_not_queued', error)
-        }
-      }
-    }
-    return result
-  })
-}
+export const cancelShareAction = action(
+  {
+    permission: 'tonight.share_cancel',
+    input: OnShare,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { tableId: table, paymentId } = allowed.input
+    return perform(allowed, async (scope) => {
+      const result = await runTableCommand(scope, {
+        type: 'share.cancel',
+        tableId: table,
+        paymentId,
+      })
+      if (result.ok) await queueNextStep(scope, paymentId, result.details.state, null)
+      return result
+    })
+  },
+)
 
 /** Undo of "Brought": the receipt is to be brought again. */
-export async function receiptUnbroughtAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnReceipt.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { paymentId, undo: token } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, {
+export const receiptUnbroughtAction = action(
+  {
+    permission: 'calls.receipt',
+    input: OnReceipt,
+    venue: venueOf,
+    pinPerson: true,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { paymentId, undo: token } = allowed.input
+    return send(allowed, {
       type: 'receipt.unbrought',
       paymentId,
       ...(token === undefined ? {} : { undo: token }),
-    }),
-  )
-}
+    })
+  },
+)
 
 /** Pauses ordering at every bar (`barId` null) or one. Only makes the menu more cautious. */
-export async function pauseOrderingAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnBar.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { barId, undo: token } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, {
+export const pauseOrderingAction = action(
+  {
+    permission: 'tonight.pause',
+    input: OnBar,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { barId, undo: token } = allowed.input
+    return send(allowed, {
       type: 'ordering.pause',
       barId,
       ...(token === undefined ? {} : { undo: token }),
-    }),
-  )
-}
+    })
+  },
+)
 
 /** Lifts a pause staff started: a manager's PIN on a shared device. */
-export async function liftOrderingAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnPause.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { pauseId } = parsed.data
-  return perform(parsed.data, (scope) => command(scope, { type: 'ordering.lift', pauseId }))
-}
+export const liftOrderingAction = action(
+  {
+    permission: 'tonight.pause_lift',
+    input: OnPause,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => send(allowed, { type: 'ordering.lift', pauseId: allowed.input.pauseId }),
+)
 
 const RestroPause = z.strictObject({ venueId, pauseId: idSchema('pa') })
 
+/** What is Restro's team's alone says so, to whoever else tries it. */
+const restroOnly =
+  (error: 'restro_pause' | 'restro_only') =>
+  (why: readonly Refusal[]): TonightResult => {
+    const said = refused(why)
+    return ['failed', 'invalid', 'venue_missing', 'actor_unknown'].includes(said.error)
+      ? said
+      : { ok: false, error }
+  }
+
 /**
  * Lifts a pause Restro started: Restro's admin team only (D120, D122 §6). Anyone else stays the
- * account they are, and core refuses them `restro_pause`.
+ * account they are and is refused `restro_pause`.
  */
-export async function liftRestroPauseAction(input: unknown): Promise<TonightResult> {
-  const parsed = RestroPause.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { pauseId } = parsed.data
-  return perform(parsed.data, (scope) => command(scope, { type: 'ordering.lift', pauseId }), {
-    asAccount: true,
-  })
-}
+export const liftRestroPauseAction = action(
+  {
+    permission: 'restro.pause_lift',
+    input: RestroPause,
+    venue: venueOf,
+    refused: restroOnly('restro_pause'),
+    event: WRITE_FAILED,
+  },
+  (allowed) => send(allowed, { type: 'ordering.lift', pauseId: allowed.input.pauseId }),
+)
 
 const RestroRefunds = z.strictObject({ venueId })
 
 /**
  * Switches refunds from Restro back on at a venue after a stray refund stopped them: Restro's admin
  * team only, once it has checked (#503, Martin 11-28). Like a Restro pause, anyone else stays the
- * account they are, an owner included, and core refuses them `restro_only`; a PIN is no way in.
+ * account they are, an owner included, and is refused `restro_only`; a PIN is no way in.
  */
-export async function switchRefundsOnAction(input: unknown): Promise<TonightResult> {
-  const parsed = RestroRefunds.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(
-    parsed.data,
-    (scope) => command(scope, { type: 'payment_account.refund_route_on' }),
-    { asAccount: true },
-  )
-}
+export const switchRefundsOnAction = action(
+  {
+    permission: 'restro.refunds_on',
+    input: RestroRefunds,
+    venue: venueOf,
+    refused: restroOnly('restro_only'),
+    event: WRITE_FAILED,
+  },
+  (allowed) => send(allowed, { type: 'payment_account.refund_route_on' }),
+)
 
 const UndoPause = z.strictObject({ venueId, pauseId: idSchema('pa'), undo: undo.unwrap() })
 
 /** The Undo of the person's own pause (RR-58): no PIN and no manager, inside its 30 seconds. */
-export async function undoPauseAction(input: unknown): Promise<TonightResult> {
-  const parsed = UndoPause.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { pauseId, undo: token } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, { type: 'ordering.undo_pause', pauseId, undo: token }),
-  )
-}
+export const undoPauseAction = action(
+  {
+    permission: 'tonight.pause',
+    input: UndoPause,
+    venue: venueOf,
+    pinPerson: true,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { pauseId, undo: token } = allowed.input
+    return send(allowed, { type: 'ordering.undo_pause', pauseId, undo: token })
+  },
+)
 
 /** Resumes a table whose guard paused it. */
-export async function resumeTableAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnTable.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(parsed.data, (scope) =>
-    command(scope, { type: 'table.resume', tableId: parsed.data.tableId }),
-  )
-}
+export const resumeTableAction = action(
+  {
+    permission: 'tonight.table_resume',
+    input: OnTable,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => send(allowed, { type: 'table.resume', tableId: allowed.input.tableId }),
+)
 
 /**
  * Staff's answer to a sent order the POS never confirmed, after looking at the bill: "Found on the
  * bill" or "Not on the bill". One command settles the order, lifts the table's pause and closes the
  * alert; on a shared device it names the person by their own PIN.
  */
-export async function answerSentOrderAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnSentOrder.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(parsed.data, (scope) =>
-    command(scope, {
-      type: 'sent_order.answer',
-      sentOrderId: parsed.data.sentOrderId,
-      answer: parsed.data.answer,
-    }),
-  )
-}
+export const answerSentOrderAction = action(
+  {
+    permission: 'calls.order_found',
+    input: OnSentOrder,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { sentOrderId, answer } = allowed.input
+    return send(allowed, { type: 'sent_order.answer', sentOrderId, answer })
+  },
+)
 
 /**
  * Marks one item sold out for the night, or puts it back on sale, from the sheet of a sent order
@@ -546,68 +627,64 @@ export async function answerSentOrderAction(input: unknown): Promise<TonightResu
  * does it without a PIN, as it answers an Unconfirmed order. The menu change is queued for the
  * guest pages at once; the Log keeps who tapped.
  */
-export async function markSoldOutAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnItemSoldOut.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { itemId, soldOut } = parsed.data
-  return perform(parsed.data, (scope) =>
-    markItemSoldOut(
-      scope,
-      { enqueue: (name, data) => enqueueJob(name, data) },
-      { itemId, soldOut },
-    ),
-  )
-}
+export const markSoldOutAction = action(
+  {
+    permission: 'menu.item_sold_out',
+    input: OnItemSoldOut,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { itemId, soldOut } = allowed.input
+    return perform(allowed, (scope) =>
+      markItemSoldOut(
+        scope,
+        { enqueue: (name, data) => enqueueJob(name, data) },
+        { itemId, soldOut },
+      ),
+    )
+  },
+)
 
 /**
  * Undoes "Open all" with its token (#219): one command ends the sittings Open all began, all or
  * none. If a guest has used one of them it ends none and answers `undo_stale`; a table closed or
  * opened again by someone else is left alone.
  */
-export async function undoOpenAllAction(input: unknown): Promise<TonightResult> {
-  const parsed = UndoOpenAll.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { undo: token } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, { type: 'tables.undo_open_all', undo: token }),
-  )
-}
+export const undoOpenAllAction = action(
+  {
+    permission: 'tonight.table_all',
+    input: UndoOpenAll,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => send(allowed, { type: 'tables.undo_open_all', undo: allowed.input.undo }),
+)
 
 /**
  * The bill of a table as last read, and its linked group where it is in one (#540), for its sheet
- * (read-only). `group` is left out, not null, for a table in no group. It answers whoever the
- * Tonight screen opens for and nobody else, by the page guard's own rule (`opensScreenAt`; D157,
- * D171, #1243): its venue's tablet reads, another venue's doesn't (RR-84), and neither does a DJ's
- * sign-in or a member with no role there.
+ * (read-only). `group` is left out, not null, for a table in no group. Another venue's
+ * tablet reads nothing here (RR-84), and neither does a DJ's sign-in or a member with no role there.
  */
-export async function tableBillAction(input: unknown): Promise<
-  | {
-      readonly ok: true
-      readonly bill: TableSheetBill | null
-      readonly group?: TableSheetGroup
-    }
-  | { readonly ok: false }
-> {
-  const parsed = OnTableRead.safeParse(input)
-  if (!parsed.success) return { ok: false }
-  try {
-    const tenant = await requireTenant()
-    // An archived venue comes back as null, as another tenant's does.
-    const venue = await getVenue(tenant.organization.id, parsed.data.venueId)
-    if (!venue) return { ok: false }
-    if (!(await opensScreenAt(venuePersonOf(tenant), venue, 'tonight'))) return { ok: false }
-    const sheet = await loadTableSheet({
-      tenantId: tenant.organization.id,
-      venueId: venue.id,
-      tableId: parsed.data.tableId,
-    })
+export const tableBillAction = action(
+  {
+    permission: 'tonight.bill_see',
+    input: OnTableRead,
+    venue: venueOf,
+    refused: (): TableBillAnswer => ({ ok: false }),
+    event: 'tonight_table_bill_failed',
+  },
+  async ({ input, person }): Promise<TableBillAnswer> => {
+    const sheet = await loadTableSheet({ tenantId: person.organization.id, ...input })
     return { ok: true, bill: sheet.bill, ...(sheet.group === null ? {} : { group: sheet.group }) }
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('tonight_table_bill_failed', error)
-    return { ok: false }
-  }
-}
+  },
+)
 
 /** What the warning says before a waiter opens a table that is held later tonight (#329). */
 export interface TableBookedLater {
@@ -619,33 +696,33 @@ export interface TableBookedLater {
   readonly time: string
 }
 
+type BookedLaterAnswer =
+  | { readonly ok: true; readonly booked: TableBookedLater | null }
+  | { readonly ok: false }
+
 /**
  * Whether this table is reserved later tonight, or blocked (#329): the one case where opening a
  * table nobody was seated at is worth a question first. Every other table opens in silence, and a
  * read that does not get through opens it in silence too — the warning is advice, never a gate.
  */
-export async function tableBookedLaterAction(
-  input: unknown,
-): Promise<
-  { readonly ok: true; readonly booked: TableBookedLater | null } | { readonly ok: false }
-> {
-  const parsed = OnTableRead.safeParse(input)
-  if (!parsed.success) return { ok: false }
-  try {
-    const tenant = await requireTenant()
-    const { organization } = tenant
-    const person = venuePersonOf(tenant)
-    const venue = await getVenue(organization.id, parsed.data.venueId)
-    if (!venue || !readModules(venue.settings).ordering) return { ok: false }
+export const tableBookedLaterAction = action(
+  {
+    permission: 'tonight.table_open',
+    alternative: 'bookings.see',
+    input: OnTableRead,
+    venue: venueOf,
+    refused: (): BookedLaterAnswer => ({ ok: false }),
+    event: 'tonight_table_booked_later_failed',
+  },
+  async ({ input, person, actor }): Promise<BookedLaterAnswer> => {
     const read = await readTablesTonight(getPool(), {
-      tenantId: organization.id,
-      venueId: venue.id,
-      actor: await signedInActor(person),
-      facts: person.facts,
-      tableIds: [parsed.data.tableId],
+      tenantId: person.organization.id,
+      venueId: input.venueId,
+      actor,
+      tableIds: [input.tableId],
     })
     if (!read.ok) return { ok: false }
-    const clock = clockIn(venue.timezone)
+    const clock = clockIn(read.timezone)
     const [held] = read.tables
     return {
       ok: true,
@@ -654,12 +731,8 @@ export async function tableBookedLaterAction(
           ? null
           : { name: held.name, block: held.kind === 'block', time: clock(held.from) ?? '' },
     }
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('tonight_table_booked_later_failed', error)
-    return { ok: false }
-  }
-}
+  },
+)
 
 const OnNotServed = z.strictObject({
   venueId,
@@ -675,25 +748,32 @@ const OnNotServed = z.strictObject({
 })
 
 /**
- * "Not served" on a paid line (the 11-18 refund decision, 148): a person who may answer alerts says
+ * "Not served" on a paid line (the 11-18 refund decision, 148): a person who may give money back says
  * the guest paid for a line that was never served. The refund row is written first and the worker
  * sends it (the payment's refund job); nothing here calls the provider. A shared device asks the
  * person's own PIN, so the Log and the end of the night name who tapped. No Undo: the money is on
  * its way.
  */
-export async function notServedAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnNotServed.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { paymentId, position, quantity } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, {
+export const notServedAction = action(
+  {
+    permission: 'payments.refund_line',
+    input: OnNotServed,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { paymentId, position, quantity } = allowed.input
+    return send(allowed, {
       type: 'payment.refund_line',
       paymentId,
       position,
       ...(quantity === undefined ? {} : { quantity }),
-    }),
-  )
-}
+    })
+  },
+)
 
 const OnRefund = z.strictObject({ venueId, refundId: idSchema('rf'), pin })
 const OnRefundUndo = OnRefund.extend({ undo: z.strictObject({ entry: z.int().positive() }) })
@@ -703,85 +783,76 @@ const OnRefundUndo = OnRefund.extend({ undo: z.strictObject({ entry: z.int().pos
  * manager's PIN on a shared device; the Log names who. A second answer is refused
  * (`storno_answered`). Restro never checks the POS.
  */
-export async function stornoDoneAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnRefund.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(parsed.data, (scope) =>
-    command(scope, { type: 'payment.storno_done', refundId: parsed.data.refundId }),
-  )
-}
+export const stornoDoneAction = action(
+  {
+    permission: 'payments.storno',
+    input: OnRefund,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => send(allowed, { type: 'payment.storno_done', refundId: allowed.input.refundId }),
+)
 
 /**
  * Undo of "Storno done": the refund waits for its storno again. It needs the token the answer was
  * given with, so nobody can wipe someone else's answer.
  */
-export async function stornoUndoAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnRefundUndo.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { refundId, undo: token } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, { type: 'payment.storno_undo', refundId, undo: token }),
-  )
-}
+export const stornoUndoAction = action(
+  {
+    permission: 'payments.storno',
+    input: OnRefundUndo,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { refundId, undo: token } = allowed.input
+    return send(allowed, { type: 'payment.storno_undo', refundId, undo: token })
+  },
+)
 
 /**
  * "Got it" on a refund that did not go through (#234): a manager or owner says they saw it, and
  * Tonight stops showing it. A manager's PIN on a shared device; the Log names who.
  */
-export async function refundFailedSeenAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnRefund.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(parsed.data, (scope) =>
-    command(scope, { type: 'payment.refund_failed_seen', refundId: parsed.data.refundId }),
-  )
-}
+export const refundFailedSeenAction = action(
+  {
+    permission: 'payments.storno',
+    input: OnRefund,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) =>
+    send(allowed, { type: 'payment.refund_failed_seen', refundId: allowed.input.refundId }),
+)
 
 /** Undo of "Got it": the refund shows again. It needs the token the answer was given with. */
-export async function refundFailedUnseenAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnRefundUndo.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { refundId, undo: token } = parsed.data
-  return perform(parsed.data, (scope) =>
-    command(scope, { type: 'payment.refund_failed_seen_undo', refundId, undo: token }),
-  )
-}
+export const refundFailedUnseenAction = action(
+  {
+    permission: 'payments.storno',
+    input: OnRefundUndo,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { refundId, undo: token } = allowed.input
+    return send(allowed, { type: 'payment.refund_failed_seen_undo', refundId, undo: token })
+  },
+)
 
 const AnswerRefund = OnRefund.extend({ answer: z.enum(REFUND_ANSWERS) })
 const REFUND_ANSWER_FAILED = 'tonight_refund_answer_failed'
-
-/** What an answer about a refund says when the permission check stands in its way. */
-function refundRefused(why: readonly Refusal[], detail: RefusalDetail = {}): TonightResult {
-  const first = (
-    [
-      'failed',
-      'invalid',
-      'venue_missing',
-      'device_waiting',
-      'pin_wrong',
-      'not_shared_device',
-      'actor_unknown',
-      'pin_required',
-    ] as const
-  ).find((reason) => why.includes(reason))
-  return { ok: false, error: first ?? 'permission_denied', ...detail }
-}
-
-/** Runs one answer about a refund as whoever the check let through, then refreshes the pages. */
-async function onRefund(
-  { input, person, actor, named }: Allowed<'payments.answer', { readonly venueId: string }>,
-  value: TableCommand,
-): Promise<TonightResult> {
-  const tenantId = person.organization.id
-  const { sessionId, signedInAt } = person
-  const { actor: account } = await personRecord({ tenantId, userId: person.user.id, sessionId })
-  const scope = { pool: getPool(), tenantId, venueId: input.venueId, actor, account, signedInAt }
-  const result = await command(scope, value)
-  if (result.ok) revalidateVenueScreens(input.venueId)
-  // As in `perform`: the toast names whom the PIN named.
-  return result.ok && named !== null
-    ? { ...result, details: { ...result.details, who: named } }
-    : result
-}
 
 /**
  * "It was refunded" or "It wasn't refunded" (#1290, D214): what a person found at the provider about
@@ -792,14 +863,14 @@ export const answerRefundAction = action(
   {
     permission: 'payments.answer',
     input: AnswerRefund,
-    venue: (input) => input.venueId,
+    venue: venueOf,
     pinPerson: true,
-    pin: (input) => input.pin,
-    refused: refundRefused,
+    pin: pinOf,
+    refused,
     event: REFUND_ANSWER_FAILED,
   },
   (allowed) =>
-    onRefund(allowed, {
+    send(allowed, {
       type: 'payment.refund_answer',
       refundId: allowed.input.refundId,
       answer: allowed.input.answer,
@@ -811,14 +882,14 @@ export const answerRefundUndoAction = action(
   {
     permission: 'payments.answer',
     input: OnRefundUndo,
-    venue: (input) => input.venueId,
+    venue: venueOf,
     pinPerson: true,
-    pin: (input) => input.pin,
-    refused: refundRefused,
+    pin: pinOf,
+    refused,
     event: REFUND_ANSWER_FAILED,
   },
   (allowed) =>
-    onRefund(allowed, {
+    send(allowed, {
       type: 'payment.refund_answer_undo',
       refundId: allowed.input.refundId,
       undo: allowed.input.undo,
@@ -833,13 +904,13 @@ export const noReceiptAction = action(
   {
     permission: 'payments.answer',
     input: OnRefund,
-    venue: (input) => input.venueId,
+    venue: venueOf,
     pinPerson: true,
-    pin: (input) => input.pin,
-    refused: refundRefused,
+    pin: pinOf,
+    refused,
     event: REFUND_ANSWER_FAILED,
   },
-  (allowed) => onRefund(allowed, { type: 'payment.no_receipt', refundId: allowed.input.refundId }),
+  (allowed) => send(allowed, { type: 'payment.no_receipt', refundId: allowed.input.refundId }),
 )
 
 /** Undo of "No receipt was printed": the storno is asked about again. */
@@ -847,14 +918,14 @@ export const noReceiptUndoAction = action(
   {
     permission: 'payments.answer',
     input: OnRefundUndo,
-    venue: (input) => input.venueId,
+    venue: venueOf,
     pinPerson: true,
-    pin: (input) => input.pin,
-    refused: refundRefused,
+    pin: pinOf,
+    refused,
     event: REFUND_ANSWER_FAILED,
   },
   (allowed) =>
-    onRefund(allowed, {
+    send(allowed, {
       type: 'payment.no_receipt_undo',
       refundId: allowed.input.refundId,
       undo: allowed.input.undo,
@@ -880,49 +951,70 @@ const OnPayment = z.strictObject({
 /**
  * Marks an alert done: the acknowledgement of a card payment's items that may not be back on the
  * guests' table, of a payment stopped before closing and of the owners' money alerts (#115). The service path refuses a payment
- * question (`alert_needs_answer`), so a hidden button is not the only guard.
+ * question (`alert_needs_answer`), so a hidden button is not the only guard, and whoever doesn't hold
+ * the permission the alert itself is for.
  */
-export async function doneAlertAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnAlert.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(parsed.data, (scope) =>
-    command(scope, { type: 'alert.done', alertId: parsed.data.alertId }),
-  )
+export const doneAlertAction = action(
+  {
+    permission: 'calls.alert_done',
+    input: OnAlert,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => send(allowed, { type: 'alert.done', alertId: allowed.input.alertId }),
+)
+
+/** Queues the worker's next step of a payment a person's answer moved on. */
+async function queueNextStep(
+  scope: TonightScope,
+  paymentId: string,
+  state: unknown,
+  reason: unknown,
+): Promise<void> {
+  if (typeof state !== 'string') return
+  const step = paymentWorkerJob({ state, reason: typeof reason === 'string' ? reason : null })
+  if (step === null) return
+  try {
+    await queuePaymentStep({ tenantId: scope.tenantId, venueId: scope.venueId, paymentId }, step)
+  } catch (error) {
+    // What the person said is saved; the recovery tick picks the payment up within a minute.
+    logError('payment_worker_not_queued', error)
+  }
 }
 
 /**
- * A manager's or owner's answer to a payment question (#115): "Receipt printed" / "No receipt", or
+ * The answer to a payment question (#115): "Receipt printed" / "No receipt", or
  * for a pay-first sent order "On the till" / "Not on the till". The answer moves the payment on, so the
  * worker is queued at once (`paymentWorkerJob`, #113) and does not wait for the recovery tick.
  */
-export async function answerPaymentAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnPayment.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { paymentId, answering, answer } = parsed.data
-  return perform(parsed.data, async (scope) => {
-    const result = await command(scope, { type: 'payment.answer', paymentId, answering, answer })
-    if (!result.ok) return result
-    const state = result.details.state
-    if (typeof state === 'string') {
-      const step = paymentWorkerJob({
-        state,
-        reason: typeof result.details.answer === 'string' ? result.details.answer : null,
+export const answerPaymentAction = action(
+  {
+    permission: 'payments.answer',
+    input: OnPayment,
+    venue: venueOf,
+    pinPerson: true,
+    pin: pinOf,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { paymentId, answering, answer } = allowed.input
+    return perform(allowed, async (scope) => {
+      const result = await runTableCommand(scope, {
+        type: 'payment.answer',
+        paymentId,
+        answering,
+        answer,
       })
-      if (step !== null) {
-        try {
-          await queuePaymentStep(
-            { tenantId: scope.tenantId, venueId: scope.venueId, paymentId },
-            step,
-          )
-        } catch (error) {
-          // The answer is saved; the recovery tick picks the payment up within a minute.
-          logError('payment_worker_not_queued', error)
-        }
-      }
-    }
-    return result
-  })
-}
+      if (result.ok)
+        await queueNextStep(scope, paymentId, result.details.state, result.details.answer)
+      return result
+    })
+  },
+)
 
 /**
  * A browser's real push service missing from core's list would otherwise refuse phones with no trace.
@@ -939,26 +1031,32 @@ function logRefusedPushHost(input: unknown): void {
  * rotated endpoint doesn't silently stop. On a shared device that is the device's own account, with
  * no PIN, at the device's own venue: core refuses any other.
  */
-export async function subscribePushAction(input: unknown): Promise<TonightResult> {
-  const parsed = PushDevice.safeParse(input)
-  if (!parsed.success) {
-    logRefusedPushHost(input)
-    return INVALID
-  }
-  const { endpoint, p256dh, auth } = parsed.data
-  // The device's account, never the person it remembers after a PIN (screen review 11-18, C1):
-  // core takes a push address only from an account, so that person would turn the alerts off.
-  return perform(
-    parsed.data,
-    (scope) => command(scope, { type: 'push.subscribe', endpoint, p256dh, auth }),
-    { asAccount: true },
-  )
-}
+export const subscribePushAction = action(
+  {
+    permission: 'calls.push',
+    input: PushSubscription,
+    venue: venueOf,
+    // The device's account, never the person it remembers after a PIN (screen review 11-18, C1):
+    // core takes a push address only from an account, so that person would turn the alerts off.
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) => {
+    const { endpoint, p256dh, auth } = allowed.input
+    return send(allowed, { type: 'push.subscribe', endpoint, p256dh, auth })
+  },
+)
 
 /** Ends this browser's alerts on a person's own sign-in. A shared device needs a PIN: refused. */
-export async function revokePushAction(input: unknown): Promise<TonightResult> {
-  const parsed = PushEnd.safeParse(input)
-  if (!parsed.success) return INVALID
-  const endpointHash = endpointHashOf(parsed.data.endpoint)
-  return perform(parsed.data, (scope) => command(scope, { type: 'push.revoke', endpointHash }))
-}
+export const revokePushAction = action(
+  {
+    permission: 'calls.push',
+    input: PushEnd,
+    venue: venueOf,
+    pinPerson: true,
+    refused,
+    event: WRITE_FAILED,
+  },
+  (allowed) =>
+    send(allowed, { type: 'push.revoke', endpointHash: endpointHashOf(allowed.input.endpoint) }),
+)

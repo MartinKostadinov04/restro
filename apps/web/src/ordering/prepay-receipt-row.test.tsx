@@ -2,11 +2,13 @@
 // The till to-do of a prepayment's receipt in "Needs you" (#585; D175): what it says with and
 // without the guest's name, the field and Save only for a role that answers Needs you (any other
 // sees the row and no field), and Save sending the number as typed, trimmed, with no PIN.
+import { shippedRole } from '@restro/core'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ActionRow } from '@/server/tonight/view'
+import { canOf } from '@/service/tonight-asks'
 import { renderWithIntl } from '@/test-utils'
 
 import { ActionRowItem, type ActionRowView } from './action-rows'
@@ -38,16 +40,7 @@ vi.mock('@/server/tonight/payment-actions', () => ({
   paymentEvidenceAction: vi.fn(),
 }))
 
-const CAN = {
-  openClose: true,
-  resume: true,
-  pause: true,
-  lift: true,
-  answer: true,
-  soldOut: true,
-  followUp: true,
-  endNight: true,
-}
+const CAN = canOf(shippedRole('manager').permissions)
 const base = (over: Partial<ActionRowView['can']> = {}): ActionRowView => ({
   venueId: 'vn_0123456789ABCDEFGHIJKL',
   source: 'Mistral',
@@ -128,7 +121,7 @@ describe('the prepayment receipt row', () => {
   })
 
   it('shows another role the row and no field', () => {
-    draw(row('Колева'), base({ answer: false }))
+    draw(row('Колева'), base({ receiptNumber: false }))
     expect(screen.getByText(/Issue the receipt for Колева's prepayment/)).toBeTruthy()
     expect(screen.queryByLabelText('Receipt number')).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()

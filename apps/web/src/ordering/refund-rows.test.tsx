@@ -5,11 +5,13 @@
 // Undo that sends the same PIN back, and a dispute's evidence opening on the payment's sheet. Also
 // the money of a cancelled or deleted booking nobody answered for (#584): "Record money…", answer
 // only.
+import { shippedRole } from '@restro/core'
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ActionRow } from '@/server/tonight/view'
+import { canOf } from '@/service/tonight-asks'
 import { renderWithIntl } from '@/test-utils'
 
 import { ActionRowItem, type ActionRowView } from './action-rows'
@@ -58,43 +60,16 @@ const base = (over: Partial<ActionRowView>): ActionRowView => ({
   currency: 'EUR',
   device: false,
   provider: 'Stripe',
-  can: {
-    openClose: true,
-    resume: true,
-    pause: true,
-    lift: true,
-    answer: true,
-    soldOut: true,
-    followUp: true,
-    endNight: true,
-  },
+  can: canOf(shippedRole('manager').permissions),
   ...over,
 })
 const manager = base({})
 const tablet = base({
   device: true,
-  can: {
-    openClose: true,
-    resume: false,
-    pause: true,
-    lift: false,
-    answer: true,
-    soldOut: true,
-    followUp: false,
-    endNight: false,
-  },
+  can: canOf(shippedRole('shared_tablet').permissions),
 })
 const waiter = base({
-  can: {
-    openClose: true,
-    resume: false,
-    pause: true,
-    lift: false,
-    answer: true,
-    soldOut: true,
-    followUp: false,
-    endNight: false,
-  },
+  can: canOf(shippedRole('staff').permissions),
 })
 
 const storno: ActionRow = {
@@ -275,7 +250,7 @@ describe('the storno row', () => {
     stornoUndoAction.mockResolvedValue({ ok: true, details: { changed: true } })
     draw(storno, tablet)
     await userEvent.click(screen.getByRole('button', { name: 'Storno done' }))
-    expect(screen.getByText("Enter a manager's PIN")).toBeTruthy()
+    expect(screen.getByText('Enter the PIN of someone whose role includes this')).toBeTruthy()
     // The manager confirming is told the true amount (5.00), which the row (4.00) leaves out.
     expect(
       screen.getByText(
@@ -298,8 +273,10 @@ describe('the storno row', () => {
     draw(storno, tablet)
     await userEvent.click(screen.getByRole('button', { name: 'Storno done' }))
     await userEvent.keyboard('1111')
-    // A staff member's PIN where a manager's is needed is not a wrong PIN.
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/manager/i))
+    // The PIN of somebody whose role doesn't include it is not a wrong PIN.
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toMatch(/^The role behind this PIN/),
+    )
   })
 
   it('shows the second answer in the words of the first', async () => {
@@ -669,7 +646,7 @@ describe('the refund that did not go through', () => {
   it('puts the same words in the PIN sheet on the tablet (D202, #1068)', async () => {
     draw(wholeCard, tablet)
     await userEvent.click(screen.getByRole('button', { name: 'Got it' }))
-    expect(screen.getByText("Enter a manager's PIN")).toBeTruthy()
+    expect(screen.getByText('Enter the PIN of someone whose role includes this')).toBeTruthy()
     // The row's title and the sheet's body.
     expect(screen.getAllByText(byHand)).toHaveLength(2)
     expect(screen.queryByText(/storno/i)).toBeNull()
@@ -717,7 +694,7 @@ describe('the refund that did not go through', () => {
     refundFailedUnseenAction.mockResolvedValue({ ok: true, details: { changed: true } })
     draw(failed, tablet)
     await userEvent.click(screen.getByRole('button', { name: 'Got it' }))
-    expect(screen.getByText("Enter a manager's PIN")).toBeTruthy()
+    expect(screen.getByText('Enter the PIN of someone whose role includes this')).toBeTruthy()
     await userEvent.keyboard('4321')
     await waitFor(() => expect(refundFailedSeenAction).toHaveBeenCalled())
     expect(refundFailedSeenAction.mock.calls[0]?.[0]).toMatchObject({ pin: '4321' })
@@ -798,7 +775,7 @@ describe('the money of a cancelled booking nobody answered for (#584)', () => {
     await userEvent.click(screen.getByTestId('money-answer-open'))
     await userEvent.click(screen.getByTestId('rv-money-returned-kept'))
     await userEvent.click(screen.getByTestId('rv-money-dialog-do'))
-    expect(screen.getByText("Enter a manager's PIN")).toBeTruthy()
+    expect(screen.getByText('Enter the PIN of someone whose role includes this')).toBeTruthy()
     await userEvent.keyboard('4321')
     await waitFor(() =>
       expect(recordReservationMoneyAction).toHaveBeenCalledWith({

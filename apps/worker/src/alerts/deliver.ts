@@ -27,6 +27,7 @@ import {
   type AlertMessage,
   alertLocale,
   alertMessage,
+  alertPermission,
   applyService,
   CLEARED_AT_DAY_CLOSE,
   CONNECTIONS_PAUSED_TOGETHER_KIND,
@@ -41,7 +42,6 @@ import {
   FLOOR_TABLES_NEW_KIND,
   linkedMessage,
   type MessageContext,
-  oldPermissionsOfRoles,
   PAUSED_KIND,
   type PlannedAlert,
   planDelivery,
@@ -49,6 +49,8 @@ import {
   readDelivery,
   reminderMessage,
   restroTeamName,
+  rolesHold,
+  rolesOfEverybodyAt,
   ruleOf,
   serviceHoursWindow,
   staffNames,
@@ -63,16 +65,13 @@ import {
   pauses,
   places,
   pushSubscriptions,
-  roleAssignments,
-  roles,
   sittings,
-  staffMembers,
   venues,
   venueTables,
   withSystem,
   withTenant,
 } from '@restro/db'
-import { and, eq, gt, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, ne, or } from 'drizzle-orm'
 
 import { providerDisplayName } from '../connectors'
 import type { Logger } from '../logger'
@@ -140,8 +139,6 @@ const staffLocale = (venue: VenueForDelivery): AlertLocale => alertLocale(homeLa
 /** The alert as the pass reads it: the planner's view, and what the words and the edit need. */
 interface LoadedAlert {
   readonly planned: PlannedAlert
-  /** The permission the alert was raised with: only people who hold it are pushed to. */
-  readonly permission: string | null
   readonly details: Record<string, unknown>
   readonly subjectId: string
   readonly doneAt: Date | null
@@ -149,8 +146,19 @@ interface LoadedAlert {
   readonly telegramRef: string | null
 }
 
-/** The kinds of role that make somebody an owner here, for the steps only owners are reached by. */
-const OWNER_KINDS: ReadonlySet<string | null> = new Set(['owner', 'admin', 'venue_owner'])
+/** The kind of an alert's row, and whose it is. */
+const kindOf = (row: { readonly kind: string; readonly audience: string }) => ({
+  kind: row.kind,
+  audience: row.audience as 'venue' | 'restro',
+})
+
+/** What the phones of this alert are asked: its kind's permission, or none for the Restro team's. */
+const permissionOf = ({ kind, audience }: Pick<PlannedAlert, 'kind' | 'audience'>) =>
+  alertPermission(kind, audience)
+
+/** True when it may ring somebody who isn't switched on (`pushTargets`). */
+const ringsHolders = (alert: Pick<PlannedAlert, 'kind' | 'audience'>): boolean =>
+  permissionOf(alert) !== null && ruleOf(alert.kind, alert.audience).listedOnly !== true
 
 /** Runs one pass; answers how many messages it sent. */
 export async function deliverAlerts(deps: DeliveryDeps): Promise<number> {
@@ -219,8 +227,8 @@ type TenantTx = Parameters<Parameters<typeof withTenant>[2]>[0]
 
 /**
  * Everyone a push of this venue may go to, with their live devices: the people switched on in the
- * Alerts settings, and with `holders` also everyone who holds a permission here (their devices ring
- * only when no switched-on person holds the alert's own, push-targets.ts). Nobody whose membership
+ * Alerts settings, and with `holders` also everyone with a role here (their devices ring only when no
+ * switched-on person holds the alert's permission, push-targets.ts). Nobody whose membership
  * has ended (#1252), whatever the list or their device rows still say.
  */
 async function recipientsOf(
@@ -237,24 +245,7 @@ async function recipientsOf(
     readOrderingSettings(input.settings).alertRecipientUserIds.filter((id) => !ended.has(id)),
   )
   // Everybody with an account and a role here, those for the whole organisation included.
-  const rows = await tx
-    .select({ userId: staffMembers.userId, kind: roles.kind, keys: roles.permissions })
-    .from(staffMembers)
-    .innerJoin(roleAssignments, eq(roleAssignments.staffMemberId, staffMembers.id))
-    .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-    .where(
-      and(
-        or(isNull(roleAssignments.venueId), eq(roleAssignments.venueId, input.venueId)),
-        isNull(roleAssignments.endedAt),
-        isNull(roles.archivedAt),
-        isNull(staffMembers.archivedAt),
-        isNotNull(staffMembers.userId),
-      ),
-    )
-  const held = new Map<string, typeof rows>()
-  for (const row of rows) {
-    if (row.userId !== null) held.set(row.userId, [...(held.get(row.userId) ?? []), row])
-  }
+  const held = await rolesOfEverybodyAt(tx, input)
   const userIds = [...new Set([...switchedOn, ...(input.holders ? held.keys() : [])])]
   if (userIds.length === 0) return []
   const devices = await tx
@@ -274,11 +265,9 @@ async function recipientsOf(
     return [
       {
         userId,
-        owner: theirs.some(({ kind }) => OWNER_KINDS.has(kind)),
         switchedOn: switchedOn.has(userId),
-        // The same reader as the permission check and the role editor (#366): an alert reaches whoever
-        // the roles say holds it, edits included.
-        holds: new Set<string>(oldPermissionsOfRoles(theirs)),
+        // The ticks of their roles (#366, #1275), edits included, whatever kind a role is.
+        holds: (key) => rolesHold(theirs, key),
         devices: own,
       },
     ]
@@ -338,7 +327,7 @@ async function deliverForVenue(
             tenantId,
             venueId: venue.id,
             settings: venue.settings,
-            holders: rows.some((row) => row.permission !== null),
+            holders: rows.some((row) => ringsHolders(kindOf(row))),
           })
     const [outside] =
       rows.length === 0
@@ -361,7 +350,7 @@ async function deliverForVenue(
     planned: {
       id: row.id,
       kind: row.kind,
-      audience: row.audience as 'venue' | 'restro',
+      audience: kindOf(row).audience,
       raisedAt: row.raisedAt,
       doneAt: row.doneAt,
       closedByItself: closedByItself(row),
@@ -369,7 +358,6 @@ async function deliverForVenue(
       telegramRef: row.telegramMessageRef,
       quietFor: quietReceivers(row.kind, row.details, modules),
     },
-    permission: row.permission,
     details: row.details,
     subjectId: row.subjectId,
     doneAt: row.doneAt,
@@ -391,11 +379,11 @@ async function deliverForVenue(
     window,
     alerts: loadedAlerts.map((alert) => alert.planned),
     reachable: {
-      // A person switched on, or (for an alert with a permission) a holder who has a device.
+      // A person switched on, or (for an alert that may ring every holder) a holder with a device.
       push:
         deps.push !== null &&
         (loaded.recipients.some((recipient) => recipient.switchedOn) ||
-          (loadedAlerts.some((alert) => alert.permission !== null) &&
+          (loadedAlerts.some((alert) => ringsHolders(alert.planned)) &&
             loaded.recipients.length > 0)),
       venueTelegram: deps.telegram !== null && venueChatId !== null,
       team: deps.telegram !== null && deps.teamChatId !== null,
@@ -587,15 +575,17 @@ async function sendStep(deps: DeliveryDeps, input: StepInput): Promise<boolean> 
           deps.pool,
           tenantId,
           venue.id,
-          carried.some((alert) => alert.permission !== null),
+          carried.some((alert) => ringsHolders(alert.planned)),
         )
-        // Each person gets the alerts they may see: one without a permission goes to the switched-on
-        // people, one with a permission to the switched-on people who hold it (every holder when none
-        // is switched on); people who see the same alerts share one message.
+        // Each person gets the alerts they may see: the switched-on people who hold what the alert
+        // asks, or every holder when none is switched on; people who see the same alerts share one
+        // message.
         const groups = new Map<string, { indexes: number[]; recipients: Recipient[] }>()
         const seenBy = new Map<Recipient, number[]>()
         for (const [index, alert] of carried.entries()) {
-          for (const recipient of pushTargets(recipients, alert.permission, step.ownersOnly)) {
+          const asks = step.asks ?? permissionOf(alert.planned)
+          const { listedOnly } = ruleOf(alert.planned.kind, alert.planned.audience)
+          for (const recipient of pushTargets(recipients, asks, listedOnly)) {
             seenBy.set(recipient, [...(seenBy.get(recipient) ?? []), index])
           }
         }
@@ -726,15 +716,15 @@ export async function doneByName(
   locale: AlertLocale,
 ): Promise<string> {
   if (actor === null || actor === 'system') return 'Restro'
-  const [kind, id] = actor.split(':', 2) as [string, string | undefined]
+  const [actorKind, id] = actor.split(':', 2) as [string, string | undefined]
   if (id === undefined) return 'Restro'
-  if (kind === 'operator') return restroTeamName(locale)
+  if (actorKind === 'operator') return restroTeamName(locale)
   return withTenant(pool, tenantId, async (tx) => {
-    if (kind === 'staff') {
+    if (actorKind === 'staff') {
       const names = await staffNames(tx, { staffMemberIds: [id], userIds: [] })
       return names.get(actor) ?? 'staff'
     }
-    if (kind === 'user') {
+    if (actorKind === 'user') {
       const name = (await staffNames(tx, { staffMemberIds: [], userIds: [id] })).get(actor)
       if (name !== undefined) return name
       const [user] = await tx

@@ -832,6 +832,7 @@ export function shareCancel() {
     schema: z.strictObject({ type: z.literal('share.cancel'), tableId, paymentId }),
     origins: ['staff'],
     permission: 'tables.open_close',
+    asks: 'tonight.share_cancel',
     // As closing a table is: nothing is charged, so the tablet needs no PIN for it (#545, the lead).
     quickOnSharedDevice: true,
     idempotency: 'by_state',

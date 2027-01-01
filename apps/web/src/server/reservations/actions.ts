@@ -123,7 +123,10 @@ function unread(why: readonly Refusal[]) {
 /** What a check of a form answers where it may not run. */
 const unchecked = () => REFUSED
 
-/** What a write answers where it may not run, as the service path words it. */
+/**
+ * What a write answers where it may not run, as the service path words it: only whoever holds the
+ * permission is asked to sign in again.
+ */
 function refused(why: readonly Refusal[], detail?: RefusalDetail): RvWriteResult {
   const first = (
     [
@@ -139,7 +142,7 @@ function refused(why: readonly Refusal[], detail?: RefusalDetail): RvWriteResult
       'own_sign_in_required',
       'pin_required',
     ] as const
-  ).find((code) => why.includes(code))
+  ).find((code) => why.includes(code) && !(code === 'sign_in_again' && why.includes('not_allowed')))
   return {
     ok: false,
     error: first ?? 'permission_denied',

@@ -1,62 +1,48 @@
+import type { VenueKey } from '@restro/core'
 import { describe, expect, it } from 'vitest'
 
 import { type PushRecipient, pushTargets } from './push-targets'
 
-const person = (
-  userId: string,
-  over: Partial<Omit<PushRecipient, 'userId'>> = {},
-): PushRecipient => ({
+const person = (userId: string, switchedOn: boolean, ...keys: VenueKey[]): PushRecipient => ({
   userId,
-  owner: false,
-  switchedOn: false,
-  holds: new Set<string>(),
-  ...over,
+  switchedOn,
+  holds: (key) => keys.includes(key),
 })
 const ids = (list: readonly PushRecipient[]) => list.map((p) => p.userId)
 
-const owner = person('owner', { owner: true, switchedOn: true })
-const manager = person('manager', { switchedOn: true, holds: new Set(['money.follow_up']) })
-const waiter = person('waiter', { switchedOn: true, holds: new Set(['alerts.answer']) })
-const offManager = person('offManager', { holds: new Set(['money.follow_up']) })
-const offOwner = person('offOwner', { owner: true })
+const MONEY = ['payments.todo_see', 'payments.alerts'] as const
+const manager = person('manager', true, 'payments.todo_see')
+const waiter = person('waiter', true, 'calls.see')
+const offManager = person('offManager', false, 'payments.todo_see')
+const offRunner = person('offRunner', false, ...MONEY)
+const runner = person('runner', true, ...MONEY)
 
 describe('who an alert pushes to (#87)', () => {
-  it('rings an alert with no permission for every switched-on person, and no one else', () => {
-    expect(ids(pushTargets([owner, manager, waiter, offManager], null, false))).toEqual([
-      'owner',
-      'manager',
-      'waiter',
-    ])
+  it('rings only for switched-on people who hold what it asks', () => {
+    const all = [runner, manager, waiter, offManager]
+    expect(ids(pushTargets(all, 'payments.todo_see'))).toEqual(['runner', 'manager'])
+    expect(ids(pushTargets(all, 'calls.see'))).toEqual(['waiter'])
   })
 
-  it('rings a money alert only for switched-on people who hold the permission; an owner always does', () => {
-    expect(
-      ids(pushTargets([owner, manager, waiter, offManager], 'money.follow_up', false)),
-    ).toEqual(['owner', 'manager'])
-  })
-
-  it('narrows to owners when the step says so, still after the permission', () => {
-    expect(ids(pushTargets([owner, manager, waiter], 'money.follow_up', true))).toEqual(['owner'])
+  it('rings for money only whoever holds the permission of that', () => {
+    expect(ids(pushTargets([runner, manager, waiter], 'payments.alerts'))).toEqual(['runner'])
   })
 
   it('never silences it: when no switched-on person holds it, every holder rings', () => {
-    expect(ids(pushTargets([waiter, offManager, offOwner], 'money.follow_up', false))).toEqual([
-      'offManager',
-      'offOwner',
-    ])
-    expect(ids(pushTargets([waiter, offManager, offOwner], 'money.follow_up', true))).toEqual([
-      'offOwner',
-    ])
+    const all = [waiter, offManager, offRunner]
+    expect(ids(pushTargets(all, 'payments.todo_see'))).toEqual(['offManager', 'offRunner'])
+    // A switched-on person who may see the money, and not be rung about it, doesn't stand in the way.
+    expect(ids(pushTargets([manager, offRunner], 'payments.alerts'))).toEqual(['offRunner'])
+    expect(ids(pushTargets([manager, offRunner], 'payments.todo_see'))).toEqual(['manager'])
   })
 
-  it('falls back to the owners for an owners-only step when only a non-owner holder is switched on', () => {
-    // The owner's switch is off, a switched-on manager holds the permission: the owners-only step
-    // still rings the owner, never nobody.
-    expect(ids(pushTargets([manager, offOwner], 'money.follow_up', true))).toEqual(['offOwner'])
-    expect(ids(pushTargets([manager, offOwner], 'money.follow_up', false))).toEqual(['manager'])
+  it('rings nobody else for a kind that is for the list alone', () => {
+    expect(pushTargets([waiter, offManager], 'payments.todo_see', true)).toEqual([])
+    expect(ids(pushTargets([manager, offManager], 'payments.todo_see', true))).toEqual(['manager'])
   })
 
-  it('rings no one when nobody holds it at all', () => {
-    expect(pushTargets([waiter], 'money.follow_up', false)).toEqual([])
+  it('rings nobody when nobody holds it, or when it is for nobody at the venue', () => {
+    expect(pushTargets([waiter], 'payments.todo_see')).toEqual([])
+    expect(pushTargets([runner, waiter], null)).toEqual([])
   })
 })

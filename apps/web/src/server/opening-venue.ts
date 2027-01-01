@@ -28,6 +28,8 @@ export type EmptyVenueList = 'no-venue' | 'nothing-opens' | 'no-access'
 export async function venueListFor(
   person: VenuePerson,
 ): Promise<{ cards: VenueCard[]; empty: EmptyVenueList | null }> {
+  // A shared tablet has no list of venues, whoever's account it is on: it is its own venue's alone.
+  if ((await tabletOfSignIn(person)) !== null) return { cards: [], empty: 'no-access' }
   const all = await listVenueCards(getPool(), person.tenantId)
   if (await reachesEveryVenue(person)) {
     return { cards: all, empty: all.length === 0 ? 'no-venue' : null }

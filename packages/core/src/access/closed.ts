@@ -306,6 +306,20 @@ export class Access {
     return this.#may(key, where.venueId, signIn)
   }
 
+  /**
+   * True when what they hold there includes it, whether or not its module is on and however long ago
+   * they entered their password. A tablet still reaches no more than a tap or a PIN does. For whom
+   * something is meant (an alert and its Done), never to allow an action.
+   */
+  inRole<K extends PermissionKey>(key: K, where: Where<K>): boolean {
+    if (!isPermissionKey(key)) return false
+    const { venueId } = where
+    const { place, signIn } = PERMISSION_LIST[key]
+    if ((place === 'org') !== (venueId === null)) return false
+    if (venueId !== null && !this.#venues.has(venueId)) return false
+    return this.#allows(key, venueId, signIn === 'fresh' ? 'own' : signIn)
+  }
+
   #may(key: PermissionKey, venueId: string | null, asked?: SignInLevel): boolean {
     if (!isPermissionKey(key)) return false
     const { place, module, signIn } = PERMISSION_LIST[key]

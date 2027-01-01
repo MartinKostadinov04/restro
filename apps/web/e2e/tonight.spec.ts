@@ -308,9 +308,11 @@ test('pausing ordering is two taps; lifting it needs a manager’s PIN on the ta
   const lift = new Taps()
   await lift.tap(banner.getByRole('button', { name: 'Resume ordering' }))
   const sheet = page.getByTestId('pin-sheet')
-  await expect(sheet).toContainText("Enter a manager's PIN")
+  await expect(sheet).toContainText('Enter the PIN of someone whose role includes this')
   await typePin(page, '1234')
-  await expect(sheet).toContainText("This PIN belongs to staff. A manager's PIN is needed.")
+  await expect(sheet).toContainText(
+    "The role behind this PIN doesn't include this. Enter the PIN of someone whose role does.",
+  )
   await typePin(page, '4321')
   await expect(page.getByTestId('pause-banner')).toHaveCount(0)
   expect(lift.count).toBe(1)

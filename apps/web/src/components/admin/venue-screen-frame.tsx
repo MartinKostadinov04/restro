@@ -72,7 +72,11 @@ export async function VenueScreenFrame({
   const publishes = publishKeys.includes('publish.now')
   const tonight = screen === 'tonight'
   // A DJ-only device has the song requests alone: no row (K10, #717).
-  const deviceRights = { reservations: viewer.reservations, songs: viewer.songs }
+  const deviceRights = {
+    tonight: viewer.tonight,
+    reservations: viewer.reservations,
+    songs: viewer.songs,
+  }
   const deviceTabs = sharedDeviceTabsOf(deviceRights, viewer.modules)
   const songsOffer = songsOfferedBy({
     sharedDevice: sharedDevice && !viewer.songsOnly,

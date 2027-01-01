@@ -1,7 +1,7 @@
 'use client'
 
 // Tonight, screen 3: the Log (#86; plan `docs/deliverables/2026-10-27-tonight-log-plan.md`), only
-// for roles holding `log.view`. One line per entry, newest first, for any service day the Log
+// for whoever holds `records.log`. One line per entry, newest first, for any service day the Log
 // still holds: the time, one sentence, the table and the reference where there are some, and who.
 // It only reads; nothing is answered here. No state colours. A line about a sent order or a payment
 // opens its sheet and carries a chevron; any other line does nothing and carries none. A sent order
@@ -525,7 +525,7 @@ export function LogTab({
   mark: string | null
 }) {
   return (
-    <RunProvider asks={frame.asks} source={frame.source}>
+    <RunProvider asks={frame.asks} device={frame.device} source={frame.source}>
       <Content initial={initial} frame={frame} mark={mark} entry={entry} />
     </RunProvider>
   )

@@ -31,6 +31,9 @@ vi.mock('next-intl/server', async () => (await import('./attack-session')).intlM
 vi.mock('@/server/jobs', async () => (await import('./attack-session')).jobsModule)
 vi.mock('@/server/log', async () => (await import('./attack-session')).logModule)
 
+/** What Next hands a route whose address has no parameters. */
+const noParams = { params: Promise.resolve({}) }
+
 /** One write through each door of the menu. */
 const WRITES = [
   'setItemHiddenAction',
@@ -133,7 +136,7 @@ describe.skipIf(!hasDatabase)('who edits the menu (as restro_app; RR-70)', () =>
         const answer = await call(org, action)
         expect(refused(answer), `${action} answered ${JSON.stringify(answer)}`).toBe(true)
       }
-      const answer = await upload(photo())
+      const answer = await upload(photo(), noParams)
       expect(answer.status).toBe(403)
       expect(changedTables(before, await fingerprint(owner, org.tenantId))).toEqual([])
     }, 60_000)
@@ -148,7 +151,7 @@ describe.skipIf(!hasDatabase)('who edits the menu (as restro_app; RR-70)', () =>
         expect(answer, action).toMatchObject({ ok: true })
       }
       // Past the role's door: the ten bytes are no picture.
-      expect((await upload(photo())).status).toBe(415)
+      expect((await upload(photo(), noParams)).status).toBe(415)
     }, 60_000)
   }
 
@@ -203,7 +206,7 @@ describe.skipIf(!hasDatabase)('who edits the menu (as restro_app; RR-70)', () =>
       ])
       as(org, 'manager')
       // 415: past the permission's door, and the ten bytes are no picture.
-      expect((await upload(photo())).status).toBe(status)
+      expect((await upload(photo(), noParams)).status).toBe(status)
     },
     60_000,
   )

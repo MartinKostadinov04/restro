@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { PAYMENT_CAPTURE_FAILED_KIND } from './alert-rules'
 import type { ServiceActor } from './context'
 import { readTableState, readTonight } from './read'
 
@@ -45,28 +46,19 @@ describe.skipIf(!hasDatabase)('the service read side (as the restro_app role)', 
     const tableId = world.tables[0] as string
     const sittingId = await world.openSitting(tableId, day)
     const seed = ['worker', 'system', 'test-seed']
-    for (const [name, permission, audience] of [
-      ['answer', 'alerts.answer', 'venue'],
-      ['money', 'money.follow_up', 'venue'],
-      ['open', null, 'venue'],
-      ['restro', null, 'restro'],
+    // The kind says who an alert is for, whatever permission its row was stored with.
+    for (const [name, kind, audience] of [
+      ['answer', 'send_failed', 'venue'],
+      ['money', PAYMENT_CAPTURE_FAILED_KIND, 'venue'],
+      ['restro', 'send_failed', 'restro'],
     ] as const) {
       alertIds[name] = newId('al')
       await world.owner.query(
         `insert into restro.alerts
            (id, tenant_id, venue_id, service_date, kind, audience, subject_id, permission,
             source, actor, job_id)
-         values ($1, $2, $3, $4, 'send_failed', $5, $6, $7, $8, $9, $10)`,
-        [
-          alertIds[name],
-          world.tenantId,
-          world.venueId,
-          day,
-          audience,
-          tableId,
-          permission,
-          ...seed,
-        ],
+         values ($1, $2, $3, $4, $5, $6, $7, 'alerts.answer', $8, $9, $10)`,
+        [alertIds[name], world.tenantId, world.venueId, day, kind, audience, tableId, ...seed],
       )
     }
     waiterCallId = newId('wc')
@@ -110,7 +102,7 @@ describe.skipIf(!hasDatabase)('the service read side (as the restro_app role)', 
 
   it('shows the owner every venue alert, the waiter calls and the Log', async () => {
     const tonight = await tonightOf(user(ownerId))
-    expect(alertNames(tonight.alerts)).toEqual(['answer', 'money', 'open'])
+    expect(alertNames(tonight.alerts)).toEqual(['answer', 'money'])
     expect(tonight.waiterCalls?.map((call) => call.id)).toEqual([waiterCallId])
     expect(tonight.log).toHaveLength(1)
     expect(tonight.tables).toHaveLength(4)
@@ -120,15 +112,16 @@ describe.skipIf(!hasDatabase)('the service read side (as the restro_app role)', 
 
   it('shows a waiter the alerts they may answer and the waiter calls, but no Log', async () => {
     const tonight = await tonightOf(user(waiterId))
-    expect(tonight.permissions.slice().sort()).toEqual(['alerts.answer', 'tables.open_close'])
-    expect(alertNames(tonight.alerts)).toEqual(['answer', 'open'])
+    expect(tonight.keys).toContain('calls.answer')
+    expect(tonight.keys).not.toContain('payments.todo_see')
+    expect(alertNames(tonight.alerts)).toEqual(['answer'])
     expect(tonight.waiterCalls).toHaveLength(1)
     expect(tonight.log).toBeNull()
   })
 
   it('leaves the waiter calls out for someone who does not answer them', async () => {
     const tonight = await tonightOf(user(barmanId))
-    expect(alertNames(tonight.alerts)).toEqual(['open'])
+    expect(alertNames(tonight.alerts)).toEqual([])
     expect(tonight.waiterCalls).toBeNull()
     expect(tonight.log).toBeNull()
   })
@@ -139,7 +132,7 @@ describe.skipIf(!hasDatabase)('the service read side (as the restro_app role)', 
       userId: operatorId,
       sessionId: 'sess-operator',
     })
-    expect(alertNames(tonight.alerts)).toEqual(['answer', 'money', 'open', 'restro'])
+    expect(alertNames(tonight.alerts)).toEqual(['answer', 'money', 'restro'])
   })
 
   it("shows a shared device's own account what Staff see, without the Log (#85)", async () => {
@@ -147,11 +140,27 @@ describe.skipIf(!hasDatabase)('the service read side (as the restro_app role)', 
     await world.addSharedDevice(session)
     const tonight = await tonightOf(user(ownerId, session))
     expect(tonight.device).toBe(true)
-    expect(tonight.permissions).toEqual(
-      expect.arrayContaining(['alerts.answer', 'tables.open_close', 'ordering.pause']),
-    )
-    expect(tonight.permissions).not.toContain('ordering.lift')
-    expect(tonight.permissions).not.toContain('log.view')
+    // The parts of its own role these screens ask about: a PIN's level is nobody's here.
+    expect(tonight.keys).toEqual([
+      'tonight.see',
+      'tonight.bill_see',
+      'tonight.orders_see',
+      'tonight.table_open',
+      'tonight.new_guests',
+      'tonight.share_cancel',
+      'tonight.pause',
+      'calls.see',
+      'calls.answer',
+      'calls.receipt',
+      'calls.receipt_number',
+      'calls.push',
+      'payments.todo_see',
+      'payments.see',
+      'records.night',
+      'records.past',
+      'bookings.see',
+      'booking_money.till',
+    ])
     expect(tonight.log).toBeNull()
     expect(tonight.waiterCalls).toHaveLength(1)
     expect((await tonightOf(user(ownerId))).device).toBe(false)
@@ -372,7 +381,10 @@ describe.skipIf(!hasDatabase)('the service read side (as the restro_app role)', 
     const viewer = await world.addUser('member')
     await world.addStaff(['settings.codes'], viewer)
     const read = await tonightOf(user(viewer))
-    expect(read.permissions).toEqual([])
+    expect(read.keys).toEqual(
+      expect.arrayContaining(['tonight.see', 'tonight.bill_see', 'tonight.orders_see']),
+    )
+    expect(read.keys).not.toContain('tonight.table_open')
   })
 
   it('refuses a guest, a member with no permission here, and an outsider', async () => {

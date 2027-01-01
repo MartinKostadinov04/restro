@@ -11,7 +11,9 @@ export type Says =
   | {
       readonly permission: PermissionKey
       readonly act?: ActionName
-      readonly alternative?: PermissionKey
+      readonly alternative?: PermissionKey | readonly PermissionKey[]
+      /** Asked at any one venue, not at one the input names. */
+      readonly anywhere?: true
     }
   | { readonly public: string }
 
@@ -43,6 +45,15 @@ function makersIn(source: ts.SourceFile, file: string): Set<string> {
   return names
 }
 
+/** The permissions of an `alternative`: one, or a list of them, each written out there. */
+function alternativeIn(value: ts.Expression): PermissionKey | PermissionKey[] | null {
+  const key = (one: ts.Expression) =>
+    ts.isStringLiteralLike(one) && isPermissionKey(one.text) ? one.text : null
+  if (!ts.isArrayLiteralExpression(value)) return key(value)
+  const keys = value.elements.map(key)
+  return keys.length > 0 && !keys.includes(null) ? (keys as PermissionKey[]) : null
+}
+
 /**
  * What the wrapper's first argument says. Only words written there count: anything else is null,
  * and so is an argument that something not written there could change.
@@ -50,8 +61,16 @@ function makersIn(source: ts.SourceFile, file: string): Set<string> {
 function saysIn(spec: ts.Expression | undefined): Says | null {
   if (spec === undefined || !ts.isObjectLiteralExpression(spec)) return null
   const said = new Map<string, string | null>()
+  let alternative: PermissionKey | PermissionKey[] | null = null
+  let anywhere = false
   for (const part of spec.properties) {
     if (part.name === undefined || ts.isComputedPropertyName(part.name)) return null
+    if (ts.isPropertyAssignment(part) && ts.isIdentifier(part.name)) {
+      if (part.name.text === 'alternative') alternative = alternativeIn(part.initializer)
+      if (part.name.text === 'anywhere') {
+        anywhere = part.initializer.kind === ts.SyntaxKind.TrueKeyword
+      }
+    }
     const written = ts.isPropertyAssignment(part) && ts.isStringLiteralLike(part.initializer)
     said.set(
       ts.isPrivateIdentifier(part.name) ? '' : part.name.text,
@@ -59,15 +78,16 @@ function saysIn(spec: ts.Expression | undefined): Says | null {
     )
   }
   if (said.has('permission') === said.has('public')) return null
+  if (said.has('anywhere') && !anywhere) return null
+  const where = anywhere ? ({ anywhere } as const) : {}
   const permission = said.get('permission')
   if (permission && isPermissionKey(permission)) {
     // The wrapper asks an act by its name and never the second permission: no door has both.
     if (said.has('act') && said.has('alternative')) return null
     if (said.has('alternative')) {
-      const alternative = said.get('alternative')
-      return alternative && isPermissionKey(alternative) ? { permission, alternative } : null
+      return alternative === null ? null : { permission, alternative, ...where }
     }
-    if (!said.has('act')) return { permission }
+    if (!said.has('act')) return { permission, ...where }
     // A named action is one of core's, and of this very permission.
     const act = said.get('act')
     return act &&

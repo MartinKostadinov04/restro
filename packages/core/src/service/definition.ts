@@ -54,6 +54,12 @@ export interface ServiceTx extends LeaseTx {
    */
   may(key: VenueKey): boolean
   /**
+   * Whether the actor's role here includes this permission, whatever the module and the sign-in
+   * (`Access.inRole`): for whom an alert is meant, or what goes with an action that was allowed by itself. As `may`,
+   * only for a command that names what it asks.
+   */
+  inRole(key: VenueKey): boolean
+  /**
    * The proof that the engine's check of this command passed, for a writer of `core/apply` that asks
    * for one. Only for a permission the definition names in `proves`; any other throws.
    */

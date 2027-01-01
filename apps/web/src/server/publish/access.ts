@@ -26,7 +26,7 @@ export interface PublishReads {
 }
 
 /** Asks both in one read of the person's roles. */
-export async function publishReadsOf(signIn: SignInAt): Promise<PublishReads> {
+async function publishReadsOf(signIn: SignInAt): Promise<PublishReads> {
   const { tenantId, venueId } = signIn
   const [actor, facts] = await Promise.all([signedInActor(signIn), factsOfSignIn(signIn)])
   const { access } = await readStanding(getPool(), { tenantId, actor, facts })

@@ -2,11 +2,13 @@
 // A member table's sheet names the party, its tables and the group's total (D160 §1, decision log
 // 1.7 and 1.8; #540); a member that cannot be read is named and the total is not final. Reading
 // only: nothing here writes.
+import { shippedRole } from '@restro/core'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { TableTile, TonightView } from '@/server/tonight/view'
+import { canOf } from '@/service/tonight-asks'
 import { renderWithIntl } from '@/test-utils'
 
 import { TonightPanel } from './tonight-panel'
@@ -53,7 +55,7 @@ function open() {
           provider: null,
           device: false,
           operator: false,
-          can: { openClose: true, resume: true, pause: true, lift: true },
+          can: canOf(shippedRole('manager').permissions),
           nightEnd: null,
           phoneOrders: null,
           canOrderCount: 0,

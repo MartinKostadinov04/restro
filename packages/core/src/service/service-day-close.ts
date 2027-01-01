@@ -86,7 +86,7 @@ export interface ServiceDayTotals extends FunnelTotals {
   /**
    * The day's payments that carried a tip above zero (D144 §2: tip conversion is this over
    * `payments`). Counted under the same rule as `tipMinor`: a captured payment. With `payments`
-   * and `tipMinor` it is money's: `night.view_full` only.
+   * and `tipMinor` it is money's: for `records.tips` only.
    */
   readonly paymentsTipped: number
 }
@@ -94,7 +94,7 @@ export interface ServiceDayTotals extends FunnelTotals {
 /**
  * The phone's side of the night (D144 §2), counted from the day's guest events and, for the one
  * timing, from its `sent_order.state` Log entries. Counts of the guest's own taps: they say
- * nothing of what the venue took, so they are `night.view`.
+ * nothing of what the venue took, so they are for every reader of the night.
  */
 export interface FunnelTotals {
   readonly menusOpened: number

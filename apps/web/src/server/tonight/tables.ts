@@ -1,9 +1,8 @@
 // Tonight's table commands, server side (#73; the screen is #85): open a table for phones, close
 // it, Open all, Close all, New guests, the owner's mark of a payment table, and the sold-out mark
 // staff make where they review orders (#437). Every write is the
-// service write path's (`applyService`), which checks the permission inside its own transaction
-// (`tables.open_close`; `tables.payment_table` with a sign-in of the last 15 minutes for the
-// mark) and writes the Log entry; this file only says who is asking and shapes the answer.
+// service write path's (`applyService`), which checks each one's own permission inside its own
+// transaction (the mark's with a sign-in of the last 15 minutes) and writes the Log entry; this file only says who is asking and shapes the answer.
 // - The actor is the signed-in account, or on a shared device the person whose PIN was entered
 //   (`identifyAtSharedDevice`): there every staff write needs a PIN, and that person's role decides.
 // - The mark retires the table's code (a payment table has none, D122 §7): the worker's

@@ -21,7 +21,7 @@ import {
 } from '@restro/core/apply'
 import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
-import { applyService, type ServiceContext } from '@restro/core/service'
+import { applyService, newPermissionsOfRole, type ServiceContext } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -391,9 +391,7 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
         userId,
       ])
       await setOrdering({ alertRecipientUserIds: [userId, ownerId] })
-      // Raised with no permission, it goes to the list alone, whatever anyone's role holds.
-      const id = await seedAlert('order_unconfirmed')
-      await query('update restro.alerts set permission = null where id = $1', [id])
+      await seedAlert('order_unconfirmed')
       await pass()
       expect(pushed.length).toBeGreaterThan(0)
       expect(rang(endpoint)).toBe(0)
@@ -684,6 +682,73 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
           [tenantId, [ownerId, managerId]],
         )
       }
+    })
+
+    // The phones a money alert rings ask `payments.alerts`, whatever kind a role is (#1275).
+    describe('that rings the phones of whoever gets money alerts', () => {
+      const refund = () =>
+        seedAlert('payment_refunded', {
+          permission: 'money.follow_up',
+          details: {
+            refundId: `rf_${randomUUID()}`,
+            providerKind: 'sim-pay',
+            outsideRestro: true,
+            amountMinor: 4000,
+            currency: 'EUR',
+            seenAt: new Date().toISOString(),
+          },
+        })
+      const keysOfBoris = (keys: readonly string[]) =>
+        query(
+          `update restro.roles set permissions = $2 where tenant_id = $1 and name = 'Role of Boris'`,
+          [tenantId, keys],
+        )
+      const SEES = ['tonight.see', 'calls.see', 'calls.answer', 'calls.push', 'payments.todo_see']
+
+      afterAll(() => keysOfBoris(newPermissionsOfRole(['money.follow_up', 'alerts.answer'])))
+
+      it('rings somebody whose role a club made, once it has the permission', async () => {
+        await setOrdering({ alertRecipientUserIds: [ownerId, managerId] })
+        await keysOfBoris(SEES)
+        await refund()
+        await pass()
+        expect(endpointsPushed()).toEqual(['1'])
+        pushed.length = 0
+        await keysOfBoris([...SEES, 'payments.alerts'])
+        await refund()
+        await pass()
+        expect(endpointsPushed()).toEqual(['1', '3'])
+      })
+
+      it('rings nobody whose role Admin has lost it', async () => {
+        const adminId = await addUser('admin')
+        const endpoint = `https://fcm.googleapis.com/fcm/send/4-${'x'.repeat(30)}`
+        const { result } = await applyService(
+          pool,
+          { type: 'push.subscribe', endpoint, p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) },
+          user(adminId),
+        )
+        expect(result.status).toBe('accepted')
+        await setOrdering({ alertRecipientUserIds: [ownerId, adminId] })
+        const tick = (sql: string) =>
+          query(
+            `update restro.roles set permissions = ${sql} where tenant_id = $1 and kind = 'admin'`,
+            [tenantId],
+          )
+        try {
+          await refund()
+          await pass()
+          expect(endpointsPushed()).toEqual(['1', '4'])
+          pushed.length = 0
+          await tick(`array_remove(permissions, 'payments.alerts')`)
+          await refund()
+          await pass()
+          expect(endpointsPushed()).toEqual(['1'])
+        } finally {
+          await tick(`permissions || array['payments.alerts']`)
+          await query('delete from restro.push_subscriptions where user_id = $1', [adminId])
+        }
+      })
     })
 
     it('leaves an alert with another permission to the switched-on people as before', async () => {
@@ -1023,6 +1088,13 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
          from restro.venues first where first.id = $1 and v.id = $2`,
         [venueId, otherId, OTHER_CHAT],
       )
+      const roles = roleRowsBy(query, tenantId)
+      const roleId = await roles.venueRole({
+        venueId: otherId,
+        name: 'Answers there too',
+        permissions: ['alerts.answer'],
+      })
+      await roles.holdAtVenue(await roles.personOf(answererId), otherId, roleId)
     })
     const clear = async () => {
       await query('delete from restro.alerts where venue_id = $1', [otherId])

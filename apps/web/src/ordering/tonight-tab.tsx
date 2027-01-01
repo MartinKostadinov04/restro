@@ -4,7 +4,7 @@
 // server actions in server/tonight/actions.ts, which the service write path checks again.
 //
 // The views (#85, #86): Actions and tables (screen 1), Sent orders (2), the Log (3, for
-// `log.view`) and End of night (4, for `night.view` or `night.view_full`). A view the role may not
+// `records.log`) and End of night (4, for `records.night`). A view the role may not
 // open is not listed and its link opens the first view.
 import type { Venue } from '@restro/db'
 import { getLocale, getTranslations } from 'next-intl/server'
@@ -90,13 +90,13 @@ export async function TonightTab({
       </Empty>
     )
   }
-  const held = new Set<string>(access.access.permissions)
+  const { keys } = access.access
   const views = TONIGHT_VIEW_NAMES.filter(
     (name) =>
       name === 'actions' ||
-      name === 'sent' ||
-      (name === 'log' && held.has('log.view')) ||
-      (name === 'night' && (held.has('night.view') || held.has('night.view_full'))),
+      (name === 'sent' && keys.includes('tonight.orders_see')) ||
+      (name === 'log' && keys.includes('records.log')) ||
+      (name === 'night' && keys.includes('records.night')),
   )
   const open: TonightViewName = isTonightView(view) && views.includes(view) ? view : 'actions'
 
@@ -112,7 +112,7 @@ export async function TonightTab({
         view={result.view}
         mark={mark}
         // Push alerts belong to the venue's own people: core refuses Restro's team the address.
-        pushKey={result.view.can.answer && !result.view.operator ? webPushPublicKey() : undefined}
+        pushKey={result.view.can.push && !result.view.operator ? webPushPublicKey() : undefined}
         tablet={result.view.barTablet ? { email } : undefined}
       />
     ) : (

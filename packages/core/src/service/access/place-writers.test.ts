@@ -20,7 +20,12 @@ import { type JobReason, systemAuthority } from '../../access/system-authority'
 import { apply } from '../../apply/apply'
 import { findOrCreateAttribute, moveAttribute, updateAttribute } from '../../apply/attributes'
 import { mapBarsyVenue, upsertBarsyVenues } from '../../apply/barsy-venues'
-import { claimStoredAssets, createAsset, setAssetVariants } from '../../apply/create-asset'
+import {
+  askToStorePicture,
+  claimStoredAssets,
+  createAsset,
+  setAssetVariants,
+} from '../../apply/create-asset'
 import {
   finishEnrichmentRun,
   startEnrichmentRun,
@@ -410,6 +415,12 @@ const PICTURES: Readonly<
   createAsset: (by, _stored, actor) =>
     createAsset(world.app, by, pictureOf(newId('as'), 'b'.repeat(64), actor)),
   claimStoredAssets: (by, { id }, actor) => claimStoredAssets(world.app, by, { ids: [id], actor }),
+  // It writes nothing itself: the picture after it shows that it let somebody through.
+  askToStorePicture: async (by, _stored, actor) => {
+    await askToStorePicture(world.app, by, actor)
+    const seeded = pictureOf(newId('as'), 'c'.repeat(64), 'system')
+    await createAsset(world.app, seedAuthority(world.tenantId), seeded)
+  },
 }
 
 /** A writer only the sync may use, for something that is no menu change. */

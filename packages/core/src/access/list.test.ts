@@ -18,8 +18,8 @@ const entries = Object.entries(PERMISSION_LIST) as [PermissionKey, PermissionEnt
 const at = (place: PermissionEntry['place']) => entries.filter(([, entry]) => entry.place === place)
 
 describe('the permission list', () => {
-  it('has the 158 permissions a club can hold, and four of Restro’s own', () => {
-    expect(at('venue')).toHaveLength(146)
+  it('has the 159 permissions a club can hold, and four of Restro’s own', () => {
+    expect(at('venue')).toHaveLength(147)
     expect(at('org')).toHaveLength(12)
     expect(at('restro').map(([key]) => key)).toEqual([
       'restro.refunds_on',

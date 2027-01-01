@@ -7,6 +7,7 @@
 // from engineering practice (Alertmanager's grouping and repeat settings, PagerDuty's one incident
 // per problem); Martin asked that they may be tuned without a new decision.
 
+import type { VenueKey } from '../access'
 import type { VenueModules } from '../modules'
 import { type OrderingSettings, WEEKDAYS } from '../ordering-settings'
 import { localInstant, serviceDate } from '../service-day'
@@ -326,15 +327,31 @@ export interface ReceiverRule {
   readonly reminder: {
     readonly afterMs: number
     readonly max: number
-    /** Push only: the reminder goes to the venue's owners, not to every ticked account. */
-    readonly ownersOnly: boolean
+    /** Push only: the reminder asks this permission, in place of the kind's own. */
+    readonly asks?: VenueKey
   } | null
-  /** Push only: every message of the kind goes to the venue's owners only (money, #111). */
-  readonly ownersOnly?: boolean
+  /** Push only: every message of the kind asks this permission, in place of the kind's own. */
+  readonly asks?: VenueKey
 }
+
+/**
+ * What the money alerts ask of the phones they ring (#1275): a permission of their own, which the
+ * roles Restro ships for running a venue have ticked and a club may tick for any other.
+ */
+const MONEY_PUSH = 'payments.alerts' satisfies VenueKey
 
 /** The rules of one kind. */
 export interface KindRule {
+  /**
+   * The one permission the kind is for (#1275): who holds it sees the alert in Tonight, may close it
+   * where it has a Done, and may be rung by it. Null: only Restro's team is told.
+   */
+  readonly permission: VenueKey | null
+  /**
+   * Rings only people switched on in the Alerts settings. Any other kind rings everybody who holds
+   * its permission when nobody switched on does, so the list never silences it for a venue.
+   */
+  readonly listedOnly?: boolean
   readonly push: ReceiverRule | null
   readonly venueTelegram: ReceiverRule | null
   readonly team: ReceiverRule | null
@@ -397,13 +414,13 @@ const teamDigest = (): ReceiverRule => ({ firstDelayMs: 0, minGapMs: 10 * MINUTE
 /** How often a money alert is repeated until a person closes it (D122 §7). */
 export const MONEY_REPEAT_MS = 5 * MINUTE
 
-const moneyRepeat = (ownersOnly: boolean): NonNullable<ReceiverRule['reminder']> => ({
+const moneyRepeat: NonNullable<ReceiverRule['reminder']> = {
   afterMs: MONEY_REPEAT_MS,
   max: Number.POSITIVE_INFINITY,
-  ownersOnly,
-})
+}
 
 const NOBODY: KindRule = {
+  permission: null,
   push: null,
   venueTelegram: null,
   team: null,
@@ -414,28 +431,31 @@ const NOBODY: KindRule = {
   outsideServiceHours: false,
 }
 
-const staffMoney = (rule: Partial<KindRule> = {}): KindRule => ({
+const staffMoney = (rule: Pick<KindRule, 'permission'> & Partial<KindRule>): KindRule => ({
   ...NOBODY,
   outsideServiceHours: true,
   untilDone: true,
-  push: staffPush(moneyRepeat(false)),
-  venueTelegram: { ...venueGroup, reminder: moneyRepeat(false) },
+  push: staffPush(moneyRepeat),
+  venueTelegram: { ...venueGroup, reminder: moneyRepeat },
   team: teamDigest(),
   ...rule,
 })
 
-const ownersMoney: KindRule = {
+/** Money of a closed bill: rings those who hold the money alerts' own permission, until it is done. */
+const ringsMoney: KindRule = {
   ...NOBODY,
+  permission: 'payments.todo_see',
   outsideServiceHours: true,
   untilDone: true,
-  push: { firstDelayMs: 0, minGapMs: 0, reminder: moneyRepeat(true), ownersOnly: true },
+  push: { firstDelayMs: 0, minGapMs: 0, reminder: moneyRepeat, asks: MONEY_PUSH },
   team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
 }
 
-/** Told once to the venue's owners and Restro's team (D181's two prepayment signals). */
-const ownersOnce: KindRule = {
+/** The same people told once, and Restro's team (D181's prepayment signals). */
+const ringsMoneyOnce: KindRule = {
   ...NOBODY,
-  push: { firstDelayMs: 0, minGapMs: 0, reminder: null, ownersOnly: true },
+  permission: 'payments.todo_see',
+  push: { firstDelayMs: 0, minGapMs: 0, reminder: null, asks: MONEY_PUSH },
   team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
 }
 
@@ -445,10 +465,11 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // minute at most, with one reminder after 10 minutes if no one acted (D120).
   [ORDER_UNCONFIRMED_KIND]: {
     ...NOBODY,
+    permission: 'calls.see',
     push: {
       firstDelayMs: 10_000,
       minGapMs: MINUTE,
-      reminder: { afterMs: 10 * MINUTE, max: 1, ownersOnly: false },
+      reminder: { afterMs: 10 * MINUTE, max: 1 },
     },
     venueTelegram: { ...venueGroup, firstDelayMs: 10_000 },
     team: teamDigest(),
@@ -457,12 +478,14 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // minutes for owners, the Restro team hourly and 3 at most (D120).
   [PAUSED_KIND]: {
     ...NOBODY,
-    push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
+    permission: 'calls.see',
+    listedOnly: true,
+    push: staffPush({ afterMs: 60 * MINUTE, max: 1, asks: MONEY_PUSH }),
     venueTelegram: venueGroup,
     team: {
       firstDelayMs: 0,
       minGapMs: 0,
-      reminder: { afterMs: 60 * MINUTE, max: 3, ownersOnly: false },
+      reminder: { afterMs: 60 * MINUTE, max: 3 },
     },
     back: true,
     backAfterMs: 10 * MINUTE,
@@ -470,6 +493,7 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   },
   [PRE_OPENING_KIND]: {
     ...NOBODY,
+    permission: 'calls.see',
     push: staffPush(),
     venueTelegram: venueGroup,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
@@ -480,6 +504,7 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // already live. No reminder: it is a notice to check the menu, never a hold, and Done closes it.
   [MENU_CHANGED_A_LOT_KIND]: {
     ...NOBODY,
+    permission: 'calls.see',
     push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     venueTelegram: venueGroup,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
@@ -489,11 +514,13 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // hour (a reading runs whenever the POS is reachable), once; a person presses Done.
   [FLOOR_TABLES_NEW_KIND]: {
     ...NOBODY,
+    permission: 'tables.payment_table',
     push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     outsideServiceHours: true,
   },
   [FLOOR_TABLES_GONE_KIND]: {
     ...NOBODY,
+    permission: 'tables.pos_tables',
     push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     outsideServiceHours: true,
   },
@@ -572,7 +599,7 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     team: {
       firstDelayMs: 0,
       minGapMs: 0,
-      reminder: { afterMs: 60 * MINUTE, max: 3, ownersOnly: false },
+      reminder: { afterMs: 60 * MINUTE, max: 3 },
     },
     closesItself: true,
     outsideServiceHours: true,
@@ -582,6 +609,7 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // reminder, and no time is promised to the guest anywhere (row 1.18).
   [SONG_REPORT_KIND]: {
     ...NOBODY,
+    permission: 'songs.see',
     push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     venueTelegram: venueGroup,
     closesByAnswer: true,
@@ -590,44 +618,49 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // The last guests pay as the venue closes, so it is told outside service hours too.
   [BILL_TO_CLOSE_KIND]: {
     ...NOBODY,
+    permission: 'calls.see',
     push: staffPush(),
     venueTelegram: venueGroup,
     outsideServiceHours: true,
     keptPastDay: true,
   },
   // Tonight is told about stock (#80); a phone is not.
-  [OUT_OF_STOCK_KIND]: NOBODY,
+  [OUT_OF_STOCK_KIND]: { ...NOBODY, permission: 'calls.see' },
   // Money the staff must act on (#111): an unconfirmed close (asked again when the items are not
   // back, #153), stuck lines and a stopped payment. D122 §7 over D120: outside quiet hours too, and
   // repeated every 5 minutes until Done (the two questions until they are answered, never Done).
-  [PAYMENT_UNCONFIRMED_KIND]: staffMoney({ closesByAnswer: true }),
-  [PAYMENT_LINES_NOT_BACK_KIND]: staffMoney({ closesByAnswer: true }),
-  [PAYMENT_STRANDED_KIND]: staffMoney(),
-  [PAYMENT_CHECK_FAILED_KIND]: staffMoney(),
+  [PAYMENT_UNCONFIRMED_KIND]: staffMoney({ permission: 'payments.todo_see', closesByAnswer: true }),
+  [PAYMENT_LINES_NOT_BACK_KIND]: staffMoney({
+    permission: 'payments.todo_see',
+    closesByAnswer: true,
+  }),
+  [PAYMENT_STRANDED_KIND]: staffMoney({ permission: 'calls.see' }),
+  [PAYMENT_CHECK_FAILED_KIND]: staffMoney({ permission: 'calls.see' }),
   // A capture that failed is the owners' (the money of a closed bill): pushed to them at once and
   // repeated as every money alert is; the Restro team is told once; not the venue's group. A hold
   // that ran out unanswered and a hold the provider would not release are told the same way (#112).
-  [PAYMENT_CAPTURE_FAILED_KIND]: ownersMoney,
-  [PAYMENT_HOLD_EXPIRED_KIND]: ownersMoney,
+  [PAYMENT_CAPTURE_FAILED_KIND]: ringsMoney,
+  [PAYMENT_HOLD_EXPIRED_KIND]: ringsMoney,
   // The refused release closes by itself when the bank drops the hold (`payment.expired`), and
   // those told it began are then told it is released (#1060); the owners may still press Done.
-  [PAYMENT_RELEASE_REFUSED_KIND]: { ...ownersMoney, resolvedNotice: true },
+  [PAYMENT_RELEASE_REFUSED_KIND]: { ...ringsMoney, resolvedNotice: true },
   // Paying paused (#112) is told as an ordering pause is, to the ticked accounts (owners and
   // managers, D127 3.8) and the team; not the venue's group, since ordering goes on.
   [PAYING_PAUSED_KIND]: {
     ...NOBODY,
-    push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
+    permission: 'payments.todo_see',
+    push: staffPush({ afterMs: 60 * MINUTE, max: 1, asks: MONEY_PUSH }),
     team: {
       firstDelayMs: 0,
       minGapMs: 0,
-      reminder: { afterMs: 60 * MINUTE, max: 3, ownersOnly: false },
+      reminder: { afterMs: 60 * MINUTE, max: 3 },
     },
     back: true,
     backAfterMs: 10 * MINUTE,
     closesItself: true,
   },
   // Lost access to the venue's payment account (#109; D125 2.4): paying is paused, so owners and
-  // managers (who hold `money.follow_up`) are pushed at once and the owners are reminded after an
+  // managers (who hold `payments.todo_see`) are pushed at once and the owners are reminded after an
   // hour; the venue's group and the Restro team are told once. Its words carry no amounts.
   // A refund and a dispute are paperwork with a deadline in days, never minutes (decision log
   // 5.3, 5.11): the venue's group is told once, with no reminder. The alert closes when the storno
@@ -638,44 +671,52 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // (`quietReceivers`).
   [PAYMENT_REFUNDED_KIND]: {
     ...NOBODY,
+    permission: 'payments.todo_see',
     outsideServiceHours: true,
-    push: { firstDelayMs: 0, minGapMs: 0, reminder: null, ownersOnly: true },
+    push: { firstDelayMs: 0, minGapMs: 0, reminder: null, asks: MONEY_PUSH },
     venueTelegram: venueGroup,
   },
   // The alarm and the stray-refund stop over Restro's own refunds (148). Not money alerts of D122 §7
   // (those seven are about one card payment): they are told as a pause of paying is, to the ticked
-  // accounts (owners and managers hold `money.follow_up`) and the team once, with a reminder to the
+  // accounts (owners and managers hold `payments.todo_see`) and the team once, with a reminder to the
   // owners after an hour. The stop closes when Restro's team switches the route on, and is told at
   // any hour (#503): the nightly read may find the stray refund after closing, and the stop is then
   // the owners' only push about it (the refund's own alert stays quiet, `quietReceivers`).
   [PAYMENT_REFUND_ALARM_KIND]: {
     ...NOBODY,
-    push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
+    permission: 'payments.todo_see',
+    push: staffPush({ afterMs: 60 * MINUTE, max: 1, asks: MONEY_PUSH }),
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
   },
   [PAYMENT_REFUND_ROUTE_OFF_KIND]: {
     ...NOBODY,
+    permission: 'payments.todo_see',
     closesItself: true,
     // Switched back on by Restro's team only: the owners told "off" are told "back on" (#1081).
     resolvedByRestro: true,
     outsideServiceHours: true,
-    push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
+    push: staffPush({ afterMs: 60 * MINUTE, max: 1, asks: MONEY_PUSH }),
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
   },
   // A prepayment taken off a bill (D181) that the closed bill does not prove, or that was refunded
   // in the provider's dashboard or disputed by the guest's bank meanwhile: a signal for the owners
   // to look, pushed to them once, and the team once. None blocks anything; a person presses Done
   // once they have looked.
-  [PREPAYMENT_DEDUCTION_UNPROVEN_KIND]: ownersOnce,
-  [PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND]: ownersOnce,
-  [PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND]: ownersOnce,
-  [PAYMENT_DISPUTED_KIND]: { ...NOBODY, venueTelegram: venueGroup },
+  [PREPAYMENT_DEDUCTION_UNPROVEN_KIND]: ringsMoneyOnce,
+  [PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND]: ringsMoneyOnce,
+  [PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND]: ringsMoneyOnce,
+  [PAYMENT_DISPUTED_KIND]: {
+    ...NOBODY,
+    permission: 'payments.todo_see',
+    venueTelegram: venueGroup,
+  },
   [PAYMENT_ACCOUNT_LOST_KIND]: {
     ...NOBODY,
+    permission: 'payments.todo_see',
     // It is a pause of paying: it ends when the reconnection lifts it, so nobody presses Done and the
     // day's close leaves it open (#162).
     closesItself: true,
-    push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
+    push: staffPush({ afterMs: 60 * MINUTE, max: 1, asks: MONEY_PUSH }),
     venueTelegram: venueGroup,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
   },
@@ -683,8 +724,9 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // with the reads' answers, so this one does not reach it. Both end when the access works again.
   [PAYMENT_ACCESS_REFUSED_KIND]: {
     ...NOBODY,
+    permission: 'payments.todo_see',
     closesItself: true,
-    push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
+    push: staffPush({ afterMs: 60 * MINUTE, max: 1, asks: MONEY_PUSH }),
     venueTelegram: venueGroup,
   },
   // At once and at any hour: a booking's payment is refused by day too, while the venue is closed.
@@ -764,7 +806,22 @@ export function ruleOf(kind: string, audience: 'venue' | 'restro'): KindRule {
   if (known !== undefined) return known
   return audience === 'restro'
     ? { ...NOBODY, team: teamDigest() }
-    : { ...NOBODY, push: staffPush(), venueTelegram: venueGroup, team: teamDigest() }
+    : {
+        ...NOBODY,
+        permission: 'calls.see',
+        push: staffPush(),
+        venueTelegram: venueGroup,
+        team: teamDigest(),
+      }
+}
+
+/**
+ * The permission an alert is for, by its kind; null for one only Restro's team is told of. Every
+ * reader decides by this, never by the row: what a row says (`alerts.permission`) is what its kind
+ * asked when it was raised, in the words of before the new list.
+ */
+export function alertPermission(kind: string, audience: 'venue' | 'restro'): VenueKey | null {
+  return audience === 'restro' ? null : ruleOf(kind, audience).permission
 }
 
 /** The venue's service hours on the service day of an instant. */

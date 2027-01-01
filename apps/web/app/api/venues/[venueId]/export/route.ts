@@ -5,8 +5,7 @@
 // module; our ids only, no POS id and no guest data). The tenant is the signed-in person's
 // organisation, never the request's; a venue of another organisation, a made-up id and a venue
 // with Ordering off (D155) answer 404 alike. Only somebody with `records.export` gets a file
-// (403 otherwise): today, a role holding `log.view` and `night.view_full`. A range wider than what
-// the venue still holds downloads what is held.
+// (403 otherwise). A range wider than what the venue still holds downloads what is held.
 import { CURRENCIES, type Currency, idSchema } from '@restro/core'
 import { nightCsv, readExportDays } from '@restro/core/service'
 import { getLocale, getTranslations } from 'next-intl/server'
@@ -17,7 +16,6 @@ import { type Refusal, route } from '@/server/action'
 import { getPool } from '@/server/db'
 import { logExportRows, sentExportRows } from '@/server/tonight/export-csv'
 import { loadLog, loadSentOrders, type NightScope } from '@/server/tonight/night-load'
-import { getVenue } from '@/server/venues'
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
@@ -56,10 +54,9 @@ export const GET = route(
     refused,
     event: 'tonight_export_csv_failed',
   },
-  async ({ input: { venueId, kind, from, to }, person: { organization }, actor }) => {
-    const venue = await getVenue(organization.id, venueId)
+  async ({ input: { kind, from, to }, can, person: { organization }, actor, venue }) => {
     if (!venue) return refused(['venue_missing'])
-    const read = await readExportDays(getPool(), {
+    const read = await readExportDays(getPool(), can, {
       tenantId: organization.id,
       venueId: venue.id,
       actor,
