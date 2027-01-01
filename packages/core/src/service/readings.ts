@@ -31,13 +31,14 @@ import {
   fieldValues,
   nodes,
   pauses,
+  paymentLines,
   payments,
   publishPointers,
   sittings,
   snapshots,
   sourceLinks,
 } from '@restro/db'
-import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, exists, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { resolveRoutesIn } from '../apply/menu-routes'
@@ -219,15 +220,36 @@ async function lineItems(
 
 /**
  * True while some of the sitting's lines sit on a payment table (part 2's hook), or a payment is
- * closing the whole bill on the guests' own table (D221): the visit ends once that is over.
+ * closing the whole bill on the guests' own table (D221): the visit ends once that is over. One
+ * payment for linked tables belongs to the visit it was started in, and its lines name every table
+ * they came from: each of those tables' visits waits for it.
  */
-async function onPaymentTable(stx: ServiceTx, sittingId: string): Promise<boolean> {
+async function onPaymentTable(
+  stx: ServiceTx,
+  sitting: Pick<typeof sittings.$inferSelect, 'id' | 'tableId' | 'openedAt'>,
+): Promise<boolean> {
   const [held] = await stx.tx
     .select({ id: payments.id })
     .from(payments)
     .where(
       and(
-        eq(payments.sittingId, sittingId),
+        or(
+          eq(payments.sittingId, sitting.id),
+          and(
+            gte(payments.createdAt, sitting.openedAt),
+            exists(
+              stx.tx
+                .select({ paymentId: paymentLines.paymentId })
+                .from(paymentLines)
+                .where(
+                  and(
+                    eq(paymentLines.paymentId, payments.id),
+                    eq(paymentLines.tableId, sitting.tableId),
+                  ),
+                ),
+            ),
+          ),
+        ),
         or(
           isNotNull(payments.paymentTableId),
           and(inArray(payments.state, ['isolated', 'checked', 'closed']), tookWholeBill(stx.tx)),
@@ -505,7 +527,7 @@ export function recordReading() {
         complete: true,
         hadBillLines: sitting.hadBillLines,
         bills,
-        onPaymentTable: sitting.hadBillLines && (await onPaymentTable(stx, sitting.id)),
+        onPaymentTable: sitting.hadBillLines && (await onPaymentTable(stx, sitting)),
         held,
       })
       // Said only once a reading shows the bill gone, and never where the POS refused the last try.

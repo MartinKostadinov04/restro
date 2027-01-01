@@ -12,6 +12,8 @@
     "repeatSafeAdd": true,
     "receiptNumberOnClose": true,
     "readClosedBills": true,
+    "closeRefusesChangedBill": true,
+    "severalPaymentsPerClose": true,
     "tipAsLine": true,
     "rateLimit": {
       "concurrent": 8,

@@ -140,6 +140,15 @@ describe('answering a payment question', () => {
     expect(queuePaymentStep).toHaveBeenCalledTimes(1)
   })
 
+  it('takes "Paid twice" (D221)', async () => {
+    runTableCommand.mockResolvedValueOnce({
+      ok: true,
+      details: { paymentId: PAYMENT, state: 'unconfirmed', changed: true, answer: 'paid_twice' },
+    })
+    expect((await answerPaymentAction({ ...input, answer: 'paid_twice' })).ok).toBe(true)
+    expect(runTableCommand.mock.calls[0]?.[1]).toMatchObject({ answer: 'paid_twice' })
+  })
+
   it('queues nothing when someone answered first', async () => {
     runTableCommand.mockResolvedValueOnce({
       ok: false,
@@ -165,7 +174,7 @@ describe('answering a payment question', () => {
     expect((await answerPaymentAction(input)).ok).toBe(true)
   })
 
-  it('refuses an answer that is not one of the four, before any command', async () => {
+  it('refuses an answer that is none of them, before any command', async () => {
     expect(await answerPaymentAction({ ...input, answer: 'maybe' })).toEqual({
       ok: false,
       error: 'invalid',

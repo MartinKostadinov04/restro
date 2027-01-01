@@ -163,9 +163,32 @@ describe('a tag without a name in a language of the menu (D220)', () => {
     expect(actions.updateTagAction).toHaveBeenCalledWith({
       venueId: VENUE,
       id: ids.signature,
-      label: { en_US: 'BBQ', bg_BG: 'BBQ' },
+      // Not the removed language's: the server takes names in the languages on the list alone.
+      label: { bg_BG: 'BBQ' },
     })
     saved()
+  })
+
+  it('is renamed and undone without the name it has in a language that was removed', async () => {
+    const { user, data, ids, serverNow } = setup({
+      made: withLabel({ bg_BG: 'Веган', en_US: 'Vegan', de_DE: 'Veganes' }),
+    })
+    await user.click(screen.getByTestId('tag-pencil'))
+    const field = screen.getByTestId('tag-rename-input')
+    await user.clear(field)
+    await user.type(field, 'Plant based{Enter}')
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    const label = { bg_BG: 'Веган', en_US: 'Plant based', de_DE: 'Veganes' }
+    const tags = data.tags.map((tag) => (tag.id === ids.signature ? { ...tag, label } : tag))
+    serverNow({ ...data, tags })
+    undo()
+    await waitFor(() => expect(actions.updateTagAction).toHaveBeenCalledTimes(2))
+    const labels = vi.mocked(actions.updateTagAction).mock.calls.map(([sent]) => sent)
+    expect(labels).toMatchObject([
+      { label: { bg_BG: 'Веган', en_US: 'Plant based' } },
+      { label: { bg_BG: 'Веган', en_US: 'Vegan' } },
+    ])
+    expect(JSON.stringify(labels)).not.toContain('de_DE')
   })
 
   it('has nothing to write when a name in the language on screen is saved unchanged', async () => {

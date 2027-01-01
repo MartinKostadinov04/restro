@@ -36,6 +36,7 @@ import {
   type Tag,
   type TagColor,
   TagColorSchema,
+  tagLanguagesOf,
   tagsNamed,
 } from '../tags'
 import { type ApplyResult, applyInTransaction, requireVenue } from './apply'
@@ -162,8 +163,7 @@ async function inVenue<R = TagWriteResult>(
     await requireAt(tx, authority, 'menu.tags_edit', venueId)
     // Every language on the venue's list, from the one source every workflow uses (D77, D218): a
     // translation is written before guests see the language.
-    const languages = venueLanguages(locked.venue)
-    return run(tx, { defaultLocale: languages.main, enabledLocales: languages.listed })
+    return run(tx, tagLanguagesOf(venueLanguages(locked.venue)))
   })
 }
 

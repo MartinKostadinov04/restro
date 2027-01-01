@@ -44,7 +44,7 @@ import { copyAsks } from './check'
 import { readMenuDocument } from './load-document'
 import { lockTenantDocument } from './lock'
 import { adoptLiveMenu, insertMenuRow, venueMenuOrder } from './menu-rows'
-import { NOT_COPIED_FIELDS } from './needs'
+import { isNotCopied } from './needs'
 import { placeOf, requireAt } from './place-check'
 import type { PublishOwedJobs } from './publish'
 import { type PublishStateProof, placeOfPublishing } from './publish-proof'
@@ -610,7 +610,7 @@ export async function importMenu(
         for (const value of doc.values) {
           if (value.nodeId !== from || !value.valid) continue
           if (value.layer !== 'manual' || value.scope !== 'master') continue
-          if (NOT_COPIED_FIELDS.has(value.fieldKey)) continue
+          if (isNotCopied(value.fieldKey)) continue
           ops.push({
             op: 'setField',
             node: { id: to },

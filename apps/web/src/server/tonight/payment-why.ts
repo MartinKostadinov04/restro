@@ -93,6 +93,8 @@ export const TABLE_WHY = {
   not_on_till: word('pr_not_on_till'),
   share_refunded: word('pw_share_refunded'),
   share_short: word('pw_share_short'),
+  /** A manager's answer (D221): the same words as in the Log. */
+  paid_twice: word('lg_pay_paid_twice'),
 } as const satisfies Record<PaymentEndReason, WhyWord | null>
 
 /**

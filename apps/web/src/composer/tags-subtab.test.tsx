@@ -28,7 +28,7 @@ vi.mock('next-intl/server', () => ({
 // The proof the page's reads ask for; who gets it is `composer/access`'s to say, not this test's.
 vi.mock('@/server/composer/access', () => ({
   menuToShow: async () => ({}),
-  menuKeysToShow: async () => ['menu.tags_edit', 'menu.item_tags'],
+  menuKeysToShow: async () => listed.held,
 }))
 vi.mock('@/server/db', () => ({ getPool: () => ({}) }))
 vi.mock('@/server/till-label', () => ({
@@ -40,7 +40,19 @@ vi.mock('./studio-reads', () => ({
   studioDocument: vi.fn(),
 }))
 const TAG = 'tg_0123456789ABCDEFGHIJKL'
+const KEY = `attr_${'a'.repeat(24)}`
+const listed = vi.hoisted(() => ({
+  attributes: [] as unknown[],
+  waiting: [] as string[],
+  held: ['menu.tags_edit', 'menu.item_tags'],
+}))
+vi.mock('./attribute-actions', () => ({
+  moveAttributeAction: vi.fn(),
+  updateAttributeAction: vi.fn(async () => ({ ok: true })),
+}))
 vi.mock('@restro/core/apply', () => ({
+  attributesWaiting: async () => new Set(listed.waiting),
+  listAttributes: async () => listed.attributes,
   listTags: async () => [
     { id: TAG, label: { bg_BG: 'Фирмено' }, color: 'accent', archived: false },
   ],
@@ -85,6 +97,34 @@ describe('a language guests do not see', () => {
     })
     expect(within(screen.getByTestId('tag-row')).getByTestId('tag-gap').textContent).toBe(
       'Not translated into German',
+    )
+  })
+})
+
+describe('the venue’s attributes', () => {
+  const attribute = { key: KEY, label: { bg_BG: 'Държава' }, guestsSee: true, sortKey: 'a' }
+
+  it('stand under the tags, each list changed by its own permission', async () => {
+    listed.attributes = [attribute]
+    const view = renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue }), {
+      locale: 'en',
+    })
+    expect(screen.getByTestId('attribute-row').textContent).toContain('On 0 items')
+    expect(screen.getByTestId('tag-pencil')).toBeTruthy()
+    expect(screen.queryByTestId('attribute-pencil')).toBeNull()
+    view.unmount()
+    listed.held = ['menu.attributes_edit']
+    renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue }), { locale: 'en' })
+    expect(screen.queryByTestId('tag-pencil')).toBeNull()
+    expect(screen.getByTestId('attribute-pencil')).toBeTruthy()
+  })
+
+  it('say as the page opens that one waits for the next publish', async () => {
+    listed.attributes = [{ ...attribute, guestsSee: false }]
+    listed.waiting = [KEY]
+    renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue }), { locale: 'en' })
+    expect(screen.getByTestId('attribute-after-publish').textContent).toBe(
+      'Guests will see the change after you publish.',
     )
   })
 })

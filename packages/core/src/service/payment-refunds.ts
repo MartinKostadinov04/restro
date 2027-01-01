@@ -33,8 +33,10 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor } from '../money'
+import { closeAlertRows, openAlertsOf } from './alert-rows'
 import { PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
+import { paidTwice } from './paid-twice'
 import { type Locked, lockAccountRow, lockRoute, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf } from './payment-kind'
 import { failedRefundSeen, failedRefundStanding } from './payment-todos'
@@ -163,54 +165,6 @@ export async function lockRefundRoute(
 /** A table's kind of payment, which its route locks whole. */
 function isTableKind(kind: string): boolean {
   return (TABLE_PAYMENT_KINDS as readonly string[]).includes(kind)
-}
-
-/** Closes the open alerts of a payment of these ids, as an answer would (no Done button). */
-export async function closeAlertRows(
-  stx: ServiceTx,
-  rows: readonly { readonly id: string }[],
-): Promise<void> {
-  if (rows.length === 0) return
-  await stx.tx
-    .update(alerts)
-    .set({
-      doneAt: sql`now()`,
-      doneBy: stx.provenance.actor,
-      via: stx.via,
-      nextRepeatAt: null,
-      ...stx.provenance,
-      updatedAt: sql`now()`,
-    })
-    .where(
-      and(
-        inArray(
-          alerts.id,
-          rows.map((row) => row.id),
-        ),
-        isNull(alerts.doneAt),
-      ),
-    )
-}
-
-/** The open alerts of a kind about a payment, optionally of one refund. Locked by `lockRoute`. */
-export async function openAlertsOf(
-  stx: ServiceTx,
-  paymentId: string,
-  kind: string,
-  refund?: string,
-): Promise<readonly { readonly id: string }[]> {
-  return stx.tx
-    .select({ id: alerts.id })
-    .from(alerts)
-    .where(
-      and(
-        eq(alerts.venueId, stx.venueId),
-        eq(alerts.kind, kind),
-        eq(alerts.subjectId, paymentId),
-        isNull(alerts.doneAt),
-        refund === undefined ? undefined : sql`${alerts.details} ->> 'refundId' = ${refund}`,
-      ),
-    )
 }
 
 /** The most refunds one reading carries: a provider's list stops well before it. */
@@ -852,12 +806,16 @@ async function addRefundRow(
   return id
 }
 
-/** `noReceiptFor` the card of a refund; false for a refund of no card. */
+/**
+ * `noReceiptFor` the card of a refund; false for a refund of no card. True for every refund of a
+ * payment answered "Paid twice": the receipt is for the other payment.
+ */
 export async function noReceiptOf(
   stx: ServiceTx,
   payment: RefundPayment,
   holdId: string | null,
 ): Promise<boolean> {
+  if (paidTwice(payment)) return true
   if (holdId === null) return false
   const [hold] = await stx.tx
     .select({ state: paymentHolds.state, reason: paymentHolds.reason })

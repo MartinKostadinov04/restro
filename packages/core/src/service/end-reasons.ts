@@ -75,6 +75,7 @@ export const PAYMENT_END_REASONS = [
   'not_on_till',
   'share_refunded',
   'share_short',
+  'paid_twice',
 ] as const
 export type PaymentEndReason = (typeof PAYMENT_END_REASONS)[number]
 

@@ -9,7 +9,7 @@ import { withTenantWrite } from '@restro/db/write'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import { type ChangeSet, ChangeSetSchema } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -19,6 +19,7 @@ import { resolve } from '../resolve'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
 import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
+import { findOrCreateAttribute, listAttributes } from './attributes'
 import { loadMenuDocument } from './load-document'
 import type { ProvisionedMenu } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
@@ -309,6 +310,31 @@ describe.skipIf(!hasDatabase)('a text typed by staff stays (as the restro_app ro
       text: { bg_BG: 'Супа', de_DE: 'Tagessuppe' },
       marked: true,
     })
+  })
+
+  it('no read of the POS touches an attribute or its value (#1447)', async () => {
+    const edit = seedAuthority(tenant, 'edit', { venueId })
+    const label = { bg_BG: 'Регион' }
+    const made = await findOrCreateAttribute(app, edit, { venueId, label, guestsSee: true })
+    if (!made.ok) throw new Error(made.reason)
+    const { key } = made.attribute
+    const value = { bg_BG: 'Мелник', en_US: 'Melnik' }
+    const typed = ChangeSetSchema.parse({
+      ...{ id: newId('cs'), source: 'manual', jobId: newId('jb'), actor: staff },
+      ...{ observedAt: new Date().toISOString(), ops: [ours('item', key, 'manual', value)] },
+    }) as ChangeSet
+    expect((await apply(app, tenant, typed, edit)).rejected).toEqual([])
+
+    await read('item', 'name', { bg_BG: 'Нова супа', en_US: 'New soup' })
+    await read('item', 'description', { bg_BG: 'От ПОС' })
+    await run(pos, [
+      { op: 'setNodeStatus', node: { link: link('item') }, status: 'hidden' },
+      { op: 'setNodeStatus', node: { link: link('item') }, status: 'active' },
+    ])
+    expect(await rowsOf('item', key)).toMatchObject([{ layer: 'manual', value, actor: staff }])
+    expect(await listAttributes(app, seedCan('menu.see', tenant, venueId))).toEqual([
+      made.attribute,
+    ])
   })
 
   it('an item that loses its POS link reads the same in every language', async () => {

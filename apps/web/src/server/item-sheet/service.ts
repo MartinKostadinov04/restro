@@ -10,12 +10,16 @@
 
 import { ADMIN_URL_TTL_SECONDS, type AssetStore } from '@restro/assets'
 import {
+  type Attribute,
+  attributeField,
   type Can,
   type ChangeSet,
   canonicalJson,
   combineField,
   FIELD_TYPES,
   type FieldDefinition,
+  hasTextIn,
+  isAttributeKey,
   isLocale,
   isTillSource,
   type Layer,
@@ -36,6 +40,7 @@ import {
   tillTextShown,
   VENUE_MENU_TEMPLATE,
   venueLanguages,
+  venueTemplate,
 } from '@restro/core'
 import type { Authority } from '@restro/core/apply'
 import {
@@ -44,11 +49,12 @@ import {
   apply,
   claimStoredAssets,
   ItemNotFoundError,
+  listAttributes,
   loadItemDocument,
 } from '@restro/core/apply'
 import { payFirstPossibleAt } from '@restro/core/service'
 import { assets, type DbPool, events, venues, withTenant } from '@restro/db'
-import { and, desc, eq, isNull, lt } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, lt, notLike, or } from 'drizzle-orm'
 import { setItemHiddenOps } from '@/composer/ops'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
 import { liveMenuOf, menuInUse } from '@/server/composer/menu'
@@ -126,7 +132,12 @@ export interface SheetServices {
   readonly userNames?: (userIds: readonly string[]) => Promise<ReadonlyMap<string, string>>
 }
 
-const ITEM_FIELDS = VENUE_MENU_TEMPLATE.nodeTypes.item?.fields ?? []
+const FIXED_FIELDS = VENUE_MENU_TEMPLATE.nodeTypes.item?.fields ?? []
+/** The fields of an item at a venue: those every venue has, then its own attributes (#1447). */
+const fieldsWith = (attributes: readonly Attribute[]): readonly FieldDefinition[] => [
+  ...FIXED_FIELDS,
+  ...attributes.map(attributeField),
+]
 const HISTORY_PAGE_SIZE = 20
 
 function isBlank(text: string | undefined | null): boolean {
@@ -147,6 +158,10 @@ interface ItemState {
   readonly locales: readonly Locale[]
   /** The languages guests see, the main one first: what a missing text is reported for. */
   readonly shownLocales: readonly Locale[]
+  /** The venue's own attributes, in its order. */
+  readonly attributes: readonly Attribute[]
+  /** Every field an item of this venue has: one that is not here is never written. */
+  readonly fields: readonly FieldDefinition[]
   readonly doc: Awaited<ReturnType<typeof loadItemDocument>>
   readonly item: ResolvedItem
   /** The item has a till link (source `till:<integration>`), in any state. */
@@ -185,8 +200,9 @@ async function readState(scope: SheetScope): Promise<ItemState | null> {
   }
   const venueScope = `venue:${venue.id}` as const
   const languages = venueLanguages(venue)
+  const attributes = await listAttributes(pool, scope.see)
   const now = new Date()
-  const resolved = resolve(VENUE_MENU_TEMPLATE, doc, {
+  const resolved = resolve(venueTemplate(attributes), doc, {
     venueScope,
     // Tonight's sold-out marks count, and no earlier evening's (D46): the editions of the live menu.
     edition: liveEditions(venue.id, serviceDate(now, venue.timezone, venue.serviceDayEndsAt)),
@@ -212,6 +228,8 @@ async function readState(scope: SheetScope): Promise<ItemState | null> {
     venueScope,
     locales: languages.listed,
     shownLocales: languages.shown,
+    attributes,
+    fields: fieldsWith(attributes),
     doc,
     item,
     linked: tillLinks.length > 0,
@@ -314,6 +332,9 @@ function buildField(state: ItemState, itemId: string, definition: FieldDefinitio
   }
 }
 
+const isStaffAttribute = ({ key, visibility }: FieldDefinition) =>
+  isAttributeKey(key) && visibility === 'internal'
+
 function buildTranslations(
   state: ItemState,
   itemId: string,
@@ -339,7 +360,8 @@ function buildTranslations(
           provenance: field.localeProvenance?.[locale] ?? 'none',
           ourText: ours[locale] ?? null,
           editable: !heldByTill(context, locale),
-          missing: text === null,
+          // Guests never see what only staff do, so it lacks no language.
+          missing: text === null && !isStaffAttribute(definition),
           review: reviews.has(`${definition.key}:${locale}`),
         }
       }
@@ -417,9 +439,9 @@ export async function loadItemSheet(
     payFirstPossibleAt(tx, scope.venueId),
   )
   const payFirstDefault = payFirst ? readPayFirstSettings(state.venue.settings).itemMode : null
-  const fields = ITEM_FIELDS.filter(
-    (definition) => payFirst || definition.key !== 'payment_mode',
-  ).map((definition) => buildField(state, scope.itemId, definition))
+  const fields = state.fields
+    .filter((definition) => payFirst || definition.key !== 'payment_mode')
+    .map((definition) => buildField(state, scope.itemId, definition))
   return {
     itemId: scope.itemId,
     venueId: scope.venueId,
@@ -430,6 +452,7 @@ export async function loadItemSheet(
     revision: state.revision,
     defaultLocale: state.locales[0] ?? 'bg_BG',
     enabledLocales: state.locales,
+    shownLocales: state.shownLocales,
     currency: state.venue.currency,
     timezone: state.venue.timezone,
     visible: state.item.visible,
@@ -440,12 +463,20 @@ export async function loadItemSheet(
     nameFromTill: state.nameFromTill,
     payFirstDefault,
     fields,
-    issues: state.item.issues.map((issue) => ({
-      code: issue.code,
-      severity: issue.severity,
-      ...(issue.fieldKey !== undefined ? { fieldKey: issue.fieldKey } : {}),
-      ...(issue.locale !== undefined ? { locale: issue.locale } : {}),
+    attributes: state.attributes.map(({ key, label, guestsSee }) => ({
+      key,
+      guestsSee,
+      unnamedIn: guestsSee ? state.shownLocales.filter((locale) => !hasTextIn(label, locale)) : [],
     })),
+    issues: state.item.issues
+      // What an attribute's text lacks is said under the attribute itself.
+      .filter((issue) => !(issue.code === 'V7' && isAttributeKey(issue.fieldKey)))
+      .map((issue) => ({
+        code: issue.code,
+        severity: issue.severity,
+        ...(issue.fieldKey !== undefined ? { fieldKey: issue.fieldKey } : {}),
+        ...(issue.locale !== undefined ? { locale: issue.locale } : {}),
+      })),
     translations: buildTranslations(state, scope.itemId, fields),
     image: await buildImage(state, scope.itemId, fields, scope, services),
   }
@@ -833,7 +864,7 @@ export async function saveItem(
   const ops: ChangeSet['ops'] = []
   const undo: ItemUndoStep[] = []
   for (const fieldKey of new Set(input.edits.map((edit) => edit.fieldKey))) {
-    const definition = ITEM_FIELDS.find((candidate) => candidate.key === fieldKey)
+    const definition = state.fields.find((candidate) => candidate.key === fieldKey)
     if (!definition) return failed('not_found', undefined, fieldKey)
     if (await payModeRefused(scope, fieldKey)) return failed('read_only', undefined, fieldKey)
     const edits = input.edits.filter((edit) => edit.fieldKey === fieldKey)
@@ -917,7 +948,7 @@ export async function undoItemSave(
       })
       continue
     }
-    const definition = ITEM_FIELDS.find((candidate) => candidate.key === fieldKey)
+    const definition = state.fields.find((candidate) => candidate.key === fieldKey)
     if (!definition) return failed('not_found', undefined, fieldKey)
     const context = contextFor(state, scope.itemId, definition)
     if (refusalFor(context) !== null || (await payModeRefused(scope, fieldKey))) {
@@ -951,21 +982,32 @@ function actorOf(actor: string): { kind: HistoryActor['kind']; id: string | null
 
 /**
  * The item's own events, newest first, `HISTORY_PAGE_SIZE` at a time: pass the last `seq` seen as
- * `before` for the next page. Reads the append-only `events` table (rule 2).
+ * `before` for the next page. Reads the append-only `events` table (rule 2). Venues may share an
+ * item, and each has attributes of its own (#1447): only this venue's are in its history.
  */
 export async function loadHistory(
   scope: SheetScope,
   services: SheetServices,
   before?: number,
 ): Promise<HistoryPage> {
+  const attributes = await listAttributes(scope.pool, scope.see)
   const rows = await withTenant(scope.pool, scope.tenantId, (tx) =>
     tx
       .select()
       .from(events)
       .where(
-        before === undefined
-          ? eq(events.nodeId, scope.itemId)
-          : and(eq(events.nodeId, scope.itemId), lt(events.seq, before)),
+        and(
+          eq(events.nodeId, scope.itemId),
+          or(
+            isNull(events.fieldKey),
+            notLike(events.fieldKey, 'attr\\_%'),
+            inArray(
+              events.fieldKey,
+              attributes.map(({ key }) => key),
+            ),
+          ),
+          before === undefined ? undefined : lt(events.seq, before),
+        ),
       )
       .orderBy(desc(events.seq))
       .limit(HISTORY_PAGE_SIZE + 1),
@@ -982,9 +1024,10 @@ export async function loadHistory(
     userIds.length > 0 && services.userNames
       ? await services.userNames(userIds)
       : new Map<string, string>()
+  const fields = fieldsWith(attributes)
   const entries: HistoryEntry[] = page.map((row) => {
     const who = actorOf(row.actor)
-    const definition = ITEM_FIELDS.find((candidate) => candidate.key === row.fieldKey) ?? null
+    const definition = fields.find((candidate) => candidate.key === row.fieldKey) ?? null
     return {
       seq: row.seq,
       at: row.at.toISOString(),

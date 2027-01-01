@@ -124,6 +124,7 @@ export type TableCommand =
         | 'on_till'
         | 'not_on_till'
         | 'close_on_till'
+        | 'paid_twice'
     }
   | { readonly type: 'ordering.pause'; readonly barId: string | null; readonly undo?: UndoToken }
   | { readonly type: 'ordering.lift'; readonly pauseId: string }

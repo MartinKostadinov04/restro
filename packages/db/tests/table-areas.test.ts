@@ -82,6 +82,8 @@ const PINNED_AREAS: Readonly<Record<string, TableArea>> = {
   publish_pointers: 'core',
   item_first_published: 'core',
   tags: 'core',
+  attributes: 'core',
+  option_headings: 'core',
   design_styles: 'core',
   tombstones: 'core',
   purge_log: 'core',

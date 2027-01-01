@@ -8,6 +8,7 @@
 import { DEFAULT_DESIGN, newId, styleValuesOf } from '@restro/core'
 
 import * as composer from '@/composer/actions'
+import * as attributes from '@/composer/attribute-actions'
 import * as paymentMode from '@/composer/payment-mode-actions'
 import * as soldOut from '@/composer/sold-out-actions'
 import * as tags from '@/composer/tag-actions'
@@ -340,6 +341,26 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) => {
       const x = v.venues[0]
       return tags.moveTagAction({ venueId: x.id, id: x.tag, beforeId: null })
+    },
+  },
+  {
+    action: 'updateAttributeAction',
+    call: (v) => {
+      const x = v.venues[0]
+      // Seen by guests from now on: what only staff saw is the worst thing to change.
+      return attributes.updateAttributeAction({
+        venueId: x.id,
+        key: x.attribute,
+        label: { bg_BG: 'attack' },
+        guestsSee: true,
+      })
+    },
+  },
+  {
+    action: 'moveAttributeAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return attributes.moveAttributeAction({ venueId: x.id, key: x.attribute, beforeKey: null })
     },
   },
   {
@@ -2462,6 +2483,44 @@ export const MIXED: readonly Attack[] = [
     call: (v, a) => {
       const m = a.venues[0]
       return tags.moveTagAction({ venueId: m.id, id: m.tag, beforeId: v.venues[0].tag })
+    },
+  },
+  {
+    action: 'updateAttributeAction',
+    call: (v, a) =>
+      attributes.updateAttributeAction({
+        venueId: a.venues[0].id,
+        key: v.venues[0].attribute,
+        label: { bg_BG: 'attack' },
+        guestsSee: true,
+      }),
+  },
+  {
+    action: 'moveAttributeAction',
+    call: (v, a) => {
+      const m = a.venues[0]
+      return attributes.moveAttributeAction({
+        venueId: m.id,
+        key: m.attribute,
+        beforeKey: v.venues[0].attribute,
+      })
+    },
+  },
+  {
+    action: 'saveItemAction',
+    how: "my item, victim's attribute",
+    call: (v, a) => {
+      const m = a.venues[0]
+      return sheet.saveItemAction({
+        target: { venueId: m.id, menuId: m.menu },
+        itemId: m.item,
+        input: {
+          edits: [
+            { kind: 'text', fieldKey: v.venues[0].attribute, locale: 'bg_BG', text: 'attack' },
+          ],
+          loaded: {},
+        },
+      })
     },
   },
   {

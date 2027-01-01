@@ -8,15 +8,20 @@ import {
 } from '@restro/shell'
 import {
   type ContractHost,
+  designView,
+  type Fixture,
   faceContractSuite,
   fixture,
   fixtures,
   type HtmlElement,
   parseHtml,
   runFaceContract,
+  snapshotFromSpec,
   stubServices,
+  styleCases,
   textOf,
   withAttribute,
+  withDesign,
 } from '@restro/shell/testing'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -531,4 +536,71 @@ faceContractSuite('editorial-market', {
 ${SERVICES_CSS}
 ${SONGS_ENTRY_CSS}
 ${SONGS_CSS}`,
+})
+
+describe('a venue’s own attributes, in every Style (#1447)', () => {
+  // As the publisher writes them: a field of the snapshot, its key led by its place in the list.
+  const REGION = `attr_0000_${'a'.repeat(24)}`
+  const GRAPE = `attr_0001_${'b'.repeat(24)}`
+  const value = (bg: string, en: string) => ({ bg_BG: bg, en_US: en })
+  const LONG = 'А'.repeat(200)
+  const field = (label: Record<string, string>) =>
+    ({ type: 'localized_text', label, unit: null }) as const
+  const snapshot = snapshotFromSpec({
+    locales: { default: 'bg_BG', available: ['bg_BG', 'en_US'] },
+    menuTitle: value('Вино', 'Wine'),
+    fieldTypes: {
+      // The name of the second is not translated, so no guest reads it in English.
+      [REGION]: field(value('Регион', 'Region')),
+      [GRAPE]: field({ bg_BG: 'Сорт' }),
+    },
+    sections: [
+      {
+        title: value('Червени', 'Red'),
+        items: [
+          {
+            name: value('Едно', 'One'),
+            fields: { [REGION]: value('Мелник', 'Melnik'), [GRAPE]: value('Мавруд', 'Mavrud') },
+          },
+          { name: value('Две', 'Two'), fields: { [REGION]: { bg_BG: LONG } } },
+          { name: value('Три', 'Three') },
+        ],
+      },
+    ],
+  })
+  const wines = (locale: 'bg_BG' | 'en_US'): Fixture => ({
+    ...richFixture(locale),
+    name: 'attributes',
+    note: 'Two attributes of the venue’s own.',
+    snapshot,
+    overlay: null,
+  })
+  const SHOWN = {
+    bg_BG: [['Регион Мелник', 'Сорт Мавруд'], [`Регион ${LONG}`], []],
+    en_US: [['Region Melnik'], [], []],
+  }
+
+  for (const style of styleCases()) {
+    it.each(['bg_BG', 'en_US'] as const)(
+      `${style.id}: what a guest reads in %s`,
+      async (locale) => {
+        const dressed = withDesign(wines(locale), style.values)
+        const cards = withAttribute(
+          parseHtml(render(designView(dressed, EDITORIAL_MARKET_MANIFEST))),
+          'data-item',
+        )
+        expect(
+          cards.map((card) =>
+            withAttribute(card, 'data-slot', 'item.extra_fields').flatMap((slot) =>
+              slot.children.flatMap((line) => (typeof line === 'string' ? [] : [textOf(line)])),
+            ),
+          ),
+        ).toEqual(SHOWN[locale])
+        const report = await runFaceContract(render, EDITORIAL_MARKET_MANIFEST, {
+          fixtures: [dressed],
+        })
+        expect(report.failures).toEqual([])
+      },
+    )
+  }
 })

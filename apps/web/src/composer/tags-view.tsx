@@ -27,7 +27,7 @@ import {
 } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
 import { useFormatter, useLocale, useTranslations } from 'next-intl'
-import { type FormEvent, useEffect, useOptimistic, useRef, useState, useTransition } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -42,14 +42,13 @@ import { pickLocalized } from '@/fields/localized'
 import { TAG_COLOR_CLASSES, TagChip } from '@/fields/tag-chip'
 import { isAdminLocale, toDataLocale } from '@/i18n/locales'
 import { cn } from '@/lib/utils'
-import { STAYS } from '@/service/use-settings-run'
 
-import type { ActionResult } from './action-result'
 import { AddItemsSheet } from './add-items-sheet'
 import { GuestFilterLine } from './guest-filter-line'
 import { replaceSearchParams, TAG_PARAM, UNTRANSLATED_PARAM } from './item-param'
 import { languageName } from './item-sheet-support'
 import { NamesPanel } from './names-panel'
+import { OtherLanguages } from './other-languages'
 import { RenameField, useFocusAfterRename } from './rename-field'
 import {
   createTagAction,
@@ -66,12 +65,12 @@ import {
   nextTag,
   type TagRow,
   type TagsData,
-  type TagsOp,
   tagCounts,
   tagsReducer,
 } from './tags-data'
 import { TryFilterSheet } from './try-filter-sheet'
 import { lackingLanguages } from './untranslated'
+import { rescueFocus, sameValue, useUndoable } from './use-undoable'
 
 export interface TagsViewProps {
   readonly venueId: string
@@ -91,22 +90,6 @@ export interface TagsViewProps {
   readonly canSwitchFilter: boolean
 }
 
-interface Undo {
-  readonly id: string
-  readonly text: string
-  readonly op: TagsOp
-  readonly write: () => Promise<ActionResult>
-  /** True while the thing still stands as the change left it. */
-  readonly stillCurrent: (now: TagsData) => boolean
-}
-
-/** Equal whatever order the database gave a name's languages back in. */
-function sameValue(a: unknown, b: unknown): boolean {
-  const flat = (value: unknown) =>
-    typeof value === 'object' && value !== null ? Object.entries(value).sort() : value
-  return JSON.stringify(flat(a)) === JSON.stringify(flat(b))
-}
-
 export function TagsView({
   venueId,
   menuId,
@@ -122,7 +105,6 @@ export function TagsView({
   const words = useTranslations('composer.tagsView')
   const fields = useTranslations('fields.tags')
   const owner = useTranslations('ownerSettings')
-  const toasts = useTranslations('songs.toasts')
   const uiLocale = useLocale()
   const format = useFormatter()
   const locale = toDataLocale(isAdminLocale(uiLocale) ? uiLocale : 'bg')
@@ -130,18 +112,7 @@ export function TagsView({
   const mainLocale = languages[0] ?? 'bg_BG'
   const renameLocale = languages.includes(locale) ? locale : mainLocale
 
-  const [data, applyOptimistic] = useOptimistic(serverData, tagsReducer)
-  const [, startTransition] = useTransition()
-  const latest = useRef(data)
-  latest.current = data
-  // An Undo checks what is on screen, so its toast goes when the view does.
-  const undoIds = useRef(new Set<string>())
-  useEffect(
-    () => () => {
-      for (const id of undoIds.current) toast.dismiss(id)
-    },
-    [],
-  )
+  const { data, mutate, offerUndo } = useUndoable(serverData, tagsReducer)
 
   const [chosen, setChosen] = useState<TagId | null>(null)
   const [creating, setCreating] = useState(false)
@@ -193,54 +164,22 @@ export function TagsView({
   }
   const hiddenIn = selected === null ? null : lacking(selected)
 
-  /** A control that removed itself must not leave focus on the page's body. */
-  function rescueFocus(find: () => HTMLElement | null | undefined) {
-    setTimeout(() => {
-      const active = document.activeElement
-      if (active === null || active === document.body || !active.isConnected) find()?.focus()
-    })
-  }
-
-  function mutate(op: TagsOp, write: () => Promise<ActionResult>, after?: () => void) {
-    return new Promise<boolean>((resolve) => {
-      startTransition(async () => {
-        applyOptimistic(op)
-        let result: ActionResult
-        try {
-          result = await write()
-        } catch {
-          result = { ok: false, error: 'failed' }
-        }
-        if (!result.ok) toast.error(t(`errors.${result.error}`, { source: '' }), STAYS)
-        else after?.()
-        resolve(result.ok)
-      })
-    })
-  }
-
-  function offerUndo(undo: Undo) {
-    undoIds.current.add(undo.id)
-    toast.success(undo.text, {
-      id: undo.id,
-      action: {
-        label: toasts('undo'),
-        onClick: () => {
-          if (!undo.stillCurrent(latest.current)) {
-            toast.error(t('errors.stale'), STAYS)
-            return
-          }
-          void mutate(undo.op, undo.write)
-        },
-      },
-    })
-  }
-
   const tagNow = (now: TagsData, id: TagId) => now.tags.find((tag) => tag.id === id)
 
   /** Saves a tag's name in one or more languages, or its colour; Undo saves it as it was. */
   function change(tag: TagRow, patch: Partial<Pick<TagRow, 'label' | 'color'>>, text: string) {
     const key = patch.label === undefined ? 'color' : 'label'
-    const write = (next: typeof patch) => () => updateTagAction({ venueId, id: tag.id, ...next })
+    // A name in a language taken off the venue's list stays stored and is not ours to send (D218).
+    const listed = ({ label, ...rest }: typeof patch) =>
+      label === undefined
+        ? rest
+        : {
+            label: Object.fromEntries(
+              Object.entries(label).filter(([language]) => languages.includes(language as Locale)),
+            ),
+          }
+    const write = (next: typeof patch) => () =>
+      updateTagAction({ venueId, id: tag.id, ...listed(next) })
     const before = key === 'label' ? { label: tag.label } : { color: tag.color }
     return mutate({ type: 'upsert', tag: { ...tag, ...patch } }, write(patch), () =>
       offerUndo({
@@ -511,9 +450,10 @@ export function TagsView({
               )}
             </div>
             <OtherLanguages
-              tag={selected}
+              label={selected.label}
               locale={locale}
               languages={languages}
+              testId="tag-names"
               onOpen={
                 canEdit
                   ? () => {
@@ -670,52 +610,6 @@ function NewTagForm({
         </Button>
       </div>
     </form>
-  )
-}
-
-/** The tag's name in the venue's other languages, and the panel that edits them (#1366). */
-function OtherLanguages({
-  tag,
-  locale,
-  languages,
-  onOpen,
-}: {
-  tag: TagRow
-  locale: Locale
-  languages: readonly Locale[]
-  onOpen: (() => void) | undefined
-}) {
-  const t = useTranslations('composer')
-  if (languages.length < 2) return null
-  // The line names one language, in the words of this screen's: Bulgarian to an English reader and
-  // English to a Bulgarian one. Any other set of languages has the button alone.
-  const [other, ...more] = languages.filter((language) => language !== locale)
-  const named =
-    other !== undefined &&
-    more.length === 0 &&
-    languages.includes(locale) &&
-    other === (locale === 'bg_BG' ? 'en_US' : 'bg_BG')
-  const text = other === undefined ? undefined : tag.label[other]
-  return (
-    <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-      {named ? (
-        <span className="[overflow-wrap:anywhere]">
-          {text ? t('tagsView.otherName', { n: text }) : t('tagsView.otherNone')}
-        </span>
-      ) : null}
-      {onOpen ? (
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="h-auto p-0 phone:min-h-11"
-          onClick={onOpen}
-          data-testid="tag-names"
-        >
-          {t('names.menu')}
-        </Button>
-      ) : null}
-    </p>
   )
 }
 

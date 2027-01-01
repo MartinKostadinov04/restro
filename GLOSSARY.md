@@ -140,6 +140,10 @@ What Restro adds to an item beyond the POS's data: texts, photos, tags, allergen
 A venue-defined label on an item, such as a dietary label, shown to guests.
 _Avoid_: badge, label (on its own)
 
+**Attribute** (атрибут):
+A field a venue adds to its items beside the fixed ones, such as country or grape: a name in every language, and a text under it on an item. It belongs to one venue and serves all its menus; guests see it, or only staff do. Abv, portion and allergens are fixed fields, not attributes.
+_Avoid_: custom field, property, column (a column is the file's)
+
 **Sold out**:
 An item the POS stopped selling, or a manager marked sold out for tonight; guests do not see it until it is back on sale (D131).
 _Avoid_: unavailable, out of stock

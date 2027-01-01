@@ -9,6 +9,7 @@
 // live snapshot shows and the next one would not. That is exactly what V11 counts, so the list is
 // `compareVisibility`'s, and `hiddenShare` says how large it is against the 30% rule.
 
+import { isPublishedAttribute, withoutPlace } from '../attributes'
 import { canonicalJson } from '../hash'
 import type { NodeId } from '../ids'
 import { isLocale, LOCALES, type Locale } from '../locales'
@@ -111,7 +112,29 @@ function restOf(snapshot: MenuSnapshot, item: SnapshotItem) {
       ? null
       : { ...group, options: group.options.map((optionId) => snapshot.options[optionId] ?? null) }
   })
-  return { ...rest, modifier_groups: groups }
+  // An attribute's key starts with its place; moving one changes no item (`attributesView`).
+  const fields = Object.fromEntries(
+    Object.entries(item.fields).map(([key, value]) => [withoutPlace(key), value]),
+  )
+  return { ...rest, fields, modifier_groups: groups }
+}
+
+/** The fields every venue has; its own attributes are compared by `attributesView`. */
+const fixedFieldTypes = (snapshot: MenuSnapshot) =>
+  Object.fromEntries(
+    Object.entries(snapshot.field_types).filter(([key]) => !isPublishedAttribute(key)),
+  )
+
+/**
+ * The venue's attributes (#1447) both menus have, in order, as the guest sees them. One that comes
+ * or goes does so with the values on the items, which are counted there.
+ */
+function attributesView(snapshot: MenuSnapshot, other: MenuSnapshot) {
+  const inOther = new Set(Object.keys(other.field_types).map(withoutPlace))
+  return Object.entries(snapshot.field_types)
+    .filter(([key]) => isPublishedAttribute(key) && inOther.has(withoutPlace(key)))
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([key, type]) => [withoutPlace(key), type])
 }
 
 /**
@@ -242,10 +265,15 @@ export function diffSnapshots(live: MenuSnapshot | null, next: MenuSnapshot): Sn
     features: () => !same(was.features ?? null, will.features ?? null),
     languages: () =>
       !same(
-        [was.locales, was.currency, was.field_types],
-        [will.locales, will.currency, will.field_types],
+        [was.locales, was.currency, fixedFieldTypes(was)],
+        [will.locales, will.currency, fixedFieldTypes(will)],
       ),
-    tags: () => !same(tagsView(was, common), tagsView(will, common)),
+    // The venue's own words about its items: its tags and its attributes, one list in the Studio.
+    tags: () =>
+      !same(
+        [tagsView(was, common), attributesView(was, will)],
+        [tagsView(will, common), attributesView(will, was)],
+      ),
   }
   const areas = DIFF_AREAS.filter((area) => differs[area]())
 

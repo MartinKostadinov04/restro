@@ -1,4 +1,10 @@
-import { LOCALES, type Locale, type MenuSnapshot } from '@restro/core'
+import {
+  LOCALES,
+  type Locale,
+  type MenuSnapshot,
+  newAttributeKey,
+  publishedAttributeKey,
+} from '@restro/core'
 import { describe, expect, it, vi } from 'vitest'
 
 import { fixture, fixtureId, snapshotFromSpec } from '../testing'
@@ -536,6 +542,73 @@ describe('R12 custom fields', () => {
     expect(negroni?.extraFields[1]).toMatchObject({ text: 'Italy', lang: null })
     expect(negroni?.extraFields[2]).toMatchObject({ text: 'Да', lang: 'bg_BG' })
     expect(hummus?.extraFields.map((field) => field.key)).toEqual(['origin'])
+  })
+
+  describe('a venue’s own attributes (#1447)', () => {
+    const [first, second] = [0, 1].map((place) => publishedAttributeKey(newAttributeKey(), place))
+    const region = first as string
+    const grape = second as string
+    const type = 'localized_text' as const
+    const abv = { type: 'number' as const, label: bgen('Алкохол', 'ABV'), unit: '%' }
+    const wine = (
+      fields: Record<string, unknown>,
+      types: NonNullable<Parameters<typeof tiny>[0]>['fieldTypes'],
+      locale: Locale,
+    ) => {
+      const snapshot = tiny({
+        locales: { default: 'bg_BG', available: ['bg_BG', 'en_US', 'de_DE'] },
+        fieldTypes: types,
+        sections: [
+          {
+            title: bgen('Вина', 'Wines'),
+            items: [{ name: bgen('Мавруд', 'Mavrud'), fields: fields as never }],
+          },
+        ],
+      })
+      const view = buildViewModel(snapshot, null, { locale, now: WEDNESDAY })
+      return items(view)[0]?.extraFields.map(({ label, text }) => `${label.text}: ${text}`)
+    }
+
+    it('come after the fields every venue has, in the venue’s order', () => {
+      // The file may list its keys in any order: the place is in the key.
+      const types = {
+        [grape]: { type, label: bgen('Сорт', 'Grape'), unit: null },
+        [region]: { type, label: bgen('Регион', 'Region'), unit: null },
+        abv,
+      }
+      const fields = {
+        [grape]: bgen('Мавруд', 'Mavrud'),
+        [region]: bgen('Мелник', 'Melnik'),
+        abv: 13,
+      }
+      expect(wine(fields, types, 'bg_BG')).toEqual([
+        `Алкохол: 13${NBSP}%`,
+        'Регион: Мелник',
+        'Сорт: Мавруд',
+      ])
+      expect(wine(fields, types, 'en_US')).toEqual([
+        `ABV: 13${NBSP}%`,
+        'Region: Melnik',
+        'Grape: Mavrud',
+      ])
+    })
+
+    it('show only with both the name and the value in the guest’s language', () => {
+      const types = {
+        [region]: { type, label: { ...bgen('Регион', 'Region'), de_DE: 'Region' }, unit: null },
+        [grape]: { type, label: bgen('Сорт', 'Grape'), unit: null },
+        abv,
+      }
+      const fields = {
+        [region]: bgen('Мелник', 'Melnik'),
+        [grape]: { bg_BG: 'Мавруд', de_DE: 'Mavrud' },
+        abv: 13,
+      }
+      expect(wine(fields, types, 'bg_BG')).toHaveLength(3)
+      expect(wine(fields, types, 'en_US')).toEqual([`ABV: 13${NBSP}%`, 'Region: Melnik'])
+      // The strength of a drink is Restro's own field: it shows in every language, as before.
+      expect(wine(fields, types, 'de_DE')).toEqual([`Алкохол: 13${NBSP}%`])
+    })
   })
 
   it('leaves out a field the item has no value for', () => {

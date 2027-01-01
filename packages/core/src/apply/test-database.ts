@@ -149,6 +149,8 @@ const TABLES_CHILDREN_FIRST = [
   'assets',
   'integrations',
   'tags',
+  'attributes',
+  'option_headings',
   'venues',
 ] as const
 

@@ -737,4 +737,34 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
     await refundsRead(card, [{ amountMinor: 3000 }])
     expect(await card.read()).toEqual({ kind: 'refunded' })
   })
+
+  describe.each([
+    ['a payment by one card', (answer: object) => oneCard(answer)],
+    ['their card on a shared bill', async (answer: object) => (await sharedBill(answer)).mine],
+  ] as const)('a bill that was paid twice (D221, #1465): %s', (_, charge) => {
+    it('says so until the card is refunded in full, and a part of it is not enough', async () => {
+      const card = await charge({ state: 'unconfirmed', reason: 'paid_twice' })
+      expect(await card.read()).toEqual({ kind: 'paid' })
+      expect(await card.raw(THIS_PAGE)).toMatch(/"paidTwice":true/)
+      await refundsRead(card, [{ amountMinor: card.capturedMinor - 1 }])
+      expect(await card.raw(THIS_PAGE)).toMatch(/"paidTwice":true/)
+      await refundsRead(card, [{ amountMinor: card.capturedMinor }])
+      expect(await card.read()).toEqual({ kind: 'refunded' })
+      expect(await card.raw(THIS_PAGE)).not.toMatch(/"paidTwice"/)
+    })
+
+    it('a page loaded before it gets no new fact, and one that knows refunds still does', async () => {
+      const card = await charge({ state: 'unconfirmed', reason: 'paid_twice' })
+      for (const page of [...OLDER_PAGES, '2']) {
+        expect(await card.raw(page), `${page}`).not.toMatch(/"paidTwice"/)
+      }
+      await refundsRead(card, [{ amountMinor: card.capturedMinor }])
+      expect(await card.raw('2')).toMatch(/"refundedInFull":true/)
+    })
+
+    it('a payment with any other answer is not told it', async () => {
+      const card = await charge({ state: 'unconfirmed', reason: 'receipt_printed' })
+      expect(await card.raw(THIS_PAGE)).not.toMatch(/"paidTwice"/)
+    })
+  })
 })

@@ -722,6 +722,13 @@
       "when": 1798763751567,
       "tag": "0102_placement_removals",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1798796236056,
+      "tag": "0103_attributes",
+      "breakpoints": true
     }
   ]
 }

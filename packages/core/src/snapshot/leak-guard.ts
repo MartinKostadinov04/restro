@@ -10,8 +10,17 @@
 // equals a public value elsewhere (the till's allergen codes beside our override of them, the
 // other languages of a name), and refusing those would block every publish without keeping
 // anything private.
+//
+// A venue's attributes (#1447) are the two places the guard is narrower, and no other:
+// - a person typed an attribute's name and its values in Restro, so one that reads like a till's id
+//   ("2019") is no leak: where the file carries that very text of an attribute guests see, the ids
+//   are not asked. Everything else still is, there too.
+// - a text only staff see is compared with the file's texts, not with the format's own key names
+//   ("name", "full"). Beside that, no such attribute's key may stand anywhere in the file, in
+//   whole or as a part (`attributeTexts`).
 
 import { ALLERGENS, DIETARY_LABELS } from '../allergens'
+import { isAttributeKey, isPublishedAttribute, withoutPlace } from '../attributes'
 import type { MenuDocument } from '../document/types'
 import type { FieldDefinition } from '../field-definition'
 import { FIELD_TYPE_NAMES, MEASUREMENT_UNITS } from '../field-types/catalog'
@@ -35,7 +44,15 @@ import {
 } from './schema'
 
 /** What a forbidden value is, for the error (the value itself is never shown). */
-export type ForbiddenKind = 'external_id' | 'internal_value' | 'override_basis' | 'backend_only'
+export type ForbiddenKind =
+  | 'external_id'
+  | 'internal_value'
+  | 'override_basis'
+  | 'backend_only'
+  /** The name or a value of an attribute only staff see: refused as a text, not as a key name. */
+  | 'staff_only'
+  /** The key of an attribute only staff see: refused anywhere. */
+  | 'staff_only_key'
 
 /** Values that must never appear in a snapshot, by what they are. */
 export type ForbiddenValues = ReadonlyMap<string, ForbiddenKind>
@@ -122,13 +139,8 @@ export interface ForbiddenSources {
   readonly publicStrings?: Iterable<string>
 }
 
-/**
- * The forbidden values of one document: every external id and backend-only string, plus every
- * string of an internal field's value (or of a field the template does not know) and of an
- * override basis that is not also public (see the file header).
- */
-export function collectForbiddenValues(sources: ForbiddenSources): Map<string, ForbiddenKind> {
-  const { template, doc } = sources
+/** Each field of the template by its node type, and the one a stored value belongs to. */
+function definitionsOf({ template, doc }: Pick<ForbiddenSources, 'template' | 'doc'>) {
   const definitions = new Map<string, FieldDefinition>()
   for (const [type, spec] of Object.entries(template.nodeTypes) as [
     NodeType,
@@ -141,6 +153,48 @@ export function collectForbiddenValues(sources: ForbiddenSources): Map<string, F
     const type = typeOf.get(row.nodeId)
     return type === undefined ? undefined : definitions.get(`${type}\u0000${row.fieldKey}`)
   }
+  return { definitions, definitionOf }
+}
+
+/** What the guard knows of a venue's attributes (#1447; see the file header). */
+export interface AttributeTexts {
+  /** The names and values of each attribute guests see, by its stored key. */
+  readonly seen: ReadonlyMap<string, ReadonlySet<string>>
+  /** The stored keys of the attributes only staff see, and of any the template does not have. */
+  readonly staffKeys: ReadonlySet<string>
+}
+
+/** The attributes of one document, for `assertSnapshotSafe`. */
+export function attributeTexts(
+  sources: Pick<ForbiddenSources, 'template' | 'doc' | 'backendOnly'>,
+): AttributeTexts {
+  const { definitions, definitionOf } = definitionsOf(sources)
+  const backendOnly = new Set(sources.backendOnly ?? [])
+  const seen = new Map<string, Set<string>>()
+  const staffKeys = new Set<string>()
+  const add = (def: FieldDefinition | undefined, key: string, value: unknown) => {
+    if (!isAttributeKey(key)) return
+    if (def?.visibility !== 'public') {
+      staffKeys.add(key)
+      return
+    }
+    const texts = seen.get(key) ?? new Set()
+    for (const text of stringLeaves(value)) if (!backendOnly.has(text)) texts.add(text)
+    seen.set(key, texts)
+  }
+  for (const def of definitions.values()) add(def, def.key, def.label)
+  for (const row of sources.doc.values) add(definitionOf(row), row.fieldKey, row.value)
+  return { seen, staffKeys }
+}
+
+/**
+ * The forbidden values of one document: every external id and backend-only string, plus every
+ * string of an internal field's value (or of a field the template does not know) and of an
+ * override basis that is not also public (see the file header).
+ */
+export function collectForbiddenValues(sources: ForbiddenSources): Map<string, ForbiddenKind> {
+  const { doc } = sources
+  const { definitions, definitionOf } = definitionsOf(sources)
 
   const publicStrings = new Set<string>([...SNAPSHOT_VOCABULARY, ...(sources.publicStrings ?? [])])
   for (const def of definitions.values()) {
@@ -166,14 +220,40 @@ export function collectForbiddenValues(sources: ForbiddenSources): Map<string, F
     }
   }
   for (const row of doc.values) {
-    if (definitionOf(row)?.visibility !== 'public') {
+    if (definitionOf(row)?.visibility !== 'public' && !isAttributeKey(row.fieldKey)) {
       addUnlessPublic(stringLeaves(row.value), 'internal_value')
     }
     if (row.basis !== null && row.basis !== undefined) {
       addUnlessPublic(stringLeaves(row.basis), 'override_basis')
     }
   }
+  // Last, so a text that is also an internal note or an id keeps that stricter kind.
+  for (const def of definitions.values()) {
+    if (isAttributeKey(def.key) && def.visibility !== 'public') {
+      addUnlessPublic(stringLeaves(def.label), 'staff_only')
+    }
+  }
+  for (const row of doc.values) {
+    if (isAttributeKey(row.fieldKey) && definitionOf(row)?.visibility !== 'public') {
+      addUnlessPublic(stringLeaves(row.value), 'staff_only')
+    }
+  }
   return forbidden
+}
+
+/**
+ * The attribute whose name or value stands at a path of the file: `field_types.<key>.label.<locale>`
+ * or `items.<id>.fields.<key>.<locale>`; null anywhere else.
+ */
+function attributeAt(path: readonly PropertyKey[]): string | null {
+  const [root, second, third, fourth] = path.map(String)
+  const key =
+    path.length === 4 && root === 'field_types' && third === 'label'
+      ? second
+      : path.length === 5 && root === 'items' && third === 'fields'
+        ? fourth
+        : undefined
+  return key !== undefined && isPublishedAttribute(key) ? withoutPlace(key) : null
 }
 
 /**
@@ -190,6 +270,8 @@ export function assertSnapshotSafe(
      * forbidden value that happens to read the same is still refused everywhere else.
      */
     readonly exempt?: readonly (readonly PropertyKey[])[]
+    /** The venue's attributes (`attributeTexts`): see the file header for what they change. */
+    readonly attributes?: AttributeTexts
   } = {},
 ): MenuSnapshot {
   const parsed = parseSnapshot(snapshot, forbidden)
@@ -197,16 +279,35 @@ export function assertSnapshotSafe(
   const exempt = [...HELD_BY_THE_SCHEMA, ...(options.exempt ?? [])]
   const isExempt = (path: PropertyKey[]) =>
     exempt.some((e) => e.length === path.length && e.every((k, i) => String(k) === String(path[i])))
+  // The random part is what a stored key and a published one share.
+  const staffParts = [...(options.attributes?.staffKeys ?? [])].map(
+    (key) => key.split('_')[1] ?? key,
+  )
+  const holdsStaffKey = (text: string) => staffParts.some((part) => text.includes(part))
+  const typedByTheVenue = (text: string, path: PropertyKey[]) => {
+    const key = attributeAt(path)
+    return key !== null && options.attributes?.seen.get(key)?.has(text) === true
+  }
+  const kindOfText = (text: string, path: PropertyKey[]): ForbiddenKind | undefined => {
+    if (holdsStaffKey(text)) return 'staff_only_key'
+    const kind = forbidden.get(text)
+    return kind === 'external_id' && typedByTheVenue(text, path) ? undefined : kind
+  }
+  const kindOfKey = (key: string): ForbiddenKind | undefined => {
+    if (holdsStaffKey(key)) return 'staff_only_key'
+    const kind = forbidden.get(key)
+    return kind === 'staff_only' ? undefined : kind
+  }
   const walk = (value: unknown, path: PropertyKey[]) => {
     if (isExempt(path)) return
     if (typeof value === 'string') {
-      const kind = forbidden.get(value)
+      const kind = kindOfText(value, path)
       if (kind !== undefined) problems.push({ path: snapshotPath(path, forbidden), code: kind })
     } else if (Array.isArray(value)) {
       for (const [index, member] of value.entries()) walk(member, [...path, index])
     } else if (typeof value === 'object' && value !== null) {
       for (const [key, member] of Object.entries(value)) {
-        const kind = forbidden.get(key)
+        const kind = kindOfKey(key)
         if (kind !== undefined) {
           problems.push({ path: snapshotPath([...path, key], forbidden), code: kind })
         }

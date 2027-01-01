@@ -2,6 +2,7 @@
 // (brief S3-01a, unit tests). The property tests are in properties.test.ts.
 import { describe, expect, it } from 'vitest'
 
+import { type AttributeKey, isPublishedAttribute, venueTemplate } from '../attributes'
 import type { AssetId, TagId } from '../ids'
 import { resolve } from '../resolve'
 import { CONTEXT, DocBuilder, eur, nd, ROOT, testId, VENUE, VENUE_ID } from '../resolve/fixtures'
@@ -15,7 +16,7 @@ import {
   snapshotContentHash,
 } from './build'
 import { SnapshotError } from './errors'
-import { assertSnapshotSafe, collectForbiddenValues } from './leak-guard'
+import { assertSnapshotSafe, attributeTexts, collectForbiddenValues } from './leak-guard'
 import { buildLiveOverlay } from './overlay'
 import { LiveOverlaySchema, MenuSnapshotSchema, menuSnapshotJsonSchema } from './schema'
 
@@ -516,6 +517,124 @@ describe('collectForbiddenValues', () => {
       poked.items[NEGRONI].description = { en_US: leak }
       expect(() => assertSnapshotSafe(poked, forbidden)).toThrow(SnapshotError)
     }
+  })
+})
+
+describe('the guard and a venue’s attributes (#1447)', () => {
+  const VINTAGE = `attr_${'a'.repeat(24)}` as AttributeKey
+  const SUPPLIER = `attr_${'b'.repeat(24)}` as AttributeKey
+  const OTHER_VENUES = `attr_${'c'.repeat(24)}` as AttributeKey
+  const template = venueTemplate([
+    { key: VINTAGE, label: { bg_BG: 'Реколта' }, guestsSee: true },
+    { key: SUPPLIER, label: { bg_BG: 'Доставчик' }, guestsSee: false },
+  ])
+
+  /** The file of a menu whose wine has both attributes, and the guard made for it. */
+  function guarded(
+    vintage: string,
+    supplier: string,
+    more: (builder: DocBuilder) => void = () => {},
+  ) {
+    const builder = barMenu()
+    builder.set(MERLOT, VINTAGE, 'manual', { bg_BG: vintage })
+    builder.set(MERLOT, SUPPLIER, 'manual', { bg_BG: supplier })
+    more(builder)
+    const sources = {
+      ...{ template, doc: builder.build(), externalIds: ['2019', '88'] },
+      backendOnly: ['tenants/tn_x/as_y/original.jpg'],
+    }
+    const file = buildSnapshot(resolve(template, sources.doc, CONTEXT), context({ template }))
+    const check = (snapshot: unknown) =>
+      assertSnapshotSafe(snapshot, collectForbiddenValues(sources), {
+        attributes: attributeTexts(sources),
+      })
+    /** What the guard says of the file once `poke` has broken it. */
+    const poked = (poke: (file: Poke) => void): unknown => {
+      const broken = structuredClone(file) as unknown as Poke
+      poke(broken)
+      try {
+        check(broken)
+      } catch (error) {
+        return (error as SnapshotError).problems.map(({ code }) => code)
+      }
+      return 'passed'
+    }
+    const key = Object.keys(file.field_types).find(isPublishedAttribute) ?? ''
+    return { file, check, poked, key }
+  }
+
+  it('a value or a name guests see may read like a POS id, where the file carries it', () => {
+    const { file, check, key } = guarded('2019', 'Изба')
+    expect(file.items[MERLOT]?.fields[key]).toEqual({ bg_BG: '2019' })
+    expect(check(file)).toEqual(file)
+  })
+
+  it('a POS id anywhere else is still refused, in the attribute’s own place too', () => {
+    const { poked, key } = guarded('2019', 'Изба')
+    const outcomes = [
+      // The very text of the attribute, in another place.
+      poked((file) => {
+        file.items[MERLOT].description = { bg_BG: '2019' }
+      }),
+      // An id nobody typed, where the attribute's value and its name are.
+      poked((file) => {
+        file.items[MERLOT].fields[key] = { bg_BG: '88' }
+      }),
+      poked((file) => {
+        file.field_types[key].label = { bg_BG: '88' }
+      }),
+    ]
+    expect(outcomes).toEqual([['external_id'], ['external_id'], ['external_id']])
+    expect(
+      poked((file) => {
+        file.items[MERLOT].fields[key] = { bg_BG: 'tenants/tn_x/as_y/original.jpg' }
+      }),
+    ).toEqual(['backend_only'])
+  })
+
+  it.each(['x', 'full', 'name', 'snapshot', 'items'])(
+    'a value only staff see may be one of the format’s key names (%s)',
+    (word) => {
+      const { file, check } = guarded('1998', word)
+      expect(check(file)).toEqual(file)
+    },
+  )
+
+  it('a text only staff see is still refused, whatever text of the file it is in', () => {
+    const { poked, key } = guarded('1998', 'Складът на Ивайло')
+    for (const secret of ['Складът на Ивайло', 'Доставчик']) {
+      expect([
+        poked((file) => {
+          file.items[NEGRONI].description = { en_US: secret }
+        }),
+        poked((file) => {
+          file.items[MERLOT].fields[key] = { bg_BG: secret }
+        }),
+      ]).toEqual([['staff_only'], ['staff_only']])
+    }
+  })
+
+  it('a key of an attribute only staff see, or of another venue’s, is refused anywhere', () => {
+    const { poked, key } = guarded('1998', 'Изба', (builder) =>
+      builder.set(MERLOT, OTHER_VENUES, 'manual', { bg_BG: 'Чужда бележка' }),
+    )
+    for (const hidden of [SUPPLIER, OTHER_VENUES]) {
+      const published = hidden.replace('attr_', 'attr_0007_')
+      expect([
+        poked((file) => {
+          file.items[MERLOT].fields[published] = { bg_BG: 'Нещо' }
+          file.field_types[published] = file.field_types[key]
+        }),
+        poked((file) => {
+          file.items[NEGRONI].description = { bg_BG: `виж ${hidden}` }
+        }),
+      ]).toEqual([['staff_only_key', 'staff_only_key'], ['staff_only_key']])
+    }
+    expect(
+      poked((file) => {
+        file.items[NEGRONI].description = { bg_BG: 'Чужда бележка' }
+      }),
+    ).toEqual(['staff_only'])
   })
 })
 

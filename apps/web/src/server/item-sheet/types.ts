@@ -160,6 +160,15 @@ export interface SheetSale {
   readonly canMark: boolean
 }
 
+/** A venue's attribute on the item's panel (#1447); its text is a field like the others. */
+export interface SheetAttribute {
+  readonly key: string
+  /** False: only staff see it, so nothing of it is missing in a guest's language. */
+  readonly guestsSee: boolean
+  /** The languages guests don't see it in, whatever this item says: it has no name there. */
+  readonly unnamedIn: readonly Locale[]
+}
+
 /** Everything the item sheet needs to draw its four tabs. */
 export interface ItemSheetData {
   readonly itemId: string
@@ -176,6 +185,8 @@ export interface ItemSheetData {
   readonly defaultLocale: Locale
   /** Every listed language, the main one first; guests may see fewer (D218). */
   readonly enabledLocales: readonly Locale[]
+  /** The ones guests see. */
+  readonly shownLocales: readonly Locale[]
   readonly currency: string
   readonly timezone: string
   /** The item shows on the guest menu (placed, shown, no blocking issue). */
@@ -190,6 +201,8 @@ export interface ItemSheetData {
    */
   readonly payFirstDefault: PaymentMode | null
   readonly fields: readonly SheetField[]
+  /** The venue's attributes in its order; the field of each is in `fields`, by its key. */
+  readonly attributes: readonly SheetAttribute[]
   readonly issues: readonly SheetIssue[]
   readonly translations: readonly TranslationRow[]
   readonly image: SheetImage | null

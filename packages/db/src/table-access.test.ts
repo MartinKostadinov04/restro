@@ -121,6 +121,8 @@ describe('table access list', () => {
       'publish_pointers',
       'item_first_published',
       'tags',
+      'attributes',
+      'option_headings',
       'areas',
       'tables',
       'menu_routes',

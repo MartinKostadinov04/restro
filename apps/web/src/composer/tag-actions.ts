@@ -11,7 +11,6 @@
 import { idSchema, TagColorSchema, TagLabelSchema } from '@restro/core'
 import {
   ApplyError,
-  type Authority,
   archiveTag,
   createTag,
   itemsOfVenue,
@@ -23,13 +22,13 @@ import {
   updateTag,
 } from '@restro/core/apply'
 import { z } from 'zod'
-import { action, type Person } from '@/server/action'
+import { action } from '@/server/action'
+import { writeAtVenue } from '@/server/composer/venue-write'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
-import { menuAuthorityOf, placeAuthorityOf, refusedPermission } from '@/server/menu-authority'
-import { type PersonRecord, personRecord } from '@/server/restro-record'
+import { menuAuthorityOf, refusedPermission } from '@/server/menu-authority'
+import { personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
-import { getVenue } from '@/server/venues'
 
 import { type ActionResult, refused } from './action-result'
 
@@ -72,30 +71,6 @@ function answer(result: TagWriteResult): ActionResult {
   return result.error === 'unknown_venue' || result.error === 'unknown_tag' ? NOT_FOUND : INVALID
 }
 
-/** Runs one tag write for a venue of the signed-in person's organisation. */
-async function perform(
-  person: Person,
-  venue: string,
-  run: (
-    context: PersonRecord & { authority: Authority<'edit'>; venueId: string },
-  ) => Promise<ActionResult>,
-): Promise<ActionResult> {
-  const { organization, user, sessionId, signedInAt } = person
-  const found = await getVenue(organization.id, venue)
-  if (!found) return NOT_FOUND
-  const signIn = { tenantId: organization.id, userId: user.id, sessionId }
-  const record = await personRecord(signIn)
-  const authority = await placeAuthorityOf({ ...signIn, venueId: found.id, signedInAt })
-  try {
-    const result = await run({ ...record, authority, venueId: found.id })
-    if (result.ok) revalidateVenueScreens(found.id)
-    return result
-  } catch (error) {
-    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
-    throw error
-  }
-}
-
 /** Adds a tag to the venue's list, at the end. The caller names the id (a retry is harmless). */
 export const createTagAction = action(
   {
@@ -107,7 +82,7 @@ export const createTagAction = action(
   },
   async ({ input, person }): Promise<ActionResult> => {
     const { venueId: venue, ...tag } = input
-    return perform(person, venue, async ({ authority, trace, venueId: id }) =>
+    return writeAtVenue(person, venue, async ({ authority, trace, venueId: id }) =>
       answer(await createTag(getPool(), authority, { venueId: id, ...tag }, trace)),
     )
   },
@@ -124,7 +99,7 @@ export const updateTagAction = action(
   },
   async ({ input, person }): Promise<ActionResult> => {
     const { venueId: venue, ...change } = input
-    return perform(person, venue, async ({ authority, trace, venueId: id }) =>
+    return writeAtVenue(person, venue, async ({ authority, trace, venueId: id }) =>
       answer(await updateTag(getPool(), authority, { venueId: id, ...change }, trace)),
     )
   },
@@ -141,7 +116,7 @@ export const moveTagAction = action(
   },
   async ({ input, person }): Promise<ActionResult> => {
     const { venueId: venue, id: tag, beforeId } = input
-    return perform(person, venue, async ({ authority, trace, venueId: id }) =>
+    return writeAtVenue(person, venue, async ({ authority, trace, venueId: id }) =>
       answer(
         await moveTag(
           getPool(),
@@ -169,7 +144,7 @@ export const setTagArchivedAction = action(
   },
   async ({ input, person }): Promise<ActionResult> => {
     const { venueId: venue, id: tag, archived } = input
-    return perform(person, venue, async ({ authority, trace, venueId: id }) =>
+    return writeAtVenue(person, venue, async ({ authority, trace, venueId: id }) =>
       answer(
         await (archived ? archiveTag : restoreTag)(
           getPool(),
