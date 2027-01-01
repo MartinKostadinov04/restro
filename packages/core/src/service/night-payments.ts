@@ -112,6 +112,7 @@ import {
 } from './refund-result'
 import { refundWaitsForAccessSql } from './refund-steps'
 import { withoutTipMinor } from './staff-amount'
+import { shownPaymentStep } from './whole-bill'
 
 export { PAYMENT_ALERT_KINDS }
 
@@ -1548,6 +1549,7 @@ export async function readPaymentDetail(
         at: logEntries.at,
         kind: logEntries.kind,
         toState: logEntries.toState,
+        details: logEntries.details,
         reason: logEntries.reason,
         actor: logEntries.actor,
         via: logEntries.via,
@@ -1646,7 +1648,7 @@ export async function readPaymentDetail(
     const stepViews = steps.map((step) => ({
       at: step.at,
       kind: step.kind as PaymentStep['kind'],
-      toState: step.toState,
+      toState: shownPaymentStep(step.toState, step.details),
       reason: step.reason,
       ...cancelledBy(row, step.reason, cancels),
       who: names.get(step.actor) ?? RESTRO,

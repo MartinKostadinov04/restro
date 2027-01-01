@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
-import { applyService } from './index'
+import { applyService, readLog, readPaymentDetail } from './index'
 
 const BILL = 'bill-1'
 const LINE = 'line-1'
@@ -18,6 +18,7 @@ const AMOUNT = 1_000
 describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro_app role)', () => {
   let world: ServiceWorld
   let sittingId: string
+  let ownerId: string
 
   const guestTable = () => world.tables[3] as string
   const paymentTable = () => world.tables[0] as string
@@ -27,6 +28,7 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
   beforeAll(async () => {
     world = await openServiceWorld('whole-bill')
     sittingId = await world.openSitting(guestTable())
+    ownerId = await world.addUser('owner')
     await sql(
       `insert into restro.payment_accounts
          (tenant_id, venue_id, provider_kind, account_ref, state, source, actor, job_id)
@@ -110,7 +112,7 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
   }
   const take = (paymentId: string, fence: number) =>
     ask({ type: 'payment.whole_bill', paymentId, fence, supported: true, bills: bills() })
-  const check = (paymentId: string, wholeBill: unknown) =>
+  const check = (paymentId: string, wholeBill: unknown, heldMinor: number | null = AMOUNT) =>
     ask({
       type: 'payment.checked',
       paymentId,
@@ -126,7 +128,7 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
       real: [],
       wholeBill,
       partialCapture: true,
-      heldMinor: AMOUNT,
+      heldMinor,
     })
   const closed = (paymentId: string, code: string) =>
     ask({
@@ -252,6 +254,42 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     ])
     await claim(paid)
     expect(await stored(paid)).toMatchObject({ state: 'checked', on: paymentTable() })
+  })
+
+  it('the Log and the payment’s sheet never say a bill was moved that stood where it was', async () => {
+    const reader = {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor: { kind: 'user' as const, userId: ownerId, sessionId: `ses_${ownerId}` },
+    }
+    const told = async (paymentId: string) => {
+      const detail = await readPaymentDetail(world.app, { ...reader, paymentId })
+      const log = await readLog(world.app, reader)
+      if (!detail.ok || !log.ok) throw new Error('not read')
+      const sheet = detail.detail?.steps.map((step) => step.toState)
+      const lines = log.page.rows.filter(
+        (row) => row.paymentId === paymentId && row.kind === 'payment.state',
+      )
+      expect(lines.map((row) => row.toState).reverse()).toEqual(sheet)
+      return sheet
+    }
+    // It leaves its table after the money, waits for a payment table and then does move to one.
+    const id = await left()
+    expect(await told(id)).toEqual(['own_table', 'checked', 'queued'])
+    await claim(id)
+    expect(await told(id)).toEqual(['own_table', 'checked', 'queued', 'isolated'])
+
+    // A check that could not look: nothing was charged, and nothing had moved.
+    await sql(`update restro.payments set state = 'released', settled_at = now() where id = $1`, [
+      id,
+    ])
+    await sql(`update restro.payment_lines set open = false where payment_id = $1`, [id])
+    await sql(`update restro.locks set holder = null where tenant_id = $1`, [world.tenantId])
+    const unread = await payment()
+    await take(unread, await turn(unread))
+    await check(unread, bills(), null)
+    expect(await stored(unread)).toMatchObject({ state: 'isolated', reason: 'check_failed' })
+    expect(await told(unread)).toEqual(['own_table', 'own_table'])
   })
 
   it('with no table in time it is a question, and its lines stay taken', async () => {

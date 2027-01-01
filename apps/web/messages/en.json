@@ -2987,6 +2987,7 @@
     "ps_held": "on hold",
     "ps_queued": "waiting for a payment table",
     "ps_isolated": "moved to a payment table",
+    "ps_own_table": "being paid on the guests' own table",
     "ps_entered": "entered on the till",
     "ps_checked": "checked",
     "ps_closed": "bill closed",

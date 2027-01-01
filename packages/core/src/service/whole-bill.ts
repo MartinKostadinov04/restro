@@ -127,3 +127,23 @@ function isWhole(
   if (!same || new Set(bill.lines.map((line) => line.pos)).size !== bill.lines.length) return false
   return sumSignedMinor(bill.lines.map((line) => line.amountMinor)) === bill.totalMinor
 }
+
+/** In the Log's details of `isolated`: nothing moved, the bill is still on the guests' own table. */
+export const OWN_TABLE_DETAIL = 'ownTable'
+/** In the Log's details of `checked`: paid, and its lines wait for a payment table after all. */
+export const LEFT_OWN_TABLE_DETAIL = 'leftOwnTable'
+
+/**
+ * A payment's step as people are told it: its state, except where the whole bill is closed on the
+ * guests' own table (D221). `own_table` was never "moved to a payment table"; one that leaves the
+ * table after the money waits for a payment table and then moves there, both while `checked`.
+ */
+export function shownPaymentStep(
+  toState: string | null,
+  details: Readonly<Record<string, unknown>>,
+): string | null {
+  if (toState === 'isolated' && details[OWN_TABLE_DETAIL] === true) return 'own_table'
+  if (toState !== 'checked') return toState
+  if (details[LEFT_OWN_TABLE_DETAIL] === true) return 'queued'
+  return typeof details.paymentTableId === 'string' ? 'isolated' : toState
+}

@@ -137,7 +137,13 @@ import { toldStuck } from './refund-steps'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import { BUDGET_WAIT_MS, LEASE_MARGIN_MS } from './send-timings'
 import { shareRefundsEnded } from './share-refund-state'
-import { decideWholeBill, WHOLE_BILL_STEP, wholeBillNow } from './whole-bill'
+import {
+  decideWholeBill,
+  LEFT_OWN_TABLE_DETAIL,
+  OWN_TABLE_DETAIL,
+  WHOLE_BILL_STEP,
+  wholeBillNow,
+} from './whole-bill'
 import { recordWholeBill, WHOLE_BILL_CHANGED, wholeBillRoute } from './whole-bill-route'
 
 /** The pause before each POS write of the route, inside the POS's calls per second (5 for the pilot). */
@@ -393,7 +399,16 @@ export async function move(
     .where(eq(payments.id, payment.id))
   // It shows on every table it covers, its own among them (#542).
   await touchPaymentTables(stx, payment)
-  await logPayment(stx, payment, state, set.reason ?? payment.reason ?? null, details, byStop)
+  // Nothing moved where no payment table holds it: the Log and the bank's evidence say so (D221).
+  const ownTable = state === 'isolated' && (set.paymentTableId ?? payment.paymentTableId) === null
+  await logPayment(
+    stx,
+    payment,
+    state,
+    set.reason ?? payment.reason ?? null,
+    ownTable ? { ...details, [OWN_TABLE_DETAIL]: true } : details,
+    byStop,
+  )
   // Paying ended (D142), recorded by the write that settles the payment and no other.
   if (settles) {
     await recordPayFinished(
@@ -880,7 +895,7 @@ export function paymentWholeBill() {
       })
       if (!decided.own) return waits(decided.because)
       await recordWholeBill(stx, payment.id, { outcome: 'done', answer: decided.bill })
-      await move(stx, locked, 'isolated', {}, { ownTable: true })
+      await move(stx, locked, 'isolated')
       return at(payment, 'isolated', true, { own: true })
     },
   })
@@ -1387,7 +1402,7 @@ async function leaveWholeBill(stx: ServiceTx, locked: Locked): Promise<void> {
   const { payment } = locked
   await recordWholeBill(stx, payment.id, { outcome: 'refused', answer: WHOLE_BILL_CHANGED })
   const endsAt = new Date((await stx.dbNow()).getTime() + PAYMENT_QUEUE_MS)
-  await move(stx, locked, 'checked', { queueEndsAt: endsAt }, { leftOwnTable: true })
+  await move(stx, locked, 'checked', { queueEndsAt: endsAt }, { [LEFT_OWN_TABLE_DETAIL]: true })
 }
 
 /** A close nothing proves: nothing is undone or charged again, and a manager is asked. */

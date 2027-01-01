@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   decideWholeBill,
+  shownPaymentStep,
   type WholeBillFacts,
   type WholeBillReading,
   wholeBillNow,
@@ -82,6 +83,18 @@ describe('which route a payment takes (D221)', () => {
     expect(why({ lines: [{ ...LINES[0], pos: null }, LINES[1]] as WholeBillFacts['lines'] })).toBe(
       'not_whole',
     )
+  })
+})
+
+describe('the word of a payment’s step', () => {
+  it('is its state, except where the bill is closed on the guests’ own table', () => {
+    expect(shownPaymentStep('isolated', {})).toBe('isolated')
+    expect(shownPaymentStep('isolated', { ownTable: true })).toBe('own_table')
+    expect(shownPaymentStep('checked', {})).toBe('checked')
+    expect(shownPaymentStep('checked', { leftOwnTable: true })).toBe('queued')
+    expect(shownPaymentStep('checked', { paymentTableId: 'tb_1' })).toBe('isolated')
+    expect(shownPaymentStep('queued', { paymentTableId: 'tb_1' })).toBe('queued')
+    expect(shownPaymentStep(null, {})).toBeNull()
   })
 })
 
