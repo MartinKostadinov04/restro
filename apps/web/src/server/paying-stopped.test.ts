@@ -462,13 +462,16 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
     return { client, waits, answers }
   }
 
+  /** The phone's first read runs the real server code: over a second on a busy machine. */
+  const FIRST_READ = { timeout: 15_000 }
+
   async function payment(handle: string): Promise<PaymentView> {
     const { client, answers } = await phone(payHandleKey(code), handle)
     return vi.waitFor(() => {
       const view = client.getState().payment
       if (view == null) throw new Error(`no payment on the phone: ${answers.join(' | ')}`)
       return view
-    })
+    }, FIRST_READ)
   }
 
   async function share(handle: string): Promise<ShareView> {
@@ -477,7 +480,7 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
       const view = client.getState().share
       if (view == null) throw new Error(`no share on the phone: ${answers.join(' | ')}`)
       return view
-    })
+    }, FIRST_READ)
   }
 
   it('fault 4a: with the stop recorded, a payment being let go reads the short message and stops waiting', async () => {
