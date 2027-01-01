@@ -13,7 +13,7 @@ import { z } from 'zod'
 /** What one upload may hold, the rows of both its lists together. A preview and a Save take rows in batches: an action's body is 1 MB. */
 export const FILL_LIMITS = {
   rows: 2000,
-  /** The most columns of a list: Restro's own has fewer than half of them in every language. */
+  /** The most columns of a list: Restro's own has fewer than half of them in every language. `fill.tooManyColumns` says the number. */
   columns: 100,
   listBytes: 5 * 1024 * 1024,
   pictures: 500,

@@ -346,7 +346,9 @@ export function FillPage(props: FillPageProps) {
           ? 'noHeadings'
           : read.reason === 'unreadable'
             ? 'unreadable'
-            : 'tooBig',
+            : read.reason === 'too_many_columns'
+              ? 'tooManyColumns'
+              : 'tooBig',
       )
       return
     }

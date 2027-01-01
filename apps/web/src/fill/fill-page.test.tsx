@@ -13,7 +13,7 @@ import { renderWithIntl } from '@/test-utils'
 import { text, workbook } from './excel-test-data'
 import { FillPage, type FillPageProps } from './fill-page'
 import { readFillList } from './read'
-import type { FillList, FillListItem, FillRow } from './rows'
+import { FILL_LIMITS, type FillList, type FillListItem, type FillRow } from './rows'
 
 const actions = vi.hoisted(() => ({
   loadFillListAction: vi.fn(),
@@ -255,6 +255,14 @@ describe('step 1', () => {
     ['no headings', new File([''], 'a.csv'), /Restro can't find the headings/],
     ['unreadable', new File(['PK\u0003\u0004\0'], 'a.xlsx'), /The list can't be read/],
     ['too big', new File(['a'.repeat(5 * 1024 * 1024 + 1)], 'a.csv'), /The list is too big/],
+    [
+      'too many columns',
+      new File(
+        [`name${';c'.repeat(FILL_LIMITS.columns)}\na${';b'.repeat(FILL_LIMITS.columns)}`],
+        'a.csv',
+      ),
+      new RegExp(`The list has more than ${FILL_LIMITS.columns} columns\\. Remove the ones`),
+    ],
   ])('refuses the whole file: %s', async (_, file, message) => {
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)

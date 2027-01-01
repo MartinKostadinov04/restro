@@ -4652,6 +4652,7 @@
     "reading": "Reading the files…",
     "noHeadings": "Restro can't find the headings. Put them in the first row and add the list again.",
     "tooBig": "The list is too big. The most is 2,000 rows and 5 MB.",
+    "tooManyColumns": "The list has more than 100 columns. Remove the ones you don't need and add the list again.",
     "unreadable": "The list can't be read. Save it as an Excel file (.xlsx) without a password and add it again.",
     "back": "Back to the Studio",
     "columnsTitle": "The columns in the file",
