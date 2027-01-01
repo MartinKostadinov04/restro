@@ -5,6 +5,7 @@
 export * from './access'
 export * from './account-refusals'
 export * from './allergen-key'
+export * from './allergen-words'
 export * from './allergens'
 export { fillColumnNeeds, itemFieldKeys, PICTURE_KEYS } from './apply/needs'
 export * from './asset-variants'

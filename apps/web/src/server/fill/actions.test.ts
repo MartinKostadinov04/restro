@@ -212,6 +212,65 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
     }
   }, 30_000)
 
+  it('a new tag asks who is asking, and words of allergens nobody settled are refused', async () => {
+    const { id, item, role } = org.venues[0]
+    const { rows: kept } = await owner.query(
+      'select kind, permissions from restro.roles where id = $1',
+      [role],
+    )
+    const give = (permissions: readonly string[], kind: string | null) =>
+      owner.query('update restro.roles set permissions = $2, kind = $3 where id = $1', [
+        role,
+        permissions,
+        kind,
+      ])
+    const tagger = ['tonight.see', 'menu.see', 'menu.fill_from_file', 'menu.item_tags']
+    const made = async (name: string) =>
+      (
+        await owner.query(
+          'select id from restro.tags where venue_id = $1 and label::text like $2',
+          [id, `%${name}%`],
+        )
+      ).rowCount
+    const upload = async (cells: object, settled?: object[]) => {
+      const row = { cells, itemId: item, replace: true, ...(settled ? { settled } : {}) }
+      const shown = await previewFillAction(preview({ rows: [row] }))
+      if (!shown.ok || shown.rows[0]?.kind === 'left_out') return { shown }
+      const run = { ...target(), runId: await start() }
+      const rows = [{ ...row, loaded: shown.rows[0]?.loaded }]
+      const saved = await saveFillRowsAction({ ...run, rows })
+      await undoFillRunAction(run)
+      return { shown, saved }
+    }
+    try {
+      as('member')
+      await give(tagger, null)
+      const refused = await upload({ labels: 'Made up' })
+      expect(refused.shown).toMatchObject({
+        rows: [{ cells: [{ cell: 'labels', answer: 'unusable', reason: 'new_tags_not_allowed' }] }],
+      })
+      expect(refused.saved).toMatchObject({ rows: [{ kind: 'unchanged', notAllowed: true }] })
+      expect(await made('Made up')).toBe(0)
+      await give([...tagger, 'menu.tags_edit'], null)
+      expect((await upload({ labels: 'Made up' })).saved).toMatchObject({
+        rows: [{ kind: 'saved', written: ['labels'] }],
+      })
+      expect(await made('Made up')).toBe(1)
+    } finally {
+      await give(kept[0].permissions, kept[0].kind)
+    }
+    as('owner')
+    const invalid = { ok: false, error: 'invalid' }
+    expect((await upload({ allergens: 'plate' })).shown).toEqual(invalid)
+    const run = { ...target(), runId: await start() }
+    const sent = saveRow({ cells: { allergens: 'plate' }, loaded: { allergens: nothing } })
+    expect(await saveFillRowsAction({ ...run, rows: [sent] })).toEqual(invalid)
+    const answered = [{ words: 'plate', allergens: ['milk'] }]
+    expect((await upload({ allergens: 'plate' }, answered)).saved).toMatchObject({
+      rows: [{ kind: 'saved', written: ['allergens'] }],
+    })
+  }, 30_000)
+
   it('a batch after Undo, or for another venue’s run, writes nothing', async () => {
     as('owner')
     const [mine, theirs] = org.venues
@@ -264,7 +323,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
       { rows: [saveRow({ asset: 'pending' })] },
       { rows: [saveRow({ itemId: 'x' })] },
       { rows: [saveRow({ writes: [] })] },
-      { rows: [saveRow({ cells: { allergens: 'milk' } })] },
+      { rows: [saveRow({ cells: { visible: 'true' } })] },
       { runId: 'x' },
       { actor: 'user:us_x' },
     ]) {
@@ -350,7 +409,8 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
     for (const wrong of [
       { rows: Array(101).fill(row) },
       { rows: [] },
-      { rows: [{ ...row, cells: { allergens: 'milk' } }] },
+      { rows: [{ ...row, cells: { visible: 'true' } }] },
+      { rows: [{ ...row, settled: [{ words: 'x', allergens: ['water'] }] }] },
       { rows: [{ ...row, asset: 'https://pictures.example/1.png' }] },
       { rows: [{ ...row, writes: [] }] },
       { rows: [{ cells: { name: 'x' } }] },

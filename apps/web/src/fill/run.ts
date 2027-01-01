@@ -5,10 +5,13 @@
 // Save goes on with the same run after a lost answer: it sends from the first row not answered, and
 // the server answers "saved" for what that run already wrote. An Undo that stopped goes on from the
 // last batch answered.
+import { tagNameKey } from '@restro/core'
+
 import type { FillUndoBatch } from '@/server/fill/actions'
 import type { FillRowResult } from '@/server/fill/save'
 
 import { FILL_LIMITS } from './rows'
+import type { FillWord } from './words'
 
 /** An action's body is 1 MB at most; a batch stays well under it. */
 export const BATCH_BYTES = 500_000
@@ -113,6 +116,8 @@ export interface SaveSummary {
   readonly savedSections: number
   /** Those with something left out, because the person may not change it. */
   readonly notAllowed: readonly string[]
+  /** Words that name a tag archived after the preview, each once: the preview didn't show them. */
+  readonly archivedTags: readonly string[]
   /** Our ids of the items left out, by why. */
   readonly changed: readonly string[]
   readonly gone: readonly string[]
@@ -122,22 +127,29 @@ export interface SaveSummary {
   readonly closed: boolean
 }
 
-/** `isSection`: which of the rows are about a section. */
+/** `isSection`: which of the rows are about a section; `shown`: the archived tags the person saw. */
 export function summaryOf<T extends { readonly itemId: string }>(
   run: SaveRun<T>,
   isSection: (itemId: string) => boolean = () => false,
+  shown: readonly FillWord[] = [],
 ): SaveSummary {
   const changed: string[] = []
   const gone: string[] = []
   const notReady: string[] = []
   const refused: string[] = []
   const notAllowed: string[] = []
+  const archivedTags = new Map<string, string>()
+  const seen = new Set(shown.map(({ key }) => key))
   let saved = 0
   let savedSections = 0
   run.answers.forEach((answer, at) => {
     const itemId = run.rows[at]?.itemId
     if (itemId === undefined) return
     if (answer.kind !== 'left_out' && answer.notAllowed) notAllowed.push(itemId)
+    for (const word of (answer.kind !== 'left_out' && answer.archivedTags) || []) {
+      const key = tagNameKey(word)
+      if (!seen.has(key) && !archivedTags.has(key)) archivedTags.set(key, word)
+    }
     if (answer.kind === 'saved') {
       if (isSection(itemId)) savedSections += 1
       else saved += 1
@@ -149,7 +161,8 @@ export function summaryOf<T extends { readonly itemId: string }>(
     else refused.push(itemId)
   })
   const closed = run.answers.some(isClosed)
-  return { saved, savedSections, notAllowed, changed, gone, notReady, refused, closed }
+  const left = { notAllowed, archivedTags: [...archivedTags.values()] }
+  return { saved, savedSections, ...left, changed, gone, notReady, refused, closed }
 }
 
 export interface UndoState {

@@ -16,7 +16,6 @@ import {
   orderedColumns,
   orderedRows,
   pictureViews,
-  refusedColumns,
   rowViews,
   rowWaits,
   sentRows,
@@ -24,6 +23,7 @@ import {
 } from './draft'
 import type { FillTable } from './file'
 import { FILL_KEYS, type FillList, type FillListItem } from './rows'
+import { mayFill } from './words'
 
 const item = (code: string, name: string, extra: Partial<FillListItem> = {}): FillListItem => ({
   code,
@@ -41,6 +41,7 @@ const LIST: FillList = {
     { code: 'nd_x', section: 'Drinks', names: ['Drinks', 'Напитки'] },
     { code: 'nd_y', section: 'Kitchen', names: ['Kitchen'] },
   ],
+  tags: [],
 }
 
 const table = (headings: string[], ...rows: string[][]): FillTable => ({ headings, rows })
@@ -340,8 +341,9 @@ describe('the example', () => {
 })
 
 describe('what the person may not change', () => {
-  const refusedFor = (...held: string[]) =>
-    refusedColumns(FILL_KEYS, ['menu.fill_from_file', ...held], 'bg_BG')
+  const mayOf = (...held: string[]) =>
+    mayFill((key) => ['menu.fill_from_file', ...held].includes(key), 'bg_BG')
+  const refusedFor = (...held: string[]) => new Set(FILL_KEYS.filter((key) => !mayOf(...held)(key)))
   const read = {
     items: table(
       ['Name', 'Name BG', 'Name EN', 'ABV'],
@@ -362,7 +364,7 @@ describe('what the person may not change', () => {
   })
 
   it('keeps what the column means, and leaves it out of every row', () => {
-    const draft = draftOf('list.csv', read, LIST, refusedFor('menu.item_translate'))
+    const draft = draftOf('list.csv', read, LIST, mayOf('menu.item_translate'))
     expect(draft.columns.map((column) => column.meaning)).toEqual([
       'name',
       'menu_name.bg_BG',
@@ -376,9 +378,9 @@ describe('what the person may not change', () => {
   })
 
   it('is everything when nothing of the file is allowed, and nothing of a file with nothing in it', () => {
-    expect(nothingAllowed(draftOf('list.csv', read, LIST, refusedFor()))).toBe(true)
+    expect(nothingAllowed(draftOf('list.csv', read, LIST, mayOf()))).toBe(true)
     const empty = { items: table(['Name', 'Notes'], ['Lemonade', 'x']) }
-    expect(nothingAllowed(draftOf('list.csv', empty, LIST, refusedFor()))).toBe(false)
+    expect(nothingAllowed(draftOf('list.csv', empty, LIST, mayOf()))).toBe(false)
   })
 })
 

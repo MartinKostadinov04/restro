@@ -72,6 +72,11 @@ export function Result({
           {nameOf(itemId)}: {t('notAllowed')}
         </p>
       ))}
+      {summary.archivedTags.map((word) => (
+        <p key={word} className="text-sm text-warning">
+          {word}: {t('tagArchived')}
+        </p>
+      ))}
       {some ? <Undo state={undo} total={total} onUndo={onUndo} /> : null}
       <div className="flex flex-wrap gap-2 pt-2">
         <Button type="button" variant="outline" onClick={onAnother}>

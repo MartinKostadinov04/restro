@@ -214,18 +214,21 @@ const typed = (nodeType: NodeType, fieldKey: string, locale: Locale): MenuChange
 })
 
 /**
- * What a column of a file asks, by Restro's own key of it, at a venue whose main language is
- * `main`: every one of them. Empty for a column that only finds its row, or that is none of ours.
+ * The fields a column of a file fills in, by Restro's own key of it, and what each asks at a venue
+ * whose main language is `main`: every one of its permissions. Empty for a column that only finds
+ * its row, or that is none of ours.
  */
-export function fillColumnNeeds(column: string, main: Locale): readonly VenueKey[] {
+export function fillColumnNeeds(
+  column: string,
+  main: Locale,
+): readonly { readonly field: string; readonly needs: readonly VenueKey[] }[] {
   const found = fillKindOf(column)
   if (found === undefined) return []
   const { kind, locale = main } = found
-  return [
-    ...new Set(
-      kind.fields.flatMap((field) => fillNeeds(typed(kind.of, field, locale), main) ?? []),
-    ),
-  ]
+  return kind.fields.flatMap((field) => {
+    const needs = fillNeeds(typed(kind.of, field, locale), main)
+    return needs === null ? [] : [{ field, needs }]
+  })
 }
 
 /** The permissions that use pictures: a picture belongs to no venue, so one at any venue is enough. */

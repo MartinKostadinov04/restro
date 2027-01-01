@@ -23,8 +23,11 @@ export interface FillKind {
   /** The fields a cell fills in; none = the column only helps to find the row, and is never written. */
   readonly fields: readonly string[]
   readonly languages: boolean
-  /** How a cell is read: a name on one line, a text, a number, a portion or a picture's file name. */
-  readonly cell: 'line' | 'text' | 'number' | 'portion' | 'picture'
+  /**
+   * How a cell is read: a name on one line, a text, a number, a portion, a picture's file name, a list
+   * of allergens, or one of dietary labels and tags together.
+   */
+  readonly cell: 'line' | 'text' | 'number' | 'portion' | 'picture' | 'allergens' | 'labels'
   /**
    * The words of a person's own heading, in small letters and without the language. One word may
    * stand in two kinds: a heading that names a language means the one with languages.
@@ -41,7 +44,10 @@ const SECTION_WORDS = {
   en: ['section', 'category', 'section name', 'category name'],
 } as const
 
-/** In the order of a list's columns. */
+/**
+ * In the order of a list's columns. "Labels and tags" is one column for two fields, each with its own
+ * permission: whoever holds one of them may use the column, for that field alone (D220).
+ */
 export const FILL_KINDS = [
   {
     key: 'code',
@@ -121,6 +127,39 @@ export const FILL_KINDS = [
     languages: false,
     cell: 'portion',
     words: { bg: ['порция', 'количество', 'колич'], en: ['portion', 'quantity'] },
+  },
+  {
+    key: 'allergens',
+    lists: ['items'],
+    of: 'item',
+    fields: ['allergens'],
+    languages: false,
+    cell: 'allergens',
+    words: {
+      bg: ['алергени', 'алерген', 'съдържа алергени'],
+      en: ['allergens', 'allergen', 'allergies', 'contains allergens'],
+    },
+  },
+  {
+    key: 'labels',
+    lists: ['items'],
+    of: 'item',
+    fields: ['dietary', 'tags'],
+    languages: false,
+    cell: 'labels',
+    words: {
+      bg: ['диети и тагове', 'диети', 'диета', 'тагове', 'таг', 'етикети', 'етикет'],
+      en: [
+        'labels and tags',
+        'labels',
+        'label',
+        'tags',
+        'tag',
+        'diet',
+        'dietary',
+        'dietary labels',
+      ],
+    },
   },
   {
     key: 'picture',

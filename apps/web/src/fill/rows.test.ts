@@ -14,6 +14,8 @@ describe('a row of the list', () => {
       'abv',
       ...LOCALES.map((locale) => `description.${locale}`),
       'portion',
+      'allergens',
+      'labels',
       'picture',
       ...LOCALES.map((locale) => `alt.${locale}`),
       ...LOCALES.map((locale) => `section_name.${locale}`),
@@ -45,7 +47,6 @@ describe('a row of the list', () => {
 
   it('refuses a cell the list does not have, and a cell that is not text', () => {
     for (const row of [
-      { allergens: 'milk' },
       { visible: 'true' },
       { picture_now: 'yes' },
       { description: 'no language' },

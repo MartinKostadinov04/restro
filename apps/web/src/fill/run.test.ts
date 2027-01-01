@@ -70,8 +70,14 @@ describe('Save', () => {
 
   it('counts what the answers say, and stops at a closed run', async () => {
     const answers: FillRowResult[] = [
-      { kind: 'saved', itemId: 'nd_0', written: [], notAllowed: true },
-      { kind: 'unchanged', itemId: 'nd_1', notAllowed: true },
+      {
+        kind: 'saved',
+        itemId: 'nd_0',
+        written: [],
+        notAllowed: true,
+        archivedTags: ['Old', 'Gone'],
+      },
+      { kind: 'unchanged', itemId: 'nd_1', notAllowed: true, archivedTags: ['gone'] },
       { kind: 'left_out', itemId: 'nd_2', reason: 'changed_since' },
       { kind: 'left_out', itemId: 'nd_3', reason: 'item_gone' },
       { kind: 'left_out', itemId: 'nd_4', reason: 'refused' },
@@ -79,7 +85,10 @@ describe('Save', () => {
       { kind: 'left_out', itemId: null, reason: 'run_closed' },
     ]
     const run = { rows: rows(7), runId: 'jb_1', answers }
-    expect(summaryOf(run, (itemId) => itemId === 'nd_5')).toEqual({
+    // The preview said of one tag that it is archived; the other was archived since.
+    const shown = [{ key: 'old', words: 'OLD', items: 1 }]
+    expect(summaryOf(run, (itemId) => itemId === 'nd_5', shown)).toEqual({
+      archivedTags: ['Gone'],
       saved: 1,
       savedSections: 1,
       notAllowed: ['nd_0', 'nd_1'],

@@ -21,15 +21,24 @@ import {
   type TenantId,
 } from '@restro/core'
 import {
+  type ChangeTrace,
   type EnrichmentError,
   type EnrichmentLeft,
+  findOrCreateTags,
   finishEnrichmentRun,
   listEnrichmentRuns,
   MAX_ENRICHMENT_ITEMS,
   undoEnrichmentRun,
 } from '@restro/core/apply'
 import { z } from 'zod'
-import { FILL_LIMITS, type FillList, FillRowSchema, type FillStoredPicture } from '@/fill/rows'
+import {
+  FILL_LIMITS,
+  type FillList,
+  FillRowSchema,
+  FillSettledSchema,
+  type FillStoredPicture,
+} from '@/fill/rows'
+import { unsettled } from '@/fill/words'
 import { action, type Person, type Refusal } from '@/server/action'
 import { getAssetStore } from '../assets'
 import { getPool } from '../db'
@@ -38,6 +47,7 @@ import { logError } from '../log'
 import {
   fillAuthorityOf,
   fillUndoAuthorityOf,
+  placeAuthorityOf,
   refusedPermission,
   type SignInAt,
 } from '../menu-authority'
@@ -69,6 +79,8 @@ const PreviewInput = Scope.extend({
         itemId: idSchema('nd').optional(),
         /** The picture the row names, once it is uploaded; `pending` while it goes up. */
         asset: z.union([idSchema('as'), z.literal('pending')]).optional(),
+        /** What the person said the words of its allergens mean that Restro doesn't know. */
+        settled: FillSettledSchema.optional(),
         /** "Also replace what is already there", for this row. */
         replace: z.boolean(),
       }),
@@ -96,6 +108,7 @@ const SaveInput = RunInput.extend({
         itemId: idSchema('nd').optional(),
         /** The picture the row names: Save waits until it is up. */
         asset: idSchema('as').optional(),
+        settled: FillSettledSchema.optional(),
         replace: z.boolean(),
         loaded: LoadedFields,
       }),
@@ -135,6 +148,8 @@ interface Asked {
   readonly scope: FillScope
   readonly actor: Actor
   readonly signIn: SignInAt
+  /** The Log's line for a tag the upload makes: only what Restro's team does leaves one. */
+  readonly trace: ChangeTrace | undefined
   /** That they may fill in from a file here: what the list of uploads asks for. */
   readonly fill: Can<'menu.fill_from_file'>
   /** Which columns of a file they may fill in here (D220). */
@@ -198,9 +213,9 @@ function withMenu<T extends { readonly ok: true }>(
     const scope = { pool: getPool(), tenantId, venueId, menuId, see }
     const menu = await readFillMenu(scope)
     if (menu === null) return { ok: false, error: 'not_found' }
-    const { actor } = await personRecord(signIn)
+    const { actor, trace } = await personRecord(signIn)
     const may = mayFillOf((key) => editor.access.check(key, { venueId }) !== null, menu)
-    const answered = await answer(menu, { scope, actor, signIn, fill: editor.fill, may })
+    const answered = await answer(menu, { scope, actor, signIn, trace, fill: editor.fill, may })
     return answered.ok ? answered : { ok: false, error: REFUSALS[answered.error] }
   })
 }
@@ -287,10 +302,14 @@ export const previewFillAction = action(
   }): Promise<{ readonly ok: true; readonly rows: readonly FillRowPreview[] } | Refused> => {
     const editor: Editor = { person, access, fill: can }
     const { rows, ...scope } = input
-    return withMenu(scope, editor, (menu, { may }) => ({
-      ok: true,
-      rows: previewRows(menu, rows, may),
-    }))
+    return withMenu<{ readonly ok: true; readonly rows: readonly FillRowPreview[] }>(
+      scope,
+      editor,
+      async (menu, { may }) =>
+        rows.some((row) => unsettled(row, may))
+          ? { ok: false, error: 'invalid_input' }
+          : { ok: true, rows: previewRows(menu, rows, may) },
+    )
   },
 )
 
@@ -337,9 +356,15 @@ export const saveFillRowsAction = action(
   }): Promise<{ readonly ok: true; readonly rows: readonly FillRowResult[] } | Refused> => {
     const editor: Editor = { person, access, fill: can }
     const { rows, runId, ...target } = input
-    const answer = await withMenu(target, editor, async (menu, { scope, actor, signIn, may }) =>
-      saveFillRows(scope, menu, { runId, actor, rows, may }, await fillAuthorityOf(signIn)),
-    )
+    const answer = await withMenu(target, editor, async (menu, asked) => {
+      const { scope, actor, signIn, may, trace } = asked
+      const makeTags = async (names: readonly string[]) => {
+        const authority = await placeAuthorityOf({ ...signIn, signedInAt: person.signedInAt })
+        return findOrCreateTags(getPool(), authority, { venueId: target.venueId, names }, trace)
+      }
+      const input = { runId, actor, rows, may, makeTags }
+      return saveFillRows(scope, menu, input, await fillAuthorityOf(signIn))
+    })
     if (answer.ok && answer.rows.some((row) => row.kind === 'saved')) {
       revalidateVenueScreens(target.venueId)
     }
