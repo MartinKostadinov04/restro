@@ -6,7 +6,7 @@
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { newId } from '../ids'
@@ -33,7 +33,7 @@ describe.skipIf(!hasDatabase)('the menu’s header name in a publish', () => {
   const publish = (minutes: number) =>
     publishMenu(
       app,
-      tenant,
+      seedAuthority(tenant, 'publish'),
       { menuId: menu.id, venueId, reason: 'manual', actor: 'user:us_test' },
       at(minutes),
     )
@@ -108,7 +108,7 @@ describe.skipIf(!hasDatabase)('the menu’s header name in a publish', () => {
 
   it('a rename is one change waiting, and the next publish carries the header name', async () => {
     await rename('Club Sofia')
-    const draft = await loadDraft(app, tenant, { menuId: menu.id, venueId }, at(1))
+    const draft = await loadDraft(app, seedCan('publish.see', tenant, venueId), menu.id, at(1))
     expect(diffSnapshots(live, draft.snapshot)).toMatchObject({ areas: ['menu'], total: 1 })
     const second = await publish(5)
     expect(second.status).toBe('published')
@@ -117,9 +117,9 @@ describe.skipIf(!hasDatabase)('the menu’s header name in a publish', () => {
   })
 
   it('clearing the name is a change too: the heading goes back to the venue’s name', async () => {
-    const before = await loadDraft(app, tenant, { menuId: menu.id, venueId }, at(6))
+    const before = await loadDraft(app, seedCan('publish.see', tenant, venueId), menu.id, at(6))
     await rename('')
-    const after = await loadDraft(app, tenant, { menuId: menu.id, venueId }, at(6))
+    const after = await loadDraft(app, seedCan('publish.see', tenant, venueId), menu.id, at(6))
     expect(diffSnapshots(before.snapshot, after.snapshot)).toMatchObject({
       areas: ['menu'],
       total: 1,

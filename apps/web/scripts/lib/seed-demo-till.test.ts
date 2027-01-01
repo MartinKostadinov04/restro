@@ -3,8 +3,10 @@
 // barsy instance (so it is a till venue), a second till venue left free, the menu with till
 // provenance, and the two name overrides, one of them stale. Runs when DATABASE_URL_OWNER is set,
 // like the other database tests.
+
 import { newId } from '@restro/core'
 import { loadDraft, provisionTenant } from '@restro/core/apply'
+import { seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -135,10 +137,11 @@ describe.skipIf(!hasDatabase)('Demo Lounge against Postgres (as the restro_app r
       'select id, venue_id from restro.menus where tenant_id = $1',
       [tenant],
     )
-    const draft = await loadDraft(app, tenant, {
-      menuId: menu?.id ?? '',
-      venueId: menu?.venue_id ?? '',
-    })
+    const draft = await loadDraft(
+      app,
+      seedCan('publish.see', tenant, menu?.venue_id ?? ''),
+      menu?.id ?? '',
+    )
     expect(draft.staleOverrides).toEqual([
       expect.objectContaining({
         fieldKey: 'name',

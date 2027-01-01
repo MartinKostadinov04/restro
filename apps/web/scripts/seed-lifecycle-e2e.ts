@@ -236,7 +236,7 @@ async function seed(): Promise<void> {
   const token = await giveKnownCode(table.id)
 
   const publishStore = await createPublishStore(publishStoreConfig(process.env))
-  const published = await publishMenu(pool, organizationId, {
+  const published = await publishMenu(pool, seedAuthority(organizationId, 'publish'), {
     menuId: barMenu.id,
     venueId: bar.id as never,
     reason: 'manual',

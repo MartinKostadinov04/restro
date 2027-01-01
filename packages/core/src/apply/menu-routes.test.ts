@@ -92,7 +92,12 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
     expect(result.rejected).toEqual([])
   }
   const publish = (menuId: string) =>
-    publishMenu(app, tenant, { menuId, venueId, reason: 'manual', actor: 'user:us_test' })
+    publishMenu(app, seedAuthority(tenant, 'publish'), {
+      menuId,
+      venueId,
+      reason: 'manual',
+      actor: 'user:us_test',
+    })
 
   beforeAll(async () => {
     owner = openOwnerPool()

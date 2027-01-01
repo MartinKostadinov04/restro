@@ -11,7 +11,7 @@ import {
   provisionVenue,
   startJobRun,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -82,12 +82,17 @@ describe.skipIf(!hasDatabase)('loadPublisherState (as the restro_app role)', () 
   }
 
   it('says nothing waits and no run yet for a venue that has never published', async () => {
-    expect(await loadPublisherState(app, tenant, venueId)).toEqual({ lastRun: null, busy: null })
+    expect(await loadPublisherState(app, seedCan('publish.see', tenant, venueId))).toEqual({
+      lastRun: null,
+      busy: null,
+    })
   })
 
   it('reads the latest publish run, as the page words it', async () => {
     const started = await startJobRun(app, tenant, { kind: 'publish_menu' })
-    expect((await loadPublisherState(app, tenant, venueId)).lastRun).toEqual({
+    expect(
+      (await loadPublisherState(app, seedCan('publish.see', tenant, venueId))).lastRun,
+    ).toEqual({
       id: started.id,
       state: 'running',
       version: null,
@@ -98,7 +103,7 @@ describe.skipIf(!hasDatabase)('loadPublisherState (as the restro_app role)', () 
       counters: { snapshot_version: 5, published: 1 },
       summary: 'published version 5',
     })
-    expect(await loadPublisherState(app, tenant, venueId)).toEqual({
+    expect(await loadPublisherState(app, seedCan('publish.see', tenant, venueId))).toEqual({
       lastRun: { id: started.id, state: 'published', version: 5, refusal: null },
       busy: null,
     })
@@ -106,7 +111,9 @@ describe.skipIf(!hasDatabase)('loadPublisherState (as the restro_app role)', () 
 
   it('reads a few small statements, none against the menu contents or the snapshots', async () => {
     expect(menus).toHaveLength(2)
-    const { texts } = await statementsOf(() => loadPublisherState(app, tenant, venueId))
+    const { texts } = await statementsOf(() =>
+      loadPublisherState(app, seedCan('publish.see', tenant, venueId)),
+    )
     // One scoped transaction for the menus, one for each menu's jobs and one for the run.
     const transactions = texts.filter((text) => /^begin/i.test(text.trim())).length
     expect(transactions).toBe(1 + menus.length + 1)
@@ -130,8 +137,10 @@ describe.skipIf(!hasDatabase)('loadPublisherState (as the restro_app role)', () 
 
   it("never shows another organisation's run, nor a venue it does not have", async () => {
     const run = await startJobRun(app, otherTenant, { kind: 'publish_menu' })
-    const own = await loadPublisherState(app, tenant, venueId)
+    const own = await loadPublisherState(app, seedCan('publish.see', tenant, venueId))
     expect(own.lastRun?.id).not.toBe(run.id)
-    expect((await loadPublisherState(app, otherTenant, venueId)).busy).toBeNull()
+    expect(
+      (await loadPublisherState(app, seedCan('publish.see', otherTenant, venueId))).busy,
+    ).toBeNull()
   })
 })

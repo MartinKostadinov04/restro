@@ -46,8 +46,8 @@ const LANGUAGE_COLUMNS = {
 }
 
 /**
- * The venue's languages inside a transaction the caller owns (the publisher, the tag writers), or
- * null when the tenant has no such venue.
+ * The venue's languages inside a transaction the caller owns, or null when the tenant has no such
+ * venue.
  */
 export async function venueLanguagesIn(
   tx: ReadTx,

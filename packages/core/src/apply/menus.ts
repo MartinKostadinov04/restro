@@ -14,7 +14,7 @@
 //   choice of the live menu are every venue's;
 // - exactly one live menu (`venues.live_menu_id`): the live one is never binned (`menu_live`),
 //   a binned one is never set live (`menu_deleted`); a venue's first menu is live by default;
-//   `setLiveMenu` only moves the pointer: the caller publishes the newly live menu (D90);
+//   `setLiveMenu` moves the pointer and queues the publish of the newly live menu with it (D90);
 // - a binned menu (`deleted_at`) leaves every list and is purged after 30 days (D83, D91);
 // - the order is a fractional sort key (`sortKeyBetween`), so moving a menu writes one row;
 // - every writer takes the tenant's document lock and the venue's row lock, then asks its
@@ -46,6 +46,9 @@ import { lockTenantDocument } from './lock'
 import { adoptLiveMenu, insertMenuRow, venueMenuOrder } from './menu-rows'
 import { NOT_COPIED_FIELDS } from './needs'
 import { placeOf, requireAt } from './place-check'
+import type { PublishOwedJobs } from './publish'
+import { type PublishStateProof, placeOfPublishing } from './publish-proof'
+import { queueExecutorOf } from './queue-executor'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why a menu writer refused. Nothing is written when one is returned. */
@@ -157,16 +160,14 @@ export async function listMenus(
 }
 
 /**
- * The same list without the bin, for what publishing reads about itself. No proof yet: the publish
- * bar is also drawn where the menu is not shown, so what opens it is settled with publishing's own
- * writers (#1273).
+ * The same list without the bin, for what publishing says about itself. The publish bar is also drawn
+ * where the menu is not shown, so it takes publishing's proof.
  */
 export async function listMenusForPublishing(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: PublishStateProof,
 ): Promise<MenuSummary[]> {
-  if (!idSchema('vn').safeParse(venueId).success) return []
+  const { tenantId, venueId } = placeOfPublishing(can)
   return withTenant(pool, tenantId, (tx) => readMenus(tx, venueId, false))
 }
 
@@ -421,6 +422,18 @@ export async function restoreMenu(
   })
 }
 
+/** Queues what a write owes in a savepoint of it, so a queue that fails leaves the write standing. */
+async function queuedBeside(tx: WriteTx, owed: PublishOwedJobs | undefined): Promise<boolean> {
+  if (owed === undefined) return false
+  try {
+    await tx.transaction((inner) => owed(queueExecutorOf(inner)))
+    return true
+  } catch {
+    // The caller made the insert that threw, so the caller has already written down why.
+    return false
+  }
+}
+
 /** What `setLiveMenu` answers: the live menu, whether the pointer moved and from which menu. */
 export type SetLiveMenuResult =
   | {
@@ -429,19 +442,23 @@ export type SetLiveMenuResult =
       readonly changed: boolean
       /** The menu that was live before, or null when the venue had none. */
       readonly previous: NodeId | null
+      /** Whether the menu's publish is queued. False when nothing moved, and when the queue failed. */
+      readonly queued: boolean
     }
   | MenuFailure
 
 /**
  * Chooses the venue's live menu (D88): the one guests see at the venue's address and wherever no
- * area or table route says otherwise. Only the pointer moves; the caller publishes the menu
- * (switching the live menu publishes it, D90). A binned menu is refused.
+ * area or table route says otherwise. Switching it publishes it (D90), so `owed` queues that publish
+ * here, under the one check of both permissions. A queue that fails takes only its own work back: the
+ * menu is live all the same and the answer says nothing is queued. A binned menu is refused.
  */
 export async function setLiveMenu(
   pool: DbPool,
   authority: Authority<'edit'>,
   input: { readonly venueId: string; readonly menuId: string },
   trace?: ChangeTrace,
+  owed?: PublishOwedJobs,
 ): Promise<SetLiveMenuResult> {
   if (!idSchema('nd').safeParse(input.menuId).success) {
     return failure('invalid_input', 'menuId must be an nd_ id')
@@ -459,11 +476,13 @@ export async function setLiveMenu(
       }
       const previous = (venue.liveMenuId as NodeId | null) ?? null
       if (previous === row.id) {
-        return { ok: true, menu: toSummary(row, previous), changed: false, previous }
+        const menu = toSummary(row, previous)
+        return { ok: true, menu, changed: false, previous, queued: false }
       }
       await tx.update(venues).set({ liveMenuId: row.id }).where(eq(venues.id, input.venueId))
       await trace?.(tx, { venueId: input.venueId, what: 'menus' })
-      return { ok: true, menu: toSummary(row, row.id), changed: true, previous }
+      const queued = await queuedBeside(tx, owed)
+      return { ok: true, menu: toSummary(row, row.id), changed: true, previous, queued }
     },
   )
 }

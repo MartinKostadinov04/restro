@@ -26,6 +26,7 @@ import { type AreaId, idSchema, type NodeId, type TableId } from '../ids'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
 import { placeOf, requireAt } from './place-check'
+import { type PublishStateProof, placeOfPublishing } from './publish-proof'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** An area or a table of the venue. */
@@ -251,15 +252,14 @@ export async function resolveRoutes(pool: DbPool, can: Can<'tables.see'>): Promi
 
 /**
  * The names of the areas routed to each menu, in the areas' order: the one thing of the Tables page
- * the publish bar says ("this menu is shown in Terrace"). It belongs to publishing, so it takes no
- * `tables.see`.
+ * the publish bar says ("this menu is shown in Terrace"). It belongs to publishing, so it takes
+ * publishing's proof and not `tables.see`.
  */
 export async function areaNamesByMenu(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: PublishStateProof,
 ): Promise<ReadonlyMap<string, string[]>> {
-  if (!idSchema('vn').safeParse(venueId).success) return new Map()
+  const { tenantId, venueId } = placeOfPublishing(can)
   const rows = await withTenant(pool, tenantId, (tx) =>
     tx
       .select({ menuId: menuRoutes.menuId, name: areas.name })

@@ -291,7 +291,7 @@ async function seed(): Promise<void> {
   await rm(path.join(config.dir, 'v', `${venue.publicId}.json`), { force: true })
   await rm(path.join(config.dir, 'm', menu.id), { recursive: true, force: true })
   const store = await createPublishStore(config)
-  const published = await publishMenu(pool, organizationId, {
+  const published = await publishMenu(pool, seedAuthority(organizationId, 'publish'), {
     menuId: menu.id,
     venueId: venueId as never,
     reason: 'manual',

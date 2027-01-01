@@ -6,6 +6,7 @@ import type { Venue } from '@restro/db'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { getPool } from '@/server/db'
+import { versionsToShow } from '@/server/publish/access'
 import { loadVersioningView, readAutomation } from '@/server/publish/load'
 import { canManageIntegration, canPublishMenu } from '@/server/roles'
 
@@ -35,18 +36,10 @@ export async function PublishSettingsSection({
 }
 
 /** Settings › Versioning: every menu's live version and the ones it can return to (D96). */
-export async function VersioningSection({
-  tenantId,
-  role,
-  venue,
-}: {
-  tenantId: string
-  role: string
-  venue: Venue
-}) {
+export async function VersioningSection({ role, venue }: { role: string; venue: Venue }) {
   const view = await loadVersioningView({
     pool: getPool(),
-    tenantId,
+    can: await versionsToShow(venue.id),
     venue: { id: venue.id, slug: venue.slug, publicId: venue.publicId, timezone: venue.timezone },
     venueName: venue.name,
     canPublish: canPublishMenu(role),

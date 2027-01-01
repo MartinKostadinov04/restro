@@ -373,7 +373,7 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     const ids: string[] = []
     for (let version = 1; version <= 4; version++) {
       await change([manual(item, 'price', { amount_minor: 700 + version, currency: 'EUR' })])
-      const published = await publishMenu(world.pool, world.tenantId, {
+      const published = await publishMenu(world.pool, seedAuthority(world.tenantId, 'publish'), {
         menuId,
         venueId,
         reason: 'manual',

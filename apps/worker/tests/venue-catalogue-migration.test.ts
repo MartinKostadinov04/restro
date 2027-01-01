@@ -311,7 +311,7 @@ describe.skipIf(!hasDatabase)('migration 0016 and the first sync after it (CF-16
       totals,
     )
     expect(totals.rejected).toEqual([])
-    const published = await publishMenu(pool, tenantId, {
+    const published = await publishMenu(pool, seedAuthority(tenantId, 'publish'), {
       menuId,
       venueId,
       reason: 'manual',
@@ -391,7 +391,7 @@ describe.skipIf(!hasDatabase)('migration 0016 and the first sync after it (CF-16
     expect(after.placements).toEqual(before.placements)
     expect(after.values).toEqual(before.values)
 
-    const again = await publishMenu(pool, tenantId, {
+    const again = await publishMenu(pool, seedAuthority(tenantId, 'publish'), {
       menuId,
       venueId,
       reason: 'manual',

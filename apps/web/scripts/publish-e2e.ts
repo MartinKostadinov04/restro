@@ -2,8 +2,10 @@
 // (core/apply), then the worker's own `writePublishFiles`, into the e2e publish folder. Prints one
 // JSON line with the ids the test needs to read the files back from `/cdn`. Like the seeds it
 // refuses to run unless NODE_ENV is development and the database is local.
+
 import { createPublishStore, publishStoreConfig } from '@restro/assets'
 import { publishMenu } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, menus, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 
@@ -35,7 +37,7 @@ async function main(): Promise<void> {
   if (config.kind !== 'local') throw new Error('the e2e publish store must be local')
   const store = await createPublishStore(config)
 
-  const published = await publishMenu(pool, tenantId, {
+  const published = await publishMenu(pool, seedAuthority(tenantId, 'publish'), {
     menuId: menu.id as never,
     venueId: venue.id as never,
     reason: 'manual',

@@ -7,10 +7,17 @@
 // comes back as its own code (`till_venue`: a POS venue's menus are the till's, D88: no add,
 // delete, restore or import there; `menu_live`: the live menu is not binned).
 //
-// "Set live" moves the live pointer and then queues a publish of that menu (D90: switching the
-// live menu publishes it), with the person as the actor, the way the Publish bar does.
+// "Set live" moves the live pointer and queues a publish of that menu in the same write (D90:
+// switching the live menu publishes it), with the person as the actor, as the Publish bar does.
 
-import { idSchema, isId, MAX_MENU_NAME_LENGTH } from '@restro/core'
+import {
+  idSchema,
+  isId,
+  JOB_NAMES,
+  type JobPayload,
+  MAX_MENU_NAME_LENGTH,
+  type TenantId,
+} from '@restro/core'
 import {
   createMenu,
   deleteMenu,
@@ -27,12 +34,11 @@ import { z } from 'zod'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { menuReadsOf } from './composer/access'
 import { getPool } from './db'
-import { enqueueJob } from './jobs'
+import { enqueueJobIn } from './jobs'
 import { logError } from './log'
 import { copyAuthorityOf, placeAuthorityOf, refusedPermission } from './menu-authority'
-import { publishNow } from './publish/service'
 import { type PersonRecord, personRecord } from './restro-record'
-import { canManageIntegration, canPublishMenu } from './roles'
+import { canManageIntegration } from './roles'
 import { requireTenant } from './session'
 import type { SignIn } from './staff/acting'
 import { onSharedDevice } from './staff/shared-device'
@@ -187,10 +193,10 @@ export async function restoreMenuAction(input: unknown): Promise<MenuActionResul
 }
 
 /**
- * Makes a menu the venue's live one and publishes it (D88, D90): the pointer moves first
- * (`setLiveMenu`), then a manual publish of the menu is queued, as "Publish" would. When the queue
- * is down the menu is live all the same (`queued: false`): the Publish bar then offers to publish
- * it. A menu that already is live publishes nothing.
+ * Makes a menu the venue's live one and publishes it (D88, D90): `setLiveMenu` moves the pointer
+ * and queues a manual publish of the menu with it, as "Publish" would. When the queue is down the
+ * menu is live all the same (`queued: false`): the Publish bar then offers to publish it. A menu
+ * that already is live publishes nothing.
  */
 export async function setLiveMenuAction(input: unknown): Promise<SetLiveMenuActionResult> {
   const parsed = MenuInput.safeParse(input)
@@ -199,25 +205,29 @@ export async function setLiveMenuAction(input: unknown): Promise<SetLiveMenuActi
   return run<Extract<SetLiveMenuActionResult, { ok: true }>>(
     'menu_set_live_failed',
     venue,
-    async (tenantId, { actor, trace }, role, signIn) => {
-      const pool = getPool()
-      const authority = await placeAuthorityOf({ ...signIn, venueId: venue })
-      const result = await setLiveMenu(pool, authority, { venueId: venue, menuId: menu }, trace)
-      if (!result.ok) return result
-      if (!result.changed) return { ok: true as const, menu: result.menu, queued: false }
-      const published = await publishNow(
-        {
-          pool,
-          tenantId,
-          venueId: venue as Parameters<typeof publishNow>[0]['venueId'],
-          actor,
-          canPublish: canPublishMenu(role),
+    async (tenantId, { actor, trace }, _role, signIn) => {
+      const publish: JobPayload<typeof JOB_NAMES.publishMenu> = {
+        tenantId: tenantId as TenantId,
+        menuId: menu,
+        venueId: venue,
+        reason: 'manual',
+        actor,
+      }
+      const result = await setLiveMenu(
+        getPool(),
+        await placeAuthorityOf({ ...signIn, venueId: venue }),
+        { venueId: venue, menuId: menu },
+        trace,
+        async (queue) => {
+          try {
+            await enqueueJobIn(queue, JOB_NAMES.publishMenu, publish)
+          } catch (error) {
+            logError('menu_set_live_not_published', error)
+            throw error
+          }
         },
-        { enqueue: enqueueJob },
-        menu,
       )
-      if (!published.ok) logError('menu_set_live_not_published', new Error(published.error))
-      return { ok: true as const, menu: result.menu, queued: published.ok }
+      return result.ok ? { ...summary(result), queued: result.queued } : result
     },
   )
 }
