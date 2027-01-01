@@ -1,0 +1,186 @@
+// The workbook Restro writes, on its real bytes, read back by the upload (D220). All made up (D190).
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { FillListName } from '@restro/core'
+import { describe, expect, it } from 'vitest'
+
+import { rowsOfTable, suggestColumns } from './columns'
+import { FILL_COLUMNS, type FillTable } from './file'
+import { tidyName } from './options'
+import { readFillList } from './read'
+import type { FillList, FillListItem } from './rows'
+import { readLabels } from './words'
+import { type ExcelWords, writeFillExcel } from './write-excel'
+import { xmlText } from './xml-text'
+
+const LANGUAGES = ['bg_BG', 'en_US'] as const
+
+const WORDS: ExcelWords = {
+  headings: Object.fromEntries(
+    FILL_COLUMNS.map((key) => [key, `Колона "${key}"`]),
+  ) as ExcelWords['headings'],
+  unsorted: 'Несортирани',
+  yes: 'да',
+  no: 'не',
+  sheets: { items: 'Артикули', sections: 'Секции', help: 'Как се попълва' },
+  help: ['Първи ред.', 'Втори ред.'],
+}
+
+const item = (over: Partial<FillListItem>): FillListItem => ({
+  code: 'nd_one',
+  picture_now: false,
+  names: [],
+  sections: [],
+  ...over,
+})
+
+const listWith = (...items: FillListItem[]): FillList => ({
+  languages: [...LANGUAGES],
+  attributes: [],
+  tags: [],
+  items,
+  sections: [
+    {
+      code: 'nd_s',
+      section: 'Напитки',
+      names: ['Напитки'],
+      'section_name.bg_BG': 'Напитки',
+      'section_name.en_US': 'Drinks',
+    },
+  ],
+})
+
+async function read(list: FillList) {
+  const blob = await writeFillExcel(list, WORDS)
+  const answer = await readFillList(new Uint8Array(await blob.arrayBuffer()))
+  if (!answer.ok || !answer.items || !answer.sections) throw new Error('not read')
+  return { items: answer.items, sections: answer.sections }
+}
+
+const rowsOf = (table: FillTable, list: FillListName = 'items') =>
+  rowsOfTable(table, suggestColumns(table.headings, LANGUAGES, list))
+
+/** What a spreadsheet could take for something else, or hold otherwise than it was given. */
+const AWKWARD = [
+  '007',
+  '1234567890123456789',
+  '1/2',
+  '01.02',
+  '5.1',
+  'TRUE',
+  '40%',
+  '1e5',
+  '0,5 L',
+  '12,00',
+  '=1+1',
+  '+359 888',
+  '-5',
+  '@x',
+  "'=2",
+  'два\nреда',
+  'а'.repeat(330),
+  'a_x0041_b',
+  '_x0041__x0042_',
+  '_x005F_',
+  '<a & "b">',
+]
+
+describe('a workbook written and read back', () => {
+  it('gives every cell back as it was, and the sections of the second sheet', async () => {
+    const list = listWith(
+      ...AWKWARD.map((text, at) =>
+        item({
+          code: `nd_${at}`,
+          section: 'Напитки',
+          name: text,
+          pos_name: text,
+          price: '4,50 €',
+          'menu_name.bg_BG': text,
+          'description.en_US': text,
+          portion: '500 ml',
+          abv: '4,8',
+          picture_now: true,
+        }),
+      ),
+    )
+    const { items, sections } = await read(list)
+    expect(rowsOf(items)).toEqual(
+      AWKWARD.map((text, at) => ({
+        code: `nd_${at}`,
+        section: 'Напитки',
+        name: text,
+        price: '4,50 €',
+        'menu_name.bg_BG': text,
+        // A number in the workbook, so Excel shows it with the computer's own decimal mark.
+        abv: '4.8',
+        'description.en_US': text,
+        portion: '500 ml',
+      })),
+    )
+    expect(rowsOf(sections, 'sections')).toEqual([
+      {
+        code: 'nd_s',
+        section: 'Напитки',
+        'section_name.bg_BG': 'Напитки',
+        'section_name.en_US': 'Drinks',
+      },
+    ])
+  })
+
+  it('leaves out of a cell what no workbook can hold, and nothing else', async () => {
+    const bad = 'a\u0001b\u000Bc\uD800d\uFFFEe\u007Ff\u009Fg'
+    expect(xmlText(bad)).toBe('abcdefg')
+    expect(xmlText('a\tb\nc 😀')).toBe('a\tb\nc 😀')
+    const { items } = await read(listWith(item({ 'description.en_US': bad })))
+    expect(rowsOf(items)).toMatchObject([{ 'description.en_US': 'abcdefg' }])
+  })
+
+  it('leaves a text longer than a cell of Excel holds empty, which changes nothing', async () => {
+    const { items } = await read(
+      listWith(item({ 'description.en_US': 'a'.repeat(32_768), portion: '1 l' })),
+    )
+    expect(rowsOf(items)).toEqual([{ code: 'nd_one', section: 'Несортирани', portion: '1 l' }])
+  })
+
+  it('matches a name that lost such a character: an option’s and a tag’s', () => {
+    expect(tidyName('Го\u0001ляма')).toBe('Голяма')
+    const tag = { id: 'tg_1', name: 'До\u0001машно', names: ['До\u0001машно'], archived: false }
+    expect(readLabels('Домашно', [tag], { dietary: [], tags: ['tg_1'] })).toMatchObject({
+      tags: [{ id: 'tg_1' }],
+      made: [],
+    })
+  })
+})
+
+describe('the library that writes a workbook stays out of the page until somebody downloads', () => {
+  const ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
+
+  function sources(dir: string): string[] {
+    return readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+      const path = `${dir}/${entry.name}`
+      if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : sources(path)
+      return /\.(ts|tsx|js|mjs)$/.test(entry.name) && !entry.name.includes('.test.') ? [path] : []
+    })
+  }
+
+  const files = ['apps/web/src', 'apps/web/app', 'packages'].flatMap(sources)
+  const having = (pattern: RegExp) =>
+    files.filter((file) => pattern.test(readFileSync(join(ROOT, file), 'utf8')))
+
+  it('only write-excel.ts names it', () => {
+    expect(having(/['"]write-excel-file/)).toEqual(['apps/web/src/fill/write-excel.ts'])
+  })
+
+  it('is in the worker alone, which is started on the click', () => {
+    const reaching = /(?:from |import\()['"](?:\.|@\/fill|(?:\.\.\/)+fill)\/write-excel['"]/
+    const runs = having(reaching).filter((file) =>
+      /^import \{[^}]*writeFillExcel/m.test(readFileSync(join(ROOT, file), 'utf8')),
+    )
+    expect(runs).toEqual(['apps/web/src/fill/write-excel.worker.ts'])
+    const starts = readFileSync(join(ROOT, 'apps/web/src/fill/excel-file.ts'), 'utf8')
+    expect(starts).toContain("new Worker(new URL('./write-excel.worker.ts', import.meta.url)")
+    // Nothing else of the writer comes with its types.
+    expect(starts).toContain("import type { ExcelWords } from './write-excel'")
+  })
+})

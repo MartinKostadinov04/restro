@@ -70,6 +70,7 @@ import {
   tagTooLong,
   wordsFit,
 } from '@/fill/words'
+import { xmlText } from '@/fill/xml-text'
 import { type LayerView, layerMap, layerView } from '../item-sheet/layers'
 import { ourText, type Plan, type PlannedWrite, planFieldSave, shownText } from '../item-sheet/plan'
 import { parsePercent, parsePortion, percentText, portionText } from './portion'
@@ -297,9 +298,12 @@ function shownOf({ definition, linkedToTill, layers }: ReturnType<typeof context
   return combineField({ definition, layers: read, linkedToTill, locales: [] }).field
 }
 
-/** A text without the marks a spreadsheet adds on its way: outer spaces and Windows line ends. */
+/**
+ * A text without what a spreadsheet adds or loses on its way: outer spaces, Windows line ends and
+ * the characters no workbook holds.
+ */
 function tidy(text: string): string {
-  return text.replace(/\r\n?/g, '\n').trim()
+  return xmlText(text).replace(/\r\n?/g, '\n').trim()
 }
 
 /** A row's cell, tidied; undefined when it is empty. */

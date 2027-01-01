@@ -39,7 +39,8 @@ export function writtenColumns(
   })
 }
 
-function textOf(item: FillListItem, column: FillColumn, words: FillWords): string {
+/** What a cell of a written list of items holds. */
+export function textOf(item: FillListItem, column: FillColumn, words: FillWords): string {
   if (column === 'picture_now') return item.picture_now ? words.yes : words.no
   if (column === 'options_now')
     return printOptions((item.option_list ?? []).map(({ name }) => name))

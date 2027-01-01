@@ -33,6 +33,12 @@ const actions = vi.hoisted(() => ({
 }))
 vi.mock('@/server/fill/actions', () => actions)
 const toast = vi.hoisted(() => vi.fn())
+// jsdom has no workers: the writer runs here instead.
+vi.mock('./excel-file', async () => {
+  const { writeFillExcel } = await import('./write-excel')
+  return { excelFile: writeFillExcel }
+})
+
 vi.mock('sonner', () => ({ toast }))
 // The real reader, which one test makes fail as when its Excel part does not load.
 vi.mock('./read', async (original) => {
@@ -347,11 +353,14 @@ describe('step 1', () => {
     URL.revokeObjectURL = vi.fn()
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
-    await user.click(button('Download for Excel (CSV)'))
+    await user.click(button('Download for Excel'))
+    await waitFor(() => expect(names).toHaveLength(1))
+    await user.click(button('Download as CSV'))
     await user.click(button('Download for an AI (JSON)'))
-    await waitFor(() => expect(names).toHaveLength(2))
-    expect(names[0]).toMatch(/^restro-menu-club-\d{4}-\d{2}-\d{2}\.csv$/)
-    expect(names[1]).toMatch(/\.json$/)
+    await waitFor(() => expect(names).toHaveLength(3))
+    expect(names[0]).toMatch(/^restro-menu-club-\d{4}-\d{2}-\d{2}\.xlsx$/)
+    expect(names[1]).toMatch(/\.csv$/)
+    expect(names[2]).toMatch(/\.json$/)
     click.mockRestore()
   })
 
@@ -359,8 +368,33 @@ describe('step 1', () => {
     actions.loadFillListAction.mockResolvedValueOnce({ ok: false, error: 'failed' })
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
-    await user.click(button('Download for Excel (CSV)'))
+    await user.click(button('Download as CSV'))
     expect((await screen.findByRole('alert')).textContent).toMatch(/wasn't downloaded/)
+  })
+
+  it('says it is getting the Excel file ready, and offers to try again when it could not', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    URL.createObjectURL = vi.fn(() => 'blob:list')
+    URL.revokeObjectURL = vi.fn()
+    let answer: (value: unknown) => void = () => {}
+    actions.loadFillListAction.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    const user = userEvent.setup()
+    renderWithIntl(<FillPage {...PROPS} />)
+    await user.click(button('Download for Excel'))
+    expect((button('Getting the file ready…') as HTMLButtonElement).disabled).toBe(true)
+    answer({ ok: false, error: 'failed' })
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "The file couldn't be made. Try again, or download it as CSV.",
+    )
+    expect(click).not.toHaveBeenCalled()
+    await user.click(button('Try again'))
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('alert')).toBeNull()
+    click.mockRestore()
   })
 })
 

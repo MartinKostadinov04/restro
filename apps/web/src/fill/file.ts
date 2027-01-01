@@ -63,7 +63,11 @@ export const JsonList = z
   })
   .refine(({ items, sections }) => items !== undefined || sections !== undefined)
 
-/** `restro-menu-{venue}-{date}.csv` or `.json`; `day` is the venue's own day, `YYYY-MM-DD`. */
-export function fillFileName(venueSlug: string, day: string, format: 'csv' | 'json'): string {
+/** `restro-menu-{venue}-{date}.xlsx`, `.csv` or `.json`; `day` is the venue's own day, `YYYY-MM-DD`. */
+export function fillFileName(
+  venueSlug: string,
+  day: string,
+  format: 'xlsx' | 'csv' | 'json',
+): string {
   return `restro-menu-${venueSlug.replace(/[^A-Za-z0-9_-]/g, '-')}-${day}.${format}`
 }

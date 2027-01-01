@@ -336,10 +336,11 @@ function textCells(
 }
 
 /** An item's texts under the venue's own attributes. */
-const attributeCells = ({ attributes, languages }: FillMenu, fields: ResolvedItem['fields']) =>
+const attributeCells = ({ attributes, languages, valuesOf, venueScope }: FillMenu, id: string) =>
   Object.fromEntries(
     attributes.flatMap(({ key }) => {
-      const text = textsOf(fields[key])
+      // From its layers: what is resolved leaves out the attributes only staff see.
+      const text = ourText(layerView({ values: valuesOf.get(id) ?? [] }, id, key, venueScope))
       return languages.flatMap((locale) =>
         text[locale] === undefined ? [] : [[attributeColumn(key, locale), text[locale]]],
       )
@@ -419,7 +420,7 @@ export function fillListOf(menu: FillMenu): FillList {
         ...optionCells(menu, id),
         ...wordCells(menu, fields),
         ...textCells('alt', picture?.alt ?? {}, languages),
-        ...attributeCells(menu, fields),
+        ...attributeCells(menu, id),
         picture_now: Boolean(picture),
         names,
         sections,
