@@ -54,8 +54,6 @@ export interface SeededVenue {
   readonly tag: string
   /** An attribute of the venue's own, staff's alone, named after the marker (#1447). */
   readonly attribute: string
-  /** The words of an option heading from the venue's POS, with the marker in them (#1447). */
-  readonly heading: string
   readonly area: string
   readonly table: string
   readonly table2: string
@@ -109,6 +107,8 @@ export interface SeededOrg {
   readonly styleId: string
   /** A device of the owner's for Web Push, which an attack may name but never end. */
   readonly pushEndpoint: string
+  /** An option heading from the POS at the second venue, with the marker in its words (#1447). */
+  readonly heading: string
   readonly venues: readonly [SeededVenue, SeededVenue]
 }
 
@@ -188,8 +188,6 @@ async function seedVenue(
     guestsSee: false,
   })
   if (!attribute.ok) throw new Error(`attribute refused: ${JSON.stringify(attribute)}`)
-  const heading = `${marker} heading`
-  await preparePosHeading(app, tenantId, { menuId, words: heading })
 
   const area = await createArea(app, seedAuthority(tenantId), venue.id, `${marker} hall`)
   if (!area.ok) throw new Error('area refused')
@@ -452,7 +450,6 @@ async function seedVenue(
     item,
     tag,
     attribute: attribute.attribute.key,
-    heading,
     area: area.area.id,
     table,
     table2,
@@ -553,6 +550,8 @@ export async function seedOrg(
   const context = { tenantId, marker, ownerId }
   const one = await seedVenue(app, owner, context, 1, clock)
   const two = await seedVenue(app, owner, context, 2, clock)
+  const heading = `${marker} heading`
+  await preparePosHeading(app, tenantId, { menuId: two.menu, words: heading })
   const integration = await createIntegration(app, seedAuthority(tenantId), {
     kind: 'sim',
     host: `${tenantId.slice(3, 15).toLowerCase()}.attack.test`,
@@ -610,6 +609,7 @@ export async function seedOrg(
     readyAsset,
     styleId,
     pushEndpoint,
+    heading,
     venues: [one, two],
   }
 }
