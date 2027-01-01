@@ -13,8 +13,7 @@ import {
   readOpenedModules,
   type VenueModules,
 } from '@restro/core'
-import { setOpenedModules } from '@restro/core/apply'
-import { prepareVenue } from '@restro/core/prepare-venue'
+import { prepareOpenedModules, prepareVenue } from '@restro/core/prepare-venue'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -102,7 +101,7 @@ describe.skipIf(!hasDatabase)('the actions of the Modules card', () => {
       modules: NOTHING,
     })
     if (Object.keys(opened).length > 0) {
-      await setOpenedModules(app, tenantId, { venueId: venue.id, opened })
+      await prepareOpenedModules(app, tenantId, { venueId: venue.id, opened })
     }
     return venue.id
   }

@@ -1048,9 +1048,9 @@ describe('who may write a menu without a person being asked (#1272)', () => {
           "import '../../../../packages/core/src/access/seed-authority'",
         'packages/core/src/apply/tags.ts': "import '../access/seed-authority'",
       },
-      ['seed-authority-only-from-tests-and-seeds'],
+      ['seed-authority-only-from-tests-and-seeds', 'set-up-never-reached-from-the-app'],
     )
-    expect(lines).toHaveLength(3)
+    expect(lines.filter((line) => line.startsWith('seed-authority-'))).toHaveLength(3)
   })
 
   it('rejects a job’s own from the web app, its scripts and core', async () => {
@@ -1095,9 +1095,25 @@ describe('who may make a venue as set-up (#1273)', () => {
           "import '../../../../packages/core/src/testing/prepare-venue'",
         'packages/core/src/apply/provision.ts': "import '../testing/prepare-venue'",
       },
-      ['prepare-venue-only-from-tests-and-seeds'],
+      ['prepare-venue-only-from-tests-and-seeds', 'set-up-never-reached-from-the-app'],
     )
-    expect(lines).toHaveLength(3)
+    expect(lines.filter((line) => line.startsWith('prepare-venue-'))).toHaveLength(3)
+  })
+
+  it('rejects it through a helper, however many files lie between', async () => {
+    const lines = await expectRules(
+      {
+        ...kit,
+        'packages/core/src/testing/world.ts': "import './prepare-venue'",
+        'packages/core/src/service/shared.ts': "import '../testing/world'",
+        'apps/worker/src/jobs/upload.ts': "import '../../../../packages/core/src/service/shared'",
+      },
+      ['set-up-never-reached-from-the-app'],
+    )
+    expect(lines).toEqual([
+      'set-up-never-reached-from-the-app: apps/worker/src/jobs/upload.ts -> packages/core/src/testing/prepare-venue.ts',
+      'set-up-never-reached-from-the-app: packages/core/src/service/shared.ts -> packages/core/src/testing/prepare-venue.ts',
+    ])
   })
 
   it('allows it in tests, their helpers and the seed scripts', async () => {
@@ -1109,6 +1125,41 @@ describe('who may make a venue as set-up (#1273)', () => {
         'apps/worker/tests/world.ts': "import '@restro/core/prepare-venue'",
         'packages/core/src/testing/world.ts': "import './prepare-venue'",
         'packages/core/src/apply/tags.test.ts': "import '../testing/prepare-venue'",
+      },
+      [],
+    )
+  })
+})
+
+describe('who may make a new organisation (#1273)', () => {
+  const kit: Files = {
+    ...base,
+    'packages/core/src/access/sign-up.ts': 'export const signUpAuthority = 1',
+  }
+
+  it('rejects its proof from the web app, the worker, a seed and core, by name and by path', async () => {
+    const lines = await expectRules(
+      {
+        ...kit,
+        'apps/web/src/server/organization-actions.ts': "import '@restro/core/sign-up'",
+        'apps/web/scripts/seed-club.ts': "import '@restro/core/sign-up'",
+        'apps/worker/src/jobs/upload.ts': "import '../../../../packages/core/src/access/sign-up'",
+        'packages/core/src/access/index.ts': "export * from './sign-up'",
+        'packages/core/src/testing/world.ts': "import '../access/sign-up'",
+      },
+      ['sign-up-proof-only-from-sign-up'],
+    )
+    expect(lines).toHaveLength(5)
+  })
+
+  it('allows it in the sign-up, in tests and in their one set-up helper', async () => {
+    await expectRules(
+      {
+        ...kit,
+        'apps/web/src/server/auth.ts': "import '@restro/core/sign-up'",
+        'apps/worker/tests/world.ts': "import '@restro/core/sign-up'",
+        'packages/core/src/testing/prepare-venue.ts': "import '../access/sign-up'",
+        'packages/core/src/apply/provision.test.ts': "import '../access/sign-up'",
       },
       [],
     )

@@ -17,6 +17,7 @@
 import { JOB_NAMES, type NodeId, resolve, VENUE_MENU_TEMPLATE, type VenueId } from '@restro/core'
 import { loadMenuDocument, setVenuePublishRules, upsertBarsyVenues } from '@restro/core/apply'
 import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 // Test-only reach into barsy's mapping test data: the category tree of catalogue 72.
@@ -378,7 +379,7 @@ describe.skipIf(!hasDatabase)('several venues on one barsy account (CF-16)', () 
         .map((job) => job.data.venueId as string)
         .sort()
     const rules = (venueId: string, after_sync: 'auto' | 'manual', new_items: 'show' | 'hold') =>
-      setVenuePublishRules(world.pool, world.tenantId, {
+      setVenuePublishRules(world.pool, seedAuthority(world.tenantId), {
         venueId,
         rules: { after_sync, new_items },
       })

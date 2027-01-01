@@ -2,6 +2,7 @@
 // only and their makers not at all: `core/service/access` makes them, from the roles it reads. The
 // system's own authority has its own way out (`system-authority.ts`), which the web app may not use.
 
+export type { ActionName, KeyOfAction } from './action-sign-in'
 export type {
   Access,
   AnyOf,

@@ -1,9 +1,9 @@
 // The writers of a venue's modules (D155, #461; D210, #1026), two keys of `venues.settings`:
 // `setModules` switches modules on and off (`modules`), `setOpenedModules` gives and removes the
 // venue's access to them (`modules_opened`). Shaped like `setGuestFeatures`: rule 1 keeps every
-// write of the venue's data in core/apply. Who may call which is the caller's check. Never
-// published (rules 3, 4): both are the admin's, and a guest sees only what the guest features and
-// the published menu offer.
+// write of the venue's data in core/apply. Switching asks `venue.modules`; the access asks
+// `restro.module_open`, which Restro's team alone holds. Never published (rules 3, 4): both are the
+// admin's, and a guest sees only what the guest features and the published menu offer.
 //
 // Both lock the venue row and merge what they were given into what applies under the lock. A save
 // that moves none of it writes nothing: neither the row nor the change's record. A change by either
@@ -35,6 +35,7 @@ import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority, Can } from '../access'
 import { venueTakesOrdersOntoBill } from '../connectors/till-venues'
 import { idSchema } from '../ids'
 import { bookingPageTakesRequests, bookingsToCome, tonightsWorkOpen } from '../module-switch-checks'
@@ -50,6 +51,7 @@ import {
 import { serviceDate } from '../service-day'
 import { readGuestFeatures } from '../theme'
 import type { ChangeTrace } from './change-trace'
+import { placeOf, requireAt } from './place-check'
 import { type QueueExecutor, queueExecutorOf } from './queue-executor'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -127,7 +129,7 @@ export type ModulesOwedJobs = (queue: QueueExecutor) => Promise<void>
  */
 export async function setModules(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: SetModulesInput,
   trace?: ChangeTrace,
   owed?: ModulesOwedJobs,
@@ -137,8 +139,9 @@ export async function setModules(
   const { venueId } = parsed.data
   const now = parsed.data.now ?? new Date()
 
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const venue = await lockedVenue(tx, venueId)
+    await requireAt(tx, authority, 'venue.modules', venueId)
     const previous = readModules(venue.settings)
     const modules: VenueModules = { ...previous, ...parsed.data.modules }
     const opened = readOpenedModules(venue.settings)
@@ -202,12 +205,12 @@ export type SetOpenedModulesInput = z.input<typeof OpenedInputSchema>
 /**
  * Gives a venue access to modules, or removes it (D210), and returns the access that now applies.
  * It switches nothing on or off, and refuses to remove the access to a module that is on. Where the
- * access moved, the row is updated and `trace` is called; otherwise nothing is written. Who may call
- * it is the caller's check: Restro's team only.
+ * access moved, the row is updated and `trace` is called; otherwise nothing is written. Asks
+ * `restro.module_open`, which Restro's team alone holds.
  */
 export async function setOpenedModules(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: SetOpenedModulesInput,
   trace?: ChangeTrace,
 ): Promise<VenueModules> {
@@ -215,8 +218,9 @@ export async function setOpenedModules(
   if (!parsed.success) throw new ModulesError('invalid_input', z.prettifyError(parsed.error))
   const { venueId } = parsed.data
 
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const venue = await lockedVenue(tx, venueId)
+    await requireAt(tx, authority, 'restro.module_open', venueId)
     const previous = readOpenedModules(venue.settings)
     const opened: VenueModules = { ...previous, ...parsed.data.opened }
     const on = readModules(venue.settings)
@@ -260,9 +264,9 @@ export interface ModulesView {
 /** The venue's modules and what its source allows, read in one tenant transaction. */
 export async function readModulesView(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: Can<'venue.see'>,
 ): Promise<ModulesView | null> {
+  const { tenantId, venueId } = placeOf(can, 'venue.see')
   const id = idSchema('vn').safeParse(venueId)
   if (!id.success) return null
   return withTenant(pool, tenantId, async (tx) => {

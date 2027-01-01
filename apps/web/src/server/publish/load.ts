@@ -530,32 +530,24 @@ async function integrationOf(
   return row ?? null
 }
 
-/**
- * Whether this venue's automatic publishing is paused (T76): its own flag, else the old one of the
- * integration it is mapped to; false when it has no integration.
- */
-export async function readPaused(
+/** Whether the venue has a till: without one it has nothing to sync, so nothing to automate. */
+export async function venueHasTill(
   pool: DbPool,
   tenantId: string,
   venueId: string,
 ): Promise<boolean> {
-  return (await readPauseState(pool, tenantId, venueId))?.paused ?? false
+  return (await integrationOf(pool, tenantId, venueId)) !== null
 }
 
 /**
- * Like `readPaused`, but null for a venue with no till: it has no automatic publishing to pause
- * (a return to an earlier version then pauses nothing).
+ * Whether this venue's automatic publishing is paused (T76): its own flag, else the old one of the
+ * integration it is mapped to; false when it has no integration. Part of how its menus stand.
  */
-export async function readPauseState(
-  pool: DbPool,
-  tenantId: string,
-  venueId: string,
-): Promise<{ readonly paused: boolean } | null> {
+export async function readPaused(pool: DbPool, can: DraftProof): Promise<boolean> {
+  const { tenantId, venueId } = placeOfPublishing(can)
   const integration = await integrationOf(pool, tenantId, venueId)
-  if (integration === null) return null
-  return {
-    paused: venueAutoPublishPaused(await settingsOf(pool, tenantId, venueId), integration.config),
-  }
+  if (integration === null) return false
+  return venueAutoPublishPaused(await settingsOf(pool, tenantId, venueId), integration.config)
 }
 
 /** The venue's `settings` (an empty object for a venue the tenant does not have). */
@@ -575,20 +567,10 @@ async function dayEndsAtOf(pool: DbPool, tenantId: string, venueId: string): Pro
 }
 
 /**
- * The venue's own pause flag as stored (`settings.publish.auto_paused`), or null when it has none.
- * Saving the Automation settings rewrites `settings.publish`; the flag is written back after it.
+ * For what a venue does by itself after a sync: whoever sees its versions, and whoever fills in its
+ * menu from a file, whose page says whether the next sync publishes what they save.
  */
-export async function readOwnPause(
-  pool: DbPool,
-  tenantId: string,
-  venueId: string,
-): Promise<boolean | null> {
-  const settings = (await settingsOf(pool, tenantId, venueId)) as {
-    readonly publish?: { readonly auto_paused?: unknown }
-  }
-  const flag = settings.publish?.auto_paused
-  return typeof flag === 'boolean' ? flag : null
-}
+export type AutomationProof = Can<'publish.see'> | Can<'menu.see'>
 
 /**
  * The venue's Automation settings (D82, D96, Settings › Publish), or null for a venue without a
@@ -597,13 +579,14 @@ export async function readOwnPause(
  */
 export async function readAutomation(
   pool: DbPool,
-  tenantId: string,
-  venue: { readonly id: string; readonly timezone: string },
+  can: AutomationProof,
+  venue: { readonly timezone: string },
   now: Date = new Date(),
 ): Promise<AutomationView | null> {
-  const integration = await integrationOf(pool, tenantId, venue.id)
+  const { tenantId, venueId } = placeOfPublishing(can)
+  const integration = await integrationOf(pool, tenantId, venueId)
   if (integration === null) return null
-  const settings = await settingsOf(pool, tenantId, venue.id)
+  const settings = await settingsOf(pool, tenantId, venueId)
   return {
     source: tillLabelOfKind(integration.kind),
     timeZone: venue.timezone,
@@ -612,7 +595,7 @@ export async function readAutomation(
     beforeOpening: connectorServer(integration.kind)?.readsOnSchedule
       ? beforeOpeningReadTime(now, {
           timeZone: venue.timezone,
-          dayEndsAt: await dayEndsAtOf(pool, tenantId, venue.id),
+          dayEndsAt: await dayEndsAtOf(pool, tenantId, venueId),
           hours: readOrderingSettings(settings as Record<string, unknown>).serviceHours,
         })
       : null,
@@ -765,7 +748,7 @@ export async function loadPublishView(
       buildDraft(scope.pool, scope.can, menuId, deps),
       loadHeldRows(scope.pool, scope.can, menuId),
       loadHistoryPage(scope, menuId, {}, deps),
-      readPaused(scope.pool, tenantId, venueId),
+      readPaused(scope.pool, scope.can),
       readBusy(scope.pool, scope.can, menuId),
       readLastRun(scope.pool, scope.can),
       current === null ? Promise.resolve(null) : liveViewOf(scope, deps, menuId, current),

@@ -10,7 +10,12 @@ import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { newId } from '../ids'
-import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
+import {
+  prepareDeletedVenue,
+  prepareMenu,
+  prepareTenant,
+  prepareVenue,
+} from '../testing/prepare-venue'
 import { venueIsServed, venueStateOf } from '../venue-state'
 import { apply } from './apply'
 import { publishMenu } from './publish'
@@ -22,7 +27,7 @@ import {
   openOwnerPool,
   testSlug,
 } from './test-database'
-import { archiveVenue, unpublishVenue } from './venue-lifecycle'
+import { unpublishVenue } from './venue-lifecycle'
 
 describe('venueStateOf (D86)', () => {
   const at = new Date('2026-10-12T10:00:00Z')
@@ -126,13 +131,13 @@ describe.skipIf(!hasDatabase)('unpublishVenue (as the restro_app role)', () => {
   it('flags the venue, says so twice, and a publish clears the flag', async () => {
     const { venueId, menuId } = await publishedVenue('To unpublish')
     expect(await unpublishedAt(venueId)).toBeNull()
-    const first = await unpublishVenue(app, tenant, venueId)
+    const first = await unpublishVenue(app, seedAuthority(tenant), venueId)
     expect(first.changed).toBe(true)
     expect(first.unpublishedAt).toBeInstanceOf(Date)
     // No tables here: nothing to withdraw (the lifecycle test covers a venue with codes).
     expect(first.tableTokens).toEqual([])
     expect(await unpublishedAt(venueId)).toEqual(first.unpublishedAt)
-    const again = await unpublishVenue(app, tenant, venueId)
+    const again = await unpublishVenue(app, seedAuthority(tenant), venueId)
     expect(again).toEqual({
       venueId,
       changed: false,
@@ -153,14 +158,14 @@ describe.skipIf(!hasDatabase)('unpublishVenue (as the restro_app role)', () => {
 
   it('refuses a deleted venue and one the tenant does not have', async () => {
     const { venueId } = await publishedVenue('Gone')
-    await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
-    await expect(unpublishVenue(app, tenant, venueId)).rejects.toMatchObject({
+    await prepareDeletedVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
+    await expect(unpublishVenue(app, seedAuthority(tenant), venueId)).rejects.toMatchObject({
       code: 'venue_archived',
     })
-    await expect(unpublishVenue(app, tenant, newId('vn'))).rejects.toMatchObject({
+    await expect(unpublishVenue(app, seedAuthority(tenant), newId('vn'))).rejects.toMatchObject({
       code: 'venue_missing',
     })
-    await expect(unpublishVenue(app, tenant, 'nope')).rejects.toMatchObject({
+    await expect(unpublishVenue(app, seedAuthority(tenant), 'nope')).rejects.toMatchObject({
       code: 'invalid_input',
     })
   })

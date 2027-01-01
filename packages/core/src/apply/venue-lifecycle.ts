@@ -28,6 +28,7 @@ import { type DbPool, venues, venueTables } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 
+import type { Authority } from '../access'
 import {
   isTillLink,
   relinkTillVenue,
@@ -37,6 +38,7 @@ import {
 import { isId } from '../ids'
 import type { ChangeTrace } from './change-trace'
 import { codeFileNames } from './code-files'
+import { requireAction, requireAt, requireInOrganization } from './place-check'
 import { ProvisionError } from './provision'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -95,15 +97,16 @@ export interface RenamedVenue {
  * Changes a venue's name: trimmed, 1 to 120 characters (the rule of creating a venue). The name
  * reaches guests with the next publish. The same name again writes nothing. Refuses a bad name
  * (`invalid_input`), a venue the tenant does not have (`venue_missing`) and a deleted one
- * (`venue_archived`).
+ * (`venue_archived`). Asks `venue.name`.
  */
 export async function renameVenue(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   venueId: string,
   name: string,
   trace?: ChangeTrace,
 ): Promise<RenamedVenue> {
+  const { tenantId } = authority
   checkedIds(tenantId, venueId)
   const trimmed = typeof name === 'string' ? name.trim() : ''
   if (trimmed === '') throw new ProvisionError('invalid_input', 'the venue name must not be empty')
@@ -118,6 +121,7 @@ export async function renameVenue(
     if (locked.refused !== null) {
       throw new ProvisionError(locked.refused, venueRefusalText(venueId, locked.refused))
     }
+    await requireAt(tx, authority, 'venue.name', venueId)
     if (locked.venue.name === trimmed) return { venueId, name: trimmed, changed: false }
     await tx.update(venues).set({ name: trimmed }).where(eq(venues.id, venueId))
     await trace?.(tx, { venueId, what: 'venue' })
@@ -183,20 +187,23 @@ export class CardPaymentOpenError extends ProvisionError {
  * archived venue changes nothing. Refuses a venue the tenant does not have (`venue_missing`), and
  * one with card money still open (`card_payment_open`, #1290): every service write is refused for a
  * deleted venue, so a guest's card could be neither charged nor let go, and no refund recorded.
+ * Asks `owner.venue_delete`.
  */
 export async function archiveVenue(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   venueId: string,
   checks: ArchiveChecks,
   trace?: ChangeTrace,
 ): Promise<ArchivedVenue> {
+  const { tenantId } = authority
   checkedIds(tenantId, venueId)
   return withTenantWrite(pool, tenantId, async (tx) => {
     const [venue] = await tx.select().from(venues).where(eq(venues.id, venueId)).for('update')
     if (venue === undefined) {
       throw new ProvisionError('venue_missing', venueRefusalText(venueId, 'venue_missing'))
     }
+    await requireInOrganization(tx, authority, 'owner.venue_delete')
     if (venue.archivedAt !== null) {
       return {
         venueId,
@@ -261,20 +268,23 @@ export interface RestoredVenue {
  * more, or whose instance was removed (D81), is not linked: the venue comes back unlinked. The
  * venue's public code and table codes are the ones it always had, so the publish brings the same
  * addresses back. Restoring a live venue changes nothing. Refuses a venue the tenant does not
- * have (`venue_missing`).
+ * have (`venue_missing`). Asks `owner.venue_delete` at the action's own sign-in level
+ * (`venue.restore`).
  */
 export async function restoreVenue(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   venueId: string,
   trace?: ChangeTrace,
 ): Promise<RestoredVenue> {
+  const { tenantId } = authority
   checkedIds(tenantId, venueId)
   return withTenantWrite(pool, tenantId, async (tx) => {
     const [venue] = await tx.select().from(venues).where(eq(venues.id, venueId)).for('update')
     if (venue === undefined) {
       throw new ProvisionError('venue_missing', venueRefusalText(venueId, 'venue_missing'))
     }
+    await requireAction(tx, authority, 'venue.restore', { venueId: null })
     if (venue.archivedAt === null) return { venueId, changed: false, relinked: false }
     await tx
       .update(venues)
@@ -324,20 +334,22 @@ export interface UnpublishedVenue {
  * then withdraw its address and table files; the next publish of any of its menus clears the flag
  * (`publishMenu`) and the files come back. Nothing else changes: menus, versions, tables and
  * codes stay as they are. Unpublishing an unpublished venue changes nothing. Refuses a venue the
- * tenant does not have (`venue_missing`) and a deleted one (`venue_archived`).
+ * tenant does not have (`venue_missing`) and a deleted one (`venue_archived`). Asks `venue.offline`.
  */
 export async function unpublishVenue(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   venueId: string,
   trace?: ChangeTrace,
 ): Promise<UnpublishedVenue> {
+  const { tenantId } = authority
   checkedIds(tenantId, venueId)
   return withTenantWrite(pool, tenantId, async (tx) => {
     const locked = await lockLiveVenue(tx, venueId, 'update')
     if (locked.refused !== null) {
       throw new ProvisionError(locked.refused, venueRefusalText(venueId, locked.refused))
     }
+    await requireAt(tx, authority, 'venue.offline', venueId)
     if (locked.venue.unpublishedAt !== null) {
       return {
         venueId,

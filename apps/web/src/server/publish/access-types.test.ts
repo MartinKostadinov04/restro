@@ -11,8 +11,10 @@ import {
   loadHeldRows,
   loadHistoryPage,
   loadVersioningView,
+  readAutomation,
   readBusy,
   readLastRun,
+  readPaused,
   type ViewScope,
 } from './load'
 import { loadPublisherState } from './publisher-state'
@@ -51,8 +53,16 @@ const neverCalled = [
   () => readBusy(pool, at, 'nd_x'),
   // @ts-expect-error naming the venue is not a proof
   () => readLastRun(pool, at),
+  // @ts-expect-error naming the venue is not a proof
+  () => readPaused(pool, at),
+  // @ts-expect-error naming the venue is not a proof
+  () => readAutomation(pool, at, { timezone: 'Europe/Sofia' }),
+  // @ts-expect-error the answer may be a no
+  () => readAutomation(pool, reads.see, { timezone: 'Europe/Sofia' }),
+  // @ts-expect-error seeing how a menu stands is not seeing when the POS is read
+  () => readAutomation(pool, bookings, { timezone: 'Europe/Sofia' }),
 ]
 
 it('a read about publishing without its proof does not compile', () => {
-  expect(neverCalled).toHaveLength(12)
+  expect(neverCalled).toHaveLength(16)
 })

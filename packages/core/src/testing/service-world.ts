@@ -9,7 +9,6 @@ import type pg from 'pg'
 import { seedAuthority } from '../access/seed-authority'
 
 import { upsertBarsyVenues } from '../apply/barsy-venues'
-import { setModules, setOpenedModules } from '../apply/modules'
 import { createIntegration } from '../apply/sources'
 import { createArea, createTable } from '../apply/tables'
 import { appDatabaseUrl, cleanUp, openOwnerPool, testSlug } from '../apply/test-database'
@@ -21,7 +20,7 @@ import { DEFAULT_GUEST_FEATURES } from '../theme/presentation'
 import { untilNoneCanGoOn, untilWaitingBehind } from './lock-waits'
 import { openHoursAround } from './open-hours'
 import { withoutTimeLimits } from './overlap'
-import { prepareTenant, prepareVenue } from './prepare-venue'
+import { prepareModules, prepareOpenedModules, prepareTenant, prepareVenue } from './prepare-venue'
 import { roleRows } from './role-rows'
 
 /** The provenance of seeded rows. */
@@ -268,8 +267,8 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
 
     async switchSongRequestsOn() {
       const venueId = venue.id
-      await setOpenedModules(app, tenantId, { venueId, opened: { song_requests: true } })
-      await setModules(app, tenantId, { venueId, modules: { song_requests: true } })
+      await prepareOpenedModules(app, tenantId, { venueId, opened: { song_requests: true } })
+      await prepareModules(app, tenantId, { venueId, modules: { song_requests: true } })
     },
 
     async saveTogether(starts) {

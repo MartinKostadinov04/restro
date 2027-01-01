@@ -28,7 +28,7 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
-import { readAutomation, readOwnPause, readPaused } from './load'
+import { readAutomation, readPaused } from './load'
 import {
   type PublishScope,
   type PublishServices,
@@ -357,7 +357,9 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
 
     it('refuses a venue without a till: it has nothing to sync', async () => {
       expect(
-        await readAutomation(app, tenant, { id: emptyVenueId, timezone: 'Europe/Sofia' }),
+        await readAutomation(app, seedCan('publish.see', tenant, emptyVenueId), {
+          timezone: 'Europe/Sofia',
+        }),
       ).toBe(null)
       expect(
         await saveAutomation(scope({ venueId: emptyVenueId }), { sync, afterSync: 'auto' }),
@@ -378,7 +380,11 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
          values ($1, $2, 1, 'Main bar', $3)`,
         [tenant, integration, venueId],
       )
-      expect(await readAutomation(app, tenant, { id: venueId, timezone: 'Europe/Sofia' })).toEqual({
+      expect(
+        await readAutomation(app, seedCan('publish.see', tenant, venueId), {
+          timezone: 'Europe/Sofia',
+        }),
+      ).toEqual({
         source: expect.any(String),
         timeZone: 'Europe/Sofia',
         sync: { mode: 'auto', incremental_minutes: 10, full_pull_time: '06:30' },
@@ -398,7 +404,9 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
         }),
       ).toEqual({ ok: true, queued: true })
       expect(
-        await readAutomation(app, tenant, { id: venueId, timezone: 'Europe/Sofia' }),
+        await readAutomation(app, seedCan('publish.see', tenant, venueId), {
+          timezone: 'Europe/Sofia',
+        }),
       ).toMatchObject({
         sync: { mode: 'manual', incremental_minutes: 15, full_pull_time: '04:00' },
         syncInherited: false,
@@ -430,19 +438,20 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
         }),
       ).toEqual({ ok: true, queued: true })
       // The key left out wins over the venue's saved time and the connection's old 06:30.
-      const view = await readAutomation(app, tenant, { id: venueId, timezone: 'Europe/Sofia' })
+      const view = await readAutomation(app, seedCan('publish.see', tenant, venueId), {
+        timezone: 'Europe/Sofia',
+      })
       expect(view?.sync).toStrictEqual({ mode: 'auto', incremental_minutes: 5 })
       expect(view?.beforeOpening).toBe('08:00')
     })
 
-    it('keeps the rollback pause the venue had (the save rewrites the publish settings)', async () => {
-      await setVenueAutoPublishPaused(app, tenant, venueId, true)
+    it('keeps the rollback pause the venue had', async () => {
+      await setVenueAutoPublishPaused(app, seedAuthority(tenant), venueId, true)
       expect(await saveAutomation(scope(), { sync, afterSync: 'manual' })).toEqual({
         ok: true,
         queued: true,
       })
-      expect(await readOwnPause(app, tenant, venueId)).toBe(true)
-      expect(await readPaused(app, tenant, venueId)).toBe(true)
+      expect(await readPaused(app, seedCan('publish.see', tenant, venueId))).toBe(true)
     })
 
     it('"Resume automatic publishing" takes the pause off and publishes nothing', async () => {
@@ -451,9 +460,9 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
         ok: false,
         error: 'not_allowed',
       })
-      expect(await readPaused(app, tenant, venueId)).toBe(true)
+      expect(await readPaused(app, seedCan('publish.see', tenant, venueId))).toBe(true)
       expect(await resumeAutoPublish(scope())).toEqual({ ok: true, queued: false })
-      expect(await readPaused(app, tenant, venueId)).toBe(false)
+      expect(await readPaused(app, seedCan('publish.see', tenant, venueId))).toBe(false)
       expect(sent).toEqual([])
     })
 
@@ -462,7 +471,9 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
         await saveAutomation(scope({ canPublish: false }), { sync, afterSync: 'auto' }),
       ).toEqual({ ok: false, error: 'not_allowed' })
       expect(
-        await readAutomation(app, tenant, { id: venueId, timezone: 'Europe/Sofia' }),
+        await readAutomation(app, seedCan('publish.see', tenant, venueId), {
+          timezone: 'Europe/Sofia',
+        }),
       ).toMatchObject({
         afterSync: 'manual',
       })

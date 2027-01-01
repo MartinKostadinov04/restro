@@ -45,6 +45,7 @@ vi.mock('@/server/reservations/load', () => ({
   loadFloorPlan: read('plan', { ok: true, plan: { day: '2026-12-01' }, frame: {} }),
   loadGuestList: read('guests', { ok: true, guests: {}, frame: {} }),
 }))
+vi.mock('@/server/composer/access', () => ({ venueToShow: async () => ({}) }))
 vi.mock('@/server/settings/alerts-view', () => ({ loadAlertsView: read('alerts', {}) }))
 
 vi.mock('../ordering/tonight-panel', () => ({ TonightPanel: () => null }))

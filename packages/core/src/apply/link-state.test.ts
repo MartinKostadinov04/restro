@@ -703,7 +703,10 @@ describe.skipIf(!hasDatabase)('setLinkState and onlyIfUnplaced (as the restro_ap
         return found.rows
       }
       const openMenus = async (item: NodeId) =>
-        (await recordsOf(item)).filter((row) => row.open).map((row) => row.menu_id)
+        (await recordsOf(item))
+          .filter((row) => row.open)
+          .map((row) => row.menu_id)
+          .sort()
 
       it('an item a person took out stays in Unsorted after the next read, and after several', async () => {
         const { item, section, read } = await pulled()

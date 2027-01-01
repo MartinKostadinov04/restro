@@ -80,7 +80,8 @@ import { type DraftProof, type PublishStateProof, placeOfPublishing } from './pu
 import { type QueueExecutor, queueExecutorOf } from './queue-executor'
 import { loadTagVocabulary } from './tags'
 import { readUnplacedItems } from './unplaced'
-import { lockLiveVenue, venueRefusalText } from './venue-lock'
+import { lockLiveVenue, type VenueLockStrength, venueRefusalText } from './venue-lock'
+import { pauseAfterReturnIn } from './venue-publish-rules'
 
 /** Why a publish happens: a person pressed Publish, or a sync published on its own. */
 export const PUBLISH_REASONS = ['manual', 'auto_sync'] as const
@@ -306,12 +307,17 @@ async function lockPublish(tx: WriteTx, tenantId: string, menuId: string, venueI
 }
 
 /**
- * Locks the venue (shared, `lockLiveVenue`) and refuses a deleted one, so a publish, a rollback or a
- * decision and the deletion of its venue never interleave. A venue the tenant does not have keeps
- * the refusal the writer gives it later (`menu_not_found`, `nothing_published`, …).
+ * Locks the venue (shared, `lockLiveVenue`; `update` for a return, which writes the venue's pause)
+ * and refuses a deleted one, so a publish, a rollback or a decision and the deletion of its venue
+ * never interleave. A venue the tenant does not have (null) keeps the
+ * refusal the writer gives it later (`menu_not_found`, `nothing_published`, …).
  */
-async function refuseArchivedVenue(tx: WriteTx, venueId: string): Promise<void> {
-  const locked = await lockLiveVenue(tx, venueId)
+async function refuseArchivedVenue(
+  tx: WriteTx,
+  venueId: string,
+  strength?: VenueLockStrength,
+): Promise<void> {
+  const locked = await lockLiveVenue(tx, venueId, strength)
   if (locked.refused === 'venue_archived') {
     throw new PublishError('venue_archived', venueRefusalText(venueId, 'venue_archived'))
   }
@@ -913,7 +919,9 @@ export async function requestPublish(
 /**
  * Moves the pointer of a menu + venue back to an earlier published snapshot (one with a body),
  * and records that in a `rollback` row of its own (no new body). The next publish compares with
- * the restored snapshot, so a rollback lasts until the document's content is published again.
+ * the restored snapshot, so a rollback lasts until the document's content is published again. So
+ * that no sync does that by itself, automatic publishing is paused in the same transaction: the two
+ * are saved together or not at all. `publish.back` covers both.
  */
 export async function rollbackTo(
   pool: DbPool,
@@ -926,8 +934,8 @@ export async function rollbackTo(
   const now = options.now ?? new Date()
   return withTenantWrite(pool, tenantId, async (tx) => {
     await lockPublish(tx, tenantId, menuId, venueId)
-    await refuseArchivedVenue(tx, venueId)
-    await requireAt(tx, authority, 'publish.back', venueId)
+    await refuseArchivedVenue(tx, venueId, 'update')
+    const back = await requireAt(tx, authority, 'publish.back', venueId)
     const current = await currentRow(tx, menuId, venueId)
     if (current === undefined) {
       throw new PublishError('nothing_published', 'this menu has never been published here')
@@ -964,6 +972,7 @@ export async function rollbackTo(
     if (record === undefined) throw new Error('the rollback was not recorded')
     await movePointer(tx, tenantId, menuId, venueId, target.id)
     if (restored.body !== null) await recordFirstPublished(tx, tenantId, restored.body, now)
+    await pauseAfterReturnIn(tx, back, venueId)
     return { status: 'rolled_back', snapshot: restored, previous, record: recordOf(record) }
   })
 }

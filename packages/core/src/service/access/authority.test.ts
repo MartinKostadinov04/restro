@@ -12,10 +12,9 @@ import { startEnrichmentRun, writeEnrichment } from '../../apply/enrichment-runs
 import { importMenu } from '../../apply/menus'
 import { setSoldOutTonight } from '../../apply/sold-out'
 import { hasDatabase, NO_OPEN_PAYMENTS, testSlug } from '../../apply/test-database'
-import { archiveVenue } from '../../apply/venue-lifecycle'
 import type { ChangeSet, PersonActor } from '../../change-set'
 import { type NodeId, newId } from '../../ids'
-import { prepareMenu, prepareVenue } from '../../testing/prepare-venue'
+import { prepareDeletedVenue, prepareMenu, prepareVenue } from '../../testing/prepare-venue'
 import { roleRows } from '../../testing/role-rows'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import type { ServiceActor } from '../context'
@@ -271,7 +270,7 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
         place(both, goneSection, 'a1'),
         place(both, section(here), 'a8'),
       ])
-      await archiveVenue(world.app, world.tenantId, gone, NO_OPEN_PAYMENTS)
+      await prepareDeletedVenue(world.app, world.tenantId, gone, NO_OPEN_PAYMENTS)
     })
     const keys = ['menu.see', 'menu.item_price', 'menu.item_place'] as const
 

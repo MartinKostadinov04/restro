@@ -4,6 +4,7 @@
 // service write path checks again.
 import type { Venue } from '@restro/db'
 
+import { venueToShow } from '@/server/composer/access'
 import { drawnMark, type MarkViewer } from '@/server/screen-mark'
 import { loadAlertsView } from '@/server/settings/alerts-view'
 import { SectionFailed } from '@/service/section-notices'
@@ -23,9 +24,12 @@ export async function AlertsSection({
   email: string
   canUnlinkPerson: boolean
 }) {
+  const can = await venueToShow(venue.id)
   // Before the read, so a change that lands between the two is asked about again.
   const mark = await drawnMark({ tenantId, venue, screen: 'alerts', viewer })
-  const view = await loadAlertsView({ tenantId, venue, email, canUnlinkPerson }).catch(() => null)
+  const view = await loadAlertsView({ tenantId, can, venue, email, canUnlinkPerson }).catch(
+    () => null,
+  )
   if (view === null) return <SectionFailed what="alerts" />
   return <AlertsPanel view={view} mark={mark} />
 }

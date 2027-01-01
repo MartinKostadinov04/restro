@@ -1,13 +1,12 @@
 // The service engine and a venue's modules (D155, #461): every command classified by
 // `COMMAND_MODULES`, and `module_off` for a staff command of a module the venue switched off,
 // while the worker finishes what was started. Postgres as restro_app; skipped without a database.
+
 import { randomUUID } from 'node:crypto'
-
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
-import { setModules, setOpenedModules } from '../apply/modules'
 import { hasDatabase } from '../apply/test-database'
 import type { VenueModules } from '../modules'
+import { prepareModules, prepareOpenedModules } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { DEFAULT_GUEST_FEATURES } from '../theme'
 import { COMMAND_MODULES } from './command-modules'
@@ -107,7 +106,7 @@ describe.skipIf(!hasDatabase)('the service engine and an off module', () => {
       [world.venueId, JSON.stringify(DEFAULT_GUEST_FEATURES)],
     )
     const off = (): Promise<VenueModules> =>
-      setModules(world.app, world.tenantId, {
+      prepareModules(world.app, world.tenantId, {
         venueId: world.venueId,
         modules: { ordering: false },
       })
@@ -140,18 +139,18 @@ describe.skipIf(!hasDatabase)('the service engine and an off module', () => {
 
   it('keeps both of two switches made at once, each of its own module', async () => {
     await switchTo({ ...ALL_ON, ordering: false })
-    await setOpenedModules(world.app, world.tenantId, {
+    await prepareOpenedModules(world.app, world.tenantId, {
       venueId: world.venueId,
       opened: { song_requests: true },
     })
     const both = await world.saveTogether([
       () =>
-        setModules(world.app, world.tenantId, {
+        prepareModules(world.app, world.tenantId, {
           venueId: world.venueId,
           modules: { song_requests: true },
         }),
       () =>
-        setModules(world.app, world.tenantId, {
+        prepareModules(world.app, world.tenantId, {
           venueId: world.venueId,
           modules: { reservations: false },
         }),
@@ -182,12 +181,12 @@ describe.skipIf(!hasDatabase)('the service engine and an off module', () => {
     )
     await world.saveTogether([
       () =>
-        setOpenedModules(world.app, world.tenantId, {
+        prepareOpenedModules(world.app, world.tenantId, {
           venueId: world.venueId,
           opened: { song_requests: true },
         }),
       () =>
-        setModules(world.app, world.tenantId, {
+        prepareModules(world.app, world.tenantId, {
           venueId: world.venueId,
           modules: { reservations: false },
         }),

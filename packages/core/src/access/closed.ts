@@ -14,6 +14,7 @@
 // classes as types alone. Nothing here reads anything: no I/O.
 
 import type { VenueModules } from '../modules'
+import { ACTION_SIGN_IN, type ActionName, type KeyOfAction } from './action-sign-in'
 import { type SignInLevel, signInReaches } from './entry'
 import {
   isPermissionKey,
@@ -60,6 +61,8 @@ export type Who =
  * - `upkeep`: Restro's own housekeeping of what is stored, such as sealing old table codes.
  * - `publish`: the queued publish of one menu. Whoever tapped it was asked when it was queued; an
  *   automatic one is Restro's own.
+ * - `telegram`: a Telegram group linked with a signed link, or the bot removed from it. Whoever made
+ *   the link was asked then. It opens the group's one field of the venue's settings and nothing else.
  * - `seed`: seed and demo scripts and tests, never the app or the worker
  *   (`seed-authority-only-from-tests-and-seeds`).
  */
@@ -70,6 +73,7 @@ export type SystemReason =
   | 'floor'
   | 'upkeep'
   | 'publish'
+  | 'telegram'
   | 'seed'
 
 /** One role a person has, and where. */
@@ -231,11 +235,14 @@ export function proves<K extends PermissionKey>(
   )
 }
 
+/** Whether they hold it there, by a sign-in of at least that level. */
+type Allows = (key: PermissionKey, venueId: string | null, signIn: SignInLevel) => boolean
+
 /** What somebody may do right now. */
 export class Access {
   readonly #tenantId: string
   readonly #venues: ReadonlyMap<string, VenueModules>
-  readonly #allows: (key: PermissionKey, venueId: string | null) => boolean
+  readonly #allows: Allows
   readonly #who: Who | null
 
   constructor(
@@ -243,7 +250,7 @@ export class Access {
     tenantId: string,
     venues: ReadonlyMap<string, VenueModules>,
     who: Who | null,
-    allows: (key: PermissionKey, venueId: string | null) => boolean,
+    allows: Allows,
   ) {
     onlyFromHere(token)
     this.#tenantId = tenantId
@@ -283,15 +290,25 @@ export class Access {
     return new Can(MAKER, key, this.#tenantId, where.venueId, this.#who)
   }
 
-  #may(key: PermissionKey, venueId: string | null): boolean {
+  /**
+   * True when they may do an action whose sign-in level is its own (`action-sign-in.ts`). It gives no
+   * proof: one would pass for every action of the permission.
+   */
+  mayDo<A extends ActionName>(action: A, where: Where<KeyOfAction<A>>): boolean {
+    if (this.#who === null || !Object.hasOwn(ACTION_SIGN_IN, action)) return false
+    const { key, signIn } = ACTION_SIGN_IN[action]
+    return this.#may(key, where.venueId, signIn)
+  }
+
+  #may(key: PermissionKey, venueId: string | null, asked?: SignInLevel): boolean {
     if (!isPermissionKey(key)) return false
-    const { place, module } = PERMISSION_LIST[key]
+    const { place, module, signIn } = PERMISSION_LIST[key]
     if ((place === 'org') !== (venueId === null)) return false
     if (venueId !== null) {
       const modules = this.#venues.get(venueId)
       if (modules === undefined || (module !== null && !modules[module])) return false
     }
-    return this.#allows(key, venueId)
+    return this.#allows(key, venueId, asked ?? signIn)
   }
 }
 
@@ -317,10 +334,6 @@ function modulesByVenue(venues: readonly AccessVenue[]): ReadonlyMap<string, Ven
   return new Map(venues.map(({ venueId, modules }) => [venueId, modules]))
 }
 
-function reaches(given: SignInLevel, key: PermissionKey): boolean {
-  return signInReaches(given, PERMISSION_LIST[key].signIn)
-}
-
 /** What a person of the club may do, by their roles and how they reached us. */
 export function makeAccess(input: AccessInput): Access {
   const { tenantId, venues, wayIn } = input
@@ -339,23 +352,25 @@ export function makeAccess(input: AccessInput): Access {
   const { signIn, reach }: Partial<WayInRow> = WAYS_IN[wayIn.way] ?? {}
   const level = wayIn.way === 'session' && wayIn.fresh ? 'fresh' : signIn
   /** Their roles hold it, and how they signed in is strong enough for it. */
-  const byRole = (key: PermissionKey, venueId: string | null) =>
+  const byRole: Allows = (key, venueId, asked) =>
     holds(key, venueId) &&
-    (level === 'not_asked' || (level !== undefined && level !== null && reaches(level, key)))
-  const byTablet = (key: PermissionKey) => onTablet.has(key) && reaches('tap', key)
+    (level === 'not_asked' ||
+      (level !== undefined && level !== null && signInReaches(level, asked)))
+  const byTablet = (key: PermissionKey, asked: SignInLevel) =>
+    onTablet.has(key) && signInReaches('tap', asked)
   // A tablet belongs to one venue and answers only there.
   const atTablet = (venueId: string | null) => 'venueId' in wayIn && venueId === wayIn.venueId
 
-  const allows = (key: PermissionKey, venueId: string | null): boolean => {
+  const allows: Allows = (key, venueId, asked) => {
     switch (reach) {
       case 'roles':
-        return byRole(key, venueId)
+        return byRole(key, venueId, asked)
       case 'tablet_list':
-        return atTablet(venueId) && byTablet(key)
+        return atTablet(venueId) && byTablet(key, asked)
       case 'roles_and_tablet_list':
-        return atTablet(venueId) && (byTablet(key) || byRole(key, venueId))
+        return atTablet(venueId) && (byTablet(key, asked) || byRole(key, venueId, asked))
       case 'alert_answer':
-        return byTelegram.has(key) && byRole(key, venueId)
+        return byTelegram.has(key) && byRole(key, venueId, asked)
       default:
         // A way in that no person of the club has, or that is not on the list: refused.
         return false
@@ -372,8 +387,13 @@ export interface RestroAccessInput extends AccessPlace {
 
 /** What Restro's team may do at one organisation: everything its modules allow. */
 export function makeRestroAccess({ tenantId, venues, fresh, userId }: RestroAccessInput): Access {
-  return new Access(MAKER, tenantId, modulesByVenue(venues), { kind: 'restro', userId }, (key) =>
-    reaches(fresh ? 'fresh' : 'own', key),
+  const given = fresh ? 'fresh' : 'own'
+  return new Access(
+    MAKER,
+    tenantId,
+    modulesByVenue(venues),
+    { kind: 'restro', userId },
+    (_key, _venueId, asked) => signInReaches(given, asked),
   )
 }
 
@@ -383,15 +403,16 @@ export function makeNoAccess(tenantId: string): Access {
 }
 
 /**
- * What an authority may be used for. `edit` asks the permission of each change; the others are the
- * bulk writers, each with a permission of its own, and core limits what each may write. The last three
+ * What an authority may be used for. `edit` asks the permission of each change; the next three are
+ * the bulk writers, each with a permission of its own, and core limits what each may write.
+ * `sign_up` makes a new organisation, where nobody holds anything yet (`sign-up.ts`). The others
  * are Restro's own jobs, named as their reasons are: no person has one, and only the writers of that
  * job take it.
  */
-export type Purpose = 'edit' | 'fill' | 'fill_undo' | 'copy' | JobPurpose
+export type Purpose = 'edit' | 'fill' | 'fill_undo' | 'copy' | 'sign_up' | JobPurpose
 
 /** The purposes only a job has. */
-export type JobPurpose = Extract<SystemReason, 'floor' | 'upkeep' | 'publish'>
+export type JobPurpose = Extract<SystemReason, 'floor' | 'upkeep' | 'publish' | 'telegram'>
 
 /** What a change set says about itself. */
 export interface Stated {
@@ -505,6 +526,21 @@ export class Authority<P extends Purpose = Purpose> {
     if ('access' in asks) return (await asks.access(tx)).check(key, where)
     if (asks.reason !== 'seed') return null
     return new Can(MAKER, key, this.tenantId, where.venueId, { kind: 'system', reason: 'seed' })
+  }
+
+  /**
+   * The same check for an action whose sign-in level is its own (`action-sign-in.ts`). A yes is no
+   * proof and opens nothing else.
+   */
+  async mayDo<A extends ActionName>(
+    tx: unknown,
+    action: A,
+    where: Where<KeyOfAction<A>>,
+  ): Promise<boolean> {
+    if (this.purpose !== 'edit') return false
+    if (this.venueId !== null && this.venueId !== where.venueId) return false
+    const { asks } = this.#input
+    return 'access' in asks ? (await asks.access(tx)).mayDo(action, where) : asks.reason === 'seed'
   }
 
   /** The check of a writer only one of Restro's jobs may use, at the venue of the row it loaded. */

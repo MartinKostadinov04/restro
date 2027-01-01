@@ -2,7 +2,8 @@
 // what the server actions write, who may call them (owners delete and restore, owners and admins
 // rename), every refusal, the jobs they queue, and that the reads of the admin leave a deleted
 // venue out. The session and the job queue are the only fakes: they say which organisation and
-// role is asking, and record the jobs that would be queued.
+// role is asking, and record the jobs that would be queued. The roles are real rows, because core
+// reads them again (D212).
 
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { JOB_NAMES, newId } from '@restro/core'
@@ -22,6 +23,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { getPool } from './db'
 import { hasDatabase, openOwnerPool, testSlug, useTestServerEnvironment } from './test-database'
+import { addPeople, removePeople } from './tests/people'
 import { getVenue, getVenueInAnyState, listArchivedVenues, listVenues } from './venues'
 import {
   deleteVenueAction,
@@ -37,6 +39,7 @@ const asked = vi.hoisted(() => ({
   tenantId: '',
   role: 'owner',
   signedInAt: undefined as Date | undefined,
+  people: new Map<string, string>() as ReadonlyMap<string, string>,
 }))
 const revalidated = vi.hoisted(() => [] as string[])
 const queue = vi.hoisted(() => ({
@@ -48,7 +51,7 @@ vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
     sessionId: 'session-personal',
     signedInAt: asked.signedInAt ?? new Date(),
-    user: { id: 'us_cf18tester', name: 'Tester', email: 'tester@example.test' },
+    user: { id: asked.people.get(asked.role), name: 'Tester', email: 'tester@example.test' },
     organizations: [],
     organization: { id: asked.tenantId, name: 'CF-18 club', slug: 'cf18-club', role: asked.role },
   }),
@@ -125,6 +128,7 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
     useTestServerEnvironment()
     owner = openOwnerPool()
     await prepareTenant(getPool(), { tenantId: tenant, name: 'CF-18 club' })
+    asked.people = await addPeople(owner, tenant)
     await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     integrationId = (
       await createIntegration(getPool(), tenant, { kind: 'barsy', host: 'cf18-web.test' })
@@ -142,6 +146,7 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
 
   afterAll(async () => {
     if (owner) {
+      await removePeople(owner, tenant)
       const tenants = [tenant, otherTenant]
       for (const table of [
         'places',

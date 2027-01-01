@@ -3,7 +3,8 @@
 // Rule 1 keeps every write of the venue's data in core/apply; the composer's "Guest features"
 // panel (SH-05b) calls this and nothing else. A switch here only says what the venue wants: a
 // guest sees a service only when the platform supports it, the channel is interactive and a table
-// is confirmed too (D71, the shell's R15). The change reaches guests with the next publish.
+// is confirmed too (D71, the shell's R15). The change reaches guests with the next publish. Whoever
+// calls it proves `venue.features` at this venue.
 
 import { isDeepStrictEqual } from 'node:util'
 
@@ -12,6 +13,7 @@ import { withTenantWrite } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority } from '../access'
 import { idSchema } from '../ids'
 import { hasPrivacyNotice } from '../legal-details'
 import { readModules } from '../modules'
@@ -22,6 +24,7 @@ import {
   readGuestFeatures,
 } from '../theme'
 import type { ChangeTrace } from './change-trace'
+import { requireAt } from './place-check'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why `setGuestFeatures` refused. */
@@ -70,7 +73,7 @@ export type SetGuestFeaturesInput = z.input<typeof InputSchema>
  */
 export async function setGuestFeatures(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: SetGuestFeaturesInput,
   trace?: ChangeTrace,
 ): Promise<GuestFeatures> {
@@ -79,7 +82,7 @@ export async function setGuestFeatures(
   const { venueId } = parsed.data
   const features = parsed.data.features === null ? null : canonicalFeatures(parsed.data.features)
 
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const locked = await lockLiveVenue(tx, venueId, 'update')
     if (locked.refused !== null) {
       throw new GuestFeaturesError(
@@ -87,6 +90,7 @@ export async function setGuestFeatures(
         venueRefusalText(venueId, locked.refused),
       )
     }
+    await requireAt(tx, authority, 'venue.features', venueId)
     const previous = readGuestFeatures(locked.venue.settings)
     if (
       features !== null &&

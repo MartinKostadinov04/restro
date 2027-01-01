@@ -540,7 +540,8 @@ async function writeMenu(
 }> {
   const { pool } = env
   const { tenantId, integrationId, venueId, runId, catalogue } = target
-  const menu = await provisionMenu(pool, tenantId, venueId)
+  const authority = systemAuthority({ tenantId, reason: 'catalogue_upload' })
+  const menu = await provisionMenu(pool, authority, venueId)
 
   const sourceRecords = simCatalogueSourceRecords(catalogue)
   const stored = await appendSourceRecords(
@@ -561,7 +562,6 @@ async function writeMenu(
     if (row !== undefined) records.set(simRecordKey(record.externalType, record.externalId), row.id)
   })
 
-  const authority = systemAuthority({ tenantId, reason: 'catalogue_upload' })
   const totals: AppliedTotals = emptyTotals()
   const before = await readLinks(env, tenantId, integrationId)
   await applyMapped(

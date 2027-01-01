@@ -18,8 +18,7 @@ import {
   serviceDate,
   type VenueId,
 } from '@restro/core'
-import { archiveVenue } from '@restro/core/apply'
-import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { prepareDeletedVenue, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import {
   applyService,
   openCardPayment,
@@ -627,7 +626,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
     expect(await apply({ type: 'payment_account.disconnect' } as ServiceCommand)).toMatchObject({
       details: { state: 'disconnected', changed: true },
     })
-    await archiveVenue(pool, tenantId, venueId, { openCardPayment })
+    await prepareDeletedVenue(pool, tenantId, venueId, { openCardPayment })
     const [venue] = await query<{ archived: boolean }>(
       'select archived_at is not null as archived from restro.venues where id = $1',
       [venueId],

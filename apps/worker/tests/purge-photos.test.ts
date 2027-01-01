@@ -25,14 +25,8 @@ import {
   prepareJob,
   sha256Hex,
 } from '@restro/core'
-import {
-  apply,
-  archiveVenue,
-  claimStoredAssets,
-  createAsset,
-  setAssetVariants,
-} from '@restro/core/apply'
-import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
+import { apply, claimStoredAssets, createAsset, setAssetVariants } from '@restro/core/apply'
+import { prepareDeletedVenue, prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
@@ -490,7 +484,7 @@ describe.skipIf(!hasPurge)('the photo cleanup (as the restro_purge role)', () =>
       const menu = (await prepareMenu(world.pool, world.tenantId, closing)).id
       const items = [await itemWith(shared, menu), await itemWith(own, menu)]
       const survivor = await itemWith(shared)
-      await archiveVenue(world.pool, world.tenantId, closing, { openCardPayment })
+      await prepareDeletedVenue(world.pool, world.tenantId, closing, { openCardPayment })
       await asOwner(
         "update restro.venues set archived_at = now() - interval '400 days' where id = $1",
         [closing],

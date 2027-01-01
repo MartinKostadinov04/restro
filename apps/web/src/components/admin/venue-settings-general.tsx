@@ -9,7 +9,7 @@ import { Suspense } from 'react'
 
 import { MenuSourceSkeleton } from '@/integration/menu-source-skeleton'
 import { MenuSourceTab } from '@/integration/menu-source-tab'
-import { menuToShow } from '@/server/composer/access'
+import { menuToShow, venueToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { readLanguagesCard } from '@/server/languages'
 import { canDeleteVenue, canManageIntegration, canSwitchModules } from '@/server/roles'
@@ -42,7 +42,7 @@ export async function VenueSettingsGeneral({
   const [all, source, modules, languages] = await Promise.all([
     menuToShow(venue.id).then((see) => listMenus(getPool(), see, { includeDeleted: true })),
     hasTill ? tillLabelOfVenue(getPool(), tenantId, venue.id) : null,
-    readModulesView(getPool(), tenantId, venue.id),
+    venueToShow(venue.id).then((see) => readModulesView(getPool(), see)),
     readLanguagesCard(venue),
   ])
   // Not awaited: the list of languages shows first and the counts follow in their place (#1374).

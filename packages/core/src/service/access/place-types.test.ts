@@ -1,8 +1,8 @@
-// A read of a venue's tables, areas, codes, menu routes, menu list, tags, languages, fill runs or
-// publishing, and
-// a writer of them, do not compile without their proof (D212; the permissions plan, §4). Each function
-// below is never called: `tsc` is what tests it, because an `@ts-expect-error` above a line that
-// compiles is itself an error.
+// A read of a venue's tables, areas, codes, menu routes, menu list, tags, languages, fill runs,
+// publishing, modules, pay-first choices or the organisation's address name, and a writer of them, do
+// not compile without their proof (D212; the permissions plan, §4). Each function below is never
+// called: `tsc` is what tests it, because an `@ts-expect-error` above a line that compiles is itself
+// an error.
 
 import type { DbPool } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
@@ -14,7 +14,10 @@ import { listEnrichmentRuns, startEnrichmentRun } from '../../apply/enrichment-r
 import { readLanguageList, readVenueLanguages } from '../../apply/languages'
 import { areaNamesByMenu, listMenuRoutes, resolveRoutes } from '../../apply/menu-routes'
 import { createMenu, listMenus, listMenusForPublishing } from '../../apply/menus'
+import { readModulesView } from '../../apply/modules'
+import { organizationSlugIsFree } from '../../apply/organization'
 import { archivedCodeFiles, archiveTablesIn } from '../../apply/pos-tables'
+import { provisionMenu, provisionTenant, provisionVenue } from '../../apply/provision'
 import {
   listSnapshots,
   loadCurrentSnapshot,
@@ -34,7 +37,8 @@ import {
   sealPlainTableCodes,
 } from '../../apply/tables'
 import { listTags } from '../../apply/tags'
-import { readPayFirstTablesBoard } from '../pay-first-settings'
+import { setVenueAutoPublishPaused, setVenuePublishRules } from '../../apply/venue-publish-rules'
+import { readPayFirstOverview, readPayFirstTablesBoard } from '../pay-first-settings'
 import { readTablesPaying } from '../payment-look'
 
 declare const pool: DbPool
@@ -46,6 +50,7 @@ declare const edit: Authority<'edit'>
 declare const publishJob: Authority<'publish'>
 declare const bookings: Can<'bookings.see'>
 declare const upkeep: Authority<'upkeep'>
+declare const signUp: Authority<'sign_up'>
 const at = { tenantId: 'tn_x', venueId: 'vn_x' }
 const files = { venueId: 'vn_x', tableIds: [] }
 const sizes = { thumb: 320, card: 640, full: 800 }
@@ -95,6 +100,12 @@ const neverCalled = [
   () => loadDraft(pool, at, 'nd_x'),
   // @ts-expect-error the proof is missing
   () => listSnapshots(pool, at, { menuId: 'nd_x' }),
+  // @ts-expect-error the proof is missing
+  () => readModulesView(pool, at),
+  // @ts-expect-error the proof is missing
+  () => readPayFirstOverview(pool, at, {}),
+  // @ts-expect-error the proof is missing
+  () => organizationSlugIsFree(pool, 'tn_x', 'night-group'),
 
   // A proof is of its own permission only.
   // @ts-expect-error seeing codes is not seeing tables
@@ -125,12 +136,22 @@ const neverCalled = [
   () => listSnapshots(pool, bookings, { menuId: 'nd_x' }),
   // @ts-expect-error seeing reservations is not seeing the versions
   () => loadSnapshot(pool, bookings, 'sn_x'),
+  // @ts-expect-error seeing tables is not seeing the venue's settings
+  () => readModulesView(pool, see),
+  // @ts-expect-error seeing tables is not seeing how the venue is paid
+  () => readPayFirstOverview(pool, see, {}),
+  // @ts-expect-error seeing tables is not renaming the organisation
+  () => organizationSlugIsFree(pool, see, 'night-group'),
   // @ts-expect-error a person's edit is not the publish job
   () => publishMenu(pool, edit, publish),
   // @ts-expect-error the publish job is not a person's edit
   () => requestPublish(pool, publishJob, publish, async () => {}),
   // @ts-expect-error the publish job is not a person's edit
   () => rollbackTo(pool, publishJob, back),
+  // @ts-expect-error the publish job is not a person's edit
+  () => setVenuePublishRules(pool, publishJob, { venueId: 'vn_x', rules: { after_sync: 'auto' } }),
+  // @ts-expect-error a job of ours does not resume publishing
+  () => setVenueAutoPublishPaused(pool, upkeep, 'vn_x', false),
   // @ts-expect-error a job of ours is not a person's edit
   () => createArea(pool, upkeep, 'vn_x', 'Hall'),
   // @ts-expect-error a job of ours is not a person's edit
@@ -142,6 +163,13 @@ const neverCalled = [
   // @ts-expect-error a person's edit is not a job of ours
   () => sealPlainTableCodes(pool, edit, key),
 
+  // @ts-expect-error a person's edit is not a sign-up
+  () => provisionTenant(pool, edit, 'Night group'),
+  // @ts-expect-error a sign-up is not a person's edit
+  () => provisionVenue(pool, signUp, { name: 'Bar', slug: 'bar' }),
+  // @ts-expect-error a sign-up is not a person's edit
+  () => provisionMenu(pool, signUp, 'vn_x'),
+
   // Nobody makes one by writing it down, or by an answer that may be a no.
   // @ts-expect-error an object of the same shape is no proof
   () => listVenueTables(pool, { ...see }),
@@ -150,5 +178,5 @@ const neverCalled = [
 ]
 
 it('a read or a writer of a venue without its proof does not compile', () => {
-  expect(neverCalled).toHaveLength(43)
+  expect(neverCalled).toHaveLength(54)
 })
