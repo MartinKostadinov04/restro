@@ -57,8 +57,9 @@ import {
   type SimServer,
   type SimSwitches,
 } from '@restro/sim-pos'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { readFloorOf } from '../src/jobs/floor'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PosTurn, readFloorOf } from '../src/jobs/floor'
+import { sendTableOrders } from '../src/jobs/order-send'
 import { recoverPayments } from '../src/jobs/payment-recovery'
 import {
   checkPayment,
@@ -590,15 +591,21 @@ describe.skipIf(!hasDatabase)(
         )
       )[0]?.holder ?? null
     let references = 0
-    /** An order of table 1's open visit, in the given state. */
-    async function order(state: string): Promise<string> {
+    /** An order of table 1's open visit, in the given state; `of` is the item, at the price seen. */
+    async function order(
+      state: string,
+      of: { readonly itemId: string; readonly unitMinor: number } = {
+        itemId: newId('nd'),
+        unitMinor: 100,
+      },
+    ): Promise<string> {
       const id = newId('so')
       references += 1
       await query(
         `insert into restro.sent_orders
          (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, reference, state,
           lines, total_minor, action_id, source, actor, job_id)
-       select $1, tenant_id, venue_id, table_id, id, service_date, 'on_bill', $2, $3, $4::jsonb, 100,
+       select $1, tenant_id, venue_id, table_id, id, service_date, 'on_bill', $2, $3, $4::jsonb, $6,
               gen_random_uuid(), 'guest', 'guest', 'test-seed'
          from restro.sittings where table_id = $5 and ended_at is null`,
         [
@@ -608,15 +615,16 @@ describe.skipIf(!hasDatabase)(
           JSON.stringify([
             {
               id: newId('ol'),
-              itemId: newId('nd'),
+              itemId: of.itemId,
               optionIds: [],
               qty: 1,
-              unitMinor: 100,
+              unitMinor: of.unitMinor,
               name: 'Item',
               optionNames: [],
             },
           ]),
           tableId('1'),
+          of.unitMinor,
         ],
       )
       return id
@@ -1288,6 +1296,129 @@ describe.skipIf(!hasDatabase)(
           expect(await drive(id)).toMatchObject({ state: 'captured' })
         },
       )
+
+      describe('on a POS that is asked for its prices right before an order (D222)', () => {
+        const ARTICLE = '2003'
+        const itemId = newId('nd')
+        const ASKS = { ...OWN, readsCurrentPrices: true } as const
+        const price = () =>
+          sim.host.engine.state.articles.find((one) => one.id === ARTICLE)?.priceMinor as number
+        const sendOrders = (budgets = simBudgets(simClock)) =>
+          sendTableOrders(
+            env(),
+            { tenantId, venueId: demo.venueId, tableId: tableId('1') },
+            { ...deps(), readBackEveryMs: 1_000, budgets },
+          )
+        const orderNow = async (id: string) =>
+          (
+            await query<{ state: string; reason: string | null }>(
+              'select state, reason from restro.sent_orders where id = $1',
+              [id],
+            )
+          )[0]
+
+        beforeAll(async () => {
+          await query(
+            `insert into restro.nodes (id, tenant_id, node_type) values ($1, $2, 'item')`,
+            [itemId, tenantId],
+          )
+          await query(
+            `insert into restro.source_links
+               (tenant_id, integration_id, external_type, external_id, node_id)
+             values ($1, $2, 'article', $3, $4)`,
+            [tenantId, demo.integrationId, ARTICLE, itemId],
+          )
+        })
+
+        it.each([
+          ['the price stayed', 0, { state: 'added', reason: null }],
+          ['the price went up meanwhile', 150, { state: 'not_sent', reason: 'price_changed' }],
+        ] as const)(
+          'sent while the bill is being closed, %s: it waits, and its prices are asked after the close',
+          async (_name, more, settled) => {
+            await reset(ASKS)
+            const id = await wholeHeld()
+            let sent = ''
+            beforeCapture = async () => {
+              sent = await order('waiting', { itemId, unitMinor: price() })
+              expect(await sendOrders()).toEqual([])
+            }
+            beforeCall = async (method) => {
+              if (method !== 'payAndClose') return
+              beforeCall = () => {}
+              expect(await sendOrders()).toEqual([])
+              expect(calls('listPrices')).toBe(0)
+              sim.host.engine.waiter.setPrice(ARTICLE, price() + more)
+            }
+            expect(await drive(id)).toMatchObject({ state: 'captured' })
+            expect(closes()).toEqual([TABLE])
+            expect(await orderNow(sent)).toMatchObject({ state: 'waiting' })
+            expect(calls('listPrices')).toBe(0)
+
+            // A waiter opens the next bill, as this till asks for before a guest's order.
+            waiter().addRound(TABLE, [{ article: '2002' }])
+            expect(await sendOrders()).toMatchObject([{ sentOrderId: sent, ...settled }])
+            expect(calls('listPrices')).toBe(1)
+            expect(rowsOn(TABLE)).toEqual(more === 0 ? ['2002', ARTICLE] : ['2002'])
+            expect(tillTook()).toEqual([{ table: TABLE, paid: 2_150, lines: ['2001', '2002'] }])
+            expect(await slot('1')).toBeNull()
+          },
+        )
+
+        it('whose prices are being asked: the payment waits for it, and never closes the bill it lands on', async () => {
+          await reset(ASKS)
+          const id = await wholeHeld()
+          const sent = await order('waiting', { itemId, unitMinor: price() })
+          let asked = false
+          beforeCall = async (method) => {
+            if (method !== 'readCurrentPrices') return
+            beforeCall = () => {}
+            asked = true
+            expect(await slot('1')).toBe(sent)
+            expect(await orderNow(sent)).toMatchObject({ state: 'waiting' })
+            await preparePayment(env(), target(id), deps())
+            expect(await slot('1')).toBe(sent)
+            expect(await stored(id)).toMatchObject({ captured_minor: null })
+            expect(rowsOn(TABLE)).toEqual(['2001', '2002'])
+          }
+          expect(await sendOrders()).toMatchObject([{ sentOrderId: sent, state: 'added' }])
+          expect(asked).toBe(true)
+          expect(queued.some((job) => job.startsWith(JOB_NAMES.paymentPrepare))).toBe(true)
+
+          expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2150' })
+          expect(closes()).toHaveLength(1)
+          expect(closes()).not.toContain(TABLE)
+          expect(rowsOn(TABLE)).toEqual([ARTICLE])
+          expect(await slot('1')).toBeNull()
+        })
+
+        it('has the table while the payment has the POS: neither waits for the other for good', async () => {
+          await reset(ASKS)
+          const id = await wholeHeld()
+          const sent = await order('waiting', { itemId, unitMinor: price() })
+          // One worker: its jobs share the one chain of calls to this POS, which is busy at first.
+          const budgets = simBudgets(simClock)
+          const other = new PosTurn(budgets)
+          expect(await other.take(demo.integrationId)).toBe(true)
+          const asked = vi.spyOn(budgets, 'chainOf')
+          const paying = preparePayment(env(), target(id), { ...deps(), budgets }).catch(
+            (error) => {
+              if (!(error instanceof PaymentStepRetry)) throw error
+            },
+          )
+          await expect.poll(() => asked.mock.calls.length).toBe(1)
+          const sending = sendOrders(budgets)
+          await expect.poll(() => slot('1')).toBe(sent)
+          // The payment is next on the POS, and the order, which has the table, is behind it.
+          other.release()
+          await paying
+          expect(await sending).toMatchObject([{ sentOrderId: sent, state: 'added' }])
+          expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2150' })
+          expect(closes()).not.toContain(TABLE)
+          expect(rowsOn(TABLE)).toEqual([ARTICLE])
+          expect(await slot('1')).toBeNull()
+        })
+      })
     })
 
     describe('the card provider', () => {
