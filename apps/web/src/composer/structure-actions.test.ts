@@ -127,6 +127,14 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
       seedAuthority(tenant),
     ).then((result) => expect(result.rejected).toEqual([]))
 
+  /** The Tester holds that role's rows from now on; 'member' holds no permission. */
+  const actAs = async (role: 'owner' | 'admin' | 'member') => {
+    asked.role = role
+    const rows = roleRows(owner, tenant)
+    await rows.leaveEverywhere(asked.userId)
+    if (role !== 'member') await rows.holdEverywhere(asked.userId, role)
+  }
+
   const status = async (id: string) =>
     (await owner.query<{ status: string }>('select status from restro.nodes where id = $1', [id]))
       .rows[0]?.status
@@ -259,8 +267,8 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
     ])
   })
 
-  beforeEach(() => {
-    asked.role = 'owner'
+  beforeEach(async () => {
+    if (asked.role !== 'owner') await actAs('owner')
     revalidated.length = 0
   })
 
@@ -349,12 +357,21 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
   describe('the Undo of showing a new item from the till (#1365)', () => {
     it('writes the sync’s own hide again, so the item reads as new and not as hidden by us', async () => {
       const item = { venueId: till, menuId: tillMenu, itemId: ids.tillItem }
+      // As the sync leaves a new item that is held: hidden by `HELD_NEW_ACTOR`.
+      await change('manual', [manual(ids.tillItem, 'visible', false)])
       expect(await setItemHiddenAction({ ...item, hidden: false })).toEqual({ ok: true })
       expect(await setItemHiddenAction({ ...item, hidden: true, held: true })).toEqual({ ok: true })
       expect([...(await loadHeldNewItemIds(getPool(), tenant))]).toEqual([ids.tillItem])
       // A plain hide is the owner's own.
       expect(await setItemHiddenAction({ ...item, hidden: false })).toEqual({ ok: true })
       expect(await setItemHiddenAction({ ...item, hidden: true })).toEqual({ ok: true })
+      expect([...(await loadHeldNewItemIds(getPool(), tenant))]).toEqual([])
+      expect(await setItemHiddenAction({ ...item, hidden: false })).toEqual({ ok: true })
+    })
+
+    it('records a plain hide where the item was not held before it was shown', async () => {
+      const item = { venueId: till, menuId: tillMenu, itemId: ids.tillItem }
+      expect(await setItemHiddenAction({ ...item, hidden: true, held: true })).toEqual({ ok: true })
       expect([...(await loadHeldNewItemIds(getPool(), tenant))]).toEqual([])
       expect(await setItemHiddenAction({ ...item, hidden: false })).toEqual({ ok: true })
     })
@@ -753,11 +770,11 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
 
   describe('deleteSectionAction', () => {
     it('refuses a plain member, and a section of the till (only hidden, D92)', async () => {
-      asked.role = 'member'
+      await actAs('member')
       expect(
         await deleteSectionAction({ venueId: hand, menuId: menu, sectionId: ids.drinks }),
       ).toEqual({ ok: false, error: 'not_allowed' })
-      asked.role = 'owner'
+      await actAs('owner')
       expect(
         await deleteSectionAction({ venueId: till, menuId: tillMenu, sectionId: ids.tillSection }),
       ).toEqual({ ok: false, error: 'till_section' })
@@ -844,12 +861,12 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
     })
 
     it('deletes an item made by hand (owners and admins); the history keeps it', async () => {
-      asked.role = 'member'
+      await actAs('member')
       expect(await deleteItemAction({ venueId: hand, menuId: menu, itemId: ids.soup })).toEqual({
         ok: false,
         error: 'not_allowed',
       })
-      asked.role = 'admin'
+      await actAs('admin')
       expect(await deleteItemAction({ venueId: hand, menuId: menu, itemId: ids.soup })).toEqual({
         ok: true,
       })
@@ -873,11 +890,11 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
   // went to Unsorted) and the soup.
   describe('restoreItemAction and restoreSectionAction (the Undo of a delete)', () => {
     it('refuses a plain member, and a venue with a till', async () => {
-      asked.role = 'member'
+      await actAs('member')
       expect(
         await restoreItemAction({ venueId: hand, menuId: menu, itemId: ids.soup, hidden: false }),
       ).toEqual({ ok: false, error: 'not_allowed' })
-      asked.role = 'owner'
+      await actAs('owner')
       expect(
         await restoreItemAction({
           venueId: till,
@@ -939,12 +956,12 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
     }
 
     it('refuses a member, an item that is not the venue’s and a parent that is gone', async () => {
-      asked.role = 'member'
+      await actAs('member')
       expect(await restoreSectionAction({ venueId: hand, menuId: menu, ...drinks })).toEqual({
         ok: false,
         error: 'not_allowed',
       })
-      asked.role = 'owner'
+      await actAs('owner')
       expect(
         await restoreSectionAction({
           venueId: hand,

@@ -18,7 +18,7 @@ import { DesignSkeleton } from '@/design/design-skeleton'
 import { fillHrefOf } from '@/fill/entry'
 import { PagePublishBar } from '@/publish/venue-header'
 import { getAssetStore } from '@/server/assets'
-import { menuToShow } from '@/server/composer/access'
+import { menuKeysToShow, menuToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { loadDesign } from '@/server/design/service'
 import { loadMyStyles } from '@/server/design/styles'
@@ -64,6 +64,7 @@ async function LoadedDesignPage({
     menuToShow(venue.id).then((see) => studioMenus(see, menu)),
     guestPathOf(getPool(), organization.id, venue.slug),
   ])
+  const held = await menuKeysToShow(venue.id)
   const items =
     current === null ? 0 : itemCountOf(await studioDocument(organization.id, current.id as NodeId))
   const page = (
@@ -75,7 +76,9 @@ async function LoadedDesignPage({
       menuId={current?.id ?? null}
       menus={menus.map(({ id, name, live }) => ({ id, name, live }))}
       fillHref={
-        current === null ? undefined : fillHrefOf(organization.role, venue.id, current.id, items)
+        current === null
+          ? undefined
+          : fillHrefOf(held.includes('menu.fill_from_file'), venue.id, current.id, items)
       }
       publishBar={
         // The venue header's Publish bar (#1039), so a saved design is published from here.

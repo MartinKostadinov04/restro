@@ -19,10 +19,9 @@ import { landingHref, untranslatedIn } from '@/composer/untranslated'
 import { buildComposerView } from '@/composer/view-model'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
 
-import { menuToShow } from './composer/access'
+import { menuKeysToShow, menuToShow } from './composer/access'
 import { getPool } from './db'
 import { logError } from './log'
-import { canEditMenu } from './roles'
 import { requireTenant } from './session'
 
 export interface UntranslatedRow {
@@ -78,9 +77,18 @@ export async function readUntranslated(venue: Venue): Promise<UntranslatedRows |
   const { organization } = await requireTenant()
   try {
     const rows = await count(organization.id, venue)
-    if (canEditMenu(organization.role)) return rows
+    // "Translate" leads somewhere only for who may write that language's texts.
+    const held = await menuKeysToShow(venue.id)
+    const main = venueLanguages(venue).main
+    const writes = (locale: string) =>
+      locale === main
+        ? held.includes('menu.item_name') || held.includes('menu.item_text')
+        : held.includes('menu.item_translate')
     return Object.fromEntries(
-      Object.entries(rows).map(([locale, row]) => [locale, { ...row, href: null }]),
+      Object.entries(rows).map(([locale, row]) => [
+        locale,
+        writes(locale) ? row : { ...row, href: null },
+      ]),
     )
   } catch (error) {
     logError('untranslated_read_failed', error)

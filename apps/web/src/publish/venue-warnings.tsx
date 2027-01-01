@@ -23,7 +23,9 @@ export async function VenueWarnings({
   /** Owner or admin: the banners' buttons are theirs. */
   canPublish: boolean
 }) {
-  const state = await venuePublishState(await publishStateToShow(venueId))
+  const proof = await publishStateToShow(venueId)
+  if (proof === null) return null
+  const state = await venuePublishState(proof)
   const several = state.menus.length > 1
   const held = state.menus.flatMap((menu) =>
     menu.held === null ? [] : [{ menu, held: menu.held }],

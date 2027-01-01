@@ -7,6 +7,7 @@ export {
   type TabletFacts,
 } from './facts'
 export {
+  accountHolds,
   holdsAtVenue,
   type OrganizationRole,
   organizationRoleIn,

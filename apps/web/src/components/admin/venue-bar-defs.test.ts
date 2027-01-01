@@ -12,6 +12,7 @@ import { sharedDeviceTabsOf } from './workspace-tab-defs'
 const OWNER: VenueViewer = {
   sharedDevice: false,
   venueRole: true,
+  menu: true,
   staffOnly: false,
   reservations: true,
   songs: false,

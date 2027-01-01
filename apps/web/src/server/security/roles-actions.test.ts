@@ -306,10 +306,13 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
       asOwner(org)
       const [mine, theirs] = org.venues
       const scope = { venueId: mine.id, menuId: mine.menu }
-      expect(await loadItemSheetAction(scope, theirs.item)).toBeNull()
+      expect(await loadItemSheetAction({ target: scope, itemId: theirs.item })).toBeNull()
       // The control: at its own venue it has a sheet.
       expect(
-        await loadItemSheetAction({ venueId: theirs.id, menuId: theirs.menu }, theirs.item),
+        await loadItemSheetAction({
+          target: { venueId: theirs.id, menuId: theirs.menu },
+          itemId: theirs.item,
+        }),
       ).not.toBeNull()
     }, 60_000)
 
@@ -318,13 +321,15 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
       asOwner(org)
       const [mine, theirs] = org.venues
       const scope = { venueId: mine.id, menuId: mine.menu }
-      expect((await loadItemHistoryAction(scope, theirs.item)).entries).toEqual([])
+      expect(
+        (await loadItemHistoryAction({ target: scope, itemId: theirs.item }))?.entries,
+      ).toEqual([])
       // The control: at its own venue it has a history.
-      const own = await loadItemHistoryAction(
-        { venueId: theirs.id, menuId: theirs.menu },
-        theirs.item,
-      )
-      expect(own.entries.length).toBeGreaterThan(0)
+      const own = await loadItemHistoryAction({
+        target: { venueId: theirs.id, menuId: theirs.menu },
+        itemId: theirs.item,
+      })
+      expect(own?.entries.length).toBeGreaterThan(0)
     }, 60_000)
 
     it('createSectionAction: an existing section id is refused, its own or the other venue’s (S28)', async () => {

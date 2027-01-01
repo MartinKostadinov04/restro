@@ -12,7 +12,6 @@
 import { venues } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
-
 import {
   type ActionName,
   type AnyOf,
@@ -31,6 +30,7 @@ import {
 } from '../access'
 import type { Actor } from '../change-set'
 import { ApplyError } from './apply'
+import { PICTURE_KEYS } from './needs'
 
 const notAllowed = (why: string) => new ApplyError('not_allowed', `not allowed: ${why}`)
 
@@ -266,8 +266,6 @@ export function requireSignUp(authority: Authority<'sign_up'>): void {
 }
 
 /** The permissions whose work puts a picture somewhere. */
-const PICTURE_KEYS = ['menu.item_photo', 'menu.section_layout', 'design.edit'] as const
-
 /**
  * Asks for a permission that uses pictures. A picture belongs to the organisation and to no venue,
  * so one of them at any venue is enough; an authority for one venue answers for that venue only.

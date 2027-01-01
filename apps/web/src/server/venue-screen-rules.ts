@@ -25,6 +25,7 @@
 //   off, a staff-only one or a shared device where the modules it works are off or its role may not
 //   work what is on. A DJ's own sign-in is told that song requests are off; everybody else, that
 //   this account has nothing to open here (`nothingToOpenWords`).
+// - The Studio is for a role holding `menu.see`, which its reads ask too (D212).
 // - Everyone else opens every screen; what they may change on it is each screen's rights (the
 //   Studio's writes are an owner's or admin's, RR-70; a Settings section read-only without its key).
 //
@@ -65,6 +66,8 @@ export interface VenueViewer {
    * fewer (`holdsStaffRightsOnly`). Never an owner, an admin or Restro's team.
    */
   readonly staffOnly: boolean
+  /** `menu.see` at this venue: the Studio is theirs, as its reads are (D212). */
+  readonly menu: boolean
   /** `reservations.tonight` at this venue (D141). */
   readonly reservations: boolean
   /** `songs.queue` at this venue (D171): the DJ's screen is theirs. */
@@ -124,6 +127,7 @@ export function opensVenueScreen(screen: VenueScreen, viewer: VenueViewer): bool
   if (viewer.sharedDevice) return viewer.venueRole && SERVICE_SCREENS.has(screen)
   if (!viewer.venueRole) return false
   if (viewer.staffOnly) return SERVICE_SCREENS.has(screen)
+  if (screen === 'studio' || screen === 'studio-fill') return viewer.menu
   return true
 }
 
@@ -184,7 +188,7 @@ export function firstVenueScreen(viewer: VenueViewer): VenueScreen {
     const songsAlone = !viewer.modules.ordering && viewer.modules.song_requests && viewer.songs
     return songsAlone ? 'songs' : 'tonight'
   }
-  return 'studio'
+  return viewer.menu ? 'studio' : (venueScreensOf(viewer)[0] ?? 'studio')
 }
 
 /**

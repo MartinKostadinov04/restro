@@ -5,12 +5,15 @@
 // (`readModulesView`, `loadOrderingView`, `loadAlertsView`), `accountToShow` of its payment
 // account (`readPayFirstOverview`, `loadPayingView`). The writes ask again, inside their own
 // transaction (`../menu-authority`).
-import type { Access, Can, Where } from '@restro/core'
+import { type Access, type Can, PERMISSION_KEYS, type Where } from '@restro/core'
 import { readStanding } from '@restro/core/service'
 import { notFound } from 'next/navigation'
 import { cache } from 'react'
 
+import type { MenuKey } from '@/lib/held'
+
 import { getPool } from '../db'
+import { heldAt } from '../held-keys'
 import type { SignInAt } from '../menu-authority'
 import { requireTenant } from '../session'
 import { type SignIn, signedInActor } from '../staff/acting'
@@ -22,6 +25,8 @@ export interface MenuReads {
   readonly see: Can<'menu.see'> | null
   readonly fill: Can<'menu.fill_from_file'> | null
 }
+
+const MENU_KEYS = PERMISSION_KEYS.filter((key): key is MenuKey => key.startsWith('menu.'))
 
 async function accessOf(signIn: SignIn): Promise<Access> {
   const { tenantId } = signIn
@@ -56,10 +61,15 @@ export const menuToShow = cache(async (venueId: string): Promise<Can<'menu.see'>
   return see ?? notFound()
 })
 
-async function accessToShow(): Promise<Access> {
+export async function accessToShow(): Promise<Access> {
   const { organization, user, sessionId, facts } = await requireTenant()
   return accessOf({ tenantId: organization.id, userId: user.id, sessionId, facts })
 }
+
+/** The menu keys the person holds at the venue, for the Studio's screens. */
+export const menuKeysToShow = cache(
+  async (venueId: string): Promise<MenuKey[]> => heldAt(await accessToShow(), venueId, MENU_KEYS),
+)
 
 /** As `menuToShow`, for the venue's settings. */
 export const venueToShow = cache(

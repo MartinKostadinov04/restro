@@ -60,7 +60,7 @@ import {
   undoItemSaveAction,
 } from '@/server/item-sheet/actions'
 import type { ItemSheetData, ItemUndoStep, SheetTarget } from '@/server/item-sheet/types'
-
+import { useFieldMay } from './field-may'
 import {
   changesOf,
   type Draft,
@@ -218,7 +218,7 @@ export function ItemSheet({
     }
     let cancelled = false
     setLoaded({ status: 'loading' })
-    loadItemSheetAction(target, itemId)
+    loadItemSheetAction({ target, itemId })
       .then((data) => {
         if (!cancelled) setLoaded(data ? { status: 'ready', data } : { status: 'missing' })
       })
@@ -241,6 +241,7 @@ export function ItemSheet({
         : data.defaultLocale
       : dataLocale)
 
+  const may = useFieldMay()
   const changes = useMemo(() => (data ? changesOf(data, draft) : null), [data, draft])
   const changed = !readOnly && changes !== null && changes.edits.length + changes.invalid.length > 0
   useLeaveWarning(changed)
@@ -274,7 +275,7 @@ export function ItemSheet({
   /** What is stored now, after a refusal because somebody else changed it (#829). */
   async function reload() {
     if (!target) return
-    const fresh = await loadItemSheetAction(target, itemId).catch(() => undefined)
+    const fresh = await loadItemSheetAction({ target, itemId }).catch(() => undefined)
     if (fresh) setData(fresh)
   }
 
@@ -700,7 +701,7 @@ export function ItemSheet({
                       data={data}
                       draft={draft}
                       onDraft={(change) => setDraft(change)}
-                      readOnly={readOnly}
+                      readOnly={readOnly || !may('image')}
                       busy={busy}
                       language={language}
                       open={folds.has('photo')}

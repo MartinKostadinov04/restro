@@ -30,6 +30,8 @@ interface NewItemDialogProps {
   readonly enabledLocales: readonly Locale[]
   /** The venue's currency: prices typed here are in it. */
   readonly currency: Currency
+  /** The person may give the item a price (`menu.item_price`). */
+  readonly withPrice: boolean
   /** Where the item will go: the open section's title, or "Unsorted". */
   readonly sectionLabel: string
   /** `price` is the trimmed text as typed; `''` = no price. */
@@ -50,6 +52,7 @@ function NewItemForm({
   defaultLocale,
   enabledLocales,
   currency,
+  withPrice,
   sectionLabel,
   onCreate,
 }: NewItemDialogProps) {
@@ -125,29 +128,31 @@ function NewItemForm({
           })}
         </fieldset>
 
-        <div className="grid gap-1.5">
-          <Label htmlFor={`${formId}-price`}>
-            {t('price', { currency })}{' '}
-            <span className="font-normal text-muted-foreground">({t('optional')})</span>
-          </Label>
-          <Input
-            id={`${formId}-price`}
-            value={price}
-            onChange={(event) => setPrice(event.target.value)}
-            inputMode="decimal"
-            maxLength={12}
-            placeholder={t('pricePlaceholder')}
-            aria-invalid={(touched && priceInvalid) || undefined}
-            data-testid="new-item-price"
-          />
-          {touched && priceInvalid ? (
-            <p className="text-sm text-destructive" role="alert">
-              {t('priceInvalid')}
-            </p>
-          ) : (
-            <p className="text-xs text-muted-foreground">{t('priceHelp')}</p>
-          )}
-        </div>
+        {withPrice ? (
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${formId}-price`}>
+              {t('price', { currency })}{' '}
+              <span className="font-normal text-muted-foreground">({t('optional')})</span>
+            </Label>
+            <Input
+              id={`${formId}-price`}
+              value={price}
+              onChange={(event) => setPrice(event.target.value)}
+              inputMode="decimal"
+              maxLength={12}
+              placeholder={t('pricePlaceholder')}
+              aria-invalid={(touched && priceInvalid) || undefined}
+              data-testid="new-item-price"
+            />
+            {touched && priceInvalid ? (
+              <p className="text-sm text-destructive" role="alert">
+                {t('priceInvalid')}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">{t('priceHelp')}</p>
+            )}
+          </div>
+        ) : null}
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

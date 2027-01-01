@@ -33,7 +33,7 @@ export function soldOutTonightIds(view: ComposerView): NodeId[] {
 
 export function SoldOutChip() {
   const t = useTranslations('composer')
-  const { view, canMarkSoldOut, setSoldOut, openItem } = useComposer()
+  const { view, can, setSoldOut, openItem } = useComposer()
   const [open, setOpen] = useState(false)
   const ids = soldOutTonightIds(view)
   // The list empties as items are put back on sale: close it with the last one.
@@ -77,7 +77,7 @@ export function SoldOutChip() {
                   >
                     {name}
                   </button>
-                  {canMarkSoldOut ? (
+                  {can('menu.item_sold_out') ? (
                     <Button
                       type="button"
                       variant="outline"
