@@ -143,6 +143,7 @@ import {
   lastCheck as linesCheck,
   matchSentOrder,
   NO_TRY_ANSWERS,
+  onOwnTable,
   PAYMENT_CONFIRM_MS,
   PAYMENT_LONG_WAIT_MS,
   type PAYMENT_STEP_NAMES,
@@ -1835,6 +1836,15 @@ async function wholeRouteOf(
 ): Promise<WholeBillRoute> {
   if (payment.kind !== 'on_bill') return { route: 'none', bill: null }
   return withTenant(env.pool, target.tenantId, (tx) => wholeBillRoute({ tx }, payment.id))
+}
+
+/** True while the payment's bill stands on the guests' own table: nothing may have moved (#1510). */
+async function stillOnOwnTable(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+): Promise<boolean> {
+  return withTenant(env.pool, target.tenantId, (tx) => onOwnTable({ tx }, payment))
 }
 
 /** A table's bills as the whole bill's commands take them. */
@@ -3998,8 +4008,9 @@ const undoStep: RouteStep = async (env, target, payment, deps) => {
     }
   }
   const { route: taken } = await wholeRouteOf(env, target, payment)
-  if (taken === 'own' || (taken === 'left' && payment.paymentTableId === null)) {
-    // Nothing moved: the lines never left the guests' own table (D221).
+  if (taken !== 'none' && (await stillOnOwnTable(env, target, payment))) {
+    // Nothing moved: the lines never left the guests' own table (D221), even where a payment table
+    // was claimed for them (#1510). None is moved any more: `payment.step` refuses it once undone.
     await route(env, target, { type: 'payment.undone', outcome: 'returned' })
     return 'next'
   }

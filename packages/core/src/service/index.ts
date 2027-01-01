@@ -1088,4 +1088,9 @@ export { type TelegramLinkSaying, telegramLinkText } from './telegram-link-text'
 export { venueClock } from './venue-clock'
 export { waiterCallLapsesAt } from './waiter-call'
 export { wholeBillNow } from './whole-bill'
-export { WHOLE_BILL_CHANGED, type WholeBillRoute, wholeBillRoute } from './whole-bill-route'
+export {
+  onOwnTable,
+  WHOLE_BILL_CHANGED,
+  type WholeBillRoute,
+  wholeBillRoute,
+} from './whole-bill-route'

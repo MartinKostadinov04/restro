@@ -2892,6 +2892,7 @@
     "m_paid_own_check": "Check in {source} first how the bill was paid. If the guests also paid another way, for example in cash, they paid twice: refund the card payment through {provider}.",
     "m_paid_twice": "Paid twice",
     "m_paid_twice_b": "Refund the whole {amt} to the card through {provider}. The printed receipt is for the other payment, so no storno is needed.",
+    "m_paid_twice_who": "Someone who may follow up payments needs to refund the whole card payment through {provider}.",
     "m_paid_twice_toast": "Saved: paid twice",
     "lg_pay_paid_twice": "paid twice, the receipt is for the other payment",
     "m_part_t": "Part paid by card, the rest is still owed",

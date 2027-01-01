@@ -142,14 +142,17 @@ export const LEFT_OWN_TABLE_DETAIL = 'leftOwnTable'
  * A payment's step as people are told it: its state, except where the whole bill is closed on the
  * guests' own table (D221). `own_table` was never "moved to a payment table"; one that leaves the
  * table after the money waits for a payment table and then moves there, both while `checked` (or
- * `isolated`, where a card of several is still to be charged).
+ * `isolated`, where a card of several is still to be charged). `moved` is
+ * `mayHaveMoved`: one that claimed a payment table and never used it only waited (#1510).
  */
 export function shownPaymentStep(
   toState: string | null,
   details: Readonly<Record<string, unknown>>,
+  moved: boolean,
 ): string | null {
   if (toState === 'isolated' && details[OWN_TABLE_DETAIL] === true) return 'own_table'
   if (toState !== 'checked' && toState !== 'isolated') return toState
   if (details[LEFT_OWN_TABLE_DETAIL] === true) return 'queued'
-  return typeof details.paymentTableId === 'string' ? 'isolated' : toState
+  if (typeof details.paymentTableId !== 'string') return toState
+  return moved ? 'isolated' : 'queued'
 }

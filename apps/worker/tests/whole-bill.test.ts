@@ -35,6 +35,7 @@ import {
   type GuestLimitName,
   guestAct,
   guestState,
+  readLog,
   readPaymentDetail,
   type ServiceCommand,
   type ServiceContext,
@@ -239,12 +240,36 @@ describe.skipIf(!hasDatabase)(
       }
       return result.details
     }
+    /** The worker setting out to move the payment's lines, as a run that was late to it would. */
+    const setsOut = async (paymentId: string) => {
+      const command = {
+        type: 'payment.step',
+        paymentId,
+        step: 'isolateLines',
+        outcome: 'attempting',
+        answer: null,
+        idempotencyKey: `${paymentId}-isolate`,
+      } as ServiceCommand
+      const { actor: _staff, signedInAt: _at, ...venue } = staff()
+      const worker = { ...venue, origin: 'worker', actor: { kind: 'system' } } as ServiceContext
+      return (await applyService(pool, command, worker)).result
+    }
     /** The payment's steps as its sheet tells them to the venue's people. */
     async function shownSteps(paymentId: string): Promise<readonly (string | null)[]> {
       const { tenantId, venueId, actor } = staff()
       const read = await readPaymentDetail(pool, { tenantId, venueId, actor, paymentId } as never)
       if (!read.ok) throw new Error(`the payment was not read: ${read.code}`)
       return read.detail?.steps.map((step) => step.toState) ?? []
+    }
+    /** The same steps as the Log tells them. */
+    async function loggedSteps(paymentId: string): Promise<readonly (string | null)[]> {
+      const { tenantId, venueId, actor } = staff()
+      const read = await readLog(pool, { tenantId, venueId, actor } as never)
+      if (!read.ok) throw new Error(`the Log was not read: ${read.code}`)
+      const lines = read.page.rows.filter(
+        (line) => line.kind === 'payment.state' && line.paymentId === paymentId,
+      )
+      return lines.map((line) => line.toState).reverse()
     }
     const tableId = (number: TableNumber) => tables.get(number) as `tb_${string}`
 
@@ -2080,6 +2105,8 @@ describe.skipIf(!hasDatabase)(
             expect(await refundsOf(id)).toMatchObject([
               { amount_minor: String(already), origin: 'share_ended' },
             ])
+            // It is being undone, so a run that was late to the move sends none.
+            expect(await setsOut(id)).toMatchObject({ status: 'refused', code: 'payment_moved_on' })
             await sendRefunds()
             await runs(id, 4)
             expect(await stored(id)).toMatchObject({
@@ -2088,10 +2115,14 @@ describe.skipIf(!hasDatabase)(
               captured_minor: null,
               payment_table_id: null,
             })
-            expect(await alertsOf(id)).toEqual([])
-            expect(charged()).toBe(0)
+            // The alert of every payment stopped before its close, and none about items.
+            expect(await alertsOf(id)).toEqual(['payment_check_failed'])
+            expect(charged()).toBe(already)
             expect(await refundsOf(id)).toHaveLength(1)
             expect([closes().length, calls('moveRows')]).toEqual([0, 0])
+            // Neither the sheet nor the Log says that the bill was moved to a payment table.
+            expect(await shownSteps(id)).not.toContain('isolated')
+            expect(await loggedSteps(id)).toEqual(await shownSteps(id))
           },
         )
 
@@ -2722,6 +2753,74 @@ describe.skipIf(!hasDatabase)(
         } as ServiceCommand)
         expect(await drive(id, 3)).toMatchObject({ state: 'unconfirmed', reason: 'paid_twice' })
         expect([closes().length, calls('moveRows')]).toEqual([0, 0])
+      })
+
+      const added = () => waiter().addRound(TABLE, [{ article: '2001' }], { bill: billNow() })
+
+      const moves = (...outcomes: string[]) => outcomes.map((outcome) => ({ outcome }))
+
+      it('a move with no answer counts as made: staff are pointed to the payment table', async () => {
+        await reset(OWN)
+        const id = await wholeHeld()
+        fault({ on: 'moveRows', times: 20, fault: { kind: 'hang' } })
+        let lacks = true
+        beforeCall = (method) => {
+          if (method === 'payAndClose' && lacks) {
+            added()
+            lacks = false
+          }
+        }
+        for (let run = 0; run < 20 && (await sentMoves(id)).length < 2; run += 1) await drive(id, 1)
+        expect(await sentMoves(id)).toEqual(moves('attempting', 'unknown'))
+        // One of the payment's own items is cancelled, so no later move can settle it.
+        voided()
+        expect(await drive(id)).toMatchObject({ state: 'unconfirmed' })
+        expect(new Set((await sentMoves(id)).map((step) => step.outcome))).toEqual(
+          new Set(['attempting', 'unknown']),
+        )
+        expect(await askedOf(id)).toBeDefined()
+        expect(await askedOf(id)).not.toHaveProperty('ownTable')
+        const told = ['queued', 'isolated', 'unconfirmed']
+        expect((await shownSteps(id)).slice(-3)).toEqual(told)
+        expect((await loggedSteps(id)).slice(-3)).toEqual(told)
+      })
+
+      it('a refusal after a move with no answer proves nothing about the first one', async () => {
+        await reset(OWN)
+        const id = await wholeHeld()
+        fault({ on: 'moveRows', times: 1, fault: { kind: 'hang' } })
+        fault({ on: 'moveRows', times: 20, fault: { kind: 'refuse', code: 'busy' } })
+        expect(await changedAt(id, 'close', added)).toMatchObject({ state: 'unconfirmed' })
+        expect(await sentMoves(id)).toEqual(moves('attempting', 'unknown', 'attempting', 'refused'))
+        expect(await askedOf(id)).toBeDefined()
+        expect(await askedOf(id)).not.toHaveProperty('ownTable')
+      })
+
+      it('a move the POS refused moved nothing: staff are pointed to the guests’ own table', async () => {
+        await reset(OWN)
+        const id = await wholeHeld()
+        fault({ on: 'moveRows', times: 20, fault: { kind: 'refuse', code: 'busy' } })
+        expect(await changedAt(id, 'close', added)).toMatchObject({ state: 'unconfirmed' })
+        expect(await sentMoves(id)).toEqual(moves('attempting', 'refused'))
+        expect(rowsOn(TABLE)).toEqual(['2001', '2001', '2002'])
+        expect(await askedOf(id)).toMatchObject({ ownTable: true })
+      })
+
+      it('the payment’s steps say that it waited for a payment table, not that it moved there', async () => {
+        await reset(OWN)
+        const id = await wholeHeld()
+        await changedAt(id, 'close', voided)
+        const told = ['queued', 'queued', 'unconfirmed']
+        expect((await shownSteps(id)).slice(-3)).toEqual(told)
+        expect((await loggedSteps(id)).slice(-3)).toEqual(told)
+      })
+
+      it('once staff are asked, no move is sent after all', async () => {
+        await reset(OWN)
+        const id = await wholeHeld()
+        expect(await changedAt(id, 'close', voided)).toMatchObject({ state: 'unconfirmed' })
+        expect(await setsOut(id)).toMatchObject({ status: 'refused', code: 'payment_moved_on' })
+        expect(await sentMoves(id)).toEqual([])
       })
     })
 

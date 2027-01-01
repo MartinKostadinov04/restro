@@ -175,6 +175,21 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
       )
     )[0]?.details
 
+  /** The worker's own rows of a move to the payment table: kept before the call, and its answer. */
+  async function moved(id: string): Promise<void> {
+    for (const outcome of ['attempting', 'done'] as const) {
+      const step = await ask({
+        type: 'payment.step',
+        paymentId: id,
+        step: 'isolateLines',
+        outcome,
+        answer: null,
+        idempotencyKey: `${id}-isolate`,
+      })
+      expect(step).toMatchObject({ status: 'accepted' })
+    }
+  }
+
   /** A payment whose bill changed between the money and the close: it waits for a payment table. */
   async function left(): Promise<string> {
     const id = await payment()
@@ -246,6 +261,7 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     expect(await stored(id)).toMatchObject({ state: 'checked', on: null, open: true })
     expect(await steps(id)).toEqual(['done', 'refused'])
     expect(await claim(id)).toMatchObject({ details: { paymentTableId: paymentTable() } })
+    await moved(id)
     await closed(id, 'bill_changed')
     expect(await stored(id)).toMatchObject({ state: 'unconfirmed', reason: 'close_refused' })
     expect(await asked(id)).not.toHaveProperty('ownTable')
@@ -366,6 +382,9 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     const id = await left()
     expect(await told(id)).toEqual(['own_table', 'checked', 'queued'])
     await claim(id)
+    // The payment table is claimed, and nothing was moved to it yet (#1510).
+    expect(await told(id)).toEqual(['own_table', 'checked', 'queued', 'queued'])
+    await moved(id)
     expect(await told(id)).toEqual(['own_table', 'checked', 'queued', 'isolated'])
 
     // A check that could not look: nothing was charged, and nothing had moved.
@@ -558,6 +577,7 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     it('is refused for a bill that was asked about on a payment table', async () => {
       const id = await left()
       await claim(id)
+      await moved(id)
       await closed(id, 'bill_changed')
       expect(await asked(id)).not.toHaveProperty('ownTable')
       expect(await answer(id)).toMatchObject({
