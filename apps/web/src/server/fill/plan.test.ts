@@ -15,10 +15,17 @@ import {
 import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
-import type { FillRow } from '@/fill/rows'
+import { FILL_LIMITS, type FillRow } from '@/fill/rows'
 import { type LayerEntry, type LayerView, layerMap } from '../item-sheet/layers'
 import type { PlannedWrite } from '../item-sheet/plan'
-import { type FillItem, type FillNodeType, type FillOptions, type FillPlan, planFill } from './plan'
+import {
+  type FillItem,
+  type FillItemOption,
+  type FillNodeType,
+  type FillOptions,
+  type FillPlan,
+  planFill,
+} from './plan'
 
 const AT = '2026-12-01T10:00:00.000Z'
 const entry = (value: unknown, basis: unknown | null = null): LayerEntry => ({
@@ -882,5 +889,265 @@ describe('labels and tags', () => {
     const { cells, fields } = plan(has, { labels: `Люто; ${'а'.repeat(41)}` }, { tags })
     expect(cells).toEqual([{ cell: 'labels', answer: 'unusable', reason: 'too_long' }])
     expect(fields).toEqual([])
+  })
+})
+
+describe('the names of options', () => {
+  const option = (id: string, name: LayerView, [groupId, heading] = ['nd_size', 'Размер']) =>
+    ({
+      id,
+      groupId,
+      linkedToTill: true,
+      name,
+      groupName: { till: entry({ bg_BG: heading }) },
+    }) satisfies FillItemOption
+  const pos = (bg: string): LayerView => ({ till: entry({ bg_BG: bg }) })
+  const small = option('nd_small', pos('Малка'))
+  const large = option('nd_large', pos('Голяма'))
+  const huge = option('nd_huge', pos('Огромна'))
+  const withOptions = (...options: FillItemOption[]): FillItem => ({ ...item(), options })
+  const english = (names: string): FillRow => ({ 'options.en_US': names })
+  const matched = (...options: [string, number | null][]) => [
+    { language: 'en_US' as const, options: options.map(([id, name]) => ({ id, name })) },
+  ]
+  const named = (id: string, text: string) => ({
+    fieldKey: 'name',
+    optionId: id,
+    writes: [manual({ en_US: text })],
+  })
+  const reason = (on: FillItem, row: FillRow, options: Partial<FillOptions> = {}) => {
+    const { cells, fields } = plan(on, row, options)
+    return [cells.map((cell) => ('reason' in cell ? cell.reason : cell.answer)), fields]
+  }
+
+  it('as many as the options go to them in the POS’s order, and the preview says which', () => {
+    expect(plan(withOptions(small, large), english('Small; Large'))).toEqual({
+      cells: [
+        {
+          cell: 'options.en_US',
+          answer: 'new',
+          now: null,
+          after: null,
+          names: [
+            { option: 'Малка', now: null, after: 'Small' },
+            { option: 'Голяма', now: null, after: 'Large' },
+          ],
+        },
+      ],
+      fields: [named('nd_small', 'Small'), named('nd_large', 'Large')],
+    })
+  })
+
+  it('a comma is part of a name: "0,5 L" is one', () => {
+    expect(plan(withOptions(small, large), english('0,5 L; 1,0 L')).fields).toEqual([
+      named('nd_small', '0,5 L'),
+      named('nd_large', '1,0 L'),
+    ])
+    expect(reason(withOptions(small, large), english('Small, Large'))).toEqual([
+      ['options_differ'],
+      [],
+    ])
+  })
+
+  it.each(['Small', 'Small; Medium; Large'])(
+    'more or fewer are written only as somebody matched them: %s',
+    (cell) => {
+      const on = withOptions(small, large)
+      expect(reason(on, english(cell), { replace: true })).toEqual([['options_differ'], []])
+      expect(
+        plan(on, english(cell), { matched: matched(['nd_small', null], ['nd_large', 0]) }).fields,
+      ).toEqual([named('nd_large', 'Small')])
+      expect(plan(on, english(cell), { matched: 'leave' })).toEqual({ cells: [], fields: [] })
+    },
+  )
+
+  it.each([
+    ['put in another order', 'Голяма; Малка'],
+    ['renamed', 'Мъничка; Голяма'],
+    ['replaced by others', 'Чаша; Кана'],
+  ])(
+    'as many, but the options were %s after the download: only as somebody matched them',
+    (_, optionsNow) => {
+      const on = withOptions(small, large)
+      const names = english('Large; Small')
+      expect(reason(on, names, { optionsNow, replace: true })).toEqual([['options_changed'], []])
+      expect(
+        plan(on, names, { optionsNow, matched: matched(['nd_small', 1], ['nd_large', 0]) }).fields,
+      ).toEqual([named('nd_small', 'Small'), named('nd_large', 'Large')])
+      // With other numbers too it is still the numbers that are said.
+      expect(reason(on, english('Small'), { optionsNow })).toEqual([['options_differ'], []])
+    },
+  )
+
+  it('go in order while the options are those of the download, whatever a spreadsheet did to them', () => {
+    const on = withOptions(small, large)
+    for (const optionsNow of [undefined, 'Малка; Голяма', ' МАЛКА;голяма  ']) {
+      expect(plan(on, english('Small; Large'), { optionsNow }).fields).toEqual([
+        named('nd_small', 'Small'),
+        named('nd_large', 'Large'),
+      ])
+    }
+  })
+
+  it('an answer about other options than there are, or with a name twice, writes nothing', () => {
+    const on = withOptions(small, large)
+    for (const answer of [
+      matched(['nd_small', 0]),
+      matched(['nd_small', 0], ['nd_huge', 1]),
+      matched(['nd_small', 0], ['nd_small', 1]),
+      matched(['nd_small', 0], ['nd_large', 0]),
+      matched(['nd_small', 0], ['nd_large', 7]),
+      matched(['nd_small', 0], ['nd_large', 1], ['nd_huge', 2]),
+    ]) {
+      expect(reason(on, english('A; B; C'), { matched: answer })).toEqual([['options_changed'], []])
+    }
+  })
+
+  it('an answer given before the POS took an option away is not read by the order instead', () => {
+    // Of three options "Small" was matched with the second; the first is gone since.
+    const answer = matched(['nd_small', null], ['nd_large', 0], ['nd_huge', 1])
+    expect(reason(withOptions(large, huge), english('Small; Large'), { matched: answer })).toEqual([
+      ['options_changed'],
+      [],
+    ])
+  })
+
+  it('of two groups go group by group, and the preview names the group', () => {
+    const ice = option('nd_ice', pos('С лед'), ['nd_extra', 'Добавки'])
+    const { cells, fields } = plan(withOptions(small, large, ice), english('Small; Large; Ice'))
+    expect(cells).toMatchObject([
+      { names: [{ group: 'Размер' }, { group: 'Размер' }, { group: 'Добавки', option: 'С лед' }] },
+    ])
+    expect(fields.at(-1)).toEqual(named('nd_ice', 'Ice'))
+  })
+
+  it('a place without a name leaves that option as it is', () => {
+    const on = withOptions(small, option('nd_large', { manual: entry({ en_US: 'Big' }) }), huge)
+    expect(plan(on, english('Small; ; Huge'), { replace: true }).fields).toEqual([
+      named('nd_small', 'Small'),
+      named('nd_huge', 'Huge'),
+    ])
+    expect(plan(on, english(' ; \u200b; '))).toEqual({ cells: [], fields: [] })
+  })
+
+  it('says of an option without a name that it gets none, beside those that do', () => {
+    const big = option('nd_large', { manual: entry({ en_US: 'Big' }) })
+    const names = (on: FillItem, text: string, options = {}) =>
+      plan(on, english(text), options).cells.flatMap((cell) => ('names' in cell ? cell.names : []))
+    expect(names(withOptions(small, large, huge), 'Small;;Large')).toEqual([
+      { option: 'Малка', now: null, after: 'Small' },
+      { option: 'Голяма', now: null, after: null },
+      { option: 'Огромна', now: null, after: 'Large' },
+    ])
+    const answer = matched(['nd_small', null], ['nd_large', 0])
+    expect(names(withOptions(small, large), 'A; B; C', { matched: answer })).toMatchObject([
+      { option: 'Малка', after: null },
+      { option: 'Голяма', after: 'A' },
+    ])
+    // One that has a name keeps it, and is there with it: its place in the cell is seen too.
+    expect(names(withOptions(small, big, huge), 'Small;;Large')).toMatchObject([
+      { after: 'Small' },
+      { option: 'Big', now: 'Big', after: 'Big' },
+      { after: 'Large' },
+    ])
+    // None is there when nothing of the cell changes.
+    expect(plan(withOptions(big, huge), english('Big;')).cells).toMatchObject([{ answer: 'same' }])
+  })
+
+  it('without an answer go only to the options at their places, each place seen in the preview', () => {
+    const piece = fc.constantFrom('', ' ', 'a', 'b', 'c')
+    const own = fc.option(fc.constantFrom('a', 'x'), { nil: undefined })
+    fc.assert(
+      fc.property(
+        fc.array(piece, { maxLength: 6 }).map((pieces) => pieces.join(';')),
+        fc.array(own, { minLength: 1, maxLength: 5 }),
+        (cell, held) => {
+          const options = held.map((name, at) =>
+            option(`nd_${at}`, {
+              ...pos(`№ ${at}`),
+              ...(name === undefined ? {} : { manual: entry({ en_US: name }) }),
+            }),
+          )
+          const { cells, fields } = plan(withOptions(...options), english(cell), { replace: true })
+          if (fields.length === 0) return
+          const pieces = cell
+            .replace(/[;\s]+$/u, '')
+            .split(';')
+            .map((one) => one.trim())
+          expect(pieces).toHaveLength(held.length)
+          const shown = cells.flatMap((one) => ('names' in one ? (one.names ?? []) : []))
+          for (const [at, one] of pieces.entries()) {
+            const line = shown.find((each) => each.option === `№ ${at}`)
+            if (one !== '' && one === held[at]) expect(line).toBeUndefined()
+            else expect(line?.after).toBe(one || (held[at] ?? null))
+            const written = fields.some(({ optionId }) => optionId === `nd_${at}`)
+            expect(written).toBe(one !== '' && one !== held[at])
+          }
+        },
+      ),
+    )
+  })
+
+  it('of two groups with the same options are asked about when the file tells them apart', () => {
+    const ICE = ['nd_ice', 'Лед'] as [string, string]
+    const on = withOptions(
+      option('nd_a', pos('Със')),
+      option('nd_b', pos('Без')),
+      option('nd_c', pos('Със'), ICE),
+      option('nd_d', pos('Без'), ICE),
+    )
+    const optionsNow = 'Със; Без; Със; Без'
+    expect(reason(on, english('Sauce; None; Ice; None'), { optionsNow })).toEqual([
+      ['options_changed'],
+      [],
+    ])
+    expect(plan(on, english('With; None; With; None'), { optionsNow }).fields).toHaveLength(4)
+  })
+
+  it('of an item with more options than one upload takes are left out with the reason', () => {
+    const many = Array.from({ length: FILL_LIMITS.options + 1 }, (_, at) =>
+      option(`nd_${at}`, pos(`№ ${at}`)),
+    )
+    const all = many.map((_, at) => `n${at}`).join(';')
+    for (const cell of ['Small', all]) {
+      expect(reason(withOptions(...many), english(cell))).toEqual([['too_many_options'], []])
+    }
+    expect(plan(withOptions(...many.slice(1)), english(all.slice(3))).fields).toHaveLength(
+      FILL_LIMITS.options,
+    )
+  })
+
+  it('goes over the POS’s name only when told to, and never changes the POS’s', () => {
+    const row: FillRow = { 'options.bg_BG': 'Малка; Големичка' }
+    const on = withOptions(small, large)
+    expect(reason(on, row)).toEqual([['kept'], []])
+    expect(plan(on, row, { replace: true })).toMatchObject({
+      cells: [
+        { answer: 'replaces', names: [{ option: 'Голяма', now: 'Голяма', after: 'Големичка' }] },
+      ],
+      fields: [
+        {
+          optionId: 'nd_large',
+          writes: [over({ bg_BG: 'Голяма' }, { bg_BG: 'Големичка' })],
+        },
+      ],
+    })
+  })
+
+  it('reads capitals, double spaces and hidden characters as the same name, or as typed', () => {
+    const on = withOptions(option('nd_small', { manual: entry({ en_US: 'Small cup' }) }), large)
+    expect(plan(on, english('\ufeffSmall   cup\u200b ;\tLarge'), { replace: true }).fields).toEqual(
+      [named('nd_large', 'Large')],
+    )
+    // A capital is a change, for it is what a guest reads.
+    expect(plan(on, english('SMALL CUP; Large'), { replace: true }).fields).toHaveLength(2)
+  })
+
+  it('cannot use a language that is off, a name over 120 characters, or one for no options', () => {
+    const on = withOptions(small, large)
+    expect(reason(on, { 'options.de_DE': 'Klein; Groß' })).toEqual([['language_off'], []])
+    expect(reason(on, english(`Small; ${'a'.repeat(121)}`))).toEqual([['too_long'], []])
+    expect(reason(on, english('a; '.repeat(2000)))).toEqual([['too_long'], []])
+    expect(reason(item(), english('Small; Large'))).toEqual([['options_differ'], []])
   })
 })

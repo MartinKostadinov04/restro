@@ -37,6 +37,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
   const [drinks, mineral, bottles] = [newId('nd'), newId('nd'), newId('nd')]
   const [soda, water, sparkling] = [newId('nd'), newId('nd'), newId('nd')]
   const [loose, foreign] = [newId('nd'), newId('nd')]
+  const [size, small, large] = [newId('nd'), newId('nd'), newId('nd')]
   const [photo, ours] = [newId('as'), newId('as')]
   let app: DbPool
   let owner: pg.Pool
@@ -153,6 +154,15 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         fromPos(soda, 'price', eur(450), venueScope),
         fromPos(soda, 'portion', ml(330)),
         fromPos(soda, 'image', { asset_id: photo, alt: { bg_BG: 'Снимка' }, focal: null }),
+        { ...node(size, 'modifier_group', soda), sortKey: 'end' },
+        { ...node(small, 'option', size), sortKey: 'end' },
+        { ...node(large, 'option', size), sortKey: 'end' },
+        link(size, 'pos-group-1', 'option_group'),
+        link(small, 'pos-option-1', 'option'),
+        link(large, 'pos-option-2', 'option'),
+        fromPos(size, 'name', { bg_BG: 'Размер' }),
+        fromPos(small, 'name', { bg_BG: 'Малка; 0,3 л' }),
+        fromPos(large, 'name', { bg_BG: 'Голяма' }),
         fromPos(water, 'name', { bg_BG: 'Вода' }),
         fromPos(water, 'price', eur(1250), venueScope),
         fromPos(water, 'description', { fr_FR: 'Eau plate' }),
@@ -183,6 +193,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
           layer: 'override',
           basis: { bg_BG: 'Газирана', en_US: 'Soda' },
         },
+        byHand(large, 'name', { en_US: 'Large' }),
         byHand(soda, 'abv', 4.8),
         byHand(drinks, 'title', { fr_FR: 'Boissons' }),
       ]),
@@ -266,6 +277,12 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         // German is not on this venue's list, so the list has no such column.
         'description.bg_BG': 'Освежаваща',
         portion: '500 ml',
+        // As the POS calls them; the cell holds our names alone, each at its option's place.
+        option_list: [
+          { id: small, name: 'Малка; 0,3 л', groupId: size, group: 'Размер' },
+          { id: large, name: 'Голяма', groupId: size, group: 'Размер' },
+        ],
+        'options.en_US': '; Large',
         'alt.bg_BG': 'Снимка',
         picture_now: true,
       },
@@ -324,7 +341,14 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
     const rows = [
       // As the files print it: `name` is the POS's.
       ...items.map(
-        ({ picture_now: _, names: _names, sections: _sections, pos_name, ...cells }) => ({
+        ({
+          picture_now: _,
+          option_list: _options,
+          names: _names,
+          sections: _sections,
+          pos_name,
+          ...cells
+        }) => ({
           cells: { ...cells, ...(pos_name === undefined ? {} : { name: pos_name }) },
           replace: true,
         }),
@@ -340,6 +364,43 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       if (row.kind === 'left_out') continue
       expect(row.cells.filter((cell) => cell.answer !== 'same')).toEqual([])
     }
+  })
+
+  it('says which name each option gets, and what the options held, only where a row names them', async () => {
+    const row = { itemId: soda, replace: false }
+    const [named, other] = previewRows(
+      await menuOf(),
+      [
+        { ...row, cells: { 'options.fr_FR': 'Petite; Grande' } },
+        { ...row, cells: { 'description.en_US': 'Fresh' } },
+      ],
+      may,
+    )
+    expect(named).toMatchObject({
+      cells: [
+        {
+          cell: 'options.fr_FR',
+          answer: 'new',
+          names: [
+            { option: 'Малка; 0,3 л', now: null, after: 'Petite' },
+            { option: 'Голяма', now: null, after: 'Grande' },
+          ],
+        },
+      ],
+      options: [
+        { id: small, groupId: size, name: { till: { bg_BG: 'Малка; 0,3 л' }, manual: null } },
+        { id: large, groupId: size, name: { manual: { en_US: 'Large' } } },
+      ],
+    })
+    expect(other).not.toHaveProperty('options')
+    // Whoever may not name them is told so, and shown nothing of them.
+    const [refused] = previewRows(
+      await menuOf(),
+      [{ ...row, cells: { 'options.fr_FR': 'Petite; Grande' } }],
+      (cell) => !cell.startsWith('options.'),
+    )
+    expect(refused).toMatchObject({ cells: [{ answer: 'unusable', reason: 'not_allowed' }] })
+    expect(refused).not.toHaveProperty('options')
   })
 
   it('knows an item by the section inside a section it is in', async () => {

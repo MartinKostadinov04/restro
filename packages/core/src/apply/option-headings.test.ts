@@ -235,6 +235,51 @@ describe.skipIf(!hasDatabase)(
       expect(await publish()).toBe('published')
     })
 
+    it('a common heading reads in the guest’s language by itself, and nothing else of the item changes (#1446)', async () => {
+      const shape = async () => {
+        const { items, options, modifier_groups } = await live()
+        const groups = Object.entries(modifier_groups).map(([id, { name: _, ...rest }]) => [
+          id,
+          rest,
+        ])
+        return { items, options, groups }
+      }
+      const size = await withGroup('Картофи', 'Не е в списъка')
+      await publish()
+      const before = await shape()
+      expect(await nameOf(size)).toEqual({ bg_BG: 'Не е в списъка' })
+      await write(till, [posText(size, 'name', { bg_BG: 'РАЗМЕР' })])
+      await publish()
+      expect(await nameOf(size)).toEqual({ bg_BG: 'РАЗМЕР', en_US: 'Size', de_DE: 'Größe' })
+      // What the guest chooses from, what it costs and what an order carries: ids, limits, prices.
+      expect(await shape()).toEqual(before)
+
+      await translate('РАЗМЕР', { en_US: 'How big?' })
+      await publish()
+      expect(await nameOf(size)).toEqual({ bg_BG: 'РАЗМЕР', en_US: 'How big?', de_DE: 'Größe' })
+      await translate('РАЗМЕР', { en_US: '' })
+    })
+
+    it('Restro’s own word for a heading stops no publish where the POS once said the same (#1446)', async () => {
+      const [size, other] = [await withGroup('Салата', 'Размер'), await withGroup('Торта', 'Парче')]
+      // The POS's English word is kept beside ours, which replaced it; then the POS drops it.
+      await write(till, [posText(other, 'name', { bg_BG: 'Парче', en_US: 'Size' })])
+      await write('manual', [
+        {
+          ...{ op: 'setField', node: { id: other }, fieldKey: 'name', layer: 'override' },
+          ...{
+            scope: 'master',
+            value: { en_US: 'Slice' },
+            basis: { bg_BG: 'Парче', en_US: 'Size' },
+          },
+        },
+      ])
+      await write(till, [posText(other, 'name', { bg_BG: 'Парче' })])
+      expect(await publish()).toBe('published')
+      expect((await nameOf(size))?.en_US).toBe('Size')
+      expect((await nameOf(other))?.en_US).toBe('Slice')
+    })
+
     it('a heading only an unsorted item has can be translated', async () => {
       expect(await translate('Само несортиран', { en_US: 'Unsorted only' })).toMatchObject({
         ok: true,

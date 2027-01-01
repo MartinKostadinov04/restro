@@ -1,4 +1,4 @@
-import type { LocalizedText, MenuDocument, NodeId, ResolvedMenu } from '@restro/core'
+import type { Locale, LocalizedText, MenuDocument, NodeId, ResolvedMenu } from '@restro/core'
 import { describe, expect, it } from 'vitest'
 
 import { buildHeadingRows, translatableLanguages, untranslatedLanguages } from './headings-data'
@@ -101,17 +101,64 @@ describe('buildHeadingRows', () => {
   })
 
   it('says what guests read without a translation: a name given by hand, before the POS’s words', () => {
-    const byHand = { group: id('a'), item: id('1'), pos: BREAD, own: { bg_BG: 'Хляб' } }
+    const byHand = { group: id('a'), item: id('1'), pos: BREAD, own: { bg_BG: 'Хлебче' } }
     const asSent = { group: id('b'), item: id('2'), pos: BREAD }
     const listed = new Set([id('1'), id('2')])
     const read = (...groups: (typeof byHand | typeof asSent)[]) =>
       buildHeadingRows([menu(...groups)], [], listed, LOCALES)[0]?.guestsRead.en_US
-    expect(read(byHand)).toBe('Хляб')
+    expect(read(byHand)).toBe('Хлебче')
     expect([read(byHand, asSent), read(asSent, byHand)]).toEqual([BREAD.bg_BG, BREAD.bg_BG])
     // One with an English name of its own reads that, whatever is translated here.
     const inEnglish = { ...asSent, own: { en_US: 'Your bread' } }
     expect(read(inEnglish)).toBe('Your bread')
-    expect([read(inEnglish, byHand), read(byHand, inEnglish)]).toEqual(['Хляб', 'Хляб'])
+    expect([read(inEnglish, byHand), read(byHand, inEnglish)]).toEqual(['Хлебче', 'Хлебче'])
+  })
+})
+
+describe('a common heading, which Restro translates itself (#1446)', () => {
+  const SIZE = { bg_BG: 'Размер' }
+  const rowsOf = (
+    groups: Parameters<typeof menu>,
+    label: LocalizedText = {},
+    locales: readonly Locale[] = LOCALES,
+  ) =>
+    buildHeadingRows(
+      [menu(...groups)],
+      [{ words: 'Размер', label }],
+      new Set([id('1'), id('2')]),
+      locales,
+    )
+  const one = { group: id('a'), item: id('1'), pos: SIZE }
+
+  it('is on the list with what guests read now, and lacks no language', () => {
+    for (const words of ['Размер', 'размер:']) {
+      const [row] = rowsOf([{ ...one, pos: { bg_BG: words } }])
+      expect(row).toMatchObject({
+        words,
+        label: {},
+        open: ['en_US', 'de_DE'],
+        lacking: [],
+        guestsRead: { bg_BG: words, en_US: 'Size', de_DE: 'Größe' },
+      })
+      expect(row && untranslatedLanguages(row, LOCALES)).toEqual([])
+    }
+  })
+
+  it('says with the venue’s own translation what guests read without that', () => {
+    const [row] = rowsOf([one], { en_US: 'How big?' })
+    expect(row).toMatchObject({
+      label: { en_US: 'How big?' },
+      open: ['en_US', 'de_DE'],
+      guestsRead: { bg_BG: 'Размер', en_US: 'Size', de_DE: 'Größe' },
+    })
+    expect(row && untranslatedLanguages(row, LOCALES)).toEqual([])
+  })
+
+  it('lacks a language while a group renamed by hand reads in another', () => {
+    const renamed = { ...one, group: id('b'), item: id('2'), own: { bg_BG: 'Колко голяма' } }
+    const [row] = rowsOf([one, renamed])
+    expect(row?.lacking).toEqual(['en_US', 'de_DE'])
+    expect(row?.guestsRead.en_US).toBe('Колко голяма')
   })
 })
 

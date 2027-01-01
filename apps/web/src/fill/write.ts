@@ -1,7 +1,8 @@
 // The list of a menu as the two files Restro writes (D208; spec "The file"). Runs in the browser.
-import { type FillListName, fillColumns } from '@restro/core'
+import { type FillListName, fillColumns, fillKindOf } from '@restro/core'
 
 import { type FillColumn, FORMULA, JSON_FORMAT, JSON_VERSION } from './file'
+import { printOptions } from './options'
 import type { FillKey, FillList, FillListItem, FillListSection } from './rows'
 
 /** The words of a written list, in the admin's language. */
@@ -16,15 +17,23 @@ export interface FillWords {
   readonly guide: string
 }
 
-/** The columns of a written list: those of the kinds, and "Has a picture" before the picture. */
+/**
+ * The columns of a written list: those of the kinds, "Has a picture" before the picture, and the
+ * options of the POS before their names.
+ */
 export function writtenColumns({ languages }: FillList, list: FillListName): FillColumn[] {
-  return fillColumns(list, languages).flatMap((column) =>
-    column === 'picture' ? (['picture_now', column] as const) : [column],
-  )
+  const columns = fillColumns(list, languages)
+  const firstOptions = columns.find((column) => fillKindOf(column)?.kind.key === 'options')
+  return columns.flatMap((column): FillColumn[] => {
+    if (column === 'picture') return ['picture_now', column]
+    return column === firstOptions ? ['options_now', column] : [column]
+  })
 }
 
 function textOf(item: FillListItem, column: FillColumn, words: FillWords): string {
   if (column === 'picture_now') return item.picture_now ? words.yes : words.no
+  if (column === 'options_now')
+    return printOptions((item.option_list ?? []).map(({ name }) => name))
   if (column === 'section') return item.section ?? words.unsorted
   // The POS's own name, which only finds the item; ours has columns of its own.
   if (column === 'name') return item.pos_name ?? item.name ?? ''

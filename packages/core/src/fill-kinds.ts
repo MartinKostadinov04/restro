@@ -25,9 +25,17 @@ export interface FillKind {
   readonly languages: boolean
   /**
    * How a cell is read: a name on one line, a text, a number, a portion, a picture's file name, a list
-   * of allergens, or one of dietary labels and tags together.
+   * of allergens, one of dietary labels and tags together, or the names of an item's options.
    */
-  readonly cell: 'line' | 'text' | 'number' | 'portion' | 'picture' | 'allergens' | 'labels'
+  readonly cell:
+    | 'line'
+    | 'text'
+    | 'number'
+    | 'portion'
+    | 'picture'
+    | 'allergens'
+    | 'labels'
+    | 'options'
   /**
    * The words of a person's own heading, in small letters and without the language. One word may
    * stand in two kinds: a heading that names a language means the one with languages.
@@ -127,6 +135,19 @@ export const FILL_KINDS = [
     languages: false,
     cell: 'portion',
     words: { bg: ['порция', 'количество', 'колич'], en: ['portion', 'quantity'] },
+  },
+  {
+    // One cell for the options of the item, in the order of the POS; each name is the option's own.
+    key: 'options',
+    lists: ['items'],
+    of: 'option',
+    fields: ['name'],
+    languages: true,
+    cell: 'options',
+    words: {
+      bg: ['опции', 'опция', 'имена на опции', 'варианти'],
+      en: ['options', 'option', 'option names', 'variants'],
+    },
   },
   {
     key: 'allergens',

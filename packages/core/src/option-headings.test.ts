@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { MenuDocument } from './document/types'
 import type { NodeId } from './ids'
-import type { LocalizedText } from './locales'
+import type { Locale, LocalizedText } from './locales'
 import {
   HeadingTextsSchema,
   MAX_HEADING_LENGTH,
@@ -73,33 +73,85 @@ describe('withHeadingTranslations', () => {
   const namesOf = (menu: ResolvedMenu) =>
     Object.values(menu.modifierGroups).map(({ fields }) => fields.name?.value)
   const headings = posHeadings(
-    docOf([row(group(1), { bg_BG: 'Добавки' }), row(group(2), { bg_BG: 'Добавки' })]),
+    docOf([
+      row(group(1), { bg_BG: 'Нещо към бирата' }),
+      row(group(2), { bg_BG: 'Нещо към бирата' }),
+    ]),
   )
-  const translations = [{ words: 'Добавки', label: { en_US: 'Extras', de_DE: 'Extras (de)' } }]
+  const label = { en_US: 'With your beer', de_DE: 'Zum Bier' }
+  const translations = [{ words: 'Нещо към бирата', label }]
 
   it('fills each language the group lacks, and never one it has', () => {
     const menu = resolvedOf({
-      [group(1)]: { bg_BG: 'Добавки' },
+      [group(1)]: { bg_BG: 'Нещо към бирата' },
       [group(2)]: { bg_BG: 'Преименувано', en_US: 'By hand' },
     })
     expect(
       namesOf(withHeadingTranslations(menu, headings, translations, ['bg_BG', 'en_US', 'de_DE'])),
     ).toEqual([
-      { bg_BG: 'Добавки', en_US: 'Extras', de_DE: 'Extras (de)' },
-      { bg_BG: 'Преименувано', en_US: 'By hand', de_DE: 'Extras (de)' },
+      { bg_BG: 'Нещо към бирата', ...label },
+      { bg_BG: 'Преименувано', en_US: 'By hand', de_DE: 'Zum Bier' },
     ])
   })
 
   it('takes only the languages asked for, and changes nothing without a translation', () => {
-    const menu = resolvedOf({ [group(1)]: { bg_BG: 'Добавки' } })
+    const menu = resolvedOf({ [group(1)]: { bg_BG: 'Нещо към бирата' } })
     expect(
       namesOf(withHeadingTranslations(menu, headings, translations, ['bg_BG', 'en_US'])),
-    ).toEqual([{ bg_BG: 'Добавки', en_US: 'Extras' }])
+    ).toEqual([{ bg_BG: 'Нещо към бирата', en_US: 'With your beer' }])
     expect(withHeadingTranslations(menu, headings, [], ['bg_BG', 'en_US'])).toBe(menu)
     const renamed = [{ words: 'Екстри', label: { en_US: 'Extras' } }]
     expect(namesOf(withHeadingTranslations(menu, headings, renamed, ['en_US']))).toEqual([
-      { bg_BG: 'Добавки' },
+      { bg_BG: 'Нещо към бирата' },
     ])
+  })
+})
+
+describe('the common headings Restro translates itself (#1446)', () => {
+  const LANGUAGES = ['bg_BG', 'en_US', 'de_DE'] as const
+  const named = (
+    name: LocalizedText,
+    label?: LocalizedText,
+    locales: readonly Locale[] = LANGUAGES,
+  ) => {
+    const menu = {
+      modifierGroups: { [group(1)]: { id: group(1), fields: { name: { value: name } } } },
+    } as unknown as ResolvedMenu
+    const headings = posHeadings(docOf([row(group(1), { bg_BG: 'Размер' })]))
+    const translations = label === undefined ? [] : [{ words: 'Размер', label }]
+    return Object.values(
+      withHeadingTranslations(menu, headings, translations, locales).modifierGroups,
+    )[0]?.fields.name?.value
+  }
+
+  it('fill the languages with no words: after the venue’s translation, before another language', () => {
+    expect(named({ bg_BG: 'Размер' })).toEqual({ bg_BG: 'Размер', en_US: 'Size', de_DE: 'Größe' })
+    expect(named({ bg_BG: 'Размер' }, { en_US: 'How big?' })).toEqual({
+      ...{ bg_BG: 'Размер', en_US: 'How big?', de_DE: 'Größe' },
+    })
+  })
+
+  it('never replace words that are there, whoever wrote them', () => {
+    const own = { bg_BG: 'Размер', en_US: 'Glass', de_DE: 'Glas' }
+    expect(named(own, { en_US: 'How big?' })).toEqual(own)
+  })
+
+  it('translate what guests would read, so a heading renamed by hand keeps its new meaning', () => {
+    expect(named({ bg_BG: 'За двама ли е?' })).toEqual({ bg_BG: 'За двама ли е?' })
+    expect(named({ bg_BG: 'Сос' })).toEqual({ bg_BG: 'Сос', en_US: 'Sauce', de_DE: 'Soße' })
+    // The main language comes first, here English, and its words are not on the list.
+    const words = { en_US: 'Glass', bg_BG: 'Размер' }
+    expect(named(words, undefined, ['en_US', 'bg_BG', 'de_DE'])).toEqual(words)
+  })
+
+  it('fill only the languages asked for, and leave the venue’s main language as it is written', () => {
+    expect(named({ bg_BG: 'Размер' }, undefined, ['bg_BG', 'en_US'])).toEqual({
+      ...{ bg_BG: 'Размер', en_US: 'Size' },
+    })
+    // The POS writes Bulgarian into a venue whose main language is English.
+    expect(named({ en_US: 'Размер' }, undefined, ['en_US', 'bg_BG'])).toEqual({
+      ...{ en_US: 'Размер', bg_BG: 'Размер' },
+    })
   })
 })
 

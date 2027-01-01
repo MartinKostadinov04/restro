@@ -346,8 +346,9 @@ async function listOfMenu(page: Page) {
   return JSON.parse(list) as Record<'items' | 'sections', Record<string, string>[]>
 }
 
-// Allergens, labels and tags with one unknown allergen and one new tag (#1444). The next kinds of
-// information add their columns here.
+// Allergens, labels and tags with one unknown allergen and one new tag (#1444), and the names of
+// options with one more than the item has options (#1446). The next kinds of information add their
+// columns here.
 test('the whole way: a list is filled in, saved, published, read by a guest and taken back', async ({
   page,
   browser,
@@ -366,9 +367,10 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
   // Filled in on the person's own computer, under their own headings; the sections on a second sheet.
   const filledIn = workbook(
     [
-      ['Напитка', 'Ново име', 'Име EN', 'Алкохол %', 'Цена', 'Алергени', 'Диети и тагове'].map(
-        text,
-      ),
+      [
+        ...['Напитка', 'Ново име', 'Име EN', 'Алкохол %', 'Цена'],
+        ...['Алергени', 'Диети и тагове', 'Опции EN', 'options_now'],
+      ].map(text),
       [
         nameOf(before.items, 'name', 'Сайдер'),
         text('Ябълков сайдер'),
@@ -378,6 +380,7 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
         text('0,01'),
         text('сулфити, ядкки'),
         text('Веган; Домашно'),
+        text(''),
       ],
       [
         nameOf(before.items, 'name', 'Айрян'),
@@ -387,6 +390,9 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
         text(''),
         text(''),
         text(''),
+        text('Small; Medium; Large'),
+        // As the download says it: what its options were then.
+        nameOf(before.items, 'options_now', 'Малка; Голяма'),
       ],
     ],
     [
@@ -413,6 +419,23 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
   await expect(page.getByText('Домашно')).toBeVisible()
   await expect(page.getByText('Имахте предвид Ядки?')).toBeVisible()
   await page.getByRole('button', { name: 'Да, Ядки' }).click()
+
+  // Three names for two sizes: nothing is chosen, and the way on waits for it on the narrowest phone.
+  const sizes = page.getByTestId('fill-options')
+  await expect(sizes).toContainText('В Restro са 2, във файла са 3. Посочете кое кое е.')
+  const [small, large] = [/^Малка/, /^Голяма/].map((name) => sizes.getByRole('combobox', { name }))
+  if (small === undefined || large === undefined) throw new Error('the sizes are not shown')
+  await expect(small).toContainText('Изберете…')
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectNoSidewaysScroll(page)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await expect(goOn).toBeDisabled()
+  await small.click()
+  await page.getByRole('option', { name: 'Small' }).click()
+  await expect(goOn).toBeDisabled()
+  await large.click()
+  await page.getByRole('option', { name: 'Large' }).click()
+  await expect(sizes).toContainText('Не се използва: Medium')
 
   // The cider's name would be replaced, so it waits for its tick.
   await goOn.click()
@@ -460,6 +483,16 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
     await guest.goto(`${path}?lang=en`)
     await expect(card('Apple cider')).toContainText('4.8')
     await expect(card('Ayran')).toHaveCount(1)
+    await card('Ayran')
+      .getByRole('button', { name: /^Ayran/ })
+      .click()
+    const dish = guest.getByRole('dialog', { name: 'Ayran' })
+    // The heading has no English name of its own: Restro translates the common ones.
+    await expect(dish).toContainText('Size')
+    await expect(dish).toContainText('Small')
+    await expect(dish).toContainText('Large')
+    await expect(dish).not.toContainText('Medium')
+    await guest.keyboard.press('Escape')
     await expect(section('Food')).toBeVisible()
   } finally {
     await phone.close()

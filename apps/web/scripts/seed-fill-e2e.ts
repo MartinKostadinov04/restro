@@ -2,7 +2,8 @@
 //
 //   seed   an organisation "Fill Club" with an owner, its venue (slug `fill-club`) and a small
 //          made-up hand-made menu: five items in two sections, the lemonade already described. The
-//          cider, the ayran and the kitchen have no English name. No alcohol %, no portions, no
+//          cider, the ayran and the kitchen have no English name. The ayran comes in two sizes,
+//          named in Bulgarian only. No alcohol %, no portions, no
 //          pictures, no other descriptions, no allergens, labels or tags, and no earlier uploads. Idempotent: a run puts the values back. Prints the venue's and the menu's ids.
 //
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on
@@ -37,6 +38,13 @@ const ITEMS = [
   { id: nodeId('E2eFillCake'), bg: 'Торта', en: 'Cake', price: 700, section: 1 },
   { id: nodeId('E2eFillAyran'), bg: 'Айрян', price: 300, section: 0 },
   { id: nodeId('E2eFillCider'), bg: 'Сайдер', price: 800, section: 0 },
+] as const
+/** The sizes of the ayran. */
+const AYRAN = ITEMS[3].id
+const SIZE = nodeId('E2eFillSize')
+const OPTIONS = [
+  { id: nodeId('E2eFillSmall'), bg: 'Малка' },
+  { id: nodeId('E2eFillLarge'), bg: 'Голяма' },
 ] as const
 const names = (of: { readonly bg: string; readonly en?: string }) => ({
   bg_BG: of.bg,
@@ -113,11 +121,17 @@ async function seed(): Promise<void> {
         tx
           .select({ id: nodes.id })
           .from(nodes)
-          .where(inArray(nodes.id, [...SECTIONS.map((s) => s.id), ...ITEMS.map((i) => i.id)])),
+          .where(
+            inArray(nodes.id, [SIZE, ...[...SECTIONS, ...ITEMS, ...OPTIONS].map(({ id }) => id)]),
+          ),
       )
     ).map((row) => row.id),
   )
-  const create = (id: NodeId, nodeType: 'section' | 'item', parent: NodeId | null) =>
+  const create = (
+    id: NodeId,
+    nodeType: 'section' | 'item' | 'modifier_group' | 'option',
+    parent: NodeId | null,
+  ) =>
     known.has(id)
       ? []
       : [
@@ -127,7 +141,7 @@ async function seed(): Promise<void> {
             nodeType,
             parent: parent === null ? null : { id: parent },
             status: 'active',
-            ...(nodeType === 'section' ? { sortKey: 'end' } : {}),
+            ...(nodeType === 'item' ? {} : { sortKey: 'end' }),
           },
         ]
   const result = await apply(
@@ -167,6 +181,15 @@ async function seed(): Promise<void> {
               ]),
         ]),
         manual(ITEMS[0].id, 'description', DESCRIBED),
+        ...create(SIZE, 'modifier_group', AYRAN),
+        manual(SIZE, 'name', { bg_BG: 'Размер' }),
+        manual(SIZE, 'min', 0),
+        manual(SIZE, 'max', 1),
+        ...OPTIONS.flatMap((option) => [
+          ...create(option.id, 'option', SIZE),
+          manual(option.id, 'name', names(option)),
+          manual(option.id, 'price_delta', { amount_minor: 0, currency: 'EUR' }),
+        ]),
       ],
     } as ChangeSet,
     seedAuthority(organizationId),

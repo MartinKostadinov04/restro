@@ -11,11 +11,12 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useOptionLabel } from '@/fields/option-label'
 import { cn } from '@/lib/utils'
-import type { FillAnswer, FillListWord } from '@/server/fill/plan'
+import type { FillAnswer, FillListWord, FillOptionChange } from '@/server/fill/plan'
 
 import { changesOf, type FillUnusable, unusableOf } from './draft'
 import { useFieldName } from './field-name'
 import { ShowAll, useShowAll } from './list-parts'
+import { optionsFit } from './options'
 import { FILL_LIMITS, type FillCell, type FillRow } from './rows'
 import { Thumbnail } from './thumbnail'
 import { wordsFit } from './words'
@@ -52,6 +53,9 @@ const SAID = new Set([
   'dietary_not_allowed',
   'tags_not_allowed',
   'new_tags_not_allowed',
+  'options_differ',
+  'options_changed',
+  'too_many_options',
 ])
 
 const saidOf = (cells: readonly FillAnswer[]): FillUnusable[] =>
@@ -87,6 +91,20 @@ function Entry({
         of === 'allergens' ? allergenName(word) : of === 'dietary' ? dietaryName(word) : word,
       )
       .join(', ')
+  /** The options a cell names, each with what it is called and what `text` says of it. */
+  const optionNames = (
+    names: readonly FillOptionChange[],
+    text: (one: FillOptionChange) => string,
+    between: string,
+  ) =>
+    names
+      .map((one) => {
+        const called = one.option ?? t('noOptionName')
+        return `${one.group === undefined ? called : `${one.group}, ${called}`}: ${text(one)}`
+      })
+      .join(between)
+  const nowOf = (one: FillOptionChange) => one.now ?? t('noOptionName')
+  const afterOf = (one: FillOptionChange) => one.after ?? t('noOptionName')
   /** A line about one cell: its field, then what is wrong with it. */
   const about = (cell: FillCell, ...rest: string[]) =>
     `${fieldName(cell, true)}: ${rest.join(' · ')}`
@@ -114,6 +132,15 @@ function Entry({
       return t('pictureMissing', { file: entry.sent.picture ?? '' })
     }
     if (reason === 'no_own_picture') return t('altAlone')
+    if (reason === 'options_differ') return about(cell, t('numbersDiffer'))
+    if (reason === 'options_changed') return about(cell, t('changedSince', { item: entry.name }))
+    // Without the reason: that sentence waits for its words (#1446).
+    if (reason === 'too_many_options') return about(cell, t('leftOut'))
+    if (fillKindOf(cell)?.kind.cell === 'options') {
+      const fits = optionsFit(entry.sent[cell] ?? '')
+      const max = fits ? FILL_LIMITS.nameLength : FILL_LIMITS.optionsLength
+      return about(cell, tHints('maxLength', { max }))
+    }
     if (fillKindOf(cell)?.kind.cell === 'line') {
       return about(cell, tHints('maxLength', { max: FILL_LIMITS.nameLength }))
     }
@@ -162,9 +189,11 @@ function Entry({
               {/* The words of a list are named: one the person settled is seen before Save. */}
               {added
                 .map((change) =>
-                  change.list === undefined
-                    ? fieldName(change.cell, true)
-                    : about(change.cell, named(change.list.after)),
+                  change.names !== undefined
+                    ? about(change.cell, optionNames(change.names, afterOf, ', '))
+                    : change.list === undefined
+                      ? fieldName(change.cell, true)
+                      : about(change.cell, named(change.list.after)),
                 )
                 .join(' · ')}
             </p>
@@ -178,7 +207,9 @@ function Entry({
                 <dt className="text-muted-foreground">{t('now')}</dt>
                 <dd className="whitespace-pre-line">
                   {change.cell !== 'picture' ? (
-                    change.list === undefined ? (
+                    change.names !== undefined ? (
+                      optionNames(change.names, nowOf, '\n')
+                    ) : change.list === undefined ? (
                       change.now
                     ) : (
                       named(change.list.now)
@@ -199,7 +230,9 @@ function Entry({
                 <dt className="text-muted-foreground">{t('after')}</dt>
                 <dd className="whitespace-pre-line">
                   {change.cell !== 'picture' ? (
-                    change.list === undefined ? (
+                    change.names !== undefined ? (
+                      optionNames(change.names, afterOf, '\n')
+                    ) : change.list === undefined ? (
                       change.after
                     ) : (
                       named(change.list.after)

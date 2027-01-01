@@ -34,6 +34,8 @@ import { z } from 'zod'
 import {
   FILL_LIMITS,
   type FillList,
+  FillMatchedSchema,
+  FillOptionsNowSchema,
   FillRowSchema,
   FillSettledSchema,
   type FillStoredPicture,
@@ -81,6 +83,9 @@ const PreviewInput = Scope.extend({
         asset: z.union([idSchema('as'), z.literal('pending')]).optional(),
         /** What the person said the words of its allergens mean that Restro doesn't know. */
         settled: FillSettledSchema.optional(),
+        /** What they said the names of its options are for, where the numbers differ. */
+        matched: FillMatchedSchema.optional(),
+        optionsNow: FillOptionsNowSchema.optional(),
         /** "Also replace what is already there", for this row. */
         replace: z.boolean(),
       }),
@@ -109,8 +114,15 @@ const SaveInput = RunInput.extend({
         /** The picture the row names: Save waits until it is up. */
         asset: idSchema('as').optional(),
         settled: FillSettledSchema.optional(),
+        matched: FillMatchedSchema.optional(),
+        optionsNow: FillOptionsNowSchema.optional(),
         replace: z.boolean(),
         loaded: LoadedFields,
+        /** The options the preview showed (`FillRowPreview.options`). */
+        options: z
+          .array(z.strictObject({ id: idSchema('nd'), groupId: idSchema('nd'), name: Loaded }))
+          .max(FILL_LIMITS.options)
+          .optional(),
       }),
     )
     .min(1)

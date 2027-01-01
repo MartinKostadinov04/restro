@@ -321,7 +321,7 @@ const LOOKS_LIKE: Readonly<Record<string, string>> = {
   ...{ a: 'а', b: 'в', c: 'с', e: 'е', h: 'н', i: 'і', k: 'к', m: 'м', n: 'п', o: 'о', p: 'р' },
   ...{ r: 'г', t: 'т', u: 'и', x: 'х', y: 'у', '3': 'з', '6': 'б' },
 }
-const fold = (word: string): string =>
+export const foldLookalikes = (word: string): string =>
   word
     .normalize('NFKD')
     .replace(/[\p{M}\p{Cf}]/gu, '')
@@ -339,18 +339,18 @@ const ABSENT: ReadonlySet<string> = new Set(
     ...['excludes', 'excluded', 'except', 'absent', 'lacks', 'lacking', 'cannot', 'nope'],
     ...["doesn't", "don't", "isn't", "aren't", "can't", "won't", 'doesnt', 'dont', 'isnt'],
     ...['нет', 'кроме', 'sans', 'ohne', 'senza', 'sin', 'fara'],
-  ].map(fold),
+  ].map(foldLookalikes),
 )
 /** What a word of absence begins with: "безглутеново", "отсъстват", "excluding". */
 const ABSENT_BEGINS = [
   ...['без', 'bez', 'няма', 'лиш', 'отсъств', 'липс', 'изкл', 'искл', 'премахн', 'отстран'],
   ...['excl', 'except', 'missing', 'omit', 'absen', 'lack', 'remov', 'avoid', 'devoid'],
-].map(fold)
+].map(foldLookalikes)
 /** And ends with: "glutenfree", "eggless". */
-const ABSENT_ENDS = ['free', 'less'].map(fold)
+const ABSENT_ENDS = ['free', 'less'].map(foldLookalikes)
 function isAbsent(token: string): boolean {
   if (token === '∅') return true
-  const word = fold(token).replaceAll(/[’`´]/g, "'")
+  const word = foldLookalikes(token).replaceAll(/[’`´]/g, "'")
   return [word, ...word.split(/[-\u2010-\u2015\u2212'’]/u)].some(
     (part) =>
       ABSENT.has(part) ||

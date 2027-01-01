@@ -47,10 +47,12 @@ import { venueLanguages } from '../languages'
 import { isLocale, type Locale, type LocalizedText, LocalizedTextSchema } from '../locales'
 import { CURRENCIES, type Currency } from '../money'
 import {
+  commonHeadingFills,
   headingFills,
   type OptionHeading,
   posHeadings,
   withHeadingTranslations,
+  withNames,
 } from '../option-headings'
 import { compareVisibility } from '../resolve/compare-visibility'
 import { resolve } from '../resolve/resolve'
@@ -489,6 +491,8 @@ interface Resolution {
   readonly optionHeadings: readonly OptionHeading[]
   /** What they fill in the names of the groups of `resolved`. */
   readonly headingFills: HeadingTexts
+  /** What Restro translates itself in the names of those groups (#1446). */
+  readonly commonFills: HeadingTexts
   /** Resolved with the venue edition only: what a snapshot is built from. */
   readonly resolved: ResolvedMenu
   /**
@@ -568,11 +572,13 @@ async function resolveForVenue(
   const translated = (menu: ResolvedMenu, document: MenuDocument = doc) =>
     withHeadingTranslations(menu, posHeadings(document), optionHeadings, locales)
   const untranslated = plain(snapshotEditions(venueId))
+  const fills = headingFills(untranslated, posHeadings(doc), optionHeadings, locales)
   return {
     template,
     doc,
     optionHeadings,
-    headingFills: headingFills(untranslated, posHeadings(doc), optionHeadings, locales),
+    headingFills: fills,
+    commonFills: commonHeadingFills(withNames(untranslated, fills), locales),
     resolved: translated(untranslated),
     resolveTonight: () => translated(plain(liveEditions(venueId, day))),
     resolveDocument: (document) => translated(plain(snapshotEditions(venueId), document), document),
@@ -636,6 +642,7 @@ async function prepareSnapshot(
     doc,
     optionHeadings,
     headingFills: fills,
+    commonFills,
     resolved,
     resolveTonight,
     resolveDocument,
@@ -748,6 +755,7 @@ async function prepareSnapshot(
       ...lookPublicStrings(theme),
       ...Object.values(tagVocabulary).flatMap(({ label }) => Object.values(label)),
       ...optionHeadings.flatMap(({ label }) => Object.values(label)),
+      ...[...commonFills.values()].flatMap((name) => Object.values(name)),
     ],
   })
   let snapshot: MenuSnapshot

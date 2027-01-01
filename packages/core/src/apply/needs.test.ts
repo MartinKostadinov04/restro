@@ -275,6 +275,7 @@ describe('the bulk writers', () => {
         'item.name',
         'item.portion',
         'item.tags',
+        'option.name',
         'section.title',
       ])
       for (const key of written) {
@@ -316,6 +317,8 @@ describe('the bulk writers', () => {
       'menu.fill_from_file',
       'menu.section_name',
     ])
+    expect(needsOfColumn('options.bg_BG')).toEqual(['menu.fill_from_file', 'menu.item_options'])
+    expect(needsOfColumn('options.en_US')).toEqual(['menu.fill_from_file', 'menu.item_translate'])
     expect(needsOfColumn('alt.en_US')).toEqual(['menu.fill_from_file', 'menu.item_photo'])
     expect(needsOfColumn('abv')).toEqual(['menu.fill_from_file', 'menu.item_text'])
     expect(needsOfColumn('allergens')).toEqual(['menu.fill_from_file', 'menu.item_diet'])

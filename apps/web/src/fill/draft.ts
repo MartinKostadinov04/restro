@@ -12,6 +12,13 @@ import { parsePercent, parsePortion, percentText, portionText } from '@/server/f
 import { type FillColumnSuggestion, guessColumn, rowsOfTable, suggestColumns } from './columns'
 import type { FillTable } from './file'
 import { type FillCandidate, matchRow, rowsOnOneItem } from './match'
+import {
+  type FillOptionsItem,
+  type FillOptionsSaid,
+  matchedFor,
+  namesOptions,
+  questionSettled,
+} from './options'
 import { sameFile, suggestPictures } from './pictures'
 import type { FillRead } from './read'
 import {
@@ -21,10 +28,18 @@ import {
   type FillKey,
   type FillList,
   type FillListItem,
+  type FillMatched,
   type FillRow,
   type FillSettled,
 } from './rows'
 import { answersFor, type FillWordsFound, type MayFill } from './words'
+
+/** What the person said of the options of the items whose numbers differ. */
+export interface FillOptionsAnswers {
+  readonly said: FillOptionsSaid
+  /** The items whose options stay as they are. */
+  readonly left: ReadonlySet<string>
+}
 
 export interface FillColumnState {
   /** null = not used; `ask` = it waits for a choice. */
@@ -67,6 +82,8 @@ export interface FillDraft extends FillPart {
    * them in whichever column they stand. No allergens = the words are left out.
    */
   readonly answers: ReadonlyMap<string, readonly Allergen[]>
+  /** Which option each name is for, where a cell has more or fewer of them than the item. */
+  readonly options: FillOptionsAnswers
   /** The picture files, only ever added to: a picture is known by its place here. */
   readonly pictures: readonly File[]
   readonly pictureChoices: ReadonlyMap<number, FillRowChoice>
@@ -138,6 +155,7 @@ export function draftOf(
     may,
     refused: new Set(FILL_KEYS.filter((key) => !may(key))),
     answers: new Map(),
+    options: { said: new Map(), left: new Set() },
     pictures: [],
     pictureChoices: new Map(),
     ticks: new Map(),
@@ -390,16 +408,70 @@ export function choosePicture(
 
 // --- the words -----------------------------------------------------------------------------------
 
-/** The person says what unknown words of allergens mean. */
-export const settleWords = (
+/** The person says what unknown words of allergens mean; undefined = they take their answer back. */
+export function settleWords(
   draft: FillDraft,
   key: string,
-  allergens: readonly Allergen[],
-): FillDraft => ({ ...draft, answers: new Map(draft.answers).set(key, allergens) })
+  allergens: readonly Allergen[] | undefined,
+): FillDraft {
+  const answers = new Map(draft.answers)
+  if (allergens === undefined) answers.delete(key)
+  else answers.set(key, allergens)
+  return { ...draft, answers }
+}
 
 /** How many words still wait for the person: until none does, there is no way on. */
 export const wordsLeft = ({ questions }: FillWordsFound, answers: FillDraft['answers']): number =>
   questions.filter(({ key }) => !answers.has(key)).length
+
+/** The name of an option, by its place in the cell; null = no name. It leaves the option it had. */
+export function nameOption(
+  draft: FillDraft,
+  itemId: string,
+  key: string,
+  optionId: string,
+  name: number | null,
+): FillDraft {
+  const own = new Map(draft.options.said.get(key))
+  for (const [option, had] of own) if (name !== null && had === name) own.delete(option)
+  own.set(optionId, name)
+  const left = new Set(draft.options.left)
+  left.delete(itemId)
+  return { ...draft, options: { said: new Map(draft.options.said).set(key, own), left } }
+}
+
+/** The options of the item stay as they are: what was said of them is taken back. */
+export function leaveOptions(draft: FillDraft, { itemId, questions }: FillOptionsItem): FillDraft {
+  const said = new Map(draft.options.said)
+  for (const { key } of questions) said.delete(key)
+  return { ...draft, options: { said, left: new Set(draft.options.left).add(itemId) } }
+}
+
+/** Whether nothing of the item's options waits for the person. */
+export const optionsSettled = (
+  item: FillOptionsItem,
+  { said, left }: FillOptionsAnswers,
+): boolean =>
+  left.has(item.itemId) ||
+  item.questions.every((question) => questionSettled(question, item.options, said))
+
+/** How many items still wait for the person to say which name is which. */
+export const optionsLeft = (items: readonly FillOptionsItem[], answers: FillOptionsAnswers) =>
+  items.filter((item) => !optionsSettled(item, answers)).length
+
+/** The rows with what the person said of the options of each. */
+export function withOptions(
+  rows: readonly FillSentRow[],
+  items: readonly FillOptionsItem[],
+  { said, left }: FillOptionsAnswers,
+): FillSentRow[] {
+  const asked = new Map(items.map((item) => [item.itemId, item]))
+  return rows.map((row) => {
+    const item = asked.get(row.itemId)
+    if (item === undefined) return row
+    return { ...row, matched: left.has(row.itemId) ? 'leave' : matchedFor(item, said) }
+  })
+}
 
 /** The file would add more tags than one may: most likely another column is taken for the tags. */
 export const tooManyTags = ({ made }: FillWordsFound, may: MayFill): boolean =>
@@ -423,8 +495,12 @@ export interface FillSentRow {
   readonly cells: FillRow
   /** "Also replace what is already there": the preview says what would be, the tick decides. */
   readonly replace: true
+  /** The options its item had when the list was made, where its cells name them and the list says. */
+  readonly optionsNow?: string
   /** What the person said its unknown words of allergens mean. */
   readonly settled?: readonly FillSettled[]
+  /** What the person said the names of its options are for; 'leave' = the options stay as they are. */
+  readonly matched?: 'leave' | FillMatched
 }
 
 /**
@@ -444,7 +520,9 @@ function cut(key: string, text: string): string {
             ? 300
             : kind?.cell === 'allergens' || kind?.cell === 'labels'
               ? FILL_LIMITS.wordsLength
-              : FILL_LIMITS.descriptionLength
+              : kind?.cell === 'options' || key === 'options_now'
+                ? FILL_LIMITS.optionsLength
+                : FILL_LIMITS.descriptionLength
   const tidy = text.trim()
   return tidy.length > max ? `${tidy.slice(0, max)}…` : text
 }
@@ -453,10 +531,12 @@ function cut(key: string, text: string): string {
  * One row per item over the whole list, so an item is never sent twice in one run, whichever
  * batches its rows would fall in. Rows that share an item are all left out. `cells.picture` is the
  * file the item gets, else the one its row names; an item with a picture and no row has a row too.
+ * `optionsNow`: of a row by its place, what the list says its options were.
  */
 export function sentRows(
   views: readonly FillRowView[],
   pictures: readonly FillPictureView[] = [],
+  optionsNow: (index: number) => string | undefined = () => undefined,
 ): FillSentRow[] {
   const twice = new Set(rowsOnOneItem(views.map((view) => view.itemId)).flat())
   const own = new Map(
@@ -464,7 +544,7 @@ export function sentRows(
       picture.itemId === null ? [] : [[picture.itemId, picture.name] as const],
     ),
   )
-  const sent = (itemId: string, row: FillRow): FillSentRow[] => {
+  const sent = (itemId: string, row: FillRow, index?: number): FillSentRow[] => {
     const file = own.get(itemId)
     own.delete(itemId)
     // An alternative text describes the picture its row names, not another file the item gets.
@@ -482,10 +562,12 @@ export function sentRows(
     )
     const picture = file ?? row.picture
     if (picture !== undefined) cells.picture = cut('picture', picture)
-    return Object.keys(cells).length === 0 ? [] : [{ itemId, cells, replace: true }]
+    const options = index !== undefined && namesOptions(cells) ? optionsNow(index) : undefined
+    const printed = options === undefined ? {} : { optionsNow: cut('options_now', options) }
+    return Object.keys(cells).length === 0 ? [] : [{ itemId, cells, replace: true, ...printed }]
   }
   const rows = views.flatMap((view, place) =>
-    view.itemId === null || twice.has(place) ? [] : sent(view.itemId, view.cells),
+    view.itemId === null || twice.has(place) ? [] : sent(view.itemId, view.cells, view.index),
   )
   return [...rows, ...[...own.keys()].flatMap((itemId) => sent(itemId, {}))]
 }

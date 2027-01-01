@@ -33,6 +33,19 @@ vi.mock('./read', async (original) => {
   const real = await original<typeof import('./read')>()
   return { ...real, readFillList: vi.fn(real.readFillList) }
 })
+/** The cells of options whose heading was drawn, each time it was. */
+const drawn = vi.hoisted((): string[] => [])
+vi.mock('./field-name', async (original) => {
+  const real = await original<typeof import('./field-name')>()
+  const useFieldName: typeof real.useFieldName = () => {
+    const name = real.useFieldName()
+    return (key, ...rest) => {
+      if (key.startsWith('options.')) drawn.push(key)
+      return name(key, ...rest)
+    }
+  }
+  return { ...real, useFieldName }
+})
 const upload = vi.hoisted(() => vi.fn())
 vi.mock('@/composer/item-sheet-upload', async (original) => ({
   ...(await original<typeof import('@/composer/item-sheet-upload')>()),
@@ -1071,13 +1084,57 @@ describe('the step "Words"', () => {
   it('a word may be another allergen, chosen from the 14', async () => {
     const user = await openWords(['Name,Allergens', 'Cake,plate'])
     await user.click(button('Words'))
-    await user.click(words().getByRole('combobox', { name: /plate/ }))
-    expect(await screen.findAllByRole('option')).toHaveLength(14)
-    await user.click(screen.getByRole('option', { name: 'Gluten' }))
+    await user.click(words().getByRole('button', { name: /plate.*Another allergen/ }))
+    expect(await screen.findAllByRole('menuitemcheckbox')).toHaveLength(14)
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Gluten' }))
+    await user.keyboard('{Escape}')
     expect(words().getByText('Chosen by you')).toBeTruthy()
     await toStep3(user)
     expect(actions.previewFillAction.mock.calls[0]?.[0].rows[0].settled).toEqual([
       { words: 'plate', allergens: ['gluten'] },
+    ])
+  })
+
+  it('several allergens answer one question, and none of them is chosen beforehand (#1446)', async () => {
+    const user = await openWords(['Name,Allergens', 'Cake,"gluten-free, milk, eggs"'])
+    await user.click(button('Words'))
+    expect(bar().getByText('1 word left to settle')).toBeTruthy()
+    await user.click(words().getByRole('button', { name: /gluten-free.*Another allergen/ }))
+    const all = await screen.findAllByRole('menuitemcheckbox')
+    expect(all.filter((one) => one.getAttribute('aria-checked') === 'true')).toEqual([])
+    const allergen = (name: string) => screen.getByRole('menuitemcheckbox', { name })
+    // The menu stays open, and a second press takes one back.
+    for (const name of ['Milk', 'Gluten', 'Eggs', 'Gluten']) await user.click(allergen(name))
+    await user.keyboard('{Escape}')
+    expect(words().getByRole('button', { name: /gluten-free.*Eggs, Milk/ })).toBeTruthy()
+    expect(words().getByText('Chosen by you')).toBeTruthy()
+    await toStep3(user)
+    expect(actions.previewFillAction.mock.calls[0]?.[0].rows[0].settled).toEqual([
+      { words: 'gluten-free, milk, eggs', allergens: ['eggs', 'milk'] },
+    ])
+  })
+
+  it('a question whose last allergen is taken back waits again', async () => {
+    const user = await openWords(['Name,Allergens', 'Cake,plate'])
+    await user.click(button('Words'))
+    await user.click(words().getByRole('button', { name: /plate.*Another allergen/ }))
+    const milk = () => screen.getByRole('menuitemcheckbox', { name: 'Milk' })
+    await user.click(milk())
+    expect(bar().queryByText(/left to settle/)).toBeNull()
+    await user.click(milk())
+    expect(bar().getByText('1 word left to settle')).toBeTruthy()
+  })
+
+  it('more can be added to what Restro suggests', async () => {
+    const user = await openWords(['Name,Allergens', 'Cake,may contain nuts'])
+    await user.click(button('Words'))
+    await user.click(words().getByRole('button', { name: 'Yes, Nuts' }))
+    await user.click(words().getByRole('button', { name: /contain nuts.*Nuts/ }))
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Milk' }))
+    await user.keyboard('{Escape}')
+    await toStep3(user)
+    expect(actions.previewFillAction.mock.calls[0]?.[0].rows[0].settled).toEqual([
+      { words: 'may contain nuts', allergens: ['milk', 'nuts'] },
     ])
   })
 
@@ -1237,6 +1294,200 @@ describe('the step "Words"', () => {
     expect(
       screen.getByText(/Smoky.*You don't have permission to add tags, so these are left out\./),
     ).toBeTruthy()
+  })
+})
+
+describe('the names of options (#1446)', () => {
+  const option = (id: string, name: string, group = ['nd_size', 'Размер']) => ({
+    id,
+    name,
+    groupId: group[0] as string,
+    group: group[1] as string,
+  })
+  const EXTRA = ['nd_extra', 'Добавки']
+  const TEA = item('nd_tea', 'Tea', {
+    option_list: [option('nd_s', 'Малка'), option('nd_l', 'Голяма')],
+  })
+  const BURGER = item('nd_burger', 'Burger', {
+    option_list: [option('nd_one', 'Единичен'), option('nd_cheese', 'Сирене', EXTRA)],
+  })
+  const differing = () =>
+    within(document.getElementById('fill-options')?.closest('section') as HTMLElement)
+  const next = () => bar().getByRole('button', { name: 'Choose the items' })
+  async function openOptions(lines: string[], props: Partial<FillPageProps> = {}) {
+    use([TEA, BURGER, CAKE])
+    return open(lines, { source: 'Demo POS', ...props })
+  }
+  const sentRows = () => actions.previewFillAction.mock.calls.at(-1)?.[0].rows
+
+  it('as many names as options ask nothing', async () => {
+    const user = await openOptions(['Name,"Options, English"', 'Tea,"0,5 L; 1,0 L"'])
+    expect(screen.queryByRole('button', { name: /Words/ })).toBeNull()
+    await toStep3(user)
+    expect(sentRows()).toEqual([
+      expect.objectContaining({ cells: { 'options.en_US': '0,5 L; 1,0 L' } }),
+    ])
+    expect(sentRows()[0]).not.toHaveProperty('matched')
+  })
+
+  it('with other numbers nothing is chosen, and there is no way on before each has its answer', async () => {
+    const user = await openOptions(['Name,"Options, English"', 'Tea,Small; Medium; Large'])
+    await user.click(button('Words'))
+    expect(differing().getByText('The numbers differ')).toBeTruthy()
+    expect(
+      differing().getByText('Demo POS has 2, your file has 3. Say which is which.'),
+    ).toBeTruthy()
+    expect(differing().getAllByText('Choose…')).toHaveLength(2)
+    expect(next()).toHaveProperty('disabled', true)
+    await choose(user, /^Малка/, 'Small')
+    expect(next()).toHaveProperty('disabled', true)
+    // A name has one option: taken for another, the first waits again.
+    await choose(user, /^Голяма/, 'Small')
+    expect(screen.getByRole('combobox', { name: /^Малка/ }).textContent).toBe('Choose…')
+    expect(next()).toHaveProperty('disabled', true)
+    await choose(user, /^Малка/, 'No name')
+    expect(next()).toHaveProperty('disabled', false)
+    expect(differing().getByText('Not used: Medium · Large')).toBeTruthy()
+    await toStep3(user)
+    expect(sentRows()[0].matched).toEqual([
+      {
+        language: 'en_US',
+        options: [
+          { id: 'nd_s', name: null },
+          { id: 'nd_l', name: 0 },
+        ],
+      },
+    ])
+  })
+
+  const HEAD = 'Name,Options [options_now],"Options, English"'
+
+  it.each([
+    ['put in another order', 'Голяма; Малка'],
+    ['renamed', 'Мъничка; Голяма'],
+    ['replaced by others', 'Чаша; Кана'],
+  ])(
+    'as many names, but the options were %s since the download: nothing is chosen',
+    async (_, printed) => {
+      const user = await openOptions([HEAD, `Tea,${printed},One; Two`])
+      await user.click(button('Words'))
+      expect(differing().getAllByText('Choose…')).toHaveLength(2)
+      expect(
+        differing().getByText('Demo POS has 2, your file has 2. Say which is which.'),
+      ).toBeTruthy()
+      // The numbers are equal, so the page doesn't say they differ.
+      expect(differing().queryByText('The numbers differ')).toBeNull()
+      expect(next()).toHaveProperty('disabled', true)
+      await choose(user, /^Малка/, 'Two')
+      await choose(user, /^Голяма/, 'One')
+      await toStep3(user)
+      expect(sentRows()).toMatchObject([
+        {
+          cells: { 'options.en_US': 'One; Two' },
+          optionsNow: printed,
+          matched: [
+            {
+              options: [
+                { id: 'nd_s', name: 1 },
+                { id: 'nd_l', name: 0 },
+              ],
+            },
+          ],
+        },
+      ])
+    },
+  )
+
+  it('a list whose options are as they were asks nothing, whatever a spreadsheet did to the cell', async () => {
+    const user = await openOptions([HEAD, 'Tea, МАЛКА;голяма  ,One; Two', 'Cake,,'])
+    expect(screen.queryByRole('button', { name: /Words/ })).toBeNull()
+    await toStep3(user)
+    expect(sentRows()).toHaveLength(1)
+    expect(sentRows()[0]).not.toHaveProperty('matched')
+  })
+
+  it('two groups are shown one by one, each option under its own heading', async () => {
+    const user = await openOptions(['Name,"Options, English"', 'Burger,Single'])
+    await user.click(button('Words'))
+    expect(screen.getByRole('combobox', { name: /^Размер Единичен/ })).toBeTruthy()
+    await choose(user, /^Добавки Сирене/, 'Single')
+    // Every name has its option now, so the other is left without one.
+    expect(next()).toHaveProperty('disabled', false)
+    expect(screen.getByRole('combobox', { name: /^Размер Единичен/ }).textContent).toBe('No name')
+  })
+
+  it('an item left as it is sends none of its names, and the next one still waits', async () => {
+    const user = await openOptions(['Name,"Options, English"', 'Tea,Small', 'Burger,Single'])
+    await user.click(button('Words'))
+    expect(bar().getByText('To choose: 2')).toBeTruthy()
+    const leave = () =>
+      differing().getAllByRole('button', { name: "Leave this item's options as they are" })
+    await user.click(leave()[0] as HTMLElement)
+    expect(leave()[0]?.getAttribute('aria-pressed')).toBe('true')
+    expect(next()).toHaveProperty('disabled', true)
+    await user.click(leave()[1] as HTMLElement)
+    await toStep3(user)
+    expect(sentRows().map((row: { matched: unknown }) => row.matched)).toEqual(['leave', 'leave'])
+  })
+
+  it('a press redraws the item it is about, and no other', async () => {
+    const user = await openOptions(['Name,"Options, English"', 'Tea,Small', 'Burger,Single'])
+    await user.click(button('Words'))
+    drawn.length = 0
+    await choose(user, /^Малка/, 'Small')
+    await user.click(
+      differing().getAllByRole('button', {
+        name: "Leave this item's options as they are",
+      })[0] as HTMLElement,
+    )
+    // Two presses, and the cell of the tea is drawn again for each; that of the burger never.
+    expect(drawn).toHaveLength(2)
+  })
+
+  it('on a menu made by hand the options are Restro’s', async () => {
+    const user = await openOptions(['Name,"Options, English"', 'Tea,Small'], { source: '' })
+    await user.click(button('Words'))
+    expect(differing().getByText('Restro has 2, your file has 1. Say which is which.')).toBeTruthy()
+  })
+
+  it('whoever may not name options is told so at the column, and asked nothing', async () => {
+    const held = HELD.filter((key) => key !== 'menu.item_options' && key !== 'menu.item_translate')
+    await openOptions(['Name,"Options, English","Description, English"', 'Tea,Small,Warm'], {
+      held,
+    })
+    expect(
+      screen.getByText("You don't have permission to change this, so it is left out."),
+    ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Words/ })).toBeNull()
+  })
+
+  it('the preview names each option beside its new name, and Save sends what it showed', async () => {
+    const options = [{ id: 'nd_s', groupId: 'nd_size', name: {} }]
+    actions.previewFillAction.mockImplementation(async (input) => {
+      const answer = await previewOf(current)(input)
+      const names = [
+        { option: 'Малка', now: 'Tiny', after: 'Small' },
+        { option: 'Голяма', now: null, after: 'Large' },
+        { option: 'Огромна', now: null, after: null },
+      ]
+      const cells: FillAnswer[] = [
+        { cell: 'options.en_US', answer: 'replaces', now: null, after: null, names },
+        { cell: 'options.bg_BG', answer: 'unusable', reason: 'options_differ' },
+        { cell: 'options.de_DE', answer: 'unusable', reason: 'too_many_options' },
+      ]
+      return { ...answer, rows: answer.rows.map((row) => ({ ...row, cells, options })) }
+    })
+    const user = await openOptions(['Name,"Options, English"', 'Tea,Small; Large'])
+    await toStep3(user)
+    const text = screen.getByTestId('fill-choose').textContent
+    expect(text).toContain('Малка: Tiny\nГоляма: No name')
+    expect(text).toContain('Малка: Small\nГоляма: Large\nОгромна: No name')
+    expect(text).toMatch(/Options.*: The numbers differ/)
+    expect(text).toMatch(/Options, German: Left out/)
+    await user.click(screen.getByRole('checkbox', { name: 'Tea' }))
+    await user.click(button(/^Save/))
+    await waitFor(() => expect(written()).toHaveLength(1))
+    expect(written()[0]).toMatchObject({ itemId: 'nd_tea', options })
   })
 })
 

@@ -156,6 +156,26 @@ export function suggestColumns(
   return suggestions
 }
 
+/** What takes the `'` off a cell that the writer of a list of ours added; any other list keeps it. */
+function unmark(headings: readonly string[]): (text: string) => string {
+  const ours = headings.some((heading) => ourColumn(bracketed(heading) ?? '') !== undefined)
+  const marked = new RegExp(`^'(?=${FORMULA.source.slice(1)})`)
+  return (text) => (ours ? text.replace(marked, '') : text)
+}
+
+/**
+ * Of each row, by its place: the options its item had when the list was made, as the column
+ * `options_now` says. Undefined = the list has no such column.
+ */
+export function optionsNowOf({ headings, rows }: FillTable): (at: number) => string | undefined {
+  const column = headings.findIndex((heading) => {
+    const read = readHeading(heading)
+    return 'column' in read && read.column === 'options_now'
+  })
+  const plain = unmark(headings)
+  return (at) => (column < 0 ? undefined : plain(rows[at]?.[column] ?? ''))
+}
+
 /**
  * The rows of the table, with the meanings as they stand (suggested or chosen). A row with nothing
  * to fill in is not given. In a list Restro wrote, the `'` its writer added comes off.
@@ -164,14 +184,12 @@ export function rowsOfTable(
   { headings, rows }: FillTable,
   meanings: readonly FillColumnSuggestion[],
 ): FillRow[] {
-  const ours = headings.some((heading) => ourColumn(bracketed(heading) ?? '') !== undefined)
-  const marked = new RegExp(`^'(?=${FORMULA.source.slice(1)})`)
+  const plain = unmark(headings)
   return rows.flatMap((row) => {
     const cells: Partial<Record<FillKey, string>> = {}
     meanings.forEach((key, at) => {
       if (key === null || key === 'ask') return
-      const text = row[at] ?? ''
-      cells[key] = ours ? text.replace(marked, '') : text
+      cells[key] = plain(row[at] ?? '')
     })
     const filled = FillRowSchema.parse(cells)
     const fills = Object.keys(filled).some(fillsIn)

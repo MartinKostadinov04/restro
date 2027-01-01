@@ -10,7 +10,7 @@ import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import type { FillRow } from '@/fill/rows'
+import { FILL_LIMITS, type FillRow } from '@/fill/rows'
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
 import { type FillSaveRow, saveFillRows, startFillRun } from './save'
 import { type FillMenu, type FillScope, type MayFill, previewRows, readFillMenu } from './service'
@@ -101,7 +101,8 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
         preview === undefined || preview.kind === 'left_out'
           ? Object.fromEntries(filledFields('item').map((key) => [key, nothing]))
           : preview.loaded
-      return { ...row, loaded }
+      const options = preview?.kind === 'left_out' ? undefined : preview?.options
+      return { ...row, loaded, ...(options ? { options } : {}) }
     })
   }
   const row = (itemId: string | undefined, cells: FillRow, more: Partial<FillSaveRow> = {}) => ({
@@ -606,6 +607,198 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       expect((await stored(item, 'tags'))?.value).toEqual(here)
       if (!there.ok) throw new Error(there.error)
       expect(there.tags.map(({ id }) => id)).not.toEqual(here)
+    })
+  })
+
+  describe('the names of options', () => {
+    /** An item with these options of the POS, a list for each group, in their order. */
+    async function itemWith(name: string, ...groups: readonly (readonly string[])[]) {
+      const id = await newItem(name)
+      const options: string[] = []
+      for (const [place, names] of groups.entries()) {
+        const group = newId('nd')
+        await byPos([
+          { ...node(group, 'modifier_group', id), sortKey: 'end' },
+          linked(group, 'option_group'),
+          fromPos(group, 'name', { bg_BG: `Група ${place}` }),
+        ])
+        for (const own of names) options.push(await optionOf(group, own))
+      }
+      return { id, options }
+    }
+    const linked = (id: string, externalType: string) => ({
+      op: 'linkSource',
+      node: { id },
+      link: { integration, externalType, externalId: `pos-${id}` },
+    })
+    const groupOf = async (option: string) => {
+      const { rows } = await owner.query<{ parent_id: string }>(
+        'select parent_id from restro.nodes where id = $1',
+        [option],
+      )
+      return rows[0]?.parent_id as string
+    }
+    async function optionOf(group: string, name: string) {
+      const id = newId('nd')
+      await byPos([
+        { ...node(id, 'option', group), sortKey: 'end' },
+        linked(id, 'option'),
+        fromPos(id, 'name', { bg_BG: name }),
+      ])
+      return id
+    }
+    const names = (text: string): FillRow => ({ 'options.en_US': text })
+    const own = async (ids: readonly string[]) => {
+      const all = await Promise.all(ids.map((id) => stored(id, 'name')))
+      return all.map((one) => (one?.value as { en_US?: string } | undefined)?.en_US ?? null)
+    }
+
+    it('go to the options of each group in the POS’s order, and one Undo takes them back', async () => {
+      const { id, options } = await itemWith('О1', ['Малка', 'Голяма'], ['С лед'])
+      const before = await Promise.all(options.map((option) => stored(option, 'name', 'till')))
+      const runId = await start([id])
+      const rows = await rowsFor([row(id, names('Small; Large; With ice'))])
+      const written = [{ kind: 'saved', itemId: id, written: ['options.en_US'] }]
+      expect(await save(runId, rows)).toEqual(written)
+      expect(await own(options)).toEqual(['Small', 'Large', 'With ice'])
+      // Sent again after a lost answer.
+      expect(await save(runId, rows)).toEqual(written)
+      // The POS's own names, and how many options there are, stay as they were.
+      expect(await Promise.all(options.map((option) => stored(option, 'name', 'till')))).toEqual(
+        before,
+      )
+      const undone = await undo(runId)
+      expect(undone).toMatchObject({ ok: true, left: [] })
+      expect(await own(options)).toEqual([null, null, null])
+    })
+
+    it('Undo leaves the option somebody renamed after the upload, and names its item', async () => {
+      const { id, options } = await itemWith('О2', ['Малка', 'Голяма'])
+      const runId = await start([id])
+      await save(runId, await rowsFor([row(id, names('Small; Large'))]))
+      await edit([set(options[1] as string, 'name', { en_US: 'Extra large' })])
+      const undone = await undo(runId)
+      expect(undone).toMatchObject({ ok: true, left: [{ itemId: id, reason: 'changed_since' }] })
+      expect(await own(options)).toEqual([null, 'Extra large'])
+    })
+
+    it.each<[string, (options: readonly string[], item: string) => Promise<unknown>]>([
+      ['renamed', ([first]) => byPos([fromPos(first as string, 'name', { bg_BG: 'Мини' })])],
+      [
+        'put in another order',
+        async ([first]) => {
+          const parent = { id: await groupOf(first as string) }
+          return edit([{ op: 'moveNode', node: { id: first }, parent, sortKey: 'a9' }])
+        },
+      ],
+      ['added to', async ([first]) => optionOf(await groupOf(first as string), 'Средна')],
+      [
+        'made fewer',
+        ([first]) => byPos([{ op: 'setNodeStatus', node: { id: first }, status: 'archived' }]),
+      ],
+    ])('writes no name when the options were %s after the preview', async (_, change) => {
+      const { id, options } = await itemWith('О3', ['Малка', 'Голяма'])
+      const rows = await rowsFor([row(id, { ...names('Small; Large'), ...en('Tea') })])
+      await change(options, id)
+      expect(await save(await start([id]), rows)).toEqual([
+        { kind: 'left_out', itemId: id, reason: 'changed_since' },
+      ])
+      expect(await own(options)).toEqual([null, null])
+      expect(await stored(id, 'description')).toBeUndefined()
+    })
+
+    it('numbers that differ write nothing without an answer, however the row was sent', async () => {
+      const { id, options } = await itemWith('О4', ['Малка', 'Голяма'])
+      const unanswered = await rowsFor([row(id, { ...names('Small; Large; Huge'), ...en('Tea') })])
+      expect(await save(await start([id]), unanswered)).toEqual([
+        { kind: 'saved', itemId: id, written: ['description.en_US'] },
+      ])
+      expect(await own(options)).toEqual([null, null])
+      const [small, large] = options as [string, string]
+      const matched = [
+        {
+          language: 'en_US' as const,
+          options: [
+            { id: small, name: 2 },
+            { id: large, name: null },
+          ],
+        },
+      ]
+      expect(await fill([row(id, names('Small; Large; Huge'), { matched })], [id])).toEqual([
+        { kind: 'saved', itemId: id, written: ['options.en_US'] },
+      ])
+      expect(await own(options)).toEqual(['Huge', null])
+    })
+
+    it('a list older than the order of the options writes nothing without an answer', async () => {
+      const { id, options } = await itemWith('О7', ['Малка', 'Голяма'])
+      const [small, large] = options as [string, string]
+      const printed = { optionsNow: 'Малка; Голяма' }
+      const parent = { id: await groupOf(small) }
+      await edit([{ op: 'moveNode', node: { id: small }, parent, sortKey: 'a9' }])
+      const unanswered = await rowsFor([
+        row(id, { ...names('Small; Large'), ...en('Tea') }, printed),
+      ])
+      expect(await save(await start([id]), unanswered)).toEqual([
+        { kind: 'saved', itemId: id, written: ['description.en_US'] },
+      ])
+      expect(await own(options)).toEqual([null, null])
+      const matched = [
+        {
+          language: 'en_US' as const,
+          options: [
+            { id: small, name: 0 },
+            { id: large, name: 1 },
+          ],
+        },
+      ]
+      expect(await fill([row(id, names('Small; Large'), { ...printed, matched })], [id])).toEqual([
+        { kind: 'saved', itemId: id, written: ['options.en_US'] },
+      ])
+      expect(await own(options)).toEqual(['Small', 'Large'])
+    })
+
+    it('an item with more options than one upload takes leaves out their names alone', async () => {
+      const { id, options } = await itemWith('О8', ['Малка'])
+      const group = await groupOf(options[0] as string)
+      await byPos(
+        Array.from({ length: FILL_LIMITS.options }, () => newId('nd')).map((option) => ({
+          ...node(option, 'option', group),
+          sortKey: 'end',
+        })),
+      )
+      const tea = await newItem('О9')
+      const rows = await rowsFor([
+        row(id, { ...names('Small'), ...en('Tea') }),
+        row(tea, en('Green tea')),
+      ])
+      // Nothing of them goes with the row, which the request's schema would refuse with its batch.
+      expect(rows[0]).not.toHaveProperty('options')
+      expect(await save(await start([id, tea]), rows)).toEqual([
+        { kind: 'saved', itemId: id, written: ['description.en_US'] },
+        { kind: 'saved', itemId: tea, written: ['description.en_US'] },
+      ])
+      expect(await own(options)).toEqual([null])
+    })
+
+    it('a row without what the preview showed of the options writes none of them', async () => {
+      const { id, options } = await itemWith('О5', ['Малка'])
+      const rows = (await rowsFor([row(id, names('Small'))])).map(({ options: _, ...rest }) => rest)
+      expect(await save(await start([id]), rows)).toEqual([
+        { kind: 'left_out', itemId: id, reason: 'changed_since' },
+      ])
+      expect(await own(options)).toEqual([null])
+    })
+
+    it('an item left as it is takes the rest of its row, whatever became of its options', async () => {
+      const { id, options } = await itemWith('О6', ['Малка'])
+      const cells = { ...names('Small; Large'), ...en('Tea') }
+      const rows = await rowsFor([row(id, cells, { matched: 'leave' })])
+      await byPos([fromPos(options[0] as string, 'name', { bg_BG: 'Мини' })])
+      expect(await save(await start([id]), rows)).toEqual([
+        { kind: 'saved', itemId: id, written: ['description.en_US'] },
+      ])
+      expect(await own(options)).toEqual([null])
     })
   })
 

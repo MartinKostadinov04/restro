@@ -29,6 +29,7 @@ import type { FillAnswer } from '@/server/fill/plan'
 import type { FillRowPreview } from '@/server/fill/service'
 
 import { ChooseStep, type FillCheck, type FillEntry, isListed } from './choose-step'
+import { optionsNowOf } from './columns'
 import {
   changesOf,
   chooseColumn,
@@ -42,7 +43,10 @@ import {
   type FillSentRow,
   filledRows,
   isTicked,
+  leaveOptions,
+  nameOption,
   nothingAllowed,
+  optionsLeft,
   pictureViews,
   rowViews,
   rowWaits,
@@ -51,6 +55,7 @@ import {
   tooManyTags,
   unusableOf,
   withAnswers,
+  withOptions,
   withTicks,
   wordsLeft,
 } from './draft'
@@ -60,6 +65,7 @@ import { useFieldName } from './field-name'
 import { fillFileName } from './file'
 import { FilesStep, type FillFileError } from './files-step'
 import { MatchStep } from './match-step'
+import { type FillOptionsItem, optionsIn } from './options'
 import { PictureWait } from './picture-wait'
 import { isPicture, sameFile, takePictures } from './pictures'
 import { type FillRead, readFillList } from './read'
@@ -102,7 +108,7 @@ const STEP_NAMES = {
 type Answered = Exclude<FillRowPreview, { kind: 'left_out' }>
 
 /** A row as Save sends it: with the values the preview read, which the server writes over. */
-type SaveRow = FillSentRow & { readonly loaded: Answered['loaded'] }
+type SaveRow = FillSentRow & Pick<Answered, 'loaded' | 'options'>
 
 interface Saving {
   readonly run: SaveRun<SaveRow>
@@ -120,7 +126,11 @@ type Notes = Pick<ReturnType<typeof takePictures>, 'refused' | 'tooMany'>
 
 /** The tables of a file. */
 type Tables = Parameters<typeof draftOf>[1]
-const NO_TAGS: Pick<FillList, 'tags'> = { tags: [] }
+const NO_LIST: Pick<FillList, 'tags' | 'items' | 'languages'> = {
+  tags: [],
+  items: [],
+  languages: [],
+}
 const NO_NOTES: Notes = { refused: [], tooMany: false }
 
 const NONE: Pick<
@@ -133,6 +143,7 @@ const NONE: Pick<
   | 'may'
   | 'refused'
   | 'answers'
+  | 'options'
   | 'pictures'
   | 'pictureChoices'
 > = {
@@ -144,6 +155,7 @@ const NONE: Pick<
   may: () => false,
   refused: new Set(),
   answers: new Map(),
+  options: { said: new Map(), left: new Set() },
   pictures: [],
   pictureChoices: new Map(),
 }
@@ -187,9 +199,21 @@ export function FillPage(props: FillPageProps) {
   // Leaving the page ends a Save that waits.
   useEffect(() => () => waitStop.current?.abort(), [])
 
+  // One and the same over the page's life, so that an answer redraws its own item alone.
+  const onName = useCallback(
+    (itemId: string, key: string, optionId: string, name: number | null) =>
+      setDraft((before) => before && nameOption(before, itemId, key, optionId, name)),
+    [],
+  )
+  const onLeave = useCallback(
+    (item: FillOptionsItem) => setDraft((before) => before && leaveOptions(before, item)),
+    [],
+  )
+
   const { table, columns, candidates, choices, pictures: files, pictureChoices } = draft ?? NONE
-  const { sections, refused, answers, may } = draft ?? NONE
-  const { tags } = draft?.list ?? NO_TAGS
+  const { sections, refused, answers, options: named, may } = draft ?? NONE
+  const list = draft?.list ?? NO_LIST
+  const { tags } = list
   const filled = useMemo(() => filledRows({ table, columns }, refused), [table, columns, refused])
   const views = useMemo(() => rowViews(filled, candidates, choices), [filled, candidates, choices])
   const sectionViews = useMemo(
@@ -210,20 +234,25 @@ export function FillPage(props: FillPageProps) {
     [files, candidates, views, pictureChoices, refused],
   )
   const unanswered = useMemo(
-    () => [...sentRows(views, pictured), ...sentRows(sectionViews)],
-    [views, pictured, sectionViews],
+    () => [...sentRows(views, pictured, optionsNowOf(table)), ...sentRows(sectionViews)],
+    [views, pictured, table, sectionViews],
   )
   // Only the words of the rows that are sent: one that is not used asks nothing.
   const words = useMemo(() => wordsIn(unanswered, tags, may), [unanswered, tags, may])
-  const sent = useMemo(() => withAnswers(unanswered, answers), [unanswered, answers])
+  const differing = useMemo(() => optionsIn(unanswered, list, may), [unanswered, list, may])
+  const sent = useMemo(
+    () => withOptions(withAnswers(unanswered, answers), differing, named),
+    [unanswered, answers, differing, named],
+  )
   const toSettle = wordsLeft(words, answers)
+  const toMatch = optionsLeft(differing, named)
   const tooMany = tooManyTags(words, may)
   /** Until then there is no way on from the words. */
-  const wordsDone = toSettle === 0 && !tooMany
+  const wordsDone = toSettle === 0 && toMatch === 0 && !tooMany
   const steps: readonly Step[] = [
     'files',
     'match',
-    ...(words.questions.length + words.made.length + words.archived.length > 0
+    ...(words.questions.length + words.made.length + words.archived.length + differing.length > 0
       ? (['words'] as const)
       : []),
     'choose',
@@ -402,7 +431,8 @@ export function FillPage(props: FillPageProps) {
           key === 'section' ||
           key === 'name' ||
           key === 'price' ||
-          key === 'picture_now'
+          key === 'picture_now' ||
+          key === 'options_now'
             ? t(`file.${key}`)
             : fieldName(key),
         ]),
@@ -591,13 +621,13 @@ export function FillPage(props: FillPageProps) {
     if (saving) return void send(saving.run)
     const on = new Set(ticked.map((entry) => entry.itemId))
     const chosen = sent.flatMap((row): FillToSave<SaveRow>[] => {
-      const loaded = answerOf.get(row.itemId)?.loaded
+      const { loaded, options } = answerOf.get(row.itemId) ?? {}
       const entry = ticked.find((one) => one.itemId === row.itemId)
       if (!on.has(row.itemId) || !loaded || !entry) return []
       const key = pictureOf.get(row.itemId)
       const changes = changesOf(entry.cells).some((change) => change.cell === 'picture')
       const picture = key === undefined ? undefined : { key, changes }
-      return [{ row: { ...row, loaded }, picture }]
+      return [{ row: { ...row, loaded, ...(options ? { options } : {}) }, picture }]
     })
     if (chosen.length === 0) return
     if (chosen.some(({ picture }) => picture?.changes)) wait(chosen)
@@ -765,6 +795,11 @@ export function FillPage(props: FillPageProps) {
                   mayAdd={may('new_tags')}
                   tooMany={tooMany}
                   onSettle={(key, allergens) => setDraft(settleWords(draft, key, allergens))}
+                  items={differing}
+                  named={named}
+                  source={props.source}
+                  onName={onName}
+                  onLeave={onLeave}
                 />
               ) : (
                 <fieldset disabled={frozen} className="min-w-0">
@@ -801,8 +836,11 @@ export function FillPage(props: FillPageProps) {
                       ? t('barWaiting', { count: toChoose })
                       : t('barDone')
                   : step === 'words'
-                    ? toSettle > 0
-                      ? t('wordsLeft', { count: toSettle })
+                    ? toSettle + toMatch > 0
+                      ? [
+                          ...(toSettle > 0 ? [t('wordsLeft', { count: toSettle })] : []),
+                          ...(toMatch > 0 ? [t('toChoose', { count: toMatch })] : []),
+                        ].join(' · ')
                       : tooMany
                         ? t('tooManyNewTags', { count: words.made.length })
                         : t('barDone')

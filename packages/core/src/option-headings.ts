@@ -4,10 +4,12 @@
 //
 // A translation is kept by the POS's own words, so it also serves an item the POS adds later, and
 // words the POS changes are another heading. What a group's own name says in a language always
-// wins, the POS's text there included: the translation only fills the languages it lacks.
+// wins, the POS's text there included: the translation only fills the languages it lacks. In what
+// is empty then, Restro translates the common headings itself (#1446, common-headings.ts).
 
 import { z } from 'zod'
 
+import { commonHeadingIn } from './common-headings'
 import type { MenuDocument } from './document/types'
 import type { NodeId } from './ids'
 import {
@@ -107,8 +109,43 @@ export function headingFills(
 }
 
 /**
- * The menu with the venue's translations in the names of the groups (`headingFills`). Everything
- * else, the warnings included, stays as it was resolved.
+ * What a guest reads where a name has no text in their language: the venue's main language, its
+ * others in their order, then any (the same order as the guest page's).
+ */
+const readInstead = (name: unknown, locales: readonly Locale[]): string | undefined => {
+  const found = [...locales, ...LOCALES].find((locale) => hasTextIn(name, locale))
+  return found === undefined ? undefined : (name as LocalizedText)[found]
+}
+
+/**
+ * What Restro adds to the names of the groups (#1446): for each language of `locales` (the main
+ * one first) still without a text, its own translation of the words a guest would read there
+ * instead, when they are a common heading. `translated` has the venue's translations already, so
+ * neither those nor a name a person or the POS gave is ever replaced.
+ */
+export function commonHeadingFills(
+  translated: Pick<ResolvedMenu, 'modifierGroups'>,
+  locales: readonly Locale[],
+): ReadonlyMap<NodeId, LocalizedText> {
+  const fills = new Map<NodeId, LocalizedText>()
+  for (const group of Object.values(translated.modifierGroups)) {
+    const name = group.fields.name?.value
+    const words = readInstead(name, locales)
+    if (words === undefined) continue
+    const fill: LocalizedText = {}
+    for (const locale of locales) {
+      const text = hasTextIn(name, locale) ? undefined : commonHeadingIn(words, locale)
+      if (text !== undefined) fill[locale] = text
+    }
+    if (Object.keys(fill).length > 0) fills.set(group.id, fill)
+  }
+  return fills
+}
+
+/**
+ * The menu with the venue's translations in the names of the groups (`headingFills`), and Restro's
+ * own where there is none (`commonHeadingFills`). Everything else, the warnings included, stays as
+ * it was resolved.
  */
 export function withHeadingTranslations(
   resolved: ResolvedMenu,
@@ -116,7 +153,15 @@ export function withHeadingTranslations(
   translations: readonly OptionHeading[],
   locales: readonly Locale[],
 ): ResolvedMenu {
-  const fills = headingFills(resolved, headings, translations, locales)
+  const translated = withNames(resolved, headingFills(resolved, headings, translations, locales))
+  return withNames(translated, commonHeadingFills(translated, locales))
+}
+
+/** The menu with these texts in the names of its groups. */
+export function withNames(
+  resolved: ResolvedMenu,
+  fills: ReadonlyMap<NodeId, LocalizedText>,
+): ResolvedMenu {
   const named = (group: ResolvedModifierGroup): ResolvedModifierGroup => {
     const fill = fills.get(group.id)
     const name = group.fields.name

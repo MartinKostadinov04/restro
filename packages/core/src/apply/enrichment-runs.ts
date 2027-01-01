@@ -1,7 +1,8 @@
 // "Fill in from a file" (D208, D220): the writers behind Save and Undo. One upload is a run, a
 // `job_runs` row of kind `enrichment`; each item or section it fills in is one atomic change set for
 // apply(), carrying the run's `jb_` id; an Undo is a run of its own (`enrichment_undo`) that puts
-// back, one by one, what the changelog says the run wrote. Below, "item" is either of the two.
+// back, one by one, what the changelog says the run wrote. Below, "item" is either of the two. The
+// names of an item's options are written on the options, and are a part of their item everywhere here.
 //
 // What somebody may not change is left out of both, value by value and a text language by language
 // (`writePermitted`): apply() refuses a change set whole, and the rest of the item must still go in.
@@ -67,7 +68,10 @@ import { lockTenantDocument } from './lock'
 import { placeOf } from './place-check'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
-/** What an upload may fill in: items, and sections. */
+/** What a row of an upload is about. */
+const ROW_TYPES: readonly NodeType[] = ['item', 'section']
+
+/** What an upload may fill in: items with their options, and sections. */
 const FILLED_TYPES: readonly NodeType[] = [
   ...new Set(FILL_KINDS.filter((kind: FillKind) => kind.fields.length > 0).map((kind) => kind.of)),
 ]
@@ -228,8 +232,9 @@ export async function startEnrichmentRun(
   })
 }
 
-/** One value the run wrote on an item, as the changelog has it; null = none. */
+/** One value the run wrote on an item or an option of it, as the changelog has it; null = none. */
 export interface EnrichmentChange {
+  readonly nodeId: NodeId
   readonly fieldKey: string
   readonly oldValue: unknown
   readonly newValue: unknown
@@ -263,8 +268,11 @@ export type EnrichmentOutcome =
   | { readonly kind: 'unchanged' }
   | { readonly kind: 'left_out'; readonly reason: EnrichmentLeftOut }
 
-/** What an item holds, read under the lock: its values (of the master and the venue) and links. */
-export type EnrichmentHeld = Pick<MenuDocument, 'values' | 'links'>
+/**
+ * What an item holds, read under the lock: it and its options with their groups, their values (of
+ * the master and the venue) and links.
+ */
+export type EnrichmentHeld = Pick<MenuDocument, 'nodes' | 'values' | 'links'>
 
 /**
  * Plans an item's writes from what it holds now. Pure. Null = it no longer holds what the person
@@ -312,12 +320,13 @@ export async function writeEnrichment(
     const written = async () => {
       const changes = await tx
         .select({
+          nodeId: sql<NodeId>`${events.nodeId}`,
           fieldKey: events.fieldKey,
           oldValue: events.oldValue,
           newValue: events.newValue,
         })
         .from(events)
-        .where(and(eq(events.nodeId, itemId), eq(events.jobId, runId)))
+        .where(and(inArray(events.nodeId, partsOf(tx, itemId)), eq(events.jobId, runId)))
         .orderBy(asc(events.seq))
       return changes.length === 0 ? null : ({ kind: 'saved', changes } as const)
     }
@@ -327,14 +336,15 @@ export async function writeEnrichment(
     const [node] = await tx
       .select({ status: nodes.status })
       .from(nodes)
-      .where(and(eq(nodes.id, itemId), inArray(nodes.nodeType, FILLED_TYPES)))
+      .where(and(eq(nodes.id, itemId), inArray(nodes.nodeType, ROW_TYPES)))
     if (node === undefined || node.status === 'archived') return leftOut('item_gone')
 
     const held = await readHeld(tx, itemId, `venue:${venueId}` as Scope)
     const ops = plan(held)
     if (ops === null) return leftOut('changed_since')
     if (ops.length === 0) return answer({ kind: 'unchanged' })
-    if (ops.some((op) => !('id' in op.node) || op.node.id !== itemId)) {
+    const parts = new Set<string>(held.nodes.map(({ id }) => id))
+    if (ops.some((op) => !('id' in op.node) || !parts.has(op.node.id))) {
       throw new Error('an item of an upload was planned a write on another one')
     }
     if (!(await picturesReady(tx, ops, held))) return leftOut('picture_not_ready')
@@ -403,7 +413,7 @@ async function writePermitted(
   // stays whole. Where it stays, it still shows over whatever is put beside it in its languages:
   // those are left out too. A plan has the override first.
   const staying = new Map<string, LocalizedText>()
-  const slotOf = (op: SlotWrite) => JSON.stringify([op.fieldKey, op.scope])
+  const slotOf = (op: SlotWrite) => JSON.stringify([nodeOf(op), op.fieldKey, op.scope])
   for (const op of ops) {
     const over = (op.layer === 'manual' && staying.get(slotOf(op))) || {}
     const languages = languagesOf(op, held)
@@ -412,7 +422,7 @@ async function writePermitted(
       continue
     }
     withheld.push(op.fieldKey)
-    if (op.layer === 'override' && held.links.length === 0) {
+    if (op.layer === 'override' && !held.links.some((link) => link.nodeId === nodeOf(op))) {
       staying.set(slotOf(op), (heldIn(held, op) ?? {}) as LocalizedText)
       continue
     }
@@ -428,11 +438,18 @@ async function writePermitted(
   return { result: allowed.length === 0 ? null : await write(setOf(allowed)), withheld: fields }
 }
 
+/** What a write is on: a plan and an Undo name it by its id. */
+const nodeOf = ({ node }: SlotWrite): NodeId | undefined => ('id' in node ? node.id : undefined)
+
 /** What the slot of `op`, or the POS's own value of its field, holds now. */
 const heldIn = (held: EnrichmentHeld, op: SlotWrite, layer: Layer = op.layer): unknown =>
   held.values.find(
     (one) =>
-      one.fieldKey === op.fieldKey && one.layer === layer && one.scope === op.scope && one.valid,
+      one.nodeId === nodeOf(op) &&
+      one.fieldKey === op.fieldKey &&
+      one.layer === layer &&
+      one.scope === op.scope &&
+      one.valid,
   )?.value
 
 const textsAfter = (op: SlotWrite): LocalizedText =>
@@ -522,20 +539,48 @@ function changeSetOf(
   }
 }
 
+/** The ids of an item, its groups of options and their options; of a section, its own alone. */
+function partsOf(tx: WriteTx, itemId: NodeId) {
+  const groups = tx
+    .select({ id: nodes.id })
+    .from(nodes)
+    .where(and(eq(nodes.parentId, itemId), eq(nodes.nodeType, 'modifier_group')))
+  return tx
+    .select({ id: nodes.id })
+    .from(nodes)
+    .where(
+      or(
+        eq(nodes.id, itemId),
+        inArray(nodes.id, groups),
+        and(inArray(nodes.parentId, groups), eq(nodes.nodeType, 'option')),
+      ),
+    )
+}
+
 async function readHeld(tx: WriteTx, itemId: NodeId, venueScope: Scope): Promise<EnrichmentHeld> {
+  const parts = partsOf(tx, itemId)
+  const own = await tx.select().from(nodes).where(inArray(nodes.id, parts))
   const values = await tx
     .select()
     .from(fieldValues)
     .where(
       and(
-        eq(fieldValues.nodeId, itemId),
+        inArray(fieldValues.nodeId, parts),
         or(eq(fieldValues.scope, 'master'), eq(fieldValues.scope, venueScope)),
       ),
     )
-  const links = await tx.select().from(sourceLinks).where(eq(sourceLinks.nodeId, itemId))
+  const links = await tx.select().from(sourceLinks).where(inArray(sourceLinks.nodeId, parts))
   return {
+    nodes: own.map((row) => ({
+      id: row.id as NodeId,
+      type: row.nodeType as NodeType,
+      parentId: row.parentId as NodeId | null,
+      status: row.status as MenuDocument['nodes'][number]['status'],
+      revision: row.revision,
+      sortKey: row.sortKey,
+    })),
     values: values.map((row) => ({
-      nodeId: itemId,
+      nodeId: row.nodeId as NodeId,
       fieldKey: row.fieldKey,
       layer: row.layer as Layer,
       scope: row.scope as Scope,
@@ -547,7 +592,7 @@ async function readHeld(tx: WriteTx, itemId: NodeId, venueScope: Scope): Promise
       valid: row.valid,
     })),
     links: links.map((link) => ({
-      nodeId: itemId,
+      nodeId: link.nodeId as NodeId,
       source: tillSource(link.integrationId),
       externalType: link.externalType,
       state: link.state as MenuDocument['links'][number]['state'],
@@ -587,6 +632,7 @@ async function picturesReady(
 
 /** A value of the run that Undo left as it is. */
 export interface EnrichmentLeft {
+  /** The item, also for the name of an option of it. */
   readonly itemId: NodeId
   readonly fieldKey: string
   /**
@@ -748,7 +794,7 @@ async function openUndo(
   }
 }
 
-/** Puts back one item, value by value, in one change set. */
+/** Puts back one item and its options, value by value, in one change set. */
 async function undoItem(
   tx: WriteTx,
   tenantId: string,
@@ -768,7 +814,7 @@ async function undoItem(
     .from(events)
     .where(
       and(
-        eq(events.nodeId, itemId),
+        inArray(events.nodeId, partsOf(tx, itemId)),
         inArray(events.op, ['setField', 'clearField']),
         inArray(events.jobId, [input.runId, ...undo.undoIds]),
       ),
@@ -776,7 +822,7 @@ async function undoItem(
     .orderBy(asc(events.seq))
   const bySlot = new Map<string, typeof ours>()
   for (const change of ours) {
-    const slot = JSON.stringify([change.fieldKey, change.layer, change.scope])
+    const slot = JSON.stringify([change.nodeId, change.fieldKey, change.layer, change.scope])
     bySlot.set(slot, [...(bySlot.get(slot) ?? []), change])
   }
 
@@ -789,13 +835,14 @@ async function undoItem(
     const [first, last] = [changes[0], changes.at(-1)]
     if (first === undefined || last === undefined) continue
     const { fieldKey } = first
+    const nodeId = first.nodeId as NodeId
     if (undo.undoIds.includes(last.jobId)) {
       restored = true
       // An earlier try by somebody who may only translate put back some of its languages.
       if (canonicalJson(last.newValue ?? null) === canonicalJson(first.oldValue ?? null)) continue
     }
     const slot = {
-      node: { id: itemId },
+      node: { id: nodeId },
       fieldKey,
       layer: first.layer as Layer,
       scope: first.scope as Scope,
@@ -814,7 +861,11 @@ async function undoItem(
     const heldBy = (layer: Layer) =>
       held.values.find(
         (row) =>
-          row.fieldKey === fieldKey && row.layer === layer && row.scope === slot.scope && row.valid,
+          row.nodeId === nodeId &&
+          row.fieldKey === fieldKey &&
+          row.layer === layer &&
+          row.scope === slot.scope &&
+          row.valid,
       )?.value
     const basis = heldBy('till')
     if (basis !== undefined) {
@@ -843,7 +894,7 @@ async function undoItem(
         .from(events)
         .where(
           and(
-            eq(events.nodeId, itemId),
+            eq(events.nodeId, nodeId),
             eq(events.fieldKey, fieldKey),
             eq(events.layer, 'manual'),
             eq(events.scope, slot.scope),
@@ -877,7 +928,11 @@ async function undoItem(
     // One write of that slot, with what the run itself changed there.
     const { fieldKey, scope } = write
     const at = ops.findIndex(
-      (op) => op.layer === 'manual' && op.fieldKey === fieldKey && op.scope === scope,
+      (op) =>
+        op.layer === 'manual' &&
+        nodeOf(op) === nodeOf(write) &&
+        op.fieldKey === fieldKey &&
+        op.scope === scope,
     )
     const [own] = at < 0 ? [] : ops.splice(at, 1)
     const { expected = null } = own ?? write
@@ -953,11 +1008,21 @@ export async function listEnrichmentRuns(
       from restro.job_runs r
       cross join lateral (
         select min(e.actor) as actor,
-          count(distinct e.node_id) filter (where n.node_type <> 'section')::int as items,
-          count(distinct e.node_id) filter (where n.node_type = 'section')::int as sections
+          count(distinct n.id) filter (where n.node_type <> 'section')::int as items,
+          count(distinct n.id) filter (where n.node_type = 'section')::int as sections
         from jsonb_array_elements_text(r.details #> '{enrichment,item_ids}') item (id)
-        join restro.events e on e.node_id = item.id and e.job_id = r.id
-        join restro.nodes n on n.id = e.node_id
+        join restro.nodes n on n.id = item.id
+        join lateral (
+          select n.id
+          union all
+          select g.id from restro.nodes g where g.parent_id = n.id
+            and g.node_type = 'modifier_group'
+          union all
+          select o.id from restro.nodes g
+          join restro.nodes o on o.parent_id = g.id and o.node_type = 'option'
+          where g.parent_id = n.id and g.node_type = 'modifier_group'
+        ) part on true
+        join restro.events e on e.node_id = part.id and e.job_id = r.id
       ) wrote
       where r.kind = ${RUN_KIND}
         and r.details ->> 'venue_id' = ${venueId}

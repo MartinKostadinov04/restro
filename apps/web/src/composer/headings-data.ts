@@ -1,6 +1,8 @@
 // What the Studio's list of the POS's headings of options draws (#1447): each heading once, with
-// the venue's translation and the languages it is for. Pure.
+// the venue's translation and the languages it is for. A common one that Restro translates itself
+// (#1446) is on it too, so that a venue can choose other words, but lacks none. Pure.
 import {
+  commonHeadingIn,
   hasTextIn,
   type Locale,
   type LocalizedText,
@@ -22,11 +24,11 @@ export interface HeadingRow {
   readonly label: LocalizedText
   /** The venue's languages the POS gives no text in: the ones a translation is for. */
   readonly open: readonly Locale[]
-  /** Of those, the ones in which some group has no name of its own either. */
+  /** Of those, the ones in which some group has no name of its own either, nor one from Restro. */
   readonly lacking: readonly Locale[]
   /**
-   * What guests reading a language see while it has no translation. Where the groups differ, the
-   * POS's words while one of them still shows those.
+   * What guests reading a language see while it has no translation: Restro's own, where there is
+   * one. Where the groups differ, the POS's words while one of them still shows those.
    */
   readonly guestsRead: LocalizedText
 }
@@ -55,25 +57,32 @@ export function buildHeadingRows(
       const name = resolved.modifierGroups[groupId]?.fields.name?.value
       const row = rows.get(words)
       const label = labels.get(words) ?? {}
+      /** What guests of this group read without the venue's translation, and whether Restro wrote it. */
+      const reading = (locale: Locale): { readonly text: string; readonly ours: boolean } => {
+        const others = { ...label, [locale]: '' }
+        const own = (name ?? {}) as LocalizedText
+        const read = namedForGuests(locale, main ?? locale, locales, own, others) ?? words
+        const common = hasTextIn(name, locale) ? undefined : commonHeadingIn(read, locale)
+        return { text: common ?? read, ours: common !== undefined }
+      }
+      const lacks = (locale: Locale) => !hasTextIn(name, locale) && !reading(locale).ours
       const guestsRead = (locale: Locale): string => {
         const before = row?.guestsRead[locale]
         // A group with a name of its own in this language is not the one a translation is for.
         if (before !== undefined && hasTextIn(name, locale)) return before
-        const others = { ...label, [locale]: '' }
-        const own = (name ?? {}) as LocalizedText
-        const read = namedForGuests(locale, main ?? locale, locales, own, others) ?? words
+        const read = reading(locale).text
         return before !== undefined && row?.lacking.includes(locale) && read !== words
           ? before
           : read
       }
-      const among = (before: readonly Locale[] | undefined, lacks: (locale: Locale) => boolean) =>
-        locales.filter((locale) => before?.includes(locale) || lacks(locale))
+      const among = (before: readonly Locale[] | undefined, also: (locale: Locale) => boolean) =>
+        locales.filter((locale) => before?.includes(locale) || also(locale))
       rows.set(words, {
         words,
         posText: { ...text, ...row?.posText },
         label,
         open: among(row?.open, (locale) => !hasTextIn(text, locale)),
-        lacking: among(row?.lacking, (locale) => !hasTextIn(name, locale)),
+        lacking: among(row?.lacking, lacks),
         guestsRead: Object.fromEntries(locales.map((locale) => [locale, guestsRead(locale)])),
       })
     }
