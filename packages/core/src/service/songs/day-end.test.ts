@@ -5,11 +5,11 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { hasDatabase } from '../apply/test-database'
-import { newId } from '../ids'
-import { applyService } from '../service/apply-service'
-import type { ServiceContext } from '../service/context'
-import { openServiceWorld, type ServiceWorld } from './service-world'
+import { hasDatabase } from '../../apply/test-database'
+import { newId } from '../../ids'
+import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { applyService } from '../apply-service'
+import type { ServiceContext } from '../context'
 
 /** In Sofia, ten seconds before 07:00 and ten seconds after it. */
 const BEFORE = new Date('2027-01-10T04:59:50Z')
