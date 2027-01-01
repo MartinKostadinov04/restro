@@ -206,6 +206,8 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
   const actions: CardActions = {
     venueId,
     waiting: (id) => waiting.has(id),
+    mayPlay: ({ kind }) => (kind === 'greeting' ? view.mayGreet : view.mayPlay),
+    mayRefuse: ({ kind }) => (kind === 'greeting' ? view.mayGreet : view.mayRefuse),
     played: (request: DjRequest) => {
       const greeting = request.kind === 'greeting'
       const name = songName(request)

@@ -90,11 +90,14 @@ function MyList({
   venueId,
   card,
   email,
+  mayEdit,
   onChanged,
 }: {
   venueId: string
   card: RvGuestCardView
   email: string
+  /** `guests.notes_edit`: without it the note is read, not written. */
+  mayEdit: boolean
   onChanged: () => void
 }) {
   const t = useTranslations('reservations')
@@ -104,6 +107,14 @@ function MyList({
   const [note, setNote] = useState(card.mine?.note ?? '')
   const mine = card.mine
   if (mine === null) return null
+  if (!mayEdit)
+    return mine.onList ? (
+      <section className="space-y-2 rounded-lg border p-3" data-testid="rv-g-mine">
+        <h3 className="font-medium">{t('g_mine')}</h3>
+        <p className="text-muted-foreground">{t('g_mine_hint')}</p>
+        <Line label={t('g_note')} value={mine.note} testId="rv-g-mine-note" />
+      </section>
+    ) : null
   const words = (error: string) => failure(error)
   return (
     <section className="space-y-2 rounded-lg border p-3" data-testid="rv-g-mine">
@@ -387,8 +398,8 @@ export function GuestCard({
     })
   }
 
-  const mayWork = frame.can.tonight || frame.device
-  const mayErase = frame.can.guests && !frame.device
+  const mayWork = frame.can.guestsEdit
+  const mayErase = frame.can.erase && !frame.device
   const title = card ? name : failed ? t('g_fail_t') : card === null ? t('g_gone_t') : t('loading')
   const sub = card
     ? [card.regular ? t('g_regular') : null, card.archived ? t('g_archived') : null]
@@ -408,6 +419,7 @@ export function GuestCard({
           venueId={frame.venueId}
           card={card}
           email={email}
+          mayEdit={frame.can.notesEdit}
           // The card and the list behind it: the list's "On my list" badge and filter follow.
           onChanged={() => {
             load()
@@ -415,7 +427,7 @@ export function GuestCard({
           }}
         />
       ) : null}
-      {editing === null && frame.can.guests && frame.device ? (
+      {editing === null && frame.can.erase && frame.device ? (
         <p className="text-muted-foreground" data-testid="rv-g-erase-signin">
           {t('g_erase_signin')}
         </p>
@@ -453,7 +465,7 @@ export function GuestCard({
       </>
     ) : (
       <>
-        {card && mayWork && !card.archived && card.phone !== null ? (
+        {card && frame.can.take && !card.archived && card.phone !== null ? (
           <Button
             type="button"
             className={WRAPS}

@@ -13,6 +13,7 @@ import {
   usePrepaymentAmount,
   usePrepaymentPending,
 } from './reservation-prepayment'
+import { canOf } from './test-can'
 import type { RvRunSpec } from './use-reservation-run'
 
 type ReservationPrepaymentRead = NonNullable<RvDetailView['prepayment']>
@@ -44,16 +45,7 @@ const frame = (payRule: boolean, device = false, manage = true): RvFrame => ({
   device,
   editPastNights: false,
   phoneRequired: true,
-  can: {
-    tonight: true,
-    manage,
-    block: false,
-    editPast: false,
-    endNight: false,
-    guests: false,
-    payRule,
-    plan: false,
-  },
+  can: canOf({ tonight: true, manage, payRule }),
 })
 
 /** The parts of a sheet's read the line uses: the row's id and name, and the prepayment. */

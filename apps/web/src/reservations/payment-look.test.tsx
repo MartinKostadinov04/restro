@@ -27,6 +27,7 @@ import { GuestsView } from './guests-view'
 import { NightList } from './night-list'
 import { PrepaymentSection } from './reservation-prepayment'
 import { RV_STATUSES } from './statuses'
+import { canOf } from './test-can'
 
 vi.mock('sonner', () => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }),
@@ -61,16 +62,7 @@ const WORKING: RvFrame = {
   device: false,
   editPastNights: false,
   phoneRequired: true,
-  can: {
-    tonight: true,
-    manage: true,
-    block: false,
-    editPast: false,
-    endNight: false,
-    guests: true,
-    payRule: false,
-    plan: false,
-  },
+  can: canOf({ tonight: true, manage: true, erase: true }),
 }
 const STOPPED: RvFrame = { ...WORKING, flag: LOST }
 

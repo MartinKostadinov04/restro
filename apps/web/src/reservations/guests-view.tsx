@@ -358,7 +358,7 @@ export function GuestsView({
     }
   }, [failedWithRows, t])
 
-  const mayWork = frame.can.tonight || frame.device
+  const mayWork = frame.can.guestsEdit
   const filters = GUEST_FILTERS.filter((one) => one !== 'mine' || list.privateList)
   const count = (one: GuestFilter) => guestRowsOf(list.rows, one, '').length
   const rows = useMemo(() => guestRowsOf(list.rows, filter, search), [list.rows, filter, search])

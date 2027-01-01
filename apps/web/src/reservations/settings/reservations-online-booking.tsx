@@ -2,7 +2,7 @@
 
 // "Online booking" on Settings › Reservations (#577): one switch that opens the venue's booking page
 // to guests. It saves at once with Undo (the previous value sent again),
-// like the rules above it. A role without `settings.reservations` sees the value as text; the
+// like the rules above it. Without `booking_settings.online` one sees the value as text; the
 // switch waits for the hold time like the other rules (the command needs the settings row).
 // Under it, what guests may do and whether bookings confirm themselves (#580, `OnlineGuestsRows`),
 // the booking's prepayment where the platform allows one (#582, `OnlinePrepaymentRows`), the club's
@@ -24,16 +24,16 @@ import { WebsitesBlock } from './reservations-websites'
 export function OnlineBookingCard({
   view,
   runner,
-  enabled,
 }: {
   view: ReservationsView
   runner: ReturnType<typeof useSettingsRun>
-  /** The person may change it and the venue's settings row exists. */
-  enabled: boolean
 }) {
   const t = useTranslations('ownerSettings')
   const { pending, run } = runner
   const saved = view.settings.bookingPage
+  // A change needs its permission and the venue's settings row.
+  const enabled = view.may.online && view.settings.saved
+  const prepayEnabled = view.may.prepay && view.settings.saved
   // The choice shows at once; it follows the saved value and returns to it if a save fails.
   const [shown, setShown] = useState(saved)
   useEffect(() => setShown(saved), [saved])
@@ -69,7 +69,7 @@ export function OnlineBookingCard({
         </SettingRow>
         <OnlineGuestsRows view={view} runner={runner} enabled={enabled} />
         {/* A booking's prepayment (#582): shown only where the platform allows it. */}
-        <OnlinePrepaymentRows view={view} runner={runner} enabled={enabled} />
+        <OnlinePrepaymentRows view={view} runner={runner} enabled={prepayEnabled} />
         <WebsitesBlock view={view} runner={runner} enabled={enabled} />
         {view.bookingAddress === null ? null : (
           <EmbedBlock address={view.bookingAddress} on={shown} websites={view.settings.websites} />

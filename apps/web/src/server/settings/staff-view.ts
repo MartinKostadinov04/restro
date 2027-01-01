@@ -121,6 +121,8 @@ export interface StaffView {
    * this venue, and whether the venue has reservation settings to write at all.
    */
   readonly pinFall: PinFallSettings
+  /** The actor holds `booking_settings.pin` here: they may move a line of `pinFall`. */
+  readonly mayMovePinFall: boolean
   /** The signed-in person's email, for the password again. */
   readonly email: string
 }
@@ -166,6 +168,7 @@ export async function buildStaffView(input: {
   readonly operator: boolean
   readonly email: string
   readonly pinFall: PinFallSettings
+  readonly mayMovePinFall: boolean
   readonly pendingDevices?: readonly PendingDevice[]
   readonly pairedDeviceIds?: ReadonlySet<string>
 }): Promise<StaffView> {
@@ -242,6 +245,7 @@ export async function buildStaffView(input: {
     held: input.held,
     operator: input.operator,
     pinFall: input.pinFall,
+    mayMovePinFall: input.mayMovePinFall,
     email: input.email,
   }
 }
@@ -255,6 +259,7 @@ export async function loadStaffView(input: {
   readonly sessionId: string
   readonly email: string
   readonly held: readonly Permission[]
+  readonly mayMovePinFall?: boolean
 }): Promise<StaffView | null> {
   const actor = await signedInActor(input)
   const operator = actor.kind === 'operator'
@@ -277,6 +282,7 @@ export async function loadStaffView(input: {
     held: input.held,
     operator,
     pinFall,
+    mayMovePinFall: input.mayMovePinFall ?? false,
     email: input.email,
     pendingDevices,
     pairedDeviceIds,

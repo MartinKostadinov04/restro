@@ -9,12 +9,19 @@
 import { idSchema, prepaymentsAllowed, WEBSITE_ORIGIN_MAX_LENGTH } from '@restro/core'
 import { GUEST_MAY_VALUES } from '@restro/core/service'
 import { z } from 'zod'
+import { action } from '@/server/action'
 import { prepaymentTermsOf } from '@/server/prepayment-terms'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { getVenue } from '@/server/venues'
 
 import { queueBookingFile } from './booking-file'
-import { INVALID, inSettingsScope, runSettingsCommand, type SettingsResult } from './scope'
+import {
+  INVALID,
+  inSettingsScope,
+  refusedSettings,
+  runSettingsCommand,
+  type SettingsResult,
+} from './scope'
 
 const venueId = idSchema('vn')
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -89,54 +96,82 @@ async function runAt(
 }
 
 /** Sets one or more of the venue's reservation rules. */
-export async function saveReservationRulesAction(input: unknown): Promise<SettingsResult> {
-  const parsed = Rules.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...rules } = parsed.data
-  return runAt(venue, { type: 'reservation_settings.set', ...rules })
-}
+export const saveReservationRulesAction = action(
+  {
+    permission: 'booking_settings.rules',
+    input: Rules,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, ...rules } = input
+    return runAt(venue, { type: 'reservation_settings.set', ...rules })
+  },
+)
 
 /** Closes a night. */
-export async function addClosedDateAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnDate.safeParse(input)
-  if (!parsed.success) return INVALID
-  return runAt(
-    parsed.data.venueId,
-    {
-      type: 'reservation_closed_date.add',
-      date: parsed.data.date,
-    },
-    true,
-  )
-}
+export const addClosedDateAction = action(
+  {
+    permission: 'booking_settings.closed',
+    input: OnDate,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    return runAt(
+      input.venueId,
+      {
+        type: 'reservation_closed_date.add',
+        date: input.date,
+      },
+      true,
+    )
+  },
+)
 
 /** Opens a closed night again. */
-export async function removeClosedDateAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnDate.safeParse(input)
-  if (!parsed.success) return INVALID
-  return runAt(
-    parsed.data.venueId,
-    {
-      type: 'reservation_closed_date.remove',
-      date: parsed.data.date,
-    },
-    true,
-  )
-}
+export const removeClosedDateAction = action(
+  {
+    permission: 'booking_settings.closed',
+    input: OnDate,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    return runAt(
+      input.venueId,
+      {
+        type: 'reservation_closed_date.remove',
+        date: input.date,
+      },
+      true,
+    )
+  },
+)
 
 /**
  * Switches the venue's booking page on or off (#577). Undo is the screen sending the previous
  * value again.
  */
-export async function saveOnlineBookingAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnlineBooking.safeParse(input)
-  if (!parsed.success) return INVALID
-  return runAt(
-    parsed.data.venueId,
-    { type: 'reservation_online.set', bookingPage: parsed.data.bookingPage },
-    true,
-  )
-}
+export const saveOnlineBookingAction = action(
+  {
+    permission: 'booking_settings.online',
+    input: OnlineBooking,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    return runAt(
+      input.venueId,
+      { type: 'reservation_online.set', bookingPage: input.bookingPage },
+      true,
+    )
+  },
+)
 
 /**
  * Sets what guests may choose on the booking page (a night, an Area, their own spot) or whether a
@@ -144,39 +179,52 @@ export async function saveOnlineBookingAction(input: unknown): Promise<SettingsR
  * the page offers the new choice once it is published. Undo is the screen sending the previous
  * value again.
  */
-export async function saveOnlineGuestsAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnlineGuests.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...change } = parsed.data
-  if (change.guestMay === undefined && change.autoConfirm === undefined) return INVALID
-  return runAt(venue, { type: 'reservation_online_guests.set', ...change }, true)
-}
+export const saveOnlineGuestsAction = action(
+  {
+    permission: 'booking_settings.online',
+    input: OnlineGuests,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, ...change } = input
+    if (change.guestMay === undefined && change.autoConfirm === undefined) return INVALID
+    return runAt(venue, { type: 'reservation_online_guests.set', ...change }, true)
+  },
+)
 
 /**
  * Adds a website that may show the booking page in a frame (#609). The booking file is queued with
  * it: the page's framing rule names the site once the file is published. Undo is the screen
  * removing it again.
  */
-export async function addWebsiteAction(input: unknown): Promise<SettingsResult> {
-  const parsed = Website.safeParse(input)
-  if (!parsed.success) return INVALID
-  return runAt(
-    parsed.data.venueId,
-    { type: 'reservation_website.add', origin: parsed.data.origin },
-    true,
-  )
-}
+export const addWebsiteAction = action(
+  {
+    permission: 'booking_settings.online',
+    input: Website,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    return runAt(input.venueId, { type: 'reservation_website.add', origin: input.origin }, true)
+  },
+)
 
 /** Removes a website (#609); Undo is the screen adding it again. */
-export async function removeWebsiteAction(input: unknown): Promise<SettingsResult> {
-  const parsed = Website.safeParse(input)
-  if (!parsed.success) return INVALID
-  return runAt(
-    parsed.data.venueId,
-    { type: 'reservation_website.remove', origin: parsed.data.origin },
-    true,
-  )
-}
+export const removeWebsiteAction = action(
+  {
+    permission: 'booking_settings.online',
+    input: Website,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    return runAt(input.venueId, { type: 'reservation_website.remove', origin: input.origin }, true)
+  },
+)
 
 /**
  * Switches "Take the prepayment off the bill when guests pay in the app" (D181, #682): the command
@@ -184,20 +232,27 @@ export async function removeWebsiteAction(input: unknown): Promise<SettingsResul
  * venue can take a prepayment off a close. Only where the platform's prepayment gate is open, as
  * the prepayment itself. Undo is the screen sending the previous value again.
  */
-export async function savePrepaymentOffBillAction(input: unknown): Promise<SettingsResult> {
-  const parsed = PrepaymentOffBill.safeParse(input)
-  if (!parsed.success) return INVALID
-  return inSettingsScope(parsed.data.venueId, async (scope) => {
-    // After the venue is checked: who may not reach it learns nothing of the platform's gate.
-    if (!prepaymentsAllowed(process.env)) return { ok: false, error: 'prepayments_closed' }
-    const result = await runSettingsCommand(scope, {
-      type: 'reservation_prepayment_off_bill.set',
-      on: parsed.data.on,
+export const savePrepaymentOffBillAction = action(
+  {
+    permission: 'booking_settings.prepay',
+    input: PrepaymentOffBill,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    return inSettingsScope(input.venueId, async (scope) => {
+      // After the venue is checked: who may not reach it learns nothing of the platform's gate.
+      if (!prepaymentsAllowed(process.env)) return { ok: false, error: 'prepayments_closed' }
+      const result = await runSettingsCommand(scope, {
+        type: 'reservation_prepayment_off_bill.set',
+        on: input.on,
+      })
+      if (result.ok) revalidateVenueScreens(scope.venueId)
+      return result
     })
-    if (result.ok) revalidateVenueScreens(scope.venueId)
-    return result
-  })
-}
+  },
+)
 
 /**
  * Sets a booking's prepayment (#582, D136): the switch and the amount together, or one language's
@@ -206,27 +261,34 @@ export async function savePrepaymentOffBillAction(input: unknown): Promise<Setti
  * minimum and checked by the command, which names it when it refuses (`below_minimum`). The booking
  * file is queued with it: the page asks for the prepayment once it is published.
  */
-export async function saveOnlinePrepaymentAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnlinePrepayment.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...change } = parsed.data
-  if (Object.keys(change).length === 0) return INVALID
-  return inSettingsScope(venue, async (scope) => {
-    // After the venue is checked: who may not reach it learns nothing of the platform's gate.
-    if (!prepaymentsAllowed(process.env)) return { ok: false, error: 'prepayments_closed' }
-    const row = await getVenue(scope.tenantId, scope.venueId)
-    if (!row) return { ok: false, error: 'venue_missing' }
-    const terms = await prepaymentTermsOf(scope.tenantId, row)
-    const result = await runSettingsCommand(
-      scope,
-      {
-        type: 'reservation_online_prepayment.set',
-        ...change,
-        providerMinimumMinor: terms.minimumMinor,
-      },
-      { service: queueBookingFile(scope) },
-    )
-    if (result.ok) revalidateVenueScreens(scope.venueId)
-    return result
-  })
-}
+export const saveOnlinePrepaymentAction = action(
+  {
+    permission: 'booking_settings.prepay',
+    input: OnlinePrepayment,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, ...change } = input
+    if (Object.keys(change).length === 0) return INVALID
+    return inSettingsScope(venue, async (scope) => {
+      // After the venue is checked: who may not reach it learns nothing of the platform's gate.
+      if (!prepaymentsAllowed(process.env)) return { ok: false, error: 'prepayments_closed' }
+      const row = await getVenue(scope.tenantId, scope.venueId)
+      if (!row) return { ok: false, error: 'venue_missing' }
+      const terms = await prepaymentTermsOf(scope.tenantId, row)
+      const result = await runSettingsCommand(
+        scope,
+        {
+          type: 'reservation_online_prepayment.set',
+          ...change,
+          providerMinimumMinor: terms.minimumMinor,
+        },
+        { service: queueBookingFile(scope) },
+      )
+      if (result.ok) revalidateVenueScreens(scope.venueId)
+      return result
+    })
+  },
+)

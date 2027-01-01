@@ -182,8 +182,8 @@ async function tablesOfSpots(
 }
 
 /**
- * The advice for an arrival, a walk-in or a change of spots. Needs `reservations.tonight`, as the
- * night's list does; the write itself asks for its own permission.
+ * The advice for an arrival, a walk-in or a change of spots. Needs `bookings.see`, as the night's
+ * list does; the write itself asks for its own permission.
  */
 export async function readArrivalChecks(
   pool: DbPool,
@@ -205,7 +205,7 @@ export async function readArrivalChecks(
     const night =
       settings === undefined
         ? ('settings_missing' as const)
-        : nightWritable({ serviceDate: reader.today, permissions: reader.held }, day, settings)
+        : nightWritable({ serviceDate: reader.today, may: reader.may }, day, settings)
 
     // The spots this advice is about: the ones tapped, else the party's own. A party is read only
     // within the venue the reader opened: an id from another venue of the organization gives
@@ -344,7 +344,7 @@ export interface TableTonight {
  *
  * This one read answers whoever **may open a table** as well as whoever works tonight's
  * reservations, and it is the only reservation read that does. The person being warned is the
- * waiter at the tile, who does not keep the booking book: asking for `reservations.tonight` here
+ * waiter at the tile, who does not keep the booking book: asking for `bookings.see` alone here
  * would mean the warning never reached the one person it is written for. What it gives out is
  * exactly what the warning says — the party's name, their hour, and nothing else (D140: never a
  * phone number) — about a table that person is about to open anyway.
@@ -360,7 +360,7 @@ export async function readTablesTonight(
     const opened = await open(tx, input)
     if (!opened.ok) return opened
     const { reader } = opened
-    if (!reader.held.has('reservations.tonight') && !reader.held.has('tables.open_close')) {
+    if (!reader.may('bookings.see') && !reader.may('tonight.table_open')) {
       return { ok: false, code: 'permission_denied' } as const
     }
     const now = input.now ?? new Date()

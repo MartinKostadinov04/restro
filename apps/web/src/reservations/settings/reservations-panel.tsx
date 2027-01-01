@@ -3,8 +3,8 @@
 // Settings › Reservations (#325, #397; D135, D136, D140, D141): the venue's own reservation rules,
 // one-off closed dates and its floor plan (spots, their seats and their kinds). Every control saves
 // at once with Undo ("a single reversible write"): nothing here is a form saved as a whole. Writes go through the reservation
-// commands, which need `settings.reservations` and the person's own sign-in; a role without it sees
-// the same values as text. The venue's service hours are not repeated here: one line links to Hours.
+// commands, each of which needs its own permission and the person's own sign-in; without it the
+// same values are text. The venue's service hours are not repeated here: one line links to Hours.
 // Of part 2's settings only the online booking switch has a control here (#577); the rest (the
 // prepayment and its wording) are stored with their defaults.
 import { venuePath } from '@restro/core'
@@ -42,7 +42,8 @@ export function ReservationsPanel({ view }: { view: ReservationsView }) {
   const runner = useSettingsRun(view.email)
   const { pending, run } = runner
   const settings = view.settings
-  const can = view.canChange
+  const may = view.may
+  const can = may.rules
   // Nothing on the settings row can be written before the turn time exists (D135: no invented
   // default), so until the venue sets it the other rules say so instead of failing when touched.
   const rulesOpen = can && settings.saved
@@ -131,8 +132,8 @@ export function ReservationsPanel({ view }: { view: ReservationsView }) {
           })}
         </p>
       </div>
-      {can ? null : <ReadOnlyLine />}
-      {can && !settings.saved ? (
+      {Object.values(may).some(Boolean) ? null : <ReadOnlyLine />}
+      {!settings.saved && (may.rules || may.closed || may.online || may.prepay) ? (
         <p className="text-sm text-muted-foreground" data-testid="rs-hold-first">
           {t('rs_hold_first')}
         </p>
@@ -237,8 +238,8 @@ export function ReservationsPanel({ view }: { view: ReservationsView }) {
         </SettingRow>
       </div>
 
-      <ClosedDatesCard view={view} runner={runner} enabled={rulesOpen} />
-      <OnlineBookingCard view={view} runner={runner} enabled={rulesOpen} />
+      <ClosedDatesCard view={view} runner={runner} enabled={may.closed && settings.saved} />
+      <OnlineBookingCard view={view} runner={runner} />
       <PlanCard view={view} runner={runner} />
       {runner.dialog}
     </div>

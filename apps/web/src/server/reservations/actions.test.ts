@@ -9,6 +9,12 @@ import { reservationDetailAction } from './actions'
 import { loadReservationDetail } from './load'
 
 vi.mock('../log', () => ({ logError: vi.fn() }))
+vi.mock('../db', () => ({ getPool: vi.fn() }))
+// The wrapper's own check says yes: what it refuses is `asked.test.ts`'s to prove.
+vi.mock('@restro/core/service', async (original) => ({
+  ...(await original<typeof import('@restro/core/service')>()),
+  readStanding: async () => ({ access: { check: () => ({}) }, whyNot: () => [] }),
+}))
 vi.mock('../env', () => ({ serverEnv: vi.fn() }))
 vi.mock('../prepayment-terms', () => ({ prepaymentTermsOf: vi.fn() }))
 vi.mock('../session', () => ({

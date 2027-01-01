@@ -9,7 +9,7 @@
 // once the venue has moved it.
 //
 // Each move saves at once, with Undo, through `setPinFallAction`, which the service write path
-// checks again (`settings.reservations`, a person's own sign-in, never a PIN).
+// checks again (`booking_settings.pin`, a person's own sign-in, never a PIN).
 import { useTranslations } from 'next-intl'
 
 import { setPinFallAction } from '@/server/settings/staff-actions'
@@ -50,12 +50,11 @@ const FALLS = ['tap', 'pin'] as const
 export function PinFallList({ view, runner }: { view: StaffView; runner: Runner }) {
   const t = useTranslations('ownerSettings')
   const { pending, run } = runner
-  // Moving a line is a reservation-settings change (`settings.reservations`): someone without it
-  // sees the list and no controls, as a role's ticks do. Restro's admin team may move one.
+  // Moving a line is `booking_settings.pin` (D212): someone without it sees the list and no
+  // controls, as a role's ticks do.
   // There is no row to write until the venue has reservation settings (the turn time has no
   // default and is set first, #323), so the list is shown as it stands and says what is missing.
-  const may =
-    (view.operator || view.held.includes('settings.reservations')) && view.pinFall.settingsExist
+  const may = view.mayMovePinFall && view.pinFall.settingsExist
 
   function move(action: (typeof PIN_FALL_ROWS)[number]['action'], next: 'tap' | 'pin') {
     const previous = view.pinFall.falls[action]
