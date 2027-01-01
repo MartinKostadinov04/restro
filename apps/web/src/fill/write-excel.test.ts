@@ -3,7 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { FillListName } from '@restro/core'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import writeXlsxFile from 'write-excel-file/universal'
 
 import { rowsOfTable, suggestColumns } from './columns'
 import { FILL_COLUMNS, type FillTable } from './file'
@@ -13,6 +14,12 @@ import type { FillList, FillListItem } from './rows'
 import { readLabels } from './words'
 import { type ExcelWords, writeFillExcel } from './write-excel'
 import { xmlText } from './xml-text'
+
+// The library itself, with what it is given kept for a test to look at.
+vi.mock('write-excel-file/universal', async (original) => {
+  const library = await original<typeof import('write-excel-file/universal')>()
+  return { default: vi.fn(library.default) }
+})
 
 const LANGUAGES = ['bg_BG', 'en_US'] as const
 
@@ -150,6 +157,27 @@ describe('a workbook written and read back', () => {
       tags: [{ id: 'tg_1' }],
       made: [],
     })
+  })
+})
+
+describe('the three sheets', () => {
+  it('are greyed where a column only finds the item, and end with how to fill it in', async () => {
+    await writeFillExcel(listWith(item({ name: 'Айрян', 'menu_name.bg_BG': 'Айрян' })), WORDS)
+    const sheets = vi.mocked(writeXlsxFile).mock.lastCall?.[0] as unknown as {
+      sheet: string
+      data: { value: unknown; backgroundColor?: string }[][]
+    }[]
+    expect(sheets.map(({ sheet }) => sheet)).toEqual(['Артикули', 'Секции', 'Как се попълва'])
+    const [items, , help] = sheets
+    const [heading = [], row = []] = items?.data ?? []
+    const greys = (cells: typeof row) =>
+      heading.flatMap((title, at) =>
+        cells[at]?.backgroundColor ? [/\[(.+)\]$/.exec(String(title.value))?.[1]] : [],
+      )
+    const finding = ['code', 'section', 'name', 'price', 'options_now', 'picture_now']
+    expect(greys(row).sort()).toEqual([...finding].sort())
+    expect(greys(heading)).toEqual(greys(row))
+    expect(help?.data.map(([line]) => line?.value)).toEqual(WORDS.help)
   })
 })
 
