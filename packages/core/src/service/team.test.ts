@@ -7,6 +7,7 @@ import { PERMISSION_LIST_VERSION, type PermissionKey } from '../access'
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { openTeamRows } from '../testing/team-world'
+import { newPermissionsOfRole } from './access'
 import type { ServiceCommand } from './commands'
 import { readPersonPermissions, readTeamRoles } from './index'
 import { withCommands } from './team-testing'
@@ -127,6 +128,27 @@ describe.skipIf(!hasDatabase)(
         expect(await world.logOf('roleId', roleId)).toEqual([])
       })
 
+      it('writes both names in the Log when it renames', async () => {
+        const role = await world.role(['calls.see'])
+        const { name } = await roleRow(role)
+        await world.accepted(save(role, 1, { name: 'Renamed' }), owner.as)
+        await world.accepted(save(role, 2, { add: ['menu.see'] }), owner.as)
+        const [renamed, ticked] = [
+          (await world.logOf('roleId', role)).filter(({ details }) => details.renamed === true),
+          (await world.logOf('roleId', role)).filter(({ details }) => details.renamed === false),
+        ]
+        expect(renamed[0]?.details).toMatchObject({ nameBefore: name, nameAfter: 'Renamed' })
+        expect(ticked[0]?.details).not.toHaveProperty('nameBefore')
+        // And through the people page's own command, for a role of this venue.
+        const own = await world.role(['calls.see'], { venueId: first })
+        const old = (await roleRow(own)).name
+        await world.accepted({ type: 'role.update', roleId: own, name: 'Renamed too' }, owner.as)
+        expect((await world.logOf('roleId', own)).at(-1)?.details).toMatchObject({
+          nameBefore: old,
+          nameAfter: 'Renamed too',
+        })
+      })
+
       it('tells the organisation’s Log and every venue it touches what was held before and after', async () => {
         const roleId = await world.role(['people.see'])
         await world.person([roleId, second])
@@ -140,6 +162,179 @@ describe.skipIf(!hasDatabase)(
             heldAfter: expect.stringContaining('calls.see'),
           })
         }
+      })
+    })
+
+    describe('a role at a venue that was deleted', () => {
+      it('stops nobody who holds all the rest, and counts again once the venue is back', async () => {
+        const gone = await world.thirdVenue()
+        const giving = await world.role([
+          'people.see',
+          'people.give_role',
+          'people.edit',
+          'calls.see',
+        ])
+        const actor = await world.person([giving, first])
+        const calls = await world.role(['calls.see'])
+        const more = await world.role(['menu.item_price'])
+        const who = await world.person([calls, first], [more, gone.id])
+        const rename = { type: 'staff.rename', staffMemberId: who.id, displayName: 'Ana' } as const
+        const mayChange = async () => {
+          const answer = await readPersonPermissions(world.app, {
+            tenantId: world.tenantId,
+            venueId: first,
+            actor: actor.as,
+            staffMemberId: who.id,
+          })
+          return answer.ok && answer.person.mayChange
+        }
+        expect(await world.run(rename, actor.as)).toMatchObject({ code: 'permission_denied' })
+        expect(await mayChange()).toBe(false)
+        await gone.remove()
+        await world.accepted(rename, actor.as)
+        expect(await mayChange()).toBe(true)
+        await gone.bringBack()
+        expect(await world.run(rename, actor.as)).toMatchObject({ code: 'permission_denied' })
+        expect(await mayChange()).toBe(false)
+        await gone.remove()
+      })
+
+      it('leaves a role used here too to whoever may edit it here, and deletes none that could return', async () => {
+        const gone = await world.thirdVenue()
+        const editing = await world.role([
+          'roles.see',
+          'roles.edit',
+          'calls.see',
+          'menu.see',
+          'menu.item_price',
+        ])
+        const actor = await world.person([editing, first])
+        const shared = await world.role(['calls.see'])
+        await world.person([shared, first])
+        const there = await world.person([shared, gone.id])
+        const raise = save(shared, 1, { add: ['menu.item_price'] })
+        expect(await world.run(raise, actor.as)).toMatchObject({ code: 'permission_not_held' })
+        await gone.remove()
+        const shownNow = async (roleId: string) => {
+          const answer = await readTeamRoles(world.app, {
+            tenantId: world.tenantId,
+            venueId: first,
+            actor: owner.as,
+          })
+          return answer.ok ? answer.team.roles.find(({ ref }) => ref === roleId) : undefined
+        }
+        expect(await shownNow(shared)).toMatchObject({ people: 1, viewer: { cantEditAt: null } })
+        await world.accepted(raise, actor.as)
+        // Nobody has it where they work, and it would be somebody's again.
+        const only = await world.role(['calls.see'])
+        await world.rows.holdAtVenue(there.id, gone.id, only)
+        expect(await world.run({ type: 'role.archive', roleId: only }, owner.as)).toMatchObject({
+          code: 'role_in_use',
+        })
+        expect(await shownNow(only)).toMatchObject({
+          people: 0,
+          usedAt: { venues: [], others: true },
+          viewer: { mayDelete: false },
+        })
+      })
+
+      it('is shown to whoever sees people everywhere, and ended by them', async () => {
+        const gone = await world.thirdVenue()
+        const calls = await world.role(['calls.see'])
+        const more = await world.role(['menu.item_price'])
+        const who = await world.person([calls, first], [more, gone.id])
+        const all = await world.role([
+          'people.see',
+          'people.give_role',
+          'people.remove',
+          'calls.see',
+        ])
+        const here = await world.person([all, first])
+        const everywhere = await world.person([all, null])
+        await gone.remove()
+        const end: ServiceCommand = {
+          type: 'staff.end_role',
+          staffMemberId: who.id,
+          roleId: more,
+          where: [gone.id],
+        }
+        const read = async (actor: Person) => {
+          const answer = await readPersonPermissions(world.app, {
+            tenantId: world.tenantId,
+            venueId: first,
+            actor: actor.as,
+            staffMemberId: who.id,
+          })
+          if (!answer.ok) throw new Error(answer.code)
+          return answer.person
+        }
+        const old = (mayEnd: boolean) => ({
+          roleId: more,
+          venue: { id: gone.id, name: 'Gone', deleted: true },
+          mayEnd,
+        })
+        const told = await read(here)
+        expect(told).toMatchObject({ roles: [{ roleId: calls }], rolesElsewhere: false })
+        expect(JSON.stringify(told)).not.toContain(gone.id)
+        expect((await read(everywhere)).roles).toMatchObject([{ roleId: calls }, old(false)])
+        const answer = await read(owner)
+        expect(answer.roles).toMatchObject([{ roleId: calls }, old(true)])
+        expect(answer.permissions.map(({ key }) => key)).toEqual(['calls.see'])
+        // Held here only, or without what the role contains.
+        for (const actor of [here, everywhere]) {
+          expect(await world.run(end, actor.as)).toMatchObject({ code: 'permission_denied' })
+        }
+        await world.accepted(end, owner.as)
+        expect((await read(owner)).roles).toMatchObject([{ roleId: calls }])
+        // Nobody else's deleted venue is one they may name.
+        expect(
+          await world.run({ ...end, type: 'staff.give_role' } as ServiceCommand, owner.as),
+        ).toMatchObject({ code: 'venue_missing' })
+      })
+    })
+
+    describe('a permission this version doesn’t know', () => {
+      it('stays behind when its role is copied, and its role is given to nobody', async () => {
+        const known = newPermissionsOfRole(['alerts.answer'])
+        const later = await world.role(known)
+        await world.owner.query(
+          `update restro.roles set permissions = permissions || '{later.one}' where id = $1`,
+          [later],
+        )
+        for (const command of [
+          { type: 'role.duplicate', fromRoleId: later, name: 'Copied' },
+          { type: 'role.copy', fromRoleId: later, name: 'Copied here' },
+        ] as ServiceCommand[]) {
+          const { roleId } = await world.accepted(command, owner.as)
+          const { permissions } = await roleRow(String(roleId))
+          expect(new Set(permissions), command.type).toEqual(new Set(known))
+        }
+        const who = await world.person([await world.role(['menu.see']), first])
+        const device = await world.tablet(first)
+        for (const command of [
+          { type: 'staff.add', displayName: 'New', roleId: later },
+          { type: 'staff.assign', staffMemberId: who.id, roleId: later },
+          { type: 'staff.give_role', staffMemberId: who.id, roleId: later, where: [first] },
+          { type: 'device.set_role', deviceId: device, roleId: later },
+        ] as ServiceCommand[]) {
+          expect(await world.run(command, owner.as), command.type).toMatchObject({
+            code: 'permission_not_held',
+          })
+        }
+        const answer = await readTeamRoles(world.app, {
+          tenantId: world.tenantId,
+          venueId: first,
+          actor: owner.as,
+        })
+        expect(answer.ok && answer.team.roles.find(({ ref }) => ref === later)).toMatchObject({
+          viewer: { mayGiveAt: [], mayGiveEverywhere: false, cantEditAt: null },
+        })
+        // Somebody who has one already is still theirs to change.
+        const has = await world.person([later, first])
+        await world.accepted(
+          { type: 'staff.rename', staffMemberId: has.id, displayName: 'Ana' },
+          owner.as,
+        )
       })
     })
 
@@ -341,6 +536,100 @@ describe.skipIf(!hasDatabase)(
         const team = await rolesFor(viewer.as)
         expect(team.rolesElsewhere).toBe(true)
         expect(team.roles.some(({ ref }) => ref === hidden)).toBe(false)
+      })
+
+      it('shows this venue’s own roles to whoever sees roles and no people, and counts nobody', async () => {
+        const own = await world.role(['calls.see'], { venueId: first })
+        const shared = await world.role(['calls.see'])
+        await world.person([own, first], [shared, null])
+        const gone = await world.thirdVenue()
+        await world.role(['menu.see'], { venueId: gone.id })
+        await gone.remove()
+        const alone = await world.person([await world.role(['roles.see', 'roles.edit']), first])
+        const team = await rolesFor(alone.as)
+        const shown = (ref: string) => team.roles.find((role) => role.ref === ref)
+        expect(shown(own)).toMatchObject({
+          onlyAt: first,
+          people: 0,
+          usedAt: { venues: [{ id: first, name: 'Club' }], others: false },
+          viewer: { holderHoldsMore: true },
+        })
+        expect(shown(shared)).toMatchObject({ people: 0, usedAt: { organization: true } })
+        expect(JSON.stringify(team.roles)).not.toContain(second)
+      })
+
+      it('says there are roles elsewhere only of live venues', async () => {
+        const lone = await openTeamWorld('team-lone')
+        try {
+          const boss = await lone.everywhere('owner')
+          const here = await lone.person([await lone.role(['roles.see']), lone.first])
+          const gone = await lone.thirdVenue()
+          await lone.role(['menu.see'], { venueId: gone.id })
+          const elsewhere = async (actor: Person['as']) => {
+            const answer = await readTeamRoles(lone.app, {
+              tenantId: lone.tenantId,
+              venueId: lone.first,
+              actor,
+            })
+            return answer.ok && answer.team.rolesElsewhere
+          }
+          expect(await elsewhere(here.as)).toBe(true)
+          expect(await elsewhere(boss.as)).toBe(false)
+          await gone.remove()
+          expect(await elsewhere(here.as)).toBe(false)
+          expect(await elsewhere(boss.as)).toBe(false)
+        } finally {
+          await lone.close()
+        }
+      })
+
+      it('counts no tablet on a default role nobody has made yet', async () => {
+        const lone = await openTeamWorld('team-tablet')
+        try {
+          const boss = await lone.everywhere('owner')
+          const device = await lone.tablet(lone.first)
+          await lone.owner.query(
+            'update restro.shared_devices set role_id = null, role_holder = null where id = $1',
+            [device],
+          )
+          const answer = await readTeamRoles(lone.app, {
+            tenantId: lone.tenantId,
+            venueId: lone.first,
+            actor: boss.as,
+          })
+          if (!answer.ok) throw new Error(answer.code)
+          const unmade = answer.team.roles.filter(({ ref }) => !ref.startsWith('rl_'))
+          expect(unmade.length).toBeGreaterThan(0)
+          expect(unmade.map(({ tablets }) => tablets)).toEqual(unmade.map(() => 0))
+        } finally {
+          await lone.close()
+        }
+      })
+
+      it('tells of a person without a role only where the Staff page lists them', async () => {
+        const calls = await world.role(['calls.see'])
+        const who = await world.person([calls, first])
+        await world.accepted(
+          { type: 'staff.end_role', staffMemberId: who.id, roleId: calls, where: [first] },
+          owner.as,
+        )
+        const sees = await world.person([await world.role(['people.see']), first])
+        const less = await world.person([await world.role(['people.see', 'people.remove']), first])
+        const removes = await world.person([
+          await world.role(['people.see', 'people.remove', 'calls.see']),
+          first,
+        ])
+        const read = (actor: Person['as'], venueId?: string) =>
+          readPersonPermissions(world.app, { ...at(actor, venueId), staffMemberId: who.id })
+        for (const actor of [sees, less]) {
+          expect(await read(actor.as)).toEqual({ ok: false, code: 'staff_missing' })
+        }
+        for (const actor of [removes, owner]) {
+          expect(await read(actor.as)).toMatchObject({
+            ok: true,
+            person: { id: who.id, roles: [] },
+          })
+        }
       })
 
       it('refuses somebody without the permission to see, and a venue that isn’t there', async () => {

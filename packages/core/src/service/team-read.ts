@@ -1,7 +1,8 @@
 // The reads of the roles page (the permissions plan, §5 and §7 step 8): the organisation's roles,
 // with where each is used and what the viewer may do with it, and what one person holds with the
 // role and the place each permission comes from. A viewer learns of people only at venues where they
-// hold `people.see`; of the rest, only that it exists. The answers come from the same functions the
+// hold `people.see`; of the rest, only that it exists. A role at a deleted venue counts for nobody
+// (`power.ts`), and is shown to whoever sees people everywhere, who may end it. The answers come from the same functions the
 // commands refuse with (`power.ts`), as if the viewer had just signed in: a button asks for that
 // itself when it is pressed.
 
@@ -25,8 +26,9 @@ import {
 } from '../access'
 import { type Standing, type StandingInput, standingIn } from './access'
 import type { ReadOnly } from './grants'
+import { mayRemoveWithoutRole, peopleWithoutRole, removesEverywhere } from './leaving'
 import { shownToLess } from './pin-marks'
-import { givenByRole, mayAt, mayChangePerson, type Place } from './power'
+import { givenByRole, mayAt, mayChangePerson, mayGive, type Place } from './power'
 import type { HeldAssignment } from './roles-held'
 import { SHIPPED_KIND } from './shipped-roles'
 import { fitsAPerson } from './staff'
@@ -35,8 +37,6 @@ import { TICKABLE_PERMISSIONS } from './team'
 /** One live role of one live person. */
 export interface EverybodysRole extends HeldAssignment {
   readonly name: string
-  /** Whether it is at a venue that is there: not for the whole organisation, nor at a deleted one. */
-  readonly atVenue: boolean
 }
 
 /** Every live person's roles; somebody with none is not in the answer. */
@@ -47,7 +47,7 @@ export async function rolesOfEverybody(tx: ReadOnly): Promise<Map<string, Everyb
       id: roleAssignments.id,
       roleId: roleAssignments.roleId,
       venueId: roleAssignments.venueId,
-      venueArchivedAt: venues.archivedAt,
+      deleted: sql<boolean>`${venues.archivedAt} is not null`,
       kind: roles.kind,
       name: roles.name,
       permissions: roles.permissions,
@@ -59,9 +59,8 @@ export async function rolesOfEverybody(tx: ReadOnly): Promise<Map<string, Everyb
     .where(and(isNull(roleAssignments.endedAt), isNull(staffMembers.archivedAt)))
     .orderBy(asc(roleAssignments.id))
   const people = new Map<string, EverybodysRole[]>()
-  for (const { staffMemberId, venueArchivedAt, ...role } of rows) {
-    const atVenue = role.venueId !== null && venueArchivedAt === null
-    people.set(staffMemberId, [...(people.get(staffMemberId) ?? []), { ...role, atVenue }])
+  for (const { staffMemberId, ...role } of rows) {
+    people.set(staffMemberId, [...(people.get(staffMemberId) ?? []), role])
   }
   return people
 }
@@ -129,7 +128,12 @@ export interface PersonPermissions {
     readonly name: string
     readonly kind: string | null
     /** Null: for the whole organisation. */
-    readonly venue: { readonly id: string; readonly name: string } | null
+    readonly venue: {
+      readonly id: string
+      readonly name: string
+      /** It gives them nothing until the venue is brought back, and counts again then. */
+      readonly deleted: boolean
+    } | null
     /** Whether the viewer may end it (`staff.end_role`). */
     readonly mayEnd: boolean
   }[]
@@ -159,6 +163,8 @@ interface Viewer {
   readonly standing: Standing
   /** The live venues where they see people, in name order. */
   readonly sees: readonly { readonly id: string; readonly name: string }[]
+  /** Those, and the venue the page is open at: the ones they may be told the name of. */
+  readonly knows: readonly { readonly id: string; readonly name: string }[]
   readonly live: readonly { readonly id: string; readonly name: string }[]
 }
 
@@ -172,12 +178,13 @@ async function viewerOf(tx: ReadOnly, input: TeamReadInput): Promise<Viewer> {
     .where(isNull(venues.archivedAt))
     .orderBy(asc(venues.name), asc(venues.id))
   const sees = live.filter(({ id }) => standing.access.holds('people.see', { venueId: id }))
-  return { standing, sees, live }
+  const knows = live.filter((venue) => venue.id === input.venueId || sees.includes(venue))
+  return { standing, sees, knows, live }
 }
 
-function shown({ sees }: Viewer, places: Iterable<Place>): PlacesShown {
+function shown({ knows }: Viewer, places: Iterable<Place>): PlacesShown {
   const at = new Set(places)
-  const seen = sees.filter(({ id }) => at.has(id))
+  const seen = knows.filter(({ id }) => at.has(id))
   const organization = at.has(null)
   return { organization, venues: seen, others: at.size > seen.length + (organization ? 1 : 0) }
 }
@@ -189,8 +196,9 @@ export async function readTeamRoles(
 ): Promise<{ readonly ok: true; readonly team: TeamRoles } | Refusal> {
   return withTenant(pool, input.tenantId, async (tx) => {
     const viewer = await viewerOf(tx, input)
-    const { standing, sees, live } = viewer
+    const { standing, sees, knows, live } = viewer
     const here = input.venueId
+    const isLive = (venueId: Place) => venueId === null || live.some(({ id }) => id === venueId)
     if (!live.some(({ id }) => id === here)) return { ok: false, code: 'venue_missing' } as const
     if (!standing.access.holds('roles.see', { venueId: here })) {
       return { ok: false, code: 'permission_denied' } as const
@@ -208,16 +216,21 @@ export async function readTeamRoles(
 
     const mayAdd = (key: PermissionKey, place: Place) =>
       standing.holdsAllOf(givenByRole([key], [place]))
-    const seen = (venueId: Place) => venueId === null || sees.some(({ id }) => id === venueId)
+    // People are counted where the viewer sees them; of the whole organisation, once they see any.
+    const seen = (venueId: Place) =>
+      venueId === null ? sees.length > 0 : sees.some(({ id }) => id === venueId)
     const view = (role: RoleShown): TeamRole => {
+      const given = [...people.values()].flat().filter(({ roleId }) => roleId === role.id)
       const holders = [...people.values()].filter((held) =>
-        held.some(({ roleId }) => roleId === role.id),
+        held.some(({ roleId, deleted }) => roleId === role.id && !deleted),
       )
-      const given = holders.flatMap((held) => held.filter(({ roleId }) => roleId === role.id))
-      const onIt = tablets.filter(({ roleId }) => roleId === role.id)
+      // A tablet with no role at all is on none, also not on a default one nobody has made yet.
+      const onIt = tablets.filter(({ roleId }) => roleId !== null && roleId === role.id)
       const used = new Set<Place>([...given, ...onIt].map(({ venueId }) => venueId))
       if (role.venueId !== null) used.add(role.venueId)
-      const at = used.size === 0 ? new Set<Place>([here]) : used
+      // As `roleUseOf`: at a deleted venue it counts for nobody.
+      const counts = [...used].filter(isLive)
+      const at = new Set<Place>(counts.length === 0 ? [here] : counts)
       const cantEdit = [...at].filter((place) => !mayAt(standing, 'roles.edit', place))
       const mayEdit = role.kind !== 'owner' && cantEdit.length === 0
       const cantAdd = new Map<PermissionKey, PlacesShown>()
@@ -228,10 +241,10 @@ export async function readTeamRoles(
         const missing = places.filter((place) => !mayAdd(key, place))
         if (missing.length > 0) cantAdd.set(key, shown(viewer, missing))
       }
-      const mayGive = (place: Place) =>
+      const mayGiveAt = (place: Place) =>
         fitsAPerson(role, place) &&
         mayAt(standing, place === null ? 'org_people.give' : 'people.give_role', place) &&
-        standing.holdsAllOf([{ venueId: place, keys: role.permissions }])
+        mayGive(standing, [{ venueId: place, keys: role.permissions }])
       return {
         ref: role.id ?? role.ref,
         version: role.version,
@@ -257,8 +270,8 @@ export async function readTeamRoles(
           cantEditAt: cantEdit.length === 0 ? null : shown(viewer, cantEdit),
           holderHoldsMore: holders.some((held) => !mayChangePerson(standing, held)),
           cantAdd,
-          mayGiveAt: sees.flatMap(({ id }) => (mayGive(id) ? [id] : [])),
-          mayGiveEverywhere: mayGive(null),
+          mayGiveAt: knows.flatMap(({ id }) => (mayGiveAt(id) ? [id] : [])),
+          mayGiveEverywhere: mayGiveAt(null),
           mayDelete: role.kind === null && mayEdit && given.length === 0 && onIt.length === 0,
         },
       }
@@ -271,12 +284,16 @@ export async function readTeamRoles(
       )
       return there ? [] : [{ ...unmadeRole(kind, ref === 'owner' ? here : null), ref }]
     })
-    const mayShow = stored.filter(({ venueId }) => seen(venueId))
+    // This venue's own are this page's, whoever works here; another venue's are where they see people.
+    const theirs = stored.filter(({ venueId }) => isLive(venueId))
+    const mayShow = theirs.filter(
+      ({ venueId }) => venueId === null || knows.some(({ id }) => id === venueId),
+    )
     return {
       ok: true,
       team: {
         roles: [...mayShow.map((role) => ({ ...role, ref: role.id })), ...unmade].map(view),
-        rolesElsewhere: mayShow.length < stored.length,
+        rolesElsewhere: mayShow.length < theirs.length,
       },
     } as const
   })
@@ -312,6 +329,24 @@ const unmadeRole = (
   archivedAt: null,
 })
 
+/** Whether the Staff page of this venue lists a person who works nowhere to this viewer. */
+async function listedWithoutRole(
+  tx: ReadOnly,
+  standing: Standing,
+  venueId: string,
+  staffMemberId: string,
+): Promise<boolean> {
+  const last = (await peopleWithoutRole(tx, staffMemberId)).get(staffMemberId)
+  if (last === undefined) return false
+  const answer = mayRemoveWithoutRole(last, {
+    venueId,
+    may: standing.access.holds('people.remove', { venueId }),
+    holdsAll: (keys) => standing.holdsAllOf([{ venueId, keys }]),
+    everywhere: removesEverywhere(standing),
+  })
+  return answer === 'yes'
+}
+
 /** What one person holds and where from, for somebody who holds `people.see` at this venue. */
 export async function readPersonPermissions(
   pool: DbPool,
@@ -333,14 +368,22 @@ export async function readPersonPermissions(
       .select({ id: staffMembers.id, name: staffMembers.displayName })
       .from(staffMembers)
       .where(and(eq(staffMembers.id, input.staffMemberId), isNull(staffMembers.archivedAt)))
-    const held = (await rolesOfEverybody(tx)).get(input.staffMemberId) ?? []
+    const all = (await rolesOfEverybody(tx)).get(input.staffMemberId) ?? []
+    const held = all.filter(({ deleted }) => !deleted)
     const visible = held.filter(
       ({ venueId }) => venueId === null || sees.some(({ id }) => id === venueId),
     )
-    // Somebody who works only at venues the viewer doesn't see is nobody they may be told of.
-    if (member === undefined || (held.length > 0 && visible.length === 0)) {
-      return { ok: false, code: 'staff_missing' } as const
-    }
+    // Somebody who works only at venues the viewer doesn't see is nobody they may be told of; nor is
+    // somebody who works nowhere, but to those whose Staff page lists them.
+    const told =
+      held.length === 0
+        ? await listedWithoutRole(tx, standing, input.venueId, input.staffMemberId)
+        : visible.length > 0
+    if (member === undefined || !told) return { ok: false, code: 'staff_missing' } as const
+    const gone = standing.holdsAllOf([{ venueId: null, keys: ['people.see'] }])
+      ? all.filter(({ deleted }) => deleted)
+      : []
+    const names = new Map((await tx.select().from(venues)).map(({ id, name }) => [id, name]))
     const mayChange = mayChangePerson(standing, held)
     const counts = (key: PermissionKey, role: EverybodysRole) =>
       PERMISSION_LIST[key].place !== 'restro' &&
@@ -355,6 +398,7 @@ export async function readPersonPermissions(
       return (
         mayChange &&
         role.kind !== 'owner' &&
+        mayChangePerson(standing, [{ ...role, deleted: false }]) &&
         mayAt(
           standing,
           role.venueId === null ? 'org_people.give' : 'people.give_role',
@@ -370,11 +414,18 @@ export async function readPersonPermissions(
       ok: true,
       person: {
         ...member,
-        roles: visible.map((role) => ({
+        roles: [...visible, ...gone].map((role) => ({
           roleId: role.roleId,
           name: role.name,
           kind: role.kind,
-          venue: sees.find(({ id }) => id === role.venueId) ?? null,
+          venue:
+            role.venueId === null
+              ? null
+              : {
+                  id: role.venueId,
+                  name: names.get(role.venueId) ?? '',
+                  deleted: role.deleted,
+                },
           mayEnd: mayEnd(role),
         })),
         permissions: PERMISSION_KEYS.flatMap((key) => {
@@ -434,7 +485,9 @@ export async function readSeenPins(
                 name,
                 mayReset:
                   mayChangePerson(standing, held) &&
-                  held.every(({ venueId }) => mayAt(standing, 'people.pin', venueId)),
+                  held.every(
+                    ({ venueId, deleted }) => deleted || mayAt(standing, 'people.pin', venueId),
+                  ),
               },
             ]
           : [],

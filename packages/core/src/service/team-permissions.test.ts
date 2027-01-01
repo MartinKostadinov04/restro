@@ -150,14 +150,14 @@ describe.skipIf(!hasDatabase)('the team, one permission at a time (as restro_app
     }
   })
 
-  it('leaves such a person alone when the actor holds their role at one venue only', async () => {
+  it('leaves such a person to whoever may change people here: a role there counts for nobody', async () => {
     const staffMemberId = await worksAlsoAtADeletedVenue()
     expect(
       await run(
-        { type: 'staff.rename', staffMemberId, displayName: 'No' },
+        { type: 'staff.rename', staffMemberId, displayName: 'Renamed here' },
         await holding('people.edit'),
       ),
-    ).toMatchObject(denied)
+    ).toMatchObject({ status: 'accepted' })
   })
 
   it('removes a person only with people.remove', async () => {

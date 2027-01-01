@@ -6,7 +6,7 @@
 // It compares what people hold, place by place, and never a role's name. The one role it knows is
 // Owner, which holds everything a club can: only somebody who may add and end owners touches one.
 
-import { PERMISSION_LIST, type PermissionKey, type Where } from '../access'
+import { isPermissionKey, PERMISSION_LIST, type PermissionKey, type Where } from '../access'
 import type { Power, RoleThere, Standing } from './access'
 import { refused, type ServiceResult } from './results'
 import type { HeldAssignment } from './roles-held'
@@ -18,7 +18,7 @@ export const OWNERS_PERMISSION = 'owner.owners' satisfies PermissionKey
 export type Place = string | null
 
 /** A role somebody has, as far as power over them goes. */
-export type HeldThere = Pick<HeldAssignment, 'kind' | 'venueId' | 'permissions'>
+export type HeldThere = Pick<HeldAssignment, 'kind' | 'venueId' | 'deleted' | 'permissions'>
 
 /** One change, in what it asks of the person who makes it. */
 export interface Change {
@@ -41,15 +41,27 @@ export interface PowerRefusal {
     | 'person_holds_more'
 }
 
-/** Whether somebody of this standing may change a person who has these roles. */
+/**
+ * Whether somebody of this standing may change a person who has these roles. One at a deleted venue
+ * doesn't count: it gives its person nothing now.
+ */
 export function mayChangePerson(standing: Power, held: readonly HeldThere[]): boolean {
   if (held.some(({ kind }) => kind === 'owner')) {
     return standing.whyNot(OWNERS_PERMISSION, { venueId: null }).length === 0
   }
   return standing.holdsAllOf(
-    held.map(({ venueId, permissions }) => ({ venueId, keys: permissions })),
+    held
+      .filter(({ deleted }) => !deleted)
+      .map(({ venueId, permissions }) => ({ venueId, keys: permissions })),
   )
 }
+
+/**
+ * Whether somebody of this standing may give these. A permission this version doesn't know is a later
+ * one's, and nobody can say here who holds it: a role that contains one is given by nobody.
+ */
+export const mayGive = (standing: Power, gives: readonly RoleThere[]): boolean =>
+  gives.every(({ keys }) => keys.every(isPermissionKey)) && standing.holdsAllOf(gives)
 
 /**
  * Whether they may use this permission there. A venue's permission asked for the whole organisation
@@ -69,7 +81,7 @@ export function powerRefusal(
   standing: Standing,
   { asks = [], gives = [], people = [] }: Change,
 ): PowerRefusal | null {
-  if (!standing.holdsAllOf(gives)) {
+  if (!mayGive(standing, gives)) {
     return { code: 'permission_not_held', reason: 'gives_more_than_held' }
   }
   if (!asks.every(({ key, at }) => [...at].every((place) => mayAt(standing, key, place)))) {

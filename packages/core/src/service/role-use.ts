@@ -2,7 +2,7 @@
 // belongs to the organisation, so a change to it reaches every venue where a person has it or a
 // tablet runs on it, and everybody who has it. Ask once the role's row is locked.
 
-import { roleAssignments, type roles, sharedDevices } from '@restro/db'
+import { roleAssignments, type roles, sharedDevices, venues } from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
 import { serviceDate } from '../service-day'
 import { standingIn } from './access'
@@ -12,11 +12,13 @@ import { appendLogEntry, appendOrganizationLogEntry, type LogEntryInput, listDet
 import { givenByRole, type Place, type PowerRefusal, powerRefusal } from './power'
 import { type HeldAssignment, type RoleLogs, rolesHeldBy } from './roles-held'
 
-/** Where a role counts now, and who has it. */
+/** Where a role counts now, and who has it. At a deleted venue it gives nobody anything. */
 export interface RoleUse {
-  /** Every venue somebody has it at or a tablet runs on it, and null where it is held for all. */
+  /** Every live venue somebody has it at or a tablet runs on it, and null where it is held for all. */
   readonly at: ReadonlySet<Place>
   readonly holders: readonly string[]
+  /** Somebody has it, or a tablet runs on it, at a deleted venue, which may be brought back. */
+  readonly atDeleted: boolean
 }
 
 export async function roleUseOf(
@@ -24,17 +26,29 @@ export async function roleUseOf(
   role: Pick<typeof roles.$inferSelect, 'id' | 'venueId'>,
 ): Promise<RoleUse> {
   const held = await tx
-    .select({ staffMemberId: roleAssignments.staffMemberId, venueId: roleAssignments.venueId })
+    .select({
+      staffMemberId: roleAssignments.staffMemberId,
+      venueId: roleAssignments.venueId,
+      deletedAt: venues.archivedAt,
+    })
     .from(roleAssignments)
+    .leftJoin(venues, eq(venues.id, roleAssignments.venueId))
     .where(and(eq(roleAssignments.roleId, role.id), isNull(roleAssignments.endedAt)))
   const tablets = await tx
-    .select({ venueId: sharedDevices.venueId })
+    .select({ venueId: sharedDevices.venueId, deletedAt: venues.archivedAt })
     .from(sharedDevices)
+    .innerJoin(venues, eq(venues.id, sharedDevices.venueId))
     .where(and(eq(sharedDevices.roleId, role.id), isNull(sharedDevices.revokedAt)))
-  const at = new Set<Place>([...held, ...tablets].map(({ venueId }) => venueId))
+  const uses = [...held, ...tablets]
+  const counts = ({ deletedAt }: { readonly deletedAt: Date | null }) => deletedAt === null
+  const at = new Set<Place>(uses.filter(counts).map(({ venueId }) => venueId))
   // A venue's own role is that venue's, used or not.
   if (role.venueId !== null) at.add(role.venueId)
-  return { at, holders: [...new Set(held.map(({ staffMemberId }) => staffMemberId))] }
+  return {
+    at,
+    holders: [...new Set(held.filter(counts).map(({ staffMemberId }) => staffMemberId))],
+    atDeleted: !uses.every(counts),
+  }
 }
 
 /** The actor as they stand now, inside this transaction. */

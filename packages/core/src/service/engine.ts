@@ -4,7 +4,8 @@
 //    database is asked;
 // 2. `lock_timeout` 2 s and `statement_timeout` 5 s, then the venue locked `FOR SHARE` and live,
 //    and for a staff or guest command, its module switched on (`module_off`, D155); a command that
-//    changes who holds what also locks every live venue and the organisation (`organizationLock`);
+//    changes who holds what locks every live venue instead, its own in its place among them, and
+//    the organisation (`organizationLock`);
 // 3. the table, where the command names one, and for a guest the table code it came with: the
 //    code must still be the table's and the table must still have a guest page (`code_retired`);
 //    for a located guest command, the sitting its location pass names must still be the table's
@@ -219,13 +220,15 @@ export async function executeCommand(
       await tx.execute(sql.raw(`set local lock_timeout = '${SERVICE_LOCK_TIMEOUT}'`))
       await tx.execute(sql.raw(`set local statement_timeout = '${SERVICE_STATEMENT_TIMEOUT}'`))
 
-      const live = await lockLiveVenue(tx, context.venueId, definition.venueLock ?? 'share')
-      if (live.refused !== null) throw new Refusal(refused(actionId, live.refused))
-      const venue = live.venue
+      const own = { venueId: context.venueId, strength: definition.venueLock ?? 'share' } as const
       const liveVenues =
         definition.organizationLock === undefined
           ? []
-          : await lockWholeOrganization(tx, context.tenantId, definition.organizationLock)
+          : await lockWholeOrganization(tx, context.tenantId, definition.organizationLock, own)
+      // After those it holds the venue already, and only reads it.
+      const live = await lockLiveVenue(tx, own.venueId, own.strength)
+      if (live.refused !== null) throw new Refusal(refused(actionId, live.refused))
+      const venue = live.venue
 
       // A module the venue switched off refuses its commands (D155, K12a), read under the same
       // lock `setModules` takes the row `FOR UPDATE` with. The worker's steps finish what was
@@ -581,7 +584,7 @@ export async function executeCommand(
     if (error instanceof Refusal) return error.result
     const code = postgresCode(error)
     if (code !== null && BUSY_CODES.has(code)) return refused(actionId, 'busy')
-    // Two commands begun at two venues, each wanting the other's: one gives way and is asked again.
+    // It waited for something that waited for it: one gives way and is asked again.
     if (code === DEADLOCK && definition.organizationLock !== undefined) {
       return refused(actionId, 'busy')
     }

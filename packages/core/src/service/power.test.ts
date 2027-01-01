@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type PermissionKey, SHIPPED_ROLES, shippedRole } from '../access'
 import { hasDatabase } from '../apply/test-database'
 import { openTeamRows } from '../testing/team-world'
+import { newPermissionsOfRole } from './access'
 import { SERVICE_COMMANDS, type ServiceCommand } from './commands'
 import {
   DEVICE_ACCOUNT_EMAIL_DOMAIN,
@@ -17,7 +18,7 @@ import {
   deviceCodeSelector,
   generateDeviceCode,
 } from './device-pairing'
-import { applyService, DEFAULT_ROLE_PERMISSIONS } from './index'
+import { applyService, readTonight } from './index'
 import { ORGANIZATION_COMMANDS } from './organization/commands'
 import { withCommands } from './team-testing'
 
@@ -689,29 +690,72 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
       }
     })
 
-    it('is marked with nothing its marker lacks beside what Restro ships', async () => {
-      const tablet = (await world.rows.organizationRole('shared_tablet')) as `rl_${string}`
-      const waiter = await world.person([
-        await world.rows.venueRole({
-          venueId: first,
-          name: 'Floor',
-          permissions: DEFAULT_ROLE_PERMISSIONS.staff,
-        }),
-        first,
+    it('is changed and paired with both roles in the Log', async () => {
+      const device = await world.tablet(first)
+      const before = (await world.rows.organizationRole('shared_tablet')) as `rl_${string}`
+      const set = (roleId: `rl_${string}`) =>
+        world.accepted({ type: 'device.set_role', deviceId: device, roleId }, owner.as)
+      await set(small)
+      await world.owner.query(
+        'update restro.shared_devices set role_id = null, role_holder = null where id = $1',
+        [device],
+      )
+      await set(small)
+      expect((await world.logOf('deviceId', device)).map(({ details }) => details)).toEqual([
+        { deviceId: device, fromRoleId: before, roleId: small },
+        { deviceId: device, fromRoleId: 'none', roleId: small },
       ])
-      await world.accepted({ type: 'device.mark_shared', name: 'Bar' }, waiter.as)
-      const { version } = await world.accepted(
-        edit(tablet, 1, { add: ['menu.item_price'] }),
-        owner.as,
+      const maker = await world.person([managing, first])
+      const kept = await world.role(['tonight.see'])
+      const pairedWith = async (roleId: string) =>
+        (await world.logOf('roleId', roleId)).filter(({ to_state }) => to_state === 'paired')
+      await paired(maker.as, kept, async () => {})
+      expect(await pairedWith(kept)).toHaveLength(1)
+      const none = (await pairedWith('none')).length
+      await paired(maker.as, kept, () =>
+        world.accepted({ type: 'staff.archive', staffMemberId: maker.id }, owner.as),
       )
+      expect(await pairedWith('none')).toHaveLength(none + 1)
+    })
+
+    it('marking a tablet asks what pairing asks', async () => {
+      const tablet = (await world.rows.organizationRole('shared_tablet')) as `rl_${string}`
+      const shipped = shippedRole('staff').permissions
+      const holding = async (keys: readonly PermissionKey[]) =>
+        (await world.person([await world.role(keys), first])).as
+      const mark = (name: string) => ({ type: 'device.mark_shared', name }) as const
+      const offered = async (actor: Parameters<TeamWorld['run']>[1]) => {
+        const answer = await readTonight(world.app, {
+          tenantId: world.tenantId,
+          venueId: first,
+          actor,
+        })
+        return answer.ok && answer.tonight.mayBecomeTablet
+      }
+
+      const staff = await world.role(shipped, { kind: 'staff' })
+      const waiter = await world.person([staff, first])
+      expect(await offered(waiter.as)).toBe(true)
+      await world.accepted(mark('Bar'), waiter.as)
+
+      // The night and nothing else, and the shipped Staff role without one thing a tablet does.
+      const nightOnly = newPermissionsOfRole(['night.view'])
+      for (const keys of [nightOnly, shipped.filter((key) => key !== 'bookings.tables')]) {
+        const actor = await holding(keys)
+        expect(await offered(actor)).toBe(false)
+        await refusedAndUnchanged(mark('Bar 2'), actor, 'permission_not_held')
+      }
+
+      // The one a waiter needn't hold is the one the shipped Staff role lacks.
+      expect(
+        shippedRole('shared_tablet').permissions.filter((key) => !shipped.includes(key)),
+      ).toEqual(['payments.todo_see'])
+
+      await world.accepted(edit(tablet, 1, { add: ['menu.item_price'] }), owner.as)
       const next = { ...waiter.as, sessionId: randomUUID() }
-      await refusedAndUnchanged(
-        { type: 'device.mark_shared', name: 'Bar 2' },
-        next,
-        'permission_not_held',
-      )
-      await world.accepted(edit(tablet, Number(version), { remove: ['menu.item_price'] }), owner.as)
-      expect(shippedRole('shared_tablet').permissions).not.toContain('menu.item_price')
+      await refusedAndUnchanged(mark('Bar 3'), next, 'permission_not_held')
+      await world.accepted({ type: 'role.reset', roleId: tablet }, owner.as)
+      await world.accepted(mark('Bar 3'), next)
     })
   })
 })

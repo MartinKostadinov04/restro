@@ -2,8 +2,8 @@
 // say one began or ended. Shared by the organisation form, which makes and ends owners, and by the
 // venue's commands that give and end every other role.
 
-import { roleAssignments, roles } from '@restro/db'
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
+import { roleAssignments, roles, venues } from '@restro/db'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 
 import type { ReadOnly } from './grants'
 import { type LogEntryInput, listDetails } from './log'
@@ -14,6 +14,11 @@ export interface HeldAssignment {
   readonly kind: string | null
   /** Null: for the whole organisation. */
   readonly venueId: string | null
+  /**
+   * At a venue that was deleted: it gives nothing there, and counts for nobody, until the venue is
+   * brought back.
+   */
+  readonly deleted: boolean
   /** What the role contains. */
   readonly permissions: readonly string[]
 }
@@ -36,10 +41,12 @@ export async function rolesHeldBy(
       roleId: roleAssignments.roleId,
       kind: roles.kind,
       venueId: roleAssignments.venueId,
+      deleted: sql<boolean>`${venues.archivedAt} is not null`,
       permissions: roles.permissions,
     })
     .from(roleAssignments)
     .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
+    .leftJoin(venues, eq(venues.id, roleAssignments.venueId))
     .where(
       and(
         inArray(roleAssignments.staffMemberId, [...people.keys()]),

@@ -107,6 +107,8 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
   const acts =
     may('people.edit') || may('people.pin') || may('people.phone') || may('people.remove')
   const changes = acts || may('people.give_role')
+  // Somebody new gets a role with their name, so adding them asks for both.
+  const adds = may('people.edit') && may('people.give_role')
   const roleName = (ref: string) => view.roles.find((role) => role.ref === ref)?.name ?? ''
   const visible =
     view.people.length > SEARCH_FROM && search.trim() !== ''
@@ -196,7 +198,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
         <h3 id="staff-people" className="text-lg font-medium">
           {t('sf_people')}
         </h3>
-        {view.people.length > 0 && may('people.edit') ? (
+        {view.people.length > 0 && adds ? (
           <Button
             variant="outline"
             size="sm"
@@ -214,7 +216,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
           <EmptyHeader>
             <EmptyDescription>{t('sf_empty', { venue: view.venueName })}</EmptyDescription>
           </EmptyHeader>
-          {may('people.edit') ? (
+          {adds ? (
             <EmptyContent>
               <Button onClick={() => setAdding(true)}>{t('sf_add')}</Button>
             </EmptyContent>
@@ -379,7 +381,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
                     <p className="text-xs text-muted-foreground">{person.organizationRole}</p>
                   )}
                 </div>
-                {may('people.give_role') ? (
+                {person.manageable && may('people.give_role') ? (
                   <Select
                     value=""
                     onValueChange={(ref) => giveRole(person, ref)}

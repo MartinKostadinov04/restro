@@ -590,6 +590,11 @@ describe.skipIf(!hasDatabase)(
       it('names a device by its pairing code until it is paired (#311)', async () => {
         const codeDay = '2026-01-06'
         const deviceId = newId('dv')
+        const { rows } = await world.owner.query<{ id: string }>(
+          `select id from restro.roles where tenant_id = $1 order by id limit 1`,
+          [world.tenantId],
+        )
+        expect(rows[0]?.id).toBeDefined()
         await world.owner.query(
           `insert into restro.device_pairing_codes
            (tenant_id, device_id, venue_id, name, selector, code_hash, expires_at, source, actor, job_id)
@@ -599,7 +604,8 @@ describe.skipIf(!hasDatabase)(
         await addLog({
           kind: 'device.changed',
           toState: 'code_issued',
-          details: { deviceId },
+          // The role picked for it is in the entry too; the entry is about the tablet.
+          details: { deviceId, roleId: rows[0]?.id },
           serviceDate: codeDay,
         })
         const read = await readLog(world.app, { ...input(user(managerUser)), day: codeDay })

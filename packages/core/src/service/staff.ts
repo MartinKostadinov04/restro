@@ -40,10 +40,11 @@ import {
 import { and, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import {
+  isPermissionKey,
   PERMISSION_LIST_VERSION,
+  type PermissionKey,
   type ShippedRole,
   shippedRole,
-  TABLET_PERMISSIONS,
   type VenueKey,
 } from '../access'
 import { dropAlertRecipientIn } from '../apply/ordering-settings'
@@ -82,7 +83,7 @@ import {
 } from './permissions'
 import { holdsMore, markShown, shownToLess } from './pin-marks'
 import { generatePin, pinHmac } from './pins'
-import { type Place, powerRefusal, refusedBy } from './power'
+import { mayGive, type Place, powerRefusal, refusedBy } from './power'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import {
   heldBeforeAndAfter,
@@ -135,7 +136,7 @@ const isEditable = ({ kind }: Pick<Role, 'kind'>) =>
 
 /** Nobody gives a role, a tick or a tablet what they don't hold at this venue themselves (D212). */
 async function holdsHere(stx: ServiceTx, keys: readonly string[]): Promise<boolean> {
-  return (await standingOf(stx)).holdsAllOf([{ venueId: stx.venueId, keys }])
+  return mayGive(await standingOf(stx), [{ venueId: stx.venueId, keys }])
 }
 
 /**
@@ -259,13 +260,13 @@ export async function manageableMember(
   return refusal === null ? { ok: true, member, held } : { ok: false, result: refusedBy(refusal) }
 }
 
-/** The venues a person has a role at. One for the whole organisation is at none of them. */
-const venuesOf = (held: readonly HeldAssignment[]): ReadonlySet<string> =>
-  new Set(held.flatMap(({ venueId }) => venueId ?? []))
-
-/** The places a person's roles count at, the whole organisation as null. */
+/** The places a person's roles count at, the whole organisation as null: no deleted venue. */
 const placesOf = (held: readonly HeldAssignment[]): ReadonlySet<Place> =>
-  new Set(held.map(({ venueId }) => venueId))
+  new Set(held.flatMap(({ venueId, deleted }) => (deleted ? [] : [venueId])))
+
+/** The live venues a person has a role at. One for the whole organisation is at none of them. */
+const venuesOf = (held: readonly HeldAssignment[]): ReadonlySet<string> =>
+  new Set([...placesOf(held)].flatMap((place) => place ?? []))
 
 /** Whether a role somebody has is this one at this place. */
 export const isThat =
@@ -438,8 +439,10 @@ export async function copyRole(
   if (source === null) return refused(null, 'role_missing')
   const holds = roleHolds(source)
   const permissions = newPermissionsOfRole(holds)
-  // What the copy holds is written anew, so both are compared: what is copied, and what is stored.
-  if (!(await holdsHere(stx, [...new Set([...source.permissions, ...permissions])]))) {
+  // What the copy holds is written anew, so both are compared: what is copied, and what is stored. One
+  // of a later version stays behind.
+  const copied = source.permissions.filter(isPermissionKey)
+  if (!(await holdsHere(stx, [...new Set([...copied, ...permissions])]))) {
     return refused(null, 'permission_not_held')
   }
   const id = newId('rl')
@@ -527,6 +530,7 @@ export async function updateRole(
     details: {
       roleId: role.id,
       renamed,
+      ...(renamed ? { nameBefore: role.name, nameAfter: command.name } : {}),
       holdsCount: after.length,
       ...listDetails('added', added),
       ...listDetails('removed', removed),
@@ -595,7 +599,7 @@ export async function archiveRole(
   if (role === null) return refused(null, 'role_missing')
   if (role.kind !== null) return refused(null, 'role_read_only')
   const use = await roleUseOf(stx.tx, { id: role.id, venueId: null })
-  if (use.at.size > 0) return refused(null, 'role_in_use')
+  if (use.at.size > 0 || use.atDeleted) return refused(null, 'role_in_use')
   await stx.tx
     .update(roles)
     .set({
@@ -1129,6 +1133,18 @@ export async function revealPins(
 // --- shared devices ---------------------------------------------------------------------------
 
 /**
+ * The one permission a tablet gets by marking that whoever marks it needn't hold: what is waiting
+ * about money, which every tablet shows and the Staff role Restro ships doesn't contain. Marking is
+ * for a staff account only, so asking for it would leave nobody who could. It goes when marking goes
+ * (#1281), which leaves pairing with a code; pairing asks for all of them.
+ */
+const NOT_ASKED_OF_A_MARKER = 'payments.todo_see' satisfies PermissionKey
+
+/** Of what a tablet's role contains, what somebody has to hold to mark their own browser as one. */
+export const askedOfAMarker = <K extends string>(keys: readonly K[]): K[] =>
+  keys.filter((key) => key !== NOT_ASKED_OF_A_MARKER)
+
+/**
  * `device.mark_shared`: the actor's own browser session becomes a shared device of the venue.
  * Restro's team can't, though it may make a tablet's code (`device.code_issue`): the browser it is
  * signed in with is its own way in to every organisation, never a bar's device.
@@ -1146,12 +1162,10 @@ export async function markSharedDevice(
   const roleId = await organizationRoleOf(stx, 'shared_tablet', (entry) =>
     appendOrganizationLogEntry(stx.tx, stx, entry),
   )
-  // What Restro ships for a tablet comes with the marking; what the club has put in beside it is
-  // given like anything else, by somebody who holds it.
+  // It asks what pairing asks: everything the tablet will hold, held by whoever makes it one.
   const { roles: found } = await lockStaffRows(stx, [roleId])
-  const shipped: readonly string[] = TABLET_PERMISSIONS
-  const beside = (found.get(roleId)?.permissions ?? []).filter((key) => !shipped.includes(key))
-  if (!(await holdsHere(stx, beside))) return refused(null, 'permission_not_held')
+  const asked = askedOfAMarker(found.get(roleId)?.permissions ?? [])
+  if (!(await holdsHere(stx, asked))) return refused(null, 'permission_not_held')
   const [row] = await stx.tx
     .insert(sharedDevices)
     .values({
@@ -1278,7 +1292,11 @@ export async function setDeviceRole(
   await stx.log({
     kind: 'device.changed',
     toState: 'role_changed',
-    details: { deviceId: device.id, roleId: picked.roleId },
+    details: {
+      deviceId: device.id,
+      fromRoleId: device.roleId ?? 'none',
+      roleId: picked.roleId,
+    },
   })
   return accepted(null, { details: { deviceId: device.id } })
 }

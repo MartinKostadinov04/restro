@@ -203,6 +203,21 @@ describe.skipIf(!hasDatabase)('who has been shown a PIN (as the restro_app role)
     expect(await pinOf(who)).toEqual(before)
   })
 
+  it('names them when a venue that was deleted is brought back, and with it a role of theirs', async () => {
+    const gone = await world.thirdVenue()
+    const who = await withPin([little, first], [bigger, gone.id])
+    const viewer = await world.person([seeing, first])
+    const names = async () => (await marked(owner)).map(({ id }) => id)
+    await gone.remove()
+    await reveal(who, viewer)
+    expect(await names()).not.toContain(who.id)
+    await gone.bringBack()
+    expect(await names()).toContain(who.id)
+    await world.accepted({ type: 'pin.reset', staffMemberId: who.id }, owner.as)
+    expect(await names()).not.toContain(who.id)
+    await gone.remove()
+  })
+
   it('draws new PINs for all of them or for nobody', async () => {
     const actor = await world.person([seeing, first])
     const may = await withPin([little, first])

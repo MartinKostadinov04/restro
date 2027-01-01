@@ -150,7 +150,10 @@ async function change(
   })
 }
 
-/** Adds a person with a role at this venue and a PIN, which the answer carries once. */
+/**
+ * Adds a person with a role at this venue and a PIN, which the answer carries once. The command asks
+ * `people.give_role` too: the role comes with the person.
+ */
 export const addPersonAction = action(
   {
     permission: 'people.edit',

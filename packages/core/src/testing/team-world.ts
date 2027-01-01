@@ -5,9 +5,9 @@
 import { randomUUID } from 'node:crypto'
 
 import { isPermissionKey, PERMISSION_KEYS, PERMISSION_LIST, type PermissionKey } from '../access'
-import { testSlug } from '../apply/test-database'
+import { NO_OPEN_PAYMENTS, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
-import { prepareVenue } from './prepare-venue'
+import { prepareDeletedVenue, prepareVenue } from './prepare-venue'
 import { roleRows } from './role-rows'
 import { openServiceWorld } from './service-world'
 
@@ -77,6 +77,20 @@ export async function openTeamRows(name: string) {
       [id, await world.addUser('member'), 'a'.repeat(64)],
     )
     return id as `dv_${string}`
+  }
+
+  /** One more venue, to be deleted and brought back. */
+  async function thirdVenue() {
+    const { id } = await prepareVenue(world.app, tenantId, {
+      name: 'Gone',
+      slug: testSlug(`${name}-c`),
+    })
+    return {
+      id: id as `vn_${string}`,
+      remove: () => prepareDeletedVenue(world.app, tenantId, id, NO_OPEN_PAYMENTS),
+      bringBack: () =>
+        owner.query('update restro.venues set archived_at = null where id = $1', [id]),
+    }
   }
 
   async function operator(): Promise<Account> {
@@ -160,6 +174,7 @@ export async function openTeamRows(name: string) {
     person,
     everywhere,
     tablet,
+    thirdVenue,
     operator,
     holdings,
     rowsNow,

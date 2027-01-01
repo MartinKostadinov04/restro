@@ -466,6 +466,7 @@ describe('Settings › Staff and roles', () => {
                 accountId: null,
                 telegramGroup: true,
                 organizationRole: null,
+                manageable: true,
                 removable: true,
               },
             ],
@@ -494,7 +495,7 @@ describe('Settings › Staff and roles', () => {
       )
     })
 
-    it('names the organisation role there, and offers no removal the person may not do', () => {
+    it('names the organisation role there, and offers nothing the person may not do', () => {
       const person = { accountId: null, telegramGroup: false }
       renderWithIntl(
         <StaffPanel
@@ -506,6 +507,7 @@ describe('Settings › Staff and roles', () => {
                 id: 'sm_0000000000000000000003',
                 name: 'Mila',
                 organizationRole: 'Owner',
+                manageable: false,
                 removable: false,
               },
               {
@@ -513,6 +515,7 @@ describe('Settings › Staff and roles', () => {
                 id: 'sm_0000000000000000000004',
                 name: 'Petar',
                 organizationRole: 'Admin',
+                manageable: true,
                 removable: true,
               },
             ],
@@ -523,9 +526,10 @@ describe('Settings › Staff and roles', () => {
       const [mila, petar] = within(group).getAllByRole('listitem')
       if (mila === undefined || petar === undefined) throw new Error('two people are listed')
       expect(within(mila).getByText('Owner')).toBeTruthy()
-      expect(within(mila).getByRole('combobox', { name: 'Role: Mila' })).toBeTruthy()
+      expect(within(mila).queryByRole('combobox')).toBeNull()
       expect(within(mila).queryByRole('button', { name: /Remove for good/ })).toBeNull()
       expect(within(petar).getByText('Admin')).toBeTruthy()
+      expect(within(petar).getByRole('combobox', { name: 'Role: Petar' })).toBeTruthy()
       expect(within(petar).getByRole('button', { name: 'Remove for good: Petar' })).toBeTruthy()
     })
 
@@ -874,7 +878,7 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
   }
   const shown = (may: StaffView['may'][number][]) => {
     const { people } = view()
-    renderWithIntl(
+    return renderWithIntl(
       <StaffPanel
         view={view({ may, devices: [tablet], people: people.filter((one) => one.id === ANA) })}
       />,
@@ -933,7 +937,6 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
   })
 
   it.each([
-    ['people.edit', 'Add person'],
     ['people.give_role', 'Role: Ana'],
     ['people.pin', 'Show PIN: Ana'],
   ] as const)('with %s alone offers its own control and no other', (key, own) => {
@@ -943,6 +946,14 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
       if (other !== own) expect(button(other) ?? combo(other)).toBeNull()
     }
     expect(button('Ana') === null).toBe(key === 'people.give_role')
+  })
+
+  it('offers "Add person" only to somebody who can also give a role', () => {
+    const { unmount } = shown([SEES.people, 'people.edit'])
+    expect(button('Add person')).toBeNull()
+    unmount()
+    shown([SEES.people, 'people.edit', 'people.give_role'])
+    expect(button('Add person')).toBeTruthy()
   })
 
   it.each([

@@ -8,6 +8,7 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 
 import {
+  isPermissionKey,
   PERMISSION_KEYS,
   PERMISSION_LIST,
   PERMISSION_LIST_VERSION,
@@ -104,7 +105,7 @@ export async function saveRole(
   if (change === null) return refused(null, 'invalid_command')
   const { added, removed, alsoAdded, alsoRemoved } = change
   // A permission this release doesn't know stays where it is: it is a later one's.
-  const unknown = role.permissions.filter((key) => !PERMISSION_KEYS.some((known) => known === key))
+  const unknown = role.permissions.filter((key) => !isPermissionKey(key))
   const keys = [...change.keys, ...unknown]
   const { at, refusal } = await roleWriteRefusal(stx, role, keys)
   if (refusal !== null) return refusedBy(refusal)
@@ -134,6 +135,7 @@ export async function saveRole(
     details: {
       roleId: role.id,
       renamed,
+      ...(renamed ? { nameBefore: role.name, nameAfter: name } : {}),
       holdsCount: roleHolds({ kind: role.kind, permissions: keys }).length,
       ...listDetails('added', added),
       ...listDetails('removed', removed),
@@ -152,7 +154,8 @@ export async function saveRole(
 
 /**
  * `role.duplicate`: a new role of the organisation that holds exactly what another one does, which
- * whoever copies it has to hold themselves at this venue. The owners' own permission stays behind.
+ * whoever copies it has to hold themselves at this venue. The owners' own permission stays behind, and
+ * so does one this version doesn't know.
  */
 export async function duplicateRole(
   stx: ServiceTx,
@@ -162,7 +165,9 @@ export async function duplicateRole(
   const { roles: found } = await lockStaffRows(stx, fromId === null ? [] : [fromId])
   const source = liveRoleHere(stx, fromId === null ? undefined : found.get(fromId))
   if (source === null) return refused(null, 'role_missing')
-  const permissions = source.permissions.filter((key) => key !== OWNERS_PERMISSION)
+  const permissions = source.permissions.filter(
+    (key) => key !== OWNERS_PERMISSION && isPermissionKey(key),
+  )
   const here = [stx.venueId]
   const refusal = powerRefusal(await standingOf(stx), {
     asks: [{ key: 'roles.edit', at: here }],
@@ -188,11 +193,18 @@ export async function duplicateRole(
   return accepted(null, { details: { roleId: id, version: 1 } })
 }
 
-/** The places a command names, or null when one of them is no live venue of the organisation. */
-function placesOf(stx: ServiceTx, where: WhereGiven): Place[] | null {
+/**
+ * The places a command names, or null when one of them is no live venue of the organisation, nor one
+ * of the `deleted` ones it may name too.
+ */
+function placesOf(
+  stx: ServiceTx,
+  where: WhereGiven,
+  deleted: readonly string[] = [],
+): Place[] | null {
   if (where === 'organization') return [null]
-  const live = new Set(stx.liveVenues.map(({ id }) => id))
-  return where.every((id) => live.has(id)) ? [...where].sort() : null
+  const known = new Set([...stx.liveVenues.map(({ id }) => id), ...deleted])
+  return where.every((id) => known.has(id)) ? [...where].sort() : null
 }
 
 /** What giving or ending a role asks: `org_people.give` for every venue, else at each of them. */
@@ -249,17 +261,19 @@ const reaches = (held: readonly HeldAssignment[], venueId: string): boolean =>
 /**
  * `staff.end_role`: ends one role of a person and leaves the others. Where it was the last one that
  * reached a venue they no longer work there, so that also asks `people.remove`, and takes them off
- * its alerts and its shared browsers as `staff.unassign` does. An owner's role ends with
- * `owner.remove`.
+ * its alerts and its shared browsers as `staff.unassign` does. One at a deleted venue ends too, by
+ * somebody who may everywhere and holds everywhere what it contains: it would count again once the
+ * venue is brought back. An owner's role ends with `owner.remove`.
  */
 export async function endRole(
   stx: ServiceTx,
   command: { readonly staffMemberId: string; readonly roleId: string; readonly where: WhereGiven },
 ): Promise<ServiceResult> {
-  const places = placesOf(stx, command.where)
+  const held = await rolesHeld(stx.tx, command.staffMemberId)
+  const deleted = held.flatMap(({ venueId, deleted }) => (deleted && venueId) || [])
+  const places = placesOf(stx, command.where, deleted)
   if (places === null) return refused(null, 'venue_missing')
   const account = await accountOfStaff(stx, command.staffMemberId)
-  const held = await rolesHeld(stx.tx, command.staffMemberId)
   const ending = held.filter((role) =>
     places.some((venueId) => isThat({ roleId: command.roleId, venueId })(role)),
   )
@@ -278,7 +292,7 @@ export async function endRole(
       // Here too: the proof the alert lists ask for is this venue's.
       { key: 'people.remove', at: left.length === 0 ? [] : [stx.venueId, ...left] },
     ],
-    people: [held],
+    people: [held.map((role) => (ending.includes(role) ? { ...role, deleted: false } : role))],
   })
   if (refusal !== null) return refusedBy(refusal)
   // Ended before, by this person or another: nothing is left to do.

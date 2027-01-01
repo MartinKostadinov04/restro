@@ -20,16 +20,13 @@ interface Club {
   readonly venueIds: readonly string[]
 }
 
-const counting = ({ venueIds }: Club, held: readonly HeldAssignment[]) =>
-  held.filter(({ venueId }) => venueId === null || venueIds.includes(venueId))
-
 /** Whether these roles give something, somewhere, that those did not. */
 export function holdsMore(
   club: Club,
   before: readonly HeldAssignment[],
   after: readonly HeldAssignment[],
 ): boolean {
-  return !mayChangePerson(powerOfRoles({ ...club, roles: before }), counting(club, after))
+  return !mayChangePerson(powerOfRoles({ ...club, roles: before }), after)
 }
 
 /**
@@ -49,9 +46,8 @@ export async function shownToLess(
   const roles = await rolesHeldBy(tx, ids)
   const marked = new Map<string, string[]>()
   for (const { id, pinSeenBy, held } of people) {
-    const counts = counting(club, held)
     const less = pinSeenBy.filter(
-      (seer) => !mayChangePerson(powerOfRoles({ ...club, roles: roles.get(seer) ?? [] }), counts),
+      (seer) => !mayChangePerson(powerOfRoles({ ...club, roles: roles.get(seer) ?? [] }), held),
     )
     if (less.length > 0) marked.set(id, less)
   }

@@ -58,6 +58,8 @@ export interface StaffLeavingView {
 export interface StaffWithoutRoleView extends StaffLeavingView {
   /** Their role for the whole organisation, by name (Owner, Admin), or null when they have none. */
   readonly organizationRole: string | null
+  /** Whether the actor holds all they do, so may give them a role here. */
+  readonly manageable: boolean
   /** False when the actor may not remove them for good: the row only gives a role. */
   readonly removable: boolean
 }
@@ -221,6 +223,7 @@ export async function buildStaffView(input: {
     withoutRole: settings.withoutRole.map((person) => ({
       ...leaving(person),
       organizationRole: person.organizationRole,
+      manageable: input.operator || settings.coveredPeople.has(person.id),
       removable: person.removable,
     })),
     telegramGroup: settings.telegramGroup,

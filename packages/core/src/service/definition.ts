@@ -207,8 +207,8 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
   readonly venueLock?: VenueLockStrength
   /**
    * For a command that changes who holds what, or acts on somebody because of what they hold
-   * (`power.ts`): every live venue is locked this hard, then the organisation's row, before the
-   * actor's permissions are read. Two of them run one after the other, so each compares what the one
+   * (`power.ts`): every live venue is locked this hard (its own as `venueLock` says, in its place
+   * among them), then the organisation's row, before the actor's permissions are read. Two of them run one after the other, so each compares what the one
    * before it left. Left out: only the command's own venue is locked.
    */
   readonly organizationLock?: VenueLockStrength

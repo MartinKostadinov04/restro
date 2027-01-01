@@ -47,6 +47,7 @@ import { standingIn } from './access'
 import type { ServiceActor } from './context'
 import { defineCommand, type ServiceTx } from './definition'
 import { isDeviceAccountEmail } from './device-account'
+import { mayGive } from './power'
 import { accepted, refused, type ServiceResult } from './results'
 import {
   fitsATablet,
@@ -393,7 +394,7 @@ async function roleOfCode(stx: ServiceTx, deviceId: string) {
   if (role === undefined || !fitsATablet(role, stx.venueId) || maker === null) return null
   const standing = await standingIn(stx.tx, { tenantId: stx.tenantId, actor: maker, now: stx.now })
   const keys = ['devices.add', ...role.permissions]
-  return standing.holdsAllOf([{ venueId: stx.venueId, keys }]) ? role : null
+  return mayGive(standing, [{ venueId: stx.venueId, keys }]) ? role : null
 }
 
 /**
@@ -465,7 +466,12 @@ export async function pairDevice(
     .returning({ id: sharedDevices.id })
   if (row === undefined) return refused(null, 'already_shared')
   await endCode(stx, code, 'used')
-  await stx.log({ kind: 'device.changed', toState: 'paired', details: { deviceId: code.deviceId } })
+  // `none`: the role picked with the code could not be given any more.
+  await stx.log({
+    kind: 'device.changed',
+    toState: 'paired',
+    details: { deviceId: code.deviceId, roleId: role?.id ?? 'none' },
+  })
   return accepted(null, { details: { deviceId: code.deviceId } })
 }
 

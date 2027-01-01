@@ -7,8 +7,8 @@
 // functions `grants.ts` answers with (#366), so the ticks the editor draws are the rights the role
 // actually grants. A role for the whole organisation (Owner, Admin) is edited by no venue and is
 // not among the roles here; somebody who has no other role is listed as working at no venue, so
-// whoever gives roles here can give them one. A role the club made for the whole organisation can be
-// had at any venue, so it is listed at each.
+// whoever gives roles here, and holds all they do, can give them one. A role the club made for the
+// whole organisation can be had at any venue, so it is listed at each.
 
 import {
   type DbPool,
@@ -37,11 +37,11 @@ import {
   PERMISSIONS,
   type Permission,
 } from './permissions'
-import { mayChangePerson } from './power'
+import { mayChangePerson, mayGive } from './power'
 import { rolesHeld } from './roles-held'
 import { defaultKindOf, SHIPPED_KIND } from './shipped-roles'
 import { fitsATablet } from './staff'
-import { rolesOfEverybody } from './team-read'
+import { type EverybodysRole, rolesOfEverybody } from './team-read'
 
 /** One role as the settings show it. */
 export interface RoleView {
@@ -136,6 +136,7 @@ export interface StaffSettings {
    * remove.
    */
   readonly coveredRoles: ReadonlySet<string>
+  /** Of `staff` and `withoutRole`. */
   readonly coveredPeople: ReadonlySet<string>
   readonly roles: readonly RoleView[]
   readonly staff: readonly StaffView[]
@@ -226,7 +227,7 @@ export async function readStaffSettings(
     if (!sees.has('people.see') && !sees.has('roles.see') && !sees.has('devices.see')) {
       return { ok: false, code: 'permission_denied' } as const
     }
-    const covers = (keys: readonly string[]) => standing.holdsAllOf([{ venueId: venue.id, keys }])
+    const covers = (keys: readonly string[]) => mayGive(standing, [{ venueId: venue.id, keys }])
 
     const held = await rolesOfEverybody(tx)
     const stored: StoredRole[] = await tx
@@ -316,7 +317,9 @@ export async function readStaffSettings(
     const holders = new Map(
       [...held].filter(([, has]) => has.some(({ venueId }) => venueId === null)),
     )
-    const nowhere = [...holders.values()].some((has) => !has.some(({ atVenue }) => atVenue))
+    const worksAtAVenue = (has: readonly EverybodysRole[]) =>
+      has.some(({ venueId, deleted }) => venueId !== null && !deleted)
+    const nowhere = [...holders.values()].some((has) => !worksAtAVenue(has))
     const everywhere = removesEverywhere(standing)
     const ends = sees.has('people.remove') && everywhere && nowhere
     const ableOwners = ends ? await ownersWhoCanSignIn(tx, input.tenantId) : []
@@ -339,7 +342,7 @@ export async function readStaffSettings(
         staff.push({ ...shown, roleId, roleIds })
         continue
       }
-      if (holders.has(person.id) && !has.some(({ atVenue }) => atVenue)) {
+      if (holders.has(person.id) && !worksAtAVenue(has)) {
         const wide = has.filter(({ venueId }) => venueId === null)
         withoutRole.push({
           ...shown,
@@ -357,7 +360,7 @@ export async function readStaffSettings(
       const answer = mayRemoveWithoutRole(last, {
         venueId: venue.id,
         may: sees.has('people.remove'),
-        holdsAll: covers,
+        holdsAll: (keys) => standing.holdsAllOf([{ venueId: venue.id, keys }]),
         everywhere,
       })
       if (answer === 'yes') withoutRole.push({ ...shown, organizationRole: null, removable: true })
@@ -399,7 +402,9 @@ export async function readStaffSettings(
         may,
         coveredRoles,
         coveredPeople: new Set(
-          staff.flatMap(({ id }) => (mayChangePerson(standing, held.get(id) ?? []) ? [id] : [])),
+          [...staff, ...withoutRole].flatMap(({ id }) =>
+            mayChangePerson(standing, held.get(id) ?? []) ? [id] : [],
+          ),
         ),
         roles: seesPeople || sees.has('roles.see') ? listed : [],
         staff: seesPeople ? staff : [],

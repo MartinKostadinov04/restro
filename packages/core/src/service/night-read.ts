@@ -1131,7 +1131,8 @@ async function logLinesOf(
     const scopeText = detailText(row.details, 'scope') ?? pause?.scope ?? null
     const isPause = row.kind === 'pause.started' || row.kind === 'pause.lifted'
     const people = peopleOf(row.details)
-    const subjectKey = detailText(row.details, 'roleId') ?? detailText(row.details, 'deviceId')
+    // An entry about a tablet names its role too, and is about the tablet.
+    const subjectKey = detailText(row.details, 'deviceId') ?? detailText(row.details, 'roleId')
     const sentOrdersOfDay = row.details.sentOrders
     // A line from before a group payment kept only what was charged shows the amount as it was.
     const stop = amountsThen.get(row.paymentId ?? '')
