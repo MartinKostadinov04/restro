@@ -701,8 +701,8 @@ function featuresOff(): Fixture {
 
 /**
  * D92: sections laid out as a row (horizontal, the face's strip) beside vertical ones, a second
- * section marked horizontal and the first not, photos in the row, a menu that starts in two
- * columns and lets the guest switch.
+ * section marked horizontal and the first not, photos in the row and in the first, a menu that
+ * starts in two columns and lets the guest switch.
  */
 function horizontalSections(): Fixture {
   const photo = fixtureId('as', 1)
@@ -718,7 +718,7 @@ function horizontalSections(): Fixture {
           title: bgen('Коктейли', 'Cocktails'),
           layout: 'vertical',
           items: [
-            { name: bgen('Мохито', 'Mojito'), allergens: [] },
+            { name: bgen('Мохито', 'Mojito'), image: photo, allergens: [] },
             { name: bgen('Дайкири', 'Daiquiri'), allergens: ['eggs'] },
           ],
         },
