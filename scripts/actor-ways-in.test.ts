@@ -91,7 +91,7 @@ const PLACES: Record<string, readonly string[]> = {
   'apps/worker/src/sync/catalogue.ts': ['integration', 'system', 'integration'],
   'apps/worker/src/sync/photos.ts': ['system', 'system', 'integration'],
   'packages/core/src/access/closed.ts': ['system', 'system'],
-  'packages/core/src/access/seed-authority.ts': ['system'],
+  'packages/core/src/access/seed-authority.ts': ['system', 'system'],
   'packages/core/src/access/system-authority.ts': ['integration'],
   'packages/core/src/apply/held-items.ts': ['system'],
   'packages/core/src/apply/place-check.ts': ['system'],

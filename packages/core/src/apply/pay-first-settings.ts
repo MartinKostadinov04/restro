@@ -13,13 +13,14 @@ import { isDeepStrictEqual } from 'node:util'
 import { areas, bars, venues, venueTables } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
-
+import type { Can } from '../access'
 import {
   type PayFirstSettings,
   PayFirstSettingsSchema,
   readPayFirstSettings,
 } from '../pay-first-settings'
 import type { PaymentMode } from '../templates/venue-menu'
+import { requireProofs } from './place-check'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why `patchPayFirstSettingsIn` refused. */
@@ -57,6 +58,20 @@ export type PayFirstPatch =
   | { readonly group: string; readonly value: boolean | null }
   /** A table's own choice, or null for none. */
   | { readonly table: string; readonly value: boolean | null }
+
+/** The permissions the pay-first settings fall under. */
+const PAY_FIRST_KEYS = ['account.pay_first', 'tables.pay_first'] as const
+
+/** One of them. */
+export type PayFirstKey = (typeof PAY_FIRST_KEYS)[number]
+
+/**
+ * The permission a change needs: the Paying card's for the venue's own choices, the Table manager's
+ * for an area, a bar or a table.
+ */
+export function payFirstKeyOf(patch: PayFirstPatch): PayFirstKey {
+  return 'itemMode' in patch || 'applies' in patch ? 'account.pay_first' : 'tables.pay_first'
+}
 
 /** What `patchPayFirstSettingsIn` did. */
 export interface PayFirstPatched {
@@ -149,9 +164,11 @@ async function pruned(
  * exist. The service write path's `pay_first.set` calls it and writes the Log entry beside it;
  * nothing else does. Other keys of `venues.settings` are left alone. A group or table the change
  * names must be live in the venue (`PayFirstSettingsError`); nothing is written then. Idempotent.
+ * `can` is the proof of `payFirstKeyOf(patch)` at this venue.
  */
 export async function patchPayFirstSettingsIn(
   tx: WriteTx,
+  can: Can<PayFirstKey>,
   venueId: string,
   patch: PayFirstPatch,
 ): Promise<PayFirstPatched> {
@@ -162,6 +179,8 @@ export async function patchPayFirstSettingsIn(
       venueRefusalText(venueId, locked.refused),
     )
   }
+  const row = { tenantId: locked.venue.tenantId, venueId }
+  requireProofs({ can }, [payFirstKeyOf(patch)], PAY_FIRST_KEYS, row)
   const { payFirst: _stored, ...others } = locked.venue.settings
   const current = readPayFirstSettings(locked.venue.settings)
   const { settings: before, live } = await pruned(tx, venueId, current, {

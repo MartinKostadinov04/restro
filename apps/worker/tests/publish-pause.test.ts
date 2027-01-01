@@ -92,7 +92,8 @@ describe.skipIf(!hasDatabase)('the pause of automatic publishing after a rollbac
     } as unknown as Job<object>
     await job.handler([item], world.context)
   }
-  const pause = () => setVenueAutoPublishPaused(world.pool, world.tenantId, world.venueId, true)
+  const pause = () =>
+    setVenueAutoPublishPaused(world.pool, seedAuthority(world.tenantId), world.venueId, true)
   const configOf = async () =>
     (
       await world.query<{ config: unknown }>(
@@ -191,7 +192,12 @@ describe.skipIf(!hasDatabase)('the pause of automatic publishing after a rollbac
       await change([manual(items[0] as string, 'price', eur(777))])
       await pause()
       await runJob(JOB_NAMES.publishMenu, payload('auto_sync'))
-      await setVenueAutoPublishPaused(world.pool, world.tenantId, world.venueId, false)
+      await setVenueAutoPublishPaused(
+        world.pool,
+        seedAuthority(world.tenantId),
+        world.venueId,
+        false,
+      )
       await runJob(JOB_NAMES.publishMenu, payload('auto_sync'))
       expect(await versions()).toEqual(['1:manual', '2:auto_sync'])
     })
@@ -302,7 +308,12 @@ describe.skipIf(!hasDatabase)('the pause of automatic publishing after a rollbac
       expect(paused[0]).toContain('paused after a rollback')
       expect(queued()).toEqual([])
 
-      await setVenueAutoPublishPaused(world.pool, world.tenantId, world.venueId, false)
+      await setVenueAutoPublishPaused(
+        world.pool,
+        seedAuthority(world.tenantId),
+        world.venueId,
+        false,
+      )
       await queuePublishForAsset(env(), { tenantId: world.tenantId, assetId })
       expect(queued()).toHaveLength(1)
       expect(queued()[0]?.data).toMatchObject({ reason: 'auto_sync' })

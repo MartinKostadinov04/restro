@@ -249,11 +249,7 @@ export function VenueSettingsScreen({
             ? {
                 publish: open('publish') ? (
                   <Suspense fallback={skeleton}>
-                    <PublishSettingsSection
-                      tenantId={organization.id}
-                      role={organization.role}
-                      venue={venue}
-                    />
+                    <PublishSettingsSection role={organization.role} venue={venue} />
                   </Suspense>
                 ) : (
                   skeleton

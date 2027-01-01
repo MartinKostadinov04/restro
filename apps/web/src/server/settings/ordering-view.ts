@@ -3,10 +3,12 @@
 // when it was last set: the Log's `settings.changed` entry that names it (nothing else keeps the
 // time, and no table is added). Reads only; plain data safe for the browser.
 import {
+  type Can,
   hasPrivacyNotice,
   hoursConfigured,
   type LegalDetails,
   type OrderingSettings,
+  proves,
   readGuestFeatures,
   readLegalDetails,
   readModules,
@@ -102,12 +104,15 @@ async function tillLabelOfVenue(tenantId: string, venueId: string): Promise<stri
 /** The sections' view of a venue for a person who does or doesn't hold `settings.guards`. */
 export async function loadOrderingView(input: {
   readonly tenantId: string
+  readonly can: Can<'venue.see'>
   readonly venue: Venue
   readonly hasPos: boolean
   readonly canChange: boolean
   readonly canEditLegal: boolean
   readonly email: string
 }): Promise<OrderingView> {
+  const here = { tenantId: input.tenantId, venueId: input.venue.id }
+  if (!proves(input.can, 'venue.see', here)) throw new Error('the proof is for another venue')
   const settings = readOrderingSettings(input.venue.settings)
   const tillLabel = input.hasPos ? await tillLabelOfVenue(input.tenantId, input.venue.id) : ''
   const at = settings.spot === null ? null : await spotSetAt(input.tenantId, input.venue.id)

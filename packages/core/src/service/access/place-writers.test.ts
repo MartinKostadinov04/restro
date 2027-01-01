@@ -13,7 +13,6 @@ import {
   type Can,
   PERMISSION_KEYS,
   PERMISSION_LIST,
-  PERMISSION_LIST_VERSION,
   type VenueKey,
 } from '../../access'
 import { seedAuthority, seedCan } from '../../access/seed-authority'
@@ -76,8 +75,8 @@ import { archiveEmptyZonesIn } from '../../apply/till-tables'
 import type { PersonActor } from '../../change-set'
 import { type AssetId, type NodeId, newId, type TagId } from '../../ids'
 import { prepareMenu, prepareVenue } from '../../testing/prepare-venue'
-import { roleRows } from '../../testing/role-rows'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { personWith, storedOf } from '../../testing/writer-cases'
 import { writersOf } from '../../testing/writers'
 import { actorText, type ServiceActor } from '../context'
 import {
@@ -398,10 +397,17 @@ const JOBS: Readonly<Record<string, 'floor' | 'upkeep' | 'publish'>> = {
   publishMenu: 'publish',
 }
 const REASONS: readonly JobReason[] = [
-  ...(['sync', 'catalogue_upload', 'stock', 'floor', 'upkeep', 'publish'] as const),
+  'sync',
+  'catalogue_upload',
+  'stock',
+  'floor',
+  'upkeep',
+  'publish',
+  'telegram',
 ]
 
-it('has a case for every writer of these files that takes a proof', () => {
+// It reads the types of the whole package: slow beside other test files.
+it('has a case for every writer of these files that takes a proof', { timeout: 30_000 }, () => {
   const files = FILES.map((name) => `${SRC}apply/${name}.ts`)
   const writers = writersOf(SRC, 'apply/index.ts').filter(
     ({ file, proof }) => proof && files.includes(file),
@@ -423,26 +429,10 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
   let there: string
   const menuOf: Record<string, string> = {}
   let next = 100
-  let everything: string
   const refused = { name: 'ApplyError', code: 'not_allowed' }
 
   /** Somebody with a role at each venue that holds exactly these permissions, just signed in. */
-  async function person(at: Readonly<Record<string, readonly string[]>>): Promise<ServiceActor> {
-    const rows = roleRows(world.owner, world.tenantId)
-    const userId = await world.addUser('member')
-    const staffMemberId = await rows.personOf(userId)
-    for (const [venueId, permissions] of Object.entries(at)) {
-      const roleId = newId('rl')
-      await world.owner.query(
-        `insert into restro.roles
-           (id, tenant_id, venue_id, name, permissions, kind, catalogue_seen, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, null, $6, 'restro', 'system', 'test-seed')`,
-        [roleId, world.tenantId, venueId, roleId, [...permissions], PERMISSION_LIST_VERSION],
-      )
-      await rows.holdAtVenue(staffMemberId, venueId, roleId)
-    }
-    return { kind: 'user', userId, sessionId: `ses-${userId}` }
-  }
+  const person = (at: Readonly<Record<string, readonly string[]>>) => personWith(world, at)
   const as = (actor: ServiceActor, venueId: string, signedInAt: Date | undefined = new Date()) =>
     placeAuthority({ tenantId: world.tenantId, venueId, actor, signedInAt })
   /** The same for a writer that signs what it writes, or that belongs to no venue. */
@@ -605,8 +595,8 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
     return { venueId, menuId, firstId, heldId }
   }
 
-  /** Every row the organisation has, in every table that belongs to one, as one long digest. */
-  const stored = async () => (await world.owner.query(everything, [world.tenantId])).rows
+  /** Every row the organisation has, in every table that belongs to one. */
+  let stored: () => Promise<unknown>
   async function refuses(attempt: () => Promise<unknown>) {
     const before = await stored()
     await expect(attempt()).rejects.toMatchObject(refused)
@@ -621,25 +611,7 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
     for (const venueId of [here, there]) {
       menuOf[venueId] = (await prepareMenu(world.app, world.tenantId, venueId)).id
     }
-    const { rows } = await world.owner.query<{ name: string }>(
-      `select c.table_name as name from information_schema.columns c
-         join information_schema.tables t using (table_schema, table_name)
-        where c.table_schema = 'restro' and c.column_name = 'tenant_id'
-          and t.table_type = 'BASE TABLE' order by 1`,
-    )
-    expect(rows.map(({ name }) => name)).toEqual(
-      expect.arrayContaining([
-        ...['areas', 'menu_routes', 'tables'],
-        ...['assets', 'job_runs', 'nodes', 'tags'],
-      ]),
-    )
-    everything = rows
-      .map(
-        ({ name }) =>
-          `select '${name}' as name, md5(string_agg(t::text, '|' order by t::text)) as digest
-             from restro."${name}" t where t.tenant_id = $1`,
-      )
-      .join(' union all ')
+    stored = await storedOf(world)
   }, 60_000)
 
   afterAll(async () => {

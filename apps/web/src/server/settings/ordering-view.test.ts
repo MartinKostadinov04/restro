@@ -2,6 +2,7 @@
 // hours the venue has set, so a venue that has set none is not "open now", although its phones may
 // order and its alerts are sent at any hour (#1336).
 import { DEFAULT_ORDERING_SETTINGS, type OrderingSettings } from '@restro/core'
+import { seedCan } from '@restro/core/seed-authority'
 import type { Venue } from '@restro/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -21,6 +22,7 @@ const openNow = async (serviceHours: OrderingSettings['serviceHours']) => {
   // No POS and no spot, so nothing is read from the database.
   const view = await loadOrderingView({
     tenantId: 'tn_1',
+    can: seedCan('venue.see', 'tn_1', 'vn_1'),
     venue,
     hasPos: false,
     canChange: true,

@@ -518,7 +518,7 @@ describe.skipIf(!hasDatabase)('the sync settings (D59)', () => {
       const job = servePicture()
       await world.run(JOB_NAMES.barsyFullPull, payload())
       await world.run(JOB_NAMES.assetFetch, job)
-      await setVenuePublishRules(world.pool, world.tenantId, {
+      await setVenuePublishRules(world.pool, seedAuthority(world.tenantId), {
         venueId: world.venueId,
         rules: { after_sync: 'manual', new_items: 'show' },
       })
@@ -532,7 +532,7 @@ describe.skipIf(!hasDatabase)('the sync settings (D59)', () => {
       const job = servePicture()
       await world.run(JOB_NAMES.barsyFullPull, payload())
       await world.run(JOB_NAMES.assetFetch, job)
-      await setVenuePublishRules(world.pool, world.tenantId, {
+      await setVenuePublishRules(world.pool, seedAuthority(world.tenantId), {
         venueId: world.venueId,
         rules: { after_sync: 'auto', new_items: 'show' },
       })

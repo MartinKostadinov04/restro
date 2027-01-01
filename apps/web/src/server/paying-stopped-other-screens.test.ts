@@ -5,8 +5,12 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 
 import { newId, serviceDate } from '@restro/core'
-import { setModules, setOpenedModules } from '@restro/core/apply'
-import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import {
+  prepareModules,
+  prepareOpenedModules,
+  prepareTenant,
+  prepareVenue,
+} from '@restro/core/prepare-venue'
 import {
   applyService,
   guestLinkToken,
@@ -63,8 +67,8 @@ describe.skipIf(!hasDatabase)('songs and bookings while card payments are stoppe
     const venue = await prepareVenue(app, tenantId, { name: slug, slug })
     venueId = venue.id
     night = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
-    await setOpenedModules(app, tenantId, { venueId, opened: { song_requests: true } })
-    await setModules(app, tenantId, { venueId, modules: { song_requests: true } })
+    await prepareOpenedModules(app, tenantId, { venueId, opened: { song_requests: true } })
+    await prepareModules(app, tenantId, { venueId, modules: { song_requests: true } })
     await owner.query(
       `insert into restro.song_settings
          (tenant_id, venue_id, requests_on, greetings_on, source, actor, job_id)

@@ -7,6 +7,8 @@ import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { seedAuthority } from '../access/seed-authority'
+import { signUpAuthority } from '../access/sign-up'
 import { newId } from '../ids'
 import { provisionTenant, provisionVenue } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
@@ -31,8 +33,8 @@ describe.skipIf(!hasDatabase)('the public code draw in provisionVenue (as restro
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-tests' })
-    await provisionTenant(app, { tenantId: tenantA, name: 'Club A' })
-    await provisionTenant(app, { tenantId: tenantB, name: 'Club B' })
+    await provisionTenant(app, signUpAuthority(tenantA), 'Club A')
+    await provisionTenant(app, signUpAuthority(tenantB), 'Club B')
   })
 
   afterAll(async () => {
@@ -47,12 +49,18 @@ describe.skipIf(!hasDatabase)('the public code draw in provisionVenue (as restro
     const taken = freshCode()
     const next = freshCode()
     draws.queue.push(taken)
-    const first = await provisionVenue(app, tenantA, { name: 'First', slug: testSlug('first') })
+    const first = await provisionVenue(app, seedAuthority(tenantA), {
+      name: 'First',
+      slug: testSlug('first'),
+    })
     expect(first.publicId).toBe(taken)
 
     // The second venue's first draw is the code tenant A holds; the unique index refuses it.
     draws.queue.push(taken, next)
-    const second = await provisionVenue(app, tenantB, { name: 'Second', slug: testSlug('second') })
+    const second = await provisionVenue(app, seedAuthority(tenantB), {
+      name: 'Second',
+      slug: testSlug('second'),
+    })
     expect(second.publicId).toBe(next)
     expect(draws.queue).toEqual([])
   })
@@ -60,11 +68,13 @@ describe.skipIf(!hasDatabase)('the public code draw in provisionVenue (as restro
   it('gives up after the second clash instead of looping, and creates nothing', async () => {
     const taken = freshCode()
     draws.queue.push(taken)
-    await provisionVenue(app, tenantA, { name: 'Holder', slug: testSlug('holder') })
+    await provisionVenue(app, seedAuthority(tenantA), { name: 'Holder', slug: testSlug('holder') })
 
     draws.queue.push(taken, taken)
     const slug = testSlug('never')
-    await expect(provisionVenue(app, tenantB, { name: 'Never', slug })).rejects.toThrow()
+    await expect(
+      provisionVenue(app, seedAuthority(tenantB), { name: 'Never', slug }),
+    ).rejects.toThrow()
     expect(draws.queue).toEqual([])
     const { rows } = await owner.query('select id from restro.venues where slug = $1', [slug])
     expect(rows).toEqual([])

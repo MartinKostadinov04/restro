@@ -14,6 +14,7 @@
 import { newId } from '@restro/core'
 import { provisionTenant } from '@restro/core/apply'
 import { applyOrganization, FRESH_SIGN_IN_MINUTES } from '@restro/core/service'
+import { signUpAuthority } from '@restro/core/sign-up'
 import { type BetterAuthPlugin, betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { nextCookies } from 'better-auth/next-js'
@@ -179,10 +180,7 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
           // Auth writes on the membership decides nothing.
           afterCreateOrganization: async ({ organization, user }) => {
             try {
-              await provisionTenant(getPool(), {
-                tenantId: organization.id,
-                name: organization.name,
-              })
+              await provisionTenant(getPool(), signUpAuthority(organization.id), organization.name)
               const owner = await applyOrganization(
                 getPool(),
                 {

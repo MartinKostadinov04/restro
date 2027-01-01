@@ -6,8 +6,13 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { newId, serviceDate } from '@restro/core'
-import { createArea, createTable, setModules, setOpenedModules } from '@restro/core/apply'
-import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { createArea, createTable } from '@restro/core/apply'
+import {
+  prepareModules,
+  prepareOpenedModules,
+  prepareTenant,
+  prepareVenue,
+} from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import type { Permission } from '@restro/core/service'
@@ -151,8 +156,8 @@ describe.skipIf(!hasDatabase)('card payments that stopped, on each staff panel (
     venue = await prepareVenue(app, tenantId, { name: 'Look club', slug: testSlug('look') })
     night = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
     const modules = { reservations: true, song_requests: true }
-    await setOpenedModules(app, tenantId, { venueId: venue.id, opened: modules })
-    await setModules(app, tenantId, { venueId: venue.id, modules })
+    await prepareOpenedModules(app, tenantId, { venueId: venue.id, opened: modules })
+    await prepareModules(app, tenantId, { venueId: venue.id, modules })
     const area = await createArea(app, seedAuthority(tenantId), venue.id, 'Main hall')
     if (!area.ok) throw new Error('area refused')
     const table = await createTable(app, seedAuthority(tenantId), {

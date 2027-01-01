@@ -16,7 +16,8 @@ import {
   venueIndexPath,
 } from '@restro/assets'
 import { JOB_NAMES, type NodeId, newId, type VenueId } from '@restro/core'
-import { archiveVenue, issueTableToken, listVenueTables, upsertPlaces } from '@restro/core/apply'
+import { issueTableToken, listVenueTables, upsertPlaces } from '@restro/core/apply'
+import { prepareDeletedVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import type { Job } from 'pg-boss'
@@ -147,7 +148,7 @@ describe.skipIf(!hasDatabase)('the guest files of deleted venues, withdrawn agai
   it('withdraws the index and table files of a deletion whose jobs were never queued', async () => {
     const tokens = await publishedVenue()
     // The deletion, with no job queued after it: the queue was down.
-    const archived = await archiveVenue(world.pool, world.tenantId, world.venueId, {
+    const archived = await prepareDeletedVenue(world.pool, world.tenantId, world.venueId, {
       openCardPayment,
     })
     expect(archived.tableTokens).toEqual(tokens)
@@ -194,7 +195,7 @@ describe.skipIf(!hasDatabase)('the guest files of deleted venues, withdrawn agai
       venueIndexBytes({ venue_id: other, menu_id: newId('nd') as NodeId, slug: 'someone-else' }),
       publishPutOptions(file),
     )
-    await archiveVenue(world.pool, world.tenantId, world.venueId, {
+    await prepareDeletedVenue(world.pool, world.tenantId, world.venueId, {
       openCardPayment,
     })
     await runTick()

@@ -830,9 +830,10 @@ async function leaveAlertLists(
   venueIds: readonly string[],
   userId: string,
 ): Promise<number> {
+  const can = stx.proof('people.remove')
   let left = 0
   for (const venueId of venueIds) {
-    if (!(await dropAlertRecipientIn(stx.tx, venueId, userId))) continue
+    if (!(await dropAlertRecipientIn(stx.tx, can, venueId, userId))) continue
     left += 1
     await logAt(stx, venueId, {
       kind: 'settings.changed',

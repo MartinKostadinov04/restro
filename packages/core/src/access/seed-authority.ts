@@ -9,7 +9,7 @@ import {
   type Purpose,
   passedCan,
 } from './closed'
-import type { VenueKey } from './list'
+import type { OrgKey, VenueKey } from './list'
 
 /**
  * May write anything in one organisation. A bulk writer's purpose needs the venue it works at, as
@@ -40,4 +40,10 @@ export function seedAuthority(
 export function seedCan<K extends VenueKey>(key: K, tenantId: string, venueId: string): Can<K>
 export function seedCan(key: VenueKey, tenantId: string, venueId: string): Can<VenueKey> {
   return passedCan(key, { tenantId, venueId }, { kind: 'system', reason: 'seed' })
+}
+
+/** The same for a permission of the whole organisation. */
+export function seedOrganizationCan<K extends OrgKey>(key: K, tenantId: string): Can<K>
+export function seedOrganizationCan(key: OrgKey, tenantId: string): Can<OrgKey> {
+  return passedCan(key, { tenantId, venueId: null }, { kind: 'system', reason: 'seed' })
 }

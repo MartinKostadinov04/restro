@@ -1244,14 +1244,14 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       })
       const { id: v } = await provisionVenue(
         pool,
-        tenantId,
+        seedAuthority(tenantId),
         { name: 'Team Bar', slug: testSlug('team') },
         trace,
       )
       const area = await createArea(pool, seedAuthority(tenantId), v, 'Terrace', trace)
       if (!area.ok) throw new Error(area.reason)
-      await archiveVenue(pool, tenantId, v, checks, trace)
-      await restoreVenue(pool, tenantId, v, trace)
+      await archiveVenue(pool, seedAuthority(tenantId), v, checks, trace)
+      await restoreVenue(pool, seedAuthority(tenantId), v, trace)
     }
     const left = async () =>
       (

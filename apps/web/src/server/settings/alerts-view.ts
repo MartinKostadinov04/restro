@@ -4,7 +4,7 @@
 // venue's Telegram group. The group's name is not stored anywhere: it is the name the Log entry of
 // the link carries, and "the bot left" is the Log's last Telegram entry (no table is added). Reads
 // only; plain data safe for the browser.
-import { readOrderingSettings } from '@restro/core'
+import { type Can, proves, readOrderingSettings } from '@restro/core'
 import {
   logEntries,
   pushSubscriptions,
@@ -60,10 +60,13 @@ const TELEGRAM_REASONS = ['telegram_linked', 'telegram_left', 'telegram_unlinked
  */
 export async function loadAlertsView(input: {
   readonly tenantId: string
+  readonly can: Can<'venue.see'>
   readonly venue: Venue
   readonly email: string
   readonly canUnlinkPerson: boolean
 }): Promise<AlertsView> {
+  const here = { tenantId: input.tenantId, venueId: input.venue.id }
+  if (!proves(input.can, 'venue.see', here)) throw new Error('the proof is for another venue')
   const { settings, people, devices, entry } = await withTenant(
     getPool(),
     input.tenantId,

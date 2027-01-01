@@ -28,13 +28,14 @@ const SIGNS: Record<JobReason, (source: string, actor: string) => boolean> = {
   floor: () => false,
   upkeep: () => false,
   publish: () => false,
+  telegram: () => false,
 }
 
 /** What a job may use its authority for: its own writers, or the menu writes of its reason. */
 type PurposeOf<R extends JobReason> = R extends JobPurpose ? R : 'edit'
 
 const isOwnPurpose = (reason: JobReason): reason is JobPurpose =>
-  reason === 'floor' || reason === 'upkeep' || reason === 'publish'
+  reason === 'floor' || reason === 'upkeep' || reason === 'publish' || reason === 'telegram'
 
 export function systemAuthority<R extends JobReason>(input: {
   readonly tenantId: string

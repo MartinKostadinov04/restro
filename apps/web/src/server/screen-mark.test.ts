@@ -3,6 +3,7 @@
 // screen's rows: its statements and the rows they hand back stay a fixed few however much the
 // night holds.
 import { DEFAULT_ORDERING_SETTINGS } from '@restro/core'
+import { seedCan } from '@restro/core/seed-authority'
 import { loadFacts, SCREEN_MARK_SLOW_TABLES, SCREEN_MARK_TABLES } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import pg from 'pg'
@@ -126,6 +127,7 @@ describe.skipIf(!hasDatabase)('a Tonight poll when nothing changed (as restro_ap
     const { texts } = await costOf(() =>
       loadAlertsView({
         tenantId: org.tenantId,
+        can: seedCan('venue.see', org.tenantId, venue.id),
         venue,
         email: 'owner@example.test',
         canUnlinkPerson: true,
@@ -149,6 +151,7 @@ describe.skipIf(!hasDatabase)('a Tonight poll when nothing changed (as restro_ap
     const load = () =>
       loadAlertsView({
         tenantId: org.tenantId,
+        can: seedCan('venue.see', org.tenantId, venue.id),
         venue,
         email: 'owner@example.test',
         canUnlinkPerson: true,

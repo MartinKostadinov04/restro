@@ -58,7 +58,9 @@ describe('input checks (no database needed)', () => {
     ['a name of only spaces', '   \t '],
     ['a name over 120 characters', 'x'.repeat(MAX_VENUE_NAME_LENGTH + 1)],
   ])('renameVenue refuses %s before touching the database', async (_label, name) => {
-    await expect(renameVenue(unusedPool, newId('tn'), newId('vn'), name)).rejects.toMatchObject({
+    await expect(
+      renameVenue(unusedPool, seedAuthority(newId('tn')), newId('vn'), name),
+    ).rejects.toMatchObject({
       name: 'ProvisionError',
       code: 'invalid_input',
     })
@@ -68,9 +70,13 @@ describe('input checks (no database needed)', () => {
     [
       'archiveVenue',
       (pool: DbPool, tenantId: string, venueId: string) =>
-        archiveVenue(pool, tenantId, venueId, NO_OPEN_PAYMENTS),
+        archiveVenue(pool, seedAuthority(tenantId), venueId, NO_OPEN_PAYMENTS),
     ],
-    ['restoreVenue', restoreVenue],
+    [
+      'restoreVenue',
+      (pool: DbPool, tenantId: string, venueId: string) =>
+        restoreVenue(pool, seedAuthority(tenantId), venueId),
+    ],
   ])('%s refuses a malformed id', async (_label, run) => {
     await expect(run(unusedPool, 'tn_short', newId('vn'))).rejects.toMatchObject({
       code: 'invalid_input',
@@ -177,12 +183,12 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
   describe('renameVenue', () => {
     it('stores the trimmed name, and the same name again writes nothing', async () => {
       const { venueId } = await liveVenue('Before')
-      const first = await renameVenue(app, tenant, venueId, '  Neon Cellar  ')
+      const first = await renameVenue(app, seedAuthority(tenant), venueId, '  Neon Cellar  ')
       expect(first).toEqual({ venueId, name: 'Neon Cellar', changed: true })
       const stored = await rowOf(venueId)
       expect(stored?.name).toBe('Neon Cellar')
 
-      const again = await renameVenue(app, tenant, venueId, 'Neon Cellar ')
+      const again = await renameVenue(app, seedAuthority(tenant), venueId, 'Neon Cellar ')
       expect(again).toEqual({ venueId, name: 'Neon Cellar', changed: false })
       // Nothing was written: the row was not touched (its updated_at trigger did not run).
       expect((await rowOf(venueId))?.updated_at).toEqual(stored?.updated_at)
@@ -191,13 +197,17 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     it('accepts exactly 120 characters, refuses 121 and an empty name, and keeps the old name', async () => {
       const { venueId } = await liveVenue('Stays')
       const longest = 'n'.repeat(MAX_VENUE_NAME_LENGTH)
-      await expect(renameVenue(app, tenant, venueId, longest)).resolves.toMatchObject({
+      await expect(
+        renameVenue(app, seedAuthority(tenant), venueId, longest),
+      ).resolves.toMatchObject({
         changed: true,
       })
-      await expect(renameVenue(app, tenant, venueId, `${longest}n`)).rejects.toMatchObject({
+      await expect(
+        renameVenue(app, seedAuthority(tenant), venueId, `${longest}n`),
+      ).rejects.toMatchObject({
         code: 'invalid_input',
       })
-      await expect(renameVenue(app, tenant, venueId, '  ')).rejects.toMatchObject({
+      await expect(renameVenue(app, seedAuthority(tenant), venueId, '  ')).rejects.toMatchObject({
         code: 'invalid_input',
       })
       expect((await rowOf(venueId))?.name).toBe(longest)
@@ -205,13 +215,17 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it("changes neither the address nor the code, and not another tenant's venue", async () => {
       const { venueId, publicId, slug } = await liveVenue('Same address')
-      await renameVenue(app, tenant, venueId, 'Another name')
+      await renameVenue(app, seedAuthority(tenant), venueId, 'Another name')
       expect(await rowOf(venueId)).toMatchObject({ public_id: publicId, slug })
 
-      await expect(renameVenue(app, tenant, otherTenantVenue, 'Mine now')).rejects.toMatchObject({
+      await expect(
+        renameVenue(app, seedAuthority(tenant), otherTenantVenue, 'Mine now'),
+      ).rejects.toMatchObject({
         code: 'venue_missing',
       })
-      await expect(renameVenue(app, tenant, newId('vn'), 'Nobody')).rejects.toMatchObject({
+      await expect(
+        renameVenue(app, seedAuthority(tenant), newId('vn'), 'Nobody'),
+      ).rejects.toMatchObject({
         code: 'venue_missing',
       })
       expect((await rowOf(otherTenantVenue))?.name).toBe('Other venue')
@@ -219,8 +233,10 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it('refuses a deleted venue', async () => {
       const { venueId } = await liveVenue('Gone')
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
-      const error = await renameVenue(app, tenant, venueId, 'Still here?').catch((e) => e)
+      await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
+      const error = await renameVenue(app, seedAuthority(tenant), venueId, 'Still here?').catch(
+        (e) => e,
+      )
       expect(error).toBeInstanceOf(ProvisionError)
       expect(error.code).toBe('venue_archived')
       expect((await rowOf(venueId))?.name).toBe('Gone')
@@ -244,7 +260,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       const before = await rowOf(venueId)
       expect(before?.archived_at).toBeNull()
 
-      const result = await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
+      const result = await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
       expect(result.changed).toBe(true)
       expect(result.releasedTill).toBe(true)
       expect(result.tableTokens).toEqual([...codes].sort())
@@ -275,15 +291,15 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it('archives a venue without a till link, and reports nothing to release', async () => {
       const { venueId } = await liveVenue('No till')
-      const result = await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
+      const result = await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
       expect(result).toMatchObject({ changed: true, releasedTill: false, tableTokens: [] })
     })
 
     it('is idempotent: a second delete changes nothing and keeps the first time', async () => {
       const { venueId } = await liveVenue('Twice')
-      const first = await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
+      const first = await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
       const stored = await rowOf(venueId)
-      const second = await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
+      const second = await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
       expect(second).toMatchObject({ changed: false, releasedTill: false, tableTokens: [] })
       expect(second.archivedAt).toEqual(first.archivedAt)
       // The row was not written: updated_at is what the first delete left.
@@ -292,11 +308,13 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it('leaves another tenant\'s venue alone ("missing"), and so does a made-up id', async () => {
       await expect(
-        archiveVenue(app, tenant, otherTenantVenue, NO_OPEN_PAYMENTS),
+        archiveVenue(app, seedAuthority(tenant), otherTenantVenue, NO_OPEN_PAYMENTS),
       ).rejects.toMatchObject({
         code: 'venue_missing',
       })
-      await expect(archiveVenue(app, tenant, newId('vn'), NO_OPEN_PAYMENTS)).rejects.toMatchObject({
+      await expect(
+        archiveVenue(app, seedAuthority(tenant), newId('vn'), NO_OPEN_PAYMENTS),
+      ).rejects.toMatchObject({
         code: 'venue_missing',
       })
       expect((await rowOf(otherTenantVenue))?.archived_at).toBeNull()
@@ -319,7 +337,9 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
          execute function restro.${name}()`,
       )
       try {
-        await expect(archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)).rejects.toThrow()
+        await expect(
+          archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS),
+        ).rejects.toThrow()
         // Neither half happened.
         expect((await rowOf(venueId))?.archived_at).toBeNull()
         expect((await linkOf(till))?.venueId).toBe(venueId)
@@ -328,7 +348,9 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         await owner.query(`drop function restro.${name}()`)
       }
       // With the obstacle gone the same call works.
-      await expect(archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)).resolves.toMatchObject({
+      await expect(
+        archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS),
+      ).resolves.toMatchObject({
         changed: true,
         releasedTill: true,
       })
@@ -337,7 +359,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     it('frees the till venue for another venue, which does not touch the deleted one', async () => {
       const first = await liveVenue('First owner')
       const till = await linkTill(first.venueId)
-      await archiveVenue(app, tenant, first.venueId, NO_OPEN_PAYMENTS)
+      await archiveVenue(app, seedAuthority(tenant), first.venueId, NO_OPEN_PAYMENTS)
       const second = await liveVenue('Second owner')
       expect(await mapBarsyVenue(app, tenant, integrationId, till, second.venueId)).toMatchObject({
         ok: true,
@@ -345,7 +367,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       expect((await linkOf(till))?.venueId).toBe(second.venueId)
       // The deleted venue cannot take it back.
       const third = await liveVenue('Third')
-      await archiveVenue(app, tenant, third.venueId, NO_OPEN_PAYMENTS)
+      await archiveVenue(app, seedAuthority(tenant), third.venueId, NO_OPEN_PAYMENTS)
       expect(await mapBarsyVenue(app, tenant, integrationId, till, third.venueId)).toEqual({
         ok: false,
         error: 'venue_archived',
@@ -371,7 +393,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       const [table] = await listVenueTables(app, seedCan('tables.see', tenant, venueId))
       const issued = await issueTableToken(app, seedAuthority(tenant), table?.id ?? '', publicKey)
       if (!issued.ok) throw new Error(issued.reason)
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
+      await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
       // The delete released the till venue and remembered it (adjustments V1).
       expect((await linkOf(till))?.venueId).toBeNull()
       expect((await settingsOf(venueId))?.till_before_delete).toEqual({
@@ -379,7 +401,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         bid: till,
       })
 
-      const result = await restoreVenue(app, tenant, venueId)
+      const result = await restoreVenue(app, seedAuthority(tenant), venueId)
       expect(result).toEqual({ venueId, changed: true, relinked: true })
       expect(await rowOf(venueId)).toMatchObject({
         archived_at: null,
@@ -393,7 +415,9 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       const back = await listVenueTables(app, seedCan('tables.see', tenant, venueId))
       expect(back.map((row) => row.codeHash)).toEqual([issued.table.codeHash])
       // The venue is live for the writers again.
-      await expect(renameVenue(app, tenant, venueId, 'Renamed after')).resolves.toMatchObject({
+      await expect(
+        renameVenue(app, seedAuthority(tenant), venueId, 'Renamed after'),
+      ).resolves.toMatchObject({
         changed: true,
       })
     })
@@ -401,13 +425,13 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     it('is refused, and changes nothing, when another venue serves the till venue now', async () => {
       const { venueId } = await liveVenue('First owner')
       const till = await linkTill(venueId)
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
+      await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
       const holder = await liveVenue('Holder of the till')
       expect(await mapBarsyVenue(app, tenant, integrationId, till, holder.venueId)).toMatchObject({
         ok: true,
       })
 
-      await expect(restoreVenue(app, tenant, venueId)).rejects.toMatchObject({
+      await expect(restoreVenue(app, seedAuthority(tenant), venueId)).rejects.toMatchObject({
         code: 'till_taken',
         details: { holder: 'Holder of the till' },
       })
@@ -422,12 +446,12 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     it('comes back without a link when the till venue it served is not listed any more', async () => {
       const { venueId } = await liveVenue('Till gone')
       const till = await linkTill(venueId)
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
+      await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
       await owner.query('delete from restro.barsy_venues where integration_id = $1 and bid = $2', [
         integrationId,
         till,
       ])
-      expect(await restoreVenue(app, tenant, venueId)).toEqual({
+      expect(await restoreVenue(app, seedAuthority(tenant), venueId)).toEqual({
         venueId,
         changed: true,
         relinked: false,
@@ -445,10 +469,10 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       await upsertBarsyVenues(app, tenant, removed, [{ bid: till, name: `Till ${till}` }])
       const { venueId } = await liveVenue('Instance gone')
       expect(await mapBarsyVenue(app, tenant, removed, till, venueId)).toMatchObject({ ok: true })
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
+      await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
       expect(await removeIntegration(app, tenant, removed)).toEqual({ ok: true })
 
-      expect(await restoreVenue(app, tenant, venueId)).toEqual({
+      expect(await restoreVenue(app, seedAuthority(tenant), venueId)).toEqual({
         venueId,
         changed: true,
         relinked: false,
@@ -460,15 +484,17 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it('is idempotent, and refuses what the tenant does not have', async () => {
       const { venueId } = await liveVenue('Live already')
-      expect(await restoreVenue(app, tenant, venueId)).toEqual({
+      expect(await restoreVenue(app, seedAuthority(tenant), venueId)).toEqual({
         venueId,
         changed: false,
         relinked: false,
       })
-      await expect(restoreVenue(app, tenant, otherTenantVenue)).rejects.toMatchObject({
+      await expect(
+        restoreVenue(app, seedAuthority(tenant), otherTenantVenue),
+      ).rejects.toMatchObject({
         code: 'venue_missing',
       })
-      await expect(restoreVenue(app, tenant, newId('vn'))).rejects.toMatchObject({
+      await expect(restoreVenue(app, seedAuthority(tenant), newId('vn'))).rejects.toMatchObject({
         code: 'venue_missing',
       })
     })
@@ -502,7 +528,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         tokens.push(issued.table.codeHash ?? '')
       }
 
-      const first = await unpublishVenue(app, tenant, venueId)
+      const first = await unpublishVenue(app, seedAuthority(tenant), venueId)
       expect(first).toMatchObject({ venueId, changed: true })
       expect(first.unpublishedAt).toBeInstanceOf(Date)
       // Both sides sorted here (the database's order by collates differently in CI).
@@ -514,7 +540,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
           .sort(),
       ).toEqual([...tokens].sort())
 
-      const again = await unpublishVenue(app, tenant, venueId)
+      const again = await unpublishVenue(app, seedAuthority(tenant), venueId)
       expect(again).toEqual({
         venueId,
         changed: false,
@@ -525,11 +551,13 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it('refuses a deleted venue, and what the tenant does not have', async () => {
       const { venueId } = await liveVenue('Deleted first')
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
-      await expect(unpublishVenue(app, tenant, venueId)).rejects.toMatchObject({
+      await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
+      await expect(unpublishVenue(app, seedAuthority(tenant), venueId)).rejects.toMatchObject({
         code: 'venue_archived',
       })
-      await expect(unpublishVenue(app, tenant, otherTenantVenue)).rejects.toMatchObject({
+      await expect(
+        unpublishVenue(app, seedAuthority(tenant), otherTenantVenue),
+      ).rejects.toMatchObject({
         code: 'venue_missing',
       })
     })
@@ -544,32 +572,33 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     const writers: readonly (readonly [string, Call, string, string])[] = [
       [
         'renameVenueSlug',
-        (venueId) => applyEntry.renameVenueSlug(app, tenant, venueId, 'new-slug'),
+        (venueId) => applyEntry.renameVenueSlug(app, seedAuthority(tenant), venueId, 'new-slug'),
         'venue_archived',
         'venue_missing',
       ],
       [
         'renameVenue',
-        (venueId) => applyEntry.renameVenue(app, tenant, venueId, 'New name'),
+        (venueId) => applyEntry.renameVenue(app, seedAuthority(tenant), venueId, 'New name'),
         'venue_archived',
         'venue_missing',
       ],
       [
         'provisionMenu',
-        (venueId) => applyEntry.provisionMenu(app, tenant, venueId),
+        (venueId) => applyEntry.provisionMenu(app, seedAuthority(tenant), venueId),
         'venue_archived',
         'venue_missing',
       ],
       [
         'setGuestFeatures',
-        (venueId) => applyEntry.setGuestFeatures(app, tenant, { venueId, features: null }),
+        (venueId) =>
+          applyEntry.setGuestFeatures(app, seedAuthority(tenant), { venueId, features: null }),
         'venue_archived',
         'venue_not_found',
       ],
       [
         'setVenuePublishRules',
         (venueId) =>
-          applyEntry.setVenuePublishRules(app, tenant, {
+          applyEntry.setVenuePublishRules(app, seedAuthority(tenant), {
             venueId,
             rules: { after_sync: 'manual', new_items: 'hold' },
           }),
@@ -818,7 +847,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it("does not take a venue's lock away from the reader of its published scopes", async () => {
       const { venueId } = await liveVenue('Scopes')
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
+      await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
       const scopes = await applyEntry.listPublishedScopes(app, tenant)
       expect(scopes.map((scope) => scope.venueId)).not.toContain(venueId)
     })
@@ -849,7 +878,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       )
       expect(setup.rejected).toEqual([])
 
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
+      await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
 
       const section2 = newId('nd')
       const result = await apply(
@@ -925,7 +954,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       expect(nodes.rowCount).toBe(0)
 
       // Restored, the same writes are accepted again.
-      await restoreVenue(app, tenant, venueId)
+      await restoreVenue(app, seedAuthority(tenant), venueId)
       const again = await apply(
         app,
         tenant,
@@ -960,7 +989,10 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       await deleting.query('select id from restro.venues where id = $1 for update', [venueId])
       await deleting.query('update restro.venues set archived_at = now() where id = $1', [venueId])
 
-      const save = applyEntry.setGuestFeatures(app, tenant, { venueId, features: null })
+      const save = applyEntry.setGuestFeatures(app, seedAuthority(tenant), {
+        venueId,
+        features: null,
+      })
       const savePromise = save.catch((error) => error)
       expect(await pending(savePromise)).toBe(true)
 
@@ -986,7 +1018,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       })
       await locked
 
-      const deleting = archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
+      const deleting = archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
       const deletion = deleting.catch((error) => error)
       expect(await pending(deletion)).toBe(true)
       expect((await rowOf(venueId))?.archived_at).toBeNull()

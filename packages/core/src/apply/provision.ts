@@ -19,6 +19,7 @@ import {
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, eq, isNull } from 'drizzle-orm'
 
+import type { Authority } from '../access'
 import { isVenueSlug } from '../guest-files'
 import { isId, type NodeId, newId } from '../ids'
 import { LOCALES, type Locale } from '../locales'
@@ -33,6 +34,7 @@ import { newPublicId } from '../public-id'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
+import { requireAt, requireFirstMenu, requireInOrganization, requireSignUp } from './place-check'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why a provisioning call was refused. */
@@ -95,13 +97,6 @@ function checkedName(name: unknown, what: string): string {
   return trimmed
 }
 
-/** What `provisionTenant` needs. */
-export interface ProvisionTenantInput {
-  /** The tenant id, produced by `newId('tn')`: the auth organisation id *is* the tenant id. */
-  readonly tenantId: string
-  readonly name: string
-}
-
 /** The tenant row after `provisionTenant`; `created` is false when it already existed. */
 export interface ProvisionedTenant {
   readonly id: string
@@ -111,19 +106,23 @@ export interface ProvisionedTenant {
 
 /**
  * Creates the `restro.tenants` row for a tenant (inside a write transaction scoped to that
- * tenant, so row-level security lets the app role insert exactly this row). Idempotent: calling
- * it again for an existing tenant changes nothing and reports `created: false`.
+ * tenant, so row-level security lets the app role insert exactly this row). Its id is the one
+ * `newId('tn')` made for the auth organisation: that id *is* the tenant id. Idempotent: calling it
+ * again for an existing tenant changes nothing and reports `created: false`. Takes the sign-up's own
+ * proof: nobody holds a permission in an organisation that is not there yet.
  */
 export async function provisionTenant(
   pool: DbPool,
-  input: ProvisionTenantInput,
+  authority: Authority<'sign_up'>,
+  givenName: string,
 ): Promise<ProvisionedTenant> {
-  if (!isId('tn', input.tenantId)) {
+  const { tenantId } = authority
+  if (!isId('tn', tenantId)) {
     throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id from newId("tn")')
   }
-  const name = checkedName(input.name, 'the tenant name')
-  const tenantId = input.tenantId
+  const name = checkedName(givenName, 'the tenant name')
   return withTenantWrite(pool, tenantId, async (tx) => {
+    requireSignUp(authority)
     const inserted = await tx
       .insert(tenants)
       .values({ id: tenantId, name })
@@ -257,7 +256,6 @@ function checkedVenue(tenantId: string, input: ProvisionVenueInput): CheckedVenu
   }
 }
 
-/** Inserts the venue row, with a fresh id and a fresh public code. */
 /**
  * A public code no purged venue ever had (D83: a tombstoned code is never reissued, so an old
  * sticker or link can never open another venue's menu). Drawn again on the rare hit.
@@ -274,6 +272,7 @@ async function freshPublicId(tx: WriteTx): Promise<string> {
   throw new Error('could not draw a public code that was never purged')
 }
 
+/** Inserts the venue row, with a fresh id and a fresh public code. */
 async function insertVenueRow(tx: WriteTx, tenantId: string, venue: CheckedVenue): Promise<Venue> {
   const [row] = await tx
     .insert(venues)
@@ -325,17 +324,19 @@ async function reservedBy(tx: WriteTx, slug: string): Promise<string | null> {
  * across all tenants and permanent. Row-level security hides other tenants' venues, so no query
  * could tell whether a drawn code is free: the unique index decides (`venues_public_id_unique`),
  * and on a clash a new code is drawn once more (a second clash among 36^12 codes is a bug, and
- * throws). The slug is only decoration: any number of venues may share one.
+ * throws). The slug is only decoration: any number of venues may share one. Asks `venues.create`.
  */
 export async function provisionVenue(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: ProvisionVenueInput,
   trace?: ChangeTrace,
 ): Promise<Venue> {
+  const { tenantId } = authority
   const checked = checkedVenue(tenantId, input)
   const insertVenue = () =>
     withTenantWrite(pool, tenantId, async (tx) => {
+      await requireInOrganization(tx, authority, 'venues.create')
       // An earlier name of a venue of the organisation keeps redirecting to it (D84).
       if ((await reservedBy(tx, checked.slug)) !== null) throw slugTaken(checked.slug, null)
       const venue = await insertVenueRow(tx, tenantId, checked)
@@ -369,14 +370,17 @@ export async function provisionVenue(
  * and something else together or not at all (CF-09b: "Add as venue" makes the venue, its menu and
  * the link in one go). The same checks and the same public code; a clash of the code is redrawn
  * once inside a savepoint, since the failed insert would otherwise spoil the whole transaction.
- * A missing tenant row is left to the caller (its foreign key fails the transaction).
+ * A missing tenant row is left to the caller (its foreign key fails the transaction). The caller's
+ * transaction is the authority's organisation's.
  */
 export async function provisionVenueIn(
   tx: WriteTx,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: ProvisionVenueInput,
 ): Promise<Venue> {
+  const { tenantId } = authority
   const checked = checkedVenue(tenantId, input)
+  await requireInOrganization(tx, authority, 'venues.create')
   // An address name a venue of the organisation was called before keeps redirecting to that
   // venue (D84): it is not free for a new one.
   if ((await reservedBy(tx, checked.slug)) !== null) throw slugTaken(checked.slug, null)
@@ -407,15 +411,17 @@ export interface RenamedVenueSlug {
  * organisation's index is written again (the caller queues it). Refuses a malformed slug
  * (`invalid_input`), a venue the tenant does not have (`venue_missing`), a deleted one
  * (`venue_archived`) and a name another venue of the organisation has or had (`slug_taken`); a
- * venue may take one of its own earlier names back. The same slug again writes nothing.
+ * venue may take one of its own earlier names back. The same slug again writes nothing. Asks
+ * `venue.name`.
  */
 export async function renameVenueSlug(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   venueId: string,
   slug: string,
   trace?: ChangeTrace,
 ): Promise<RenamedVenueSlug> {
+  const { tenantId } = authority
   if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
   if (!isId('vn', venueId)) throw new ProvisionError('invalid_input', 'venueId must be a vn_ id')
   if (!isVenueSlug(slug)) {
@@ -426,6 +432,7 @@ export async function renameVenueSlug(
     if (locked.refused !== null) {
       throw new ProvisionError(locked.refused, venueRefusalText(venueId, locked.refused))
     }
+    await requireAt(tx, authority, 'venue.name', venueId)
     const { venue } = locked
     if (venue.slug === slug) return { venueId, slug, publicId: venue.publicId, changed: false }
     const reserved = await reservedBy(tx, slug)
@@ -461,23 +468,26 @@ export interface ProvisionedMenu {
  * pinning `VENUE_MENU_TEMPLATE` (`venue-menu@1`). Idempotent: for a venue that has its menu it
  * changes nothing and returns that menu with `created: false`. Refuses a venue the tenant does
  * not have (`venue_missing`). The menu starts empty: sections and values come through `apply()`.
+ * Asks `venues.create`, as the venue it belongs to did; the catalogue upload may make one too.
  */
 export async function provisionMenu(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   venueId: string,
 ): Promise<ProvisionedMenu> {
+  const { tenantId } = authority
   if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
   if (!isId('vn', venueId)) throw new ProvisionError('invalid_input', 'venueId must be a vn_ id')
-  return withTenantWrite(pool, tenantId, (tx) => provisionMenuIn(tx, tenantId, venueId))
+  return withTenantWrite(pool, tenantId, (tx) => provisionMenuIn(tx, authority, venueId))
 }
 
 /** `provisionMenu` inside a transaction the caller owns (see `provisionVenueIn`). */
 export async function provisionMenuIn(
   tx: WriteTx,
-  tenantId: string,
+  authority: Authority<'edit'>,
   venueId: string,
 ): Promise<ProvisionedMenu> {
+  const { tenantId } = authority
   if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
   if (!isId('vn', venueId)) throw new ProvisionError('invalid_input', 'venueId must be a vn_ id')
   await lockTenantDocument(tx, tenantId)
@@ -485,6 +495,7 @@ export async function provisionMenuIn(
   if (locked.refused !== null) {
     throw new ProvisionError(locked.refused, venueRefusalText(venueId, locked.refused))
   }
+  await requireFirstMenu(tx, authority)
   const [existing] = await tx
     .select()
     .from(menus)

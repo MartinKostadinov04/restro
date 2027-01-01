@@ -22,7 +22,12 @@ import {
 import { sha256Hex } from '../hash'
 import { type NodeId, newId } from '../ids'
 import { MenuSnapshotSchema } from '../snapshot/schema'
-import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
+import {
+  prepareDeletedVenue,
+  prepareMenu,
+  prepareTenant,
+  prepareVenue,
+} from '../testing/prepare-venue'
 import { apply } from './apply'
 import { createAsset } from './create-asset'
 import type { ProvisionedMenu } from './provision'
@@ -35,7 +40,6 @@ import {
   openOwnerPool,
   testSlug,
 } from './test-database'
-import { archiveVenue } from './venue-lifecycle'
 
 const COLOURS = { primary: '#f5f1ea', secondary: '#e7e0d4', tertiary: '#e0a43a' }
 
@@ -180,7 +184,7 @@ describe.skipIf(!hasDatabase)('the design record (as the restro_app role)', () =
       .id as `vn_${string}`
     archivedVenueId = (await prepareVenue(app, tenant, { name: 'Gone', slug: testSlug('gone') }))
       .id as `vn_${string}`
-    await archiveVenue(app, tenant, archivedVenueId, NO_OPEN_PAYMENTS)
+    await prepareDeletedVenue(app, tenant, archivedVenueId, NO_OPEN_PAYMENTS)
     menu = await prepareMenu(app, tenant, venueId)
     const section = newId('nd') as NodeId
     const item = newId('nd') as NodeId

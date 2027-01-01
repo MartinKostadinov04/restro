@@ -1,6 +1,5 @@
 {
   "apply/barsy-venues.ts": [
-    "addVenueFromTillVenue",
     "clearBarsyVenueChoices",
     "mapBarsyVenue",
     "mirrorTillVenueIn",
@@ -9,25 +8,7 @@
     "upsertBarsyVenues",
     "upsertPlaces"
   ],
-  "apply/guest-features.ts": ["setGuestFeatures"],
   "apply/job-runs.ts": ["failStuckJobRuns", "finishJobRun", "startJobRun"],
-  "apply/modules.ts": ["setModules", "setOpenedModules"],
-  "apply/ordering-settings.ts": [
-    "dropAlertRecipientIn",
-    "patchOrderingSettingsIn",
-    "setOrderingSettings"
-  ],
-  "apply/organization.ts": ["recordOrganizationSlug", "renameTenant", "setOrganizationSystems"],
-  "apply/pay-first-settings.ts": ["patchPayFirstSettingsIn"],
-  "apply/paying-settings.ts": ["patchPayingSettingsIn"],
-  "apply/provision.ts": [
-    "provisionMenu",
-    "provisionMenuIn",
-    "provisionTenant",
-    "provisionVenue",
-    "provisionVenueIn",
-    "renameVenueSlug"
-  ],
   "apply/sources.ts": [
     "appendSourceRecords",
     "createIntegration",
@@ -41,11 +22,5 @@
     "storeCachedTree",
     "updateSyncState"
   ],
-  "apply/till-tables.ts": ["mirrorTillTables"],
-  "apply/venue-lifecycle.ts": ["archiveVenue", "renameVenue", "restoreVenue", "unpublishVenue"],
-  "apply/venue-publish-rules.ts": [
-    "setVenueAutoPublishPaused",
-    "setVenuePublishRules",
-    "setVenueSyncSettings"
-  ]
+  "apply/till-tables.ts": ["mirrorTillTables"]
 }
