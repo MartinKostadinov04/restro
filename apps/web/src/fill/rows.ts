@@ -13,6 +13,8 @@ import { z } from 'zod'
 /** What one upload may hold, the rows of both its lists together. A preview and a Save take rows in batches: an action's body is 1 MB. */
 export const FILL_LIMITS = {
   rows: 2000,
+  /** The most columns of a list: Restro's own has fewer than half of them in every language. */
+  columns: 100,
   listBytes: 5 * 1024 * 1024,
   pictures: 500,
   /** The most characters of a name, as renaming by hand takes. */
@@ -80,6 +82,9 @@ export interface FillListItem extends FillRow {
 /** One section as the list prints it, with what it has of ours; `section` is what it is called. */
 export interface FillListSection extends FillRow {
   readonly code: string
+  // The rest is for reading only, as an item's.
+  /** What the section it is in is called; undefined = in none. */
+  readonly inside?: string
   /** Its names in every language, the POS's included: what rows are matched with. */
   readonly names: readonly string[]
 }

@@ -7,7 +7,12 @@ import { listOf } from './columns'
 import { FILL_COLUMNS, type FillTable, JsonList } from './file'
 import { FILL_LIMITS } from './rows'
 
-export type FillRefusal = 'too_big' | 'too_many_rows' | 'unreadable' | 'no_headings'
+export type FillRefusal =
+  | 'too_big'
+  | 'too_many_rows'
+  | 'too_many_columns'
+  | 'unreadable'
+  | 'no_headings'
 
 export type FillRead =
   /** A list of items, of sections, or both: one at least. */
@@ -72,7 +77,9 @@ function readJson(text: string): FillRead {
   const list = JsonList.safeParse(json)
   if (!list.success) return refused('unreadable')
   const tableIn = (rows: z.output<typeof JsonList>['items'] = []) => {
-    const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))]
+    // One over the limit is enough to refuse it, and "" is no heading.
+    const all = new Set(rows.flatMap((row) => Object.keys(row)).filter((key) => key.trim() !== ''))
+    const keys = [...all].slice(0, FILL_LIMITS.columns + 1)
     return tableOf([keys, ...rows.map((row) => keys.map((key) => String(row[key] ?? '')))])
   }
   return within({ items: tableIn(list.data.items), sections: tableIn(list.data.sections) })
@@ -147,7 +154,8 @@ function csvGrid(text: string): string[][] | null {
 
 /**
  * The headings are the first row with text in two cells or more; in a list of one column, the
- * first row with text. A column with no heading and no text is not one.
+ * first row with text. A column with no heading and no text is not one. Of a list with too many
+ * columns only one over the limit is kept, for `within` to refuse it.
  */
 function tableOf(grid: readonly (readonly string[])[]): FillTable | undefined {
   const filled = (row: readonly string[]) => row.filter((cell) => cell.trim() !== '').length
@@ -156,10 +164,13 @@ function tableOf(grid: readonly (readonly string[])[]): FillTable | undefined {
   const headings = grid[at]
   if (headings === undefined) return undefined
   const rows = grid.slice(at + 1).filter((row) => filled(row) > 0)
-  const width = rows.reduce((most, row) => Math.max(most, row.length), headings.length)
-  const columns = Array.from({ length: width }, (_, column) => column).filter((column) =>
-    [headings, ...rows].some((row) => (row[column] ?? '').trim() !== ''),
-  )
+  const withText = new Set<number>()
+  for (const row of [headings, ...rows]) {
+    row.forEach((cell, column) => {
+      if (cell.trim() !== '') withText.add(column)
+    })
+  }
+  const columns = [...withText].sort((a, b) => a - b).slice(0, FILL_LIMITS.columns + 1)
   const cut = (row: readonly string[]) => columns.map((column) => row[column] ?? '')
   return { headings: cut(headings), rows: rows.map(cut) }
 }
@@ -182,6 +193,9 @@ function listsOf(grids: readonly (readonly (readonly string[])[])[]): FillRead {
 function within(tables: { [list in FillListName]?: FillTable | undefined }): FillRead {
   const found = Object.entries(tables).filter(([, table]) => table !== undefined)
   if (found.length === 0) return refused('no_headings')
+  if (found.some(([, table]) => (table?.headings.length ?? 0) > FILL_LIMITS.columns)) {
+    return refused('too_many_columns')
+  }
   const rows = found.reduce((sum, [, table]) => sum + (table?.rows.length ?? 0), 0)
   return rows > FILL_LIMITS.rows
     ? refused('too_many_rows')

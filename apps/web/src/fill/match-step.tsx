@@ -354,9 +354,19 @@ export function MatchStep({
   const { list, refused, sections } = draft
   // A file of sections alone has no table of items.
   const items = draft.table.headings.length > 0
+  const tComposer = useTranslations('composer')
   const asPicked = useMemo(
-    () => list.sections.map(({ code, section, names }) => ({ code, name: section, names })),
-    [list],
+    () =>
+      list.sections.map(({ code, section, names, inside }, at, all) => {
+        const twin = all.some(
+          (one) => one.code !== code && one.section === section && one.inside === inside,
+        )
+        // The section above it tells two of one name apart, else its place in the menu.
+        const place = { n: at + 1, m: all.length }
+        const about = [inside, twin ? tComposer('tagsView.count', place) : undefined]
+        return { code, name: section, names, section: about.filter(Boolean).join(' · ') }
+      }),
+    [list, tComposer],
   )
   const common = { languages: list.languages, refused, source }
 

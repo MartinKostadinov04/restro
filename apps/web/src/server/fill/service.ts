@@ -86,6 +86,8 @@ export interface FillMenuItem extends FillCandidate {
 export interface FillMenuSection extends FillCandidate {
   readonly name: string | undefined
   readonly ownName: LocalizedText
+  /** What the section it is in is called; undefined = in none. */
+  readonly inside: string | undefined
 }
 
 /** The open menu, read once for a whole list or a whole batch of rows. */
@@ -161,15 +163,16 @@ export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
 
   const menuSections: FillMenuSection[] = []
   const sectionsOf = new Map<NodeId, LocalizedText[]>()
-  const visit = (section: ResolvedSection) => {
+  const visit = (section: ResolvedSection, inside?: string) => {
     const title = textsOf(section.fields.title)
     const { names, ownName } = namesOf(section.id, 'title', title)
     const name = pickLocalized(title, main)
-    menuSections.push({ id: section.id, names, name, ownName, sections: [], price: undefined })
+    const found = { id: section.id, names, sections: [], price: undefined }
+    menuSections.push({ ...found, name, ownName, inside })
     for (const id of section.itemIds) sectionsOf.set(id, [...(sectionsOf.get(id) ?? []), title])
-    section.children.forEach(visit)
+    for (const child of section.children) visit(child, name)
   }
-  resolved.sections.forEach(visit)
+  for (const section of resolved.sections) visit(section)
 
   const itemOf = (item: ResolvedItem): FillMenuItem => {
     const shown = textsOf(item.fields.name)
@@ -243,9 +246,10 @@ export function fillListOf(menu: FillMenu): FillList {
       }
     }),
     sections: menu.menuSections.map(
-      ({ id, name, names, ownName }): FillListSection => ({
+      ({ id, name, names, ownName, inside }): FillListSection => ({
         code: id,
         ...(name === undefined ? {} : { section: name }),
+        ...(inside === undefined ? {} : { inside }),
         ...textCells('section_name', ownName, languages),
         names,
       }),

@@ -1,6 +1,7 @@
 // Which item a row of the list is about (D208; spec "Matching a row to an item"). Pure. The code
 // decides, and the name beside it must agree: sorting one column alone in Excel moves every code
-// onto a wrong row. Where two items share the name, the section and the price must leave only this one.
+// onto a wrong row. Where two items share the name, the section and the price must leave only this one;
+// of two sections nothing else in the list tells which, so there the code is enough.
 // Anything less is a suggestion a person ticks, or is left out: a similar name is only ever a
 // suggestion, and there is never a new item.
 import { type FillListName, LOCALES } from '@restro/core'
@@ -24,7 +25,7 @@ export type FillMatch =
   | {
       readonly kind: 'suggested'
       readonly itemId: string
-      /** `namesake`: another item has its name, and the section and the price do not leave only this one. */
+      /** `namesake`: another item (never a section) has its name, and the section and the price do not leave only this one. */
       readonly reason: 'no_known_code' | 'similar_name' | 'name_differs' | 'namesake'
     }
   | { readonly kind: 'left_out'; readonly reason: 'no_name' | 'no_match' | 'several_matches' }
@@ -148,12 +149,12 @@ export function matchRow(
           ...(row.code === undefined ? {} : { code: row.code }),
           ...(row.section === undefined ? {} : { name: row.section }),
         }
-  const first = matchNamed(about, candidates)
+  const first = matchNamed(about, candidates, list)
   if (first.kind !== 'left_out' || first.reason !== 'no_name') return first
   const kind = list === 'items' ? 'menu_name' : 'section_name'
   const matches = LOCALES.flatMap((locale) => {
     const name = row[`${kind}.${locale}`]
-    return name === undefined ? [] : [matchNamed({ ...about, name }, candidates)]
+    return name === undefined ? [] : [matchNamed({ ...about, name }, candidates, list)]
   })
   for (const reason of ['no_known_code', 'similar_name'] as const) {
     const found = matches.filter((match) => match.kind === 'suggested' && match.reason === reason)
@@ -168,7 +169,7 @@ export function matchRow(
   )
 }
 
-function matchNamed(row: FillRow, items: readonly FillCandidate[]): FillMatch {
+function matchNamed(row: FillRow, items: readonly FillCandidate[], list: FillListName): FillMatch {
   const { byId, byName, facts, sections } = indexOf(items)
   const name = fold(row.name ?? '')
   const namesakes = byName.get(name) ?? []
@@ -195,7 +196,7 @@ function matchNamed(row: FillRow, items: readonly FillCandidate[]): FillMatch {
       reason,
     })
     if (name !== '' && !namesakes.includes(coded)) return suggest('name_differs')
-    if (namesakes.length > 1) {
+    if (namesakes.length > 1 && list === 'items') {
       const [only, ...others] = namesakes.filter((item) => fits(item, price))
       if (only !== coded || others.length > 0) return suggest('namesake')
     }

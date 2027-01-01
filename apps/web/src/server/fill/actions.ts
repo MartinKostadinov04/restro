@@ -2,7 +2,7 @@
 
 // "Fill in from a file" (D208), the server actions: who may ask, what they may send, then the
 // service. The item sheet's own checks (../item-sheet/actions), for a whole menu instead of one
-// item: an owner or admin on their own sign-in who may open this venue's Studio.
+// item: whoever may fill in from a file at this venue and open its Studio.
 //
 // Pictures go up through the upload route; here the browser only asks which are stored already, and
 // which have their phone sizes.

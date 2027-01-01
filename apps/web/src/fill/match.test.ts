@@ -80,6 +80,16 @@ describe('a row whose code is on the menu', () => {
     expect(matchRow(row, twins)).toEqual(suggested('nd_one', 'namesake'))
   })
 
+  it('a section is certain by its code, though another has its name: nothing else tells them apart', () => {
+    const twins = ['nd_one', 'nd_two'].map((id) => item(id, ['Вино']))
+    const row = { code: 'nd_two', section: 'Вино' }
+    expect(matchRow(row, twins, 'sections')).toEqual({ kind: 'matched', itemId: 'nd_two' })
+    expect(matchRow({ ...row, section: 'Бира' }, twins, 'sections')).toEqual(
+      suggested('nd_two', 'name_differs'),
+    )
+    expect(matchRow({ section: 'Вино' }, twins, 'sections')).toEqual(leftOut('several_matches'))
+  })
+
   it('is only a suggestion when the name is another: one column was sorted alone in Excel', () => {
     // The codes moved up by one; the names, and the texts beside them, stayed.
     const names = ['Лимонада', 'Супа', 'Торта']

@@ -27,13 +27,13 @@ export function Undo({
   const status = state?.status
   const over = status === 'done' || status === 'already'
   const said = useRef<HTMLParagraphElement>(null)
-  // The button goes when there is nothing left to undo: the focus it had goes to what was done.
+  // The button goes when there is nothing left this person may undo: the focus it had goes to what was done.
   useEffect(() => {
     if (over && document.activeElement === document.body) said.current?.focus()
   }, [over])
   const named = (left: UndoState['left'] | undefined) =>
-    [...(left?.values() ?? [])].filter((name) => name !== undefined)
-  const names = named(state?.left)
+    [...(left ?? [])].filter(([, name]) => name !== undefined)
+  const names = named(state?.left).map(([, name]) => name)
   const notAllowed = named(state?.notAllowed)
   const { restored = 0, restoredSections = 0 } = state ?? {}
   // The sections after the items, or alone when no item came back.
@@ -74,8 +74,8 @@ export function Undo({
       ) : null}
       {status === 'running'
         ? null
-        : notAllowed.map((name) => (
-            <p key={name} className="text-sm [overflow-wrap:anywhere]">
+        : notAllowed.map(([itemId, name]) => (
+            <p key={itemId} className="text-sm [overflow-wrap:anywhere]">
               {name}: {t('notAllowed')}
             </p>
           ))}

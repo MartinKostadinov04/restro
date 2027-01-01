@@ -1,5 +1,5 @@
 // Who may ask for the list, the preview, Save and Undo of "Fill in from a file" (D208), on a real
-// Postgres as restro_app, through the real actions: an owner or admin on their own sign-in. Another
+// Postgres as restro_app, through the real actions: whoever holds the permission for it. Another
 // organisation's owner and the shared tablet are attacked with every action (`../security`).
 import { JOB_NAMES, newId } from '@restro/core'
 import { roleRows } from '@restro/core/role-rows-testing'

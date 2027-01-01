@@ -286,7 +286,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         names: ['Напитки', 'Drinks', 'Boissons'],
         'section_name.fr_FR': 'Boissons',
       },
-      { code: mineral, section: 'Минерални', names: ['Минерални'] },
+      { code: mineral, section: 'Минерални', names: ['Минерални'], inside: 'Напитки' },
       { code: bottles, section: 'Бутилки', names: ['Бутилки'] },
     ])
   })
@@ -329,7 +329,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
           replace: true,
         }),
       ),
-      ...sections.map(({ names: _names, ...cells }) => ({
+      ...sections.map(({ names: _names, inside: _inside, ...cells }) => ({
         // Without a name of ours a row of a section has nothing to fill in, and is not sent.
         cells: { 'section_name.bg_BG': '', ...cells },
         replace: true,

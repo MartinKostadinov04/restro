@@ -273,6 +273,20 @@ describe('a CSV as it comes', () => {
     expect(await reason(rows(FILL_LIMITS.rows))).toBe('read')
     expect(await reason(rows(FILL_LIMITS.rows + 1))).toBe('too_many_rows')
     expect(await reason(new Uint8Array(FILL_LIMITS.listBytes + 1))).toBe('too_big')
+    const wide = (count: number) => Array.from({ length: count }, (_, at) => `c${at}`)
+    const csv = (count: number) => utf8(`${wide(count).join(';')}\n${wide(count).join(';')}\n`)
+    const json = (count: number) => {
+      const items = [Object.fromEntries(wide(count).map((key) => [key, 'a']))]
+      return utf8(JSON.stringify({ format: 'restro-fill', version: 1, items }))
+    }
+    for (const list of [csv, json]) {
+      expect(await reason(list(FILL_LIMITS.columns))).toBe('read')
+      expect(await reason(list(FILL_LIMITS.columns + 1))).toBe('too_many_columns')
+    }
+    // Columns with nothing in them are none, however many a spreadsheet kept.
+    expect(await reason(utf8(`name;portion${';'.repeat(500)}\na;b${';'.repeat(500)}\n`))).toBe(
+      'read',
+    )
     expect(await reason(utf8(''))).toBe('no_headings')
     expect(await reason(utf8(';;\r\n \r\n'))).toBe('no_headings')
     for (const broken of [

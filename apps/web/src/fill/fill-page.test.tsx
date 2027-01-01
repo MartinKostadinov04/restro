@@ -695,6 +695,33 @@ describe('names, alcohol % and sections', () => {
     expect(await screen.findByText('1 item is back as it was. Undone · 2 sections')).toBeTruthy()
   })
 
+  it('tells two sections of one name apart: by the one above, else by the place', async () => {
+    const section = (code: string, name: string, inside?: string) => ({
+      code,
+      section: name,
+      names: [name],
+      ...(inside === undefined ? {} : { inside }),
+    })
+    current = {
+      ...list(),
+      sections: [
+        section('nd_drinks', 'Drinks'),
+        section('nd_wine', 'Wine', 'Drinks'),
+        section('nd_wine2', 'Wine'),
+        section('nd_wine3', 'Wine'),
+      ],
+    }
+    actions.loadFillListAction.mockResolvedValue({ ok: true, list: current, stored: [] })
+    const user = userEvent.setup()
+    renderWithIntl(<FillPage {...PROPS} />)
+    await give(user, [csv(['Section,Section BG', 'Wine,Вино'])])
+    const rows = within(await screen.findByTestId('fill-section-rows'))
+    expect(rows.getByText('To choose: 1')).toBeTruthy()
+    await user.click(rows.getByRole('button', { name: /^Wine/ }))
+    const options = (await screen.findAllByRole('option')).map((one) => one.textContent)
+    expect(options).toEqual(['Not used', 'Drinks', 'WineDrinks', 'Wine3 of 4', 'Wine4 of 4'])
+  })
+
   it('takes a list of sections alone, without an item to show', async () => {
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
@@ -766,6 +793,30 @@ describe('without a permission', () => {
     await screen.findByText('1 item is back as it was.')
     expect(screen.getAllByText(`Cake: ${REFUSED}`)).toHaveLength(2)
     expect(screen.queryByText(/Changed since/)).toBeNull()
+  })
+
+  it('two items of one name left by an Undo are two lines', async () => {
+    const left = ['nd_cake', 'nd_soup'].map((itemId) => ({
+      itemId,
+      fieldKey: 'name',
+      reason: 'not_allowed',
+      name: 'Cake',
+    }))
+    const warned = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    actions.undoFillRunAction.mockResolvedValue({
+      ok: true,
+      restored: 1,
+      restoredSections: 0,
+      left,
+      next: null,
+    })
+    const user = await open(FILE)
+    await toStep3(user)
+    await user.click(button('Save'))
+    await user.click(await screen.findByRole('button', { name: 'Undo' }))
+    expect(await screen.findAllByText(`Cake: ${REFUSED}`)).toHaveLength(2)
+    expect(warned).not.toHaveBeenCalled()
+    warned.mockRestore()
   })
 })
 
