@@ -557,14 +557,14 @@ export async function spotsOfReservation(
 export function nightWritable(
   stx: {
     readonly serviceDate: string
-    readonly permissions: ReadonlySet<Permission>
+    may(key: 'bookings.past_night'): boolean
   },
   serviceDate: string,
   settings: Pick<ReservationSettings, 'editPastNights'>,
 ): ReservationRefusal | null {
   if (serviceDate >= stx.serviceDate) return null
   if (!settings.editPastNights) return 'night_passed'
-  return stx.permissions.has('reservations.edit_past') ? null : 'past_night_denied'
+  return stx.may('bookings.past_night') ? null : 'past_night_denied'
 }
 
 /** The settings and the night's record, with the night's own writability decided. */

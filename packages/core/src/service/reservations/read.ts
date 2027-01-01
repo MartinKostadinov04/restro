@@ -41,6 +41,7 @@ import { type CardsStopped, hasPaymentAccount, readPayingNow } from '../paying-p
 import { becauseOf, type PaymentBecause } from '../payment-because'
 import { answeredLate, type PaymentLookKind, paymentLook } from '../payment-look'
 import { NOT_ENDED_KIND, TEAM_TOLD_KIND } from '../payment-trace'
+import { PERMISSION_KEYS, PERMISSION_LIST, type VenueKey } from '../../access'
 import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
 import { type ReservationMoneyRead, readMoney } from './money'
@@ -93,6 +94,8 @@ export const LISTED_NIGHTS = 120
 export interface ReservationAccess {
   readonly venue: Reader['venue']
   readonly permissions: readonly Permission[]
+  /** What they hold of the reservations' own permissions (D212): what a screen offers. */
+  readonly keys: readonly VenueKey[]
   /** A shared device's own account: a person's PIN names who writes (D141). */
   readonly device: boolean
   /** The venue's current service day (D45). */
@@ -424,7 +427,7 @@ export async function openReservations(
 > {
   const opened = await open(tx, input)
   if (!opened.ok) return opened
-  if (!opened.reader.held.has('reservations.tonight')) {
+  if (!opened.reader.may('bookings.see')) {
     return { ok: false, code: 'permission_denied' }
   }
   const [settings] = await tx
@@ -455,6 +458,11 @@ export async function cardsStoppedNow(
   return (await readPayingNow(tx, opened.reader.venue.id))?.cardsStopped ?? null
 }
 
+/** Every permission of the reservations area, as the list has them. */
+const RESERVATION_KEYS = PERMISSION_KEYS.filter(
+  (key): key is VenueKey => PERMISSION_LIST[key].area === 'reservations',
+)
+
 /** The actor's access, as both night reads and the plan read (#327) hand it to a screen. */
 export const accessOf = (
   reader: Reader,
@@ -463,6 +471,7 @@ export const accessOf = (
 ): ReservationAccess => ({
   venue: reader.venue,
   permissions: [...reader.held],
+  keys: RESERVATION_KEYS.filter((key) => reader.may(key)),
   device: reader.device,
   today: reader.today,
   editPastNights,
@@ -690,7 +699,7 @@ export async function readReservationNight(
     // that were taken out of the book, for whoever can bring one back. A shared device is offered
     // them too — the PIN names the person, and the write decides.
     const binned =
-      reader.held.has('reservations.manage') || reader.device
+      reader.may('bookings.delete_any') || reader.device
         ? await tx
             .select(nightColumns)
             .from(reservations)
@@ -735,7 +744,7 @@ export async function readReservationNight(
     const writable =
       settings === undefined
         ? 'settings_missing'
-        : nightWritable({ serviceDate: reader.today, permissions: reader.held }, day, settings)
+        : nightWritable({ serviceDate: reader.today, may: reader.may }, day, settings)
 
     const days = await tx
       .selectDistinct({ day: reservations.serviceDate })

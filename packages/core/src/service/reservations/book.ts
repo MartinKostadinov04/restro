@@ -895,7 +895,7 @@ export async function deleteReservation(
   if (!open.ok) return refuse(open.code)
   const { reservation } = open
   if (reservation.kind === 'block') return refuse('kind_not_allowed')
-  if (!stx.permissions.has('reservations.manage')) {
+  if (!stx.may('bookings.delete_any')) {
     const me = await staffMemberOf(stx)
     if (me === null || reservation.madeBy !== me) return refuse('permission_denied')
   }

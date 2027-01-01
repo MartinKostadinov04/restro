@@ -28,6 +28,7 @@ import {
 } from '../../access/closed'
 import { readModules } from '../../modules'
 import { isFreshSignIn, type ServiceActor } from '../context'
+import { fallOf, type PinFallAction, readPinActions } from '../reservations/pin-fall'
 import { type ActorFacts, factsOf, type ReadOnly } from './facts'
 
 /** One reason a check says no. */
@@ -79,6 +80,55 @@ export interface StandingInput {
   readonly now?: Date
   /** What the same request has already read of the actor. A write never passes it. */
   readonly facts?: ActorFacts | undefined
+  /**
+   * A reservation action the venue may move between a tap and a PIN (D141), and what it asks: where
+   * the venue has it on one tap, a shared tablet may do it with nobody named.
+   */
+  readonly movable?:
+    | {
+        readonly venueId: string
+        readonly action: PinFallAction
+        readonly keys: readonly PermissionKey[]
+      }
+    | undefined
+  /** On a shared tablet with a PIN, ask only the person's roles, not what the tablet may too. */
+  readonly rolesOnly?: boolean
+}
+
+/**
+ * What working tonight's reservations gave a tablet with nobody named, all of it together: a tablet
+ * whose role holds these takes the booking book too where the venue put that on one tap.
+ */
+const DOOR: readonly PermissionKey[] = [
+  'bookings.see',
+  'bookings.arrive',
+  'bookings.no_show',
+  'bookings.tables',
+  'bookings.waiting',
+  'booking_money.till',
+  'guests.see',
+]
+/** The booking book's actions that were part of it, at a PIN unless the venue moves them. */
+const WITH_THE_DOOR: ReadonlySet<PermissionKey> = new Set([
+  'bookings.take',
+  'bookings.edit',
+  'bookings.cancel',
+  'bookings.online',
+])
+
+/** The asked keys a tablet holding `tabletKeys` may use with nobody named, the venue's tap given. */
+async function onOneTapOf(
+  tx: ReadOnly,
+  movable: NonNullable<StandingInput['movable']>,
+  tabletKeys: readonly string[],
+): Promise<ReadonlySet<PermissionKey>> {
+  const fall = fallOf(await readPinActions(tx, movable.venueId), movable.action)
+  if (fall !== 'tap') return new Set()
+  const held = new Set(tabletKeys)
+  const door = DOOR.every((key) => held.has(key))
+  return new Set(
+    movable.keys.filter((key) => held.has(key) || (door && WITH_THE_DOOR.has(key))),
+  )
 }
 
 async function liveVenues(tx: ReadOnly): Promise<AccessVenue[]> {
@@ -233,7 +283,11 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
           tenantId,
           venues: places,
           roles,
-          wayIn: { way: 'tablet_pin', venueId: tablet.venueId, keys: tablet.keys },
+          wayIn: {
+            way: 'tablet_pin',
+            venueId: tablet.venueId,
+            keys: input.rolesOnly === true ? [] : tablet.keys,
+          },
           who: { kind: 'person', staffMemberId: person.id, userId: person.userId },
         },
         fresh,
@@ -251,6 +305,9 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
             venues: places,
             roles: [],
             wayIn: { way: 'tablet', venueId: tablet.venueId, keys: tablet.keys },
+            ...(input.movable?.venueId === tablet.venueId
+              ? { onOneTap: await onOneTapOf(tx, input.movable, tablet.keys) }
+              : {}),
             who: { kind: 'person', staffMemberId: null, userId },
           },
           fresh,

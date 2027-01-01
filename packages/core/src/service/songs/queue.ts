@@ -72,6 +72,10 @@ async function isDjsToMark(stx: ServiceTx, request: SongRequest): Promise<boolea
   return request.status !== 'waiting' || (await standsNow(stx, request.id))
 }
 
+/** Reading a greeting out is its own permission; playing a song is the other. */
+const permissionToPlay = ({ kind }: { readonly kind: string }) =>
+  kind === 'greeting' ? ('songs.greeting' as const) : ('songs.play' as const)
+
 /**
  * Marks a request played: the one command in the feature that can lead to money being taken. On a
  * greeting it is the said-mark, and the whole of its hold is what it takes (D203).
@@ -83,6 +87,7 @@ export async function markSongPlayed(
   const locked = await lockRequestOnItsNight(stx, command.songRequestId)
   if ('refusal' in locked) return refuse(locked.refusal)
   const { night, request } = locked
+  if (!stx.may(permissionToPlay(request))) return refuse('permission_denied')
   // A repeat finds it done and says so, with the time the undo window still has to run.
   if (request.status === 'played') {
     return accepted(null, { details: { songRequestId: request.id, status: 'played' } })
@@ -189,6 +194,7 @@ export async function undoSongMark(
   const locked = await lockRequestOnItsNight(stx, command.songRequestId)
   if ('refusal' in locked) return refuse(locked.refusal)
   const { night, request } = locked
+  if (!stx.may(permissionToPlay(request))) return refuse('permission_denied')
   if (request.status !== 'played' || request.markedAt === null) return refuse('not_marked')
   const now = await stx.dbNow()
   if (now.getTime() - request.markedAt.getTime() >= MARK_UNDO_MS) {

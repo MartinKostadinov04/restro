@@ -139,7 +139,7 @@ export async function privateListOwner(
   if (input.actor.kind !== 'user' || reader.device) {
     return { ok: false, code: 'own_sign_in_required' }
   }
-  if (!reader.held.has('settings.guests')) return { ok: false, code: 'permission_denied' }
+  if (!reader.may('guests.notes_see')) return { ok: false, code: 'permission_denied' }
   const [settings] = await tx
     .select({ privateNotesOn: reservationSettings.privateNotesOn })
     .from(reservationSettings)
@@ -205,6 +205,7 @@ export async function readGuestList(
   return withTenant(pool, input.tenantId, async (tx) => {
     const opened = await openReservations(tx, input)
     if (!opened.ok) return opened
+    if (!opened.reader.may('guests.see')) return { ok: false, code: 'permission_denied' } as const
     const { reader } = opened
     const rows = await tx
       .select({
@@ -261,6 +262,7 @@ export async function readGuestSuggestions(
   return withTenant(pool, input.tenantId, async (tx) => {
     const opened = await openReservations(tx, input)
     if (!opened.ok) return opened
+    if (!opened.reader.may('guests.see')) return { ok: false, code: 'permission_denied' } as const
     const typed = input.query.trim()
     const digits = typed.replace(/[^0-9]/g, '')
     if (typed.length < SUGGEST_AFTER) return { ok: true, suggestions: [] } as const
@@ -297,6 +299,7 @@ export async function readGuestCard(
   return withTenant(pool, input.tenantId, async (tx) => {
     const opened = await openReservations(tx, input)
     if (!opened.ok) return opened
+    if (!opened.reader.may('guests.see')) return { ok: false, code: 'permission_denied' } as const
     const { reader } = opened
     const access = accessOf(reader, opened.editPastNights, opened.phoneRequired)
     const [guest] = await tx

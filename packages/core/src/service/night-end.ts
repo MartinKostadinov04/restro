@@ -219,7 +219,7 @@ export async function readNightEndPreview(
     const opened = await open(tx, input)
     if (!opened.ok) return opened
     const { reader } = opened
-    if (!reader.held.has('reservations.end_night') && !reader.device) {
+    if (!reader.may('bookings.end_night') && !reader.device) {
       return { ok: false, code: 'permission_denied' }
     }
     const [venue] = await tx.select().from(venues).where(eq(venues.id, reader.venue.id))

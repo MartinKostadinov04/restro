@@ -205,7 +205,7 @@ export async function readArrivalChecks(
     const night =
       settings === undefined
         ? ('settings_missing' as const)
-        : nightWritable({ serviceDate: reader.today, permissions: reader.held }, day, settings)
+        : nightWritable({ serviceDate: reader.today, may: reader.may }, day, settings)
 
     // The spots this advice is about: the ones tapped, else the party's own. A party is read only
     // within the venue the reader opened: an id from another venue of the organization gives
@@ -360,7 +360,7 @@ export async function readTablesTonight(
     const opened = await open(tx, input)
     if (!opened.ok) return opened
     const { reader } = opened
-    if (!reader.held.has('reservations.tonight') && !reader.held.has('tables.open_close')) {
+    if (!reader.may('bookings.see') && !reader.held.has('tables.open_close')) {
       return { ok: false, code: 'permission_denied' } as const
     }
     const now = input.now ?? new Date()

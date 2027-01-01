@@ -52,9 +52,11 @@ import {
 } from 'drizzle-orm'
 
 import { offSaleOf, soldOutTonightOf } from '../apply/sold-out'
+import type { VenueKey, Where } from '../access'
 import { type LocalizedText, LocalizedTextSchema } from '../locales'
 import { serviceDate } from '../service-day'
 import type { ActorFacts } from './access/facts'
+import { standingIn } from './access/standing'
 import { TEAM_ALERT_KINDS } from './alert-rules'
 import { type FailureView, failureOfLogDetails, failureView } from './connection-diagnosis'
 import type { ServiceActor } from './context'
@@ -136,6 +138,8 @@ export interface Reader {
     readonly currency: string
   }
   readonly held: ReadonlySet<Permission>
+  /** Whether they hold this permission of the new list here (D212). */
+  may(key: VenueKey): boolean
   /** A shared device's own account: a person's PIN names who answers (D122 §7). */
   readonly device: boolean
   /** Restro's team: only they read the team's own alerts in the Log (D122 §7). */
@@ -201,6 +205,13 @@ export async function open(tx: ReadTx, input: ReadInput): Promise<Opened> {
   if (!grants.ok) return { ok: false, code: grants.code }
   const held = grants.permissions
   if (!grants.reads) return { ok: false, code: 'permission_denied' }
+  const { access } = await standingIn(tx, {
+    tenantId: input.tenantId,
+    actor: input.actor,
+    facts: input.facts,
+    rolesOnly: true,
+  })
+  const may = (key: VenueKey) => access.holds(key, { venueId: venue.id } as Where<VenueKey>)
   return {
     ok: true,
     reader: {
@@ -212,6 +223,7 @@ export async function open(tx: ReadTx, input: ReadInput): Promise<Opened> {
         currency: venue.currency,
       },
       held,
+      may,
       device: grants.device === true,
       operator: input.actor.kind === 'operator',
       today: serviceDate(input.now ?? new Date(), venue.timezone, venue.serviceDayEndsAt),

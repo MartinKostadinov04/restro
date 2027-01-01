@@ -154,7 +154,7 @@ export async function readBookingChecks(
       settings === undefined
         ? ('settings_missing' as const)
         : nightWritable(
-            { serviceDate: reader.today, permissions: reader.held },
+            { serviceDate: reader.today, may: reader.may },
             input.day,
             settings,
           )
