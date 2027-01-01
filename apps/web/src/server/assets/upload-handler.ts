@@ -10,6 +10,7 @@ import { type Actor, MAX_IMAGE_BYTES } from '@restro/core'
 import type { Authority } from '@restro/core/apply'
 import type { DbPool } from '@restro/db'
 
+import type { Refusal } from '../action'
 import { logError } from '../log'
 import { refusedPermission } from '../menu-authority'
 import { storeImage, UploadError } from './upload'
@@ -30,6 +31,14 @@ export type UploadFailure =
   | 'dimensions'
   | 'server_error'
 
+/** The picture's answer to a refusal before its body is read, by what the person can do. */
+export function refusedUpload(why: readonly Refusal[]): Response {
+  if (why.includes('failed')) return failure('server_error')
+  if (why.includes('not_signed_in')) return failure('unauthorized')
+  // The menu's pictures need the person's own sign-in, never a shared device (RR-85).
+  return failure(why.includes('own_sign_in_required') ? 'own_sign_in' : 'not_allowed')
+}
+
 const STATUS: Record<UploadFailure, number> = {
   unauthorized: 401,
   bad_origin: 403,
@@ -44,7 +53,7 @@ const STATUS: Record<UploadFailure, number> = {
   server_error: 500,
 }
 
-function failure(code: UploadFailure): Response {
+export function failure(code: UploadFailure): Response {
   return Response.json({ error: code }, { status: STATUS[code] })
 }
 
@@ -88,12 +97,8 @@ export async function readBodyLimited(request: Request, limit: number): Promise<
 }
 
 export interface UploadDependencies {
-  /** The tenant of the signed-in person, or null when nobody is signed in. */
-  readonly tenantId: () => Promise<string | null>
-  /** Whether this sign-in is a shared device: the menu's photos need the person's own (RR-85). */
-  readonly sharedDevice: (tenantId: string) => Promise<boolean>
-  /** Whether the account holds, at some venue, a permission that uses pictures (D212). */
-  readonly editsMenu: () => boolean | Promise<boolean>
+  /** The organisation of the signed-in person. */
+  readonly tenantId: string
   /** Who uploads, as the record names them, and what core asks whether they may. */
   readonly author: (
     tenantId: string,
@@ -107,14 +112,12 @@ export interface UploadDependencies {
   readonly queueVariants?: (tenantId: string, assetId: string) => Promise<unknown>
 }
 
-/** Handles `POST` of a multipart form with one image in the field `file`. */
+/**
+ * Handles `POST` of a multipart form with one image in the field `file`, for somebody the route let
+ * through.
+ */
 export async function handleUpload(request: Request, deps: UploadDependencies): Promise<Response> {
-  const tenantId = await deps.tenantId()
-  if (tenantId === null) return failure('unauthorized')
-  if (!isSameOrigin(request)) return failure('bad_origin')
-  if (!(await deps.editsMenu())) return failure('not_allowed')
-  if (await deps.sharedDevice(tenantId)) return failure('own_sign_in')
-
+  const { tenantId } = deps
   const contentType = request.headers.get('content-type') ?? ''
   if (!contentType.toLowerCase().startsWith('multipart/form-data')) return failure('no_file')
   const body = await readBodyLimited(request, MAX_IMAGE_BYTES + MULTIPART_OVERHEAD)

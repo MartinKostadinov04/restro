@@ -2,12 +2,14 @@
 // An earlier night's open payment question on today's end of night (#220): the view carries the
 // night it was asked on (`earlier`), a question of tonight carries none, and the row draws the
 // words "From the night of {date}" (`m_earlier`) for the one and not the other.
+import { shippedRole } from '@restro/core'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { Frame } from '@/server/tonight/night-view'
 import { paymentsView } from '@/server/tonight/payment-view'
+import { canOf } from '@/service/tonight-asks'
 import { renderWithIntl } from '@/test-utils'
 
 import { ActionRowItem } from './action-rows'
@@ -111,16 +113,7 @@ describe("an earlier night's question on today's end of night", () => {
       source: 'Till',
       currency: 'EUR',
       device: false,
-      can: {
-        openClose: false,
-        resume: false,
-        pause: false,
-        lift: false,
-        answer: true,
-        soldOut: true,
-        followUp: true,
-        endNight: false,
-      },
+      can: canOf(shippedRole('manager').permissions),
     }
     renderWithIntl(
       <RunProvider>

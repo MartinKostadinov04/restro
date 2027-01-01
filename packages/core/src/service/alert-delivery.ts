@@ -23,6 +23,7 @@
 //   itself gets its resolved message instead).
 
 import { z } from 'zod'
+import type { VenueKey } from '../access'
 
 import { type KindRule, ruleOf, type ServiceHoursWindow } from './alert-rules'
 
@@ -171,8 +172,8 @@ export interface DeliveryStep {
   readonly receiver: Receiver
   readonly step: Step
   readonly alertIds: readonly string[]
-  /** Push only: just the venue's owners get it. */
-  readonly ownersOnly: boolean
+  /** Push only: the permission it asks in place of its kind's own; null: the kind's. */
+  readonly asks: VenueKey | null
 }
 
 /** What to do now. */
@@ -209,19 +210,19 @@ export function planDelivery(input: PlanInput): DeliveryPlan {
       const stateOf = (alert: PlannedAlert) => alert.delivery[receiver]
       const open = ofKind.filter((alert) => alert.doneAt === null)
       const speaking = rule.outsideServiceHours || window.inService
-      // A kind for the owners only (money, #111) keeps every message to them.
+      // A kind whose phones ask a permission of their own (money, #111) keeps it for every message.
       const add = (
         step: Step,
         group: readonly PlannedAlert[],
-        ownersOnly = forReceiver.ownersOnly ?? false,
+        asks: VenueKey | null = forReceiver.asks ?? null,
       ) => {
         if (group.length === 0) return
         if (receiver === 'venueTelegram') {
           for (const alert of group) {
-            steps.push({ receiver, step, alertIds: [alert.id], ownersOnly: false })
+            steps.push({ receiver, step, alertIds: [alert.id], asks: null })
           }
         } else {
-          steps.push({ receiver, step, alertIds: group.map((alert) => alert.id), ownersOnly })
+          steps.push({ receiver, step, alertIds: group.map((alert) => alert.id), asks })
         }
       }
 
@@ -277,7 +278,7 @@ export function planDelivery(input: PlanInput): DeliveryPlan {
             state.count - 1 < reminder.max && Date.parse(state.lastAt) + reminder.afterMs <= nowMs
           )
         })
-        add('reminder', due, reminder.ownersOnly || (forReceiver.ownersOnly ?? false))
+        add('reminder', due, reminder.asks ?? forReceiver.asks ?? null)
       }
 
       // Told it ended, once it has stayed over.

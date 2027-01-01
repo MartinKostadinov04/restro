@@ -54,7 +54,8 @@ const doors = [...serverActions(), ...routes()].flatMap((door) => {
           door,
           permission: says.permission,
           act: says.act,
-          alternative: says.alternative,
+          alternatives: [says.alternative ?? []].flat(),
+          anywhere: says.anywhere === true,
         },
       ]
     : []
@@ -88,7 +89,8 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
 
   // A check that does not apply to a door is not declared for it, so a skipped test in this file
   // always means one that should have run.
-  describe.each(doors)('$name ($permission)', ({ name, door, permission, act, alternative }) => {
+  describe.each(doors)('$name ($permission)', (asks) => {
+    const { name, door, permission, act, alternatives, anywhere } = asks
     const { place } = PERMISSION_LIST[permission]
     // An action of the permission with a sign-in level of its own asks that one.
     const { signIn } = act === undefined ? PERMISSION_LIST[permission] : ACTION_SIGN_IN[act]
@@ -164,7 +166,7 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
     }
 
     it('refuses somebody with every permission but its own', async () => {
-      const others = GIVEN.filter((key) => key !== permission && key !== alternative)
+      const others = GIVEN.filter((key) => key !== permission && !alternatives.includes(key))
       await allRefused(await answers(member(others)), 'not_allowed')
     })
 
@@ -176,15 +178,34 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
       expect((await answers(only)).map(({ said }) => said)).toEqual(owners)
     })
 
-    if (alternative !== undefined) {
-      it('lets in somebody with only the other one', async () => {
-        const only = member([...withNeeds(alternative as PermissionKey)])
+    for (const alternative of alternatives) {
+      it(`lets in somebody with only the other one (${alternative})`, async () => {
+        const only = member([...withNeeds(alternative)])
         const owners = (await answers(null)).map(({ said }) => said)
         expect((await answers(only)).map(({ said }) => said)).toEqual(owners)
       })
+
+      if (PERMISSION_LIST[alternative].signIn === 'fresh') {
+        it(`asks somebody with only ${alternative} to sign in again, not for another role`, async () => {
+          const earlier = member([...withNeeds(alternative)], {
+            wayIn: { way: 'session', fresh: false },
+          })
+          const got = (await answers(earlier)).map(({ said }) => said)
+          const { said } = await refusal('sign_in_again')
+          expect(said).not.toBe((await refusal('not_allowed')).said)
+          expect(got).toEqual(got.map(() => said))
+        })
+      }
     }
 
-    if (place === 'venue') {
+    if (anywhere) {
+      it('lets in somebody who has it at one venue alone', async () => {
+        const [, other] = insider().world.venues
+        const owners = (await answers(null)).map(({ said }) => said)
+        const there = await answers(member([...withNeeds(permission)], { at: other.id }))
+        expect(there.map(({ said }) => said)).toEqual(owners)
+      })
+    } else if (place === 'venue') {
       it('refuses somebody who has it at another venue', async () => {
         const [, other] = insider().world.venues
         const elsewhere = member([...withNeeds(permission)], { at: other.id })
@@ -192,17 +213,19 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
       })
     }
 
-    it('refuses the owner of another organisation', async () => {
-      const { world: theirs, drawnIn } = insider()
-      const stranger = { ...somebody('another organisation'), world: theirs, drawnIn }
-      // An owner holds every permission an organisation can, only not here; Restro's own they never do.
-      const why: Record<typeof place, Refusal[]> = {
-        org: ['other_organization'],
-        venue: ['venue_missing'],
-        restro: ['venue_missing', 'not_allowed'],
-      }
-      await allRefused(await answers(null, stranger), ...why[place])
-    })
+    // What belongs to no venue is asked of the person's own organisation: no other can be named.
+    if (!anywhere)
+      it('refuses the owner of another organisation', async () => {
+        const { world: theirs, drawnIn } = insider()
+        const stranger = { ...somebody('another organisation'), world: theirs, drawnIn }
+        // An owner holds every permission an organisation can, only not here; Restro's own they never do.
+        const why: Record<typeof place, Refusal[]> = {
+          org: ['other_organization'],
+          venue: ['venue_missing'],
+          restro: ['venue_missing', 'not_allowed'],
+        }
+        await allRefused(await answers(null, stranger), ...why[place])
+      })
 
     if (signIn !== 'tap') {
       it('refuses a weaker sign-in', async () => {

@@ -207,9 +207,12 @@ describe.skipIf(!hasDatabase)('alerts (as the restro_app role)', () => {
     })
 
     it('refuses an alert whose own permission the person lacks', async () => {
-      const id = await seed('order_unconfirmed', { permission: 'money.follow_up' })
+      const id = await seed('payment_refund_alarm')
       const { result } = await done(id, user(answererId))
       expect(result).toMatchObject({ status: 'refused', code: 'permission_denied' })
+      // Whatever its row was raised with: only its kind says whose it is.
+      const calls = await seed('order_unconfirmed', { permission: 'money.follow_up' })
+      expect((await done(calls, user(answererId))).result.status).toBe('accepted')
     })
 
     it('keeps the Restro team’s alerts for an operator', async () => {

@@ -91,6 +91,8 @@ const PAYMENT = 'py_0123456789ABCDEFGHIJKL'
 const ALERT = 'al_0123456789ABCDEFGHIJKL'
 
 afterEach(() => {
+  inTheWay.why = []
+  inTheWay.asked = []
   team.on = false
   runTableCommand.mockReset()
   queuePaymentStep.mockReset()
@@ -196,7 +198,7 @@ describe('acknowledging an alert (Moved back, Seen, Sorted)', () => {
   })
 
   it('sends no command for a venue the organisation cannot see', async () => {
-    getVenue.mockResolvedValueOnce(null)
+    inTheWay.why = ['venue_missing']
     expect(await doneAlertAction({ venueId: VENUE, alertId: ALERT })).toEqual({
       ok: false,
       error: 'venue_missing',
@@ -477,11 +479,6 @@ describe('answers about a refund (#1290)', () => {
   const on = { venueId: VENUE, refundId: REFUND }
   const sent = () => runTableCommand.mock.calls.map((call) => call[1])
 
-  afterEach(() => {
-    inTheWay.why = []
-    inTheWay.asked = []
-  })
-
   it('sends each answer, each Undo with its token, and never a refund', async () => {
     runTableCommand.mockResolvedValue({ ok: true, details: { refundId: REFUND } })
     await answerRefundAction({ ...on, answer: 'refunded' })
@@ -589,8 +586,8 @@ describe('answers about a refund (#1290)', () => {
 })
 
 describe('a venue the organisation cannot see (the `venue_missing` guard, RR-42)', () => {
-  // Another organisation's venue and a made-up id both come back from `getVenue` as null (row-level
-  // security). Every action goes through the same guard: none reaches the service path.
+  // Another organisation's venue and a made-up id are both `venue_missing` to the one check every
+  // action asks first: none reaches the service path.
   const TABLE = 'tb_0123456789ABCDEFGHIJKL'
   const BAR = 'br_0123456789ABCDEFGHIJKL'
   const actions: [string, () => Promise<unknown>][] = [
@@ -615,10 +612,13 @@ describe('a venue the organisation cannot see (the `venue_missing` guard, RR-42)
   it.each(actions)(
     'refuses to %s, asking for the venue in the signed-in organisation',
     async (_, run) => {
-      getVenue.mockClear()
-      getVenue.mockResolvedValueOnce(null)
+      inTheWay.why = ['venue_missing']
       expect(await run()).toEqual({ ok: false, error: 'venue_missing' })
-      expect(getVenue).toHaveBeenCalledWith('tn_0123456789ABCDEFGHIJKL', VENUE)
+      // Everything it asks, it asks at that venue, as the person signed in.
+      expect(inTheWay.asked.length).toBeGreaterThan(0)
+      for (const one of inTheWay.asked) {
+        expect(one).toMatchObject({ venueId: VENUE, actor: { userId: 'us_1' } })
+      }
       expect(runTableCommand).not.toHaveBeenCalled()
       expect(queuePaymentStep).not.toHaveBeenCalled()
     },

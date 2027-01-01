@@ -44,6 +44,7 @@ function viewerOf(held: readonly Permission[], everyVenue: boolean): VenueViewer
     menu: true,
     design: true,
     tables: true,
+    tonight: !holdsSongRightsOnly(held),
     staffOnly: !everyVenue && holdsStaffRightsOnly(held),
     songsOnly: !everyVenue && holdsSongRightsOnly(held),
     reservations: held.includes('reservations.tonight'),

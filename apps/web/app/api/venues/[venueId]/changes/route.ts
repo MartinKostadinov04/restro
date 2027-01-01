@@ -1,19 +1,16 @@
 // GET /api/venues/[venueId]/changes?of=tonight|reservations|alerts (&day= with reservations)
 // (#1203): the mark of what a staff screen reads, asked at the screen's pace instead of reading the
 // whole page. It answers `{ mark }` and nothing of the venue's rows. Who may ask: a signed-in
-// person who opens that screen of the venue; alerts is a section of its Settings, listed only for
-// who may change the alerts. Another organisation's venue, a made-up id and a screen the person
+// person who opens that screen of the venue, by the permission each opens with; alerts is a section
+// of its Settings, listed only for who may change the alerts. Another organisation's venue, a made-up id and a screen the person
 // does not open all answer 404.
 import { idSchema, type VenueScreen } from '@restro/core'
 import type { MarkScreen } from '@restro/core/service'
 import { z } from 'zod'
 
-import { logError } from '@/server/log'
+import { type Refusal, route } from '@/server/action'
 import { screenMark } from '@/server/screen-mark'
-import { getAccess } from '@/server/session'
-import { loadSettingsAccess } from '@/server/settings/access'
-import { screenViewerAt, venuePersonOf } from '@/server/venue-viewer'
-import { getVenue } from '@/server/venues'
+import { holdsOrIsTeam, screenViewerAt, venuePersonOf } from '@/server/venue-viewer'
 
 /** The venue screen each mark is of. */
 const SCREEN_OF: Readonly<Record<MarkScreen, VenueScreen>> = {
@@ -22,49 +19,60 @@ const SCREEN_OF: Readonly<Record<MarkScreen, VenueScreen>> = {
   alerts: 'ordering-settings',
 }
 
-const QuerySchema = z.discriminatedUnion('of', [
-  z.object({ of: z.literal('tonight') }),
-  z.object({ of: z.literal('reservations'), day: z.iso.date() }),
-  z.object({ of: z.literal('alerts') }),
+const venueId = idSchema('vn')
+const Changes = z.discriminatedUnion('of', [
+  z.object({ venueId, of: z.literal('tonight') }),
+  z.object({ venueId, of: z.literal('reservations'), day: z.iso.date() }),
+  z.object({ venueId, of: z.literal('alerts') }),
 ])
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' }
 
-export async function GET(request: Request, { params }: { params: Promise<{ venueId: string }> }) {
-  const access = await getAccess()
-  const organization = access?.organization
-  if (access === null || organization == null) {
+function refused(why: readonly Refusal[]): Response {
+  if (why.includes('failed')) {
+    return new Response('Unavailable', { status: 500, headers: NO_STORE })
+  }
+  if (why.includes('not_signed_in')) {
     return new Response('Not signed in', { status: 401, headers: NO_STORE })
   }
-  const parsedId = idSchema('vn').safeParse((await params).venueId)
-  const query = QuerySchema.safeParse(Object.fromEntries(new URL(request.url).searchParams))
-  if (!parsedId.success || !query.success) {
-    return new Response('Not found', { status: 404, headers: NO_STORE })
-  }
-  try {
-    const person = venuePersonOf({ ...access, organization })
-    const venue = await getVenue(person.tenantId, parsedId.data)
-    const screen = SCREEN_OF[query.data.of]
-    const viewer = venue === null ? null : await screenViewerAt(person, venue, screen)
-    if (venue === null || viewer === null) {
-      return new Response('Not found', { status: 404, headers: NO_STORE })
-    }
-    if (query.data.of === 'alerts') {
-      const { held } = await loadSettingsAccess({ ...person, venueId: venue.id })
-      if (!held.includes('settings.alerts')) {
-        return new Response('Not found', { status: 404, headers: NO_STORE })
-      }
+  return new Response('Not found', { status: 404, headers: NO_STORE })
+}
+
+export const GET = route(
+  {
+    permission: 'tonight.see',
+    // The two that open Reservations, and the one of the Settings: which of them it takes is by the
+    // screen asked about, below.
+    alternative: ['bookings.see', 'guests.see', 'venue.see'],
+    read: (request, params: { venueId: string }) => ({
+      ...Object.fromEntries(new URL(request.url).searchParams),
+      venueId: params.venueId,
+    }),
+    input: Changes,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'screen_mark_failed',
+  },
+  async ({ input, person: signedIn, venue }) => {
+    const person = venuePersonOf(signedIn)
+    if (venue === null) return refused(['venue_missing'])
+    const viewer = await screenViewerAt(person, venue, SCREEN_OF[input.of])
+    if (viewer === null) return refused(['not_allowed'])
+    if (input.of === 'alerts') {
+      // However old the sign-in: a change there asks for the password, the list doesn't.
+      const listed = await Promise.all([
+        holdsOrIsTeam(person, venue.id, 'venue.alerts'),
+        holdsOrIsTeam(person, venue.id, 'venue.telegram'),
+      ])
+      if (!listed.includes(true)) return refused(['not_allowed'])
     }
     const mark = await screenMark({
       tenantId: person.tenantId,
       venue,
-      screen: query.data.of,
+      screen: input.of,
       viewer,
-      day: query.data.of === 'reservations' ? query.data.day : undefined,
+      day: input.of === 'reservations' ? input.day : undefined,
     })
     return Response.json({ mark }, { headers: NO_STORE })
-  } catch (error) {
-    logError('screen_mark_failed', error)
-    return new Response('Unavailable', { status: 500, headers: NO_STORE })
-  }
-}
+  },
+)

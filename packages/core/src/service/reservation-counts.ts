@@ -1,7 +1,7 @@
 // The door's counts of one service day (D144 §3, #408): what `service_day.close` writes into
 // `service_days.totals` beside the night's other numbers, and what the end-of-night page counts
 // live while the night runs. Read from the reservation rows only: no money in any of them, so they
-// are `night.view` (D144). The definitions are D144's:
+// are for every reader of the night (D144). The definitions are D144's:
 //
 //   - arrived = a party that was seated (Seated, or Finished after it); blocks are never counted;
 //   - no-show rate = no-shows ÷ (no-shows + bookings that arrived): reservations, not covers;
@@ -55,7 +55,7 @@ export interface ReservationCounts {
 
 /**
  * The rest of the door's numbers (#360). Medians are whole seconds, null with nothing to measure.
- * Only `resPrepayMinor` names money: `night.view_full`, with the tips (D144).
+ * Only `resPrepayMinor` names money: `records.tips`, with the tips (D144).
  */
 export interface ReservationDoor {
   readonly resBlocks: number

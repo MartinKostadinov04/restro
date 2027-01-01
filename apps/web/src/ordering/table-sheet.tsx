@@ -62,6 +62,7 @@ import { useMoney } from '@/service/money'
 import { PaymentLooks } from '@/service/payment-look'
 import { readAttempt } from '@/service/read-attempt'
 import { CLOSE_44 } from '@/service/tab-parts'
+import { pinFor } from '@/service/tonight-asks'
 import { usePhoneOrdersLine } from './phone-orders-line'
 import { useTonightRun, wroteSomething } from './run'
 import { useTableName } from './table-name'
@@ -161,7 +162,7 @@ export function TableSheet({
             </dd>
           )}
           {/* "Deducted in the POS" (D180): a Log entry naming who said it, nothing lifted. */}
-          {party.prepaid == null ? null : (
+          {party.prepaid == null || !(view.can.deducted || view.device) ? null : (
             <dd>
               <Button
                 type="button"
@@ -175,7 +176,7 @@ export function TableSheet({
                     ...(view.device
                       ? {
                           pin: {
-                            level: 'own' as const,
+                            level: pinFor('deducted'),
                             title: t('sh_deducted', { source: view.source }),
                             body: t('sh_deducted_b', { source: view.source }),
                           },
@@ -296,7 +297,10 @@ export function TableSheet({
       )}
     </dl>
   )
-  const actions = !view.can.openClose ? null : closed ? (
+  const { can } = view
+  const mayCancelShare = can.cancelShare && tile.share !== undefined
+  const nothingToDo = closed ? !can.openClose : !can.openClose && !can.newGuests && !mayCancelShare
+  const actions = nothingToDo ? null : closed ? (
     <Button
       type="button"
       className={WRAPS}
@@ -313,7 +317,7 @@ export function TableSheet({
     </Button>
   ) : (
     <>
-      {tile.share === undefined ? null : (
+      {!mayCancelShare ? null : (
         // The primary action while a share gathers (#545): one tap here, one on the confirmation.
         <Button
           type="button"
@@ -325,41 +329,45 @@ export function TableSheet({
           {t('sh_cancel')}
         </Button>
       )}
-      <Button
-        type="button"
-        variant="outline"
-        className={WRAPS}
-        disabled={busy}
-        onClick={() => {
-          onClose()
-          run({
-            id: `table:${tile.id}`,
-            table: name,
-            act: () => closeTableAction({ venueId: view.venueId, tableId: tile.id }),
-            done: t('t_closed', { table: name }),
-            // Reopening it is an opening too: outside opening hours the runner asks (#1338).
-            undo: (_, undo, __, confirmedOutsideHours) =>
-              openTableAction({
-                venueId: view.venueId,
-                tableId: tile.id,
-                undo,
-                confirmedOutsideHours,
-              }),
-            undoWhen: wroteSomething,
-          })
-        }}
-      >
-        {t('sh_close')}
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        className={WRAPS}
-        disabled={busy}
-        onClick={() => setNewGuests(true)}
-      >
-        {t('sh_new')}
-      </Button>
+      {!can.openClose ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          className={WRAPS}
+          disabled={busy}
+          onClick={() => {
+            onClose()
+            run({
+              id: `table:${tile.id}`,
+              table: name,
+              act: () => closeTableAction({ venueId: view.venueId, tableId: tile.id }),
+              done: t('t_closed', { table: name }),
+              // Reopening it is an opening too: outside opening hours the runner asks (#1338).
+              undo: (_, undo, __, confirmedOutsideHours) =>
+                openTableAction({
+                  venueId: view.venueId,
+                  tableId: tile.id,
+                  undo,
+                  confirmedOutsideHours,
+                }),
+              undoWhen: wroteSomething,
+            })
+          }}
+        >
+          {t('sh_close')}
+        </Button>
+      )}
+      {!can.newGuests ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          className={WRAPS}
+          disabled={busy}
+          onClick={() => setNewGuests(true)}
+        >
+          {t('sh_new')}
+        </Button>
+      )}
     </>
   )
 

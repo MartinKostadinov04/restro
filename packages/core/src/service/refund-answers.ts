@@ -125,6 +125,7 @@ function paymentRefundAnswer() {
     }),
     origins: ['staff'],
     permission: 'money.follow_up',
+    asks: 'payments.answer',
     idempotency: 'by_nature',
     undoable: { kinds: [ANSWERED] },
     async handle(stx, command) {
@@ -174,6 +175,7 @@ function paymentRefundAnswerUndo() {
     }),
     origins: ['staff'],
     permission: 'money.follow_up',
+    asks: 'payments.answer',
     idempotency: 'by_nature',
     undoStale: (stx, command, entry) =>
       changedSince(stx, entry, stepsOf(ANSWERED, command.refundId)),
@@ -218,6 +220,7 @@ function paymentNoReceipt() {
     schema: z.strictObject({ type: z.literal('payment.no_receipt'), refundId }),
     origins: ['staff'],
     permission: 'money.follow_up',
+    asks: 'payments.answer',
     idempotency: 'by_nature',
     undoable: { kinds: [NO_RECEIPT] },
     async handle(stx, command) {
@@ -263,6 +266,7 @@ function paymentNoReceiptUndo() {
     }),
     origins: ['staff'],
     permission: 'money.follow_up',
+    asks: 'payments.answer',
     idempotency: 'by_nature',
     undoStale: (stx, command, entry) =>
       changedSince(stx, entry, stepsOf(NO_RECEIPT, command.refundId)),

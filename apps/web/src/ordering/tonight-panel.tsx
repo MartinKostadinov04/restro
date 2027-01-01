@@ -42,6 +42,7 @@ import type { TonightView } from '@/server/tonight/view'
 import { callKindsText } from '@/service/call-kinds'
 import { useMoney } from '@/service/money'
 import { CLOSE_44, TabHeading } from '@/service/tab-parts'
+import { offered, pinFor } from '@/service/tonight-asks'
 import { ActionRowItem, OutOfStockNotice, refundFailedTitleKey, useAgo } from './action-rows'
 import { MakeTablet } from './make-tablet'
 import { moneyTitleKey } from './money-rows'
@@ -263,11 +264,11 @@ function Content({
   const laterRows = view.rows.filter((row) => row.kind === 'stopped')
   const emptyNight = emptyShown && nothingOpen && view.tableCount > 0
   // Ending the night (#332): whoever may, and on a shared device for everyone (its confirm asks a
-  // manager's PIN, D141); a person whose role may not reads who may, never a disabled control.
+  // PIN, D141); a person whose role may not reads who may, never a disabled control.
   const nightGoing = view.nightEnd === null
-  const mayEndNight = nightGoing && (view.can.endNight || view.device)
-  const sayWhoEnds = nightGoing && !view.can.endNight && !view.device
-  const mayCloseAll = view.can.openClose && view.openCount > 0
+  const mayEndNight = nightGoing && offered(view, 'endNight')
+  const sayWhoEnds = nightGoing && !offered(view, 'endNight')
+  const mayCloseAll = offered(view, 'tableAll') && view.openCount > 0
 
   const countOf = (value: unknown): number => (typeof value === 'number' ? value : 0)
 
@@ -277,7 +278,7 @@ function Content({
       ...(view.device
         ? {
             pin: {
-              level: 'own' as const,
+              level: pinFor('tableAll'),
               title: t('openall'),
               body: t('oa_b', { k: closedIds.length }),
             },
@@ -306,7 +307,7 @@ function Content({
       ...(view.device
         ? {
             pin: {
-              level: 'own' as const,
+              level: pinFor('tableAll'),
               title: t('ca_ok'),
               body: t('ca_b', { source: view.source }),
             },
@@ -318,7 +319,7 @@ function Content({
   }
 
   const openAllButton =
-    view.can.openClose && closedIds.length > 0 ? (
+    offered(view, 'tableAll') && closedIds.length > 0 ? (
       <Button
         type="button"
         variant={emptyNight ? 'default' : 'outline'}
@@ -593,7 +594,7 @@ export function TonightPanel({
   // A venue with no POS still reads right where a sentence names its system.
   const named = view.source === '' ? { ...view, source: t('source_none') } : view
   return (
-    <RunProvider asks={view.asks} source={view.source}>
+    <RunProvider asks={view.asks} device={view.device} source={view.source}>
       <Content view={named} pushKey={pushKey} tablet={tablet} mark={mark} />
     </RunProvider>
   )

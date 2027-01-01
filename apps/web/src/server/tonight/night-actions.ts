@@ -1,12 +1,10 @@
 'use server'
 
 // The reads of Tonight's other three screens that the browser asks again (#86): the sent orders
-// list and one sent order's sheet, and the Log. Read-only server actions: each checks its input
-// with Zod, finds who is asking (`requireTenant`: the tenant is the person's organisation, never
-// the request's) and that the venue is theirs, then reads as that signed-in account; the service
-// read side checks the permission again. The answers to a sent order are `answerSentOrderAction`
-// (actions.ts), not here. The Log and those payments go through the wrapper (`@/server/action`),
-// which does all of that before the read and asks for `records.log`.
+// list and one sent order's sheet, and the Log. Read-only server actions, made with `action()`
+// (`@/server/action`), which checks the input, who is asking and the permission; then each reads as
+// that signed-in account, and the service read side checks again, by the day it reads. The answers
+// to a sent order are `answerSentOrderAction` (actions.ts), not here.
 import { idSchema } from '@restro/core'
 import { getLocale } from 'next-intl/server'
 import { z } from 'zod'
@@ -18,6 +16,10 @@ import { loadLog, loadLogEnded, loadSentOrderDetail, loadSentOrders } from './ni
 import type { LogLineView, LogView, SentDetailView, SentListView } from './night-view'
 import { answer, REFUSED, type ReadAnswer, scopeOf } from './read-scope'
 
+/** The event a broken read of the sent orders is logged under. */
+const SENT_ORDERS_FAILED = 'tonight_sent_orders_failed'
+/** The event a broken read of one sent order is logged under. */
+const SENT_ORDER_FAILED = 'tonight_sent_order_failed'
 /** The event a broken read of the Log is logged under. */
 const LOG_FAILED = 'tonight_log_failed'
 /** The event a broken read of what a stop ended is logged under. */
@@ -48,39 +50,50 @@ const Log = z.strictObject({
 })
 const Ended = z.strictObject({ venueId, seq })
 
-/** The service day's sent orders (screen 2), or a day's for the end of the night. */
-export async function sentOrdersAction(
-  input: unknown,
-): Promise<ReadAnswer<{ list: SentListView }>> {
-  const parsed = SentOrders.safeParse(input)
-  if (!parsed.success) return REFUSED
-  const { venueId: id, ...query } = parsed.data
-  return answer('tonight_sent_orders_failed', async () => {
-    const scope = await scopeOf(id)
-    if (scope === null) return REFUSED
-    return loadSentOrders(scope, {
-      ...(query.day === undefined ? {} : { day: query.day }),
-      ...(query.search === undefined ? {} : { search: query.search }),
-      ...(query.notAddedOnly === undefined ? {} : { notAddedOnly: query.notAddedOnly }),
-      ...(query.limit === undefined ? {} : { limit: query.limit }),
-    })
-  })
-}
+/** The service day's sent orders (screen 2), or an earlier day's for the end of the night. */
+export const sentOrdersAction = action(
+  {
+    permission: 'tonight.orders_see',
+    alternative: 'records.past',
+    input: SentOrders,
+    venue: (input) => input.venueId,
+    refused: (why): ReadAnswer<{ list: SentListView }> =>
+      why.includes('failed') ? READ_FAILED : REFUSED,
+    event: SENT_ORDERS_FAILED,
+  },
+  ({ input: { venueId: id, ...query } }) =>
+    answer<{ list: SentListView }>(SENT_ORDERS_FAILED, async () => {
+      const scope = await scopeOf(id)
+      if (scope === null) return REFUSED
+      return loadSentOrders(scope, {
+        ...(query.day === undefined ? {} : { day: query.day }),
+        ...(query.search === undefined ? {} : { search: query.search }),
+        ...(query.notAddedOnly === undefined ? {} : { notAddedOnly: query.notAddedOnly }),
+        ...(query.limit === undefined ? {} : { limit: query.limit }),
+      })
+    }),
+)
 
-/** One sent order's sheet. */
-export async function sentOrderDetailAction(
-  input: unknown,
-): Promise<ReadAnswer<{ detail: SentDetailView | null }>> {
-  const parsed = SentOrder.safeParse(input)
-  if (!parsed.success) return REFUSED
-  return answer('tonight_sent_order_failed', async () => {
-    const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return REFUSED
-    return loadSentOrderDetail(scope, parsed.data.sentOrderId)
-  })
-}
+/** One sent order's sheet: today's, an earlier day's, or one a line of the Log opens (#1243). */
+export const sentOrderDetailAction = action(
+  {
+    permission: 'tonight.orders_see',
+    alternative: ['records.past', 'records.log'],
+    input: SentOrder,
+    venue: (input) => input.venueId,
+    refused: (why): ReadAnswer<{ detail: SentDetailView | null }> =>
+      why.includes('failed') ? READ_FAILED : REFUSED,
+    event: SENT_ORDER_FAILED,
+  },
+  ({ input }) =>
+    answer<{ detail: SentDetailView | null }>(SENT_ORDER_FAILED, async () => {
+      const scope = await scopeOf(input.venueId)
+      if (scope === null) return REFUSED
+      return loadSentOrderDetail(scope, input.sentOrderId)
+    }),
+)
 
-/** The Log of one service day (screen 3), for those who hold `log.view`. */
+/** The Log of one service day (screen 3). */
 export const logAction = action(
   {
     permission: 'records.log',

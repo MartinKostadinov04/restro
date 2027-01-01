@@ -488,6 +488,46 @@ describe.skipIf(!hasDatabase)('the payment reads of Tonight (as the restro_app r
     expect(missing.detail).toBeNull()
   })
 
+  it('gives a shared tablet with nobody named the sheet staff read, and no field more', async () => {
+    const paid = await addPayment('tabletSheet', {
+      tableIndex: 1,
+      state: 'captured',
+      capturedMinor: 3800,
+      receiptNumber: 'R-1010',
+      refundedMinor: 700,
+      dispute: 'open',
+    })
+    await world.owner.query(
+      `insert into restro.payment_refunds
+         (id, tenant_id, venue_id, payment_id, amount_minor, service_date, source, actor, job_id)
+       values ($1, $2, $3, $4, 700, $5, 'worker', 'system', 'test-seed')`,
+      [`rf_${randomUUID().replaceAll('-', '')}`, world.tenantId, world.venueId, paid.id, day],
+    )
+    const session = `s-${randomUUID()}`
+    await world.addSharedDevice(session)
+    const sheetOf = async (actor: ServiceActor) => {
+      const read = await readPaymentDetail(world.app, { ...input(actor), paymentId: paid.id })
+      if (!read.ok || read.detail === null) throw new Error('not read')
+      return read.detail
+    }
+    const tablet = await sheetOf({ kind: 'user', userId: managerUser, sessionId: session })
+    expect(tablet).toEqual(await sheetOf(user(staffUser)))
+    // No tip, nor anything a tip could be worked out from, and nothing of the money's own to-do.
+    expect(tablet.payment).toMatchObject({
+      amountMinor: 3600,
+      tipMinor: null,
+      capturedMinor: 3600,
+      refundedMinor: 0,
+    })
+    expect(tablet.refunds).toEqual([])
+    expect(tablet.evidence).toBeNull()
+    // The same payment holds all of it for somebody whose role includes it.
+    const whole = await sheetOf(user(managerUser))
+    expect(whole.payment).toMatchObject({ amountMinor: 3800, tipMinor: 200, refundedMinor: 700 })
+    expect(whole.refunds).toHaveLength(1)
+    expect(whole.evidence).not.toBeNull()
+  })
+
   // Refused access (row 5 of the final words, #1290): the refund stands, and is sent once Restro
   // has access again.
   it('says which refund waits because the provider refuses Restro’s access', async () => {

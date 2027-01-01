@@ -1,7 +1,7 @@
 'use client'
 
 // "Sold out tonight" on one line of a sent order (D147, #437): the tap where the bartender is
-// already standing. Whoever may review orders may mark, so this is not a manager's control; on a
+// already standing. Its own permission decides, which the Staff role comes with; on a
 // shared device it asks for the person’s own PIN, because the mark takes an item off every
 // guest’s phone and the night’s line should name whoever holds the empty bottle (RR-83).
 //
@@ -21,6 +21,7 @@ import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { markSoldOutAction } from '@/server/tonight/actions'
 import type { Frame } from '@/server/tonight/night-view'
+import { offered, pinFor } from '@/service/tonight-asks'
 
 import { useTonightRun } from './run'
 
@@ -73,7 +74,7 @@ export function SoldOutLine({
       </span>
     )
   }
-  if (!frame.can.soldOut && !frame.device) return null
+  if (!offered(frame, 'soldOut')) return null
 
   const tap = () =>
     run({
@@ -81,7 +82,7 @@ export function SoldOutLine({
       ...(frame.device
         ? {
             pin: {
-              level: 'own' as const,
+              level: pinFor('soldOut'),
               title: t(soldOut ? 'sold_back' : 'sold_mark'),
               body: t(soldOut ? 'sold_back_b' : 'sold_mark_b', { name }),
             },

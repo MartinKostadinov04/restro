@@ -2,7 +2,7 @@
 // §1; tickets #81, #180). A call has no text and no identity: the table, its sitting, what was
 // asked for (`kinds`, from the venue's fixed list) and the time. One call is open per table: a
 // later request is added to it (a repeat of a kind changes nothing). Staff mark it Handled
-// (`alerts.answer`) once for all its kinds; one nobody answers lapses after the venue's time (15
+// (`calls.answer`) once for all its kinds; one nobody answers lapses after the venue's time (15
 // minutes by default) counted from its newest request, and one whose sitting ended lapses at
 // once. Every step is a Log entry. A call is not located (D118, D122 §4): it needs the table open
 // for phones, nothing more.
@@ -199,7 +199,7 @@ export async function callWaiter(
 }
 
 /**
- * Staff mark a call Handled (`alerts.answer`, checked by the engine). A repeat finds it done and
+ * Staff mark a call Handled (`calls.answer`, checked by the engine). A repeat finds it done and
  * changes nothing; a call that lapsed first is refused `call_lapsed`, so the screen shows that
  * nobody had answered it in time.
  */

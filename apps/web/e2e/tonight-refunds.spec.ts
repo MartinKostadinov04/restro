@@ -268,11 +268,13 @@ test('on the tablet "Storno done" asks a manager’s PIN, saves at once, and Und
   const done = new Taps()
   await done.tap(rowOf(page, '1').getByRole('button', { name: 'Storno done' }))
   const sheet = page.getByTestId('pin-sheet')
-  await expect(sheet).toContainText("Enter a manager's PIN")
+  await expect(sheet).toContainText('Enter the PIN of someone whose role includes this')
   await expect(sheet).toContainText('We record that the storno is done in')
   await expect(sheet).toContainText("Restro doesn't check it.")
   await typePin(page, '1234')
-  await expect(sheet).toContainText("This PIN belongs to staff. A manager's PIN is needed.")
+  await expect(sheet).toContainText(
+    "The role behind this PIN doesn't include this. Enter the PIN of someone whose role does.",
+  )
   await typePin(page, '4321')
   await expect(toast(page, 'Storno recorded')).toBeVisible()
   await expect(rowOf(page, '1')).toHaveCount(0)

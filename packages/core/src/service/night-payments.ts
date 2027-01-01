@@ -7,15 +7,14 @@
 //   `capture_failed`, a hold that `expired`, a capture with no receipt number), never the alerts:
 //   the day's close clears some alerts, and a cleared alert must not drop a payment from the page
 //   (#162). The open alert of a payment is attached, for the answer that closes it.
-// - Tips are read only for `night.view_full` (staff never see them, decision log 3.4). Without it
+// - Tips are read only for `records.tips` (staff never see them, decision log 3.4). Without it
 //   every amount of a payment is the amount without the tip, so total minus lines gives nothing
 //   away (#220).
 // - A payment nobody knows the end of (`outcome_unknown`, D213) is a list of its own
-//   (`night-unknown.ts`): from its state alone, with no answer, for `money.follow_up` and a
-//   shared device.
+//   (`night-unknown.ts`): from its state alone, with no answer, for `payments.todo_see`.
 // - On today's page the list of what to fix also holds the earlier nights' payments that still wait
 //   for a person (#220), each with its service day; a past night's page lists its own day only.
-// - Sections 4–6 (money alerts and their answers, refunds, disputes) are `night.view_full` only,
+// - Sections 4–6 (money alerts and their answers, refunds, disputes) are for `records.tips` only,
 //   and what is read of refunds, stornos and disputes is what `payment.observe` recorded.
 // - A booking's prepayment (#582) has no table: it belongs to its booking's night (`service_date`,
 //   #584) and the report names the booking (party name, start time, party size), never a table and
@@ -68,13 +67,13 @@ import { lineRefundStanding, type StaffLineRefundState } from './line-refund-sta
 import type { NightPayWhat } from './night-export'
 import {
   accessOf,
-  canReadNight,
   dayOf,
   type NightAccess,
   type NightRefusal,
   open,
   RESTRO,
   type ReadInput,
+  readsNightOf,
   type Who,
   whoOf,
 } from './night-read'
@@ -96,7 +95,6 @@ import {
   refundShownMinor,
   refundsToDo,
 } from './payment-todos'
-import type { Permission } from './permissions'
 import { type ReceiptNotBrought, receiptsNotBrought } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
 import { refundAskers, UNKNOWN_ASKER } from './refund-asker'
@@ -252,7 +250,7 @@ export interface NightPaymentRow {
   readonly tipMinor: number | null
   /** Without the tip for a role that never sees tips. */
   readonly capturedMinor: number | null
-  /** Refunds are read for `night.view_full` only (a refund may hold the tip): 0 for the rest. */
+  /** Refunds are read for `records.tips` only (a refund may hold the tip): 0 for the rest. */
   readonly refundedMinor: number
   readonly dispute: string | null
   readonly receiptNumber: string | null
@@ -429,7 +427,7 @@ export interface NightPayments {
   readonly fix: readonly NightPayFix[]
   /**
    * The payments nobody knows the end of (D213), from their state alone, with no alert to answer.
-   * For those who see a card not charged after close (`money.follow_up`, or a shared device); empty
+   * For those who see a card not charged after close (`payments.todo_see`); empty
    * for the rest.
    */
   readonly unknown: readonly NightUnknownPayment[]
@@ -729,14 +727,14 @@ export async function readNightPayments(
     const opened = await open(tx, input)
     if (!opened.ok) return opened
     const { reader } = opened
-    if (!canReadNight(reader.held)) return { ok: false, code: 'permission_denied' } as const
     const day = dayOf(input.day, reader.today)
-    const full = reader.held.has('night.view_full')
+    if (!readsNightOf(reader, day)) return { ok: false, code: 'permission_denied' } as const
+    const full = reader.may('records.tips')
     const { venue } = reader
     const inDay = and(eq(payments.venueId, venue.id), eq(payments.serviceDate, day))
-    // A card not charged after close and a hold that ran out are for `money.follow_up`: the end of
+    // A card not charged after close and a hold that ran out are for `payments.todo_see`: the end of
     // the night follows Tonight's rows.
-    const sees = reader.held.has('money.follow_up') || reader.device
+    const sees = reader.may('payments.todo_see')
     // Today's page also lists the earlier nights' payments still waiting for a person (#220): those
     // with an alert still open, as Tonight lists them. The day's close clears some alerts, and a
     // cleared one must not bring its payment back on every night after.
@@ -882,7 +880,7 @@ export async function readNightPayments(
             receiptUnknown: refund.receiptUnknown,
           }))
         : []
-    const cardRefunds = sees ? await readCardRefunds(tx, venue.id, day, full && !reader.device) : []
+    const cardRefunds = sees ? await readCardRefunds(tx, venue.id, day, full) : []
     const money = full ? await moneySections(tx, venue, day) : null
     const { providerKind } = await loadPayingConnection(tx, venue.id)
     const now = providerKind === null ? null : await readPayingNow(tx, venue.id)
@@ -1441,7 +1439,7 @@ export interface PaymentDetail {
     readonly closedAt: Date | null
   } | null
   /**
-   * The "Dispute evidence" of the payment: for `money.follow_up` only (it holds the provider's
+   * The "Dispute evidence" of the payment: for `payments.dispute` only (it holds the provider's
    * payment id), else null. The text is `disputeEvidenceText` of it.
    */
   readonly evidence: DisputeEvidenceInput | null
@@ -1503,8 +1501,8 @@ export interface PaymentRefundLine extends RefundRecord {
 }
 
 /**
- * One payment for its sheet; null `detail` when it is not this venue's. Whoever reads the Log or
- * the end of the night may open it; tips only for `night.view_full`.
+ * One payment for its sheet; null `detail` when it is not this venue's. For `payments.see`; tips only
+ * with `records.tips`, and the evidence for a dispute with `payments.dispute`.
  */
 export async function readPaymentDetail(
   pool: DbPool,
@@ -1517,11 +1515,9 @@ export async function readPaymentDetail(
     const opened = await open(tx, input)
     if (!opened.ok) return opened
     const { reader } = opened
-    const mayRead = (permission: Permission) => reader.held.has(permission)
-    if (!mayRead('log.view') && !canReadNight(reader.held)) {
-      return { ok: false, code: 'permission_denied' } as const
-    }
-    const full = mayRead('night.view_full')
+    if (!reader.may('payments.see')) return { ok: false, code: 'permission_denied' } as const
+    const full = reader.may('records.tips')
+    const disputes = reader.may('payments.dispute')
     const [row] = await paymentQuery(tx).where(
       and(eq(payments.venueId, reader.venue.id), eq(payments.id, input.paymentId)),
     )
@@ -1596,25 +1592,26 @@ export async function readPaymentDetail(
       })
       .from(payments)
       .where(eq(payments.id, row.id))
-    const refundRows = full
-      ? await tx
-          .select({
-            refundId: paymentRefunds.id,
-            amountMinor: paymentRefunds.amountMinor,
-            seenAt: paymentRefunds.seenAt,
-            ...recordColumns,
-            stornoAt: paymentRefunds.stornoAt,
-            stornoBy: paymentRefunds.stornoBy,
-            origin: paymentRefunds.origin,
-            waitsForAccess: refundWaitsForAccessSql,
-            noReceipt: refundHasNoReceipt(tx),
-            serviceDate: paymentRefunds.serviceDate,
-          })
-          .from(paymentRefunds)
-          .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
-          .where(eq(paymentRefunds.paymentId, row.id))
-          .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
-      : []
+    const refundRows =
+      full || disputes
+        ? await tx
+            .select({
+              refundId: paymentRefunds.id,
+              amountMinor: paymentRefunds.amountMinor,
+              seenAt: paymentRefunds.seenAt,
+              ...recordColumns,
+              stornoAt: paymentRefunds.stornoAt,
+              stornoBy: paymentRefunds.stornoBy,
+              origin: paymentRefunds.origin,
+              waitsForAccess: refundWaitsForAccessSql,
+              noReceipt: refundHasNoReceipt(tx),
+              serviceDate: paymentRefunds.serviceDate,
+            })
+            .from(paymentRefunds)
+            .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+            .where(eq(paymentRefunds.paymentId, row.id))
+            .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
+        : []
     // Who asked for each refund shown: its request in the Log (#1211). A part that went back to
     // the booking's prepayment is a row of that payment, requested on this bill's own day.
     const lineRefunds = [
@@ -1734,65 +1731,65 @@ export async function readPaymentDetail(
             closedAt: extra?.disputeClosedAt ?? null,
           }
     const evidenceWho = (by: Who): EvidenceWho => by
-    // The text that goes to the bank carries the true charge, tip included: only for a reader of
-    // the whole night who answers money (#222).
-    const evidence: DisputeEvidenceInput | null =
-      mayRead('money.follow_up') && full
-        ? {
-            paymentNumber: paymentNumberOf(row.id),
-            serviceDate: row.serviceDate,
-            timeZone: reader.venue.timezone,
-            currency: row.currency as DisputeEvidenceInput['currency'],
-            amountMinor: payment.amountMinor,
-            tipMinor: payment.tipMinor ?? 0,
-            capturedMinor: payment.capturedMinor,
-            table: payment.table,
-            tableNumbered: payment.numbered,
-            payTable: payment.payTable,
-            payTableNumbered: row.payTableName === null && row.payTableNumber !== null,
-            bar: payment.bar,
-            lines: lines.map((line) => ({
-              name: line.name,
-              quantity: line.quantity,
-              amountMinor: line.amountMinor,
-            })),
-            steps: stepViews.map((step) => ({ ...step, who: evidenceWho(step.who) })),
-            threeDs: extra?.threeDsResult ?? null,
-            providerPaymentRef: extra?.providerPaymentRef ?? null,
-            authorisationCode: extra?.authorisationCode ?? null,
-            receiptNumber: row.receiptNumber,
-            fiscalMemoryNumber: extra?.fiscalMemoryNumber ?? null,
-            dispute:
-              dispute === null
+    // The text that goes to the bank carries the true charge, tip included (#222), so it has a
+    // permission of its own and reads the payment whole, whatever its reader sees on the sheet.
+    const charged = rowOf(row, true, cancels)
+    const evidence: DisputeEvidenceInput | null = disputes
+      ? {
+          paymentNumber: paymentNumberOf(row.id),
+          serviceDate: row.serviceDate,
+          timeZone: reader.venue.timezone,
+          currency: row.currency as DisputeEvidenceInput['currency'],
+          amountMinor: charged.amountMinor,
+          tipMinor: charged.tipMinor ?? 0,
+          capturedMinor: charged.capturedMinor,
+          table: payment.table,
+          tableNumbered: payment.numbered,
+          payTable: payment.payTable,
+          payTableNumbered: row.payTableName === null && row.payTableNumber !== null,
+          bar: payment.bar,
+          lines: lines.map((line) => ({
+            name: line.name,
+            quantity: line.quantity,
+            amountMinor: line.amountMinor,
+          })),
+          steps: stepViews.map((step) => ({ ...step, who: evidenceWho(step.who) })),
+          threeDs: extra?.threeDsResult ?? null,
+          providerPaymentRef: extra?.providerPaymentRef ?? null,
+          authorisationCode: extra?.authorisationCode ?? null,
+          receiptNumber: row.receiptNumber,
+          fiscalMemoryNumber: extra?.fiscalMemoryNumber ?? null,
+          dispute:
+            dispute === null
+              ? null
+              : {
+                  state: dispute.state as 'open' | 'won' | 'lost',
+                  openedAt: dispute.openedAt,
+                  dueAt: dispute.dueAt,
+                  closedAt: dispute.closedAt,
+                },
+          refunds: refunds.map((refund) => ({
+            amountMinor: refund.amountMinor,
+            seenAt: refund.seenAt,
+            failed: refund.failed,
+            noReceipt: refund.noReceipt,
+            unknown: refund.unknown,
+            recorded:
+              refund.answer?.value === 'refunded'
+                ? { who: evidenceWho(refund.answer.who), at: refund.answer.at }
+                : null,
+            receiptUnknown: refund.receiptUnknown,
+            noReceiptSaid:
+              refund.noReceiptSaid === null
                 ? null
-                : {
-                    state: dispute.state as 'open' | 'won' | 'lost',
-                    openedAt: dispute.openedAt,
-                    dueAt: dispute.dueAt,
-                    closedAt: dispute.closedAt,
-                  },
-            refunds: refunds.map((refund) => ({
-              amountMinor: refund.amountMinor,
-              seenAt: refund.seenAt,
-              failed: refund.failed,
-              noReceipt: refund.noReceipt,
-              unknown: refund.unknown,
-              recorded:
-                refund.answer?.value === 'refunded'
-                  ? { who: evidenceWho(refund.answer.who), at: refund.answer.at }
-                  : null,
-              receiptUnknown: refund.receiptUnknown,
-              noReceiptSaid:
-                refund.noReceiptSaid === null
-                  ? null
-                  : { who: evidenceWho(refund.noReceiptSaid.who), at: refund.noReceiptSaid.at },
-              storno:
-                refund.storno === null
-                  ? null
-                  : { who: evidenceWho(refund.storno.who), at: refund.storno.at },
-            })),
-          }
-        : null
+                : { who: evidenceWho(refund.noReceiptSaid.who), at: refund.noReceiptSaid.at },
+            storno:
+              refund.storno === null
+                ? null
+                : { who: evidenceWho(refund.storno.who), at: refund.storno.at },
+          })),
+        }
+      : null
     return {
       ok: true,
       access: accessOf(reader),
@@ -1803,7 +1800,7 @@ export async function readPaymentDetail(
         refundRouteOff: account?.off != null,
         steps: stepViews,
         providerKind: extra?.providerKind ?? row.kind,
-        refunds,
+        refunds: full ? refunds : [],
         dispute,
         evidence,
       },

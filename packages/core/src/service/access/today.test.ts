@@ -44,7 +44,10 @@ describe('the permission list and today', () => {
   it.each(Object.entries(SHIPPED) as [DefaultRoleKind, (typeof SHIPPED)[DefaultRoleKind]][])(
     'gives the shipped %s role at a venue what it has today',
     (kind, role) => {
-      const listed = entries.filter(([, { roles }]) => roles.includes(role))
+      // One permission follows from the kind of role, not from what it has ticked (`any_owner`).
+      const listed = entries.filter(
+        ([, { roles, today }]) => roles.includes(role) && today !== 'any_owner',
+      )
       expect(listed.map(([key]) => key)).toEqual(
         newPermissionsOfRole(DEFAULT_ROLE_PERMISSIONS[kind]),
       )
@@ -60,12 +63,25 @@ describe('the permission list and today', () => {
     }
   })
 
+  it('gives what follows from being an owner to the three owning roles and no other', () => {
+    const byKind = entries.filter(([, { today }]) => today === 'any_owner')
+    expect(byKind.map(([key]) => key)).toEqual(['payments.alerts'])
+    for (const [key, { roles }] of byKind) {
+      expect([...roles], key).toEqual(['owner', 'admin', 'venue_owner'])
+      expect(newPermissionsOfRole(PERMISSIONS), key).not.toContain(key)
+    }
+  })
+
   it('gives a shared tablet with nobody named what it has today', () => {
     // `resolveGrants`: the shipped Staff role without its settings, whoever the tablet's account is.
     const device = DEFAULT_ROLE_PERMISSIONS.staff.filter((key) => !isSettingsPermission(key))
     const today = newPermissionsOfRole(device).filter(
       (key) => PERMISSION_LIST[key].signIn === 'tap',
     )
-    expect(today).toEqual([...TABLET_PERMISSIONS])
+    // And what waits about money, which a tablet was shown although Staff are not (0104). The end
+    // of the night and its payments it reads as Staff do, so those are among `today`.
+    const tablet = [...TABLET_PERMISSIONS]
+    expect(tablet).toContain('payments.todo_see')
+    expect(today).toEqual(tablet.filter((key) => key !== 'payments.todo_see'))
   })
 })

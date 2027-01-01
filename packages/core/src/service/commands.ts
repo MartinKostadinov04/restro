@@ -20,6 +20,7 @@
 import { logEntries, TABLE_TAGS } from '@restro/db'
 import { inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import type { VenueKey } from '../access'
 import { orderingKeysOf } from '../apply/ordering-settings'
 import { payFirstKeyOf } from '../apply/pay-first-settings'
 import { payingKeysOf } from '../apply/paying-settings'
@@ -225,16 +226,16 @@ function orderEdit<T extends string, F extends z.ZodRawShape>(type: T, fields: F
 /** A staff action on one table. */
 function staffOnTable<T extends string>(
   type: T,
-  permission: 'tables.open_close' | 'tables.resume' | 'settings.codes',
-  handle: CommandHandler<{ readonly type: T; readonly tableId: string }> | null = null,
-  quickOnSharedDevice = false,
+  permission: 'tables.resume',
+  asks: VenueKey,
+  handle: CommandHandler<{ readonly type: T; readonly tableId: string }>,
 ) {
   return defineCommand({
     schema: z.strictObject({ type: z.literal(type), tableId }),
     origins: ['staff'],
     permission,
+    asks,
     idempotency: 'by_nature',
-    ...(quickOnSharedDevice ? { quickOnSharedDevice } : {}),
     handle,
   })
 }
@@ -273,6 +274,7 @@ function openOrClose(
     }),
     origins: ['staff'],
     permission: 'tables.open_close',
+    asks: 'tonight.table_open',
     idempotency: 'by_nature',
     quickOnSharedDevice: true,
     undoable: { kinds: [type === 'table.open' ? 'sitting.opened' : 'sitting.ended'] },
@@ -295,12 +297,14 @@ function openOrClose(
 function staffOnVenue<T extends string>(
   type: T,
   permission: 'tables.open_close',
+  asks: VenueKey,
   handle: CommandHandler<{ readonly type: T }>,
 ) {
   return defineCommand({
     schema: z.strictObject({ type: z.literal(type) }),
     origins: ['staff'],
     permission,
+    asks,
     idempotency: 'by_nature',
     handle,
   })
@@ -445,6 +449,7 @@ export const SERVICE_COMMANDS = {
     }),
     origins: ['staff'],
     permission: 'tables.open_close',
+    asks: 'tonight.new_guests',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     handle: newGuests,
@@ -454,6 +459,7 @@ export const SERVICE_COMMANDS = {
     schema: z.strictObject({ type: z.literal('tables.open_all'), confirmedOutsideHours }),
     origins: ['staff'],
     permission: 'tables.open_close',
+    asks: 'tonight.table_all',
     idempotency: 'by_nature',
     undoable: { kinds: ['sitting.opened'] },
     handle: openAllTables,
@@ -464,10 +470,16 @@ export const SERVICE_COMMANDS = {
     schema: z.strictObject({ type: z.literal('tables.undo_open_all'), undo: UndoTokenSchema }),
     origins: ['staff'],
     permission: 'tables.open_close',
+    asks: 'tonight.table_all',
     idempotency: 'by_nature',
     handle: undoOpenAll,
   }),
-  'tables.close_all': staffOnVenue('tables.close_all', 'tables.open_close', closeAllTables),
+  'tables.close_all': staffOnVenue(
+    'tables.close_all',
+    'tables.open_close',
+    'tonight.table_all',
+    closeAllTables,
+  ),
   // #73: a payment table (D122 §7, §8) is a menu-side mark (core/apply hides the table and retires
   // its code), run here for the permission and the `record` Log entry. A settings change: the
   // person's own sign-in of the last 15 minutes.
@@ -506,7 +518,12 @@ export const SERVICE_COMMANDS = {
   'tables.remove_gone': removeGoneTables(),
   'table.link': linkPosTable(),
   // #79: staff lift a table's Unconfirmed or guard pause; pause all bars or one; a manager lifts.
-  'table.resume': staffOnTable('table.resume', 'tables.resume', resumeTable),
+  'table.resume': staffOnTable(
+    'table.resume',
+    'tables.resume',
+    'tonight.table_resume',
+    resumeTable,
+  ),
   'ordering.pause': pauseOrdering(),
   'ordering.lift': liftOrdering(),
   'ordering.undo_pause': undoPause(),
@@ -520,6 +537,7 @@ export const SERVICE_COMMANDS = {
     schema: z.strictObject({ type: z.literal('alert.done'), alertId: idSchema('al') }),
     origins: ['staff'],
     permission: 'alerts.answer',
+    asks: 'calls.alert_done',
     idempotency: 'by_nature',
     handle: alertDone,
   }),
@@ -551,6 +569,7 @@ export const SERVICE_COMMANDS = {
     schema: PushSubscribeSchema,
     origins: ['staff'],
     permission: 'alerts.answer',
+    asks: 'calls.push',
     idempotency: 'by_nature',
     quickOnSharedDevice: true,
     handle: pushSubscribe,
@@ -559,6 +578,7 @@ export const SERVICE_COMMANDS = {
     schema: PushRevokeSchema,
     origins: ['staff'],
     permission: 'alerts.answer',
+    asks: 'calls.push',
     idempotency: 'by_nature',
     handle: pushRevoke,
   }),
@@ -575,6 +595,7 @@ export const SERVICE_COMMANDS = {
     schema: z.strictObject({ type: z.literal('waiter_call.done'), waiterCallId: idSchema('wc') }),
     origins: ['staff'],
     permission: 'alerts.answer',
+    asks: 'calls.answer',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     undoable: { kinds: ['waiter_call.done'] },
@@ -589,6 +610,7 @@ export const SERVICE_COMMANDS = {
     }),
     origins: ['staff'],
     permission: 'alerts.answer',
+    asks: 'calls.answer',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     undoStale: (stx, command, entry) =>

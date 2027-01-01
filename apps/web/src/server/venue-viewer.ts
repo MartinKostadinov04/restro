@@ -6,14 +6,8 @@
 // (`factsOfSignIn`): an owner or admin of the organisation opens every venue's screens, and so does
 // Restro's team (D211). Anyone else opens what their roles at the venue hold (`venueRoleIn`), and
 // nothing without one. A write is checked again by its own command.
-import { PICTURE_KEYS, readModules, type VenueKey, type VenueScreen } from '@restro/core'
-import {
-  type ActorFacts,
-  accountHolds,
-  holdsAtVenue,
-  readSongAccess,
-  venueRoleIn,
-} from '@restro/core/service'
+import { readModules, type VenueKey, type VenueScreen } from '@restro/core'
+import { type ActorFacts, holdsAtVenue, readSongAccess, venueRoleIn } from '@restro/core/service'
 
 import { getPool } from './db'
 import { reservationsOffered } from './reservations/load'
@@ -105,12 +99,9 @@ export async function holdsOrIsTeam(
   return (await isRestroTeam(person)) || holdsAtVenue(await factsOfSignIn(person), venueId, key)
 }
 
-/**
- * True when the person's account holds, somewhere, a permission that uses pictures. The account and
- * not a shared tablet, which the upload refuses next in its own words.
- */
-export async function mayStorePictures(person: VenuePerson): Promise<boolean> {
-  return (await isRestroTeam(person)) || accountHolds(await factsOfSignIn(person), PICTURE_KEYS)
+/** True when the role of the shared tablet this sign-in is holds `key`, with nobody named. */
+async function tabletHolds(person: VenuePerson, key: VenueKey): Promise<boolean> {
+  return (await factsOfSignIn(person)).tablet?.keys.includes(key) === true
 }
 
 /**
@@ -125,15 +116,18 @@ async function viewerReading(
   read: { readonly reservations: () => boolean | Promise<boolean>; readonly songs: boolean },
 ): Promise<VenueViewer> {
   const modules = readModules(venue.settings)
-  const [role, menu, design, tables, reservations, songs] = await Promise.all([
-    // A shared device is its own venue's and no other's (D122 §7), whoever's account it is. It holds
-    // Staff's rights there (core's `resolveGrants`), so it is never a DJ's alone.
+  const [role, menu, design, tables, tonight, reservations, songs] = await Promise.all([
+    // A shared device is its own venue's and no other's (D122 §7), whoever's account it is. What it
+    // opens there is its own role's, a screen at a time.
     deviceVenueId !== null
       ? { venueRole: deviceVenueId === venue.id, staffOnly: false, songsOnly: false }
       : venueRoleOf(person, venue.id, everyVenue),
     deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'menu.see'),
     deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'design.see'),
     deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'tables.see'),
+    deviceVenueId === null
+      ? holdsOrIsTeam(person, venue.id, 'tonight.see')
+      : deviceVenueId === venue.id && tabletHolds(person, 'tonight.see'),
     read.reservations(),
     songsOf(person, venue.id, read.songs && modules.song_requests),
   ])
@@ -143,6 +137,7 @@ async function viewerReading(
     menu,
     design: menu && design,
     tables,
+    tonight,
     reservations,
     songs,
     modules,

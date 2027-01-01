@@ -30,7 +30,6 @@ const venue = {
 
 const accessWith = (keys: ReservationAccess['keys']): ReservationAccess => ({
   venue,
-  permissions: [],
   keys,
   device: false,
   today: '2026-11-09',

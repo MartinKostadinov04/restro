@@ -7,8 +7,10 @@
 //   has a role here and opens no screen at all (below): the venue's switch is
 //   `venues.settings.modules`, read by core's `readModules`.
 // - Reservations is for a role holding `bookings.see` or `guests.see` (D212), on a device too.
-// - A shared device works the night (D122 §7, RR-83 to RR-85): Tonight, and Reservations where its
-//   account works them (D141, #326), at its own venue only; any other venue is the 404 of no venue.
+// - Tonight is for a role holding `tonight.see` (D212), on a device too.
+// - A shared device works the night (D122 §7, RR-83 to RR-85): of Tonight, Reservations and Song
+//   requests, those the role it holds opens, at its own venue only; any other venue is the 404 of no
+//   venue.
 // - A person opens a venue's screens only with a role there (D157, step 0's S4): an owner or admin
 //   of the organisation and Restro's team at every venue, anyone else through a role at this venue
 //   holding at least one right. Without one, every screen is the same 404 as no venue.
@@ -77,6 +79,8 @@ export interface VenueViewer {
   readonly design: boolean
   /** `tables.see` at this venue: the Table manager and its print sheet are theirs (D212). */
   readonly tables: boolean
+  /** `tonight.see` at this venue: Tonight is theirs, as its reads are (D212). */
+  readonly tonight: boolean
   /** `bookings.see` or `guests.see` at this venue (D212). */
   readonly reservations: boolean
   /** A song permission at this venue (D212): the DJ's screen is theirs. */
@@ -129,6 +133,7 @@ const SCREEN_ORDER: readonly VenueScreen[] = [
 export function opensVenueScreen(screen: VenueScreen, viewer: VenueViewer): boolean {
   const module = SCREEN_MODULE[screen]
   if (module !== null && !viewer.modules[module]) return false
+  if (screen === 'tonight' && !viewer.tonight) return false
   if (screen === 'reservations' && !viewer.reservations) return false
   if (screen === 'songs' && !viewer.songs) return false
   // A DJ's sign-in is the booth's: that one screen, never a bill (D171, #526).
@@ -181,24 +186,19 @@ export function venueScreensOf(viewer: VenueViewer): VenueScreen[] {
 }
 
 /**
- * The screen a person's own address of the venue opens, and where a refused screen sends them. A
- * shared device's is Tonight, or Reservations where Ordering is off and its account works them; a
- * staff-only sign-in's follows D141's landing order, Reservations where they work them, else
- * Tonight, else the song queue where Ordering is off and they play it; anyone else's the Studio. It may itself be refused (a module off, no role here): then
- * `venueScreenAnswer` gives the 404, or the page of nothing to open (#1265, #1305).
+ * The screen a person's own address of the venue opens, and where a refused screen sends them: the
+ * first they open. A shared device's is Tonight, else Reservations, else Song requests; a staff-only
+ * sign-in's follows D141's landing order, Reservations, else Tonight, else Song requests; anyone
+ * else's is the Studio, or the first of the sidebar. Whoever opens one screen of the venue is never
+ * sent to another that refuses them. With none, `venueScreenAnswer` gives the 404, or the page of
+ * nothing to open (#1265, #1305).
  */
 export function firstVenueScreen(viewer: VenueViewer): VenueScreen {
   if (viewer.songsOnly) return 'songs'
-  if (viewer.sharedDevice) {
-    return !viewer.modules.ordering && viewer.modules.reservations && viewer.reservations
-      ? 'reservations'
-      : 'tonight'
-  }
-  if (viewer.staffOnly) {
-    if (viewer.modules.reservations && viewer.reservations) return 'reservations'
-    const songsAlone = !viewer.modules.ordering && viewer.modules.song_requests && viewer.songs
-    return songsAlone ? 'songs' : 'tonight'
-  }
+  const firstOf = (screens: readonly VenueScreen[]) =>
+    screens.find((screen) => opensVenueScreen(screen, viewer)) ?? 'tonight'
+  if (viewer.sharedDevice) return firstOf(['tonight', 'reservations', 'songs'])
+  if (viewer.staffOnly) return firstOf(['reservations', 'tonight', 'songs'])
   return viewer.menu ? 'studio' : (venueScreensOf(viewer)[0] ?? 'studio')
 }
 

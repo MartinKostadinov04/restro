@@ -3,14 +3,15 @@ export { newPermissionsOfRole, oldPermissionsOfRole } from './convert'
 export {
   type ActorFacts,
   loadFacts,
+  rolesOfEverybodyAt,
   type SignedIn,
   type TabletFacts,
 } from './facts'
 export {
-  accountHolds,
   holdsAtVenue,
   type OrganizationRole,
   organizationRoleIn,
+  rolesHold,
   type VenueRole,
   venueRoleIn,
 } from './place'

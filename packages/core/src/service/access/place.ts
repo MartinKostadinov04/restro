@@ -2,7 +2,7 @@
 // organisation, and what their roles at one venue open there. The web app's frame, its page guard
 // and the checks that still ask by role answer from these, with no question of their own.
 
-import { PERMISSION_KEYS, PERMISSION_LIST, type PermissionKey } from '../../access'
+import { PERMISSION_KEYS, PERMISSION_LIST, type VenueKey } from '../../access'
 import type { ActorFacts, HeldRole } from './facts'
 
 /** The kind of role held for the whole organisation, `member` for somebody who has none. */
@@ -45,20 +45,18 @@ function rolesAt(facts: ActorFacts, venueId: string): readonly HeldRole[] {
   return facts.roles.filter((role) => role.venueId === null || role.venueId === venueId)
 }
 
-/** Whether one of the person's own roles at a live venue of the organisation holds `key`. */
-export function holdsAtVenue(facts: ActorFacts, venueId: string, key: PermissionKey): boolean {
-  return rolesAt(facts, venueId).some((role) => role.kind === 'owner' || role.keys.includes(key))
+/**
+ * Whether one of these roles, all at the venue it is about, holds `key`: an Owner's holds
+ * everything. For who may be told something, as `deliver.ts` asks it of many people at once; never
+ * for a door. It answers as the permission check does (`role-grants.test.ts`).
+ */
+export function rolesHold(roles: readonly HeldRole[], key: VenueKey): boolean {
+  return roles.some((role) => role.kind === 'owner' || role.keys.includes(key))
 }
 
-/**
- * Whether one of the account's roles, at any place, holds one of `keys`: asked of the account also
- * on a shared tablet, by a door that refuses the tablet next in its own words.
- */
-export function accountHolds(facts: ActorFacts, keys: readonly PermissionKey[]): boolean {
-  if (!facts.member || facts.ended) return false
-  return facts.roles.some(
-    (role) => role.kind === 'owner' || keys.some((key) => role.keys.includes(key)),
-  )
+/** Whether one of the person's own roles at a live venue of the organisation holds `key`. */
+export function holdsAtVenue(facts: ActorFacts, venueId: string, key: VenueKey): boolean {
+  return rolesHold(rolesAt(facts, venueId), key)
 }
 
 /**

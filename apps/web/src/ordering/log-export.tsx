@@ -1,7 +1,7 @@
 'use client'
 
 // "Export" in Tonight › Log (#87; plan `2026-10-27-settings-alerts-export-plan.md` §B), drawn only for
-// a role holding `log.view` and `night.view_full`. A dialog with From and To (the last 7 nights to
+// whoever holds `records.export`. A dialog with From and To (the last 7 nights to
 // start with) and two downloads, each one CSV in the end-of-night CSV's format: the sent orders and
 // the Log. A range wider than what the venue still holds downloads what is held. The files come
 // from `/api/venues/<id>/export`, which checks the right again.

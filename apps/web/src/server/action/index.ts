@@ -11,7 +11,16 @@
 // moved yet (`not-moved.json`), which only shrinks. The wrapper changes no answer: `refused` turns
 // the reasons into what the screen already knows, and today's checks stay behind it until each
 // area moves (§7).
-import type { Access, ActionName, Can, OrgKey, PermissionKey, Where } from '@restro/core'
+import {
+  type Access,
+  type ActionName,
+  type Can,
+  type OrgKey,
+  PERMISSION_LIST,
+  type PermissionKey,
+  readModules,
+  type Where,
+} from '@restro/core'
 import {
   type PinFallAction,
   type PinIdentity,
@@ -26,6 +35,7 @@ import { logError } from '../log'
 import { getAccess, type Organization, requireTenant, type SignedIn } from '../session'
 import { signedInActor } from '../staff/acting'
 import { identifyAtSharedDevice, personAtSharedDevice } from '../staff/service'
+import { getVenue, listVenues } from '../venues'
 
 /** One reason the work did not run, or did not end. */
 export type Refusal =
@@ -72,7 +82,10 @@ type Place<K extends PermissionKey, Input> = K extends OrgKey
       /** The organisation the screen was drawn in, where it sends one. */
       readonly organization?: (input: Input) => string
     }
-  : { readonly venue: (input: Input) => string }
+  :
+      | { readonly venue: (input: Input) => string }
+      /** For what belongs to the organisation and to no venue, such as a picture: any one will do. */
+      | { readonly anywhere: true }
 
 interface Named<K extends PermissionKey, Schema extends z.ZodType, Refused> {
   readonly permission: K
@@ -83,10 +96,10 @@ interface Named<K extends PermissionKey, Schema extends z.ZodType, Refused> {
    */
   readonly act?: ActionName | undefined
   /**
-   * Another permission that lets them in too, where which of the two is needed depends on the row:
-   * the work asks for the right one with it in hand. Then `can` proves the one they hold.
+   * Another permission, or several, that lets them in too, where which of them is needed depends on
+   * the row: the work asks for the right one with it in hand. Then `can` proves the one they hold.
    */
-  readonly alternative?: PermissionKey | undefined
+  readonly alternative?: PermissionKey | readonly PermissionKey[] | undefined
   /**
    * A reservation action the venue may move between a tap and a PIN (D141): where it is on one
    * tap, a shared tablet may do it with nobody named.
@@ -161,15 +174,23 @@ function open<Made extends object>(made: Made, { public: reason }: Public): Made
 /** redirect() and notFound() are control flow, not failures. */
 const isControlFlow = (error: unknown) => error instanceof Error && 'digest' in error
 
-/** Checks the permission for this person, and runs the work or says everything in its way. */
+type VenueRow = Awaited<ReturnType<typeof getVenue>>
+
+/**
+ * Checks the permission for this person, and runs the work or says everything in its way. A door
+ * that only `reads` asks with what this request already knows of who is asking, and hands its work
+ * the venue it read: an open screen asks some of them every few seconds (#1203).
+ */
 async function check<K extends PermissionKey, Schema extends z.ZodType, Refused, Answer>(
   spec: PermissionAction<K, Schema, Refused>,
   person: Person,
   input: z.output<Schema>,
-  work: (allowed: Allowed<K, z.output<Schema>>) => Promise<Answer>,
+  work: (allowed: Allowed<K, z.output<Schema>> & { readonly venue: VenueRow }) => Promise<Answer>,
+  reads = false,
 ): Promise<Answer | Refused> {
   const place = spec as {
     readonly venue?: (input: unknown) => string
+    readonly anywhere?: true
     readonly organization?: (input: unknown) => string
   }
   const tenantId = person.organization.id
@@ -178,6 +199,12 @@ async function check<K extends PermissionKey, Schema extends z.ZodType, Refused,
   const venueId = place.venue?.(input) ?? null
   const { sessionId, signedInAt } = person
   const pin = spec.pin?.(input)
+  // A switched-off module opens for nobody, so no PIN is looked at, nor counted as a wrong one.
+  const { module } = PERMISSION_LIST[spec.permission]
+  if (pin !== undefined && venueId !== null && module !== null) {
+    const venue = await getVenue(tenantId, venueId)
+    if (venue !== null && !readModules(venue.settings)[module]) return spec.refused(['module_off'])
+  }
   const typed =
     pin === undefined || venueId === null
       ? null
@@ -194,33 +221,45 @@ async function check<K extends PermissionKey, Schema extends z.ZodType, Refused,
   const named = typed ?? remembered
   const actor: ServiceActor =
     named === null
-      ? await signedInActor({ tenantId, userId: person.user.id, sessionId })
+      ? await signedInActor({
+          tenantId,
+          userId: person.user.id,
+          sessionId,
+          facts: reads ? person.facts : undefined,
+        })
       : { kind: 'staff', staffMemberId: named.staffMemberId, sessionId }
+  const keys: readonly PermissionKey[] = [spec.permission, ...[spec.alternative ?? []].flat()]
   const movable =
     spec.movable === undefined || venueId === null
       ? undefined
       : {
           venueId,
           action: spec.movable(input),
-          keys: [spec.permission, ...(spec.alternative === undefined ? [] : [spec.alternative])],
+          keys,
         }
+  const venue = reads && venueId !== null ? await getVenue(tenantId, venueId) : undefined
   const { access, whyNot } = await readStanding(getPool(), {
     tenantId,
     actor,
     signedInAt,
+    ...(venue === undefined ? {} : { venue, facts: person.facts }),
     ...(movable === undefined ? {} : { movable }),
   })
   const where = { venueId } as Where<K>
+  const venueIds =
+    place.anywhere === true ? (await listVenues(tenantId)).map(({ id }) => id) : [venueId]
+  // Every way in: each permission that would do, at each place that would.
+  const ways = venueIds.flatMap((id) =>
+    keys.map((key) => ({ key: key as K, where: { venueId: id } as Where<K> })),
+  )
   const act = spec.act
-  const can =
-    act !== undefined
-      ? null
-      : (access.check(spec.permission, where) ??
-        (spec.alternative === undefined
-          ? null
-          : (access.check(spec.alternative as K, where) as Can<K> | null)))
+  let can: Can<K> | null = null
+  if (act === undefined) for (const way of ways) can ??= access.check(way.key, way.where)
   if (act === undefined ? can === null : !access.mayDo(act, where)) {
-    const asked = whyNot(spec.permission, where)
+    // Whoever holds only another one is told what stands in its way, such as an old sign-in.
+    const said = ways.map((way) => whyNot(way.key, way.where))
+    const asked: readonly WhyNot[] = said.find((reasons) => !reasons.includes('not_allowed')) ??
+      said[0] ?? ['not_allowed']
     // A named action asks its own sign-in, never the permission's password again.
     const why: readonly Refusal[] =
       act === undefined ? asked : asked.filter((one) => one !== 'sign_in_again')
@@ -239,6 +278,7 @@ async function check<K extends PermissionKey, Schema extends z.ZodType, Refused,
     person,
     actor,
     named: named?.name ?? null,
+    venue: venue ?? null,
   })
 }
 
@@ -294,7 +334,11 @@ export function route<
 >(
   spec: PermissionRoute<K, Schema, Params>,
   work: (
-    allowed: Allowed<K, z.output<Schema>> & { readonly request: Request },
+    allowed: Allowed<K, z.output<Schema>> & {
+      readonly request: Request
+      /** The venue asked at, already read, for a read; null for any other door. */
+      readonly venue: VenueRow
+    },
   ) => Promise<Response>,
 ): (request: Request, context: RouteContext<Params>) => Promise<Response>
 export function route(
@@ -303,7 +347,10 @@ export function route(
 ) {
   if ('public' in spec) return open(work, spec)
   const permitted = work as (
-    allowed: Allowed<PermissionKey, unknown> & { readonly request: Request },
+    allowed: Allowed<PermissionKey, unknown> & {
+      readonly request: Request
+      readonly venue: VenueRow
+    },
   ) => Promise<Response>
   return declared(
     (request: Request, context: RouteContext<unknown>) =>
@@ -315,8 +362,12 @@ export function route(
         if (read instanceof Response) return read
         const parsed = spec.input.safeParse(read)
         if (!parsed.success) return spec.refused(['invalid'])
-        return check(spec, { ...person, organization }, parsed.data, (allowed) =>
-          permitted({ ...allowed, request }),
+        return check(
+          spec,
+          { ...person, organization },
+          parsed.data,
+          (allowed) => permitted({ ...allowed, request }),
+          ['GET', 'HEAD'].includes(request.method),
         )
       }),
     spec,

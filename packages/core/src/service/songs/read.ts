@@ -24,11 +24,9 @@ import {
 } from '@restro/db'
 import { and, asc, count, eq, inArray, isNull, or } from 'drizzle-orm'
 import type { VenueKey } from '../../access'
-import { type Opened, open, type Reader, type ReadInput } from '../night-read'
+import { type Opened, open, type Reader, type ReadInput, type TonightRefusal } from '../night-read'
 import { type CardsStopped, hasPaymentAccount, readPayingNow } from '../paying-problem'
 import { type PaymentLook, readSongLooks } from '../payment-look'
-import type { Permission } from '../permissions'
-import type { TonightRefusal } from '../read'
 import { MARK_UNDO_MS, queueOrder, requestStands } from './rows'
 
 /** Why one of these reads was refused. */
@@ -40,7 +38,6 @@ export const MAX_QUEUE_ROWS = 100
 /** What the DJ's screen needs of the actor, without reading a night. */
 export interface SongAccess {
   readonly venue: Reader['venue']
-  readonly permissions: readonly Permission[]
   /** What they hold of the song requests' permissions (D212): what the screen offers. */
   readonly keys: readonly VenueKey[]
   /** A shared device's own account: a person's PIN names who writes (D122 §7). */
@@ -123,7 +120,12 @@ const QUEUE_KEYS: readonly VenueKey[] = [
   'songs.door',
   'songs.waiting_size',
 ]
-const SONG_KEYS: readonly VenueKey[] = [...QUEUE_KEYS, 'songs.settings', 'songs.prices']
+const SONG_KEYS: readonly VenueKey[] = [
+  ...QUEUE_KEYS,
+  'songs.settings',
+  'songs.prices',
+  'account.connect',
+]
 
 /** Opens the DJ's screens: the actor must hold `songs.see` (D212). */
 async function openSongs(
@@ -139,7 +141,6 @@ async function openSongs(
 
 const accessOf = (reader: Reader): SongAccess => ({
   venue: reader.venue,
-  permissions: [...reader.held],
   keys: SONG_KEYS.filter((key) => reader.may(key)),
   device: reader.device,
   today: reader.today,

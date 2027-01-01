@@ -351,11 +351,11 @@ const EN: Strings = {
     fiscal_device: (source) =>
       `${source}’s fiscal device isn’t working. Fix the fiscal device; ordering resumes by itself.`,
     credentials: (source) =>
-      `${source} refused Restro’s login. The owner should check Restro’s user in ${source} and its password under Settings → Integrations; ordering resumes by itself.`,
+      `${source} refused Restro’s login. Someone whose role includes connecting a POS should check Restro’s user in ${source} and its password under Settings → Integrations; ordering resumes by itself.`,
     no_rights: (source) =>
-      `Restro’s user in ${source} lacks a right it needs. The owner should check its rights in ${source}; ordering resumes by itself.`,
+      `Restro’s user in ${source} lacks a right it needs. Whoever manages the users in ${source} should check its rights there; ordering resumes by itself.`,
     cash_desk_missing: (source) =>
-      `Restro’s cash desk is missing in ${source}. The owner should set it up again in ${source}; ordering resumes by itself.`,
+      `Restro’s cash desk is missing in ${source}. Whoever manages the settings of ${source} should set it up again there; ordering resumes by itself.`,
     period_closed: (source) =>
       `The day is closed in ${source}. Open the new day in ${source}; ordering resumes by itself.`,
     pos_answer_unreadable: (source) =>
@@ -422,7 +422,7 @@ const EN: Strings = {
   paymentStrandedBody: (source) =>
     `If they aren’t on the guests’ table in ${source}, move them back.`,
   paymentStrandedUnknownBody: (source) =>
-    `The card may already have been charged. Ask a manager before taking payment for these items again. If they’re still on the payment table in ${source}, clear it.`,
+    `The card may already have been charged. Before taking payment again, ask someone whose role includes answering payment questions. The payment table stays busy until it is cleared in ${source}.`,
   billToClose: (table, source) => `${table}: close the empty bill in ${source}`,
   billToCloseBody: 'Nothing is left on it, but Restro can’t close it itself.',
   billToCloseStoppedBody:
@@ -608,7 +608,7 @@ const EN: Strings = {
         : ''
     }If nobody at the venue made it, tell Restro.`,
   paymentDisputed: (table, date) =>
-    `${table}: card dispute on a payment of ${date}. A manager sees the evidence in Restro.`,
+    `${table}: card dispute on a payment of ${date}. The evidence is in Restro.`,
   prepaymentDisputed: (date, provider) =>
     `Card dispute on a booking’s prepayment for ${date}. Answer it in ${provider}; the booking in Restro shows by when.`,
   songPaymentDisputed: (date, provider) =>
@@ -650,11 +650,11 @@ const BG: Strings = {
     fiscal_device: (source) =>
       `Фискалното устройство на ${source} не работи. Оправете фискалното устройство и поръчките ще се пуснат сами.`,
     credentials: (source) =>
-      `${source} отказа влизането на Restro. Собственикът трябва да провери потребителя на Restro в ${source} и паролата му в Настройки → Интеграции. След това поръчките ще се пуснат сами.`,
+      `${source} отказа влизането на Restro. Човек, чиято роля включва свързване на POS система, трябва да провери потребителя на Restro в ${source} и паролата му в Настройки → Интеграции. След това поръчките ще се пуснат сами.`,
     no_rights: (source) =>
-      `Потребителят на Restro в ${source} няма нужните права. Собственикът трябва да провери правата му в ${source}. След това поръчките ще се пуснат сами.`,
+      `Потребителят на Restro в ${source} няма нужните права. Който управлява потребителите в ${source}, трябва да провери правата му там. След това поръчките ще се пуснат сами.`,
     cash_desk_missing: (source) =>
-      `Работното място на Restro липсва в ${source}. Собственикът трябва да го настрои отново в ${source}. След това поръчките ще се пуснат сами.`,
+      `Работното място на Restro липсва в ${source}. Който управлява настройките на ${source}, трябва да го настрои отново там. След това поръчките ще се пуснат сами.`,
     period_closed: (source) =>
       `Денят в ${source} е приключен. Отворете новия ден в ${source} и поръчките ще се пуснат сами.`,
     pos_answer_unreadable: (source) =>
@@ -720,7 +720,7 @@ const BG: Strings = {
   paymentStranded: (table) => `${table}: проверете къде са артикулите от плащане с карта`,
   paymentStrandedBody: (source) => `Ако не са на масата на гостите в ${source}, върнете ги там.`,
   paymentStrandedUnknownBody: (source) =>
-    `Картата може вече да е таксувана. Попитайте мениджър, преди да вземете отново плащане за тези артикули. Ако още са на масата за плащане в ${source}, освободете я.`,
+    `Картата може вече да е таксувана. Преди да вземете плащане отново, попитайте човек, чиято роля включва отговори на въпроси за плащания. Масата за плащане остава заета, докато не бъде освободена в ${source}.`,
   billToClose: (table, source) => `${table}: приключете празната сметка в ${source}`,
   billToCloseBody: 'В нея не остана нищо, но Restro не може да я приключи.',
   billToCloseStoppedBody:
@@ -908,7 +908,7 @@ const BG: Strings = {
         : ''
     }Ако никой в обекта не го е направил, кажете на Restro.`,
   paymentDisputed: (table, date) =>
-    `${table}: спор по картово плащане от ${date}. Мениджър вижда доказателствата в Restro.`,
+    `${table}: спор по картово плащане от ${date}. Доказателствата са в Restro.`,
   prepaymentDisputed: (date, provider) =>
     `Спор по картово плащане на предплащане по резервация за ${date}. Отговорете в ${provider}; резервацията в Restro показва до кога.`,
   songPaymentDisputed: (date, provider) =>

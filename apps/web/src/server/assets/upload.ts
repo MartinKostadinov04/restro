@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto'
 import { type AssetStore, assetStorageKey, type ImageRefusal, inspectImage } from '@restro/assets'
 import { type Actor, type AssetImageType, newId } from '@restro/core'
-import { type Authority, createAsset } from '@restro/core/apply'
+import { type Authority, askToStorePicture, createAsset } from '@restro/core/apply'
 import type { DbPool } from '@restro/db'
 
 /** An upload that was refused; `code` says why (see `ImageRefusal`). */
@@ -35,8 +35,9 @@ export function checksumOf(bytes: Uint8Array): string {
 }
 
 /**
- * Checks `bytes` (type by magic bytes, size, dimensions), stores them and records the asset.
- * Throws `UploadError` for a file that is refused, before anything is stored.
+ * Checks `bytes` (type by magic bytes, size, dimensions) and that whoever brings them may, then
+ * stores them and records the asset. Throws before anything is stored: `UploadError` for a file
+ * that is refused, core's refusal for a person who is.
  */
 export async function storeImage(input: {
   readonly pool: DbPool
@@ -50,6 +51,8 @@ export async function storeImage(input: {
   const { pool, tenantId, store, bytes, actor, authority } = input
   const inspected = inspectImage(bytes)
   if (!inspected.ok) throw new UploadError(inspected.reason)
+
+  await askToStorePicture(pool, authority, actor)
 
   const id = newId('as')
   const checksum = checksumOf(bytes)

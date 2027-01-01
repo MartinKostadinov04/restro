@@ -163,6 +163,7 @@ export function useOptionalTonightRun() {
 export function RunProvider({
   children,
   asks = true,
+  device = false,
   source,
 }: {
   children: ReactNode
@@ -173,6 +174,8 @@ export function RunProvider({
    * the session ran out, or this one needs someone with more rights.
    */
   asks?: boolean
+  /** A shared device: with nobody named, a refusal is about the tablet's own role. */
+  device?: boolean
   /** The POS' name for `{source}` in a refusal's words. */
   source?: string
 }) {
@@ -267,7 +270,11 @@ export function RunProvider({
             })
             return
           }
-          toast.error(failureText(result.error, result.retryAfterSeconds, result.details), {
+          const error =
+            device && pin === undefined && result.error === 'permission_denied'
+              ? 'permission_denied_tablet'
+              : result.error
+          toast.error(failureText(error, result.retryAfterSeconds, result.details), {
             id: spec.id,
             duration: Number.POSITIVE_INFINITY,
             closeButton: true,
@@ -275,7 +282,7 @@ export function RunProvider({
         }
       })
     },
-    [execute, failureText],
+    [device, execute, failureText],
   )
 
   const run = useCallback<Run>(

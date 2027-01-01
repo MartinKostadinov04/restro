@@ -114,7 +114,7 @@ describe('the toast after a write', () => {
           spec={{
             id: 'storno:rf_1',
             done: 'Storno recorded',
-            pin: { level: 'manager', title: 'Storno done', body: 'We record it.' },
+            pin: { level: 'includes', title: 'Storno done', body: 'We record it.' },
             act,
             undo,
             undoWhen: wroteSomething,

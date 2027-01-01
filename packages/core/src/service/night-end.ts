@@ -212,7 +212,12 @@ export async function readNightEndPreview(
   pool: DbPool,
   input: ReadInput,
 ): Promise<
-  | { readonly ok: true; readonly preview: NightEndPreview }
+  | {
+      readonly ok: true
+      readonly preview: NightEndPreview
+      /** The venue's own, for the hours the screen writes. */
+      readonly timezone: string
+    }
   | { readonly ok: false; readonly code: string }
 > {
   return withTenant(pool, input.tenantId, async (tx) => {
@@ -259,6 +264,7 @@ export async function readNightEndPreview(
         closesAt: hours === null ? null : hours.closesAt.toISOString(),
         early: endsEarly(serviceDate, now, clock),
       },
+      timezone: venue.timezone,
     }
   })
 }

@@ -154,6 +154,7 @@ One function holds these rules for every people and role command, always on `Hel
 - **Checked already on paper:** turning 200,000 random sets of the 26 old permissions into the new list and back gives the same permissions, but for two: "Re-issue table codes" is not carried, because it does nothing without being owner or admin (what it opened by being "beyond Staff" is carried by the "see" permissions), and "the whole night" comes back with "the night", which it contains.
 - **One set of rules:** the migration is generated from the same table of rules the test uses, and a database test converts sample rows both ways.
 - **The proof when built:** before anything changes, step 1 records today's answers from the untouched code: every kind of role, all 239 actions, every way of signing in, and what each read shows. The record is committed. Every later step must give the same answers, and each exception is one reviewed line in that file.
+- **Corrected on 2027-01-01 (#1275):** `payments.see`, `records.night` and `records.past` ask a tap, not a PIN. They were cut wrongly: a shared tablet with nobody named reads the end of each night and its payments today, without the tips, so the role "Shared tablet" has them too.
 - **Three named gains:**
   1. A manager can also mark sold out from the Studio, which they can already do from Tonight.
   2. An owner or admin can keep their own private guest list and notes at a venue that has them switched on. Nobody sees anybody else's. They do it signed in as themselves, never on a shared device or by PIN.
@@ -337,16 +338,17 @@ Fable tested twelve likely wishes against the plan. None needs a rebuild, as lon
 |---|---|---|---|---|
 | **Payments and refunds** | | Плащания и връщане | | |
 | `payments.todo_see` | See stornos, disputes and failed refunds | Вижда сторна, спорове и неуспешни връщания | tap | `money.follow_up` |
-| `payments.see` | See and find a payment | Вижда и търси плащане | PIN | `night.view`, `night.view_full`, `log.view` |
+| `payments.see` | See and find a payment | Вижда и търси плащане | tap | `night.view`, `night.view_full`, `log.view` |
 | `payments.find` | Find a payment by its number | Намира плащане по номер | PIN | `log.view` + `money.follow_up` |
 | `payments.refund_line` | Refund something not served | Връща пари за несервирано | PIN | `alerts.answer` |
 | `payments.storno` | Close a storno or failed refund | Приключва сторно и неуспешно връщане | PIN | `money.follow_up` |
 | `payments.answer` | Answer a payment question | Отговаря на въпрос за плащане | PIN | `money.follow_up` |
 | `payments.dispute` | Evidence for a disputed payment | Доказателства при оспорено плащане | PIN | `money.follow_up` + `night.view_full` |
+| `payments.alerts` | Get money alerts on their own phone | Получава известия за пари на телефона си | tap | Owner, Admin, a venue's Owner |
 | **Log and night** | | Дневник и нощ | | |
 | `records.log` | See the Log | Вижда дневника | PIN | `log.view` |
-| `records.night` | See the night summary | Вижда отчета за нощта | PIN | `night.view`, `night.view_full` |
-| `records.past` | See earlier nights | Вижда минали нощи | PIN | `night.view`, `night.view_full` |
+| `records.night` | See the night summary | Вижда отчета за нощта | tap | `night.view`, `night.view_full` |
+| `records.past` | See earlier nights | Вижда минали нощи | tap | `night.view`, `night.view_full` |
 | `records.tips` | See tips | Вижда бакшишите | PIN | `night.view_full` |
 | `records.money` | See the night’s money | Вижда парите за нощта | PIN | `money.follow_up` + `night.view_full` |
 | `records.download` | Download the night summary | Сваля отчета за нощта | own | `night.view_full` |

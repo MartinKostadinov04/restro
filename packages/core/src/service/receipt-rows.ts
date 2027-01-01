@@ -100,7 +100,7 @@ export async function receiptsNotBrought(
 
 /**
  * The receipts to bring of `day`, oldest first. Shared by Tonight's read and the receipts' own.
- * `full` is true for a reader with `night.view_full`; any other gets the amount without the tip.
+ * `full` is true for a reader with `records.tips`; any other gets the amount without the tip.
  *
  * A payment covering several tables of a linked group (#542) leaves one row for every table it
  * covers (#545, Martin 11-25): the paying table's own row is the one that is answered "Brought",

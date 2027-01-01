@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { seedCan } from '../access/seed-authority'
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
@@ -753,8 +754,10 @@ describe.skipIf(!hasDatabase)(
     })
 
     describe('the export of a date range (#87)', () => {
+      const exporting = () => seedCan('records.export', world.tenantId, world.venueId)
+
       it('lists the days of the range that hold sent orders and Log lines, oldest first', async () => {
-        const read = await readExportDays(world.app, {
+        const read = await readExportDays(world.app, exporting(), {
           ...input(user(managerUser)),
           from: yesterday,
           to: day,
@@ -762,7 +765,7 @@ describe.skipIf(!hasDatabase)(
         if (!read.ok) throw new Error(read.code)
         expect(read.sentDays).toEqual([yesterday, day])
         expect(read.logDays.every((d) => d >= yesterday && d <= day)).toBe(true)
-        const narrow = await readExportDays(world.app, {
+        const narrow = await readExportDays(world.app, exporting(), {
           ...input(user(managerUser)),
           from: day,
           to: day,
@@ -770,17 +773,24 @@ describe.skipIf(!hasDatabase)(
         expect(narrow.ok && narrow.sentDays).toEqual([day])
       })
 
-      it('needs both the Log and the whole end of the night', async () => {
-        for (const who of [nightUser, waiterUser]) {
-          expect(
-            await readExportDays(world.app, { ...input(user(who)), from: yesterday, to: day }),
-          ).toEqual({ ok: false, code: 'permission_denied' })
-        }
+      it('takes the proof of its own permission at that venue, and no other', async () => {
+        const range = { ...input(user(managerUser)), from: yesterday, to: day }
+        const elsewhere = seedCan('records.export', world.tenantId, newId('vn'))
+        expect(await readExportDays(world.app, elsewhere, range)).toEqual({
+          ok: false,
+          code: 'permission_denied',
+        })
+        const log = seedCan('records.log', world.tenantId, world.venueId)
+        // @ts-expect-error the Log's own proof is not enough for a file of it
+        expect(await readExportDays(world.app, log, range)).toEqual({
+          ok: false,
+          code: 'permission_denied',
+        })
       })
 
       it('refuses a range that is backwards, not a date or too long', async () => {
         const refused = (from: string, to: string) =>
-          readExportDays(world.app, { ...input(user(managerUser)), from, to })
+          readExportDays(world.app, exporting(), { ...input(user(managerUser)), from, to })
         expect(await refused(day, yesterday)).toEqual({ ok: false, code: 'invalid_range' })
         expect(await refused('soon', day)).toEqual({ ok: false, code: 'invalid_range' })
         const long = new Date(Date.parse(`${day}T00:00:00Z`) - MAX_EXPORT_DAYS * 86_400_000)

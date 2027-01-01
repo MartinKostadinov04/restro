@@ -21,6 +21,7 @@ import { organizationKeysShown, venueKeysShown } from '@/server/settings/rights'
 import { tabletOfSignIn } from '@/server/staff/facts'
 import { staffLanding } from '@/server/tonight/landing'
 import { venuePersonOf } from '@/server/venue-viewer'
+import { getVenue } from '@/server/venues'
 
 export async function generateMetadata() {
   const t = await getTranslations('venues')
@@ -33,12 +34,15 @@ export default async function VenuesPage() {
   const { organization } = tenant
   const person = venuePersonOf(tenant)
   // A shared device has its own venue and no list of the organisation's (D122 §7, #467): the
-  // venue's own address opens its first screen.
+  // venue's own address opens its first screen. Where that venue was deleted, its address is a 404
+  // that leads back here, so the page says there is no venue to open instead.
   const device = await tabletOfSignIn(person)
-  if (device !== null) redirect(venuePath(device.venueId))
+  if (device !== null && (await getVenue(organization.id, device.venueId)) !== null) {
+    redirect(venuePath(device.venueId))
+  }
   // A staff-only sign-in lands on the first screen its role allows (D141, Martin 11-08):
   // Reservations at the door, else Tonight behind the bar, else the venue's own page.
-  const landing = await staffLanding(person)
+  const landing = device === null ? await staffLanding(person) : null
   if (landing !== null) {
     redirect(venuePath(landing.venueId, landing.tab ?? 'studio'))
   }

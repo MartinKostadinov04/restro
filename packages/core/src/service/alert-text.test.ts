@@ -346,18 +346,18 @@ describe('the paused alert’s body, by cause (#921)', () => {
     ],
     [
       'credentials',
-      'barsy refused Restro’s login. The owner should check Restro’s user in barsy and its password under Settings → Integrations; ordering resumes by itself.',
-      'barsy отказа влизането на Restro. Собственикът трябва да провери потребителя на Restro в barsy и паролата му в Настройки → Интеграции. След това поръчките ще се пуснат сами.',
+      'barsy refused Restro’s login. Someone whose role includes connecting a POS should check Restro’s user in barsy and its password under Settings → Integrations; ordering resumes by itself.',
+      'barsy отказа влизането на Restro. Човек, чиято роля включва свързване на POS система, трябва да провери потребителя на Restro в barsy и паролата му в Настройки → Интеграции. След това поръчките ще се пуснат сами.',
     ],
     [
       'no_rights',
-      'Restro’s user in barsy lacks a right it needs. The owner should check its rights in barsy; ordering resumes by itself.',
-      'Потребителят на Restro в barsy няма нужните права. Собственикът трябва да провери правата му в barsy. След това поръчките ще се пуснат сами.',
+      'Restro’s user in barsy lacks a right it needs. Whoever manages the users in barsy should check its rights there; ordering resumes by itself.',
+      'Потребителят на Restro в barsy няма нужните права. Който управлява потребителите в barsy, трябва да провери правата му там. След това поръчките ще се пуснат сами.',
     ],
     [
       'cash_desk_missing',
-      'Restro’s cash desk is missing in barsy. The owner should set it up again in barsy; ordering resumes by itself.',
-      'Работното място на Restro липсва в barsy. Собственикът трябва да го настрои отново в barsy. След това поръчките ще се пуснат сами.',
+      'Restro’s cash desk is missing in barsy. Whoever manages the settings of barsy should set it up again there; ordering resumes by itself.',
+      'Работното място на Restro липсва в barsy. Който управлява настройките на barsy, трябва да го настрои отново там. След това поръчките ще се пуснат сами.',
     ],
     [
       'period_closed',
@@ -1018,10 +1018,10 @@ describe('the refund and dispute alerts (#222)', () => {
 
   it('tells the group the table and the payment’s day, with no amount', () => {
     expect(alertMessage(disputed, context('en'), 'new').title).toBe(
-      'Table 7: card dispute on a payment of 28 Oct 2026. A manager sees the evidence in Restro.',
+      'Table 7: card dispute on a payment of 28 Oct 2026. The evidence is in Restro.',
     )
     expect(alertMessage(disputed, context('bg'), 'new').title).toBe(
-      'Маса 7: спор по картово плащане от 28.10.2026. Мениджър вижда доказателствата в Restro.',
+      'Маса 7: спор по картово плащане от 28.10.2026. Доказателствата са в Restro.',
     )
     for (const alert of [refunded, disputed]) {
       for (const locale of ['en', 'bg'] as const) {
