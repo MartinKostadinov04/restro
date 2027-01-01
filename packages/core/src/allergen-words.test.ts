@@ -72,6 +72,25 @@ describe('a cell of allergens', () => {
     'nо milk',
     'sans gluten',
     'безе, мляко',
+    'лишен от глутен, мляко',
+    'лишени от: глутен, мляко',
+    'отсъстват: глутен, мляко',
+    'глутен, мляко: отсъства',
+    'Milk, nuts: absent',
+    'lacking gluten, milk',
+    'всичко с изключение на глутен, мляко',
+    'w/о ядки',
+    'w/out nuts',
+    'н/a глутен, мляко',
+    'n/а: gluten, milk',
+    'глутен (-), мляко (+)',
+    'milk (+), gluten (-)',
+    'глутен -, мляко +',
+    '-глутен, +мляко',
+    'глутен: -, мляко: +',
+    'ядки,0%',
+    'ядки, 0 %',
+    'глутен, мляко -',
   ])('"%s" says that something is absent: one question without a suggestion', (cell) => {
     expect(readAllergenCell(cell)).toStrictEqual({
       allergens: [],
@@ -91,6 +110,16 @@ describe('a cell of allergens', () => {
     expect(readAllergenCell(cell)).toStrictEqual({
       allergens: [],
       questions: [{ words: cell, suggested }],
+    })
+  })
+
+  it('a dash beside a plus may be a minus', () => {
+    expect(readAllergenCell('nuts + milk - eggs')).toStrictEqual({
+      allergens: [],
+      questions: [
+        { words: 'nuts', suggested: ['nuts'] },
+        { words: 'milk - eggs', suggested: [] },
+      ],
     })
   })
 
@@ -114,15 +143,97 @@ describe('a cell of allergens', () => {
     expect(asked('без глутен и без лактоза')).toStrictEqual([['без глутен и без лактоза', []]])
   })
 
-  it('an unknown word beside a known allergen is asked about with it', () => {
-    expect(readAllergenCell('xyzzy мляко, яйца')).toStrictEqual({
+  it.each([
+    ['xyzzy мляко, яйца', [['xyzzy мляко, яйца', ['eggs', 'milk']]]],
+    ['xyzzy: eggs, milk', [['xyzzy: eggs, milk', ['eggs', 'milk']]]],
+    ['xyzzy:\nглутен\nмляко', [['xyzzy: глутен мляко', ['gluten', 'milk']]]],
+    ['глутен, мляко: xyzzy', [['глутен, мляко: xyzzy', ['gluten', 'milk']]]],
+    ['глутен, мляко (xyzzy)', [['глутен, мляко (xyzzy)', ['gluten', 'milk']]]],
+    [
+      'nuts xyzzy; milk',
+      [
+        ['nuts xyzzy', ['nuts']],
+        ['milk', ['milk']],
+      ],
+    ],
+  ])('"%s": an unknown word said of an allergen makes the whole cell ask', (cell, questions) => {
+    expect(taken(cell)).toEqual([])
+    expect(asked(cell)).toStrictEqual(questions)
+  })
+
+  it('an unknown word of its own is asked about by itself, and the rest is taken', () => {
+    expect(readAllergenCell('подправки, мляко, яйца')).toStrictEqual({
+      allergens: ['eggs', 'milk'],
+      questions: [{ words: 'подправки', suggested: [] }],
+    })
+  })
+
+  it('a harmless word asks nothing beside an allergen, and is not lost when it stands alone', () => {
+    const cell = 'Съдържа: прясно краве мляко, козе/овче мляко; Cow’s milk'
+    expect(readAllergenCell(cell)).toStrictEqual({ allergens: ['milk'], questions: [] })
+    expect(readAllergenCell('краве, яйца')).toStrictEqual({
       allergens: ['eggs'],
-      questions: [{ words: 'xyzzy мляко', suggested: ['milk'] }],
+      questions: [{ words: 'краве', suggested: [] }],
     })
-    expect(readAllergenCell('nuts xyzzy; milk')).toStrictEqual({
-      allergens: ['milk'],
-      questions: [{ words: 'nuts xyzzy', suggested: ['nuts'] }],
-    })
+  })
+
+  it('a dash before a word or inside one is no minus while there is no plus', () => {
+    for (const cell of ['- глутен\n- мляко', '– глутен, – мляко', 'глутен - мляко']) {
+      expect(readAllergenCell(cell)).toStrictEqual({ allergens: ['gluten', 'milk'], questions: [] })
+    }
+  })
+
+  const known = fc.constantFrom(
+    ...['глутен', 'Мляко', 'ядки', 'Яйца', 'соя', 'milk', 'Nuts', 'sesame', 'shellfish', 'E221'],
+  )
+  const separator = fc.constantFrom(', ', '; ', ',', ';', ' и ', ' and ', '/', ' + ', '. ', '\n')
+
+  it('an unknown word beside an allergen, wherever it stands, takes nothing (property)', () => {
+    const list = fc.array(fc.tuple(known, separator), { maxLength: 4 })
+    const stranger = fc
+      .stringMatching(/^[а-яa-z]{2,10}$/)
+      .filter((word) => parseAllergenText(word).unknown.length > 0)
+      .filter((word) => !/^(?:прясн|пресн|пресен|краве|козе|овче|fresh|cow|goat|sheep)/.test(word))
+      // These say "traces", which the cell asks about in a question of their own.
+      .filter((word) => !/^(?:следи|могат|възможн|евентуал|might|possibl)/.test(word))
+    const beside = fc.tuple(known, stranger, fc.constantFrom(' ', ': ', ':', ' (', ' - '))
+    fc.assert(
+      fc.property(
+        list,
+        beside,
+        fc.boolean(),
+        separator,
+        list,
+        (before, pair, first, next, after) => {
+          const [allergen, word, between] = pair
+          const piece = first ? word + between + allergen : allergen + between + word
+          const cell = [...before.flat(), piece, next, ...after.flat()].join('')
+          expect(readAllergenCell(cell).allergens, cell).toEqual([])
+          expect(readAllergenCell(cell).questions.length).toBeGreaterThan(0)
+        },
+      ),
+      { numRuns: 3000 },
+    )
+  })
+
+  it('a list of known allergens with harmless words beside them never asks (property)', () => {
+    const harmless = fc.constantFrom(
+      ...['', '', '', 'прясно ', 'Краве ', 'козе ', 'овче ', 'пшенично ', 'fresh ', 'cow’s '],
+    )
+    const heading = fc.constantFrom(
+      ...['', 'Съдържа: ', 'съдържа ', 'Алергени: ', 'Алергени:\n', 'Contains ', 'Allergens: '],
+    )
+    const list = fc.array(fc.tuple(harmless, known, separator), { minLength: 1, maxLength: 8 })
+    fc.assert(
+      fc.property(heading, list, (head, parts) => {
+        const cell = head + parts.flat().join('')
+        expect(readAllergenCell(cell)).toStrictEqual({
+          allergens: parseAllergenText(cell).allergens,
+          questions: [],
+        })
+      }),
+      { numRuns: 3000 },
+    )
   })
 
   it('a cell with a word of absence never gives an allergen by itself (property)', () => {
