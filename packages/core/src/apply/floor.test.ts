@@ -111,14 +111,27 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
       ...(now === undefined ? {} : { now }),
     })
 
+  // Each read in a fixed order, so that two of them can be compared.
   const tablesOf = (venueId: string) =>
     withTenant(app, tenant, (tx) =>
-      tx.select().from(venueTables).where(eqVenue(venueTables.venueId, venueId)),
+      tx
+        .select()
+        .from(venueTables)
+        .where(eqVenue(venueTables.venueId, venueId))
+        .orderBy(venueTables.id),
     )
   const barsOf = (venueId: string) =>
-    withTenant(app, tenant, (tx) => tx.select().from(bars).where(eqVenue(bars.venueId, venueId)))
+    withTenant(app, tenant, (tx) =>
+      tx.select().from(bars).where(eqVenue(bars.venueId, venueId)).orderBy(bars.id),
+    )
   const placesOf = (bid: number) =>
-    withTenant(app, tenant, (tx) => tx.select().from(places).where(eqVenue(places.bid, bid)))
+    withTenant(app, tenant, (tx) =>
+      tx
+        .select()
+        .from(places)
+        .where(eqVenue(places.bid, bid))
+        .orderBy(places.tableId, places.placeId),
+    )
 
   it('writes the bars and tables of a complete reading, each table with its bar', async () => {
     const at = await venue('Demo Bar')

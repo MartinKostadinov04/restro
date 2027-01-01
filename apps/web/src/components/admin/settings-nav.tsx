@@ -3,6 +3,7 @@
 // The sub-navigation of the organisation's Settings area, drawn from the one list of sections
 // (settings-sections.ts). The open section is read from the URL, because the Settings layout
 // does not re-render when the person moves between its pages.
+import type { PermissionKey } from '@restro/core'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -16,11 +17,11 @@ import {
   visibleSettingsSections,
 } from './settings-sections'
 
-/** `isOwner`: the sections that are for owners only (Deleted venues, D76) are drawn too. */
-export function SettingsNav({ isOwner = false }: { readonly isOwner?: boolean }) {
+/** `held`: what the person holds of the keys a section asks for (Deleted venues, D76). */
+export function SettingsNav({ held = [] }: { readonly held?: readonly PermissionKey[] }) {
   const t = useTranslations()
   const open: SettingsSectionDef | undefined = settingsSectionAtPath(usePathname())
-  const sections = visibleSettingsSections(isOwner)
+  const sections = visibleSettingsSections(held)
 
   return (
     <nav aria-label={t('settings.sectionsLabel')} data-testid="settings-nav">

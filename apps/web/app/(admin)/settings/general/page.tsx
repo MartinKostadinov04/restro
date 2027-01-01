@@ -5,7 +5,7 @@ import { getTranslations } from 'next-intl/server'
 import { OrganizationGeneral } from '@/components/admin/organization-general'
 import { organizationToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
-import { canManageOrganization } from '@/server/roles'
+import { organizationKeysShown } from '@/server/settings/rights'
 import { organizationSettingsGuard } from '@/server/venue-page-guard'
 
 export async function generateMetadata() {
@@ -15,15 +15,15 @@ export async function generateMetadata() {
 
 // Settings -> General (D91): the organisation's name and its address name, the first part of every
 // guest address `/m/<organisation>/<venue>` (D84). A server component (U4): it reads the saved
-// values and hands them to the form. Owners, admins and members with more than Staff's rights at a
-// venue open it, never a shared device (D157, `organizationSettingsGuard`); owners change the two
-// values, the others see them (the action checks the role again).
+// values and hands them to the form. Who opens it is `organizationSettingsGuard`'s (D157), never a
+// shared device; whoever holds `owner.rename` changes the two values, the others see them (the
+// action asks it again).
 export default async function SettingsGeneralPage() {
-  const tenant = await organizationSettingsGuard()
-  const { organization } = tenant
+  await organizationSettingsGuard()
   const t = await getTranslations('settings')
   const address = await organizationAddress(getPool(), await organizationToShow())
   if (address === null) notFound()
+  const held = await organizationKeysShown(['owner.rename'])
 
   return (
     <section aria-labelledby="settings-general-heading" className="space-y-4">
@@ -37,7 +37,7 @@ export default async function SettingsGeneralPage() {
       <OrganizationGeneral
         name={address.name}
         slug={address.slug}
-        canEdit={canManageOrganization(organization.role)}
+        canEdit={held.includes('owner.rename')}
       />
     </section>
   )

@@ -71,7 +71,7 @@ export const SYSTEMS: readonly SystemOption[] = [{ kind: 'barsy', label: 'barsy'
 /** An organisation that chose its one system and has one connected instance. */
 export function integrationsView(overrides: Partial<IntegrationsView> = {}): IntegrationsView {
   return {
-    canManage: true,
+    may: { connect: true, edit: true, remove: true, syncAll: true },
     sealReady: true,
     systems: SYSTEMS,
     chosen: ['barsy'],
@@ -99,6 +99,7 @@ export function linkedMenuSource(overrides: Partial<LinkedMenuSource> = {}): Lin
   return {
     state: 'linked',
     canManage: true,
+    canSync: true,
     timeZone: 'Europe/Sofia',
     source: 'barsy',
     instanceName: 'barsy – Sofia',

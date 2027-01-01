@@ -14,7 +14,7 @@
 // permission adds its question to the record first, which `doors.test.ts` asks for.
 import '../access-record/fakes'
 
-import { PERMISSION_KEYS, PERMISSION_LIST, type PermissionKey } from '@restro/core'
+import { ACTION_SIGN_IN, PERMISSION_KEYS, PERMISSION_LIST, type PermissionKey } from '@restro/core'
 import type { Standing } from '@restro/core/service'
 import { standingOfPerson, standingOfRestro } from '@restro/core/service/access-testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -48,7 +48,15 @@ vi.mock('@restro/core/service', async (original) => {
 const doors = [...serverActions(), ...routes()].flatMap((door) => {
   const says = saysOf(door)
   return says !== undefined && 'permission' in says
-    ? [{ ...door, door, permission: says.permission, alternative: says.alternative }]
+    ? [
+        {
+          ...door,
+          door,
+          permission: says.permission,
+          act: says.act,
+          alternative: says.alternative,
+        },
+      ]
     : []
 })
 
@@ -80,8 +88,10 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
 
   // A check that does not apply to a door is not declared for it, so a skipped test in this file
   // always means one that should have run.
-  describe.each(doors)('$name ($permission)', ({ name, door, permission, alternative }) => {
-    const { place, signIn } = PERMISSION_LIST[permission]
+  describe.each(doors)('$name ($permission)', ({ name, door, permission, act, alternative }) => {
+    const { place } = PERMISSION_LIST[permission]
+    // An action of the permission with a sign-in level of its own asks that one.
+    const { signIn } = act === undefined ? PERMISSION_LIST[permission] : ACTION_SIGN_IN[act]
 
     const somebody = (who: string): Person => {
       const found = world().people.find((one) => one.name === who && one.way === 'own sign-in')

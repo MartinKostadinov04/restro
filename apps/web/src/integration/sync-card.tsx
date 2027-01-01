@@ -18,7 +18,7 @@ import type { InstanceView, IntegrationErrorCode } from '@/server/integration/vi
 import { ErrorNote, Notice } from './error-note'
 import { useClearWhenIdle } from './use-clear-when-idle'
 
-export function SyncCard({ instance }: { instance: InstanceView }) {
+export function SyncCard({ instance, canSync }: { instance: InstanceView; canSync: boolean }) {
   const t = useTranslations('integration.sync')
   const [error, setError] = useState<IntegrationErrorCode | null>(null)
   const [queued, setQueued] = useState<number | null>(null)
@@ -38,17 +38,19 @@ export function SyncCard({ instance }: { instance: InstanceView }) {
 
   return (
     <FormSection title={t('title')} description={t('description', { source })}>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" onClick={press} disabled={!gate.enabled || pending}>
-          <RefreshCwIcon aria-hidden className={pending ? 'animate-spin' : undefined} />
-          {pending ? t('starting') : t('button')}
-        </Button>
-        {!gate.enabled ? (
-          <p className="text-sm text-muted-foreground" data-testid="sync-blocked">
-            {t(`blocked.${gate.reason}`, { source })}
-          </p>
-        ) : null}
-      </div>
+      {canSync ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" onClick={press} disabled={!gate.enabled || pending}>
+            <RefreshCwIcon aria-hidden className={pending ? 'animate-spin' : undefined} />
+            {pending ? t('starting') : t('button')}
+          </Button>
+          {!gate.enabled ? (
+            <p className="text-sm text-muted-foreground" data-testid="sync-blocked">
+              {t(`blocked.${gate.reason}`, { source })}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {queued !== null ? <Notice>{t('queued', { count: queued })}</Notice> : null}
       <ErrorNote code={error} source={source} />
     </FormSection>

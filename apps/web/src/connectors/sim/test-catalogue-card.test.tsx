@@ -45,7 +45,12 @@ const simInstance = (change: Partial<InstanceView> = {}) =>
 
 const panel = (instance: InstanceView, testCatalogue: boolean, locale: 'en' | 'bg' = 'en') =>
   renderWithIntl(
-    <InstancePanel instance={instance} canManage sealReady testCatalogue={testCatalogue} />,
+    <InstancePanel
+      instance={instance}
+      may={{ connect: true, edit: true, remove: true, syncAll: true }}
+      sealReady
+      testCatalogue={testCatalogue}
+    />,
     { locale },
   )
 
@@ -123,7 +128,7 @@ describe('the test catalogue card', () => {
     view.rerender(
       <InstancePanel
         instance={simInstance({ runs: [run({ id: 'jr_upload', kind: 'catalogue_upload' })] })}
-        canManage
+        may={{ connect: true, edit: true, remove: true, syncAll: true }}
         sealReady
         testCatalogue
       />,

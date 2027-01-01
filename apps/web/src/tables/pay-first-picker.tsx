@@ -19,7 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { savePayFirstAction } from '@/server/settings/paying-actions'
+import { saveTablePayFirstAction } from '@/server/settings/paying-actions'
 import type { PayFirstShown } from '@/server/tables/view'
 import { useSettingsRun } from '@/service/use-settings-run'
 
@@ -85,7 +85,7 @@ export function PayFirstPicker({
         : undefined
 
   function save(value: boolean | null): Promise<{ ok: boolean; error?: string }> {
-    return savePayFirstAction({
+    return saveTablePayFirstAction({
       venueId,
       change:
         'areaId' in target ? { group: target.areaId, value } : { table: target.tableId, value },

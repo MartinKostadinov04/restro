@@ -15,7 +15,7 @@ beforeEach(() => {
 })
 
 const card = (change: Partial<InstanceView> = {}) =>
-  renderWithIntl(<SyncCard instance={instanceView(change)} />)
+  renderWithIntl(<SyncCard canSync instance={instanceView(change)} />)
 
 describe('the "Sync everything" card of an instance', () => {
   it('presses it when the gate is open, and says how many syncs are queued', async () => {
@@ -65,11 +65,12 @@ describe('the "Sync everything" card of an instance', () => {
     // The page catches up: a pull is waiting, then it is done.
     rerender(
       <SyncCard
+        canSync
         instance={instanceView({ activeJob: 'pull', gate: { enabled: false, reason: 'busy' } })}
       />,
     )
     expect(screen.getByText('2 syncs are queued.')).toBeTruthy()
-    rerender(<SyncCard instance={instanceView()} />)
+    rerender(<SyncCard canSync instance={instanceView()} />)
     expect(screen.queryByText('2 syncs are queued.')).toBeNull()
   })
 
@@ -92,7 +93,7 @@ describe('the "Sync everything" card of an instance', () => {
   })
 
   it('speaks Bulgarian', () => {
-    renderWithIntl(<SyncCard instance={instanceView()} />, { locale: 'bg' })
+    renderWithIntl(<SyncCard canSync instance={instanceView()} />, { locale: 'bg' })
     expect(screen.getByRole('button', { name: 'Синхронизирай всичко сега' })).toBeTruthy()
   })
 })

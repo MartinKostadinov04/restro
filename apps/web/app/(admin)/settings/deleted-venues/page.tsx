@@ -6,7 +6,7 @@ import { getTranslations } from 'next-intl/server'
 import { DeletedVenuesList } from '@/components/admin/deleted-venues-list'
 import { SETTINGS_SECTIONS, settingsSectionPath } from '@/components/admin/settings-sections'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import { canDeleteVenue } from '@/server/roles'
+import { organizationKeysShown } from '@/server/settings/rights'
 import { organizationSettingsGuard } from '@/server/venue-page-guard'
 import { listArchivedVenues } from '@/server/venues'
 
@@ -15,15 +15,16 @@ export async function generateMetadata() {
   return { title: t('sections.deletedVenues') }
 }
 
-// Settings -> Deleted venues (D76, D83): the venues an owner deleted, each with the day it was
-// deleted, the day the bin erases it, a Restore button and "Delete permanently". Owners only: anyone
-// else lands on General, the first section, with the address saying so, as a venue's Settings
+// Settings -> Deleted venues (D76, D83): the deleted venues, each with the day it was
+// deleted, the day the bin erases it, a Restore button and "Delete permanently". Only whoever holds
+// `owner.venue_delete` opens it: anyone else lands on General, the first section, with the address saying so, as a venue's Settings
 // section they may not open does (S26). Restoring brings a venue back unpublished, with its till
 // linked again when that is still free.
 export default async function SettingsDeletedVenuesPage() {
   const tenant = await organizationSettingsGuard()
   const { organization } = tenant
-  if (!canDeleteVenue(organization.role)) redirect(settingsSectionPath(SETTINGS_SECTIONS[0]))
+  const held = await organizationKeysShown(['owner.venue_delete'])
+  if (held.length === 0) redirect(settingsSectionPath(SETTINGS_SECTIONS[0]))
   const t = await getTranslations('settings')
   const archived = await listArchivedVenues(organization.id)
 

@@ -31,11 +31,21 @@ beforeEach(() => {
 
 const fresh = (canManage = true, sealReady = true) =>
   renderWithIntl(
-    <ConnectCard instance={newInstanceView()} canManage={canManage} sealReady={sealReady} />,
+    <ConnectCard
+      instance={newInstanceView()}
+      canRename={canManage}
+      canConnect={canManage}
+      sealReady={sealReady}
+    />,
   )
 const saved = (canManage = true, sealReady = true) =>
   renderWithIntl(
-    <ConnectCard instance={instanceView()} canManage={canManage} sealReady={sealReady} />,
+    <ConnectCard
+      instance={instanceView()}
+      canRename={canManage}
+      canConnect={canManage}
+      sealReady={sealReady}
+    />,
   )
 
 describe('the Connection card of an instance', () => {
@@ -161,7 +171,7 @@ describe('the Connection card of an instance', () => {
   })
 
   it('speaks Bulgarian', () => {
-    renderWithIntl(<ConnectCard instance={instanceView()} canManage sealReady />, {
+    renderWithIntl(<ConnectCard instance={instanceView()} canRename canConnect sealReady />, {
       locale: 'bg',
     })
     expect(screen.getByText('Данните за достъп са запазени')).toBeTruthy()

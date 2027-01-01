@@ -6,7 +6,7 @@
 import { useTranslations } from 'next-intl'
 import { useActionState } from 'react'
 import { Button } from '@/components/ui/button'
-import { finishSimPayFormAction } from './onboarding-actions'
+import { finishSimPayFormAction, type SimPayFormAnswer } from './onboarding-actions'
 
 const WORDED = ['not_connecting', 'not_simulated', 'account_mismatch', 'payments_off'] as const
 
@@ -22,7 +22,10 @@ export function SimPayOnboardingForm({
   refreshUrl: string
 }) {
   const t = useTranslations('simPayOnboarding')
-  const [answer, act, pending] = useActionState(finishSimPayFormAction, null)
+  const [answer, act, pending] = useActionState(
+    (_previous: SimPayFormAnswer, form: FormData) => finishSimPayFormAction(form),
+    null,
+  )
   const problem = answer === null ? null : answer.error
   const worded = (WORDED as readonly string[]).includes(problem ?? '') ? problem : 'failed'
 

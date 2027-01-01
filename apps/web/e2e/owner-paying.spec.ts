@@ -316,7 +316,7 @@ test('a role without the right sees everything read-only', async ({ browser }) =
   const panel = page.getByTestId('paying-panel')
   await expect(panel).toBeVisible()
   await expect(page.getByTestId('paying-readonly')).toHaveText(
-    'Само човек с право да свързва плащанията може да ги промени.',
+    'Ролята ви не включва промени тук. Обърнете се към човек, чиято роля го позволява.',
   )
   await expect(panel.getByTestId('paying-account')).toBeVisible()
   await expect(panel.getByTestId('paying-missing')).toBeVisible()

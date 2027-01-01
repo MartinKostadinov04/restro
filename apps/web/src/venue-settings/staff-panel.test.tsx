@@ -856,6 +856,45 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
   const button = (name: string | RegExp) => screen.queryByRole('button', { name })
   const combo = (name: string | RegExp) => screen.queryByRole('combobox', { name })
 
+  const LOOK = "You can look at the team here. Your role doesn't include changing it."
+
+  it('says so at the top when the person can change nothing on the page', () => {
+    renderWithIntl(
+      <StaffPanel
+        view={view({ may: [SEES.people, SEES.roles, SEES.devices], mayMovePinFall: false })}
+      />,
+    )
+    expect(screen.getByTestId('staff-read-only').textContent).toBe(LOOK)
+  })
+
+  it.each([
+    'people.edit',
+    'people.give_role',
+    'people.remove',
+    'people.pin',
+    'people.phone',
+    'roles.edit',
+    'devices.add',
+    'devices.remove',
+  ] as const)('does not say so to somebody who holds %s', (key) => {
+    renderWithIntl(<StaffPanel view={view({ may: [SEES.people, key], mayMovePinFall: false })} />)
+    expect(screen.queryByTestId('staff-read-only')).toBeNull()
+  })
+
+  it('does not say so to somebody who may move where the PIN falls', () => {
+    renderWithIntl(<StaffPanel view={view({ may: [SEES.people], mayMovePinFall: true })} />)
+    expect(screen.queryByTestId('staff-read-only')).toBeNull()
+  })
+
+  it('says so when the page may not let them move where the PIN falls', () => {
+    renderWithIntl(
+      <StaffPanel
+        view={view({ may: [SEES.people], held: ['settings.reservations'], mayMovePinFall: false })}
+      />,
+    )
+    expect(screen.getByTestId('staff-read-only')).toBeTruthy()
+  })
+
   it('draws only the parts the person may see', () => {
     shown([SEES.devices])
     expect(screen.queryByTestId('staff-people')).toBeNull()

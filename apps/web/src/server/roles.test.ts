@@ -1,40 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { canDeleteVenue, canManageIntegration, canManageOrganization } from './roles'
-
-describe('canDeleteVenue', () => {
-  it('is for owners only, also among several roles', () => {
-    for (const role of ['owner', ' Owner ', 'member,owner', 'admin,OWNER']) {
-      expect(canDeleteVenue(role), role).toBe(true)
-    }
-  })
-
-  it('refuses admins, members, unknown roles and a missing role', () => {
-    for (const role of [
-      'admin',
-      'member',
-      'member,admin',
-      'owners',
-      'co-owner',
-      '',
-      null,
-      undefined,
-    ]) {
-      expect(canDeleteVenue(role), String(role)).toBe(false)
-    }
-  })
-})
-
-describe('canManageOrganization', () => {
-  it('is for owners only, also among several roles (Settings › General, D91)', () => {
-    for (const role of ['owner', ' Owner ', 'member,owner', 'admin,OWNER']) {
-      expect(canManageOrganization(role), role).toBe(true)
-    }
-    for (const role of ['admin', 'member', 'member,admin', 'owners', '', null, undefined]) {
-      expect(canManageOrganization(role), String(role)).toBe(false)
-    }
-  })
-})
+import { canManageIntegration } from './roles'
 
 describe('canManageIntegration', () => {
   it('allows owners and admins', () => {

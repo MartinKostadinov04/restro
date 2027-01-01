@@ -33,7 +33,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { TimeField as TimeInput } from '@/components/ui/time-field'
 import { useFieldValidity } from '@/lib/use-field-validity'
-import { saveOrderingAction } from '@/server/settings/ordering-actions'
+import { saveHoursAction } from '@/server/settings/ordering-actions'
 import type { OrderingView } from '@/server/settings/ordering-view'
 import {
   CHOICES,
@@ -67,10 +67,9 @@ export function HoursPanel({ view }: { view: OrderingView }) {
       serviceHours: next,
       ...(options.keep === undefined ? {} : { closedDayHours: options.keep }),
     }
-    run(() => saveOrderingAction({ venueId: view.venueId, changes }), {
+    run(() => saveHoursAction({ venueId: view.venueId, changes }), {
       done: view.openNow ? `${t('st_saved')} ${t('st_now')}` : t('st_saved'),
-      undo: () =>
-        saveOrderingAction({ venueId: view.venueId, changes: { serviceHours: previous } }),
+      undo: () => saveHoursAction({ venueId: view.venueId, changes: { serviceHours: previous } }),
       ...(options.onOk === undefined ? {} : { onOk: options.onOk }),
     })
   }
@@ -406,7 +405,7 @@ function PreOpening({
               const previous = rule
               run(
                 () =>
-                  saveOrderingAction({
+                  saveHoursAction({
                     venueId: view.venueId,
                     changes: {
                       preOpeningCheck: {
@@ -419,7 +418,7 @@ function PreOpening({
                 {
                   done: t('st_saved'),
                   undo: () =>
-                    saveOrderingAction({
+                    saveHoursAction({
                       venueId: view.venueId,
                       changes: { preOpeningCheck: previous },
                     }),

@@ -481,10 +481,7 @@ test('a plain member sees the connection, the history and the Menu source, and c
     await expect(member.getByRole('button', { name: 'Смени данните за достъп' })).toHaveCount(0)
     await expect(member.getByRole('button', { name: 'Провери отново' })).toHaveCount(0)
     await expect(member.getByRole('button', { name: 'Запази настройките' })).toHaveCount(0)
-    await expect(syncAll(e2e)).toBeDisabled()
-    await expect(e2e.getByTestId('sync-blocked')).toHaveText(
-      'Ролята ви не включва стартиране на синхронизация. Обърнете се към човек, чиято роля го позволява.',
-    )
+    await expect(syncAll(e2e)).toHaveCount(0)
     await snapshot('s1-integrations-member-bg-light-desktop.png', member)
 
     // The venue's card: what is set, nothing to press.
@@ -493,7 +490,7 @@ test('a plain member sees the connection, the history and the Menu source, and c
     await expect(member.getByTestId('read-only')).toBeVisible()
     await expect(member.getByTestId('menu-source-venue')).toHaveText('Main bar')
     await expect(member.getByRole('button', { name: 'Запази цената' })).toHaveCount(0)
-    await expect(syncVenue(member)).toBeDisabled()
+    await expect(syncVenue(member)).toHaveCount(0)
   } finally {
     await memberContext.close()
   }

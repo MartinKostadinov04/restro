@@ -11,7 +11,7 @@
 // moved yet (`not-moved.json`), which only shrinks. The wrapper changes no answer: `refused` turns
 // the reasons into what the screen already knows, and today's checks stay behind it until each
 // area moves (§7).
-import type { Access, Can, OrgKey, PermissionKey, Where } from '@restro/core'
+import type { Access, ActionName, Can, OrgKey, PermissionKey, Where } from '@restro/core'
 import {
   type PinFallAction,
   type PinIdentity,
@@ -77,6 +77,12 @@ type Place<K extends PermissionKey, Input> = K extends OrgKey
 interface Named<K extends PermissionKey, Schema extends z.ZodType, Refused> {
   readonly permission: K
   /**
+   * An action of this permission with a sign-in level of its own (core's `ACTION_SIGN_IN`):
+   * bringing a venue back asks less than deleting it. The door asks it by name, which makes no
+   * proof: the work has no `can`.
+   */
+  readonly act?: ActionName | undefined
+  /**
    * Another permission that lets them in too, where which of the two is needed depends on the row:
    * the work asks for the right one with it in hand. Then `can` proves the one they hold.
    */
@@ -88,7 +94,12 @@ interface Named<K extends PermissionKey, Schema extends z.ZodType, Refused> {
   readonly movable?: ((input: z.output<Schema>) => PinFallAction) | undefined
   readonly input: Schema
   /** What the caller gets instead, from every reason that stands in the way. */
-  readonly refused: (why: readonly Refusal[], detail?: RefusalDetail) => Refused
+  readonly refused: (
+    why: readonly Refusal[],
+    detail?: RefusalDetail,
+    /** With `venue_missing`: the venue asked at, so a deleted one can have words of its own. */
+    venueId?: string,
+  ) => Refused
   /** The event a failure is logged under. */
   readonly event: string
   /**
@@ -200,17 +211,35 @@ async function check<K extends PermissionKey, Schema extends z.ZodType, Refused,
     ...(movable === undefined ? {} : { movable }),
   })
   const where = { venueId } as Where<K>
+  const act = spec.act
   const can =
-    access.check(spec.permission, where) ??
-    (spec.alternative === undefined
+    act !== undefined
       ? null
-      : (access.check(spec.alternative as K, where) as Can<K> | null))
-  if (can === null) {
-    const why: readonly Refusal[] = whyNot(spec.permission, where)
+      : (access.check(spec.permission, where) ??
+        (spec.alternative === undefined
+          ? null
+          : (access.check(spec.alternative as K, where) as Can<K> | null)))
+  if (act === undefined ? can === null : !access.mayDo(act, where)) {
+    const asked = whyNot(spec.permission, where)
+    // A named action asks its own sign-in, never the permission's password again.
+    const why: readonly Refusal[] =
+      act === undefined ? asked : asked.filter((one) => one !== 'sign_in_again')
     const another = remembered !== null && spec.pin !== undefined && why.includes('not_allowed')
-    return spec.refused(another ? [...why, 'pin_required'] : why)
+    const reasons: readonly Refusal[] = another ? [...why, 'pin_required'] : why
+    const unknown = venueId !== null && reasons.includes('venue_missing')
+    return unknown ? spec.refused(reasons, undefined, venueId) : spec.refused(reasons)
   }
-  return work({ input, can, access, person, actor, named: named?.name ?? null })
+  return work({
+    input,
+    get can(): Can<K> {
+      if (can === null) throw new Error('an action asked by name has no proof')
+      return can
+    },
+    access,
+    person,
+    actor,
+    named: named?.name ?? null,
+  })
 }
 
 async function answering<Answer, Refused>(
