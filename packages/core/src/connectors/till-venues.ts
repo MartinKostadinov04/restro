@@ -5,7 +5,7 @@
 import { barsyVenues, integrations, type ReadTx, venues } from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
 
-import { mirrorTillVenueIn } from '../apply/barsy-venues'
+import { mirrorTillVenueIn } from '../apply/till-venue-mirror'
 
 export { barsyVenues as tillVenueLinks, places as tillPlaces } from '@restro/db'
 

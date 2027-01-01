@@ -1,6 +1,7 @@
 // The checks of the writers that always need the same permission (the permissions plan, §4): tables,
 // areas, codes, menu routes, the floor, the menu list, tags, languages, stored pictures, publishing,
-// venues with their modules and settings, and the organisation itself.
+// venues with their modules and settings, the organisation itself, and the connections to a POS with
+// their job runs and what a sync stores.
 // Each runs inside the write's own transaction, with the venue of the row the writer loaded and
 // locked, before its first write. A failed one throws, so the transaction ends with nothing written;
 // a refusal is never a quiet success.
@@ -20,6 +21,7 @@ import {
   type JobPurpose,
   type KeyOfAction,
   type OrgKey,
+  type Purpose,
   proves,
   type RestroKey,
   type Signed,
@@ -176,6 +178,63 @@ const AS_RESTRO = { source: 'manual', actor: 'system' } as const
 function isJobs(signed: Signed | null, reason: SystemReason): boolean {
   const who = signed?.who
   return who?.kind === 'system' && (who.reason === reason || who.reason === 'seed')
+}
+
+/** Asks that a job whose purpose is `edit` signs, and that it is one of `reasons`. */
+async function requireEditJob(
+  tx: WriteTx,
+  authority: Authority<Purpose>,
+  reasons: readonly SystemReason[],
+): Promise<void> {
+  const stated = { tenantId: authority.tenantId, ...AS_RESTRO }
+  const signed = await authority.check(tx, stated, [])
+  if (!reasons.some((reason) => isJobs(signed, reason))) {
+    throw notAllowed(`only these jobs may: ${reasons.join(', ')}`)
+  }
+}
+
+/** The writer of the records a menu read from a POS cites: the sync's, and the catalogue upload's. */
+export async function requireSourceJob(tx: WriteTx, authority: Authority<'edit'>): Promise<void> {
+  await requireEditJob(tx, authority, ['sync', 'catalogue_upload'])
+}
+
+/** The purposes a job run is opened and closed with. */
+export type RunPurpose = 'edit' | 'floor' | 'publish' | 'purge'
+
+/**
+ * The kinds of run that belong to one job. Every other kind is the sync's: its names are a
+ * connector's own. `null` is a run of a person's (`enrichment-runs.ts`), which no job opens here.
+ */
+const RUNS_OF: Readonly<Record<string, 'catalogue_upload' | 'floor' | 'publish' | 'purge' | null>> =
+  {
+    catalogue_upload: 'catalogue_upload',
+    floor_read: 'floor',
+    publish_menu: 'publish',
+    publish_files: 'publish',
+    purge_venue: 'purge',
+    purge_tick: 'purge',
+    enrichment: null,
+  }
+
+/**
+ * Asks that the run belongs to the job that writes it, at the venue the run is for. The venue is not
+ * looked up: a purge that is tried again names one that is gone.
+ */
+export async function requireRunOf(
+  tx: WriteTx,
+  authority: Authority<RunPurpose>,
+  kind: string,
+  venueId: string | null,
+): Promise<void> {
+  const reason = Object.hasOwn(RUNS_OF, kind) ? RUNS_OF[kind] : 'sync'
+  if (reason === null || reason === undefined) throw notAllowed(`no job opens a run of ${kind}`)
+  if (authority.venueId !== null && authority.venueId !== venueId) {
+    throw notAllowed('the run is for another venue')
+  }
+  if (reason === 'sync' || reason === 'catalogue_upload') {
+    return requireEditJob(tx, authority, [reason])
+  }
+  if (!authority.isJob(reason, venueId)) throw notAllowed(`only the job ${reason} may`)
 }
 
 /** A writer only the sync may use, for something that is no menu change. */

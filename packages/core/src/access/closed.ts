@@ -54,11 +54,16 @@ export type Who =
 /**
  * Why the system writes. Closed: a new reason is a line here.
  *
- * - `sync`: the catalogue read from the POS, its pictures and what follows from them.
- * - `catalogue_upload`: a catalogue file Restro's team uploaded, read by the worker.
+ * - `sync`: what the jobs of a POS connection write: the catalogue read from the POS, its pictures
+ *   and what follows from them, what a check of the connection found, and their own job runs.
+ * - `catalogue_upload`: a catalogue file Restro's team uploaded, read by the worker. Whoever uploaded
+ *   it was asked when it was queued.
  * - `stock`: the POS's stock marks, set and lapsed.
  * - `floor`: the floor read from the POS: its places, bars and what was read of each table.
- * - `upkeep`: Restro's own housekeeping of what is stored, such as sealing old table codes.
+ * - `upkeep`: Restro's own housekeeping of what is stored, such as sealing old table codes and
+ *   ending job runs that stopped half way.
+ * - `purge`: the job runs of erasing deleted venues, opened and ended, and nothing else. The erasing
+ *   itself goes through its own database role (D83), never through a proof.
  * - `publish`: the queued publish of one menu. Whoever tapped it was asked when it was queued; an
  *   automatic one is Restro's own.
  * - `telegram`: a Telegram group linked with a signed link, or the bot removed from it. Whoever made
@@ -72,6 +77,7 @@ export type SystemReason =
   | 'stock'
   | 'floor'
   | 'upkeep'
+  | 'purge'
   | 'publish'
   | 'telegram'
   | 'seed'
@@ -412,7 +418,7 @@ export function makeNoAccess(tenantId: string): Access {
 export type Purpose = 'edit' | 'fill' | 'fill_undo' | 'copy' | 'sign_up' | JobPurpose
 
 /** The purposes only a job has. */
-export type JobPurpose = Extract<SystemReason, 'floor' | 'upkeep' | 'publish' | 'telegram'>
+export type JobPurpose = Extract<SystemReason, 'floor' | 'upkeep' | 'purge' | 'publish' | 'telegram'>
 
 /** What a change set says about itself. */
 export interface Stated {

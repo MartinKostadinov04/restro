@@ -4,7 +4,7 @@
 //
 // barsy ids (`bid`, `place_id`) stay in these tables (rule 3). The places are the till layer
 // under the platform's areas and tables (D95): whenever they change, or a till venue is linked to
-// a venue of ours, the mirror (`till-tables.ts`) brings that venue's areas and tables in line, in
+// a venue of ours, the mirror (`till-venue-mirror.ts`) brings that venue's areas and tables in line, in
 // the same transaction, and each place points at its table (`places.table_id`).
 
 import {
@@ -14,7 +14,7 @@ import {
   type Venue,
   barsyVenues as venueLinks,
 } from '@restro/db'
-import { type WriteTx, withTenantWrite } from '@restro/db/write'
+import { withTenantWrite } from '@restro/db/write'
 import { and, eq, sql } from 'drizzle-orm'
 
 import type { Authority } from '../access'
@@ -24,71 +24,15 @@ import { type AbsenceHeld, absenceHold } from '../sync/absence-hold'
 import { concludeFullPull } from '../sync/conclude-full-pull'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
-import { requireInOrganization } from './place-check'
+import { requireAt, requireInOrganization, requireSync } from './place-check'
 import {
   ProvisionError,
   type ProvisionVenueInput,
   provisionMenuIn,
   provisionVenueIn,
 } from './provision'
-import { mirrorTillTables } from './till-tables'
+import { mirrorTillVenueIn } from './till-venue-mirror'
 import { lockLiveVenue } from './venue-lock'
-
-/** What `mirrorTillVenueIn` did beyond its rows. */
-export interface TillVenueMirrored {
-  /** The tokens of the tables the mirror archived (their files must go). */
-  readonly retiredTokens: readonly string[]
-  /** A zone was archived or brought back (D198): the venue's booking file must follow. */
-  readonly zonesChanged: boolean
-}
-
-/**
- * Mirrors the stored places of one till venue into the areas and tables of the venue it serves
- * (D95), and points each place at its table. Nothing happens for a till venue that serves no
- * venue.
- */
-export async function mirrorTillVenueIn(
-  tx: WriteTx,
-  tenantId: string,
-  integrationId: string,
-  bid: number,
-  now: Date,
-  /** A complete read that concluded something: zones with no live table go (D198 §2). */
-  { sweepEmptyZones = false }: { readonly sweepEmptyZones?: boolean } = {},
-): Promise<TillVenueMirrored> {
-  const [link] = await tx
-    .select({ venueId: venueLinks.venueId })
-    .from(venueLinks)
-    .where(and(eq(venueLinks.integrationId, integrationId), eq(venueLinks.bid, bid)))
-  if (link === undefined || link.venueId === null) return { retiredTokens: [], zonesChanged: false }
-  const rows = await tx
-    .select()
-    .from(places)
-    .where(and(eq(places.integrationId, integrationId), eq(places.bid, bid)))
-  const mirrored = await mirrorTillTables(tx, {
-    tenantId,
-    venueId: link.venueId,
-    now,
-    sweepEmptyZones,
-    places: rows.map((row) => ({
-      id: row.id,
-      placeNum: row.placeNum,
-      salonId: row.salonId,
-      salonWeight: row.salonWeight,
-      salonName: row.salonName,
-      isPublic: row.isPublic,
-      state: row.state as LinkStateName,
-      tableId: row.tableId,
-    })),
-  })
-  for (const [placeId, tableId] of mirrored.linked) {
-    await tx.update(places).set({ tableId }).where(eq(places.id, placeId))
-  }
-  return {
-    retiredTokens: mirrored.retiredTokens,
-    zonesChanged: mirrored.areasArchived.length > 0 || mirrored.areasRevived > 0,
-  }
-}
 
 function checked(tenantId: string, integrationId: string): void {
   if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
@@ -119,14 +63,15 @@ export interface BarsyVenueInput {
  * Records the venues of an installation: a new `bid` gets a row, a known one follows the name and
  * the catalogue barsy shows (a catalogue barsy does not report keeps the stored one). What the
  * manager chose (our venue, the catalogue root, the price) is never touched. A venue barsy no
- * longer lists keeps its row (the app role cannot delete; the manager unmaps it).
+ * longer lists keeps its row (the app role cannot delete; the manager unmaps it). Only the sync may.
  */
 export async function upsertBarsyVenues(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   integrationId: string,
   venues: readonly BarsyVenueInput[],
 ): Promise<BarsyVenue[]> {
+  const { tenantId } = authority
   checked(tenantId, integrationId)
   for (const venue of venues) {
     if (!Number.isSafeInteger(venue.bid) || venue.bid < 0 || venue.name.trim() === '') {
@@ -142,9 +87,10 @@ export async function upsertBarsyVenues(
       }
     }
   }
-  if (venues.length === 0) return []
-  return withTenantWrite(pool, tenantId, (tx) =>
-    tx
+  return withTenantWrite(pool, tenantId, async (tx) => {
+    await requireSync(tx, authority)
+    if (venues.length === 0) return []
+    return tx
       .insert(venueLinks)
       .values(
         venues.map((venue) => ({
@@ -166,11 +112,11 @@ export async function upsertBarsyVenues(
           treeCatId: sql`coalesce(excluded.tree_cat_id, ${venueLinks.treeCatId})`,
         },
       })
-      .returning(),
-  )
+      .returning()
+  })
 }
 
-/** Why a venue mapping or a catalogue-root choice was refused. */
+/** Why a venue mapping was refused. */
 export type BarsyVenueChoiceError =
   /** The integration has no barsy venue with this `bid` (or it belongs to another tenant). */
   | 'barsy_venue_missing'
@@ -183,7 +129,7 @@ export type BarsyVenueChoiceError =
   /** `venueMustBeUnlinked` was asked for and the venue serves another barsy venue already. */
   | 'venue_already_linked'
 
-/** What `mapBarsyVenue` and `setCatalogueRoot` answer. */
+/** What `mapBarsyVenue` answers. */
 export type BarsyVenueChoice =
   | { readonly ok: true; readonly row: BarsyVenue }
   | { readonly ok: false; readonly error: BarsyVenueChoiceError }
@@ -198,21 +144,25 @@ export type BarsyVenueChoice =
  * With `venueMustBeUnlinked` a venue that serves another barsy venue already is refused
  * (`venue_already_linked`) instead of being moved: Settings -> Integrations only links venues that
  * have no link yet; moving a venue is the deliberate "Change…" of its own Menu source card.
+ *
+ * Asks `venues.create`, as "Add as venue" does, which also links the two.
  */
 export async function mapBarsyVenue(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   integrationId: string,
   bid: number,
   venueId: string,
   options: { readonly venueMustBeUnlinked?: boolean } = {},
 ): Promise<BarsyVenueChoice> {
+  const { tenantId } = authority
   checked(tenantId, integrationId)
   if (!Number.isSafeInteger(bid) || bid < 0) {
     throw new ProvisionError('invalid_input', 'bid must be a non-negative integer')
   }
   if (!isId('vn', venueId)) throw new ProvisionError('invalid_input', 'venueId must be a vn_ id')
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requireInOrganization(tx, authority, 'venues.create')
     await lockTenantDocument(tx, tenantId)
     const [row] = await tx
       .select()
@@ -302,53 +252,24 @@ export async function addVenueFromTillVenue(
   })
 }
 
-/**
- * Records which category of the barsy venue's public tree is the root of this menu (D56), or
- * clears the choice with `null`. Whether the category exists in the cached tree is the caller's
- * check (the tree lives in the integration's config).
- */
-export async function setCatalogueRoot(
-  pool: DbPool,
-  tenantId: string,
-  integrationId: string,
-  bid: number,
-  catId: number | null,
-): Promise<BarsyVenueChoice> {
-  checked(tenantId, integrationId)
-  if (!Number.isSafeInteger(bid) || bid < 0) {
-    throw new ProvisionError('invalid_input', 'bid must be a non-negative integer')
-  }
-  if (catId !== null && (!Number.isSafeInteger(catId) || catId < 0)) {
-    throw new ProvisionError('invalid_input', 'catId must be a non-negative integer')
-  }
-  return withTenantWrite(pool, tenantId, async (tx) => {
-    const [row] = await tx
-      .update(venueLinks)
-      .set({ catalogueRootCatId: catId, updatedAt: new Date() })
-      .where(and(eq(venueLinks.integrationId, integrationId), eq(venueLinks.bid, bid)))
-      .returning()
-    return row
-      ? ({ ok: true, row } as const)
-      : ({ ok: false, error: 'barsy_venue_missing' } as const)
-  })
-}
-
 /** Which till price a venue's menu shows (D73: per venue). */
 export type VenuePriceSource = 'actual_price' | 'current_price'
 
 /**
  * Records which till price the menu of the venue linked to `bid` shows (brief CF-16, D73): per
- * venue, because prices differ per venue. Returns whether the link exists. The next pull of that
- * venue reads it (a changed price source makes the change check ask for a full pull).
+ * venue, because prices differ per venue. Returns whether a venue of ours is linked; a till venue
+ * that serves none has nobody to ask and keeps its price. The next pull of that venue reads it (a
+ * changed price source makes the change check ask for a full pull). Asks `venue_pos.rules` there.
  */
 export async function setVenuePriceSource(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   integrationId: string,
   bid: number,
   priceSource: VenuePriceSource,
   trace?: ChangeTrace,
 ): Promise<boolean> {
+  const { tenantId } = authority
   checked(tenantId, integrationId)
   if (!Number.isSafeInteger(bid) || bid < 0) {
     throw new ProvisionError('invalid_input', 'bid must be a non-negative integer')
@@ -357,29 +278,36 @@ export async function setVenuePriceSource(
     throw new ProvisionError('invalid_input', 'priceSource must be actual_price or current_price')
   }
   return withTenantWrite(pool, tenantId, async (tx) => {
-    const rows = await tx
-      .update(venueLinks)
-      .set({ priceSource, updatedAt: new Date() })
-      .where(and(eq(venueLinks.integrationId, integrationId), eq(venueLinks.bid, bid)))
-      .returning({ venueId: venueLinks.venueId })
-    for (const { venueId } of rows) {
-      if (venueId !== null) await trace?.(tx, { venueId, what: 'system' })
-    }
-    return rows.length > 0
+    const ours = and(eq(venueLinks.integrationId, integrationId), eq(venueLinks.bid, bid))
+    // Locked, so the venue the permission is asked at is the one the price is written for.
+    const [link] = await tx
+      .select({ venueId: venueLinks.venueId })
+      .from(venueLinks)
+      .where(ours)
+      .for('update')
+    const venueId = link?.venueId ?? null
+    if (venueId === null) return false
+    await requireAt(tx, authority, 'venue_pos.rules', venueId)
+    await tx.update(venueLinks).set({ priceSource, updatedAt: new Date() }).where(ours)
+    await trace?.(tx, { venueId, what: 'system' })
+    return true
   })
 }
 
 /**
  * Forgets what the manager chose for every barsy venue of an integration (our venue and the
- * catalogue root). A new host is a different installation: the old choices mean nothing there.
+ * catalogue root). A new host is a different installation: the old choices mean nothing there. Asks
+ * `pos.connect`, as changing the host does.
  */
 export async function clearBarsyVenueChoices(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   integrationId: string,
 ): Promise<number> {
+  const { tenantId } = authority
   checked(tenantId, integrationId)
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requireInOrganization(tx, authority, 'pos.connect')
     const rows = await tx
       .update(venueLinks)
       .set({ venueId: null, catalogueRootCatId: null, updatedAt: new Date() })
@@ -440,28 +368,32 @@ export interface UpsertPlacesResult {
  * Even then a read that lists no place, or would mark more than 30% (and at least 5) of the
  * active ones missing, is held (`absenceHold`): no place goes `missing` or `deleted`, no token is
  * retired, and `held` says why. Listed places are still stored and brought back to `active`.
- * The venue's areas and tables follow in the same transaction (`mirrorIn`, D95): a place
+ * The venue's areas and tables follow in the same transaction (`mirrorTillVenueIn`, D95): a place
  * concluded `deleted` archives its table and loses its code (returned in `retiredTokens`), since
  * its sticker must stop working.
  *
  * A missing place's grace period counts from `missing_since` (#821, T58), set with the writer's
  * clock when it goes missing and cleared when it is listed again. Not `updated_at`: a trigger sets
  * that on every write to the row (the mirror's link, the floor read), which would restart it.
+ *
+ * Only the sync may.
  */
 export async function upsertPlaces(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   integrationId: string,
   bid: number,
   listed: readonly PlaceInput[],
   evidence: { readonly pagesOk: readonly boolean[]; readonly now?: Date },
 ): Promise<UpsertPlacesResult> {
+  const { tenantId } = authority
   checked(tenantId, integrationId)
   if (!Number.isSafeInteger(bid) || bid < 0) {
     throw new ProvisionError('invalid_input', 'bid must be a non-negative integer')
   }
   const now = evidence.now ?? new Date()
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requireSync(tx, authority)
     const stored = await tx
       .select()
       .from(places)

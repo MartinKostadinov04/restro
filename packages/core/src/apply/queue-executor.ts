@@ -3,7 +3,8 @@
 // (core/service/engine.ts); in core/apply the Table manager's writes (`tables.ts`, the booking file
 // after an Area or a Table change, #580 review) and the module switches (`modules.ts`, the song
 // queue file, #1026) hand it to their caller's owed jobs, and so do a publish somebody asks for
-// (`requestPublish`, `setLiveMenu`, #1273). It runs a job queue's insert only
+// (`requestPublish`, `setLiveMenu`, #1273) and a sync, a connection check or a catalogue upload
+// (`request-sync.ts`). It runs a job queue's insert only
 // (pg-boss's `send` with `{ db }`), never a row of ours.
 import type { WriteTx } from '@restro/db/write'
 import { type SQLChunk, sql } from 'drizzle-orm'
