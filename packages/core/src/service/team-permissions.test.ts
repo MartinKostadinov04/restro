@@ -145,7 +145,7 @@ describe.skipIf(!hasDatabase)('the team, one permission at a time (as restro_app
       { type: 'staff.link_telegram', staffMemberId, telegramUserId: null },
       { type: 'staff.link_account', staffMemberId, userId: null },
       { type: 'staff.archive', staffMemberId },
-    ] as const) {
+    ] satisfies ServiceCommand[]) {
       expect(await run(command), command.type).toMatchObject({ status: 'accepted' })
     }
   })
