@@ -1,6 +1,6 @@
 // What the Studio's attribute actions answer, on a real Postgres as restro_app (#1447). Who may ask
 // is held for every action in `../server/action/asked.test.ts` and `../server/security`.
-import { type AttributeKey, newId } from '@restro/core'
+import type { AttributeKey } from '@restro/core'
 import { findOrCreateAttribute } from '@restro/core/apply'
 import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
@@ -67,7 +67,7 @@ describe.skipIf(!hasDatabase)('a venue’s attributes, renamed (as restro_app)',
   }, 30_000)
 
   it('an attribute that is not there is not found', async () => {
-    expect(await rename(`attr_${newId('nd').slice(3).padEnd(24, '0')}`, 'Made up')).toEqual({
+    expect(await rename(`attr_${'a'.repeat(24)}`, 'Made up')).toEqual({
       ok: false,
       error: 'not_found',
     })
