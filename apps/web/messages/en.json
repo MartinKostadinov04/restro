@@ -3840,7 +3840,7 @@
     "st_save": "Save",
     "st_cancel": "Cancel",
     "st_saved": "Saved",
-    "st_readonly": "Only someone with the right to change settings can change these.",
+    "st_readonly": "Your role doesn't include changing these. Ask someone whose role does.",
     "st_fail": "Couldn't load the settings. Check the connection; it tries again by itself.",
     "st_password_title": "Enter your password to change settings",
     "st_password_line": "You're signed in as {email}. Settings ask for the password again after 15 minutes.",
@@ -4012,6 +4012,7 @@
     "sf_remove_all_go": "Remove {name}",
     "sf_keep": "Keep",
     "sf_cant_manage": "You can't change this person: they have permissions you don't.",
+    "sf_read_only": "You can look at the team here. Your role doesn't include changing it.",
     "sf_no_role_title": "No role at any venue",
     "sf_role_people": "{n, plural, one {# person} other {# people}}",
     "sf_default": "Default",
@@ -4230,7 +4231,7 @@
     "pa_eik_err": "ЕИК is 9 or 13 digits.",
     "pa_privacy_err": "Enter a full link starting with https://.",
     "pa_unsaved": "Unsaved",
-    "pa_readonly": "Only someone allowed to connect payments can change these.",
+    "pa_readonly": "Your role doesn't include changing these. Ask someone whose role does.",
     "pf_title": "Pay first",
     "pf_lede": "Guests pay for “Pay first” items by card when they send them, before they reach the bar. Everything else goes on the table's bill.",
     "pf_default_t": "Items without their own choice",
@@ -4308,7 +4309,8 @@
     "sf_role_default": {
       "staff": "Staff",
       "manager": "Manager",
-      "owner": "Owner"
+      "owner": "Owner",
+      "shared_tablet": "Shared tablet"
     },
     "al_money_line": "Payment alerts ring only for people who may follow up payments; if none of them is switched on, they ring for all of them.",
     "st_legal_d": "Guests see the privacy notice link before they share their location or order, and these details behind a link on the pay screen. Write them as in the Commercial Register.",

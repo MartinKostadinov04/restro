@@ -258,7 +258,7 @@ describe('Settings › Hours', () => {
     const settings = { serviceHours: { ...DEFAULT_ORDERING_SETTINGS.serviceHours, fri: THU } }
     renderWithIntl(<HoursPanel view={view(settings, { canChange: false })} />)
     expect(screen.getByTestId('settings-readonly').textContent).toBe(
-      'Only someone with the right to change settings can change these.',
+      "Your role doesn't include changing these. Ask someone whose role does.",
     )
     expect(screen.queryByRole('switch')).toBeNull()
     expect(screen.queryByRole('button', { name: /Change/ })).toBeNull()
