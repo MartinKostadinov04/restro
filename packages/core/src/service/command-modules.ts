@@ -217,6 +217,7 @@ export const COMMAND_MODULES = {
   'staff.end_role': null,
   'staff.link_telegram': null,
   'pin.reset': null,
+  'pin.reset_many': null,
   'pin.reveal': null,
   'device.mark_shared': null,
   'device.revoke': null,

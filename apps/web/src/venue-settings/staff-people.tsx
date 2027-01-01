@@ -132,19 +132,32 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
     })
   }
 
+  /** Gives the role, and shows the PIN they have from now on where that drew another one (#1278). */
+  async function assign({ id, name }: { readonly id: string; readonly name: string }, ref: string) {
+    const answer = await assignRoleAction({
+      venueId: view.venueId,
+      staffMemberId: id,
+      roleId: ref,
+    })
+    if (answer.ok && 'pin' in answer && answer.pin !== undefined) {
+      pins.hide(id)
+      setFresh({ name, pin: answer.pin })
+    }
+    return answer
+  }
+
   function changeRole(person: StaffPersonView, ref: string) {
     const previous = person.roleRef
-    run(() => assignRoleAction({ venueId: view.venueId, staffMemberId: person.id, roleId: ref }), {
+    run(() => assign(person, ref), {
       done: t('st_saved'),
-      undo: () =>
-        assignRoleAction({ venueId: view.venueId, staffMemberId: person.id, roleId: previous }),
+      undo: () => assign(person, previous),
       words: (error) => deniedWords(error, person.name),
     })
   }
 
   /** Gives somebody with no role anywhere a role here again. */
   function giveRole(person: StaffLeavingView, ref: string) {
-    run(() => assignRoleAction({ venueId: view.venueId, staffMemberId: person.id, roleId: ref }), {
+    run(() => assign(person, ref), {
       done: t('st_saved'),
       words: (error) => deniedWords(error, person.name),
     })
@@ -162,8 +175,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
           ? t('st_saved')
           : t('sf_removed_here', { name, venue: view.venueName }),
       ...(view.telegramGroup && !everywhere ? { note: t('sf_remove_telegram', { name }) } : {}),
-      undo: () =>
-        assignRoleAction({ venueId: view.venueId, staffMemberId: person.id, roleId: previous }),
+      undo: () => assign(person, previous),
       words: (error) => deniedWords(error, person.name),
     })
   }

@@ -113,6 +113,7 @@ payment_account.watched | from worker | no permission
 payment_recovery.failing | from worker | no permission
 payment_recovery.recovered | from worker | no permission
 pin.reset | from staff | people.pin; a fresh sign-in
+pin.reset_many | from staff | people.pin; a fresh sign-in
 pin.reveal | from staff | people.pin; a fresh sign-in
 plan.remove | from staff | booking_settings.plan
 plan.save | from staff | booking_settings.plan

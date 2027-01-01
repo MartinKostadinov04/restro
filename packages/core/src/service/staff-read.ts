@@ -174,7 +174,7 @@ export type StaffSettingsRefusal =
 
 type StoredRole = Pick<
   typeof roles.$inferSelect,
-  'id' | 'name' | 'kind' | 'permissions' | 'editedAt' | 'catalogueSeen'
+  'id' | 'name' | 'kind' | 'venueId' | 'permissions' | 'editedAt' | 'catalogueSeen'
 >
 
 const roleHolds = ({ kind, permissions }: Pick<StoredRole, 'kind' | 'permissions'>) =>
@@ -228,12 +228,14 @@ export async function readStaffSettings(
     }
     const covers = (keys: readonly string[]) => standing.holdsAllOf([{ venueId: venue.id, keys }])
 
+    const held = await rolesOfEverybody(tx)
     const stored: StoredRole[] = await tx
       .select()
       .from(roles)
       .where(
         and(
-          or(eq(roles.venueId, venue.id), and(isNull(roles.venueId), isNull(roles.kind))),
+          or(eq(roles.venueId, venue.id), isNull(roles.venueId)),
+          or(isNull(roles.kind), inArray(roles.kind, Object.values(SHIPPED_KIND))),
           isNull(roles.archivedAt),
         ),
       )
@@ -247,7 +249,9 @@ export async function readStaffSettings(
         defaultKind,
         readOnly: defaultKind === 'owner',
       }
-      const row = stored.find((role) => role.kind === kind)
+      // The venue's own, where it had changed one before they were joined, or the organisation's.
+      const ofKind = stored.filter((role) => role.kind === kind)
+      const row = ofKind.find(({ venueId }) => venueId === venue.id) ?? ofKind[0]
       if (row === undefined) {
         const permissions = roleHolds({ kind, permissions: [...shippedRole(kind).permissions] })
         return { id: null, ...common, permissions, edited: false, newPermissions: [] }
@@ -261,7 +265,15 @@ export async function readStaffSettings(
       }
     })
     const own: RoleView[] = stored
-      .filter((role) => defaultKindOf(role.kind) === null)
+      // Where the venue has a Staff role of its own, the organisation's shows once somebody here has it.
+      .filter(
+        ({ id, kind }) =>
+          defaultKindOf(kind) === null ||
+          (!defaults.some((role) => role.id === id) &&
+            [...held.values()].some((has) =>
+              has.some(({ roleId, venueId }) => roleId === id && venueId === venue.id),
+            )),
+      )
       .map((role) => ({
         id: role.id,
         name: role.name,
@@ -301,7 +313,6 @@ export async function readStaffSettings(
           ).map((row) => row.id),
     )
     const without = await peopleWithoutRole(tx)
-    const held = await rolesOfEverybody(tx)
     const holders = new Map(
       [...held].filter(([, has]) => has.some(({ venueId }) => venueId === null)),
     )

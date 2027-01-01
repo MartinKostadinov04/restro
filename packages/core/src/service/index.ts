@@ -1098,7 +1098,9 @@ export {
   type PersonPermissions,
   type PlacesShown,
   readPersonPermissions,
+  readSeenPins,
   readTeamRoles,
+  type SeenPin,
   type TeamRole,
   type TeamRoles,
 } from './team-read'

@@ -14,7 +14,7 @@ import {
   venues,
   withTenant,
 } from '@restro/db'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 
 import {
   isPermissionKey,
@@ -25,6 +25,7 @@ import {
 } from '../access'
 import { type Standing, type StandingInput, standingIn } from './access'
 import type { ReadOnly } from './grants'
+import { shownToLess } from './pin-marks'
 import { givenByRole, mayAt, mayChangePerson, type Place } from './power'
 import type { HeldAssignment } from './roles-held'
 import { SHIPPED_KIND } from './shipped-roles'
@@ -75,7 +76,7 @@ export interface PlacesShown {
 
 /** One role of the organisation, as the viewer may be told of it. */
 export interface TeamRole {
-  /** Its id, or for a default role of this venue that nothing has made yet, its kind. */
+  /** Its id, or for a default role that nothing has made yet, its kind. */
   readonly ref: string
   /** Goes back with `role.save`. */
   readonly version: number
@@ -87,7 +88,7 @@ export interface TeamRole {
   readonly edited: boolean
   /** On the list since the club last saved it, and not in it. */
   readonly newPermissions: readonly PermissionKey[]
-  /** The only venue it can be given at, for a default role that is still one venue's own. */
+  /** The only venue it can be given at, for a role that is one venue's own. */
   readonly onlyAt: string | null
   readonly usedAt: PlacesShown
   /** The people who have it and the tablets that run on it, where the viewer sees them. */
@@ -137,6 +138,14 @@ export interface PersonPermissions {
   readonly rolesElsewhere: boolean
   /** They hold nothing the viewer doesn't, anywhere: the viewer may change them. */
   readonly mayChange: boolean
+}
+
+/** Somebody whose PIN has been shown to a person who holds less than they do. */
+export interface SeenPin {
+  readonly id: string
+  readonly name: string
+  /** Whether the viewer may draw them another one (`pin.reset`, `pin.reset_many`). */
+  readonly mayReset: boolean
 }
 
 type Refusal = { readonly ok: false; readonly code: 'venue_missing' | 'permission_denied' }
@@ -255,10 +264,13 @@ export async function readTeamRoles(
       }
     }
 
-    const ownHere = stored.filter(({ venueId }) => venueId === here)
-    const unmade = Object.entries(SHIPPED_KIND).flatMap(([ref, kind]): RoleShown[] =>
-      ownHere.some((role) => role.kind === kind) ? [] : [{ ...unmadeRole(kind, here), ref }],
-    )
+    // What `defaultRoleOf` would make: the Owner of this venue, and the organisation's others.
+    const unmade = Object.entries(SHIPPED_KIND).flatMap(([ref, kind]): RoleShown[] => {
+      const there = stored.some(
+        (role) => role.kind === kind && (role.venueId === null || role.venueId === here),
+      )
+      return there ? [] : [{ ...unmadeRole(kind, ref === 'owner' ? here : null), ref }]
+    })
     const mayShow = stored.filter(({ venueId }) => seen(venueId))
     return {
       ok: true,
@@ -286,7 +298,7 @@ type RoleShown = Pick<
 
 const unmadeRole = (
   kind: (typeof SHIPPED_KIND)[keyof typeof SHIPPED_KIND],
-  venueId: string,
+  venueId: Place,
 ): Omit<RoleShown, 'ref'> => ({
   id: null,
   name: shippedRole(kind).name,
@@ -374,6 +386,59 @@ export async function readPersonPermissions(
         rolesElsewhere: visible.length < held.length,
         mayChange,
       },
+    } as const
+  })
+}
+
+/**
+ * The people of this venue, or of the whole organisation, whose PIN has been shown to somebody who
+ * holds less than they do: it stays theirs until somebody draws them another one. For whoever holds
+ * `people.see` here. Who it was is in the Log.
+ */
+export async function readSeenPins(
+  pool: DbPool,
+  input: TeamReadInput,
+): Promise<{ readonly ok: true; readonly people: readonly SeenPin[] } | Refusal> {
+  return withTenant(pool, input.tenantId, async (tx) => {
+    const { standing, sees, live } = await viewerOf(tx, input)
+    if (!live.some(({ id }) => id === input.venueId)) {
+      return { ok: false, code: 'venue_missing' } as const
+    }
+    if (!sees.some(({ id }) => id === input.venueId)) {
+      return { ok: false, code: 'permission_denied' } as const
+    }
+    const roles = await rolesOfEverybody(tx)
+    const marked = await tx
+      .select({
+        id: staffMembers.id,
+        name: staffMembers.displayName,
+        pinSeenBy: staffMembers.pinSeenBy,
+      })
+      .from(staffMembers)
+      .where(and(isNull(staffMembers.archivedAt), sql`cardinality(${staffMembers.pinSeenBy}) > 0`))
+      .orderBy(asc(staffMembers.displayName), asc(staffMembers.id))
+    const people = marked
+      .map((person) => ({ ...person, held: roles.get(person.id) ?? [] }))
+      .filter(({ held }) =>
+        held.some(({ venueId }) => venueId === null || venueId === input.venueId),
+      )
+    const club = { tenantId: input.tenantId, venueIds: live.map(({ id }) => id) }
+    const seen = await shownToLess(tx, club, people)
+    return {
+      ok: true,
+      people: people.flatMap(({ id, name, held }) =>
+        seen.has(id)
+          ? [
+              {
+                id,
+                name,
+                mayReset:
+                  mayChangePerson(standing, held) &&
+                  held.every(({ venueId }) => mayAt(standing, 'people.pin', venueId)),
+              },
+            ]
+          : [],
+      ),
     } as const
   })
 }

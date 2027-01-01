@@ -29,7 +29,7 @@ import {
 import { readModules } from '../../modules'
 import { isFreshSignIn, type ServiceActor } from '../context'
 import { fallOf, type PinFallAction, readPinActions } from '../reservations/pin-fall'
-import { type ActorFacts, factsOf, type ReadOnly } from './facts'
+import { type ActorFacts, factsOf, heldRole, type ReadOnly } from './facts'
 
 /** One reason a check says no. */
 export type WhyNot =
@@ -245,6 +245,41 @@ export function standingOfPerson(input: AccessInput, fresh: boolean): Standing {
     },
     places,
   )
+}
+
+/** What compares two people: what somebody's own roles hold, and nothing that opens anything. */
+export type Power = Pick<Standing, 'whyNot' | 'holdsAllOf'>
+
+/**
+ * The power the roles of a person of the organisation give, as if they had just signed in, for
+ * comparing them with somebody else while neither is here (the permissions plan, §5).
+ */
+export function powerOfRoles({
+  tenantId,
+  venueIds,
+  roles,
+}: {
+  readonly tenantId: string
+  /** The live venues. */
+  readonly venueIds: readonly string[]
+  /** As they are stored. */
+  readonly roles: readonly {
+    readonly kind: string | null
+    readonly venueId: string | null
+    readonly permissions: readonly string[]
+  }[]
+}): Power {
+  const { whyNot, holdsAllOf } = standingOfPerson(
+    {
+      tenantId,
+      venues: venueIds.map((venueId) => ({ venueId, modules: readModules({}) })),
+      roles: roles.flatMap(({ permissions, ...role }) => heldRole({ ...role, keys: permissions })),
+      wayIn: { way: 'session', fresh: true },
+      who: { kind: 'person', staffMemberId: '', userId: null },
+    },
+    true,
+  )
+  return { whyNot, holdsAllOf }
 }
 
 /** A person of Restro's team, in an organisation they may act in. */

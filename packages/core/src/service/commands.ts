@@ -175,6 +175,7 @@ import {
   RoleRefSchema,
   renameStaff,
   resetPin,
+  resetPins,
   resetRole,
   revealPins,
   revokeSharedDevice,
@@ -870,6 +871,13 @@ export const SERVICE_COMMANDS = {
   // #72: PINs. "New PIN" draws another; seeing PINs again is the worker's reveal endpoint, which
   // opens the sealed copies once this is accepted. Both need a fresh sign-in.
   'pin.reset': rolesChange('pin.reset', { staffMemberId }, resetPin, { asks: 'people.pin' }),
+  // The people whose PIN somebody with fewer permissions has seen (#1278): new ones in one go.
+  'pin.reset_many': rolesChange(
+    'pin.reset_many',
+    { staffMemberIds: z.array(staffMemberId).min(1).max(MAX_REVEALED_PINS) },
+    resetPins,
+    { asks: 'people.pin' },
+  ),
   'pin.reveal': rolesChange(
     'pin.reveal',
     { staffMemberIds: z.array(staffMemberId).min(1).max(MAX_REVEALED_PINS) },

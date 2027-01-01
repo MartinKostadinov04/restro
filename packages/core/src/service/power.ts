@@ -7,7 +7,7 @@
 // Owner, which holds everything a club can: only somebody who may add and end owners touches one.
 
 import { PERMISSION_LIST, type PermissionKey, type Where } from '../access'
-import type { RoleThere, Standing } from './access'
+import type { Power, RoleThere, Standing } from './access'
 import { refused, type ServiceResult } from './results'
 import type { HeldAssignment } from './roles-held'
 
@@ -42,7 +42,7 @@ export interface PowerRefusal {
 }
 
 /** Whether somebody of this standing may change a person who has these roles. */
-export function mayChangePerson(standing: Standing, held: readonly HeldThere[]): boolean {
+export function mayChangePerson(standing: Power, held: readonly HeldThere[]): boolean {
   if (held.some(({ kind }) => kind === 'owner')) {
     return standing.whyNot(OWNERS_PERMISSION, { venueId: null }).length === 0
   }

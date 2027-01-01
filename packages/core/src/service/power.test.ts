@@ -80,6 +80,7 @@ const ON_A_PERSON: Partial<Record<Type, (who: Person, role: `rl_${string}`) => S
     where: 'organization',
   }),
   'pin.reset': ({ id }) => ({ type: 'pin.reset', staffMemberId: id }),
+  'pin.reset_many': ({ id }) => ({ type: 'pin.reset_many', staffMemberIds: [id] }),
   'pin.reveal': ({ id }) => ({ type: 'pin.reveal', staffMemberIds: [id] }),
 }
 
@@ -644,6 +645,23 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
           world.accepted({ type: 'staff.archive', staffMemberId: maker.id }, owner.as),
         ),
       ).toBeNull()
+    })
+
+    it('takes the organisation’s role when the code’s own was joined into it meanwhile', async () => {
+      const maker = await world.person([managing, first])
+      const own = await world.role(['tonight.see'], { venueId: first, kind: 'manager' })
+      let joined: string | undefined
+      const join = async () => {
+        await world.owner.query('update restro.roles set archived_at = now() where id = $1', [own])
+        joined = await world.role(['tonight.see'], { kind: 'manager' })
+      }
+      expect(await paired(maker.as, own, join)).toBe(joined)
+      expect(joined).toBeDefined()
+      // Another role that ended leaves the tablet with none.
+      const made = await world.role(['tonight.see'])
+      const end = () =>
+        world.owner.query('update restro.roles set archived_at = now() where id = $1', [made])
+      expect(await paired(maker.as, made, end)).toBeNull()
     })
     const edit = (roleId: `rl_${string}`, version: number, change: object) =>
       ({ type: 'role.save', roleId, version, add: [], remove: [], ...change }) as ServiceCommand

@@ -230,6 +230,9 @@ describe.skipIf(!hasDatabase)('who may be told, and who may do it (#1275)', () =
   })
   type Somebody = typeof somebody extends fc.Arbitrary<infer T> ? T : never
 
+  /** The organisation has one live Manager and one live Staff role; a second is a role it made. */
+  const shippedTaken = new Set<string>()
+
   /** Writes them down; each role is a row of its own, as no two live Owner roles can be. */
   async function make(person: Somebody): Promise<string> {
     const { owner, tenantId } = world
@@ -243,6 +246,9 @@ describe.skipIf(!hasDatabase)('who may be told, and who may do it (#1275)', () =
         roleId = await rows.organizationRole(role.kind)
       } else {
         roleId = newId('rl')
+        const one = (role.kind === 'manager' || role.kind === 'staff') && !role.archived
+        const kind = one && shippedTaken.has(role.kind ?? '') ? null : role.kind
+        if (one && kind !== null) shippedTaken.add(kind)
         await owner.query(
           `insert into restro.roles
              (id, tenant_id, name, permissions, kind, catalogue_seen, archived_at, source, actor, job_id)
@@ -252,7 +258,7 @@ describe.skipIf(!hasDatabase)('who may be told, and who may do it (#1275)', () =
             tenantId,
             `Role ${roleId}`,
             role.keys,
-            role.kind,
+            kind,
             PERMISSION_LIST_VERSION,
             role.archived,
           ],

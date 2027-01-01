@@ -851,6 +851,12 @@ function callKindsOf(kind: string, details: Record<string, unknown>): readonly s
   return kinds.length === 0 ? ['waiter'] : kinds
 }
 
+/** The people an entry is about: one, or for PINs shown together the list `listDetails` wrote. */
+const peopleOf = (details: Record<string, unknown>): string[] =>
+  Object.entries(details).flatMap(([key, value]) =>
+    typeof value === 'string' && /^staffMemberId(s\d*)?$/.test(key) ? value.split(',') : [],
+  )
+
 const detailText = (details: Record<string, unknown>, key: string): string | null => {
   const value = details[key]
   return typeof value === 'string' && value !== '' ? value : null
@@ -1039,7 +1045,7 @@ async function logLinesOf(
     }
   }
   const subjectIds = {
-    staff: [...new Set(page.flatMap((r) => detailText(r.details, 'staffMemberId') ?? []))],
+    staff: [...new Set(page.flatMap((r) => peopleOf(r.details)))],
     role: [...new Set(page.flatMap((r) => detailText(r.details, 'roleId') ?? []))],
     device: [...new Set(page.flatMap((r) => detailText(r.details, 'deviceId') ?? []))],
   }
@@ -1124,10 +1130,8 @@ async function logLinesOf(
     const barId = pause?.scope === 'bar' ? pause.targetId : detailText(row.details, 'barId')
     const scopeText = detailText(row.details, 'scope') ?? pause?.scope ?? null
     const isPause = row.kind === 'pause.started' || row.kind === 'pause.lifted'
-    const subjectKey =
-      detailText(row.details, 'staffMemberId') ??
-      detailText(row.details, 'roleId') ??
-      detailText(row.details, 'deviceId')
+    const people = peopleOf(row.details)
+    const subjectKey = detailText(row.details, 'roleId') ?? detailText(row.details, 'deviceId')
     const sentOrdersOfDay = row.details.sentOrders
     // A line from before a group payment kept only what was charged shows the amount as it was.
     const stop = amountsThen.get(row.paymentId ?? '')
@@ -1164,7 +1168,9 @@ async function logLinesOf(
               ? { kind: 'connection', name: null }
               : { kind: 'venue', name: null },
       cause: row.kind === 'pause.started' ? row.reason : detailText(row.details, 'cause'),
-      subject: subjectKey === null ? null : (subjectName.get(subjectKey) ?? null),
+      subject:
+        people.flatMap((id) => subjectName.get(id) ?? []).join(', ') ||
+        (subjectKey === null ? null : (subjectName.get(subjectKey) ?? null)),
       heldCount: typeof row.details.holdsCount === 'number' ? row.details.holdsCount : null,
       outsideHours: row.kind === 'sitting.opened' && row.details.outsideHours === true,
       codeCount:

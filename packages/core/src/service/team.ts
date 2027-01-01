@@ -32,6 +32,7 @@ import {
   assignAt,
   endAssignments,
   fitsAPerson,
+  givenMore,
   isThat,
   leaveAlertLists,
   liveRoleHere,
@@ -217,7 +218,8 @@ export async function giveRole(
   }
   const member = members.get(command.staffMemberId)
   if (member === undefined || member.archivedAt !== null) return refused(null, 'staff_missing')
-  let before = await rolesHeld(stx.tx, member.id)
+  const start = await rolesHeld(stx.tx, member.id)
+  let before = start
   const refusal = powerRefusal(await standingOf(stx), {
     asks: givingAt(places),
     gives: places.map((venueId) => ({ venueId, keys: role.permissions })),
@@ -238,7 +240,7 @@ export async function giveRole(
     })
     before = after
   }
-  return accepted(null, { details: { staffMemberId: member.id } })
+  return givenMore(stx, member, start, before)
 }
 
 const reaches = (held: readonly HeldAssignment[], venueId: string): boolean =>

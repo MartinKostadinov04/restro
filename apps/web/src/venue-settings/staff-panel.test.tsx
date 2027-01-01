@@ -293,6 +293,33 @@ describe('Settings › Staff and roles', () => {
     expect(within(row).queryByRole('button')).toBeNull()
   })
 
+  it('shows the new PIN when giving a role drew one, and none otherwise (#1278)', async () => {
+    const user = userEvent.setup()
+    vi.mocked(assignRoleAction).mockResolvedValue({ ...OK, pin: '4821' })
+    renderWithIntl(<StaffPanel view={view()} />)
+    const pick = async () => {
+      await user.click(screen.getAllByRole('combobox')[0] as HTMLElement)
+      const other = (await screen.findAllByRole('option')).find(
+        (option) => option.getAttribute('aria-selected') !== 'true',
+      )
+      await user.click(other as HTMLElement)
+    }
+    await pick()
+    expect((await screen.findByTestId('pin-result')).textContent).toContain('4821')
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+
+    vi.mocked(assignRoleAction).mockResolvedValue({ ...OK, pin: null })
+    await pick()
+    expect((await screen.findByTestId('pin-result')).textContent).not.toContain('4821')
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+
+    vi.mocked(assignRoleAction).mockResolvedValue(OK)
+    vi.mocked(toast.success).mockClear()
+    await pick()
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(screen.queryByTestId('pin-result')).toBeNull()
+  })
+
   it('puts a removed person back on Undo', async () => {
     vi.mocked(removeFromVenueAction).mockResolvedValue(OK)
     vi.mocked(assignRoleAction).mockResolvedValue(OK)

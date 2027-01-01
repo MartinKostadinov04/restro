@@ -20,7 +20,7 @@ import { applyService } from '@restro/core/service'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { sealTableCodesOf } from '../src/jobs/seal-table-codes'
-import { type RevealRequest, reveal, revealTableCodes } from '../src/reveal'
+import { isMarkedFor, type RevealRequest, reveal, revealTableCodes } from '../src/reveal'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -281,6 +281,16 @@ describe.skipIf(!hasDatabase)('table codes stored in plain before #70', () => {
         await removeUser(stranger)
         await removeUser(userId)
       }
+    })
+
+    it('opens only the PIN that was marked for whoever asked (#1278)', () => {
+      const row = { id: 'sm_who', seenBy: ['sm_viewer'] }
+      expect(isMarkedFor('sm_viewer', row)).toBe(true)
+      expect(isMarkedFor('sm_who', { ...row, seenBy: [] })).toBe(true)
+      // Another one was drawn in between, which takes the marks off.
+      expect(isMarkedFor('sm_viewer', { ...row, seenBy: [] })).toBe(false)
+      expect(isMarkedFor('sm_other', row)).toBe(false)
+      expect(isMarkedFor(undefined, row)).toBe(false)
     })
 
     it('opens a staff PIN for an owner signed in within 15 minutes, and logs it (#72)', async () => {

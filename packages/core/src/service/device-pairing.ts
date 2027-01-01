@@ -39,7 +39,7 @@ import {
   sharedDevices,
   staffMembers,
 } from '@restro/db'
-import { and, eq, gt, isNull, lte, sql } from 'drizzle-orm'
+import { and, eq, gt, isNull, lte, type SQL, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
@@ -381,7 +381,14 @@ async function roleOfCode(stx: ServiceTx, deviceId: string) {
     )
     .limit(1)
   if (issued === undefined) return null
-  const [role] = await stx.tx.select().from(roles).where(eq(roles.id, issued.roleId)).for('share')
+  const find = async (which: SQL | undefined) =>
+    (await stx.tx.select().from(roles).where(which).for('share'))[0]
+  const named = await find(eq(roles.id, issued.roleId))
+  // Staff and Manager are put away only when they are joined: then the organisation's is meant.
+  const role =
+    named?.archivedAt != null && (named.kind === 'staff' || named.kind === 'manager')
+      ? await find(and(eq(roles.kind, named.kind), isNull(roles.venueId), isNull(roles.archivedAt)))
+      : named
   const maker = makerOf(issued.actor)
   if (role === undefined || !fitsATablet(role, stx.venueId) || maker === null) return null
   const standing = await standingIn(stx.tx, { tenantId: stx.tenantId, actor: maker, now: stx.now })
