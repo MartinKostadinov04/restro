@@ -1119,6 +1119,10 @@ export function guestResult(
     ...(result.status === 'refused' && typeof result.details.leftMinor === 'number'
       ? { leftMinor: result.details.leftMinor }
       : {}),
+    // Only a Send refused for a changed price carries it (D222): the items the guest is asked about.
+    ...(result.status === 'refused' && result.priceChanges !== undefined
+      ? { priceChanges: result.priceChanges }
+      : {}),
   }
 }
 

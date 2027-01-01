@@ -418,7 +418,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
           ageMs: 50,
           lines: [],
           payFirst: {
-            lines,
+            lines: lines.map((line) => ({ ...line, seenUnitMinor: priceMinor })),
             tip: { kind: 'none' },
             handleHash: createHash('sha256').update(randomUUID()).digest('hex'),
           },

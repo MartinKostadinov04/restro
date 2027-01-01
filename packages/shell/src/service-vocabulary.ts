@@ -121,6 +121,10 @@ export const GUEST_REFUSAL_CODES = [
    * worth less than what it prepaid. The waiter brings the bill and deducts the prepayment.
    */
   'prepayment_reserved',
+  /** Send (D222): a price is no longer the one the guest saw; the answer lists every such item. */
+  'price_changed',
+  /** Send (D222): a page opened before the phone said its prices; it has to be reloaded. */
+  'page_outdated',
   /** Split the amount: the share is no longer taking parts (covered, or let go). */
   'share_over',
   /** Split the amount: nothing is left to claim, the others' parts take the whole amount. */

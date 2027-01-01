@@ -194,7 +194,7 @@ test.describe('the guest API', () => {
     ])
 
     // The Send: nothing on the bill, the two paid first.
-    const line = { itemId, optionIds: [], qty: 2, note: '' }
+    const line = { itemId, optionIds: [], qty: 2, note: '', seenUnitMinor: PRICE_MINOR }
     const sent = await act(
       {
         kind: 'order.send',

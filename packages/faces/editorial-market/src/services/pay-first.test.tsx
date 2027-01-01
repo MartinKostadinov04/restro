@@ -7,7 +7,7 @@
 // from your waiter".
 
 import { stringsFor } from '@restro/shell'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -82,11 +82,37 @@ describe('Send and pay (one tap)', () => {
     const { command } = host.of('order.send')[0] ?? {}
     expect(command?.lines.map((line) => line.itemId)).toEqual([hummus.id])
     expect(command?.payFirst).toEqual({
-      lines: [{ itemId: mojito.id, optionIds: [], qty: 1, note: '' }],
+      lines: [{ itemId: mojito.id, optionIds: [], qty: 1, note: '', seenUnitMinor: 1000 }],
       tipMinor: null,
       tipPercent: null,
     })
     expect(host.calls).toHaveLength(1)
+  })
+
+  it('asks about both parts of the order in one popup, whose button carries the new total (D222)', async () => {
+    const host = payFirstHost()
+    drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
+    await act(async () =>
+      host.of('order.send')[0]?.answer({
+        status: 'rejected',
+        code: 'price_changed',
+        priceChanges: [
+          { itemId: hummus.id, optionIds: [], oldMinor: 700, newMinor: 750 },
+          { itemId: mojito.id, optionIds: [], oldMinor: 1000, newMinor: 1200 },
+        ],
+      }),
+    )
+    const popup = sheet.querySelector('[data-price-check]') as HTMLElement
+    expect(popup.querySelectorAll('[data-price-changed]')).toHaveLength(2)
+    expect(sendButton(sheet)).toBeNull()
+    fireEvent.click(within(popup).getByRole('button', { name: 'Send and pay €12.00' }))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(2))
+    const second = host.of('order.send')[1]?.command
+    expect(second?.lines.map((line) => line.seenUnitMinor)).toEqual([750])
+    expect(second?.payFirst?.lines.map((line) => line.seenUnitMinor)).toEqual([1200])
   })
 
   it('offers the tip row above the button where the till records a tip: 5, 10, 15 % and an amount', async () => {

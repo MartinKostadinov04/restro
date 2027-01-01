@@ -20,6 +20,7 @@ import { CONNECTION_UNSTABLE_ALERT, LIFT_REASONS, STAFF_PAUSE_CAUSE } from './pa
 import { readTableState } from './read'
 import type { SendMenu } from './send-menu'
 import { ORDER_UNCONFIRMED_CAUSE } from './sent-order'
+import { shownAt } from './testing'
 
 const BILL_IDS = 'pauses-test-'.padEnd(48, 'x')
 
@@ -103,7 +104,7 @@ describe.skipIf(!hasDatabase)('pauses (as the restro_app role)', () => {
         tableId,
         actionId: randomUUID(),
         ageMs: 50,
-        lines: [{ itemId: beer, optionIds: [], qty: 1, note: '' }],
+        lines: shownAt(menu, [{ itemId: beer, optionIds: [], qty: 1, note: '' }]),
       },
       guest(tableId),
       { sendMenu: menu },
@@ -121,7 +122,7 @@ describe.skipIf(!hasDatabase)('pauses (as the restro_app role)', () => {
           tableId,
           actionId: randomUUID(),
           ageMs: 50,
-          lines: [{ itemId: beer, optionIds: [], qty: 1, note: '' }],
+          lines: shownAt(menu, [{ itemId: beer, optionIds: [], qty: 1, note: '' }]),
         },
         guest(tableId),
         { sendMenu: menu },

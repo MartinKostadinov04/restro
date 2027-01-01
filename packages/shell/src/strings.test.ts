@@ -1,7 +1,53 @@
 import { describe, expect, it } from 'vitest'
 
 import { orderingClosedText } from './paying'
+import type { SentOrderView } from './services'
 import { stringsFor } from './strings'
+import { sentWords } from './table-order'
+
+describe('a changed price (D222)', () => {
+  it('speaks of one price or several, in both languages', () => {
+    const en = stringsFor('en_US').services
+    const bg = stringsFor('bg_BG').services
+    expect([en.pricesChanged(1), en.pricesChanged(2)]).toEqual([
+      'A price has changed',
+      'Prices have changed',
+    ])
+    expect([en.sendNewPrices(1), en.sendNewPrices(2)]).toEqual([
+      'Send at the new price',
+      'Send at the new prices',
+    ])
+    expect(en.priceChangedLine('Mojito', '€10.00', '€11.00')).toBe('Mojito: €10.00 → €11.00')
+    expect(en.priceChangedRead('Mojito', '€10.00', '€11.00')).toBe('Mojito: was €10.00, now €11.00')
+    expect([bg.pricesChanged(1), bg.pricesChanged(2)]).toEqual(['Променена цена', 'Променени цени'])
+    expect([bg.sendNewPrices(1), bg.sendNewPrices(2)]).toEqual([
+      'Изпрати с новата цена',
+      'Изпрати с новите цени',
+    ])
+    expect(bg.priceChangedRead('Мохито', '10,00 €', '11,00 €')).toBe(
+      'Мохито: беше 10,00 €, сега 11,00 €',
+    )
+  })
+
+  it('words an order that ended as Not sent over a new price as its own, not as a fault', () => {
+    const sent: SentOrderView = {
+      id: 'so_1',
+      state: 'not_sent',
+      reason: 'price_changed',
+      ref: 'K7Q',
+      lines: [],
+      sentAt: 0,
+      settledAt: 0,
+      sentClock: '21:00',
+      mine: true,
+    }
+    for (const locale of ['en_US', 'bg_BG'] as const) {
+      const words = stringsFor(locale).services
+      expect(sentWords(sent, words)).toBe(words.refusals.price_changed)
+      expect(sentWords(sent, words)).not.toBe(words.sentNotSent)
+    }
+  })
+})
 
 describe('the words D121 quotes (RR-58)', () => {
   it('says "Slow down a moment" and "no longer in use", in both languages', () => {

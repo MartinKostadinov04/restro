@@ -8,8 +8,8 @@
 // (no location pass, with the guest's own "Allow location"), the host's words when ordering is
 // paused, the table closed, last orders or the venue closed for tonight, the last refusal, the
 // lines (each with its steppers and Remove, a removed line's Undo, the earlier order's Restore),
-// Send (or the duplicate check) and the table's sent orders with their states and the "Show this to
-// your waiter" card.
+// Send (or the duplicate check, or the price popup, D222) and the table's sent orders with their
+// states and the "Show this to your waiter" card.
 //
 // Send says how many items go and waits for the host. A line the live overlay shows sold out, or
 // that the POS refused as out of stock, stays on the order marked, and the button then says "Send
@@ -20,14 +20,14 @@
 // (D120) Send is drawn and greyed under the pause's own line; the lines stay editable.
 
 import { payFirstWords, payMoney, refusalText, sentWords } from '@restro/shell'
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import { Photo, Text } from '../parts'
 import { newActionId } from './command'
 import { LocationNeeded } from './location-sheet'
 import { Stepper } from './parts'
 import { PaymentScreen } from './pay-sheet'
-import { type Services, useServicesRequired } from './provider'
+import { type PriceCheckItem, type Services, useServicesRequired } from './provider'
 import { TipRow } from './tip-row'
 
 /** A line's name when only its item id is at hand: the menu's, or the hidden item's (D131). */
@@ -204,9 +204,112 @@ function PayFirstBelowMinimum({ o }: { readonly o: Services }) {
   )
 }
 
+/**
+ * The price popup (D222): Send was refused because a price is no longer the one this phone showed.
+ * Every changed item at once; the guest sends at the new prices, takes an item off, or goes back.
+ */
+function PriceCheck({
+  o,
+  items,
+  money,
+  send,
+  disabled,
+}: {
+  readonly o: Services
+  readonly items: readonly PriceCheckItem[]
+  readonly money: (minor: number) => string
+  /** The main button's words, or null where nothing is left that this Send could carry. */
+  readonly send: string | null
+  readonly disabled: boolean
+}) {
+  const { words, locale } = o
+  const box = useRef<HTMLDivElement>(null)
+  const heading = useId()
+  const count = items.length
+  // It opens where Send was and is taller, and a removed item takes its button with it: the focus
+  // brings the popup into view and a screen reader to it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: again whenever the number of items changes
+  useEffect(() => box.current?.focus(), [count])
+  return (
+    <div
+      ref={box}
+      tabIndex={-1}
+      className="ro-notice"
+      role="alertdialog"
+      aria-modal="false"
+      aria-labelledby={heading}
+      data-price-check=""
+    >
+      <strong id={heading}>{words.pricesChanged(count)}</strong>
+      <ul className="ro-lines">
+        {items.map((item) => {
+          const name = lineName(o, item.itemId)
+          const was = money(item.oldMinor)
+          const now = money(item.newMinor)
+          return (
+            <li key={item.key} data-price-changed={item.itemId}>
+              <div className="ro-line-main">
+                <span aria-hidden="true">{words.priceChangedLine(name, was, now)}</span>
+                <span className="rm-sr">{words.priceChangedRead(name, was, now)}</span>
+                {item.options.length > 0 ? (
+                  <small>
+                    {item.options.map((option, index) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: the options of one line never reorder
+                      <span key={index}>
+                        {index > 0 ? ' · ' : ''}
+                        <Text value={option} page={locale} />
+                      </span>
+                    ))}
+                  </small>
+                ) : null}
+              </div>
+              <div className="ro-line-actions">
+                <button
+                  type="button"
+                  aria-label={`${words.remove}: ${name}`}
+                  onClick={() => o.removeChanged(item.key)}
+                >
+                  {words.remove}
+                </button>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+      {send === null ? null : (
+        <button
+          type="button"
+          className="ro-primary"
+          data-design-part="button"
+          disabled={disabled}
+          onClick={o.confirmPrices}
+        >
+          {send}
+        </button>
+      )}
+      <button type="button" className="ro-ghost" onClick={o.cancelPrices}>
+        {words.paying.sameNo}
+      </button>
+    </div>
+  )
+}
+
 export function BagSheet() {
   const o = useServicesRequired()
-  const { words, order, locale, state, sendLost, asked } = o
+  const { words, order, locale, state, sendLost, asked, priceCheck } = o
+  const sheet = useRef<HTMLDivElement>(null)
+  const sendButton = useRef<HTMLButtonElement>(null)
+  // The price popup takes the focused control with it when it closes: the focus goes to Send, or to
+  // the order where Send cannot take it. A guest who was elsewhere in the sheet stays there.
+  const askingPrices = priceCheck !== null
+  const askedPrices = useRef(false)
+  useEffect(() => {
+    const closed = askedPrices.current && !askingPrices
+    askedPrices.current = askingPrices
+    if (!closed || document.activeElement !== document.body) return
+    sendButton.current?.focus()
+    if (document.activeElement === document.body) sheet.current?.focus({ preventScroll: true })
+  }, [askingPrices])
   const offline = state.offline === true
   const ordering = state.ordering?.state ?? 'on'
   const night = state.ordering?.night
@@ -235,6 +338,8 @@ export function BagSheet() {
 
   return (
     <div
+      ref={sheet}
+      tabIndex={-1}
       className="ro-sheet"
       aria-busy={o.sending}
       data-slot="order.sheet"
@@ -424,8 +529,23 @@ export function BagSheet() {
               onOther={o.setTipOther}
             />
           ) : null}
-          {order.sendCount > 0 || paying !== null ? (
+          {priceCheck !== null ? (
+            <PriceCheck
+              o={o}
+              items={priceCheck}
+              money={money}
+              send={
+                paying !== null
+                  ? words.sendAndPay(money(paying.totals.totalMinor))
+                  : order.sendCount > 0
+                    ? words.sendNewPrices(priceCheck.length)
+                    : null
+              }
+              disabled={offline || paused || (paying !== null && !paying.totals.tipValid)}
+            />
+          ) : order.sendCount > 0 || paying !== null ? (
             <button
+              ref={sendButton}
               type="button"
               className="ro-primary is-wide"
               data-design-part="button"

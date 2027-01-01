@@ -28,6 +28,7 @@
     "guest-pay-share-invite.spec.ts": 30,
     "guest-pay-share.spec.ts": 27,
     "guest-pay.spec.ts": 18,
+    "guest-price-changed.spec.ts": 19,
     "guest-send-events.spec.ts": 4,
     "guest-send.spec.ts": 77,
     "guest.spec.ts": 36,
