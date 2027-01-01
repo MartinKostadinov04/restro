@@ -1,8 +1,8 @@
 // The read side of the DJ's screen (ticket #526; D164, D168, D169, D171): the night's requests as
 // the booth reads them — the greetings ordered tonight, the awaiting-play set and the queue behind
 // the set — with the door and the night's arithmetic (waiting against played). Read-only on `withTenant`: nothing here writes, no POS and no payment provider is called
-// (rule 7), and the actor's grants decide whether anything is read at all (`songs.queue`): a role
-// without it is refused `permission_denied`, never shown an empty screen.
+// (rule 7), and the actor's grants decide whether anything is read at all (any of the night's song
+// permissions, `QUEUE_KEYS`): a role with none of them is refused `permission_denied`, never shown an empty screen.
 //
 // Our own ids and public fields only (rule 3). A guest is a session hash and a chosen name at most
 // (D165): the hash never leaves this file. The Log is not read here.
@@ -125,7 +125,7 @@ const QUEUE_KEYS: readonly VenueKey[] = [
 ]
 const SONG_KEYS: readonly VenueKey[] = [...QUEUE_KEYS, 'songs.settings', 'songs.prices']
 
-/** Opens the DJ's screens: the actor must hold the song queue (D171). */
+/** Opens the DJ's screens: the actor must hold one of the night's song permissions (D212). */
 async function openSongs(
   tx: ReadTx,
   input: ReadInput,

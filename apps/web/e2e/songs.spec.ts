@@ -382,7 +382,7 @@ test.describe('who opens it, and what they are shown', () => {
       'Song requests are off at this venue',
     )
     await expect(says).toContainText(
-      "Ask the organisation's owner. If the venue has access to song requests, the owner can switch them on.",
+      'If the venue has access to song requests, someone whose role includes switching modules can switch them on in Venue settings › General › Modules.',
     )
     const checkAgain = says.getByRole('link', { name: 'Check again' })
     await expect(checkAgain).toBeInViewport()

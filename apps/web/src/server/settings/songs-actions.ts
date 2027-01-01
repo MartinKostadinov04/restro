@@ -2,8 +2,8 @@
 
 // The Song requests section's server actions (#529): thin wrappers over `song_settings.set`,
 // `song_prices.set` and the set size. Each asks for its own permission (D212): the settings, the
-// prices, the set size; and for a sign-in of the last 15 minutes, which the service write path
-// checks and the screen words. Every save queues the venue's song queue file in its own
+// prices, the set size. The settings and the prices also ask for a sign-in of the last 15 minutes
+// (not the set size, a tap of the night), which the service write path checks and the screen words. Every save queues the venue's song queue file in its own
 // transaction (`songs-file.ts`): names and the switch decide its contents.
 import { idSchema } from '@restro/core'
 import { z } from 'zod'

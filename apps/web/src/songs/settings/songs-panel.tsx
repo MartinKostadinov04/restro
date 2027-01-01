@@ -3,10 +3,11 @@
 // Settings › Song requests (#529; D171, D162, D169): the venue's own song-request settings, in the
 // rows every settings list uses (`SettingRow`). Every control saves at once with Undo ("a single
 // reversible write"): nothing here is a form saved as a whole. Writes go through the song commands,
-// which need `settings.songs` and the person's own sign-in; a role without it sees the same values
-// as text. The price is typed as an amount and sent in minor units through the money module (rule
-// 8). Each save also rewrites the published queue file (`server/settings/songs-file.ts`): names and
-// the switch decide its contents.
+// which each ask their own permission (`songs.settings`, `songs.prices`, `songs.waiting_size`), the
+// first two with the person's own sign-in too; a role without one sees those values as text.
+// The price is typed as an amount and sent in minor units through the money module (rule 8). Each save
+// also rewrites the published queue file (`server/settings/songs-file.ts`): names and the switch
+// decide its contents.
 import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
