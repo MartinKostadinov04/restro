@@ -51,7 +51,7 @@ import {
   sql,
 } from 'drizzle-orm'
 
-import type { VenueKey } from '../access'
+import { TABLET_PERMISSIONS, type VenueKey } from '../access'
 import { holdsStaffRightsOnly } from '../access/today'
 import { resolveRoutesIn } from '../apply/menu-routes'
 import type { AreaId, BarId, TableId } from '../ids'
@@ -150,6 +150,7 @@ import { type SeatedParty, seatedPartiesAtTables } from './reservations/seated-p
 import type { PriceChange } from './results'
 import { sentOrderLinesOf } from './send'
 import { type GatheringShare, gatheringShares } from './share-rows'
+import { askedOfAMarker } from './staff'
 import { withoutTipMinor } from './staff-amount'
 import { staffNames } from './staff-names'
 import { readTableCapabilities } from './table-capabilities'
@@ -1281,7 +1282,8 @@ export interface Tonight {
   readonly keys: readonly VenueKey[]
   /**
    * What `device.mark_shared` asks of the account that makes its own browser the bar's tablet
-   * (RR-O35), so the screen offers it to nobody else.
+   * (RR-O35), so the screen offers it to nobody else. It compares them with what Restro ships for a
+   * tablet: one the club gave more is compared when it is pressed.
    */
   readonly mayBecomeTablet: boolean
   /**
@@ -1826,7 +1828,10 @@ export async function readTonight(
     const tonight: Tonight = {
       serviceDate: day,
       keys: nightKeysOf(opened.reader),
-      mayBecomeTablet: held.has('night.view') && holdsStaffRightsOnly(held),
+      mayBecomeTablet:
+        held.has('night.view') &&
+        holdsStaffRightsOnly(held) &&
+        askedOfAMarker(TABLET_PERMISSIONS).every((key) => may(key)),
       device,
       bars: venueBars,
       tables: tables.map((row) => ({

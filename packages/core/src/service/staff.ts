@@ -15,15 +15,11 @@
 //   (an assignment; an ended one stays as history). Restro generates each PIN (`pins.ts`): four digits, unique in the
 //   organisation, stored as its HMAC and a copy sealed for the worker. Seeing it again goes through
 //   the worker's reveal endpoint, after `pin.reveal` is accepted here.
-// - **Who may manage whom.** Nobody hands out more than they hold: a role, an assignment or a
-//   copy may carry only permissions the actor holds at the venue, and a person can be renamed,
-//   moved, given a new PIN or have their PIN shown only by someone holding `settings.roles` and
-//   every permission that person holds, at every venue the person works at. Removing them or changing
-//   the account they sign in with also asks for everything their roles in the organisation hold
-//   (D212), and of an owner only an owner may do it (`mayEndRolesOf`); so do the name,
-//   the PIN and the Telegram of somebody with a role for the whole organisation, and taking
-//   permissions out of a role, for everybody who has it. Restro's team holds every permission
-//   everywhere (D211), so none of this stops it.
+// - **Who may change whom** is one question, asked of one place (`power.ts`, D212): nobody gives
+//   more than they hold, and nobody changes, or sees the PIN of, a person who holds something they
+//   don't, whatever role it comes from and wherever it counts. Every command here locks the
+//   organisation first (`organizationLock`), so two of them never judge by the same old state.
+//   Restro's team holds every permission everywhere (D211), so none of this stops it.
 // - **Leaving (#1252).** Ending somebody's work ends what their own account has with it, in the same
 //   transaction (`leaving.ts`); the web app then signs them out.
 // - **Shared devices.** A signed-in person marks their own browser session as a shared device of
@@ -40,16 +36,21 @@ import {
   roles,
   sharedDevices,
   staffMembers,
-  venues,
 } from '@restro/db'
-import { and, asc, eq, gte, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { PERMISSION_LIST_VERSION, type ShippedRole, shippedRole, type VenueKey } from '../access'
+import {
+  isPermissionKey,
+  PERMISSION_LIST_VERSION,
+  type PermissionKey,
+  type ShippedRole,
+  shippedRole,
+  type VenueKey,
+} from '../access'
 import { dropAlertRecipientIn } from '../apply/ordering-settings'
 import { idSchema, newId } from '../ids'
 import { sealStaffPin } from '../seal/staff-pin'
-import { serviceDate } from '../service-day'
-import { newPermissionsOfRole, standingIn } from './access'
+import { newPermissionsOfRole } from './access'
 import { oldPermissionsOfRoles } from './access/convert'
 import type { ServiceTx } from './definition'
 import { isDeviceAccountEmail } from './device-account'
@@ -58,23 +59,20 @@ import {
   accountOfStaff,
   endPhonesOf,
   keepAccountEnded,
-  lockLiveVenuesOf,
   markedDevicesOf,
   mayRemoveWithoutRole,
   membershipIsEnded,
   peopleWithoutRole,
-  runsOrganisation,
+  removesEverywhere,
   type StaffAccount,
 } from './leaving'
 import {
-  appendLogEntry,
   appendOrganizationLogEntry,
   type LogEntryInput,
   listDetails,
   recordRetainUntil,
 } from './log'
-import { mayEndRoles } from './organization/sender'
-import { holdOwners, lockOrganizationRow } from './owners'
+import { watchOwners } from './owners'
 import {
   DEFAULT_ROLE_KINDS,
   holdsStaffRightsOnly,
@@ -83,10 +81,21 @@ import {
   type Permission,
   PermissionSchema,
 } from './permissions'
+import { holdsMore, markShown, shownToLess } from './pin-marks'
 import { generatePin, pinHmac } from './pins'
-import { accepted, refused, type ServiceResult } from './results'
-import { type HeldAssignment, logRole, type RoleLogs, rolesHeld } from './roles-held'
-import { defaultKindOf, makeVenueRoles, organizationRoleOf, SHIPPED_KIND } from './shipped-roles'
+import { mayGive, type Place, powerRefusal, refusedBy } from './power'
+import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
+import {
+  editedAt,
+  heldBeforeAndAfter,
+  logRoleChange,
+  roleLogsOf,
+  roleUseOf,
+  roleWriteRefusal,
+  standingOf,
+} from './role-use'
+import { type HeldAssignment, logRole, rolesHeld, rolesHeldBy } from './roles-held'
+import { defaultRoleOf, organizationRoleOf } from './shipped-roles'
 
 /** The most people one `pin.reveal` shows: a venue's whole team. */
 export const MAX_REVEALED_PINS = 200
@@ -109,9 +118,6 @@ export const PermissionListSchema = z.array(PermissionSchema).max(PERMISSIONS.le
 /** How many times a new PIN is drawn before giving up (the organisation's PINs are nearly all used). */
 const PIN_ATTEMPTS = 20
 
-/** Postgres's `deadlock_detected`. */
-const DEADLOCK = '40P01'
-
 /** Postgres's `unique_violation`. */
 const UNIQUE_VIOLATION = '23505'
 
@@ -121,51 +127,34 @@ type Member = typeof staffMembers.$inferSelect
 // --- helpers ----------------------------------------------------------------------------------
 
 /** What a role holds, as the permissions these commands still speak of. */
-function roleHolds(role: Pick<Role, 'kind' | 'permissions'>): Permission[] {
+export function roleHolds(role: Pick<Role, 'kind' | 'permissions'>): Permission[] {
   return oldPermissionsOfRoles([{ kind: role.kind, keys: role.permissions }])
 }
 
-/** A role the club may tick and untick in place: one it made, or a venue's Staff or Manager. */
+/** A role the club may tick and untick in place: one it made, or a Staff or Manager role. */
 const isEditable = ({ kind }: Pick<Role, 'kind'>) =>
   kind === null || kind === 'staff' || kind === 'manager'
 
-/** The actor as they stand now, inside this transaction. */
-function standingOf(stx: ServiceTx) {
-  const { tenantId, actor, signedInAt, now } = stx
-  return standingIn(stx.tx, { tenantId, actor, signedInAt, now })
-}
-
 /** Nobody gives a role, a tick or a tablet what they don't hold at this venue themselves (D212). */
 async function holdsHere(stx: ServiceTx, keys: readonly string[]): Promise<boolean> {
-  return (await standingOf(stx)).holdsAllOf([{ venueId: stx.venueId, keys }])
+  return mayGive(await standingOf(stx), [{ venueId: stx.venueId, keys }])
 }
 
 /**
- * The id of the role a command names; a default role is created first if the venue lacks it. Called
- * before any row lock: two commands creating them at once meet on the unique index, and the second
+ * The id of the role a command names; a default role is created first if there is none yet. Called
+ * before any row lock: two commands creating it at once meet on the unique index, and the second
  * waits for the first.
  */
-async function roleIdOf(stx: ServiceTx, ref: string): Promise<string | null> {
+export async function roleIdOf(stx: ServiceTx, ref: string): Promise<string | null> {
   if (!isDefaultRoleKind(ref)) return ref
-  await makeVenueRoles(stx, stx.venue)
-  const [role] = await stx.tx
-    .select({ id: roles.id })
-    .from(roles)
-    .where(
-      and(
-        eq(roles.venueId, stx.venueId),
-        eq(roles.kind, SHIPPED_KIND[ref]),
-        isNull(roles.archivedAt),
-      ),
-    )
-  return role?.id ?? null
+  return defaultRoleOf(stx, ref, stx.venue, roleLogsOf(stx).log)
 }
 
 /**
  * Locks roles, staff members and shared devices of this command, in the fixed order (rank
  * `staff`, then by key: `dv_` before `rl_` before `sm_`), and returns the rows found.
  */
-async function lockStaffRows(
+export async function lockStaffRows(
   stx: ServiceTx,
   keys: readonly string[],
 ): Promise<{
@@ -199,69 +188,44 @@ async function lockStaffRows(
   return found
 }
 
-/** A live role this venue's settings edit, or null. */
-function liveRoleHere(stx: ServiceTx, role: Role | undefined): Role | null {
-  return role !== undefined && role.venueId === stx.venueId && role.archivedAt === null
+/** A live role of this venue or of the organisation, or null. */
+export function liveRoleHere(stx: ServiceTx, role: Role | undefined): Role | null {
+  return role !== undefined &&
+    role.archivedAt === null &&
+    (role.venueId === null || role.venueId === stx.venueId)
     ? role
     : null
 }
 
 /**
- * What a person holds at each venue they work at. A role for the whole organisation is at no venue
- * and is not here: `mayEndRolesOf` asks about those.
+ * Whether a person can be given this role there at all, whoever gives it: never the Owner role,
+ * which `owner.add` alone gives, never a tablet's, Admin for the whole organisation only, and a
+ * role kept for one venue only there.
  */
-async function assignmentsOf(
-  stx: ServiceTx,
-  staffMemberId: string,
-): Promise<Map<string, { roleId: string; keys: string[] }>> {
-  const at = new Map<string, HeldAssignment[]>()
-  for (const held of await rolesHeld(stx.tx, staffMemberId)) {
-    if (held.venueId !== null) at.set(held.venueId, [...(at.get(held.venueId) ?? []), held])
-  }
-  return new Map(
-    [...at].map(([venueId, held]) => [
-      venueId,
-      { roleId: held[0]?.roleId ?? '', keys: held.flatMap(({ permissions }) => permissions) },
-    ]),
+export function fitsAPerson(
+  role: Pick<Role, 'holder' | 'venueId' | 'archivedAt'>,
+  place: Place,
+): boolean {
+  return (
+    role.archivedAt === null &&
+    (role.holder === 'any' || (role.holder === 'admin' && place === null)) &&
+    (role.venueId === null || role.venueId === place)
   )
 }
 
 /**
- * Whether the actor may manage this person: the permission of what they do, and everything the
- * person holds, at every venue the person works at. A deleted venue gives nobody a permission of
- * its own, so there both have to be covered by what the actor holds for the whole organisation.
+ * A live staff member of this venue the actor may change, locked, with every role they have; or the
+ * refusal. "Of this venue" means a live role that counts here: at this venue, or for the whole
+ * organisation, and then the command's permission is asked for the whole organisation too.
  */
-async function mayManage(
-  stx: ServiceTx,
-  assignments: ReadonlyMap<string, { readonly keys: readonly string[] }>,
-  key: VenueKey,
-): Promise<boolean> {
-  const standing = await standingOf(stx)
-  const deleted = await stx.tx
-    .select({ id: venues.id })
-    .from(venues)
-    .where(isNotNull(venues.archivedAt))
-  const gone = new Set<string>(deleted.map(({ id }) => id))
-  return [...assignments].every(([venueId, { keys }]) =>
-    gone.has(venueId)
-      ? standing.holdsAllOf([{ venueId, keys: [key, ...keys] }])
-      : standing.access.holds(key, { venueId }) && standing.holdsAllOf([{ venueId, keys }]),
-  )
-}
-
-/**
- * A live staff member of this venue the actor may manage, locked; or the refusal. "Of this venue"
- * means a live assignment here: an owner manages their own staff (D122 §7).
- */
-async function manageableMember(
+export async function manageableMember(
   stx: ServiceTx,
   staffMemberId: string,
   {
     key,
     deviceIds = [],
     forGood = false,
-    endsAccess = false,
-    reachesIdentity = false,
+    hereOnly = false,
   }: {
     /** The permission of the command, asked at every venue the person works at. */
     readonly key: VenueKey
@@ -269,128 +233,88 @@ async function manageableMember(
     readonly deviceIds?: readonly string[]
     /** Removing for good: a person with no role left anywhere counts too, by its own rule. */
     readonly forGood?: boolean
-    /** It takes the person's roles or their sign-in away: `mayEndRolesOf` is asked as well. */
-    readonly endsAccess?: boolean
-    /**
-     * It shows or changes what says who they are (their name, their PIN, their Telegram):
-     * `mayEndRolesOf` is asked about somebody with a role for the whole organisation, whatever role
-     * they have here.
-     */
-    readonly reachesIdentity?: boolean
+    /** Only somebody with a role at this venue itself, whatever they have everywhere. */
+    readonly hereOnly?: boolean
   },
 ): Promise<
-  | { ok: true; member: Member; assignments: Map<string, { roleId: string; keys: string[] }> }
-  | { ok: false; result: ServiceResult }
+  { ok: true; member: Member; held: HeldAssignment[] } | { ok: false; result: ServiceResult }
 > {
   const { members } = await lockStaffRows(stx, [...deviceIds, staffMemberId])
   const member = members.get(staffMemberId)
   if (member === undefined || member.archivedAt !== null) {
     return { ok: false, result: refused(null, 'staff_missing') }
   }
-  const assignments = await assignmentsOf(stx, staffMemberId)
-  if (!assignments.has(stx.venueId)) {
+  const held = await rolesHeld(stx.tx, staffMemberId)
+  const at = placesOf(held)
+  const ofThisVenue = at.has(stx.venueId) || (at.has(null) && !forGood && !hereOnly)
+  if (!ofThisVenue) {
     const refusal = forGood
-      ? await removableWithoutRole(stx, member)
+      ? await removableWithoutRole(stx, member, held)
       : refused(null, 'staff_missing')
     if (refusal !== null) return { ok: false, result: refusal }
-  } else if (!(await mayManage(stx, assignments, key))) {
-    return { ok: false, result: refused(null, 'permission_denied') }
   }
-  if (
-    (endsAccess && !(await mayEndRolesOf(stx, member.id))) ||
-    (reachesIdentity && !(await mayReachIdentityOf(stx, member.id)))
-  ) {
-    return { ok: false, result: refused(null, 'permission_denied') }
-  }
-  return { ok: true, member, assignments }
+  const refusal = powerRefusal(await standingOf(stx), {
+    // Ending a role here leaves what they have for the whole organisation, so that place isn't asked;
+    // for somebody without a role here `removableWithoutRole` has asked it.
+    asks: [{ key, at: ofThisVenue && !hereOnly ? at : venuesOf(held) }],
+    people: [held],
+  })
+  return refusal === null ? { ok: true, member, held } : { ok: false, result: refusedBy(refusal) }
 }
 
 /**
- * Whether the actor may take away the organisation's roles this person has, or their sign-in
- * (`mayEndRoles`). Read once the person's row is locked, so a role given while this waited counts.
+ * The venues a person has a role at, a deleted one too, where a command's permission has to be held
+ * for the whole organisation (`mayAt`). One for the whole organisation is at none of them.
  */
-async function mayEndRolesOf(stx: ServiceTx, staffMemberId: string): Promise<boolean> {
-  const held = await rolesHeld(stx.tx, staffMemberId)
-  if (held.length === 0) return true
-  return mayEndRoles(await standingOf(stx), held)
-}
+const venuesOf = (held: readonly HeldAssignment[]): ReadonlySet<string> =>
+  new Set(held.flatMap(({ venueId }) => venueId ?? []))
+
+/** The places a person's roles count at, the whole organisation as null. */
+const placesOf = (held: readonly HeldAssignment[]): ReadonlySet<Place> =>
+  new Set(held.map(({ venueId }) => venueId))
+
+/** Whether a role somebody has is this one at this place. */
+export const isThat =
+  (role: Pick<HeldAssignment, 'roleId' | 'venueId'>) =>
+  (one: Pick<HeldAssignment, 'roleId' | 'venueId'>): boolean =>
+    one.roleId === role.roleId && one.venueId === role.venueId
+
+/** True for somebody with a role for the whole organisation, who works at every venue. */
+const worksEverywhere = (held: readonly HeldAssignment[]): boolean =>
+  held.some(({ venueId }) => venueId === null)
 
 /**
- * Whether the actor may rename the person, see or change their PIN, or cut their Telegram off, as
- * far as the organisation's roles go: somebody with one for the whole organisation is out of the
- * hands of whoever could not end it, also with a small role at this venue.
+ * Whether a person with no role at this venue may be removed for good from here; or the refusal
+ * (`mayRemoveWithoutRole`). Their row is locked, so nobody gives them a role meanwhile. Somebody
+ * with a role for the whole organisation works at every venue, so whoever may remove people
+ * everywhere may ask from any; their roles are then compared like anybody's.
  */
-async function mayReachIdentityOf(stx: ServiceTx, staffMemberId: string): Promise<boolean> {
-  return !(await worksEverywhere(stx, staffMemberId)) || mayEndRolesOf(stx, staffMemberId)
-}
-
-/**
- * A live person with no role at this venue whom the actor may remove for good, locked; or the
- * refusal (`mayRemoveWithoutRole`). Their row is locked, so nobody gives them a role meanwhile.
- * Somebody with a role for the whole organisation works at every venue, so whoever runs the
- * organisation may ask from any; `mayEndRolesOf` then compares the roles themselves.
- */
-async function removableWithoutRole(stx: ServiceTx, member: Member): Promise<ServiceResult | null> {
-  const runs = await runsOrganisation(stx.tx, stx.tenantId, stx.actor)
-  const { access, holdsAllOf } = await standingOf(stx)
-  const may = access.holds('people.remove', { venueId: stx.venueId })
+async function removableWithoutRole(
+  stx: ServiceTx,
+  member: Member,
+  held: readonly HeldAssignment[],
+): Promise<ServiceResult | null> {
+  const standing = await standingOf(stx)
+  const everywhere = removesEverywhere(standing)
+  const may = standing.access.holds('people.remove', { venueId: stx.venueId })
   const last = (await peopleWithoutRole(stx.tx, member.id)).get(member.id)
   if (last === undefined) {
-    if (!(await worksEverywhere(stx, member.id))) return refused(null, 'staff_missing')
-    return runs && may ? null : refused(null, 'permission_denied')
+    if (!worksEverywhere(held)) return refused(null, 'staff_missing')
+    return everywhere && may ? null : refused(null, 'permission_denied')
   }
   const answer = mayRemoveWithoutRole(last, {
     venueId: stx.venueId,
     may,
-    holdsAll: (keys) => holdsAllOf([{ venueId: stx.venueId, keys }]),
-    runsOrganisation: runs,
+    holdsAll: (keys) => standing.holdsAllOf([{ venueId: stx.venueId, keys }]),
+    everywhere,
   })
   return answer === 'yes' ? null : refused(null, answer)
 }
 
-/** Appends a Log entry at another venue of the tenant (its own service day). */
+/** Appends a Log entry at another live venue of the tenant (its own service day). */
 async function logAt(stx: ServiceTx, venueId: string, entry: LogEntryInput): Promise<void> {
-  if (venueId === stx.venueId) {
-    await stx.log(entry)
-    return
-  }
-  const [venue] = await stx.tx
-    .select({ timezone: venues.timezone, serviceDayEndsAt: venues.serviceDayEndsAt })
-    .from(venues)
-    .where(eq(venues.id, venueId))
-  if (venue === undefined) return
-  await appendLogEntry(
-    stx.tx,
-    {
-      tenantId: stx.tenantId,
-      venueId,
-      serviceDate: serviceDate(stx.now, venue.timezone, venue.serviceDayEndsAt),
-      provenance: stx.provenance,
-      via: stx.via,
-    },
-    entry,
-  )
-}
-
-/** The organisation's roles that ended with the person, each in the Logs it reaches (D212). */
-async function logRolesEnded(
-  stx: ServiceTx,
-  venueIds: readonly string[],
-  staffMemberId: string,
-  before: readonly HeldAssignment[],
-  ended: readonly Pick<HeldAssignment, 'roleId' | 'venueId'>[],
-): Promise<void> {
-  const { tenantId, provenance, via } = stx
-  const logs: RoleLogs<{ id: string }> = {
-    venues: venueIds.map((id) => ({ id })),
-    log: async (entry) => {
-      await appendOrganizationLogEntry(stx.tx, { tenantId, provenance, via }, entry)
-    },
-    logAt: (venue, entry) => logAt(stx, venue.id, entry),
-  }
-  for (const role of ended) {
-    await logRole(logs, 'ended', { staffMemberId, role, before, after: [] })
-  }
+  const venue = stx.liveVenues.find(({ id }) => id === venueId)
+  if (venue !== undefined) await roleLogsOf(stx).logAt(venue, entry)
 }
 
 /** The keys needed to write a PIN: the pepper and the worker's public seal key. */
@@ -411,7 +335,12 @@ function pinKeys(stx: ServiceTx): {
 async function writeNewPin(
   stx: ServiceTx,
   staffMemberId: string,
-  write: (pin: { pinHmac: string; pinSealed: string; pinSetAt: Date }) => Promise<unknown>,
+  write: (pin: {
+    pinHmac: string
+    pinSealed: string
+    pinSetAt: Date
+    pinSeenBy: string[]
+  }) => Promise<unknown>,
   previousHmac: string | null = null,
 ): Promise<boolean> {
   const { pepper, sealKey } = pinKeys(stx)
@@ -422,7 +351,7 @@ async function writeNewPin(
     const sealed = sealStaffPin(sealKey, pin, { tenantId: stx.tenantId, staffMemberId })
     await stx.tx.execute(sql`savepoint staff_pin`)
     try {
-      await write({ pinHmac: hmac, pinSealed: sealed, pinSetAt: stx.now })
+      await write({ pinHmac: hmac, pinSealed: sealed, pinSetAt: stx.now, pinSeenBy: [] })
       await stx.tx.execute(sql`release savepoint staff_pin`)
       return true
     } catch (error) {
@@ -433,49 +362,39 @@ async function writeNewPin(
   return false
 }
 
-/** True when another live role of the venue shows this name (case aside). */
-async function roleNameTaken(
+/**
+ * True when another live role shows this name (case aside): of this venue or the organisation, and
+ * for a role of the organisation, which is seen at every venue, any at all.
+ */
+export async function roleNameTaken(
   stx: ServiceTx,
   name: string,
-  except: string | null,
+  /** The role that would be called so; null for a new one of the organisation. */
+  role: Pick<Role, 'id' | 'venueId'> | null,
 ): Promise<boolean> {
+  const venueId = role?.venueId ?? null
   const shown = sql`case when ${roles.kind} = 'venue_owner' then ${shippedRole('venue_owner').name} else ${roles.name} end`
   const rows = await stx.tx
     .select({ id: roles.id })
     .from(roles)
     .where(
       and(
-        eq(roles.venueId, stx.venueId),
+        venueId === null ? undefined : or(isNull(roles.venueId), eq(roles.venueId, venueId)),
         isNull(roles.archivedAt),
-        sql`lower(${shown}) = lower(${name})`,
-        ...(except === null ? [] : [ne(roles.id, except)]),
+        sql`lower(${name}) in (lower(${shown}), lower(${roles.name}))`,
+        role === null ? undefined : ne(roles.id, role.id),
       ),
     )
   return rows.length > 0
 }
 
-/**
- * Whether the actor may take permissions out of this role (the permissions plan, §5): only if
- * nobody who has it holds more than they do. Read once the role is locked.
- */
-async function mayTakeOutOf(stx: ServiceTx, role: Role): Promise<boolean> {
-  const holders = await stx.tx
-    .selectDistinct({ id: roleAssignments.staffMemberId })
-    .from(roleAssignments)
-    .where(and(eq(roleAssignments.roleId, role.id), isNull(roleAssignments.endedAt)))
-    .orderBy(asc(roleAssignments.staffMemberId))
-  for (const { id } of holders) {
-    if (!(await mayEndRolesOf(stx, id))) return false
-  }
-  return true
-}
-
-/** Ends the person's live roles at this venue, or every one they have; what ended. */
-async function endAssignments(
+/** Ends the person's live roles, all of them or those of one place or one role; what ended. */
+export async function endAssignments(
   stx: ServiceTx,
   staffMemberId: string,
-  venueId: string | null,
-): Promise<{ readonly roleId: string; readonly venueId: string | null }[]> {
+  only: { readonly venueId?: Place; readonly roleId?: string } = {},
+): Promise<{ readonly roleId: string; readonly venueId: Place }[]> {
+  const { venueId, roleId } = only
   return stx.tx
     .update(roleAssignments)
     .set({ endedAt: stx.now, updatedAt: stx.now, ...stx.provenance })
@@ -483,21 +402,31 @@ async function endAssignments(
       and(
         eq(roleAssignments.staffMemberId, staffMemberId),
         isNull(roleAssignments.endedAt),
-        ...(venueId === null ? [] : [eq(roleAssignments.venueId, venueId)]),
+        roleId === undefined ? undefined : eq(roleAssignments.roleId, roleId),
+        venueId === undefined
+          ? undefined
+          : venueId === null
+            ? isNull(roleAssignments.venueId)
+            : eq(roleAssignments.venueId, venueId),
       ),
     )
     .returning({ roleId: roleAssignments.roleId, venueId: roleAssignments.venueId })
 }
 
-/** Gives a person a role at this venue. */
-async function assignHere(stx: ServiceTx, staffMemberId: string, role: Role): Promise<void> {
+/** Gives a person a role at a venue, or for the whole organisation. */
+export async function assignAt(
+  stx: ServiceTx,
+  staffMemberId: string,
+  role: Role,
+  venueId: Place,
+): Promise<void> {
   await stx.tx.insert(roleAssignments).values({
     id: newId('ra'),
     tenantId: stx.tenantId,
     staffMemberId,
     roleId: role.id,
     roleHolder: role.holder,
-    venueId: stx.venueId,
+    venueId,
     ...stx.provenance,
   })
 }
@@ -514,23 +443,31 @@ export async function copyRole(
   const source = liveRoleHere(stx, fromId === null ? undefined : found.get(fromId))
   if (source === null) return refused(null, 'role_missing')
   const holds = roleHolds(source)
-  if (!(await holdsHere(stx, source.permissions))) return refused(null, 'permission_not_held')
-  if (await roleNameTaken(stx, command.name, null)) return refused(null, 'role_name_taken')
+  const permissions = newPermissionsOfRole(holds)
+  // What the copy holds is written anew, so both are compared: what is copied, and what is stored. One
+  // of a later version stays behind.
+  const copied = source.permissions.filter(isPermissionKey)
+  if (!(await holdsHere(stx, [...new Set([...copied, ...permissions])]))) {
+    return refused(null, 'permission_not_held')
+  }
   const id = newId('rl')
+  if (await roleNameTaken(stx, command.name, { id, venueId: stx.venueId })) {
+    return refused(null, 'role_name_taken')
+  }
   await stx.tx.insert(roles).values({
     id,
     tenantId: stx.tenantId,
     venueId: stx.venueId,
     name: command.name,
-    permissions: newPermissionsOfRole(holds),
+    permissions,
     catalogueSeen: PERMISSION_LIST_VERSION,
     madeFrom: source.kind ?? source.madeFrom,
     ...stx.provenance,
   })
-  await stx.log({
+  await logRoleChange(stx, new Set([stx.venueId]), {
     kind: 'role.changed',
     toState: 'created',
-    details: { roleId: id, fromRoleId: source.id },
+    details: { roleId: id, fromRoleId: source.id, ...heldBeforeAndAfter([], permissions) },
   })
   return accepted(null, { details: { roleId: id } })
 }
@@ -566,15 +503,12 @@ export async function updateRole(
   const after = keys === null ? before : oldPermissionsOfRoles([{ kind: role.kind, keys }])
   const added = after.filter((permission) => !before.includes(permission))
   const removed = before.filter((permission) => !after.includes(permission))
-  const addedKeys = (keys ?? []).filter((key) => !role.permissions.includes(key))
-  if (!(await holdsHere(stx, addedKeys))) return refused(null, 'permission_not_held')
-  if (removed.length > 0 && !(await mayTakeOutOf(stx, role))) {
-    return refused(null, 'permission_denied')
-  }
+  const { at, refusal } = await roleWriteRefusal(stx, role, keys ?? role.permissions)
+  if (refusal !== null) return refusedBy(refusal)
   const renamed = command.name !== undefined && command.name !== role.name
   // The three default names stay as Restro ships them (#366).
   if (renamed && editableDefault) return refused(null, 'role_read_only')
-  if (renamed && (await roleNameTaken(stx, command.name ?? '', role.id))) {
+  if (renamed && (await roleNameTaken(stx, command.name ?? '', role))) {
     return refused(null, 'role_name_taken')
   }
   // An unedited default role whose ticks don't change is left as it is: marking it edited would
@@ -595,16 +529,17 @@ export async function updateRole(
       ...stx.provenance,
     })
     .where(eq(roles.id, role.id))
-  await stx.log({
+  await logRoleChange(stx, at, {
     kind: 'role.changed',
     toState: 'updated',
     details: {
       roleId: role.id,
       renamed,
+      ...(renamed ? { nameBefore: role.name, nameAfter: command.name } : {}),
       holdsCount: after.length,
-      ...listDetails('holds', after),
       ...listDetails('added', added),
       ...listDetails('removed', removed),
+      ...heldBeforeAndAfter(role.permissions, keys ?? role.permissions),
     },
   })
   return accepted(null, { details: { roleId: role.id } })
@@ -612,8 +547,8 @@ export async function updateRole(
 
 /**
  * `role.reset`: puts a default role back as Restro ships it (#366), no longer marked as edited, so
- * a permission shipped later reaches it.
- * The Owner role is never edited, so there is nothing to reset on it.
+ * a permission shipped later reaches it. The organisation's Owner role is never edited, so there is
+ * nothing to reset on it.
  */
 export async function resetRole(
   stx: ServiceTx,
@@ -623,7 +558,7 @@ export async function resetRole(
   const { roles: found } = await lockStaffRows(stx, roleId === null ? [] : [roleId])
   const role = liveRoleHere(stx, roleId === null ? undefined : found.get(roleId))
   if (role === null) return refused(null, 'role_missing')
-  if (role.kind === null || !isEditable(role)) return refused(null, 'role_read_only')
+  if (role.kind === null || role.kind === 'owner') return refused(null, 'role_read_only')
 
   const before = roleHolds(role)
   const keys = [...shippedRole(role.kind as ShippedRole).permissions]
@@ -631,11 +566,8 @@ export async function resetRole(
   const added = after.filter((permission) => !before.includes(permission))
   const removed = before.filter((permission) => !after.includes(permission))
   // Nobody hands out what they don't hold, or takes from somebody who holds more, by a reset.
-  const addedKeys = keys.filter((key) => !role.permissions.includes(key))
-  if (!(await holdsHere(stx, addedKeys))) return refused(null, 'permission_not_held')
-  if (removed.length > 0 && !(await mayTakeOutOf(stx, role))) {
-    return refused(null, 'permission_denied')
-  }
+  const { at, refusal } = await roleWriteRefusal(stx, role, keys)
+  if (refusal !== null) return refusedBy(refusal)
 
   await stx.tx
     .update(roles)
@@ -648,21 +580,21 @@ export async function resetRole(
       ...stx.provenance,
     })
     .where(eq(roles.id, role.id))
-  await stx.log({
+  await logRoleChange(stx, at, {
     kind: 'role.changed',
     toState: 'reset',
     details: {
       roleId: role.id,
       holdsCount: after.length,
-      ...listDetails('holds', after),
       ...listDetails('added', added),
       ...listDetails('removed', removed),
+      ...heldBeforeAndAfter(role.permissions, keys),
     },
   })
   return accepted(null, { details: { roleId: role.id } })
 }
 
-/** `role.archive`: retires a venue's own role nobody holds any more. */
+/** `role.archive`: retires a role the club made, once nobody holds it and no tablet runs on it. */
 export async function archiveRole(
   stx: ServiceTx,
   command: { readonly roleId: string },
@@ -670,18 +602,13 @@ export async function archiveRole(
   const { roles: found } = await lockStaffRows(stx, [command.roleId])
   const role = liveRoleHere(stx, found.get(command.roleId))
   if (role === null) return refused(null, 'role_missing')
-  if (defaultKindOf(role.kind) !== null) return refused(null, 'role_read_only')
-  const [held] = await stx.tx
-    .select({ id: roleAssignments.id })
-    .from(roleAssignments)
-    .where(and(eq(roleAssignments.roleId, role.id), isNull(roleAssignments.endedAt)))
-    .limit(1)
-  const [onTablet] = await stx.tx
-    .select({ id: sharedDevices.id })
-    .from(sharedDevices)
-    .where(and(eq(sharedDevices.roleId, role.id), isNull(sharedDevices.revokedAt)))
-    .limit(1)
-  if (held !== undefined || onTablet !== undefined) return refused(null, 'role_in_use')
+  if (role.kind !== null) return refused(null, 'role_read_only')
+  const refusal = powerRefusal(await standingOf(stx), {
+    asks: [{ key: 'roles.edit', at: [editedAt(role)] }],
+  })
+  if (refusal !== null) return refusedBy(refusal)
+  const use = await roleUseOf(stx.tx, { id: role.id, venueId: null })
+  if (use.at.size > 0) return refused(null, 'role_in_use')
   await stx.tx
     .update(roles)
     .set({
@@ -691,7 +618,11 @@ export async function archiveRole(
       ...stx.provenance,
     })
     .where(eq(roles.id, role.id))
-  await stx.log({ kind: 'role.changed', toState: 'archived', details: { roleId: role.id } })
+  await logRoleChange(stx, new Set([role.venueId ?? stx.venueId]), {
+    kind: 'role.changed',
+    toState: 'archived',
+    details: { roleId: role.id, ...heldBeforeAndAfter(role.permissions, []) },
+  })
   return accepted(null, { details: { roleId: role.id } })
 }
 
@@ -705,7 +636,7 @@ export async function addStaff(
   const roleId = await roleIdOf(stx, command.roleId)
   const { roles: found } = await lockStaffRows(stx, roleId === null ? [] : [roleId])
   const role = liveRoleHere(stx, roleId === null ? undefined : found.get(roleId))
-  if (role === null) return refused(null, 'role_missing')
+  if (role === null || !fitsAPerson(role, stx.venueId)) return refused(null, 'role_missing')
   if (!(await holdsHere(stx, role.permissions))) return refused(null, 'permission_not_held')
 
   const id = newId('sm')
@@ -719,12 +650,13 @@ export async function addStaff(
     }),
   )
   if (!written) return refused(null, 'pins_exhausted')
-  await assignHere(stx, id, role)
+  await assignAt(stx, id, role, stx.venueId)
   await stx.log({ kind: 'staff.changed', toState: 'added', details: { staffMemberId: id } })
-  await stx.log({
-    kind: 'assignment.changed',
-    toState: 'assigned',
-    details: { staffMemberId: id, roleId: role.id },
+  await logRole(roleLogsOf(stx), 'assigned', {
+    staffMemberId: id,
+    role: { roleId: role.id, venueId: stx.venueId },
+    before: [],
+    after: await rolesHeld(stx.tx, id),
   })
   await stx.log({ kind: 'pin.changed', toState: 'issued', details: { staffMemberId: id } })
   return accepted(null, { details: { staffMemberId: id } })
@@ -737,7 +669,6 @@ export async function renameStaff(
 ): Promise<ServiceResult> {
   const found = await manageableMember(stx, command.staffMemberId, {
     key: 'people.edit',
-    reachesIdentity: true,
   })
   if (!found.ok) return found.result
   if (found.member.displayName === command.displayName) {
@@ -767,35 +698,39 @@ export async function assignStaff(
   const keys = roleId === null ? [command.staffMemberId] : [roleId, command.staffMemberId]
   const { roles: found, members } = await lockStaffRows(stx, keys)
   const role = liveRoleHere(stx, roleId === null ? undefined : found.get(roleId))
-  if (role === null) return refused(null, 'role_missing')
+  if (role === null || !fitsAPerson(role, stx.venueId)) return refused(null, 'role_missing')
   const member = members.get(command.staffMemberId)
   if (member === undefined || member.archivedAt !== null) return refused(null, 'staff_missing')
-  if (!(await holdsHere(stx, role.permissions))) return refused(null, 'permission_not_held')
-  const assignments = await assignmentsOf(stx, member.id)
-  if (!(await mayManage(stx, assignments, 'people.give_role'))) {
-    return refused(null, 'permission_denied')
-  }
-
-  const current = assignments.get(stx.venueId)
-  if (current?.roleId === role.id) return accepted(null, { details: { staffMemberId: member.id } })
-  await endAssignments(stx, member.id, stx.venueId)
-  await assignHere(stx, member.id, role)
-  await stx.log({
-    kind: 'assignment.changed',
-    toState: 'assigned',
-    details: {
-      staffMemberId: member.id,
-      roleId: role.id,
-      ...(current === undefined ? {} : { fromRoleId: current.roleId }),
-    },
+  const before = await rolesHeld(stx.tx, member.id)
+  const refusal = powerRefusal(await standingOf(stx), {
+    asks: [{ key: 'people.give_role', at: new Set([stx.venueId, ...venuesOf(before)]) }],
+    gives: [{ venueId: stx.venueId, keys: role.permissions }],
+    people: [before],
   })
-  return accepted(null, { details: { staffMemberId: member.id } })
+  if (refusal !== null) return refusedBy(refusal)
+
+  const current = before.filter(({ venueId }) => venueId === stx.venueId)
+  if (current.length === 1 && current[0]?.roleId === role.id) {
+    return accepted(null, { details: { staffMemberId: member.id } })
+  }
+  await endAssignments(stx, member.id, { venueId: stx.venueId })
+  await assignAt(stx, member.id, role, stx.venueId)
+  const after = await rolesHeld(stx.tx, member.id)
+  await logRole(roleLogsOf(stx), 'assigned', {
+    staffMemberId: member.id,
+    role: { roleId: role.id, venueId: stx.venueId },
+    before,
+    after,
+    ...(current[0] === undefined ? {} : { details: { fromRoleId: current[0].roleId } }),
+  })
+  return givenMore(stx, member, before, after)
 }
 
 /**
  * True when this person's work at this venue has ended already, so asking again is the same
  * removal: accepted, with nothing left to write (#1252). `forGood`: they left the organisation;
- * whoever runs it may have removed them from a venue they never worked at, and may ask again there.
+ * whoever may remove people everywhere may have asked at a venue they never worked at, and may ask
+ * again there.
  */
 async function leftBefore(
   stx: ServiceTx,
@@ -819,11 +754,11 @@ async function leftBefore(
   const endedHere = here.length > 0 && here.every(({ endedAt }) => endedAt !== null)
   if (!forGood) return endedHere
   if (person.archivedAt === null) return false
-  return endedHere || runsOrganisation(stx.tx, stx.tenantId, stx.actor)
+  return endedHere || removesEverywhere(await standingOf(stx))
 }
 
 /** Stops the shared devices (locked already) and logs each at its own venue. */
-async function stopDevices(stx: ServiceTx, deviceIds: readonly string[]): Promise<number> {
+export async function stopDevices(stx: ServiceTx, deviceIds: readonly string[]): Promise<number> {
   if (deviceIds.length === 0) return 0
   const stopped = await stx.tx
     .update(sharedDevices)
@@ -841,7 +776,7 @@ async function stopDevices(stx: ServiceTx, deviceIds: readonly string[]): Promis
 }
 
 /** Takes the account off the alert recipients of these venues, each logged there; how many had it. */
-async function leaveAlertLists(
+export async function leaveAlertLists(
   stx: ServiceTx,
   venueIds: readonly string[],
   userId: string,
@@ -858,21 +793,6 @@ async function leaveAlertLists(
     })
   }
   return left
-}
-
-/**
- * Every live venue of the organisation, locked before any person's row, or null when two commands
- * begun at two venues wait for each other: this one gives way and is asked again. A sign-in may be
- * marking a device, adding a phone or being ticked for alerts at any venue, and each of those holds
- * its venue's row.
- */
-async function lockAllVenues(stx: ServiceTx): Promise<string[] | null> {
-  try {
-    return await lockLiveVenuesOf(stx)
-  } catch (error) {
-    if (postgresCode(error) === DEADLOCK) return null
-    throw error
-  }
 }
 
 /** What an account lost here, as the Log and the answer say it. */
@@ -905,11 +825,6 @@ async function endAccountHere(
   }
 }
 
-/** True for somebody with a role for the whole organisation. */
-async function worksEverywhere(stx: ServiceTx, staffMemberId: string): Promise<boolean> {
-  return (await rolesHeld(stx.tx, staffMemberId)).some(({ venueId }) => venueId === null)
-}
-
 /**
  * `staff.unassign`: the person no longer works at this venue. With the role end their place among
  * this venue's alert recipients and the browsers of theirs that are shared devices here (#1252);
@@ -922,37 +837,35 @@ export async function unassignStaff(
   command: { readonly staffMemberId: string },
 ): Promise<ServiceResult> {
   const account = await accountOfStaff(stx, command.staffMemberId)
-  const everywhere = await worksEverywhere(stx, command.staffMemberId)
+  const everywhere = worksEverywhere(await rolesHeld(stx.tx, command.staffMemberId))
   const devices =
-    account === null || everywhere ? [] : await markedDevicesOf(stx, account.userId, true)
+    account === null || everywhere ? [] : await markedDevicesOf(stx, account.userId, [stx.venueId])
   const found = await manageableMember(stx, command.staffMemberId, {
     key: 'people.remove',
     deviceIds: devices,
+    hereOnly: true,
   })
   if (!found.ok) {
     return (await leftBefore(stx, command.staffMemberId, false))
       ? accepted(null, { details: { staffMemberId: command.staffMemberId } })
       : found.result
   }
-  // Linked to another account, or given a role for the whole organisation, while this waited for
-  // the person's row: asked again, it reads both.
-  if (found.member.userId !== (account?.userId ?? null)) return refused(null, 'busy')
-  if ((await worksEverywhere(stx, found.member.id)) !== everywhere) return refused(null, 'busy')
-  const current = found.assignments.get(stx.venueId)
-  await endAssignments(stx, found.member.id, stx.venueId)
+  const ended = await endAssignments(stx, found.member.id, { venueId: stx.venueId })
   const alertListsLeft =
     account === null || everywhere ? 0 : await leaveAlertLists(stx, [stx.venueId], account.userId)
   const devicesStopped = await stopDevices(stx, devices)
-  await stx.log({
-    kind: 'assignment.changed',
-    toState: 'ended',
-    details: {
+  let before = found.held
+  for (const role of ended) {
+    const after = before.filter((one) => !isThat(role)(one))
+    await logRole(roleLogsOf(stx), 'ended', {
       staffMemberId: found.member.id,
-      roleId: current?.roleId ?? null,
-      alertListsLeft,
-      devicesStopped,
-    },
-  })
+      role,
+      before,
+      after,
+      details: { alertListsLeft, devicesStopped },
+    })
+    before = after
+  }
   return accepted(null, { details: { staffMemberId: found.member.id } })
 }
 
@@ -967,30 +880,27 @@ export async function unassignStaff(
  * An owner or admin loses all of that like anybody else; the last owner who can sign in stays.
  *
  * Somebody removed from their only venue is still a live person with no role: they are removed for
- * good from the venue of their last role, or from any venue by whoever runs the organisation.
+ * good from the venue of their last role, or from any venue by whoever may remove people everywhere.
  */
 export async function archiveStaff(
   stx: ServiceTx,
   command: { readonly staffMemberId: string },
 ): Promise<ServiceResult> {
-  const venueIds = await lockAllVenues(stx)
-  if (venueIds === null) return refused(null, 'busy')
-  const owners = await holdOwners(stx, command.staffMemberId)
+  const venueIds = stx.liveVenues.map(({ id }) => id)
+  const owners = await watchOwners(stx, command.staffMemberId)
   const account = await accountOfStaff(stx, command.staffMemberId)
-  const devices = account === null ? [] : await markedDevicesOf(stx, account.userId, false)
+  const devices = account === null ? [] : await markedDevicesOf(stx, account.userId)
   const found = await manageableMember(stx, command.staffMemberId, {
     key: 'people.remove',
     deviceIds: devices,
     forGood: true,
-    endsAccess: true,
   })
   if (!found.ok) {
     return (await leftBefore(stx, command.staffMemberId, true))
       ? accepted(null, { details: { staffMemberId: command.staffMemberId } })
       : found.result
   }
-  const { member } = found
-  const held = await rolesHeld(stx.tx, member.id)
+  const { member, held } = found
   await stx.tx
     .update(staffMembers)
     .set({
@@ -998,13 +908,21 @@ export async function archiveStaff(
       pinHmac: null,
       pinSealed: null,
       pinSetAt: null,
+      pinSeenBy: [],
       retainUntil: recordRetainUntil(stx.now),
       ...stx.provenance,
     })
     .where(eq(staffMembers.id, member.id))
-  const endedRoles = await endAssignments(stx, member.id, null)
+  const endedRoles = await endAssignments(stx, member.id)
   if (await owners.lastOneGone()) return refused(null, 'last_owner')
-  await logRolesEnded(stx, venueIds, member.id, held, endedRoles)
+  for (const role of endedRoles) {
+    await logRole(roleLogsOf(stx), 'ended', {
+      staffMemberId: member.id,
+      role,
+      before: held,
+      after: [],
+    })
+  }
   const ended = await endAccountHere(stx, account, venueIds, devices)
   await stx.log({
     kind: 'staff.changed',
@@ -1031,24 +949,15 @@ export async function linkStaffAccount(
 ): Promise<ServiceResult> {
   const account = await accountOfStaff(stx, command.staffMemberId)
   const replaced = account !== null && account.userId !== command.userId
-  const venueIds = replaced ? await lockAllVenues(stx) : []
-  if (venueIds === null) return refused(null, 'busy')
-  const owners = replaced ? await holdOwners(stx, command.staffMemberId) : null
-  // Whoever gives an account to a person waits here for the others doing it, so the check below
-  // that nobody else has it can't be overtaken.
-  if (command.userId !== null && stx.rows.claim('organization', [stx.tenantId]).length > 0) {
-    await lockOrganizationRow(stx.tx, stx.tenantId)
-  }
-  const devices = replaced ? await markedDevicesOf(stx, account.userId, false) : []
+  const venueIds = stx.liveVenues.map(({ id }) => id)
+  const owners = replaced ? await watchOwners(stx, command.staffMemberId) : null
+  const devices = replaced ? await markedDevicesOf(stx, account.userId) : []
   const found = await manageableMember(stx, command.staffMemberId, {
     key: 'people.phone',
     deviceIds: devices,
-    endsAccess: true,
   })
   if (!found.ok) return found.result
   const { member } = found
-  // Linked or unlinked while this waited for the person's row: asked again, it reads both.
-  if (member.userId !== (account?.userId ?? null)) return refused(null, 'busy')
   if (member.userId === command.userId) {
     return accepted(null, { details: { staffMemberId: member.id } })
   }
@@ -1107,17 +1016,12 @@ export async function linkStaffAccount(
 
 // --- PINs -------------------------------------------------------------------------------------
 
-/** `pin.reset` ("New PIN"): Restro draws another PIN for the person. */
-export async function resetPin(
+/** Writes another PIN for a person whose row is locked; false when every draw was taken. */
+async function drawAnother(
   stx: ServiceTx,
-  command: { readonly staffMemberId: string },
-): Promise<ServiceResult> {
-  const found = await manageableMember(stx, command.staffMemberId, {
-    key: 'people.pin',
-    reachesIdentity: true,
-  })
-  if (!found.ok) return found.result
-  const { member } = found
+  member: Pick<Member, 'id' | 'pinHmac'>,
+  details: ResultDetails = {},
+): Promise<boolean> {
   const written = await writeNewPin(
     stx,
     member.id,
@@ -1128,50 +1032,126 @@ export async function resetPin(
         .where(eq(staffMembers.id, member.id)),
     member.pinHmac,
   )
-  if (!written) return refused(null, 'pins_exhausted')
+  if (!written) return false
   await stx.log({
     kind: 'pin.changed',
     toState: member.pinHmac === null ? 'issued' : 'reset',
-    details: { staffMemberId: member.id },
+    details: { staffMemberId: member.id, ...details },
   })
-  return accepted(null, { details: { staffMemberId: member.id } })
+  return true
 }
 
 /**
- * `pin.reveal`: checks the people are this venue's staff the actor may manage and logs one reveal;
- * the worker's reveal endpoint opens their sealed PINs only after this is accepted.
+ * The answer of a command that gave a person a role (the permissions plan, §5): where they hold more
+ * than before and somebody who holds less has been shown their PIN, they get another one, and
+ * `newPin` tells the page to show it. Taking the role away again leaves the new PIN.
+ */
+export async function givenMore(
+  stx: ServiceTx,
+  member: Member,
+  before: readonly HeldAssignment[],
+  after: readonly HeldAssignment[],
+): Promise<ServiceResult> {
+  const details = { staffMemberId: member.id }
+  if (member.pinHmac === null || !holdsMore(stx.tenantId, before, after))
+    return accepted(null, { details })
+  const { id, pinSeenBy } = member
+  const seen = (await shownToLess(stx.tx, stx.tenantId, [{ id, pinSeenBy, held: after }])).get(id)
+  if (seen === undefined) return accepted(null, { details })
+  const drawn = await drawAnother(stx, member, {
+    because: 'given_more',
+    ...listDetails('seenBy', seen),
+  })
+  return drawn
+    ? accepted(null, { details: { ...details, newPin: true } })
+    : refused(null, 'pins_exhausted')
+}
+
+/** `pin.reset` ("New PIN"): Restro draws another PIN for the person. */
+export async function resetPin(
+  stx: ServiceTx,
+  command: { readonly staffMemberId: string },
+): Promise<ServiceResult> {
+  const found = await manageableMember(stx, command.staffMemberId, {
+    key: 'people.pin',
+  })
+  if (!found.ok) return found.result
+  const { member } = found
+  if (!(await drawAnother(stx, member))) return refused(null, 'pins_exhausted')
+  return accepted(null, { details: { staffMemberId: member.id } })
+}
+
+/** People of this venue whose PIN the actor may see and change, locked; or the refusal. */
+async function peopleWithPins(
+  stx: ServiceTx,
+  staffMemberIds: readonly string[],
+): Promise<{ ok: true; members: Member[] } | { ok: false; result: ServiceResult }> {
+  const wanted = [...new Set(staffMemberIds)]
+  const { members: found } = await lockStaffRows(stx, wanted)
+  const members = [...found.values()].filter(({ archivedAt }) => archivedAt === null)
+  const people = [...(await rolesHeldBy(stx.tx, wanted)).values()]
+  const here = people.every((held) => [stx.venueId, null].some((at) => placesOf(held).has(at)))
+  if (members.length !== wanted.length || !here) {
+    return { ok: false, result: refused(null, 'staff_missing') }
+  }
+  const refusal = powerRefusal(await standingOf(stx), {
+    asks: [{ key: 'people.pin', at: new Set(people.flatMap((held) => [...placesOf(held)])) }],
+    people,
+  })
+  return refusal === null ? { ok: true, members } : { ok: false, result: refusedBy(refusal) }
+}
+
+/** `pin.reset_many`: another PIN for each of these people, all of them or nobody. */
+export async function resetPins(
+  stx: ServiceTx,
+  command: { readonly staffMemberIds: readonly string[] },
+): Promise<ServiceResult> {
+  const found = await peopleWithPins(stx, command.staffMemberIds)
+  if (!found.ok) return found.result
+  for (const member of found.members) {
+    if (!(await drawAnother(stx, member))) return refused(null, 'pins_exhausted')
+  }
+  return accepted(null, { details: { count: found.members.length } })
+}
+
+/**
+ * `pin.reveal`: checks the people are this venue's staff the actor may manage, marks on each PIN who
+ * is shown it, and logs whose they are; the worker's reveal endpoint opens the sealed PINs only after
+ * this is accepted, and only those that still carry the mark.
  */
 export async function revealPins(
   stx: ServiceTx,
   command: { readonly staffMemberIds: readonly string[] },
 ): Promise<ServiceResult> {
-  const wanted = [...new Set(command.staffMemberIds)].sort()
-  const live = await stx.tx
-    .select({ id: staffMembers.id })
-    .from(staffMembers)
-    .where(and(inArray(staffMembers.id, wanted), isNull(staffMembers.archivedAt)))
-  if (live.length !== wanted.length) return refused(null, 'staff_missing')
-  for (const staffMemberId of wanted) {
-    const assignments = await assignmentsOf(stx, staffMemberId)
-    if (!assignments.has(stx.venueId)) return refused(null, 'staff_missing')
-    if (
-      !(await mayManage(stx, assignments, 'people.pin')) ||
-      !(await mayReachIdentityOf(stx, staffMemberId))
-    ) {
-      return refused(null, 'permission_denied')
-    }
-  }
+  const found = await peopleWithPins(stx, command.staffMemberIds)
+  if (!found.ok) return found.result
+  const ids = found.members.map(({ id }) => id).sort()
+  await markShown(stx, ids)
   await stx.log({
     kind: 'pin.revealed',
     details: {
-      count: wanted.length,
-      ...(wanted.length === 1 ? { staffMemberId: wanted[0] } : {}),
+      count: ids.length,
+      ...(ids.length === 1
+        ? { staffMemberId: String(ids[0]) }
+        : listDetails('staffMemberIds', ids)),
     },
   })
-  return accepted(null, { details: { count: wanted.length } })
+  return accepted(null, { details: { count: ids.length } })
 }
 
 // --- shared devices ---------------------------------------------------------------------------
+
+/**
+ * The one permission a tablet gets by marking that whoever marks it needn't hold: what is waiting
+ * about money, which every tablet shows and the Staff role Restro ships doesn't contain. Marking is
+ * for a staff account only, so asking for it would leave nobody who could. It goes when marking goes
+ * (#1281), which leaves pairing with a code; pairing asks for all of them.
+ */
+const NOT_ASKED_OF_A_MARKER = 'payments.todo_see' satisfies PermissionKey
+
+/** Of what a tablet's role contains, what somebody has to hold to mark their own browser as one. */
+export const askedOfAMarker = <K extends string>(keys: readonly K[]): K[] =>
+  keys.filter((key) => key !== NOT_ASKED_OF_A_MARKER)
 
 /**
  * `device.mark_shared`: the actor's own browser session becomes a shared device of the venue.
@@ -1191,6 +1171,10 @@ export async function markSharedDevice(
   const roleId = await organizationRoleOf(stx, 'shared_tablet', (entry) =>
     appendOrganizationLogEntry(stx.tx, stx, entry),
   )
+  // It asks what pairing asks: everything the tablet will hold, held by whoever makes it one.
+  const { roles: found } = await lockStaffRows(stx, [roleId])
+  const asked = askedOfAMarker(found.get(roleId)?.permissions ?? [])
+  if (!(await holdsHere(stx, asked))) return refused(null, 'permission_not_held')
   const [row] = await stx.tx
     .insert(sharedDevices)
     .values({
@@ -1317,7 +1301,11 @@ export async function setDeviceRole(
   await stx.log({
     kind: 'device.changed',
     toState: 'role_changed',
-    details: { deviceId: device.id, roleId: picked.roleId },
+    details: {
+      deviceId: device.id,
+      fromRoleId: device.roleId ?? 'none',
+      roleId: picked.roleId,
+    },
   })
   return accepted(null, { details: { deviceId: device.id } })
 }
@@ -1368,7 +1356,6 @@ export async function linkStaffTelegram(
 ): Promise<ServiceResult> {
   const found = await manageableMember(stx, command.staffMemberId, {
     key: 'people.edit',
-    reachesIdentity: true,
   })
   if (!found.ok) return found.result
   return writeTelegramId(stx, found.member, command.telegramUserId)
@@ -1390,14 +1377,12 @@ export async function telegramLinkPerson(
   const { members } = await lockStaffRows(stx, [command.staffMemberId])
   const member = members.get(command.staffMemberId)
   if (member === undefined || member.archivedAt !== null) return refused(null, 'staff_missing')
-  const assignments = await assignmentsOf(stx, member.id)
-  if (!assignments.has(stx.venueId)) {
-    return refused(null, 'staff_missing')
-  }
+  const at = venuesOf(await rolesHeld(stx.tx, member.id))
+  if (!at.has(stx.venueId)) return refused(null, 'staff_missing')
   if (
     command.linkIssuedAt !== undefined &&
     member.telegramUserId !== command.telegramUserId &&
-    (await personLinkSpent(stx, member.id, [...assignments.keys()], command.linkIssuedAt))
+    (await personLinkSpent(stx, member.id, [...at], command.linkIssuedAt))
   ) {
     return refused(null, 'link_spent')
   }

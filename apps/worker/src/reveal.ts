@@ -25,7 +25,7 @@ import {
   type ServiceContext,
 } from '@restro/core/service'
 import { type DbPool, staffMembers, venueTables, withTenant } from '@restro/db'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { sessionIsLive } from './session-check'
@@ -178,6 +178,16 @@ export async function revealTableCodes(
   return { status: 'accepted', codes }
 }
 
+/**
+ * Whether the PIN on a person's row is the one `pin.reveal` marked for this viewer: one drawn since
+ * the command is another PIN, which nobody has asked to see (#1278). Nobody is marked on their own.
+ * Restro's team is never marked either, so it isn't asked about them.
+ */
+export const isMarkedFor = (
+  viewerId: string | undefined,
+  row: { readonly id: string; readonly seenBy: readonly string[] },
+): boolean => viewerId !== undefined && (row.id === viewerId || row.seenBy.includes(viewerId))
+
 /** Opens the PINs of the people in the request, once applyService accepted the reveal (#72). */
 export async function revealStaffPins(
   deps: RevealDeps,
@@ -192,12 +202,31 @@ export async function revealStaffPins(
   if (result.status === 'refused') return { status: 'refused', code: result.code }
   const rows = await withTenant(deps.pool, request.tenantId, (tx) =>
     tx
-      .select({ id: staffMembers.id, sealed: staffMembers.pinSealed })
+      .select({
+        id: staffMembers.id,
+        sealed: staffMembers.pinSealed,
+        userId: staffMembers.userId,
+        seenBy: staffMembers.pinSeenBy,
+      })
       .from(staffMembers)
-      .where(inArray(staffMembers.id, request.staffMemberIds)),
+      .where(
+        or(
+          inArray(staffMembers.id, request.staffMemberIds),
+          and(eq(staffMembers.userId, request.actor.userId), isNull(staffMembers.archivedAt)),
+        ),
+      ),
   )
+  const viewer = rows.find(({ userId }) => userId === request.actor.userId)
+  const wanted = new Set<string>(request.staffMemberIds)
+  const asked = rows.filter(({ id }) => wanted.has(id))
+  if (
+    request.actor.kind !== 'operator' &&
+    !asked.every((row) => row.sealed === null || isMarkedFor(viewer?.id, row))
+  ) {
+    return { status: 'refused', code: 'busy' }
+  }
   const codes: Record<string, string | null> = {}
-  for (const row of rows) {
+  for (const row of asked) {
     codes[row.id] =
       row.sealed === null
         ? null

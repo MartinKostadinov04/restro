@@ -60,11 +60,24 @@ describe('what a role holds (#366)', () => {
     expect(holds('manager', [])).toEqual([])
   })
 
-  it('holds the owners’ and admins’ roles to every permission, whatever their row says', () => {
-    // A row edited by hand in the database must not lock a venue out of its own role editor.
-    for (const kind of ['owner', 'admin', 'venue_owner'] as const) {
-      expect(holds(kind, [])).toEqual([...PERMISSIONS])
-      expect(holds(kind, ['records.night'])).toContain('settings.roles')
+  it('holds every permission in the Owner role, whatever its row says', () => {
+    expect(holds('owner', [])).toEqual([...PERMISSIONS])
+  })
+
+  it('reads the Admin role and a venue’s own Owner role from their rows, as any other', () => {
+    for (const kind of ['admin', 'venue_owner'] as const) {
+      const shipped = shippedRole(kind).permissions
+      expect(holds(kind, [...shipped])).toEqual([...PERMISSIONS])
+      // Somebody took one out: the old question it stands for is a no, and only that one.
+      const without = (gone: string) =>
+        holds(
+          kind,
+          shipped.filter((key) => key !== gone),
+        )
+      expect(without('people.pin')).toEqual(
+        PERMISSIONS.filter((old) => old !== 'settings.roles' && old !== 'settings.codes'),
+      )
+      expect(holds(kind, [])).toEqual([])
     }
   })
 
@@ -217,6 +230,9 @@ describe.skipIf(!hasDatabase)('who may be told, and who may do it (#1275)', () =
   })
   type Somebody = typeof somebody extends fc.Arbitrary<infer T> ? T : never
 
+  /** The organisation has one live Manager and one live Staff role; a second is a role it made. */
+  const shippedTaken = new Set<string>()
+
   /** Writes them down; each role is a row of its own, as no two live Owner roles can be. */
   async function make(person: Somebody): Promise<string> {
     const { owner, tenantId } = world
@@ -230,6 +246,9 @@ describe.skipIf(!hasDatabase)('who may be told, and who may do it (#1275)', () =
         roleId = await rows.organizationRole(role.kind)
       } else {
         roleId = newId('rl')
+        const one = (role.kind === 'manager' || role.kind === 'staff') && !role.archived
+        const kind = one && shippedTaken.has(role.kind ?? '') ? null : role.kind
+        if (one && kind !== null) shippedTaken.add(kind)
         await owner.query(
           `insert into restro.roles
              (id, tenant_id, name, permissions, kind, catalogue_seen, archived_at, source, actor, job_id)
@@ -239,7 +258,7 @@ describe.skipIf(!hasDatabase)('who may be told, and who may do it (#1275)', () =
             tenantId,
             `Role ${roleId}`,
             role.keys,
-            role.kind,
+            kind,
             PERMISSION_LIST_VERSION,
             role.archived,
           ],

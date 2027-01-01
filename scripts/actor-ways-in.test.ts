@@ -97,6 +97,8 @@ const PLACES: Record<string, readonly string[]> = {
   'packages/core/src/connectors/sim-catalogue.ts': ['integration'],
   'packages/core/src/service/access/passed.ts': ['system'],
   'packages/core/src/service/booking.ts': ['guest', 'guest', 'guest'],
+  // Whoever made a tablet's code, asked again when it is used: they set it for later.
+  'packages/core/src/service/device-pairing.ts': ['restro', 'set_for_later'],
   'packages/core/src/service/guest.ts': ['system', 'guest', 'guest'],
   'packages/core/src/service/identify.ts': ['tablet_pin', SESSION],
   'packages/core/src/service/music-share.ts': ['guest'],

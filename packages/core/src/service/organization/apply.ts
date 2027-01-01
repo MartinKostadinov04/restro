@@ -4,15 +4,15 @@
 // rolls a refusal back whole. It has its own commands and its own context, so a venue's command is
 // refused here by type and at run time, and an organisation's command is refused by `applyService`.
 
-import { type DbPool, venues } from '@restro/db'
+import type { DbPool } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
-import { asc, isNull, sql } from 'drizzle-orm'
+import { sql } from 'drizzle-orm'
 
 import { serviceDate } from '../../service-day'
 import { provenanceOf, type Via } from '../context'
 import { postgresCode, SERVICE_LOCK_TIMEOUT, SERVICE_STATEMENT_TIMEOUT } from '../engine'
 import { appendLogEntry, appendOrganizationLogEntry } from '../log'
-import { lockOrganizationRow } from '../owners'
+import { lockWholeOrganization } from '../owners'
 import { type RefusalCode, refused, type ServiceResult } from '../results'
 import { ORGANIZATION_COMMANDS, type OrganizationCommand } from './commands'
 import { type OrganizationContext, OrganizationContextSchema } from './context'
@@ -20,7 +20,6 @@ import type {
   OrganizationCommandDefinition,
   OrganizationSender,
   OrganizationTx,
-  OrganizationVenue,
 } from './definition'
 import { refusalOf } from './sender'
 
@@ -55,7 +54,7 @@ export async function applyOrganization(
     return await withTenantWrite(pool, tenantId, async (tx) => {
       await tx.execute(sql.raw(`set local lock_timeout = '${SERVICE_LOCK_TIMEOUT}'`))
       await tx.execute(sql.raw(`set local statement_timeout = '${SERVICE_STATEMENT_TIMEOUT}'`))
-      const live = await lockOrganization(tx, tenantId)
+      const live = await lockWholeOrganization(tx, tenantId, 'share')
       // Asked once the locks are held: somebody whose role ended while this waited is refused.
       const refusal = await senderRefusal(tx, definition.sender, context, now)
       if (refusal !== null) return refused(null, refusal)
@@ -101,29 +100,6 @@ function definitionOf(command: unknown): OrganizationCommandDefinition | null {
     typeof command === 'object' && command !== null && 'type' in command ? command.type : null
   if (typeof type !== 'string' || !Object.hasOwn(ORGANIZATION_COMMANDS, type)) return null
   return ORGANIZATION_COMMANDS[type as keyof typeof ORGANIZATION_COMMANDS]
-}
-
-/**
- * Every live venue in id order, then the organisation: the fixed order (`LOCK_RANKS`). The venues
- * are locked although no venue is asked for, because a change of who holds what is written in
- * their Logs, and that write needs the venue's row while a venue's command may hold it and wait
- * for the organisation.
- */
-async function lockOrganization(tx: WriteTx, tenantId: string): Promise<OrganizationVenue[]> {
-  const live = await tx
-    .select({
-      id: venues.id,
-      timezone: venues.timezone,
-      serviceDayEndsAt: venues.serviceDayEndsAt,
-    })
-    .from(venues)
-    .where(isNull(venues.archivedAt))
-    .orderBy(asc(venues.id))
-    .for('share')
-  if (!(await lockOrganizationRow(tx, tenantId))) {
-    throw new Error('an organisation command names an organisation that is not there')
-  }
-  return live
 }
 
 /** Asked of a person; only the worker's own commands have no permission, and only it sends them. */

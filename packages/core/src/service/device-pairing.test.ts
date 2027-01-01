@@ -596,9 +596,10 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
     for (const state of ['code_issued', 'code_cancelled', 'code_locked', 'paired', 'revoked']) {
       expect(states, state).toContain(state)
     }
-    // A code's line keeps the role picked for the tablet too, until the tablet is there.
+    // A code's line keeps the role picked for the tablet, and the tablet's the one it got.
     for (const row of rows) {
-      const keys = row.to_state === 'code_issued' ? ['deviceId', 'roleId'] : ['deviceId']
+      const withRole = row.to_state === 'code_issued' || row.to_state === 'paired'
+      const keys = withRole ? ['deviceId', 'roleId'] : ['deviceId']
       expect(Object.keys(row.details).sort()).toEqual(keys)
     }
     // The tablet pairs as a guest (it is nobody until then); its account acts from then on.

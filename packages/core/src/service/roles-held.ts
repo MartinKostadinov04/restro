@@ -1,9 +1,9 @@
 // The organisation's roles a person holds now (`role_assignments`, D212), and the Log entries that
-// say one began or ended. Shared by the organisation form, which makes and ends owners, and by
-// removing a person, which ends every role they have.
+// say one began or ended. Shared by the organisation form, which makes and ends owners, and by the
+// venue's commands that give and end every other role.
 
-import { roleAssignments, roles } from '@restro/db'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { roleAssignments, roles, venues } from '@restro/db'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 
 import type { ReadOnly } from './grants'
 import { type LogEntryInput, listDetails } from './log'
@@ -14,23 +14,45 @@ export interface HeldAssignment {
   readonly kind: string | null
   /** Null: for the whole organisation. */
   readonly venueId: string | null
+  /** At a venue that was deleted: it gives its person nothing until the venue is brought back. */
+  readonly deleted: boolean
   /** What the role contains. */
   readonly permissions: readonly string[]
 }
 
 export async function rolesHeld(tx: ReadOnly, staffMemberId: string): Promise<HeldAssignment[]> {
-  return tx
+  return (await rolesHeldBy(tx, [staffMemberId])).get(staffMemberId) ?? []
+}
+
+/** The same of several people at once; everybody asked about is in the answer. */
+export async function rolesHeldBy(
+  tx: ReadOnly,
+  staffMemberIds: readonly string[],
+): Promise<Map<string, HeldAssignment[]>> {
+  const people = new Map<string, HeldAssignment[]>(staffMemberIds.map((id) => [id, []]))
+  if (people.size === 0) return people
+  const rows = await tx
     .select({
+      staffMemberId: roleAssignments.staffMemberId,
       id: roleAssignments.id,
       roleId: roleAssignments.roleId,
       kind: roles.kind,
       venueId: roleAssignments.venueId,
+      deleted: sql<boolean>`${venues.archivedAt} is not null`,
       permissions: roles.permissions,
     })
     .from(roleAssignments)
     .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-    .where(and(eq(roleAssignments.staffMemberId, staffMemberId), isNull(roleAssignments.endedAt)))
+    .leftJoin(venues, eq(venues.id, roleAssignments.venueId))
+    .where(
+      and(
+        inArray(roleAssignments.staffMemberId, [...people.keys()]),
+        isNull(roleAssignments.endedAt),
+      ),
+    )
     .orderBy(asc(roleAssignments.id))
+  for (const { staffMemberId, ...held } of rows) people.get(staffMemberId)?.push(held)
+  return people
 }
 
 /** Where the entries go: the organisation's own Log, and the Log of each live venue. */
@@ -55,9 +77,11 @@ export async function logRole<V extends { readonly id: string }>(
     readonly role: Pick<HeldAssignment, 'roleId' | 'venueId'>
     readonly before: readonly HeldAssignment[]
     readonly after: readonly HeldAssignment[]
+    /** What else the entry says. */
+    readonly details?: NonNullable<LogEntryInput['details']>
   },
 ): Promise<void> {
-  const { staffMemberId, role, before, after } = change
+  const { staffMemberId, role, before, after, details } = change
   const named = (held: readonly HeldAssignment[]) =>
     held.map((one) => (one.venueId === null ? one.roleId : `${one.roleId}:${one.venueId}`))
   const entry = (rolesBefore: readonly HeldAssignment[], rolesAfter: readonly HeldAssignment[]) =>
@@ -67,6 +91,7 @@ export async function logRole<V extends { readonly id: string }>(
       details: {
         staffMemberId,
         roleId: role.roleId,
+        ...details,
         ...listDetails('rolesBefore', named(rolesBefore)),
         ...listDetails('rolesAfter', named(rolesAfter)),
       },

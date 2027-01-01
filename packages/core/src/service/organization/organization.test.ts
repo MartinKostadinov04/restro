@@ -519,11 +519,11 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
     const [maria, admin] = [await manager(), user(await member('admin'))]
     const personId = await personWith('owner', null)
     for (const actor of [maria, admin]) await leavesAlone(personId, actor)
-    // The same person with no role at any venue: whoever removed them from it could finish it.
+    // The same person with no role at any venue: they are still every venue's, and still an owner.
     await endWorkAtVenues(personId)
     for (const actor of [maria, admin]) {
       expect(await archive(personId, actor)).toMatchObject(DENIED)
-      expect(await link(personId, null, actor)).toMatchObject({ code: 'staff_missing' })
+      expect(await link(personId, null, actor)).toMatchObject(DENIED)
     }
     expect((await archive(personId, user(ana))).status).toBe('accepted')
     await relinksAndRemoves(await personWith('owner', null), await restroTeam())

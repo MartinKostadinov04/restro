@@ -235,7 +235,7 @@ describe.skipIf(!hasDatabase)('the team, one permission at a time (as restro_app
   })
 
   it("gives a tablet no Owner or Admin role, and no venue's own Owner role", async () => {
-    await run({ type: 'role.copy', fromRoleId: 'staff', name: `Made ${randomUUID().slice(0, 8)}` })
+    await run({ type: 'role.copy', fromRoleId: 'owner', name: `Made ${randomUUID().slice(0, 8)}` })
     const { rows } = await world.owner.query<{ id: string; kind: string }>(
       `select id, kind from restro.roles
         where tenant_id = $1 and kind in ('owner', 'admin', 'venue_owner')`,

@@ -42,6 +42,8 @@ export interface StaffRoleView {
   readonly people: number
   /** True when the actor holds all it does, so may give or copy it. */
   readonly givable: boolean
+  /** False for a role of the whole organisation that the actor may not change from this venue. */
+  readonly changeable: boolean
 }
 
 /** What leaving would end for a person, for the words that say so (#1252). */
@@ -58,6 +60,8 @@ export interface StaffLeavingView {
 export interface StaffWithoutRoleView extends StaffLeavingView {
   /** Their role for the whole organisation, by name (Owner, Admin), or null when they have none. */
   readonly organizationRole: string | null
+  /** Whether the actor holds all they do, so may give them a role here. */
+  readonly manageable: boolean
   /** False when the actor may not remove them for good: the row only gives a role. */
   readonly removable: boolean
 }
@@ -195,6 +199,7 @@ export async function buildStaffView(input: {
           ? 0
           : (count.get(role.id) ?? 0),
     givable: input.operator || settings.coveredRoles.has(role.id ?? role.defaultKind ?? ''),
+    changeable: input.operator || settings.changeableRoles.has(role.id ?? role.defaultKind ?? ''),
   }))
   const leaving = (
     person: StaffSettings['staff'][number] | StaffSettings['withoutRole'][number],
@@ -221,6 +226,7 @@ export async function buildStaffView(input: {
     withoutRole: settings.withoutRole.map((person) => ({
       ...leaving(person),
       organizationRole: person.organizationRole,
+      manageable: input.operator || settings.coveredPeople.has(person.id),
       removable: person.removable,
     })),
     telegramGroup: settings.telegramGroup,

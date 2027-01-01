@@ -16,6 +16,8 @@ export {
   venueRoleIn,
 } from './place'
 export {
+  type Power,
+  powerOfRoles,
   type RoleThere,
   readStanding,
   type Standing,

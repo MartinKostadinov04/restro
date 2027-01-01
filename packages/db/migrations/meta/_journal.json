@@ -736,6 +736,13 @@
       "when": 1798813080069,
       "tag": "0104_money_alerts",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1798832822782,
+      "tag": "0105_join_roles",
+      "breakpoints": true
     }
   ]
 }

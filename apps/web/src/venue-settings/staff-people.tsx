@@ -107,6 +107,8 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
   const acts =
     may('people.edit') || may('people.pin') || may('people.phone') || may('people.remove')
   const changes = acts || may('people.give_role')
+  // Somebody new gets a role with their name, so adding them asks for both.
+  const adds = may('people.edit') && may('people.give_role')
   const roleName = (ref: string) => view.roles.find((role) => role.ref === ref)?.name ?? ''
   const visible =
     view.people.length > SEARCH_FROM && search.trim() !== ''
@@ -132,19 +134,32 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
     })
   }
 
+  /** Gives the role, and shows the PIN they have from now on where that drew another one (#1278). */
+  async function assign({ id, name }: { readonly id: string; readonly name: string }, ref: string) {
+    const answer = await assignRoleAction({
+      venueId: view.venueId,
+      staffMemberId: id,
+      roleId: ref,
+    })
+    if (answer.ok && 'pin' in answer && answer.pin !== undefined) {
+      pins.hide(id)
+      setFresh({ name, pin: answer.pin })
+    }
+    return answer
+  }
+
   function changeRole(person: StaffPersonView, ref: string) {
     const previous = person.roleRef
-    run(() => assignRoleAction({ venueId: view.venueId, staffMemberId: person.id, roleId: ref }), {
+    run(() => assign(person, ref), {
       done: t('st_saved'),
-      undo: () =>
-        assignRoleAction({ venueId: view.venueId, staffMemberId: person.id, roleId: previous }),
+      undo: () => assign(person, previous),
       words: (error) => deniedWords(error, person.name),
     })
   }
 
   /** Gives somebody with no role anywhere a role here again. */
   function giveRole(person: StaffLeavingView, ref: string) {
-    run(() => assignRoleAction({ venueId: view.venueId, staffMemberId: person.id, roleId: ref }), {
+    run(() => assign(person, ref), {
       done: t('st_saved'),
       words: (error) => deniedWords(error, person.name),
     })
@@ -162,8 +177,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
           ? t('st_saved')
           : t('sf_removed_here', { name, venue: view.venueName }),
       ...(view.telegramGroup && !everywhere ? { note: t('sf_remove_telegram', { name }) } : {}),
-      undo: () =>
-        assignRoleAction({ venueId: view.venueId, staffMemberId: person.id, roleId: previous }),
+      undo: () => assign(person, previous),
       words: (error) => deniedWords(error, person.name),
     })
   }
@@ -184,7 +198,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
         <h3 id="staff-people" className="text-lg font-medium">
           {t('sf_people')}
         </h3>
-        {view.people.length > 0 && may('people.edit') ? (
+        {view.people.length > 0 && adds ? (
           <Button
             variant="outline"
             size="sm"
@@ -202,7 +216,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
           <EmptyHeader>
             <EmptyDescription>{t('sf_empty', { venue: view.venueName })}</EmptyDescription>
           </EmptyHeader>
-          {may('people.edit') ? (
+          {adds ? (
             <EmptyContent>
               <Button onClick={() => setAdding(true)}>{t('sf_add')}</Button>
             </EmptyContent>
@@ -367,7 +381,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
                     <p className="text-xs text-muted-foreground">{person.organizationRole}</p>
                   )}
                 </div>
-                {may('people.give_role') ? (
+                {person.manageable && may('people.give_role') ? (
                   <Select
                     value=""
                     onValueChange={(ref) => giveRole(person, ref)}
@@ -413,7 +427,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
         onOpenChange={setAdding}
         onAdded={(name, pin) => setFresh({ name, pin })}
       />
-      <PinResultDialog fresh={fresh} onClose={() => setFresh(null)} />
+      <PinResultDialog fresh={fresh} seesPins={may('people.pin')} onClose={() => setFresh(null)} />
       <RenameDialog
         person={ask?.kind === 'rename' ? ask.person : null}
         view={view}
@@ -569,9 +583,12 @@ function AddPersonDialog({
 /** "{name}'s PIN is 4821. They use it on the bar tablet." until Done; it is not kept. */
 function PinResultDialog({
   fresh,
+  seesPins,
   onClose,
 }: {
   fresh: { name: string; pin: string | null } | null
+  /** Whether the eye button is there for them. */
+  seesPins: boolean
   onClose: () => void
 }) {
   const t = useTranslations('ownerSettings')
@@ -583,9 +600,11 @@ function PinResultDialog({
             <DialogHeader>
               <DialogTitle>{fresh.name}</DialogTitle>
               <DialogDescription data-testid="pin-result">
-                {fresh.pin === null
-                  ? t('sf_pin_hidden')
-                  : t('sf_pin_new', { name: fresh.name, pin: fresh.pin })}
+                {fresh.pin !== null
+                  ? t('sf_pin_new', { name: fresh.name, pin: fresh.pin })
+                  : seesPins
+                    ? t('sf_pin_hidden')
+                    : t('sf_pin_not_yours', { name: fresh.name })}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>

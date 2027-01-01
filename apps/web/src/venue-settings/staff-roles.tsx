@@ -254,7 +254,7 @@ function RoleSheet({
     setResetting(false)
   }, [role])
   const held = new Set(view.held)
-  const edits = view.may.includes('roles.edit')
+  const edits = view.may.includes('roles.edit') && role?.changeable === true
 
   function setPermissions(target: StaffRoleView, next: readonly string[]) {
     // Only the Owner role refuses a tick; a default role below it is the venue's to change (#366).
@@ -316,6 +316,10 @@ function RoleSheet({
               {role.readOnly ? (
                 <p className="px-4 text-sm text-muted-foreground" data-testid="role-owner-fixed">
                   {t('sf_owner_fixed')}
+                </p>
+              ) : view.may.includes('roles.edit') && !role.changeable ? (
+                <p className="px-4 text-sm text-muted-foreground" data-testid="role-organisation">
+                  {t(role.givable ? 'sf_org_role_locked' : 'sf_org_role_locked_only')}
                 </p>
               ) : null}
             </SheetHeader>

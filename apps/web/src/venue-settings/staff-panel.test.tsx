@@ -116,6 +116,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         shipped: STAFF_PERMISSIONS,
         people: 1,
         givable: true,
+        changeable: true,
       },
       {
         ref: 'manager',
@@ -128,6 +129,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         shipped: [...STAFF_PERMISSIONS, 'ordering.lift', 'log.view'],
         people: 0,
         givable: true,
+        changeable: true,
       },
       {
         ref: 'owner',
@@ -140,6 +142,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         shipped: ALL_PERMISSIONS,
         people: 1,
         givable: true,
+        changeable: true,
       },
       {
         ref: 'rl_0000000000000000000009',
@@ -152,6 +155,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         shipped: [],
         people: 0,
         givable: true,
+        changeable: true,
       },
     ],
     people: [
@@ -291,6 +295,52 @@ describe('Settings › Staff and roles', () => {
     ).toBeTruthy()
     expect(within(row).queryByRole('combobox')).toBeNull()
     expect(within(row).queryByRole('button')).toBeNull()
+  })
+
+  it('shows the new PIN when giving a role drew one, and none otherwise (#1278)', async () => {
+    const user = userEvent.setup()
+    vi.mocked(assignRoleAction).mockResolvedValue({ ...OK, pin: '4821' })
+    renderWithIntl(<StaffPanel view={view()} />)
+    const pick = async () => {
+      await user.click(screen.getAllByRole('combobox')[0] as HTMLElement)
+      const other = (await screen.findAllByRole('option')).find(
+        (option) => option.getAttribute('aria-selected') !== 'true',
+      )
+      await user.click(other as HTMLElement)
+    }
+    await pick()
+    expect((await screen.findByTestId('pin-result')).textContent).toContain('4821')
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+
+    vi.mocked(assignRoleAction).mockResolvedValue({ ...OK, pin: null })
+    await pick()
+    expect((await screen.findByTestId('pin-result')).textContent).toBe(
+      "The PIN was made but can't be shown right now. Show it with the eye button.",
+    )
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+
+    vi.mocked(assignRoleAction).mockResolvedValue(OK)
+    vi.mocked(toast.success).mockClear()
+    await pick()
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(screen.queryByTestId('pin-result')).toBeNull()
+  })
+
+  it('tells somebody whose role shows no PINs who can, and not of an eye button', async () => {
+    const user = userEvent.setup()
+    vi.mocked(addPersonAction).mockResolvedValue({
+      ...OK,
+      staffMemberId: 'sm_0000000000000000000003',
+      pin: null,
+    })
+    const { may } = view()
+    renderWithIntl(<StaffPanel view={view({ may: may.filter((key) => key !== 'people.pin') })} />)
+    await user.click(screen.getByRole('button', { name: 'Add person' }))
+    await user.type(screen.getByLabelText('Name'), 'Mila')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect((await screen.findByTestId('pin-result')).textContent).toBe(
+      "Mila has a new PIN, but your role doesn't let you see it. Ask someone whose role does.",
+    )
   })
 
   it('puts a removed person back on Undo', async () => {
@@ -439,6 +489,7 @@ describe('Settings › Staff and roles', () => {
                 accountId: null,
                 telegramGroup: true,
                 organizationRole: null,
+                manageable: true,
                 removable: true,
               },
             ],
@@ -467,7 +518,7 @@ describe('Settings › Staff and roles', () => {
       )
     })
 
-    it('names the organisation role there, and offers no removal the person may not do', () => {
+    it('names the organisation role there, and offers nothing the person may not do', () => {
       const person = { accountId: null, telegramGroup: false }
       renderWithIntl(
         <StaffPanel
@@ -479,6 +530,7 @@ describe('Settings › Staff and roles', () => {
                 id: 'sm_0000000000000000000003',
                 name: 'Mila',
                 organizationRole: 'Owner',
+                manageable: false,
                 removable: false,
               },
               {
@@ -486,6 +538,7 @@ describe('Settings › Staff and roles', () => {
                 id: 'sm_0000000000000000000004',
                 name: 'Petar',
                 organizationRole: 'Admin',
+                manageable: true,
                 removable: true,
               },
             ],
@@ -496,9 +549,10 @@ describe('Settings › Staff and roles', () => {
       const [mila, petar] = within(group).getAllByRole('listitem')
       if (mila === undefined || petar === undefined) throw new Error('two people are listed')
       expect(within(mila).getByText('Owner')).toBeTruthy()
-      expect(within(mila).getByRole('combobox', { name: 'Role: Mila' })).toBeTruthy()
+      expect(within(mila).queryByRole('combobox')).toBeNull()
       expect(within(mila).queryByRole('button', { name: /Remove for good/ })).toBeNull()
       expect(within(petar).getByText('Admin')).toBeTruthy()
+      expect(within(petar).getByRole('combobox', { name: 'Role: Petar' })).toBeTruthy()
       expect(within(petar).getByRole('button', { name: 'Remove for good: Petar' })).toBeTruthy()
     })
 
@@ -847,7 +901,7 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
   }
   const shown = (may: StaffView['may'][number][]) => {
     const { people } = view()
-    renderWithIntl(
+    return renderWithIntl(
       <StaffPanel
         view={view({ may, devices: [tablet], people: people.filter((one) => one.id === ANA) })}
       />,
@@ -906,7 +960,6 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
   })
 
   it.each([
-    ['people.edit', 'Add person'],
     ['people.give_role', 'Role: Ana'],
     ['people.pin', 'Show PIN: Ana'],
   ] as const)('with %s alone offers its own control and no other', (key, own) => {
@@ -916,6 +969,14 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
       if (other !== own) expect(button(other) ?? combo(other)).toBeNull()
     }
     expect(button('Ana') === null).toBe(key === 'people.give_role')
+  })
+
+  it('offers "Add person" only to somebody who can also give a role', () => {
+    const { unmount } = shown([SEES.people, 'people.edit'])
+    expect(button('Add person')).toBeNull()
+    unmount()
+    shown([SEES.people, 'people.edit', 'people.give_role'])
+    expect(button('Add person')).toBeTruthy()
   })
 
   it.each([
@@ -938,6 +999,33 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
     }
     expect(screen.queryByLabelText('Name')).toBeNull()
   })
+
+  it.each([
+    [
+      true,
+      "This role is for the whole organisation, so you can't change it here. Copy it and change the copy.",
+    ],
+    [false, "This role is for the whole organisation, so you can't change it here."],
+  ])(
+    'locks a role of the organisation, and advises a copy only where it can be made (%s)',
+    async (givable, words) => {
+      const roles = view().roles.map((role) =>
+        role.defaultKind === null ? { ...role, edited: true, changeable: false, givable } : role,
+      )
+      renderWithIntl(<StaffPanel view={view({ roles })} />)
+      const copy = screen.queryByRole('button', { name: 'Copy: Bar lead' })
+      expect(copy !== null).toBe(givable)
+      await userEvent.setup().click(screen.getByRole('button', { name: /^Bar lead/ }))
+      expect(screen.getByTestId('role-organisation').textContent).toBe(words)
+      for (const box of screen.getAllByRole('checkbox')) {
+        expect((box as HTMLButtonElement).disabled).toBe(true)
+      }
+      for (const name of ['Archive role', /^Reset/]) {
+        expect(screen.queryByRole('button', { name })).toBeNull()
+      }
+      expect(screen.queryByLabelText('Name')).toBeNull()
+    },
+  )
 
   it('offers a tablet its role and the code with devices.add, and no removal', () => {
     shown([SEES.devices, 'devices.add'])

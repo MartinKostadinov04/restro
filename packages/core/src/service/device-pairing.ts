@@ -39,12 +39,15 @@ import {
   sharedDevices,
   staffMembers,
 } from '@restro/db'
-import { and, eq, gt, isNull, lte, sql } from 'drizzle-orm'
+import { and, eq, gt, isNull, lte, type SQL, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
+import { standingIn } from './access'
+import type { ServiceActor } from './context'
 import { defineCommand, type ServiceTx } from './definition'
 import { isDeviceAccountEmail } from './device-account'
+import { mayGive } from './power'
 import { accepted, refused, type ServiceResult } from './results'
 import {
   fitsATablet,
@@ -348,22 +351,50 @@ export async function tryDeviceCode(
   return refused(null, locked ? 'code_locked' : 'code_wrong')
 }
 
+/** Whoever made the code, from its Log entry. */
+function makerOf(actor: string): ServiceActor | null {
+  const [, kind, userId] = /^(user|operator):(.+)$/.exec(actor) ?? []
+  if (userId === undefined) return null
+  // The sign-in they made it with is not kept, and what they hold doesn't depend on it.
+  return { kind: kind === 'operator' ? 'operator' : 'user', userId, sessionId: NO_SESSION }
+}
+
+/** No session has this id: Better Auth's have no spaces. */
+const NO_SESSION = 'not kept'
+
 /**
- * The role picked when the code was made, while it still fits a tablet; a role gone since leaves
- * the tablet with none, which may do nothing until somebody picks another.
+ * The role picked when the code was made, while it still fits a tablet and whoever made the code may
+ * still give it here; otherwise the tablet is left with none, and may do nothing until somebody
+ * picks another.
  */
 async function roleOfCode(stx: ServiceTx, deviceId: string) {
-  const [role] = await stx.tx
-    .select()
-    .from(roles)
+  // The Log's entry, not the code's row: a wrong try writes its own provenance on the row.
+  const [issued] = await stx.tx
+    .select({ actor: logEntries.actor, roleId: sql<string>`${logEntries.details} ->> 'roleId'` })
+    .from(logEntries)
     .where(
-      eq(
-        roles.id,
-        sql`(select details ->> 'roleId' from ${logEntries} where ${logEntries.venueId} = ${stx.venueId} and ${logEntries.kind} = 'device.changed' and ${logEntries.toState} = 'code_issued' and ${logEntries.details} ->> 'deviceId' = ${deviceId} limit 1)`,
+      and(
+        eq(logEntries.venueId, stx.venueId),
+        eq(logEntries.kind, 'device.changed'),
+        eq(logEntries.toState, 'code_issued'),
+        sql`${logEntries.details} ->> 'deviceId' = ${deviceId}`,
       ),
     )
-    .for('share')
-  return role !== undefined && fitsATablet(role, stx.venueId) ? role : null
+    .limit(1)
+  if (issued === undefined) return null
+  const find = async (which: SQL | undefined) =>
+    (await stx.tx.select().from(roles).where(which).for('share'))[0]
+  const named = await find(eq(roles.id, issued.roleId))
+  // Staff and Manager are put away only when they are joined: then the organisation's is meant.
+  const role =
+    named?.archivedAt != null && (named.kind === 'staff' || named.kind === 'manager')
+      ? await find(and(eq(roles.kind, named.kind), isNull(roles.venueId), isNull(roles.archivedAt)))
+      : named
+  const maker = makerOf(issued.actor)
+  if (role === undefined || !fitsATablet(role, stx.venueId) || maker === null) return null
+  const standing = await standingIn(stx.tx, { tenantId: stx.tenantId, actor: maker, now: stx.now })
+  const keys = ['devices.add', ...role.permissions]
+  return mayGive(standing, [{ venueId: stx.venueId, keys }]) ? role : null
 }
 
 /**
@@ -435,7 +466,12 @@ export async function pairDevice(
     .returning({ id: sharedDevices.id })
   if (row === undefined) return refused(null, 'already_shared')
   await endCode(stx, code, 'used')
-  await stx.log({ kind: 'device.changed', toState: 'paired', details: { deviceId: code.deviceId } })
+  // `none`: the role picked with the code could not be given any more.
+  await stx.log({
+    kind: 'device.changed',
+    toState: 'paired',
+    details: { deviceId: code.deviceId, roleId: role?.id ?? 'none' },
+  })
   return accepted(null, { details: { deviceId: code.deviceId } })
 }
 
@@ -453,6 +489,7 @@ export const DEVICE_PAIRING_COMMANDS = {
     permission: 'settings.roles',
     asks: 'devices.add',
     freshSignIn: true,
+    organizationLock: 'share',
     idempotency: 'by_nature',
     handle: issueDeviceCode,
   }),
@@ -475,6 +512,7 @@ export const DEVICE_PAIRING_COMMANDS = {
     permission: 'settings.roles',
     asks: 'devices.add',
     freshSignIn: true,
+    organizationLock: 'share',
     idempotency: 'by_nature',
     handle: setDeviceRole,
   }),
@@ -500,6 +538,7 @@ export const DEVICE_PAIRING_COMMANDS = {
     }),
     origins: ['guest'],
     permission: null,
+    organizationLock: 'share',
     idempotency: 'by_nature',
     handle: pairDevice,
   }),

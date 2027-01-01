@@ -150,7 +150,10 @@ async function change(
   })
 }
 
-/** Adds a person with a role at this venue and a PIN, which the answer carries once. */
+/**
+ * Adds a person with a role at this venue and a PIN, which the answer carries once. The command asks
+ * `people.give_role` too: the role comes with the person.
+ */
 export const addPersonAction = action(
   {
     permission: 'people.edit',
@@ -244,7 +247,16 @@ export const renamePersonAction = action(
   },
 )
 
-/** Gives a person another role at this venue. */
+/** What giving a role answers: with `pin` when it drew another one, to show once. */
+export type GivenRole =
+  | { readonly ok: true; readonly details: ResultDetails; readonly pin?: string | null }
+  | { readonly ok: false; readonly error: string }
+
+/**
+ * Gives a person another role at this venue. When they hold more with it and somebody who holds less
+ * had been shown their PIN, they have another one from now on (#1278): it comes back once, or as
+ * null for somebody who may not see PINs.
+ */
 export const assignRoleAction = action(
   {
     permission: 'people.give_role',
@@ -253,9 +265,21 @@ export const assignRoleAction = action(
     refused: refusedSettings,
     event: 'owner_settings_action_failed',
   },
-  async ({ input }): Promise<SettingsResult> => {
+  async ({ input }): Promise<GivenRole> => {
     const { venueId: venue, ...rest } = input
-    return change({ venueId: venue }, { type: 'staff.assign', ...rest })
+    const result = await inSettingsScope(venue, async (scope) => {
+      const given = await runSettingsCommand(
+        scope,
+        { type: 'staff.assign', ...rest },
+        { service: staffServiceOptions() },
+      )
+      if (!given.ok) return given
+      revalidateVenueScreens(scope.venueId)
+      return given.details.newPin === true
+        ? { ...given, pin: await revealPin(scope, input.staffMemberId) }
+        : given
+    })
+    return result as GivenRole
   },
 )
 

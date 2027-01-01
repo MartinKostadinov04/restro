@@ -1093,6 +1093,18 @@ export { OUT_OF_STOCK_ALERT, type StockNotice } from './stock'
 export { PAUSED_BY, type PausedBy } from './stop-cause'
 export { readVenueServesOrders } from './table-capabilities'
 export { MAX_REVEALED_CODES } from './table-codes'
+export { TICKABLE_PERMISSIONS } from './team'
+export {
+  type PermissionFrom,
+  type PersonPermissions,
+  type PlacesShown,
+  readPersonPermissions,
+  readSeenPins,
+  readTeamRoles,
+  type SeenPin,
+  type TeamRole,
+  type TeamRoles,
+} from './team-read'
 export { type TelegramLinkSaying, telegramLinkText } from './telegram-link-text'
 export { venueClock } from './venue-clock'
 export { waiterCallLapsesAt } from './waiter-call'

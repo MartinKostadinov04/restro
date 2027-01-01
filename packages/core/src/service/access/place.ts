@@ -3,17 +3,29 @@
 // and the checks that still ask by role answer from these, with no question of their own.
 
 import { PERMISSION_KEYS, PERMISSION_LIST, type VenueKey } from '../../access'
+import { newPermissionsOfRole } from '../../access/today'
+import { DEFAULT_ROLE_PERMISSIONS } from '../permissions'
 import type { ActorFacts, HeldRole } from './facts'
 
 /** The kind of role held for the whole organisation, `member` for somebody who has none. */
 export type OrganizationRole = 'owner' | 'admin' | 'member'
 
-/** The person's role in the organisation: what the unmoved checks ask of an account. */
+/** What a check that still asks for an owner or admin stands for in the new list. */
+const OF_THE_ORGANISATION = PERMISSION_KEYS.filter(
+  (key) => PERMISSION_LIST[key].today === 'owner_or_admin',
+)
+
+/**
+ * The person's role in the organisation: what the unmoved checks ask of an account. An Admin role the
+ * club has taken some of that out of must not get it back through one of them.
+ */
 export function organizationRoleIn(facts: ActorFacts): OrganizationRole {
   if (facts.ended) return 'member'
-  const kinds = facts.roles.map(({ kind }) => kind)
-  if (kinds.includes('owner')) return 'owner'
-  return kinds.includes('admin') ? 'admin' : 'member'
+  if (facts.roles.some(({ kind }) => kind === 'owner')) return 'owner'
+  const admin = facts.roles.some(
+    (role) => role.kind === 'admin' && OF_THE_ORGANISATION.every((key) => role.keys.includes(key)),
+  )
+  return admin ? 'admin' : 'member'
 }
 
 /** What somebody's roles at one venue open there. */
@@ -32,12 +44,15 @@ export interface VenueRole {
 const NO_ROLE: VenueRole = { venueRole: false, staffOnly: false, songsOnly: false }
 const EVERYTHING: VenueRole = { venueRole: true, staffOnly: false, songsOnly: false }
 
-/** The permissions to see a screen that a role gets from holding anything beyond `rule`'s. */
-const seenBeyond = (rule: 'beyond_staff' | 'not_only_dj'): ReadonlySet<string> =>
-  new Set(PERMISSION_KEYS.filter((key) => PERMISSION_LIST[key].today === rule))
-
-const OF_THE_OFFICE = seenBeyond('beyond_staff')
-const OF_TONIGHT = seenBeyond('not_only_dj')
+/** The DJ's queue, and the ordering pause the door to new requests reuses (D171). */
+const THE_QUEUE: ReadonlySet<string> = new Set(newPermissionsOfRole(['songs.queue']))
+const THE_DJS: ReadonlySet<string> = new Set(
+  newPermissionsOfRole(['songs.queue', 'ordering.pause']),
+)
+/** What Restro ships as Staff, with the DJ's queue. What a venue makes of its Staff role is not this. */
+const THE_STAFFS: ReadonlySet<string> = new Set(
+  newPermissionsOfRole([...DEFAULT_ROLE_PERMISSIONS.staff, 'songs.queue']),
+)
 
 /** The roles the person's own sign-in has at a venue; none on a shared tablet, which is no person's. */
 function rolesAt(facts: ActorFacts, venueId: string): readonly HeldRole[] {
@@ -68,10 +83,12 @@ export function venueRoleIn(facts: ActorFacts, venueId: string): VenueRole {
   if (there.some(({ kind }) => kind === 'owner')) return EVERYTHING
   const keys = there.flatMap((role) => (role.kind === 'owner' ? [] : role.keys))
   if (keys.length === 0) return NO_ROLE
-  const songsOnly = !keys.some((key) => OF_TONIGHT.has(key))
+  // By what the role holds and not by what it lacks: one that holds the menu and nothing of the
+  // night is neither, and opens the screens it holds.
+  const songsOnly = keys.some((key) => THE_QUEUE.has(key)) && keys.every((key) => THE_DJS.has(key))
   return {
     venueRole: true,
-    staffOnly: !songsOnly && !keys.some((key) => OF_THE_OFFICE.has(key)),
+    staffOnly: !songsOnly && keys.every((key) => THE_STAFFS.has(key)),
     songsOnly,
   }
 }

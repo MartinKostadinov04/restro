@@ -361,57 +361,102 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
     expect((await access(userId)).ok).toBe(false)
   }, 30_000)
 
-  it('answers "busy" to one of two removals that wait for each other, and it can be asked again', async () => {
-    const one = await personAtBoth()
-    const two = await personAtBoth()
-    // Each removal holds the venue it was asked at, then takes every venue in id order. Holding the
-    // first one until both wait for it makes them hold one venue each and want the other's: Postgres
-    // must break it, so without the deadlock handling this test fails.
+  /** A venue whose id sorts before every other's, so that a command on all of them asks for it first. */
+  const withFirstVenue = async (test: (venueId: string) => Promise<void>) => {
     const gate = (
       await prepareVenue(world.app, world.tenantId, { name: 'Gate', slug: testSlug('gate') })
     ).id
     const first = `vn_${'0'.repeat(22)}`
     await world.owner.query('update restro.venues set id = $2 where id = $1', [gate, first])
-    const holder = await world.owner.connect()
     try {
-      await holder.query('begin')
-      const { rows: own } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
-      await holder.query('select 1 from restro.venues where id = $1 for update', [first])
-      const answers = Promise.all([
-        run({ type: 'staff.archive', staffMemberId: one.staffId }, owner(), at(world.venueId)),
-        run({ type: 'staff.archive', staffMemberId: two.staffId }, owner(), at(secondVenue)),
-      ])
-      await expect
-        .poll(
-          async () =>
-            (
-              await world.owner.query<{ n: number }>(
-                `with recursive waits as (
-                   select pid from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))
-                   union
-                   select a.pid from pg_stat_activity a, waits w
-                    where w.pid = any(pg_blocking_pids(a.pid)))
-                 select count(*)::int as n from waits`,
-                [own[0]?.pid],
-              )
-            ).rows[0]?.n,
-          { timeout: 10_000 },
-        )
-        .toBe(2)
-      await holder.query('commit')
-      expect(
-        (await answers).map((a) => (a.status === 'refused' ? a.code : a.status)).sort(),
-      ).toEqual(['accepted', 'busy'])
+      await test(first)
     } finally {
-      await holder.query('rollback')
-      holder.release()
-      await world.owner.query('update restro.venues set archived_at = now() where id = $1', [first])
+      await world.owner.query(
+        `update restro.venues set id = $2, archived_at = now() where id = $1`,
+        [first, gate],
+      )
     }
-    // Whoever was told "busy" is removed by asking again.
-    await accepted({ type: 'staff.archive', staffMemberId: one.staffId })
-    await accepted({ type: 'staff.archive', staffMemberId: two.staffId })
-    expect((await access(one.userId)).ok).toBe(false)
-    expect((await access(two.userId)).ok).toBe(false)
+  }
+
+  it.each(['staff.archive', 'staff.unassign'] as const)(
+    'lets two %s of two venues wait for the same row, never for each other',
+    async (type) => {
+      const one = await personAtBoth()
+      const two = await personAtBoth()
+      // Holding the first venue until both wait for it: a command that had already taken its own by
+      // then would hold what the other one asks for next.
+      await withFirstVenue(async (first) => {
+        const holder = await world.owner.connect()
+        try {
+          await holder.query('begin')
+          const { rows: own } = await holder.query<{ pid: number }>(
+            'select pg_backend_pid() as pid',
+          )
+          await holder.query('select 1 from restro.venues where id = $1 for update', [first])
+          const answers = Promise.all([
+            run({ type, staffMemberId: one.staffId }, owner(), at(world.venueId)),
+            run({ type, staffMemberId: two.staffId }, owner(), at(secondVenue)),
+          ])
+          await expect
+            .poll(
+              async () =>
+                (
+                  await world.owner.query<{ n: number }>(
+                    `with recursive waits as (
+                       select pid from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))
+                       union
+                       select a.pid from pg_stat_activity a, waits w
+                        where w.pid = any(pg_blocking_pids(a.pid)))
+                     select count(*)::int as n from waits`,
+                    [own[0]?.pid],
+                  )
+                ).rows[0]?.n,
+              { timeout: 10_000 },
+            )
+            .toBe(2)
+          await holder.query('commit')
+          expect((await answers).map((a) => (a.status === 'refused' ? a.code : a.status))).toEqual([
+            'accepted',
+            'accepted',
+          ])
+        } finally {
+          await holder.query('rollback')
+          holder.release()
+        }
+      })
+    },
+    30_000,
+  )
+
+  it('answers "busy" when something else waits for it, and it can be asked again', async () => {
+    const { userId, staffId } = await personAtBoth()
+    const command = { type: 'staff.archive', staffMemberId: staffId } as const
+    await withFirstVenue(async (first) => {
+      const holder = await world.owner.connect()
+      try {
+        await holder.query('begin')
+        await holder.query('select 1 from restro.venues where id = $1 for update', [secondVenue])
+        // The removal holds the first venue and waits for this one; then this one asks for the first.
+        // Postgres ends the one that has waited longest, and without its handling this test fails.
+        const answer = run(command)
+        await holder.query(
+          `do $$ begin
+             while not exists (
+               select 1 from pg_locks w where not w.granted and pg_backend_pid() = any(pg_blocking_pids(w.pid)))
+             loop perform pg_sleep(0.01); end loop;
+             -- Well before the removal looks for a deadlock, a second after it began to wait.
+             perform pg_sleep(0.3);
+             perform 1 from restro.venues where id = '${first}' for update;
+           end $$`,
+        )
+        expect(await answer).toMatchObject({ status: 'refused', code: 'busy' })
+      } finally {
+        await holder.query('rollback')
+        holder.release()
+      }
+    })
+    await accepted(command)
+    expect((await access(userId)).ok).toBe(false)
   }, 30_000)
 
   it('ends only one venue’s things when the person leaves one venue', async () => {
@@ -429,13 +474,16 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
     expect(await deviceLive(there)).toBe(true)
     expect(await livePush(world.tenantId, userId)).toBe(1)
     const ended = (await logOf(staffId)).filter((entry) => entry.to_state === 'ended')
-    expect(ended.map((entry) => entry.details)).toEqual([
-      expect.objectContaining({ alertListsLeft: 1, devicesStopped: 1 }),
-    ])
+    // In the organisation's Log and in this venue's.
+    expect(ended.map(({ venue_id, details }) => ({ venue_id, ...details }))).toEqual(
+      [null, world.venueId].map((venue_id) =>
+        expect.objectContaining({ venue_id, alertListsLeft: 1, devicesStopped: 1 }),
+      ),
+    )
 
     // Again: nothing more, and no refusal.
     await accepted({ type: 'staff.unassign', staffMemberId: staffId })
-    expect((await logOf(staffId)).filter((entry) => entry.to_state === 'ended')).toHaveLength(1)
+    expect((await logOf(staffId)).filter((entry) => entry.to_state === 'ended')).toHaveLength(2)
   })
 
   it('lets a person who comes back use the account they had, whatever it was marked', async () => {
@@ -778,7 +826,15 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
           } as const
           expect(await link()).toMatchObject({ code: 'staff_missing' })
 
-          await accepted({ type: 'staff.assign', staffMemberId: staffId, roleId: 'staff' }, giver)
+          // The manager holds less than they do, so only an owner changes what they have.
+          const covered = async (actor: ServiceActor) => {
+            const team = await readStaffSettings(world.app, { ...at(world.venueId), actor })
+            return team.ok && team.settings.coveredPeople.has(staffId)
+          }
+          expect([await covered(giver), await covered(owner())]).toEqual([false, true])
+          const assign = { type: 'staff.assign', staffMemberId: staffId, roleId: 'staff' } as const
+          expect(await run(assign, giver)).toMatchObject({ code: 'permission_denied' })
+          await accepted(assign)
 
           expect(await row(giver, staffId)).toBeUndefined()
           const { rows } = await world.owner.query<{ kind: string; venue_id: string | null }>(
@@ -860,7 +916,7 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
           await givePassword(ownerId)
           const { userId, staffId } = await everywhere(kind)
           const giver = await manager()
-          await accepted({ type: 'staff.assign', staffMemberId: staffId, roleId: 'staff' }, giver)
+          await accepted({ type: 'staff.assign', staffMemberId: staffId, roleId: 'staff' })
           const commands: readonly ServiceCommand[] = [
             { type: 'staff.archive', staffMemberId: staffId },
             { type: 'staff.link_account', staffMemberId: staffId, userId: null },
