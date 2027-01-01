@@ -2,10 +2,12 @@
 // restro_app role on a real Postgres: the systems an organisation chose (`setOrganizationSystems`,
 // refused for a system that still has instances) and removing an instance (`removeIntegration`,
 // refused while a venue links to it; the row stays), with tenants kept apart.
+
 import { createPool, type DbPool, integrations, tenants, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { newId } from '../ids'
 import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
@@ -58,56 +60,66 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
         `update restro.tenants set settings = settings || '{"other": {"kept": true}}'::jsonb where id = $1`,
         [tenant],
       )
-      expect(await setOrganizationSystems(app, tenant, ['barsy'])).toEqual({
+      expect(await setOrganizationSystems(app, seedAuthority(tenant), ['barsy'])).toEqual({
         ok: true,
         systems: ['barsy'],
       })
       expect(await readOrganizationSystems(app, tenant)).toEqual(['barsy'])
       expect(await settingsOf(tenant)).toEqual({ systems: ['barsy'], other: { kept: true } })
       // Saving again changes nothing; unselecting a system with no instance is fine.
-      expect(await setOrganizationSystems(app, tenant, ['barsy'])).toMatchObject({ ok: true })
-      expect(await setOrganizationSystems(app, tenant, [])).toEqual({ ok: true, systems: [] })
+      expect(await setOrganizationSystems(app, seedAuthority(tenant), ['barsy'])).toMatchObject({
+        ok: true,
+      })
+      expect(await setOrganizationSystems(app, seedAuthority(tenant), [])).toEqual({
+        ok: true,
+        systems: [],
+      })
       expect(await readOrganizationSystems(app, tenant)).toEqual([])
       expect(await settingsOf(tenant)).toEqual({ systems: [], other: { kept: true } })
     })
 
     it('accepts only known system kinds, each once', async () => {
       for (const bad of [['nope'], ['barsy', 'barsy'], ['BARSY'], [''], [1 as never]]) {
-        expect(await setOrganizationSystems(app, tenant, bad)).toEqual({
+        expect(await setOrganizationSystems(app, seedAuthority(tenant), bad)).toEqual({
           ok: false,
           error: 'invalid_input',
         })
       }
-      expect(await setOrganizationSystems(app, tenant, 'barsy' as never)).toEqual({
+      expect(await setOrganizationSystems(app, seedAuthority(tenant), 'barsy' as never)).toEqual({
         ok: false,
         error: 'invalid_input',
       })
       // Nothing of the refused input was saved.
       expect(await readOrganizationSystems(app, tenant)).toEqual([])
-      await expect(setOrganizationSystems(app, 'tn_nope', ['barsy'])).rejects.toMatchObject({
-        code: 'invalid_input',
-      })
+      await expect(
+        setOrganizationSystems(app, seedAuthority(newId('tn')), ['barsy']),
+      ).rejects.toMatchObject({ code: 'tenant_missing' })
     })
 
     it('refuses to unselect a system that still has instances, and allows it once they are removed', async () => {
-      await setOrganizationSystems(app, tenant, ['barsy'])
+      await setOrganizationSystems(app, seedAuthority(tenant), ['barsy'])
       const instance = await createIntegration(app, tenant, { kind: 'barsy', host: 'systems.test' })
-      expect(await setOrganizationSystems(app, tenant, [])).toEqual({
+      expect(await setOrganizationSystems(app, seedAuthority(tenant), [])).toEqual({
         ok: false,
         error: 'has_instances',
       })
       expect(await readOrganizationSystems(app, tenant)).toEqual(['barsy'])
       expect(await removeIntegration(app, tenant, instance.id)).toEqual({ ok: true })
-      expect(await setOrganizationSystems(app, tenant, [])).toEqual({ ok: true, systems: [] })
+      expect(await setOrganizationSystems(app, seedAuthority(tenant), [])).toEqual({
+        ok: true,
+        systems: [],
+      })
     })
 
     it('keeps tenants apart', async () => {
-      await setOrganizationSystems(app, otherTenant, ['barsy'])
+      await setOrganizationSystems(app, seedAuthority(otherTenant), ['barsy'])
       expect(await readOrganizationSystems(app, otherTenant)).toEqual(['barsy'])
       expect(await readOrganizationSystems(app, tenant)).toEqual([])
       // Another tenant's instance does not block this tenant's change.
       await createIntegration(app, otherTenant, { kind: 'barsy', host: 'elsewhere.test' })
-      expect(await setOrganizationSystems(app, tenant, ['barsy'])).toMatchObject({ ok: true })
+      expect(await setOrganizationSystems(app, seedAuthority(tenant), ['barsy'])).toMatchObject({
+        ok: true,
+      })
       expect(await readOrganizationSystems(app, otherTenant)).toEqual(['barsy'])
     })
 

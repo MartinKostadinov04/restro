@@ -12,14 +12,16 @@
 //   2. name and slug are saved together on that row (`saveOrganization`); the database refuses a
 //      slug another organisation took meanwhile;
 //   3. core remembers the old address name, so `o/<old>.json` redirects, and keeps the tenant
-//      row's copy of the name in step (`renameTenant`). If either fails, the row is put back
-//      as it was: no half-renamed organisation, no printed link left without its redirect;
+//      row's copy of the name in step (`renameTenant`); each asks for the permission again in its
+//      own transaction. If either fails, the row is put back as it was: no half-renamed
+//      organisation, no printed link left without its redirect;
 //   4. a new address name is carried to the guest files by the worker: the organisation's index
 //      and the redirect (`publish-organization-index`), every venue's table files
 //      (`publish-table-tokens`) and the index of every live menu (`publish-files`). Failing to
 //      queue is not a failed save: the answer says `filesQueued: false`.
 
 import {
+  type Can,
   isOrganizationSlug,
   JOB_NAMES,
   type NodeId,
@@ -50,6 +52,7 @@ import {
 } from './drawn-organization'
 import { enqueueJob } from './jobs'
 import { logError } from './log'
+import { organizationAuthorityOf, refusedPermission } from './menu-authority'
 import type { UpdateOrganizationResult } from './organization-actions-result'
 import { personRecord } from './restro-record'
 import { listVenues } from './venues'
@@ -148,10 +151,11 @@ export const updateOrganizationAction = action(
     refused,
     event: 'organization_update_failed',
   },
-  async ({ input, person }) => {
+  async ({ input, can, person }) => {
     try {
-      return await updateOrganization(input, person)
+      return await updateOrganization(input, can, person)
     } catch (error) {
+      if (refusedPermission(error)) return refused(['not_allowed'])
       if (error instanceof ProvisionError && error.code === 'invalid_input') {
         return refused(['invalid'])
       }
@@ -162,7 +166,8 @@ export const updateOrganizationAction = action(
 
 async function updateOrganization(
   { name, slug }: z.output<typeof UpdateOrganizationInput>,
-  { organization, user, sessionId }: Person,
+  can: Can<'owner.rename'>,
+  { organization, user, sessionId, signedInAt }: Person,
 ): Promise<UpdateOrganizationResult> {
   const pool = getPool()
   const tenantId = organization.id
@@ -170,7 +175,7 @@ async function updateOrganization(
   if (before === null) return { ok: false, error: 'invalid' }
 
   const slugChanged = slug !== undefined && slug !== before.slug
-  if (slugChanged && !(await organizationSlugIsFree(pool, tenantId, slug))) {
+  if (slugChanged && !(await organizationSlugIsFree(pool, can, slug))) {
     return { ok: false, error: 'taken' }
   }
   const nameChanged = name !== undefined && name !== before.name
@@ -187,19 +192,17 @@ async function updateOrganization(
   }
 
   // One line in the Log for the save, whichever of the two changed.
-  const { trace } = await personRecord({ tenantId, userId: user.id, sessionId })
+  const signIn = { tenantId, userId: user.id, sessionId }
+  const { trace } = await personRecord(signIn)
   try {
+    const authority = await organizationAuthorityOf({ ...signIn, signedInAt })
     if (slugChanged) {
-      const recorded = await recordOrganizationSlug(
-        pool,
-        { organizationId: tenantId, previousSlug: before.slug },
-        trace,
-      )
+      const recorded = await recordOrganizationSlug(pool, authority, before.slug, trace)
       if (!recorded.ok) throw new Error(`the old address name was not recorded: ${recorded.reason}`)
     }
     // The tenant row's copy follows the name (also repairs one that fell behind).
     if (name !== undefined) {
-      await renameTenant(pool, tenantId, name, nameChanged && !slugChanged ? trace : undefined)
+      await renameTenant(pool, authority, name, nameChanged && !slugChanged ? trace : undefined)
     }
   } catch (error) {
     // The row is saved already: put it back, so no address changes without its redirect.

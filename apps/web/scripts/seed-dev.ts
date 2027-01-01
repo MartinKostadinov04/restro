@@ -11,9 +11,11 @@
 //
 // Beside the hand-made Demo Club Sofia it seeds two till venues: Demo Bar on the simulated POS
 // (#71, lib/demo-bar.ts) and Demo Lounge on the made-up barsy instance (#26, lib/demo-till.ts).
+
 import { CALL_WAITER_KINDS, menuPath, type VenueId } from '@restro/core'
 import { setGuestFeatures } from '@restro/core/apply'
 import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 
@@ -147,7 +149,7 @@ async function main(): Promise<void> {
       },
     )
     if (!legal.ok) throw new Error(`the Demo Bar's legal details were refused: ${legal.error}`)
-    await setGuestFeatures(pool, organizationId, {
+    await setGuestFeatures(pool, seedAuthority(organizationId), {
       venueId: demoBarId,
       features: {
         filters: true,

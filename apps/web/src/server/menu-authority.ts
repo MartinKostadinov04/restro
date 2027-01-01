@@ -40,8 +40,8 @@ export async function menuAuthorityOf(signIn: SignInAt): Promise<Authority<'edit
 
 /**
  * For the writes that ask their own permission and are no menu change: tables, areas, codes, menu
- * routes, the menu list, tags, languages, the venue itself and its modules. Some ask for a password
- * entered lately, so it says when that was (undefined counts as long ago).
+ * routes, the menu list, tags, languages, the venue itself, its modules and its guest services. Some
+ * ask for a password entered lately, so it says when that was (undefined counts as long ago).
  */
 export async function placeAuthorityOf(
   signIn: SignInAt & { readonly signedInAt: Date | undefined },
@@ -50,8 +50,9 @@ export async function placeAuthorityOf(
 }
 
 /**
- * For the writes that ask about the organisation itself, at none of its venues: deleting a venue and
- * bringing it back. `signedInAt` is read as in `placeAuthorityOf`.
+ * For the writes that ask about the organisation itself, at none of its venues: its name and
+ * address, the systems it uses, deleting a venue and bringing it back. `signedInAt` is read as in
+ * `placeAuthorityOf`.
  */
 export async function organizationAuthorityOf(
   signIn: SignIn & { readonly signedInAt: Date | undefined },

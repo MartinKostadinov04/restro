@@ -9,14 +9,12 @@
     "upsertBarsyVenues",
     "upsertPlaces"
   ],
-  "apply/guest-features.ts": ["setGuestFeatures"],
   "apply/job-runs.ts": ["failStuckJobRuns", "finishJobRun", "startJobRun"],
   "apply/ordering-settings.ts": [
     "dropAlertRecipientIn",
     "patchOrderingSettingsIn",
     "setOrderingSettings"
   ],
-  "apply/organization.ts": ["recordOrganizationSlug", "renameTenant", "setOrganizationSystems"],
   "apply/pay-first-settings.ts": ["patchPayFirstSettingsIn"],
   "apply/paying-settings.ts": ["patchPayingSettingsIn"],
   "apply/provision.ts": [

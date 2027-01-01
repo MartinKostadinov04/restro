@@ -1,5 +1,5 @@
 // A read of a venue's tables, areas, codes, menu routes, menu list, tags, languages, fill runs,
-// publishing or modules, and a writer of them, do not compile without their proof (D212; the
+// publishing, modules or the organisation's address name, and a writer of them, do not compile without their proof (D212; the
 // permissions plan, §4). Each function below is never called: `tsc` is what tests it, because an
 // `@ts-expect-error` above a line that compiles is itself an error.
 
@@ -14,6 +14,7 @@ import { readLanguageList, readVenueLanguages } from '../../apply/languages'
 import { areaNamesByMenu, listMenuRoutes, resolveRoutes } from '../../apply/menu-routes'
 import { createMenu, listMenus, listMenusForPublishing } from '../../apply/menus'
 import { readModulesView } from '../../apply/modules'
+import { organizationSlugIsFree } from '../../apply/organization'
 import { archivedCodeFiles, archiveTablesIn } from '../../apply/pos-tables'
 import {
   listSnapshots,
@@ -97,6 +98,8 @@ const neverCalled = [
   () => listSnapshots(pool, at, { menuId: 'nd_x' }),
   // @ts-expect-error the proof is missing
   () => readModulesView(pool, at),
+  // @ts-expect-error the proof is missing
+  () => organizationSlugIsFree(pool, 'tn_x', 'night-group'),
 
   // A proof is of its own permission only.
   // @ts-expect-error seeing codes is not seeing tables
@@ -129,6 +132,8 @@ const neverCalled = [
   () => loadSnapshot(pool, bookings, 'sn_x'),
   // @ts-expect-error seeing tables is not seeing the venue's settings
   () => readModulesView(pool, see),
+  // @ts-expect-error seeing tables is not renaming the organisation
+  () => organizationSlugIsFree(pool, see, 'night-group'),
   // @ts-expect-error a person's edit is not the publish job
   () => publishMenu(pool, edit, publish),
   // @ts-expect-error the publish job is not a person's edit
@@ -154,5 +159,5 @@ const neverCalled = [
 ]
 
 it('a read or a writer of a venue without its proof does not compile', () => {
-  expect(neverCalled).toHaveLength(45)
+  expect(neverCalled).toHaveLength(47)
 })

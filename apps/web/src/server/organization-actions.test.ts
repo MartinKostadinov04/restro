@@ -9,6 +9,7 @@ import { JOB_NAMES } from '@restro/core'
 import { organizationAddress, recordOrganizationSlug } from '@restro/core/apply'
 import { prepareDeletedVenue, prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -384,9 +385,10 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
 
     it('is refused when it is one that organisation was called before', async () => {
       const earlier = `s3-b-before-${suffix}`
-      expect(
-        await recordOrganizationSlug(getPool(), { organizationId: orgB, previousSlug: earlier }),
-      ).toEqual({ ok: true, recorded: true })
+      expect(await recordOrganizationSlug(getPool(), seedAuthority(orgB), earlier)).toEqual({
+        ok: true,
+        recorded: true,
+      })
       const before = await row(orgA)
       expect(await save({ slug: earlier })).toEqual({
         ok: false,

@@ -62,6 +62,10 @@ export async function storedOf(
   // An organisation's own row names itself by its id.
   const own = `select 'tenants' as name, md5(string_agg(t::text, '|' order by t::text)) as digest
                  from restro.tenants t where t.id = any($1)`
-  const everything = [...digests, own].join(' union all ')
+  // The earlier address names say `organization_id`, as Better Auth's own tables do.
+  const slugs = `select 'organization_slug_history' as name,
+                        md5(string_agg(t::text, '|' order by t::text)) as digest
+                   from restro.organization_slug_history t where t.organization_id = any($1)`
+  const everything = [...digests, own, slugs].join(' union all ')
   return async () => (await world.owner.query(everything, [tenantIds])).rows
 }

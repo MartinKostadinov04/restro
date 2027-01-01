@@ -21,6 +21,7 @@ import {
 } from '@restro/core/apply'
 import { prepareDeletedVenue, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { sealKeyId } from '@restro/core/seal'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, openCardPayment } from '@restro/core/service'
 import {
   barsyVenues,
@@ -259,12 +260,17 @@ describe.skipIf(!hasDatabase)(
 
     describe('the systems an organisation uses', () => {
       it('refuses everyone but owners and admins, and unknown systems', async () => {
-        expect(await saveSystems(orgScope({ canManage: false }), ['barsy'])).toEqual({
+        expect(
+          await saveSystems(orgScope({ canManage: false }), seedAuthority(tenant), ['barsy']),
+        ).toEqual({
           ok: false,
           error: 'not_allowed',
         })
-        expect(await saveSystems(orgScope(), ['nope'])).toEqual({ ok: false, error: 'invalid' })
-        expect(await saveSystems(orgScope(), ['barsy', 'barsy'])).toEqual({
+        expect(await saveSystems(orgScope(), seedAuthority(tenant), ['nope'])).toEqual({
+          ok: false,
+          error: 'invalid',
+        })
+        expect(await saveSystems(orgScope(), seedAuthority(tenant), ['barsy', 'barsy'])).toEqual({
           ok: false,
           error: 'invalid',
         })
@@ -272,11 +278,13 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('saves the choice, and the page shows it', async () => {
-        expect(await saveSystems(orgScope(), ['barsy'])).toEqual({ ok: true })
+        expect(await saveSystems(orgScope(), seedAuthority(tenant), ['barsy'])).toEqual({
+          ok: true,
+        })
         expect((await viewOf()).chosen).toEqual(['barsy'])
-        expect(await saveSystems(orgScope(), [])).toEqual({ ok: true })
+        expect(await saveSystems(orgScope(), seedAuthority(tenant), [])).toEqual({ ok: true })
         expect((await viewOf()).chosen).toEqual([])
-        await saveSystems(orgScope(), ['barsy'])
+        await saveSystems(orgScope(), seedAuthority(tenant), ['barsy'])
       })
 
       it('another organisation’s choice is its own', async () => {
@@ -320,13 +328,13 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('needs a system the organisation chose', async () => {
-        await saveSystems(orgScope(), [])
+        await saveSystems(orgScope(), seedAuthority(tenant), [])
         expect(await addInstance(orgScope(), services(), newInstance)).toEqual({
           ok: false,
           error: 'system_not_chosen',
         })
         expect(await integrationRows()).toEqual([])
-        await saveSystems(orgScope(), ['barsy'])
+        await saveSystems(orgScope(), seedAuthority(tenant), ['barsy'])
       })
 
       it('seals the credentials for the key, stores only the envelope, names the instance and queues the check', async () => {
@@ -687,7 +695,10 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('lets a system with no instance left be unselected, and refuses it before', async () => {
-        expect(await saveSystems(orgScope(), [])).toEqual({ ok: false, error: 'has_instances' })
+        expect(await saveSystems(orgScope(), seedAuthority(tenant), [])).toEqual({
+          ok: false,
+          error: 'has_instances',
+        })
         for (const instance of (await viewOf()).instances) {
           // Free the venues of the instances still in the way, as deleting the venues would.
           await owner.query(
@@ -699,9 +710,9 @@ describe.skipIf(!hasDatabase)(
           })
         }
         expect((await viewOf()).instances).toEqual([])
-        expect(await saveSystems(orgScope(), [])).toEqual({ ok: true })
+        expect(await saveSystems(orgScope(), seedAuthority(tenant), [])).toEqual({ ok: true })
         expect((await viewOf()).systems[0]?.instances).toBe(0)
-        await saveSystems(orgScope(), ['barsy'])
+        await saveSystems(orgScope(), seedAuthority(tenant), ['barsy'])
       })
     })
 

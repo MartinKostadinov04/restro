@@ -292,7 +292,10 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
   it('records the venue’s settings, each under its own part, and only the part that changed', async () => {
     const { app, tenantId, venueId } = world
     const steps: [TracedChange['what'], (t: ChangeTrace) => Promise<unknown>][] = [
-      ['features', (t) => setGuestFeatures(app, tenantId, { venueId, features: null }, t)],
+      [
+        'features',
+        (t) => setGuestFeatures(app, seedAuthority(tenantId), { venueId, features: null }, t),
+      ],
       [
         'modules',
         (t) =>
@@ -341,9 +344,9 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     const { app, tenantId } = world
     const system = [{ venueId: null, what: 'system' }]
     const organization = [{ venueId: null, what: 'organization' }]
-    expect((await change((t) => setOrganizationSystems(app, tenantId, ['sim'], t))).told).toEqual(
-      system,
-    )
+    expect(
+      (await change((t) => setOrganizationSystems(app, seedAuthority(tenantId), ['sim'], t))).told,
+    ).toEqual(system)
     const input = { kind: 'sim', host: `${testSlug('trace')}.example.test` } as const
     const added = await change((t) => createIntegration(app, tenantId, input, t))
     expect(added.told).toEqual(system)
@@ -354,11 +357,14 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     ).toEqual(system)
     expect((await change((t) => removeIntegration(app, tenantId, id, t))).told).toEqual(system)
 
-    expect((await change((t) => renameTenant(app, tenantId, 'New name', t))).told).toEqual(
+    expect(
+      (await change((t) => renameTenant(app, seedAuthority(tenantId), 'New name', t))).told,
+    ).toEqual(organization)
+    const authority = seedAuthority(tenantId)
+    const slug = testSlug('old')
+    expect((await change((t) => recordOrganizationSlug(app, authority, slug, t))).told).toEqual(
       organization,
     )
-    const slug = { organizationId: tenantId, previousSlug: testSlug('old') }
-    expect((await change((t) => recordOrganizationSlug(app, slug, t))).told).toEqual(organization)
   })
 
   it('records a venue made, renamed, taken offline, deleted and brought back', async () => {
@@ -457,7 +463,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       const jobId = newId('jb')
       await renameTenant(
         app,
-        tenantId,
+        seedAuthority(tenantId),
         'Renamed',
         restroTrace({ userId: teamId, sessionId: 'sess-team', jobId }),
       )

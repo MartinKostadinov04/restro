@@ -713,7 +713,7 @@ export async function seedDemoClub(
   const plan = await seedPlan(scope, tableIds)
   if (options.wholeClub) await seedWholeClub(scope)
   await seedDesign(pool, tenantId, venueId)
-  await setGuestFeatures(pool, tenantId, {
+  await setGuestFeatures(pool, seedAuthority(tenantId), {
     venueId,
     features: {
       filters: true,

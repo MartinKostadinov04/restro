@@ -104,6 +104,14 @@ export function placeOf<K extends VenueKey>(
   return { tenantId, venueId: venueId ?? '' }
 }
 
+/** The same for a proof of the whole organisation: which organisation the read may answer for. */
+export function organizationOf<K extends OrgKey>(can: Can<K>, key: K): string {
+  const where = { tenantId: can.tenantId, venueId: null }
+  if (!proves(can, key, where as Parameters<typeof proves<K>>[2]))
+    throw notAllowed(`it needs ${key}`)
+  return can.tenantId
+}
+
 /** A writer only one of Restro's own jobs may use. */
 export function requireJob<P extends JobPurpose>(
   authority: Authority<P>,

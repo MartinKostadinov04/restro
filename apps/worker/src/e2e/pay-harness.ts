@@ -521,7 +521,7 @@ async function publishPayFirstMenu(
       throw new Error(`the design was refused: ${JSON.stringify(applied.rejected)}`)
     }
   }
-  await setGuestFeatures(pool, tenantId, {
+  await setGuestFeatures(pool, seedAuthority(tenantId), {
     venueId,
     features: {
       filters: true,

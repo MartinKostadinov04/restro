@@ -279,10 +279,7 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
       renamed,
     ])
     expect(
-      await recordOrganizationSlug(world.pool, {
-        organizationId: world.tenantId,
-        previousSlug: organizationSlug,
-      }),
+      await recordOrganizationSlug(world.pool, seedAuthority(world.tenantId), organizationSlug),
     ).toEqual({ ok: true, recorded: true })
     await runJob(JOB_NAMES.publishOrganizationIndex, { tenantId: world.tenantId })
     expect(await index(organizationSlug)).toEqual({ redirect_to: renamed })

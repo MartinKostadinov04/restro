@@ -400,7 +400,8 @@ const REASONS: readonly JobReason[] = [
   ...(['sync', 'catalogue_upload', 'stock', 'floor', 'upkeep', 'publish'] as const),
 ]
 
-it('has a case for every writer of these files that takes a proof', () => {
+// It reads the types of the whole package: slow beside other test files.
+it('has a case for every writer of these files that takes a proof', { timeout: 30_000 }, () => {
   const files = FILES.map((name) => `${SRC}apply/${name}.ts`)
   const writers = writersOf(SRC, 'apply/index.ts').filter(
     ({ file, proof }) => proof && files.includes(file),

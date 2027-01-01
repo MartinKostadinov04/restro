@@ -590,7 +590,8 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       ],
       [
         'setGuestFeatures',
-        (venueId) => applyEntry.setGuestFeatures(app, tenant, { venueId, features: null }),
+        (venueId) =>
+          applyEntry.setGuestFeatures(app, seedAuthority(tenant), { venueId, features: null }),
         'venue_archived',
         'venue_not_found',
       ],
@@ -988,7 +989,10 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       await deleting.query('select id from restro.venues where id = $1 for update', [venueId])
       await deleting.query('update restro.venues set archived_at = now() where id = $1', [venueId])
 
-      const save = applyEntry.setGuestFeatures(app, tenant, { venueId, features: null })
+      const save = applyEntry.setGuestFeatures(app, seedAuthority(tenant), {
+        venueId,
+        features: null,
+      })
       const savePromise = save.catch((error) => error)
       expect(await pending(savePromise)).toBe(true)
 

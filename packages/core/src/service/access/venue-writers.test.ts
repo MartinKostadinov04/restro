@@ -1,4 +1,4 @@
-// Every writer of a venue's life and modules refuses a call without its permission, by itself and
+// Every writer of a venue's life, modules and guest services, and of the organisation, refuses a call without its permission, by itself and
 // whoever calls it (the permissions plan, §4): against Postgres as restro_app, generated cases for
 // each writer. The lists below must name each of them, so a new writer in these files fails here
 // until it has a case. `place-writers.test.ts` does the same for what is inside a venue.
@@ -10,7 +10,13 @@ import { type Authority, PERMISSION_KEYS, PERMISSION_LIST, type PermissionKey } 
 import { ACTION_SIGN_IN } from '../../access/action-sign-in'
 import { seedAuthority } from '../../access/seed-authority'
 import { type JobReason, systemAuthority } from '../../access/system-authority'
+import { setGuestFeatures } from '../../apply/guest-features'
 import { setModules, setOpenedModules } from '../../apply/modules'
+import {
+  recordOrganizationSlug,
+  renameTenant,
+  setOrganizationSystems,
+} from '../../apply/organization'
 import { renameVenueSlug } from '../../apply/provision'
 import { hasDatabase, testSlug } from '../../apply/test-database'
 import {
@@ -24,10 +30,11 @@ import { prepareMenu, prepareTenant, prepareVenue } from '../../testing/prepare-
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { EVERYWHERE, personWith, storedOf } from '../../testing/writer-cases'
 import { writersOf } from '../../testing/writers'
+import { DEFAULT_GUEST_FEATURES } from '../../theme'
 import type { ServiceActor } from '../context'
 import { organizationAuthority, placeAuthority } from './authority'
 
-const FILES = ['venue-lifecycle', 'modules']
+const FILES = ['venue-lifecycle', 'modules', 'guest-features', 'organization']
 /** In a file whose other writers have their turn later. */
 const ONE_BY_ONE = ['renameVenueSlug']
 const SRC = fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/')
@@ -51,7 +58,23 @@ const AT_A_VENUE = {
     'venue.modules',
     (by, { venueId }) => setModules(world.app, by, { venueId, modules: { ordering: false } }),
   ],
+  setGuestFeatures: [
+    'venue.features',
+    (by, { venueId }) =>
+      setGuestFeatures(world.app, by, {
+        venueId,
+        features: { ...DEFAULT_GUEST_FEATURES, filters: !DEFAULT_GUEST_FEATURES.filters },
+      }),
+  ],
 } as const satisfies Record<string, readonly [PermissionKey, Write]>
+
+interface More {
+  /** The venue it works on is a deleted one. */
+  readonly deleted?: true
+  readonly signIn?: 'own'
+  /** It writes the organisation itself and names no venue. */
+  readonly noVenue?: true
+}
 
 /** A writer whose permission is held for the whole organisation. */
 const IN_AN_ORGANIZATION = {
@@ -66,10 +89,22 @@ const IN_AN_ORGANIZATION = {
     // Brought back from deleted, and without the password asked again.
     { deleted: true, signIn: ACTION_SIGN_IN['venue.restore'].signIn },
   ],
-} as const satisfies Record<
-  string,
-  readonly [PermissionKey, Write, { deleted?: true; signIn?: 'own' }?]
->
+  recordOrganizationSlug: [
+    'owner.rename',
+    (by) => recordOrganizationSlug(world.app, by, testSlug('writers-before')),
+    { noVenue: true },
+  ],
+  renameTenant: [
+    'owner.rename',
+    (by) => renameTenant(world.app, by, 'Night group'),
+    { noVenue: true },
+  ],
+  setOrganizationSystems: [
+    'pos.connect',
+    (by) => setOrganizationSystems(world.app, by, ['sim']),
+    { noVenue: true },
+  ],
+} as const satisfies Record<string, readonly [PermissionKey, Write, More?]>
 
 /** Restro's team alone. */
 const RESTRO = {
@@ -83,7 +118,8 @@ const JOBS: readonly JobReason[] = [
   ...(['sync', 'catalogue_upload', 'stock', 'floor', 'upkeep', 'publish'] as const),
 ]
 
-it('has a case for every writer of these files that takes a proof', () => {
+// It reads the types of the whole package: slow beside other test files.
+it('has a case for every writer of these files that takes a proof', { timeout: 30_000 }, () => {
   const files = FILES.map((name) => `${SRC}apply/${name}.ts`)
   const writers = writersOf(SRC, 'apply/index.ts').filter(
     ({ name, file, proof }) => proof && (files.includes(file) || ONE_BY_ONE.includes(name)),
@@ -142,6 +178,11 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
     world = await openServiceWorld('venue-writers')
     otherTenantId = newId('tn')
     await prepareTenant(world.app, { tenantId: otherTenantId, name: 'Another organisation' })
+    // As Better Auth keeps it: the address name is written only for an organisation that has one.
+    await world.owner.query(
+      `insert into restro.auth_organization (id, name, slug) values ($1, 'Another organisation', $2)`,
+      [otherTenantId, testSlug('writers-another')],
+    )
     const other = { name: 'Bar', slug: testSlug('writers-other') }
     otherVenueId = (await prepareVenue(world.app, otherTenantId, other)).id
     stored = await storedOf(world, [world.tenantId, otherTenantId])
@@ -216,11 +257,7 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
 
   describe.each(Object.entries(IN_AN_ORGANIZATION))(
     '%s',
-    (_name, [key, write, more]: readonly [
-      PermissionKey,
-      Write,
-      { deleted?: true; signIn?: 'own' }?,
-    ]) => {
+    (_name, [key, write, more]: readonly [PermissionKey, Write, More?]) => {
       const rowOf = () => venue(more?.deleted)
 
       it('refuses somebody without it, whatever else they may do', async () => {
@@ -247,7 +284,11 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
 
       it('leaves another organisation alone', async () => {
         const holder = await personWith(world, { [EVERYWHERE]: held(key) })
-        await leavesAnotherOrganizationAlone(write, everywhere(holder))
+        if (!more?.noVenue) await leavesAnotherOrganizationAlone(write, everywhere(holder))
+        const there = organizationAuthority({
+          ...{ tenantId: otherTenantId, actor: holder, signedInAt: new Date() },
+        })
+        await refuses(() => write(there, { venueId: otherVenueId }))
       })
 
       it('refuses each of Restro’s own jobs', async () => {

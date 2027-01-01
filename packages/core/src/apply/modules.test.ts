@@ -216,13 +216,16 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
   })
 
   it('refuses ordering off while the guest features or the live menu offer a service of it', async () => {
-    await setGuestFeatures(app, tenant, { venueId, features: OFFERING })
+    await setGuestFeatures(app, seedAuthority(tenant), { venueId, features: OFFERING })
     await publish()
     const off = { ...ALL_ON, ordering: false }
     await expect(save(off)).rejects.toMatchObject({ code: 'guest_features_on' })
 
     // The switches are off, but the menu guests see still offers the bill: publish first.
-    await setGuestFeatures(app, tenant, { venueId, features: DEFAULT_GUEST_FEATURES })
+    await setGuestFeatures(app, seedAuthority(tenant), {
+      venueId,
+      features: DEFAULT_GUEST_FEATURES,
+    })
     await expect(save(off)).rejects.toMatchObject({ code: 'guest_features_on' })
     expect(readModules(await settingsOf())).toEqual(ALL_ON)
 
@@ -236,10 +239,10 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
 
   it('refuses a service of ordering in the guest features while Ordering is off', async () => {
     await expect(
-      setGuestFeatures(app, tenant, { venueId, features: OFFERING }),
+      setGuestFeatures(app, seedAuthority(tenant), { venueId, features: OFFERING }),
     ).rejects.toMatchObject({ name: 'GuestFeaturesError', code: 'ordering_off' })
     // The menu's filters are not ordering's.
-    await setGuestFeatures(app, tenant, {
+    await setGuestFeatures(app, seedAuthority(tenant), {
       venueId,
       features: { ...DEFAULT_GUEST_FEATURES, filters: false },
     })
@@ -495,7 +498,10 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
 
     it('keeps the other settings of the venue', async () => {
       const id = await venueWith(NOTHING)
-      await setGuestFeatures(app, tenant, { venueId: id, features: DEFAULT_GUEST_FEATURES })
+      await setGuestFeatures(app, seedAuthority(tenant), {
+        venueId: id,
+        features: DEFAULT_GUEST_FEATURES,
+      })
       await setOpenedModules(app, seedAuthority(tenant), {
         venueId: id,
         opened: { reservations: true },
