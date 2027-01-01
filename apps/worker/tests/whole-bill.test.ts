@@ -1775,6 +1775,39 @@ describe.skipIf(!hasDatabase)(
           expect(charged()).toBe(WHOLE)
         })
 
+        /** The prepare jobs that one run queues for itself. */
+        const queuedByOneRun = async (id: string) => {
+          queued = []
+          await runs(id, 1)
+          return queued.filter((job) => job.startsWith(JOB_NAMES.paymentPrepare)).length
+        }
+
+        it('the run that learns of the charge queues the next one at once, for the other card', async () => {
+          const { id } = await oneCharged()
+          const already = charged()
+          await recovered(id)
+          expect(await queuedByOneRun(id)).toBe(1)
+          expect(charged()).toBe(already)
+          expect(await queuedByOneRun(id)).toBe(0)
+          expect(charged()).toBe(WHOLE)
+        })
+
+        it('while the charge still has no answer, no run queues another at once', async () => {
+          const { id } = await oneCharged()
+          const already = charged()
+          await recovered(id)
+          // The provider answers neither the charge nor the question about it.
+          beforeCapture = () => {
+            throw new Error('no answer')
+          }
+          engine.failReads()
+          for (let run = 0; run < 3; run += 1) expect(await queuedByOneRun(id)).toBe(0)
+          expect(charged()).toBe(already)
+          beforeCapture = () => {}
+          engine.clearFaults()
+          expect(await queuedByOneRun(id)).toBe(1)
+        })
+
         it('an item was added meanwhile: the lines leave first, and the other card is charged there', async () => {
           const { id } = await oneCharged()
           const already = charged()
