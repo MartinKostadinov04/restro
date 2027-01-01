@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { inspectImage } from './inspect-image'
 import {
+  exifOrientation,
   jpegHeader,
   makePng,
   pngHeader,
@@ -46,6 +47,49 @@ describe('inspectImage: type by magic bytes, size from the header', () => {
         width: 800,
         height: 600,
       })
+    }
+  })
+
+  it('gives the size a turned photo is shown at: EXIF orientations 5 to 8 swap the sides (#835)', () => {
+    for (let orientation = 1; orientation <= 8; orientation++) {
+      const shown = orientation >= 5 ? { width: 480, height: 640 } : { width: 640, height: 480 }
+      for (const order of ['MM', 'II'] as const) {
+        const exif = exifOrientation(orientation, order)
+        for (const bytes of [
+          jpegHeader(640, 480, exif),
+          pngHeader(640, 480, exif),
+          webpExtendedHeader(640, 480, exif),
+          // Some programs keep JPEG's prefix in a WebP.
+          webpExtendedHeader(640, 480, [...ascii('Exif\u0000\u0000'), ...exif]),
+        ]) {
+          expect(inspectImage(bytes), `${order} ${orientation}`).toMatchObject({
+            ok: true,
+            ...shown,
+          })
+        }
+      }
+    }
+  })
+
+  it('reads an EXIF block that says nothing usable about the turn as upright', () => {
+    const upright = { ok: true, width: 640, height: 480 }
+    const sideways = exifOrientation(6)
+    const changed = (at: number, value: number) =>
+      sideways.map((byte, index) => (index === at ? value : byte))
+    for (const exif of [
+      [],
+      exifOrientation(0),
+      exifOrientation(9),
+      sideways.slice(0, 19), // cut short inside the value
+      changed(0, 0x58), // no byte order
+      changed(3, 43), // not a TIFF header
+      changed(4, 0xff), // a directory far past the end
+      changed(13, 4), // the value is not a SHORT
+      changed(11, 0x13), // another tag
+    ]) {
+      expect(inspectImage(jpegHeader(640, 480, exif))).toMatchObject(upright)
+      expect(inspectImage(pngHeader(640, 480, exif))).toMatchObject(upright)
+      expect(inspectImage(webpExtendedHeader(640, 480, exif))).toMatchObject(upright)
     }
   })
 
@@ -145,6 +189,24 @@ describe('inspectImage: type by magic bytes, size from the header', () => {
           expect(result).toMatchObject({ width: 321, height: 123 })
         }
       }),
+    )
+  })
+
+  it('never throws on a damaged EXIF block, and only ever swaps the sides (property)', () => {
+    fc.assert(
+      fc.property(fc.uint8Array({ maxLength: 60 }), fc.boolean(), (noise, tiff) => {
+        const exif = tiff ? [...exifOrientation(6).slice(0, 8), ...noise] : [...noise]
+        for (const bytes of [
+          jpegHeader(321, 123, exif),
+          pngHeader(321, 123, exif),
+          webpExtendedHeader(321, 123, exif),
+        ]) {
+          const result = inspectImage(bytes)
+          if (!result.ok) throw new Error(result.reason)
+          expect([result.width, result.height].sort((a, b) => a - b)).toEqual([123, 321])
+        }
+      }),
+      { numRuns: 500 },
     )
   })
 

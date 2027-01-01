@@ -16,6 +16,7 @@ import {
   type CreateAssetInput,
   claimStoredAssets,
   createAsset,
+  setAssetVariants,
 } from './create-asset'
 import * as applyEntry from './index'
 import { provisionTenant } from './provision'
@@ -158,6 +159,37 @@ describe.skipIf(!hasDatabase)('createAsset against Postgres (as the restro_app r
     // createAsset scopes the transaction to the tenant it is given, so a mismatch cannot happen
     // through it; a tenant id that does not exist at all is refused by the foreign key.
     await expect(createAsset(app, seedAuthority(newId('tn')), input())).rejects.toThrow()
+  })
+
+  describe('setAssetVariants: the size a photo is shown at (#835)', () => {
+    const variants = { thumb: 320, card: 640, full: 1280 }
+    const sizeOf = async (id: string) => {
+      const [row] = await rowOf(tenant, id)
+      return [row?.width, row?.height]
+    }
+
+    it('corrects the size with the variants, and leaves it alone when it is not told one', async () => {
+      const { id } = await createAsset(app, seedAuthority(tenant), input())
+      const upkeep = seedAuthority(tenant, 'upkeep')
+      expect(await setAssetVariants(app, upkeep, id, variants)).toBe(true)
+      expect(await sizeOf(id)).toEqual([1200, 800])
+      const shown = { width: 800, height: 1200 }
+      expect(await setAssetVariants(app, upkeep, id, variants, shown)).toBe(true)
+      expect(await sizeOf(id)).toEqual([800, 1200])
+    })
+
+    it.each([
+      { width: 0, height: 10 },
+      { width: 10.5, height: 10 },
+      { width: 10, height: 16_384 },
+    ])('refuses a size of $width x $height, and writes nothing', async (shown) => {
+      const { id } = await createAsset(app, seedAuthority(tenant), input())
+      await expect(
+        setAssetVariants(app, seedAuthority(tenant, 'upkeep'), id, variants, shown),
+      ).rejects.toMatchObject({ name: 'CreateAssetError', code: 'invalid_input' })
+      const [row] = await rowOf(tenant, id)
+      expect(row).toMatchObject({ width: 1200, height: 800, variants: null })
+    })
   })
 
   describe('claimStoredAssets (#830)', () => {

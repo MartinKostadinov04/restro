@@ -15,6 +15,7 @@ import path from 'node:path'
 import {
   bookingPath,
   currentPath,
+  inspectImage,
   LocalPublishStore,
   livePath,
   organizationIndexPath,
@@ -48,6 +49,7 @@ import {
   provisionVenue,
   renameVenueSlug,
   rollbackTo,
+  setAssetVariants,
 } from '@restro/core/apply'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import type { Job } from 'pg-boss'
@@ -61,7 +63,7 @@ import { createLogger } from '../src/logger'
 import { VenueCodeTakenError } from '../src/publish/files'
 import { type LiveAsks, queueLiveRollovers, REASSERT_AFTER_MS } from '../src/publish/rollover'
 import { assetsWithoutVariants, renderVariant, runAssetVariants } from '../src/publish/variants'
-import { backfillVariants } from '../src/variants/backfill'
+import { backfillOptions, backfillVariants } from '../src/variants/backfill'
 import { startWorker, type Worker } from '../src/worker'
 import {
   allowSlowSetup,
@@ -978,6 +980,23 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
           [id],
         )
       )[0]?.variants
+    const sizeOf = async (id: string) => {
+      const [row] = await world.query<{ width: number; height: number }>(
+        'select width, height from restro.assets where id = $1',
+        [id],
+      )
+      return [row?.width, row?.height]
+    }
+    /** The size the published menu gives the photo. */
+    const publishedSize = async (id: AssetId) => {
+      const current = await loadCurrentSnapshot(
+        world.pool,
+        seedCan('publish.see', world.tenantId, scope().venueId),
+        scope().menuId,
+      )
+      const entry = current?.body?.assets[id]
+      return [entry?.w, entry?.h]
+    }
     const metadataOf = async (id: AssetId, width: number) => {
       const bytes = await store.get(variantPath(id, width))
       if (bytes === null) throw new Error(`no variant w${width}`)
@@ -1043,6 +1062,51 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
       const asset = await storeAsset(original, 400, 200)
       expect(await run(asset.id)).toMatchObject({ status: 'made', files: [200] })
       expect(await variantsOf(asset.id)).toEqual({ thumb: 200, card: 200, full: 200 })
+    })
+
+    it('the size read at storage is the size the variants are made at, for every turn (#835)', async () => {
+      for (const kind of ['jpeg', 'png', 'webp'] as const) {
+        for (let orientation = 1; orientation <= 8; orientation++) {
+          const bytes = await sharp({
+            create: { width: 60, height: 40, channels: 3, background: '#c85028' },
+          })
+            .withMetadata({ orientation })
+            .toFormat(kind)
+            .toBuffer()
+          const variant = await sharp(Buffer.from(await renderVariant(bytes, 60))).metadata()
+          expect(inspectImage(bytes), `${kind} ${orientation}`).toMatchObject({
+            ok: true,
+            width: variant.width,
+            height: variant.height,
+          })
+          expect(variant.width).toBe(orientation >= 5 ? 40 : 60)
+        }
+      }
+    })
+
+    it('a new photo kept sideways reaches the menu with the size it is shown at (#835)', async () => {
+      const bytes = await makeImage(400, 200, 'jpeg', { orientation: 6 })
+      const inspected = inspectImage(bytes)
+      if (!inspected.ok) throw new Error(inspected.reason)
+      const photo = await storeAsset(bytes, inspected.width, inspected.height)
+      await run(photo.id)
+      await change([
+        manual(items[0] as string, 'image', { asset_id: photo.id, alt: {}, focal: null }),
+      ])
+      await runJob(JOB_NAMES.publishMenu, publishPayload())
+      expect(await publishedSize(photo.id)).toEqual([200, 400])
+    })
+
+    it('leaves no public file of a photo that was removed while its variants were made', async () => {
+      const photo = await storeAsset(await makeImage(900, 600), 900, 600)
+      const put = store.put.bind(store)
+      store.put = async (file, bytes, options) => {
+        await put(file, bytes, options)
+        await world.query('delete from restro.assets where id = $1', [photo.id])
+      }
+      expect(await run(photo.id)).toEqual({ status: 'skipped', reason: 'unknown_asset' })
+      expect(store.puts).toHaveLength(3)
+      for (const file of store.puts) expect(await store.get(file)).toBeNull()
     })
 
     it('is idempotent: an asset that has its variants is left alone', async () => {
@@ -1145,14 +1209,20 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
         }
         // The tenants come from the organisation table, which the test world filled.
         const first = await backfillVariants(deps)
-        expect(first).toEqual({ found: 2, made: 2, skipped: 0, failed: 0 })
+        expect(first).toEqual({ found: 2, made: 2, skipped: 0, failed: 0, notMade: [] })
         expect(await variantsOf(a.id)).toEqual({ thumb: 320, card: 640, full: 700 })
         expect(await variantsOf(b.id)).toEqual({ thumb: 320, card: 350, full: 350 })
         // Nothing of the finished asset was touched.
         expect(store.puts.some((file) => file.startsWith(`a/${done.id}/`))).toBe(false)
 
         expect(await assetsWithoutVariants(world.pool, world.tenantId)).toEqual([])
-        expect(await backfillVariants(deps)).toEqual({ found: 0, made: 0, skipped: 0, failed: 0 })
+        expect(await backfillVariants(deps)).toEqual({
+          found: 0,
+          made: 0,
+          skipped: 0,
+          failed: 0,
+          notMade: [],
+        })
       })
 
       it('counts a photo it cannot make and goes on with the others', async () => {
@@ -1170,9 +1240,122 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
           assets: { get: async (key: string) => world.stored.get(key) ?? null },
           store,
         })
-        expect(summary).toEqual({ found: 2, made: 1, skipped: 0, failed: 1 })
+        expect(summary).toEqual({
+          found: 2,
+          made: 1,
+          skipped: 0,
+          failed: 1,
+          notMade: [{ assetId: broken.id, reason: 'missing_original' }],
+        })
         expect(await variantsOf(fine.id)).not.toBeNull()
         expect(await variantsOf(broken.id)).toBeNull()
+      })
+
+      it('takes --force and no other argument: a slip of the keyboard is not a plain run', () => {
+        expect(backfillOptions([])).toEqual({ force: false })
+        expect(backfillOptions(['--force'])).toEqual({ force: true })
+        expect(() => backfillOptions(['--forse'])).toThrow(/--forse/)
+        expect(() => backfillOptions(['force'])).toThrow(/force/)
+      })
+
+      describe('by force (#835)', () => {
+        const backfill = async (options?: { force: boolean }) =>
+          backfillVariants(
+            {
+              pool: world.pool,
+              log: await createLogger({
+                level: 'silent',
+                pretty: false,
+                destination: { write: () => undefined },
+              }),
+              assets: { get: async (key: string) => world.stored.get(key) ?? null },
+              store,
+            },
+            options,
+          )
+        const nothing = { found: 0, made: 0, skipped: 0, failed: 0 }
+
+        it('makes the files of a wiped publish folder again; a plain run leaves them', async () => {
+          const photos = [
+            await storeAsset(await makeImage(900, 600), 900, 600),
+            await storeAsset(await makeImage(300, 200), 300, 200),
+          ]
+          for (const photo of photos) await run(photo.id)
+          const files = [...store.puts]
+          const before = await Promise.all(files.map((file) => store.get(file)))
+          expect(files).toHaveLength(4)
+          for (const file of files) await store.delete(file)
+          store.puts.length = 0
+
+          expect(await backfill()).toMatchObject(nothing)
+          expect(store.puts).toEqual([])
+
+          // Twice: the second run does the same again and changes nothing.
+          for (let time = 0; time < 2; time++) {
+            expect(await backfill({ force: true })).toMatchObject({ found: 2, made: 2 })
+            expect(await Promise.all(files.map((file) => store.get(file)))).toEqual(before)
+          }
+          expect(await sizeOf(photos[0]?.id ?? '')).toEqual([900, 600])
+          expect(await sizeOf(photos[1]?.id ?? '')).toEqual([300, 200])
+        })
+
+        it('corrects the size of a photo stored before; guests get it with the next publish', async () => {
+          // As such a row is today: the file's own sides, and variants that exist already.
+          const photo = await storeAsset(
+            await makeImage(400, 200, 'jpeg', { orientation: 6 }),
+            400,
+            200,
+          )
+          await setAssetVariants(world.pool, seedAuthority(world.tenantId, 'upkeep'), photo.id, {
+            thumb: 200,
+            card: 200,
+            full: 200,
+          })
+          await change([
+            manual(items[0] as string, 'image', { asset_id: photo.id, alt: {}, focal: null }),
+          ])
+          await runJob(JOB_NAMES.publishMenu, publishPayload())
+          expect(await publishedSize(photo.id)).toEqual([400, 200])
+
+          expect(await backfill()).toMatchObject(nothing)
+          expect(await sizeOf(photo.id)).toEqual([400, 200])
+
+          expect(await backfill({ force: true })).toMatchObject({ found: 1, made: 1 })
+          expect(await sizeOf(photo.id)).toEqual([200, 400])
+          const { meta } = await metadataOf(photo.id, 200)
+          expect([meta.width, meta.height]).toEqual([200, 400])
+          // Nothing published by itself.
+          expect(await snapshotRows()).toHaveLength(1)
+          expect(await publishedSize(photo.id)).toEqual([400, 200])
+
+          await runJob(JOB_NAMES.publishMenu, publishPayload())
+          expect(await publishedSize(photo.id)).toEqual([200, 400])
+          expect(await snapshotRows()).toHaveLength(2)
+
+          // A second forced run leaves nothing new to publish.
+          await backfill({ force: true })
+          await runJob(JOB_NAMES.publishMenu, publishPayload())
+          expect(await snapshotRows()).toHaveLength(2)
+        })
+
+        it('goes on past a missing and an unreadable original, and names both', async () => {
+          const missing = await storeAsset(await makeImage(100, 100), 100, 100)
+          world.stored.delete(missing.storageKey)
+          const junk = await storeAsset(new TextEncoder().encode('not an image at all'), 10, 10)
+          const fine = await storeAsset(await makeImage(640, 480), 640, 480)
+          await run(fine.id)
+          store.puts.length = 0
+
+          const summary = await backfill({ force: true })
+          expect(summary).toMatchObject({ found: 3, made: 1, skipped: 1, failed: 1 })
+          expect(new Set(summary.notMade)).toEqual(
+            new Set([
+              { assetId: missing.id, reason: 'missing_original' },
+              { assetId: junk.id, reason: 'unreadable' },
+            ]),
+          )
+          expect(store.puts.sort()).toEqual([variantPath(fine.id, 320), variantPath(fine.id, 640)])
+        })
       })
     })
   })

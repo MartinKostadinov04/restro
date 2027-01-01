@@ -1,6 +1,7 @@
 // `pnpm --filter @restro/worker variants:backfill`: makes the webp variants of every stored photo
-// that has none (see backfill.ts). Reads the same environment as the worker (DATABASE_URL of the
-// app role, ASSET_STORE, PUBLISH_STORE and their settings); needs no sealing key.
+// that has none; with `--force`, of every stored photo (see backfill.ts). Reads the same environment
+// as the worker (DATABASE_URL of the app role, ASSET_STORE, PUBLISH_STORE and their settings); needs
+// no sealing key.
 import { randomBytes } from 'node:crypto'
 
 import { createAssetStore, createPublishStore } from '@restro/assets'
@@ -8,9 +9,16 @@ import { createPool } from '@restro/db'
 
 import { ConfigError, loadConfig } from '../config'
 import { createLogger } from '../logger'
-import { backfillVariants } from './backfill'
+import { type BackfillOptions, backfillOptions, backfillVariants } from './backfill'
 
 async function main(): Promise<void> {
+  let options: BackfillOptions
+  try {
+    options = backfillOptions(process.argv.slice(2))
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Unknown argument.')
+    process.exit(1)
+  }
   let config: ReturnType<typeof loadConfig>
   try {
     config = loadConfig()
@@ -26,7 +34,7 @@ async function main(): Promise<void> {
   try {
     const assets = await createAssetStore(config.assets, randomBytes(32).toString('hex'))
     const store = await createPublishStore(config.publish)
-    const summary = await backfillVariants({ pool, assets, store, log })
+    const summary = await backfillVariants({ pool, assets, store, log }, options)
     log.info(summary, 'photo variants backfilled')
     if (summary.failed > 0) process.exitCode = 1
   } finally {

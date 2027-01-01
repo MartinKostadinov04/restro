@@ -88,6 +88,15 @@ The worker's `dev` script loads the root `.env.local` and then `.env.worker.loca
 
 **Adding a job.** Create `apps/worker/src/jobs/<name>.ts` exporting `defineJob({ name, schedule?, handler, options })`, then add it to the list in `apps/worker/src/jobs/index.ts`. Everything else is done for it: the queue `<name>` and its dead-letter queue `<name>.dead` (where a job lands after its last retry), the option updates on every start, the schedule, and a safe error log. The convention is written out at the top of `apps/worker/src/jobs/types.ts`. Database access goes through the scoped helpers of `@restro/db`; handlers log errors as `log.error({ err }, '…')`, which drops query parameters and keeps Postgres's message and code.
 
+**Photo variants.** The `asset-variants` job makes the webp copies of every new photo in the publish store. Two commands make them by hand, with the worker's own environment (on a deployed worker: `node dist/variants/backfill-cli.js`, in `/app/apps/worker`, with the same `--force`):
+
+- `pnpm --filter @restro/worker variants:backfill` makes those of photos that have none recorded.
+- `pnpm --filter @restro/worker variants:backfill --force` makes those of every stored photo again, also where the database says they exist. Use it when the publish folder was wiped, and once for photos stored before #835, whose recorded size was the file's own and not the one shown (a portrait phone photo is often stored sideways).
+
+Both are safe to repeat. A photo that cannot be made does not stop the rest: the last line counts such photos and lists them by id with the reason (`notMade`).
+
+Neither command publishes anything. The rebuilt files are at their old addresses, so guests see them at once; a corrected size is part of the published menu, so **guests get it only with that menu's next publish**. A wiped folder has also lost the published menus themselves, and the command does not make those: publish each menu again.
+
 **Stopping.** SIGTERM and SIGINT stop the worker cleanly: `/health` turns 503, pg-boss stops fetching and gives running jobs 20 seconds, both connection pools close, the process exits 0. A second signal, or a stop that takes longer than 30 seconds, exits 1. The platform's shutdown grace period must be longer than 20 seconds.
 
 **Tests.** Unit tests run anywhere. `apps/worker/tests/worker.integration.test.ts` boots the real worker in the test process against a throw-away database it creates (and drops) through `DATABASE_URL_OWNER`, running `db:migrate` and `db:roles` on it first; it needs the same variables as the `packages/db` tests and is required in CI.
