@@ -179,8 +179,8 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
     ...(providers.size === 0
       ? []
       : [
-          ...createPaymentJobs({ sim: config.sim, providers, receiptSender }),
-          createPaymentRecoveryJob({ sim: config.sim, providers, receiptSender }),
+          ...createPaymentJobs({ sim: config.sim, providers, receiptSender, billIdKey }),
+          createPaymentRecoveryJob({ sim: config.sim, providers, receiptSender, billIdKey }),
           // Restro's own refunds (148): the one job that calls the provider's refund step.
           createPaymentRefundJob({ providers }),
           // A lost notice can't hide a refund: each night is read back once (#503).

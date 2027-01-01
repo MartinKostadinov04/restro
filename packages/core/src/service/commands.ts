@@ -41,6 +41,7 @@ import {
   syncPauseAlerts,
 } from './alerts'
 import { CAPTURE_STOPPED_COMMANDS } from './capture-stopped'
+import { billCloseEnded, paymentBillLeft } from './close-empty-bill'
 import { closeAtClosingHour } from './closing-hour'
 import {
   type CommandDefinition,
@@ -794,6 +795,8 @@ export const SERVICE_COMMANDS = {
   'floor.tables_gone': floorTablesGone(),
   // #74: a reading of the table's bill, which ends the sitting when it shows the bill closed.
   'reading.record': recordReading(),
+  'bill.close_ended': billCloseEnded(),
+  'payment.bill_left': paymentBillLeft(),
   // #77: a sent order's way to the POS: the slot, each state, and the sweep of a dead worker's.
   ...SENT_ORDER_COMMANDS,
   // #79: the breaker pauses a POS connection, probes it and lifts it.

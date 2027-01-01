@@ -77,6 +77,12 @@ export const PAYMENT_LINES_NOT_BACK_KIND = 'payment_lines_not_back'
 export const PAYMENT_CHECK_FAILED_KIND = 'payment_check_failed'
 /** A payment's lines could not be moved back from its payment table (#111). */
 export const PAYMENT_STRANDED_KIND = 'payment_stranded'
+/**
+ * Staff close an empty bill at the till (#1465): its items were paid from the phones, or a stopped
+ * payment left it on its payment table, and Restro can't close it. One per bill, until a person
+ * presses Done.
+ */
+export const BILL_TO_CLOSE_KIND = 'bill_to_close'
 /** A closed bill's card payment could not be captured (#111): the owners are told. */
 export const PAYMENT_CAPTURE_FAILED_KIND = 'payment_capture_failed'
 /**
@@ -373,6 +379,11 @@ export interface KindRule {
    * person closes it, so the day's close leaves it open and a closed venue never drops it.
    */
   readonly untilDone?: boolean
+  /**
+   * Told once, and still only a person's Done closes it: the day's close leaves it open (#1465). It is
+   * never raised a second time, and until it is done a payment table may stay out of use.
+   */
+  readonly keptPastDay?: boolean
 }
 
 const staffPush = (reminder: ReceiverRule['reminder'] = null): ReceiverRule => ({
@@ -574,6 +585,15 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     venueTelegram: venueGroup,
     closesByAnswer: true,
+  },
+  // A task at the till, not money at risk (#1465): told once to who answers alerts and never repeated.
+  // The last guests pay as the venue closes, so it is told outside service hours too.
+  [BILL_TO_CLOSE_KIND]: {
+    ...NOBODY,
+    push: staffPush(),
+    venueTelegram: venueGroup,
+    outsideServiceHours: true,
+    keptPastDay: true,
   },
   // Tonight is told about stock (#80); a phone is not.
   [OUT_OF_STOCK_KIND]: NOBODY,

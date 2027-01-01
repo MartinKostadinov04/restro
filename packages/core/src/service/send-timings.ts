@@ -65,3 +65,12 @@ export function slotLeaseSeconds(timings: ServiceTimings = SERVICE_TIMINGS): Slo
     checking: seconds(timings.readBackWindowMs + read),
   }
 }
+
+/**
+ * How long the table's slot is held while Restro asks the POS to close an emptied bill (#1465): longer
+ * than the wait for the POS's turn and the call's own time limit together. Were it shorter, an order or
+ * a payment could write to the table while the call is still in the air.
+ */
+export function closeLeaseSeconds(timings: ServiceTimings = SERVICE_TIMINGS): number {
+  return Math.ceil((BUDGET_WAIT_MS + timings.writeTimeoutMs + LEASE_MARGIN_MS) / 1_000)
+}

@@ -7,7 +7,7 @@
 // - Stored (`StoredBill`): the reading plus our ids and the line's name from our own item. The
 //   POS's references, its own text for a line and Restro's reference read back are *backend*:
 //   they stay in the row for the send's choice of bill (D115, D124 §2, §3) and for part 2's
-//   picks, and never leave it.
+//   picks, and never leave it. So does `closing`: what closing an emptied bill remembers (#1465).
 // - Shown (`BillView`): our ids, our name (null = "Other item", worded by the shell), the decimal
 //   quantity and the POS's own signed amounts. A discount or a free line shows as the POS gives
 //   it, and nothing marks a line as "from your phones".
@@ -15,8 +15,8 @@
 //   `HMAC-SHA256(key, kind ‖ tenant ‖ POS row)`, so they are the same at every reading and say
 //   nothing about the POS's ids without the key (`BILL_ID_KEY`, the worker's).
 // - The end: a sitting ends when a complete reading shows its POS bills gone or empty after they
-//   held lines, unless its lines sit on a payment table (`sittingEndsByReading`). A partial
-//   reading concludes nothing (rule 6).
+//   held lines, unless its lines sit on a payment table or the visit still waits for an emptied bill
+//   to be closed (`sittingEndsByReading`). A partial reading concludes nothing (rule 6).
 
 import { createHmac } from 'node:crypto'
 
@@ -131,11 +131,27 @@ export const StoredBillLineSchema = ReadLineSchema.extend({
 })
 export type StoredBillLine = z.output<typeof StoredBillLineSchema>
 
+/**
+ * *Backend*: what closing an emptied bill needs to remember of it between two readings (#1465,
+ * `emptied-bill.ts`): which lines of this very bill payments took, how often it was
+ * tried, and whether staff were asked. The last two start over when the bill holds a line again.
+ */
+export const StoredBillClosingSchema = z.strictObject({
+  /** The POS's references of the lines payments took from this bill in this visit. */
+  taken: z.array(PosIdSchema),
+  /** Tries to close it since it last held a line, or readings that still showed it open. */
+  tries: z.int().nonnegative(),
+  /** Staff were asked to close it since it last held a line. */
+  asked: z.boolean(),
+})
+
 /** One POS bill as `bill_readings.bills` keeps it. */
 export const StoredBillSchema = ReadBillSchema.extend({
   id: idSchema('rd'),
   currency: CurrencySchema,
   lines: z.array(StoredBillLineSchema),
+  /** Absent on a bill no payment touched. No phone or staff view carries it (rule 3). */
+  closing: StoredBillClosingSchema.optional(),
 })
 export type StoredBill = z.output<typeof StoredBillSchema>
 
@@ -327,6 +343,7 @@ export function billBackendValues(bills: readonly StoredBill[]): Set<string> {
   const shown = new Set<string>()
   for (const bill of bills) {
     backend.add(bill.pos)
+    for (const taken of bill.closing?.taken ?? []) backend.add(taken)
     shown.add(bill.currency)
     for (const line of bill.lines) {
       backend.add(line.pos)
@@ -377,14 +394,20 @@ export interface EndFacts {
   readonly bills: readonly { readonly lines: readonly unknown[] }[]
   /** Some of the sitting's lines sit on a payment table (part 2): the payment is not done. */
   readonly onPaymentTable: boolean
+  /**
+   * The visit waits for a bill Restro is to close, or for an order that waited through that close
+   * (#1465, `emptied-bill.ts`).
+   */
+  readonly held?: boolean
 }
 
 /**
  * True when the reading ends the sitting: complete, the bills held lines before, every POS bill
- * is gone or empty now, and nothing of the table sits on a payment table.
+ * is gone or empty now, nothing of the table sits on a payment table, and nothing holds the visit.
  */
 export function sittingEndsByReading(facts: EndFacts): boolean {
-  if (!facts.complete || !facts.hadBillLines || facts.onPaymentTable) return false
+  if (!facts.complete || !facts.hadBillLines || facts.onPaymentTable || facts.held === true)
+    return false
   return facts.bills.every((bill) => bill.lines.length === 0)
 }
 

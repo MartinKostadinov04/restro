@@ -574,10 +574,14 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         [id],
       )
     )[0]
+  // A move back's `attempting` row also names the bill it empties (#1465): left out here, so that a
+  // move back reads the same everywhere below.
   const steps = async (id: string) =>
     (
       await query<{ step: string; outcome: string; answer: string | null }>(
-        `select step, outcome, answer from restro.payment_steps where payment_id = $1 order by seq`,
+        `select step, outcome,
+                case when step = 'undoIsolate' and outcome = 'attempting' then null else answer end as answer
+           from restro.payment_steps where payment_id = $1 order by seq`,
         [id],
       )
     ).map((row) => `${row.step}:${row.outcome}${row.answer === null ? '' : `:${row.answer}`}`)

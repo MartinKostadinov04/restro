@@ -24,7 +24,8 @@
 // and one `alert.cleared` Log line, so nobody presses Done on yesterday's alerts and the next night
 // starts clean. Not cleared: an alert that ends by itself (a pause, `closesItself`), one only an
 // answer closes (the payment questions a card hold waits on, `closesByAnswer`), a money alert, which
-// repeats until a person closes it (`untilDone`, D122 §7), and Restro's own (`audience = 'restro'`).
+// repeats until a person closes it (`untilDone`, D122 §7), an empty bill left to staff
+// (`keptPastDay`, #1465), and Restro's own (`audience = 'restro'`).
 // A close that is refused clears nothing.
 //
 // Locks, in the fixed order: the day's sittings (by table), its sent orders, the alerts to clear,
@@ -331,7 +332,12 @@ async function lockAlertsToClear(stx: ServiceTx, day: string) {
     open
       .filter((row) => {
         const rule = ruleOf(row.kind, 'venue')
-        return !rule.closesItself && !rule.closesByAnswer && rule.untilDone !== true
+        return (
+          !rule.closesItself &&
+          !rule.closesByAnswer &&
+          rule.untilDone !== true &&
+          rule.keptPastDay !== true
+        )
       })
       .map((row) => row.id),
   )

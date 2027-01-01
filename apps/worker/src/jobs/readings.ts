@@ -20,6 +20,9 @@
 // - Only a table with an open sitting is read: the bill is the sitting's.
 // - Only a table the POS still lists is read: a place the floor read marked `missing` (or one
 //   `deleted`) is not asked for (#941). The floor read's own table pause tells staff about it.
+// - Where the reading says an empty bill whose items were paid from the phones is to be closed
+//   (#1465, D221), this job makes the call (`close-empty-bill.ts`), at most one a run, and reads the
+//   table again at once: that reading, not the POS's answer, says what became of the bill.
 // - A `sim` instance is refused in production before its host is asked. The web app never calls
 //   a POS; this job is the only reader of a table's bills.
 
@@ -31,13 +34,21 @@ import {
   prepareJob,
   type Reading,
   readingSchema,
-  type ServiceReader,
+  type ServiceConnector,
+  type ServiceTimings,
   type TableBills,
   TableBillsSchema,
   type TableReadJob,
   TableReadJobSchema,
 } from '@restro/core'
-import { applyService, type FailureFields, type TableReading } from '@restro/core/service'
+import {
+  applyService,
+  billIdOf,
+  emptiedBillCloses,
+  type FailureFields,
+  type TableReading,
+  wantsFreshReading,
+} from '@restro/core/service'
 import {
   authOrganization,
   billReadings,
@@ -62,9 +73,17 @@ import {
   serviceContext,
 } from '../service-connectors'
 import { type ConnectionBreakers, SHARED_BREAKERS } from './breaker'
+import { closeEmptiedBill } from './close-empty-bill'
+import { probeConnection } from './connection'
 import { failureOfError, readingFailure } from './connection-failure'
 import { connectionPaused, type InstanceBudgets, SHARED_BUDGETS } from './floor'
-import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from './types'
+import {
+  defineJob,
+  defineQueue,
+  type JobDefinition,
+  type JobQueue,
+  type WorkerContext,
+} from './types'
 
 /** The connector kinds whose tables this worker reads. */
 const READING_KINDS = ['sim'] as const
@@ -102,6 +121,8 @@ export interface ReadingEnvironment {
   readonly pool: DbPool
   readonly log: Logger
   readonly now: () => Date
+  /** Sends the order that waited while a bill was being closed, and queues the breaker's probe. */
+  readonly queue?: JobQueue | undefined
 }
 
 export interface ReadingJobDeps {
@@ -114,6 +135,8 @@ export interface ReadingJobDeps {
   readonly readingBudgets?: ReadingBudgets
   /** Builds the connector of an instance; tests pass their own. */
   readonly connectorFor?: typeof serviceConnectorFor
+  /** The time limits of a write; tests pass their own. */
+  readonly timings?: ServiceTimings
 }
 
 /** What one table read did. */
@@ -132,7 +155,10 @@ export type ReadingOutcome =
   /** The reading could not be recorded (the service path refused it). */
   | { readonly kind: 'failed'; readonly reason: string }
 
-/** Reads one table's POS bills and records the reading. Never throws for what a POS causes. */
+/**
+ * Reads one table's POS bills and records the reading; closes an emptied, paid bill where the reading
+ * says so, and reads again. Never throws for what a POS causes.
+ */
 export async function readTableOf(
   env: ReadingEnvironment,
   payload: TableReadJob,
@@ -167,7 +193,7 @@ export async function readTableOf(
   }
   const integrationId = integration.id
 
-  let connector: ServiceReader
+  let connector: ServiceConnector
   try {
     if (integration.kind === 'sim') assertSimAllowed(deps.sim)
     connector = (deps.connectorFor ?? serviceConnectorFor)(integration, deps.sim)
@@ -192,58 +218,113 @@ export async function readTableOf(
     return { kind: 'skipped', reason: "the instance's reading budget is spent" }
   }
 
+  const breakers = deps.breakers ?? SHARED_BREAKERS
+  const connection = { tenantId, integrationId }
   const budget = budgets.forInstance(integrationId)
-  const context = serviceContext(now, budgets.paceOf(integrationId, connector))
+  const context = serviceContext(
+    now,
+    budgets.paceOf(integrationId, connector),
+    ...(deps.timings === undefined ? [] : [deps.timings]),
+  )
   const table = posRef(found.place.placeId)
-  let reading: TableReading
-  let failure: FailureFields | undefined
-  const started = Date.now()
-  try {
-    const answer = await budget.run(() => connector.readTable(context, table))
-    const parsed = readingSchema(TableBillsSchema).safeParse(answer)
-    if (parsed.success && !parsed.data.complete && parsed.data.busy === true) {
-      return { kind: 'skipped', reason: 'the POS was busy' }
-    }
-    reading = parsed.success
-      ? toTableReading(parsed.data)
-      : { complete: false, reason: 'the reading did not have the expected shape' }
-    if (!reading.complete) failure = readingFailure(parsed.success, Date.now() - started)
-  } catch (error) {
-    log.warn({ integrationId, tableId, err: error }, 'the table could not be read')
-    reading = { complete: false, reason: 'the table could not be read' }
-    failure = failureOfError(error, Date.now() - started)
-  }
-  await (deps.breakers ?? SHARED_BREAKERS).record(
-    env,
-    { tenantId, integrationId },
-    { kind: 'call', ok: reading.complete, failure },
-  )
+  const closes = emptiedBillCloses(connector.capabilities)
 
-  const { result } = await applyService(
-    pool,
-    { type: 'reading.record', tableId, reading },
-    {
-      tenantId,
-      venueId,
-      origin: 'worker',
-      actor: { kind: 'integration', integrationId },
-      jobId: `table-read-${randomUUID()}`,
-    },
-    { billIdKey: deps.billIdKey },
-  )
-  if (result.status === 'refused') {
-    log.warn({ code: result.code, tableId }, 'a reading was refused')
-    return { kind: 'failed', reason: `refused: ${result.code}` }
+  /** One reading of the table, recorded. `mayClose`: this run can still make the call it asks for. */
+  const readOnce = async (
+    mayClose: boolean,
+  ): Promise<{
+    readonly outcome: ReadingOutcome
+    readonly close: Parameters<typeof closeEmptiedBill>[2] | null
+  }> => {
+    const only = (outcome: ReadingOutcome) => ({ outcome, close: null })
+    let reading: TableReading
+    let failure: FailureFields | undefined
+    const started = Date.now()
+    const askedAt = now()
+    try {
+      const answer = await budget.run(() => connector.readTable(context, table))
+      const parsed = readingSchema(TableBillsSchema).safeParse(answer)
+      if (parsed.success && !parsed.data.complete && parsed.data.busy === true) {
+        return only({ kind: 'skipped', reason: 'the POS was busy' })
+      }
+      reading = parsed.success
+        ? toTableReading(parsed.data)
+        : { complete: false, reason: 'the reading did not have the expected shape' }
+      if (!reading.complete) failure = readingFailure(parsed.success, Date.now() - started)
+    } catch (error) {
+      log.warn({ integrationId, tableId, err: error }, 'the table could not be read')
+      reading = { complete: false, reason: 'the table could not be read' }
+      failure = failureOfError(error, Date.now() - started)
+    }
+    await breakers.record(env, connection, { kind: 'call', ok: reading.complete, failure })
+
+    let start = false
+    if (
+      mayClose &&
+      closes === 'by_call' &&
+      reading.complete &&
+      reading.bills.some((bill) => bill.lines.length === 0)
+    ) {
+      // After a write that timed out, a good probe comes first, as before an order.
+      start =
+        (await breakers.gate(env, connection)) !== 'hold' ||
+        (await probeConnection(env, connection, connector, { budgets, breakers })) === 'good'
+      // A reading that waited too long, for the probe or for its turn, closes nothing.
+      if (wantsFreshReading(askedAt, now())) start = false
+    }
+
+    const { result } = await applyService(
+      pool,
+      { type: 'reading.record', tableId, reading, emptied: { closes, start } },
+      {
+        tenantId,
+        venueId,
+        origin: 'worker',
+        actor: { kind: 'integration', integrationId },
+        jobId: `table-read-${randomUUID()}`,
+      },
+      { billIdKey: deps.billIdKey },
+    )
+    if (result.status === 'refused') {
+      log.warn({ code: result.code, tableId }, 'a reading was refused')
+      return only({ kind: 'failed', reason: `refused: ${result.code}` })
+    }
+    const { details } = result
+    if (details.recorded !== true) {
+      return only({ kind: 'skipped', reason: 'the table is not open for phones' })
+    }
+    const outcome: ReadingOutcome = {
+      kind: 'recorded',
+      complete: reading.complete,
+      ended: details.ended === true,
+      reason: reading.complete ? null : reading.reason,
+    }
+    const { closeBill, closePayment, closeFence } = details
+    const bill = reading.complete
+      ? reading.bills.find((one) => billIdOf(deps.billIdKey, tenantId, one.pos) === closeBill)
+      : undefined
+    if (bill === undefined || typeof closePayment !== 'string' || typeof closeFence !== 'number') {
+      return only(outcome)
+    }
+    return {
+      outcome,
+      close: { bill: posRef(bill.pos), table, paymentId: closePayment, fence: closeFence },
+    }
   }
-  if (result.details.recorded !== true) {
-    return { kind: 'skipped', reason: 'the table is not open for phones' }
-  }
-  return {
-    kind: 'recorded',
-    complete: reading.complete,
-    ended: result.details.ended === true,
-    reason: reading.complete ? null : reading.reason,
-  }
+
+  const first = await readOnce(true)
+  if (first.close === null) return first.outcome
+  await closeEmptiedBill(env, payload, first.close, {
+    connector,
+    context,
+    budget,
+    breakers,
+    integrationId,
+    ...(deps.timings === undefined ? {} : { timings: deps.timings }),
+  })
+  // Whatever the POS answered, the table is read again now, without the gap between two readings.
+  const { outcome } = await readOnce(false)
+  return outcome.kind === 'recorded' ? outcome : first.outcome
 }
 
 /**
@@ -363,7 +444,7 @@ export function createReadingJobs(deps: ReadingJobDeps): JobDefinition[] {
         if (!parsed.success)
           throw new Error(`the ${JOB_NAMES.tableRead} job has an invalid payload`)
         const outcome = await readTableOf(
-          { pool: context.pool, log: context.log, now: context.now },
+          { pool: context.pool, log: context.log, now: context.now, queue: context.queue },
           parsed.data,
           deps,
         )
