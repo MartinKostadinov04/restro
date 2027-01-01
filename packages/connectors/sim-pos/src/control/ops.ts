@@ -88,6 +88,14 @@ const Picks = z.preprocess(
       : value,
   z.array(Text).min(1),
 )
+/** Cents, given as a number or as the text a form or the command line sends. */
+const Cents = z.union([
+  z.int().nonnegative(),
+  z
+    .string()
+    .regex(/^\d{1,9}$/)
+    .transform(Number),
+])
 /** A flag as JSON (true) or as a command line gives it ("true"). */
 const Flag = z.union([
   z.boolean(),
@@ -282,6 +290,26 @@ export const WAITER_OPS: readonly WaiterOp[] = [
     run(engine, args) {
       engine.waiter.markSoldOut(args.article, args.soldOut ?? true)
       return { article: args.article, soldOut: args.soldOut ?? true }
+    },
+  }),
+  define({
+    name: 'price',
+    summary: 'Changes what an article costs at the POS, in cents. No menu is read.',
+    params: [param('article', 'the article id'), param('priceMinor', 'the new price in cents')],
+    schema: z.strictObject({ article: Text, priceMinor: Cents }),
+    run(engine, args) {
+      engine.waiter.setPrice(args.article, args.priceMinor)
+      return { article: args.article, priceMinor: args.priceMinor }
+    },
+  }),
+  define({
+    name: 'option-price',
+    summary: 'Changes what an option adds to a price at the POS, in cents. No menu is read.',
+    params: [param('option', 'the option id'), param('priceMinor', 'the new price in cents')],
+    schema: z.strictObject({ option: Text, priceMinor: Cents }),
+    run(engine, args) {
+      engine.waiter.setOptionPrice(args.option, args.priceMinor)
+      return { option: args.option, priceMinor: args.priceMinor }
     },
   }),
   define({

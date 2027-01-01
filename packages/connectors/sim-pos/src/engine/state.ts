@@ -30,7 +30,8 @@ export interface SimTable {
 export interface SimArticle {
   readonly id: string
   readonly name: string
-  readonly priceMinor: number
+  /** What one costs now; the venue may change it at any time (`setPrice`). */
+  priceMinor: number
   soldOut: boolean
   /** The tip article, usable only with `tipAsLine` (Q41). */
   readonly tip: boolean
@@ -39,6 +40,15 @@ export interface SimArticle {
    * its own POS: sold only in a sale with no table, with an amount of its own (`prepaymentSale`).
    */
   readonly partPayment?: boolean
+}
+
+/**
+ * What an option adds to an item's price now (D222, #1482). Only the price read answers it: a row
+ * is charged at its article's price alone, as it always was.
+ */
+export interface SimOption {
+  readonly id: string
+  priceMinor: number
 }
 
 export interface SimPaymentType {
@@ -126,6 +136,7 @@ export interface SimState {
   readonly bars: SimBar[]
   readonly tables: SimTable[]
   readonly articles: SimArticle[]
+  readonly options: SimOption[]
   readonly paymentTypes: SimPaymentType[]
   bills: SimBill[]
   tickets: SimTicket[]

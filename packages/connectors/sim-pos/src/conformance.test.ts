@@ -13,6 +13,7 @@ import { afterAll, beforeAll } from 'vitest'
 import { fetchTransport } from './client'
 import { ManualClock } from './engine/clock'
 import { SimEngine } from './engine/engine'
+import { DEFAULT_SCENARIO, type SimScenario } from './engine/scenario'
 import { PROFILE_NAMES, type SimSwitches, switchesOf } from './switches'
 import { inProcessTransport, simPosHandlers, simPosHarness } from './testing'
 
@@ -81,7 +82,24 @@ const appClosesOverHttp = {
   base: 'http://pilot-closes.sim-pos.localhost',
   ...engineOf('pilot', appClosesSwitches),
 }
+// What articles and options cost now (Q43, D222, #1482): the profiles declare it no more than D221's.
+const PRICED: SimScenario = {
+  ...DEFAULT_SCENARIO,
+  options: [
+    { id: 'large', priceMinor: 150 },
+    { id: '501', priceMinor: 0 },
+  ],
+}
+const pricesOf = () => {
+  const clock = new ManualClock()
+  const switches = switchesOf('pilot', { readsCurrentPrices: true })
+  // One price a page, so that a reading of several is a list of pages (rule 6).
+  return { clock, engine: new SimEngine({ switches, scenario: PRICED, clock, pageSize: 1 }) }
+}
+const pricesInProcess = pricesOf()
+const pricesOverHttp = { base: 'http://pilot-prices.sim-pos.localhost', ...pricesOf() }
 const server = setupServer(
+  ...simPosHandlers(pricesOverHttp.engine, pricesOverHttp.base),
   ...overHttp.flatMap(({ engine, base }) => simPosHandlers(engine, base)),
   ...simPosHandlers(tipOverHttp.engine, tipOverHttp.base),
   ...simPosHandlers(fileOverHttp.engine, fileOverHttp.base),
@@ -194,7 +212,25 @@ serviceConnectorSuite(
   }),
 )
 
+serviceConnectorSuite(
+  simPosHarness({
+    name: 'sim-pos pilot that reads current prices, in process',
+    engine: pricesInProcess.engine,
+    clock: pricesInProcess.clock,
+    transport: inProcessTransport(pricesInProcess.engine),
+  }),
+)
+serviceConnectorSuite(
+  simPosHarness({
+    name: 'sim-pos pilot that reads current prices, over HTTP',
+    engine: pricesOverHttp.engine,
+    clock: pricesOverHttp.clock,
+    transport: fetchTransport(pricesOverHttp.base, { env: 'test' }),
+  }),
+)
+
 const wide = engineOf('pilot', {
+  readsCurrentPrices: true,
   billsPerTable: 'several',
   firstItemsOpenBill: true,
   lineShowsWhoAndWhen: true,

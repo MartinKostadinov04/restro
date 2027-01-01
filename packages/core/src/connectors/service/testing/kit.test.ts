@@ -27,8 +27,8 @@ import {
   tipRetryCheck,
   writeTimeoutCheck,
 } from './checks-write'
-import { KIT_TIMINGS } from './harness'
 import { posIdLeaks, waiterActionProblems } from './guard'
+import { KIT_TIMINGS } from './harness'
 import { serviceConnectorSuite } from './suite'
 import {
   TOY_CAPABILITIES,

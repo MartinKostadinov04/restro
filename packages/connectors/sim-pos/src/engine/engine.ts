@@ -342,6 +342,7 @@ export class SimEngine {
       bars: scenario.bars.map((bar) => ({ ...bar })),
       tables: scenario.tables.map((table) => ({ ...table })),
       articles: scenario.articles.map((article) => ({ ...article, soldOut: false })),
+      options: (scenario.options ?? []).map((option) => ({ ...option })),
       paymentTypes: scenario.paymentTypes.map((type) => ({ ...type })),
       bills: [],
       tickets: [],
@@ -418,6 +419,22 @@ export class SimEngine {
           this.state.bars
             .filter((bar) => login.bars.length === 0 || login.bars.includes(bar.id))
             .map((bar) => ({ id: bar.id, name: bar.name })),
+          call.page,
+          mods,
+        )
+      case 'listPrices':
+        if (!this.switches.readsCurrentPrices) {
+          throw new UndefinedBehaviour('reading the current prices', 'Q43')
+        }
+        return this.#page(
+          [
+            ...this.state.articles
+              .filter((article) => call.articles.includes(article.id))
+              .map(({ id, priceMinor }) => ({ kind: 'article', id, price: priceMinor })),
+            ...this.state.options
+              .filter((option) => call.options.includes(option.id))
+              .map(({ id, priceMinor }) => ({ kind: 'option', id, price: priceMinor })),
+          ],
           call.page,
           mods,
         )
@@ -1466,6 +1483,20 @@ export class SimWaiter {
     const found = this.#engine.state.articles.find((a) => a.id === article)
     if (found === undefined) throw new SimSetupError(`no article ${article}`)
     found.soldOut = soldOut
+  }
+
+  /** The venue changes an article's price at the POS; rows already on a bill keep theirs. */
+  setPrice(article: string, priceMinor: number): void {
+    const found = this.#engine.state.articles.find((a) => a.id === article)
+    if (found === undefined) throw new SimSetupError(`no article ${article}`)
+    found.priceMinor = priceMinor
+  }
+
+  /** The venue changes what an option adds to the price. */
+  setOptionPrice(option: string, priceMinor: number): void {
+    const found = this.#engine.state.options.find((o) => o.id === option)
+    if (found === undefined) throw new SimSetupError(`no option ${option}`)
+    found.priceMinor = priceMinor
   }
 
   /** Every call of the login fails until it is back (connection pauses, D122 §6). */

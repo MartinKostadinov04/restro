@@ -104,6 +104,7 @@ export function simPosHarness(options: SimHarnessOptions): WriteHarness {
       stallNextWrite: () =>
         engine.faults.add({ on: 'write', times: 1, fault: { kind: 'landsThenHangs' } }),
     },
+    ...(capabilities.currentPrices ? { prices: expectedPrices(engine) } : {}),
     table: { ref: posRef(READ_TABLE), expected: expectedReading(engine, login.id) },
     writeModule: write,
     waiterActions: SIM_WAITER_ACTIONS,
@@ -186,6 +187,25 @@ function billOf(engine: SimEngine, bill: SimBill, restroLogin: string): PosBill 
         restroRef: capabilities.ownLineReference ? row.ref : null,
       })),
   }
+}
+
+/** What asking for three articles and every option must give: the engine's own prices. */
+function expectedPrices(engine: SimEngine): NonNullable<WriteHarness['prices']> {
+  const expected = {
+    items: engine.state.articles
+      .filter((article) => !article.tip && article.partPayment !== true)
+      .slice(0, 3)
+      .map(({ id, priceMinor }) => ({ item: posRef(id), priceMinor })),
+    options: engine.state.options.map(({ id, priceMinor }) => ({
+      option: posRef(id),
+      priceMinor,
+    })),
+  }
+  const asked = {
+    items: expected.items.map(({ item }) => item),
+    options: expected.options.map(({ option }) => option),
+  }
+  return { asked, expected }
 }
 
 /** What reading the kit's table must give: the engine's own state, through the declaration. */

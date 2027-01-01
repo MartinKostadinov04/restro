@@ -10,7 +10,7 @@ import { z } from 'zod'
 
 import { addMinor, CurrencySchema, MoneyError } from '../../money'
 import { DecimalQuantitySchema } from '../../quantity'
-import { PosRefSchema } from './pos-ref'
+import { type PosRef, PosRefSchema } from './pos-ref'
 
 // ---------------------------------------------------------------------------------------------
 // Values

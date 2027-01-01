@@ -17,10 +17,10 @@ import { type PosRef, posRef } from '../pos-ref'
 import {
   type BillAsRead,
   type BillLine,
-  type CurrentPrices,
-  type CurrentPricesRequest,
   billAsReadOf,
   type CloseEmptyBillRequest,
+  type CurrentPrices,
+  type CurrentPricesRequest,
   closeAdvanceRefusal,
   closeAsReadRefusal,
   closePaymentsRefusal,
