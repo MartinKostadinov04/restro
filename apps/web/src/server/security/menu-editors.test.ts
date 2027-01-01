@@ -190,6 +190,24 @@ describe.skipIf(!hasDatabase)('who edits the menu (as restro_app; RR-70)', () =>
     }, 60_000)
   }
 
+  it.each([
+    ['menu.fill_from_file', 415],
+    ['menu.item_name', 403],
+  ] as const)(
+    'a person holding only %s: the photo upload answers %i',
+    async (key, status) => {
+      const org = await orgWith('manager')
+      await owner.query('update restro.roles set permissions = $2, kind = null where id = $1', [
+        org.venues[0].role,
+        ['menu.see', key],
+      ])
+      as(org, 'manager')
+      // 415: past the permission's door, and the ten bytes are no picture.
+      expect((await upload(photo())).status).toBe(status)
+    },
+    60_000,
+  )
+
   it('manager: marks nothing sold out at a venue where they hold no role', async () => {
     const org = await orgWith('manager')
     as(org, 'manager')

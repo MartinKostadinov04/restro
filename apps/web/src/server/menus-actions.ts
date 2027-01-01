@@ -1,9 +1,9 @@
 'use server'
 
 // The venue's menus in Settings › General (brief S4; D88, D90, D91; adjustments M1): thin server
-// actions over core's menu writers, in the shape of the venue actions (venues-actions.ts): Zod
-// first, then `requireTenant()` (the tenant is the person's organisation, never the request's),
-// then the role (owners and admins, `canManageIntegration`), then the writer. A writer's refusal
+// actions over core's menu writers: Zod
+// first (the tenant is the person's organisation, never the request's),
+// then the writer. Each is made with `action()` and names its own permission (D212). A writer's refusal
 // comes back as its own code (`till_venue`: a POS venue's menus are the till's, D88: no add,
 // delete, restore or import there; `menu_live`: the live menu is not binned).
 //
@@ -12,7 +12,6 @@
 
 import {
   idSchema,
-  isId,
   JOB_NAMES,
   type JobPayload,
   MAX_MENU_NAME_LENGTH,
@@ -31,17 +30,14 @@ import {
   setLiveMenu,
 } from '@restro/core/apply'
 import { z } from 'zod'
+import { action, type Person, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
-import { menuReadsOf } from './composer/access'
 import { getPool } from './db'
 import { enqueueJobIn } from './jobs'
 import { logError } from './log'
 import { copyAuthorityOf, placeAuthorityOf, refusedPermission } from './menu-authority'
 import { type PersonRecord, personRecord } from './restro-record'
-import { canManageIntegration } from './roles'
-import { requireTenant } from './session'
 import type { SignIn } from './staff/acting'
-import { onSharedDevice } from './staff/shared-device'
 import { listVenues, venueHasTill } from './venues'
 
 /** What every menu action answers. */
@@ -62,26 +58,40 @@ const menuName = z.string().max(MAX_MENU_NAME_LENGTH * 4)
 type Failure = Extract<MenuActionResult, { ok: false }>
 type Success = Extract<MenuActionResult, { ok: true }>
 
-/** Runs one writer for the signed-in person's organisation, if their role may manage menus. */
+/** The signed-in person a menu writer runs for. */
+type SignInOf = SignIn & { readonly signedInAt: Date }
+
+const signInOf = ({ organization, user, sessionId, signedInAt }: Person): SignInOf => ({
+  tenantId: organization.id,
+  userId: user.id,
+  sessionId,
+  signedInAt,
+})
+
+function refused(why: readonly Refusal[]): Failure {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return { ok: false, error: 'invalid' }
+  if (why.every((reason) => reason === 'venue_missing')) {
+    return { ok: false, error: 'unknown_venue' }
+  }
+  return { ok: false, error: 'not_allowed' }
+}
+
+/** Runs one writer for the signed-in person's organisation. */
 async function run<T extends { readonly ok: true }>(
+  person: Person,
   label: string,
   revalidate: string,
   write: (
     tenantId: string,
     record: PersonRecord,
-    role: string,
-    signIn: SignIn & { readonly signedInAt: Date },
+    signIn: SignInOf,
   ) => Promise<T | { readonly ok: false; readonly error: MenuWriteError }>,
 ): Promise<T | Failure> {
   try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
-    }
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId, signedInAt }
+    const signIn = signInOf(person)
     const record = await personRecord(signIn)
-    const result = await write(organization.id, record, organization.role, signIn)
+    const result = await write(signIn.tenantId, record, signIn)
     if (!result.ok) return { ok: false, error: result.error }
     revalidateVenueScreens(revalidate)
     return result
@@ -103,38 +113,62 @@ const summary = <R extends { readonly ok: true; readonly menu: MenuSummary }>(re
 const CreateInput = z.strictObject({ venueId, name: menuName.optional() })
 
 /** Adds a menu to a hand-made venue (D88); the venue's first menu becomes its live one. */
-export async function createMenuAction(input: unknown): Promise<MenuActionResult> {
-  const parsed = CreateInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId: venue, name } = parsed.data
-  return run<Success>('menu_create_failed', venue, async (_tenantId, { trace }, _role, signIn) => {
-    const result = await createMenu(
-      getPool(),
-      await placeAuthorityOf({ ...signIn, venueId: venue }),
-      { venueId: venue, name: name ?? null },
-      trace,
+export const createMenuAction = action(
+  {
+    permission: 'menu.menu_edit',
+    input: CreateInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'menu_create_failed',
+  },
+  async ({ input, person }): Promise<MenuActionResult> => {
+    const { venueId: venue, name } = input
+    return run<Success>(
+      person,
+      'menu_create_failed',
+      venue,
+      async (_tenantId, { trace }, signIn) => {
+        const result = await createMenu(
+          getPool(),
+          await placeAuthorityOf({ ...signIn, venueId: venue }),
+          { venueId: venue, name: name ?? null },
+          trace,
+        )
+        return result.ok ? summary(result) : result
+      },
     )
-    return result.ok ? summary(result) : result
-  })
-}
+  },
+)
 
 const RenameInput = z.strictObject({ venueId, menuId, name: menuName })
 
 /** Sets a menu's header name (blank = the venue's name). */
-export async function renameMenuAction(input: unknown): Promise<MenuActionResult> {
-  const parsed = RenameInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId: venue, menuId: menu, name } = parsed.data
-  return run<Success>('menu_rename_failed', venue, async (_tenantId, { trace }, _role, signIn) => {
-    const result = await renameMenu(
-      getPool(),
-      await placeAuthorityOf({ ...signIn, venueId: venue }),
-      { venueId: venue, menuId: menu, name },
-      trace,
+export const renameMenuAction = action(
+  {
+    permission: 'menu.menu_edit',
+    input: RenameInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'menu_rename_failed',
+  },
+  async ({ input, person }): Promise<MenuActionResult> => {
+    const { venueId: venue, menuId: menu, name } = input
+    return run<Success>(
+      person,
+      'menu_rename_failed',
+      venue,
+      async (_tenantId, { trace }, signIn) => {
+        const result = await renameMenu(
+          getPool(),
+          await placeAuthorityOf({ ...signIn, venueId: venue }),
+          { venueId: venue, menuId: menu, name },
+          trace,
+        )
+        return result.ok ? summary(result) : result
+      },
     )
-    return result.ok ? summary(result) : result
-  })
-}
+  },
+)
 
 const MoveInput = z.strictObject({
   venueId,
@@ -143,54 +177,85 @@ const MoveInput = z.strictObject({
 })
 
 /** Moves a menu in the venue's order: to the end, or just before another menu. */
-export async function moveMenuAction(input: unknown): Promise<MenuActionResult> {
-  const parsed = MoveInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId: venue, menuId: menu, position } = parsed.data
-  return run<Success>('menu_move_failed', venue, async (_tenantId, { trace }, _role, signIn) => {
-    const result = await moveMenu(
-      getPool(),
-      await placeAuthorityOf({ ...signIn, venueId: venue }),
-      { venueId: venue, menuId: menu, position },
-      trace,
-    )
-    return result.ok ? summary(result) : result
-  })
-}
+export const moveMenuAction = action(
+  {
+    permission: 'menu.menu_edit',
+    input: MoveInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'menu_move_failed',
+  },
+  async ({ input, person }): Promise<MenuActionResult> => {
+    const { venueId: venue, menuId: menu, position } = input
+    return run<Success>(person, 'menu_move_failed', venue, async (_tenantId, { trace }, signIn) => {
+      const result = await moveMenu(
+        getPool(),
+        await placeAuthorityOf({ ...signIn, venueId: venue }),
+        { venueId: venue, menuId: menu, position },
+        trace,
+      )
+      return result.ok ? summary(result) : result
+    })
+  },
+)
 
 const MenuInput = z.strictObject({ venueId, menuId })
 
 /** Moves a hand-made venue's menu to the bin (D91); the live menu is refused (`menu_live`). */
-export async function deleteMenuAction(input: unknown): Promise<MenuActionResult> {
-  const parsed = MenuInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId: venue, menuId: menu } = parsed.data
-  return run<Success>('menu_delete_failed', venue, async (_tenantId, { trace }, _role, signIn) => {
-    const result = await deleteMenu(
-      getPool(),
-      await placeAuthorityOf({ ...signIn, venueId: venue }),
-      { venueId: venue, menuId: menu },
-      trace,
+export const deleteMenuAction = action(
+  {
+    permission: 'menu.menu_delete',
+    input: MenuInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'menu_delete_failed',
+  },
+  async ({ input, person }): Promise<MenuActionResult> => {
+    const { venueId: venue, menuId: menu } = input
+    return run<Success>(
+      person,
+      'menu_delete_failed',
+      venue,
+      async (_tenantId, { trace }, signIn) => {
+        const result = await deleteMenu(
+          getPool(),
+          await placeAuthorityOf({ ...signIn, venueId: venue }),
+          { venueId: venue, menuId: menu },
+          trace,
+        )
+        return result.ok ? summary(result) : result
+      },
     )
-    return result.ok ? summary(result) : result
-  })
-}
+  },
+)
 
 /** Brings a binned menu back (hand-made venues). */
-export async function restoreMenuAction(input: unknown): Promise<MenuActionResult> {
-  const parsed = MenuInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId: venue, menuId: menu } = parsed.data
-  return run<Success>('menu_restore_failed', venue, async (_tenantId, { trace }, _role, signIn) => {
-    const result = await restoreMenu(
-      getPool(),
-      await placeAuthorityOf({ ...signIn, venueId: venue }),
-      { venueId: venue, menuId: menu },
-      trace,
+export const restoreMenuAction = action(
+  {
+    permission: 'menu.menu_delete',
+    input: MenuInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'menu_restore_failed',
+  },
+  async ({ input, person }): Promise<MenuActionResult> => {
+    const { venueId: venue, menuId: menu } = input
+    return run<Success>(
+      person,
+      'menu_restore_failed',
+      venue,
+      async (_tenantId, { trace }, signIn) => {
+        const result = await restoreMenu(
+          getPool(),
+          await placeAuthorityOf({ ...signIn, venueId: venue }),
+          { venueId: venue, menuId: menu },
+          trace,
+        )
+        return result.ok ? summary(result) : result
+      },
     )
-    return result.ok ? summary(result) : result
-  })
-}
+  },
+)
 
 /**
  * Makes a menu the venue's live one and publishes it (D88, D90): `setLiveMenu` moves the pointer
@@ -198,39 +263,47 @@ export async function restoreMenuAction(input: unknown): Promise<MenuActionResul
  * menu is live all the same (`queued: false`): the Publish bar then offers to publish it. A menu
  * that already is live publishes nothing.
  */
-export async function setLiveMenuAction(input: unknown): Promise<SetLiveMenuActionResult> {
-  const parsed = MenuInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId: venue, menuId: menu } = parsed.data
-  return run<Extract<SetLiveMenuActionResult, { ok: true }>>(
-    'menu_set_live_failed',
-    venue,
-    async (tenantId, { actor, trace }, _role, signIn) => {
-      const publish: JobPayload<typeof JOB_NAMES.publishMenu> = {
-        tenantId: tenantId as TenantId,
-        menuId: menu,
-        venueId: venue,
-        reason: 'manual',
-        actor,
-      }
-      const result = await setLiveMenu(
-        getPool(),
-        await placeAuthorityOf({ ...signIn, venueId: venue }),
-        { venueId: venue, menuId: menu },
-        trace,
-        async (queue) => {
-          try {
-            await enqueueJobIn(queue, JOB_NAMES.publishMenu, publish)
-          } catch (error) {
-            logError('menu_set_live_not_published', error)
-            throw error
-          }
-        },
-      )
-      return result.ok ? { ...summary(result), queued: result.queued } : result
-    },
-  )
-}
+export const setLiveMenuAction = action(
+  {
+    permission: 'menu.menu_live',
+    input: MenuInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'menu_set_live_failed',
+  },
+  async ({ input, person }): Promise<SetLiveMenuActionResult> => {
+    const { venueId: venue, menuId: menu } = input
+    return run<Extract<SetLiveMenuActionResult, { ok: true }>>(
+      person,
+      'menu_set_live_failed',
+      venue,
+      async (tenantId, { actor, trace }, signIn) => {
+        const publish: JobPayload<typeof JOB_NAMES.publishMenu> = {
+          tenantId: tenantId as TenantId,
+          menuId: menu,
+          venueId: venue,
+          reason: 'manual',
+          actor,
+        }
+        const result = await setLiveMenu(
+          getPool(),
+          await placeAuthorityOf({ ...signIn, venueId: venue }),
+          { venueId: venue, menuId: menu },
+          trace,
+          async (queue) => {
+            try {
+              await enqueueJobIn(queue, JOB_NAMES.publishMenu, publish)
+            } catch (error) {
+              logError('menu_set_live_not_published', error)
+              throw error
+            }
+          },
+        )
+        return result.ok ? { ...summary(result), queued: result.queued } : result
+      },
+    )
+  },
+)
 
 const ImportInput = z.strictObject({
   fromVenueId: venueId,
@@ -240,31 +313,39 @@ const ImportInput = z.strictObject({
 })
 
 /** Copies a hand-made venue's menu into another hand-made venue, once (D88, "Import menu"). */
-export async function importMenuAction(input: unknown): Promise<MenuActionResult> {
-  const parsed = ImportInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { fromVenueId, fromMenuId, toVenueId, name } = parsed.data
-  return run<Success>(
-    'menu_import_failed',
-    toVenueId,
-    async (tenantId, { actor, trace }, _role, signIn) => {
-      const result = await importMenu(
-        getPool(),
-        tenantId,
-        {
-          fromVenueId,
-          fromMenuId,
-          toVenueId,
-          ...(name === undefined ? {} : { name }),
-          actor,
-        },
-        await copyAuthorityOf({ ...signIn, venueId: toVenueId, fromVenueId }),
-        { trace },
-      )
-      return result.ok ? summary(result) : result
-    },
-  )
-}
+export const importMenuAction = action(
+  {
+    permission: 'menu.menu_copy',
+    input: ImportInput,
+    venue: (input) => input.toVenueId,
+    refused,
+    event: 'menu_import_failed',
+  },
+  async ({ input, person }): Promise<MenuActionResult> => {
+    const { fromVenueId, fromMenuId, toVenueId, name } = input
+    return run<Success>(
+      person,
+      'menu_import_failed',
+      toVenueId,
+      async (tenantId, { actor, trace }, signIn) => {
+        const result = await importMenu(
+          getPool(),
+          tenantId,
+          {
+            fromVenueId,
+            fromMenuId,
+            toVenueId,
+            ...(name === undefined ? {} : { name }),
+            actor,
+          },
+          await copyAuthorityOf({ ...signIn, venueId: toVenueId, fromVenueId }),
+          { trace },
+        )
+        return result.ok ? summary(result) : result
+      },
+    )
+  },
+)
 
 /** A venue a menu can be imported from, with its menus in use. */
 export interface ImportSource {
@@ -282,23 +363,26 @@ export type ImportSourcesResult =
  * have a menu, each with its menus in use (a menu without a header name shows the venue's name).
  * Venues fed by a till are left out: their menus cannot be copied.
  */
-export async function listImportSourcesAction(toVenueId: unknown): Promise<ImportSourcesResult> {
-  if (typeof toVenueId !== 'string' || !isId('vn', toVenueId)) {
-    return { ok: false, error: 'invalid' }
-  }
-  try {
-    const { organization, user, sessionId, facts } = await requireTenant()
-    if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
+export const listImportSourcesAction = action(
+  {
+    permission: 'menu.menu_copy',
+    input: venueId,
+    venue: (input) => input,
+    refused: (why): ImportSourcesResult => {
+      if (why.includes('failed')) return { ok: false, error: 'failed' }
+      if (why.includes('invalid')) return { ok: false, error: 'invalid' }
       return { ok: false, error: 'not_allowed' }
-    }
+    },
+    event: 'menu_import_sources_failed',
+  },
+  async ({ input: toVenueId, person, access }): Promise<ImportSourcesResult> => {
+    const { organization } = person
     const pool = getPool()
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId, facts }
     const sources: ImportSource[] = []
     for (const venue of await listVenues(organization.id)) {
       if (venue.id === toVenueId) continue
       if (await venueHasTill(organization.id, venue.id)) continue
-      const { see } = await menuReadsOf({ ...signIn, venueId: venue.id })
+      const see = access.check('menu.see', { venueId: venue.id })
       if (see === null) continue
       const menus = await listMenus(pool, see)
       if (menus.length === 0) continue
@@ -309,9 +393,5 @@ export async function listImportSourcesAction(toVenueId: unknown): Promise<Impor
       })
     }
     return { ok: true, venues: sources }
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('menu_import_sources_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)

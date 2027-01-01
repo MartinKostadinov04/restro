@@ -30,10 +30,9 @@ async function HeaderBar({
   canPublish: boolean
   onlyWhatWorks?: boolean
 }) {
-  const [state, venue] = await Promise.all([
-    publishStateToShow(venueId).then(venuePublishState),
-    getVenue(tenantId, venueId),
-  ])
+  const proof = await publishStateToShow(venueId)
+  if (proof === null) return null
+  const [state, venue] = await Promise.all([venuePublishState(proof), getVenue(tenantId, venueId)])
   // Live as the All venues card says it: not unpublished, and the live menu has a published version.
   const venueLive =
     venue !== null &&

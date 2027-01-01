@@ -5,23 +5,19 @@
 // with Zod, and call the service. Every write is a change set through `apply()` (U4); after one,
 // the venue page is revalidated so the composer behind the sheet shows the new values.
 
-import { type Can, FIELD_KEY_PATTERN, isId, LOCALES } from '@restro/core'
+import { type Can, FIELD_KEY_PATTERN, isId, itemFieldKeys, LOCALES } from '@restro/core'
 import { itemsOfVenue } from '@restro/core/apply'
 import { authMember, authUser } from '@restro/db'
 import { and, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
-import { action, type Refusal } from '@/server/action'
+import { action, type Person, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { getAssetStore } from '../assets'
-import { menuReadsOf } from '../composer/access'
 import { getAuthDb, getPool } from '../db'
 import { logError } from '../log'
-import { menuAuthorityOf } from '../menu-authority'
+import { menuAuthorityOf, refusedPermission } from '../menu-authority'
 import { personRecord } from '../restro-record'
-import { canEditMenu } from '../roles'
-import { requireTenant } from '../session'
-import { onSharedDevice } from '../staff/shared-device'
-import { marksSoldOutInStudio, opensScreenAt, venuePersonOf } from '../venue-viewer'
+import { holdsOrIsTeam, marksSoldOutInStudio, opensScreenAt, venuePersonOf } from '../venue-viewer'
 import { getVenue } from '../venues'
 import {
   loadHistory,
@@ -78,36 +74,31 @@ async function userNames(
 }
 
 /**
- * The sheet's session, or why there is none: a shared tablet never edits the menu (D122 §7, RR-83),
- * a save needs a role that edits the menu (owners and admins, RR-70), reading it needs the Studio
- * (`opensScreenAt`, D157), and an item of another venue is not this venue's sheet (RR-72; the tenant's
- * rows are all the database hides).
+ * The sheet's session, or why there is none: reading it needs the Studio (`opensScreenAt`, D157),
+ * which a shared tablet never opens, and an item of another venue is not this venue's sheet (RR-72;
+ * the tenant's rows are all the database hides). What a save may change is asked by core, change by
+ * change.
  */
 async function session(
   ids: z.infer<typeof Ids>,
-  purpose: 'read' | 'write' = 'read',
-  /** The proof of an action made through the wrapper, which has asked already. */
-  asked?: Can<'menu.see'>,
+  person: Person,
+  see: Can<'menu.see'>,
 ): Promise<Session | 'not_allowed' | 'not_found'> {
-  const tenant = await requireTenant()
-  const { user, organization, sessionId } = tenant
-  if (purpose === 'write' && !canEditMenu(organization.role)) return 'not_allowed'
-  if (await onSharedDevice({ tenantId: organization.id, sessionId })) return 'not_allowed'
+  const { user, organization, sessionId, facts } = person
   const ours = await itemsOfVenue(getPool(), organization.id, ids.venueId, [ids.itemId])
   if (!ours.has(ids.itemId)) return 'not_found'
   // The sheet is the Studio's: whoever the Studio refuses (D157: a staff-only sign-in, anyone
   // without a role at this venue) reads nothing of it either.
-  const person = venuePersonOf(tenant)
+  const viewer = venuePersonOf(person)
   const venue = await getVenue(organization.id, ids.venueId)
-  if (venue === null || !(await opensScreenAt(person, venue, 'studio'))) return 'not_allowed'
+  if (venue === null || !(await opensScreenAt(viewer, venue, 'studio'))) return 'not_allowed'
   const signIn = {
     tenantId: organization.id,
     userId: user.id,
     sessionId,
     venueId: ids.venueId,
+    facts,
   }
-  const see = asked ?? (await menuReadsOf({ ...signIn, facts: tenant.facts })).see
-  if (see === null) return 'not_allowed'
   const { actor } = await personRecord(signIn)
   return {
     scope: {
@@ -118,7 +109,7 @@ async function session(
       // Every venue marks, a POS venue included (D147, which decided what D124 §6 left open):
       // the mark is the cautious direction, so where the menu comes from does not matter. An
       // item the POS itself has off sale still shows no button at all — that is `offSale`.
-      canMarkSoldOut: await marksSoldOutInStudio(person, venue),
+      canMarkSoldOut: await marksSoldOutInStudio(viewer, venue),
     },
     services: {
       store: await getAssetStore(),
@@ -131,11 +122,12 @@ async function session(
 /** Runs a save and revalidates the venue page when it changed something. */
 async function save(
   ids: z.infer<typeof Ids>,
+  person: Person,
   see: Can<'menu.see'>,
   run: (session: Session) => Promise<SheetResult>,
 ): Promise<SheetResult> {
   try {
-    const opened = await session(ids, 'write', see)
+    const opened = await session(ids, person, see)
     if (typeof opened === 'string') return { ok: false, error: opened }
     const result = await run(opened)
     if (result.ok) revalidateVenueScreens(ids.venueId)
@@ -143,38 +135,10 @@ async function save(
   } catch (error) {
     // A redirect (not signed in) must reach Next.js; anything else is logged without its values.
     if (error instanceof Error && 'digest' in error) throw error
+    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
     logError('item_sheet_action_failed', error)
     return { ok: false, error: 'failed' }
   }
-}
-
-/**
- * The data of the item sheet; null when the item is not in this venue of the person's tenant, or
- * the menu named is not one of the venue's menus in use.
- */
-export async function loadItemSheetAction(
-  target: SheetTarget,
-  itemId: string,
-): Promise<ItemSheetData | null> {
-  const ids = idsOf(target, itemId)
-  if (!ids.success) return null
-  const opened = await session(ids.data)
-  if (typeof opened === 'string') return null
-  return loadItemSheet(opened.scope, opened.services)
-}
-
-/** The next page of the item's history, newest first (`before` = the last `seq` already shown). */
-export async function loadItemHistoryAction(
-  target: SheetTarget,
-  itemId: string,
-  before?: number,
-): Promise<HistoryPage> {
-  const ids = idsOf(target, itemId)
-  const cursor = z.int().positive().optional().safeParse(before)
-  if (!ids.success || !cursor.success) return { entries: [], nextBefore: null }
-  const opened = await session(ids.data)
-  if (typeof opened === 'string') return { entries: [], nextBefore: null }
-  return loadHistory(opened.scope, opened.services, cursor.data)
 }
 
 const Key = { fieldKey: FieldKey }
@@ -227,9 +191,74 @@ function refused(why: readonly Refusal[]): SheetResult {
   return { ok: false, error: 'not_allowed' }
 }
 
+/** A refused read answers null; a failed one still throws, so the panel says so and can retry. */
+function unread(why: readonly Refusal[]): null {
+  if (why.includes('failed')) throw new Error('item_sheet_read_failed')
+  return null
+}
+
+const LoadRequest = z.strictObject(Item)
+const HistoryRequest = z.strictObject({ ...Item, before: z.int().positive().optional() })
+
+/**
+ * The data of the item sheet; null when the item is not in this venue of the person's tenant, or
+ * the menu named is not one of the venue's menus in use.
+ */
+export const loadItemSheetAction = action(
+  {
+    permission: 'menu.see',
+    input: LoadRequest,
+    venue: venueOf,
+    refused: (why): ItemSheetData | null => unread(why),
+    event: 'item_sheet_action_failed',
+  },
+  async ({ input, person, can }): Promise<ItemSheetData | null> => {
+    const ids = idsOf(input.target as SheetTarget, input.itemId)
+    if (!ids.success) return null
+    const opened = await session(ids.data, person, can)
+    if (typeof opened === 'string') return null
+    return loadItemSheet(opened.scope, opened.services)
+  },
+)
+
+const NO_HISTORY: HistoryPage = { entries: [], nextBefore: null }
+
+/** The next page of the item's history, newest first (`before` = the last `seq` already shown). */
+export const loadItemHistoryAction = action(
+  {
+    permission: 'menu.see',
+    input: HistoryRequest,
+    venue: venueOf,
+    refused: (why): HistoryPage | null => unread(why),
+    event: 'item_sheet_action_failed',
+  },
+  async ({ input, person, can }): Promise<HistoryPage | null> => {
+    const ids = idsOf(input.target as SheetTarget, input.itemId)
+    if (!ids.success) return NO_HISTORY
+    const opened = await session(ids.data, person, can)
+    if (typeof opened === 'string') return NO_HISTORY
+    return loadHistory(opened.scope, opened.services, input.before)
+  },
+)
+
 // One Save writes fields of several permissions, and the wrapper names one: the one every editor of
-// the menu holds. The check that decides stays `canEditMenu` in `session`, as before, until the
-// menu's checks move (permissions plan, §7).
+// the menu holds. Core asks what each change needs, inside its own transaction.
+
+/** True when the person may write each of the steps' fields, in some language. */
+async function mayWrite(
+  person: Person,
+  venueId: string,
+  steps: z.output<typeof UndoSteps>,
+): Promise<boolean> {
+  const viewer = venuePersonOf(person)
+  for (const { fieldKey } of steps) {
+    // Any two languages ask for the main one's permission and the others': a step names neither.
+    const keys = [...itemFieldKeys(fieldKey, 'bg_BG'), ...itemFieldKeys(fieldKey, 'bg_BG', 'en_US')]
+    const held = await Promise.all(keys.map((key) => holdsOrIsTeam(viewer, venueId, key)))
+    if (keys.length > 0 && !held.includes(true)) return false
+  }
+  return true
+}
 
 /** One Save of the item panel: everything changed, as one change set (#1369). */
 export const saveItemAction = action(
@@ -240,10 +269,10 @@ export const saveItemAction = action(
     refused,
     event: 'item_sheet_action_failed',
   },
-  async ({ input, can }): Promise<SheetResult> => {
+  async ({ input, person, can }): Promise<SheetResult> => {
     const ids = idsOf(input.target as SheetTarget, input.itemId)
     if (!ids.success) return BAD_REQUEST
-    return save(ids.data, can, ({ scope, services, actor }) =>
+    return save(ids.data, person, can, ({ scope, services, actor }) =>
       saveItem(scope, services, actor, input.input as SaveItemInput),
     )
   },
@@ -258,10 +287,15 @@ export const undoItemSaveAction = action(
     refused,
     event: 'item_sheet_action_failed',
   },
-  async ({ input, can }): Promise<SheetResult> => {
+  async ({ input, person, can }): Promise<SheetResult> => {
     const ids = idsOf(input.target as SheetTarget, input.itemId)
     if (!ids.success) return BAD_REQUEST
-    return save(ids.data, can, ({ scope, services, actor }) =>
+    // Before an Undo reads what the item holds: somebody who may write none of the fields it names
+    // is refused, not told the item has changed. Core asks again, change by change.
+    if (!(await mayWrite(person, ids.data.venueId, input.steps))) {
+      return { ok: false, error: 'not_allowed' }
+    }
+    return save(ids.data, person, can, ({ scope, services, actor }) =>
       undoItemSave(scope, services, actor, input.steps),
     )
   },

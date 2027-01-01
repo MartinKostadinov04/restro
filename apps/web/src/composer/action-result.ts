@@ -2,13 +2,13 @@
 // export async functions only. The client shows `error` as a toast (messages `composer.errors`)
 // and the optimistic change rolls back by itself.
 
+import type { Refusal } from '@/server/action'
 import type { UndoStep } from '@/server/item-sheet/plan'
 
 /**
  * - `not_found`: the venue, menu or node is not the signed-in organisation's (or is gone);
  * - `invalid`: the request is malformed or asks for something the rules forbid;
- * - `not_allowed`: the person's role may not do this (marking sold out, or making an item, is for
- *   owners and admins);
+ * - `not_allowed`: the person's role does not include this;
  * - `till_venue`: the venue has a till, which is where its items come from (D66): items made by
  *   hand are for venues without one, and only those can be renamed inline or deleted (D89);
  * - `till_section`: the section mirrors a category of the till: it can be hidden, never deleted
@@ -40,3 +40,11 @@ export type ActionResult =
       readonly undo?: readonly UndoStep[]
     }
   | { readonly ok: false; readonly error: ActionErrorCode }
+
+/** What the refusals of `action()` say in the composer's own answers (tags and sold out too). */
+export function refused(why: readonly Refusal[]): ActionResult {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return { ok: false, error: 'invalid' }
+  if (why.every((reason) => reason === 'venue_missing')) return { ok: false, error: 'not_found' }
+  return { ok: false, error: 'not_allowed' }
+}

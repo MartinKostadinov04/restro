@@ -25,7 +25,11 @@ vi.mock('@/server/fill/page', () => ({
   readFillPage: async () => ({ names: {}, source: '', publishesItself: false }),
 }))
 // The proof the page's reads ask for; who gets it is `composer/access`'s to say, not this test's.
-vi.mock('@/server/composer/access', () => ({ menuToShow: async () => ({}) }))
+vi.mock('@/server/composer/access', () => ({
+  menuToShow: async () => ({}),
+  menuKeysToShow: async () =>
+    ['owner', 'admin'].includes(role.current) ? ['menu.fill_from_file'] : [],
+}))
 vi.mock('@/server/db', () => ({ getPool: () => ({}) }))
 vi.mock('@/components/admin/venue-screen-frame', () => ({
   VenueScreenFrame: () => null,
@@ -41,14 +45,12 @@ const open = () =>
 
 describe('the way in', () => {
   it('has a button for who may edit a menu with items', () => {
-    expect(fillHrefOf('owner', 'vn_1', 'mn_1', 3)).toBe('/venues/vn_1/studio/fill?menu=mn_1')
-    expect(fillHrefOf('admin', 'vn_1', 'mn_1', 3)).toBeDefined()
+    expect(fillHrefOf(true, 'vn_1', 'mn_1', 3)).toBe('/venues/vn_1/studio/fill?menu=mn_1')
   })
 
-  it('has none for a manager, a member or a menu without items', () => {
-    expect(fillHrefOf('manager', 'vn_1', 'mn_1', 3)).toBeUndefined()
-    expect(fillHrefOf('member', 'vn_1', 'mn_1', 3)).toBeUndefined()
-    expect(fillHrefOf('owner', 'vn_1', 'mn_1', 0)).toBeUndefined()
+  it('has none without the permission, or on a menu without items', () => {
+    expect(fillHrefOf(false, 'vn_1', 'mn_1', 3)).toBeUndefined()
+    expect(fillHrefOf(true, 'vn_1', 'mn_1', 0)).toBeUndefined()
   })
 
   it.each(['manager', 'member'])('answers the address with a 404 for a %s', async (one) => {

@@ -71,16 +71,8 @@ function NewItemButton({
 
 function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly NodeId[] }) {
   const t = useTranslations('composer')
-  const {
-    view,
-    narrowed,
-    setNarrowed,
-    shownLanguages,
-    openNames,
-    canEdit,
-    canCreateItem,
-    hasTill,
-  } = useComposer()
+  const { view, narrowed, setNarrowed, shownLanguages, openNames, can, canCreateItem, hasTill } =
+    useComposer()
   const uiLanguage = useLocale()
   const line = useRef<HTMLElement>(null)
   const empty = sectionId === null ? 'noUnsorted' : 'noItems'
@@ -89,7 +81,7 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
   const emptyDescription =
     sectionId === null
       ? 'empty.noUnsorted.description'
-      : !canEdit
+      : !can('menu.item_place') && !canCreateItem
         ? 'empty.noItems.descriptionMember'
         : hasTill
           ? 'empty.noItems.descriptionTill'
@@ -108,7 +100,7 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
   const hidden = kind === null ? null : languageOfKind(kind)
   const unsaid = hidden !== null && !shownLanguages.includes(hidden) ? hidden : null
   const lacking =
-    canEdit && sectionId !== null && ids.length > 0 && untitled.length > 0
+    can('menu.section_name') && sectionId !== null && ids.length > 0 && untitled.length > 0
       ? { locales: untitled, open: () => openNames(sectionId) }
       : null
   // A row that left the narrowed list with the focus in it: the line takes the focus.
@@ -229,7 +221,7 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
   const layoutId = useId()
   const {
     view,
-    canEdit,
+    can,
     toggleSectionHidden,
     setSectionLayout,
     renaming,
@@ -237,7 +229,8 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
     renameSection,
     languages,
   } = useComposer()
-  const editing = canEdit && renaming?.kind === 'section' && renaming.id === sectionId
+  const editing =
+    can('menu.section_name') && renaming?.kind === 'section' && renaming.id === sectionId
   const typed = renaming?.kind === 'section' ? renaming.typed : undefined
   const pencil = useFocusAfterRename(editing)
   const discardLabel = useTranslations('itemSheet.panel')('discard')
@@ -266,7 +259,7 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
             <h2 className="truncate text-lg font-semibold tracking-tight" data-testid="pane-title">
               {title}
             </h2>
-            {canEdit ? (
+            {can('menu.section_name') ? (
               <Button
                 type="button"
                 variant="ghost"
@@ -284,7 +277,9 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
         )}
         <div className="flex flex-wrap items-center gap-1.5">
           <OriginBadge origin={section.origin} />
-          {section.nameFromTill ? <NameFromTillBadge target="section" readOnly={!canEdit} /> : null}
+          {section.nameFromTill ? (
+            <NameFromTillBadge target="section" readOnly={!can('menu.section_name')} />
+          ) : null}
           {section.hidden ? <HiddenBadge hiddenBy="status" /> : null}
           <IssuesBadge issues={section.issues} mainLocale={languages[0]} />
         </div>
@@ -299,7 +294,7 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
           <Switch
             id={visibleId}
             checked={shownSwitch.on}
-            disabled={!canEdit || shownSwitch.blocked}
+            disabled={!can('menu.section_hide') || shownSwitch.blocked}
             onCheckedChange={() => toggleSectionHidden(sectionId)}
             aria-label={t('visibility.toggleSection')}
             aria-describedby={shownSwitch.line ? lineId : undefined}
@@ -307,29 +302,27 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
           />
           <span>{t('visibility.toggleSection')}</span>
         </label>
-        {canEdit ? (
-          <>
-            {/* D92: a horizontal section is a row guests scroll sideways (the guest page's strip).
-                Not on a phone: there it is "Horizontal row" in the section's "…" menu, so the header
-                holds one switch, not two that look alike. */}
-            <label
-              htmlFor={layoutId}
-              className="hidden items-center gap-2 text-sm text-muted-foreground sm:flex"
-            >
-              <Switch
-                id={layoutId}
-                checked={horizontal}
-                onCheckedChange={(checked) =>
-                  setSectionLayout(sectionId, checked ? 'horizontal' : 'vertical')
-                }
-                aria-label={t('layout.horizontal')}
-                data-testid="section-layout"
-              />
-              <span>{t('layout.horizontal')}</span>
-            </label>
-            <SectionMenu sectionId={sectionId} />
-          </>
+        {/* D92: a horizontal section is a row guests scroll sideways (the guest page's strip).
+            Not on a phone: there it is "Horizontal row" in the section's "…" menu, so the header
+            holds one switch, not two that look alike. */}
+        {can('menu.section_layout') ? (
+          <label
+            htmlFor={layoutId}
+            className="hidden items-center gap-2 text-sm text-muted-foreground sm:flex"
+          >
+            <Switch
+              id={layoutId}
+              checked={horizontal}
+              onCheckedChange={(checked) =>
+                setSectionLayout(sectionId, checked ? 'horizontal' : 'vertical')
+              }
+              aria-label={t('layout.horizontal')}
+              data-testid="section-layout"
+            />
+            <span>{t('layout.horizontal')}</span>
+          </label>
         ) : null}
+        <SectionMenu sectionId={sectionId} />
       </div>
       {shownSwitch.line ? (
         <p id={lineId} className="w-full text-sm text-muted-foreground" data-testid="section-line">
@@ -342,7 +335,7 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
 
 export function ItemPane() {
   const t = useTranslations('composer')
-  const { view, selection, newSection, canEdit } = useComposer()
+  const { view, selection, newSection, can } = useComposer()
 
   if (selection === null || (selection !== UNSORTED_KEY && !view.sections[selection])) {
     // A menu with no section at all (a venue just made): offer the first one.
@@ -355,10 +348,14 @@ export function ItemPane() {
             </EmptyMedia>
             <EmptyTitle>{t('empty.noSections.title')}</EmptyTitle>
             <EmptyDescription>
-              {t(canEdit ? 'empty.noSections.description' : 'empty.noSections.descriptionReadOnly')}
+              {t(
+                can('menu.section_add')
+                  ? 'empty.noSections.description'
+                  : 'empty.noSections.descriptionReadOnly',
+              )}
             </EmptyDescription>
           </EmptyHeader>
-          {canEdit ? (
+          {can('menu.section_add') ? (
             <EmptyContent>
               <Button
                 type="button"
@@ -401,7 +398,7 @@ export function ItemPane() {
             </h2>
             <p className="text-sm text-muted-foreground">
               {/* A member has no drag or "Move to…": only what the list is. */}
-              {t(canEdit ? 'unsortedHint' : 'unsortedHintReadOnly')}
+              {t(can('menu.item_place') ? 'unsortedHint' : 'unsortedHintReadOnly')}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

@@ -6,7 +6,7 @@ import { Suspense } from 'react'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { fillHrefOf } from '@/fill/entry'
-import { menuToShow } from '@/server/composer/access'
+import { menuKeysToShow, menuToShow } from '@/server/composer/access'
 
 import { MenuName } from './menu-bar'
 import { StudioHeading } from './studio-heading'
@@ -14,7 +14,6 @@ import { itemCountOf, studioDocument, studioMenus } from './studio-reads'
 
 interface StudioTitleProps {
   readonly tenantId: string
-  readonly role: string | null | undefined
   /** The two fields the title needs: never the venue's row, which carries its settings. */
   readonly venueId: string
   readonly venueName: string
@@ -42,13 +41,13 @@ export async function StudioTitle(props: StudioTitleProps) {
 
 async function NamedTitle({
   tenantId,
-  role,
   venueId,
   venueName,
   menu,
   title,
 }: StudioTitleProps & { title: string }) {
   const { menus, current } = await studioMenus(await menuToShow(venueId), menu)
+  const held = await menuKeysToShow(venueId)
   if (current === null) return <StudioHeading title={title} />
   const document = await studioDocument(tenantId, current.id as NodeId)
   return (
@@ -58,7 +57,12 @@ async function NamedTitle({
         venueName={venueName}
         menus={menus.map(({ id, name, live }) => ({ id, name, live }))}
         currentId={current.id}
-        fillHref={fillHrefOf(role, venueId, current.id, itemCountOf(document))}
+        fillHref={fillHrefOf(
+          held.includes('menu.fill_from_file'),
+          venueId,
+          current.id,
+          itemCountOf(document),
+        )}
       />
     </StudioHeading>
   )
