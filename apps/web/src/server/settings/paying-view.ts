@@ -3,6 +3,7 @@
 // for the browser: it carries no provider id, no key and no onboarding link (rule 3).
 import {
   type AccountState,
+  type Can,
   type CheckStanding,
   CURRENCIES,
   type Currency,
@@ -10,6 +11,7 @@ import {
   type PayingCheck,
   type PayingMissing,
   type PaymentMode,
+  proves,
   readModules,
   readPayingSettings,
 } from '@restro/core'
@@ -125,10 +127,13 @@ export function needsPublicDetails(input: {
 /** The venue's Paying view. */
 export async function loadPayingView(input: {
   readonly tenantId: string
+  readonly can: Can<'account.see'>
   readonly venue: Venue
   readonly canConnect: boolean
   readonly email: string
 }): Promise<PayingView> {
+  const here = { tenantId: input.tenantId, venueId: input.venue.id }
+  if (!proves(input.can, 'account.see', here)) throw new Error('the proof is for another venue')
   const connection = await readPayingConnection(getPool(), input.tenantId, input.venue.id)
   const { readiness } = connection
   const currency = CURRENCIES.find((c): c is Currency => c === input.venue.currency) ?? 'EUR'
@@ -137,7 +142,7 @@ export async function loadPayingView(input: {
   const [offer, source, payFirst] = await Promise.all([
     readPayingOffer(getPool(), input.tenantId, input.venue.id),
     tillLabelOfVenue(getPool(), input.tenantId, input.venue.id),
-    readPayFirstOverview(getPool(), input.tenantId, input.venue.id, input.venue.settings),
+    readPayFirstOverview(getPool(), input.can, input.venue.settings),
   ])
   const barsWithoutPaymentTable =
     offer.offered && readiness.missing.includes('paymentTables')

@@ -21,11 +21,13 @@ import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority, Can } from '../access'
 import { INTEGRATION_KINDS, type IntegrationKind } from '../connectors'
 import { isOrganizationSlug } from '../guest-files'
 import { isId } from '../ids'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
+import { organizationOf, requireInOrganization } from './place-check'
 import { ProvisionError } from './provision'
 
 /** The organisation's address parts as the files carry them. */
@@ -92,13 +94,11 @@ export type OrganizationSlugRecorded =
  */
 export async function recordOrganizationSlug(
   pool: DbPool,
-  input: { readonly organizationId: string; readonly previousSlug: string },
+  authority: Authority<'edit'>,
+  previousSlug: string,
   trace?: ChangeTrace,
 ): Promise<OrganizationSlugRecorded> {
-  const { organizationId, previousSlug } = input
-  if (!isId('tn', organizationId)) {
-    return { ok: false, error: 'invalid_input', reason: 'organizationId must be a tn_ id' }
-  }
+  const organizationId = authority.tenantId
   if (!isOrganizationSlug(previousSlug)) {
     return { ok: false, error: 'invalid_input', reason: 'the slug must be lower-case kebab-case' }
   }
@@ -110,6 +110,7 @@ export async function recordOrganizationSlug(
     if (current === undefined) {
       throw new ProvisionError('tenant_missing', `there is no organisation ${organizationId}`)
     }
+    await requireInOrganization(tx, authority, 'owner.rename')
     if (current.slug === previousSlug) return { ok: true, recorded: false }
     const [existing] = await tx
       .select({ organizationId: organizationSlugHistory.organizationId })
@@ -139,10 +140,11 @@ export async function recordOrganizationSlug(
  */
 export async function organizationSlugIsFree(
   pool: DbPool,
-  organizationId: string,
+  can: Can<'owner.rename'>,
   slug: string,
 ): Promise<boolean> {
-  if (!isId('tn', organizationId) || !isOrganizationSlug(slug)) return false
+  const organizationId = organizationOf(can, 'owner.rename')
+  if (!isOrganizationSlug(slug)) return false
   return withTenant(pool, organizationId, async (tx) => {
     const [current] = await tx
       .select({ id: authOrganization.id })
@@ -178,13 +180,11 @@ export interface TenantRenamed {
  */
 export async function renameTenant(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   name: string,
   trace?: ChangeTrace,
 ): Promise<TenantRenamed> {
-  if (!isId('tn', tenantId)) {
-    throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
-  }
+  const { tenantId } = authority
   const trimmed = typeof name === 'string' ? name.trim() : ''
   if (trimmed === '') {
     throw new ProvisionError('invalid_input', 'the organisation name must not be empty')
@@ -196,6 +196,7 @@ export async function renameTenant(
     )
   }
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requireInOrganization(tx, authority, 'owner.rename')
     await trace?.(tx, { venueId: null, what: 'organization' })
     const updated = await tx
       .update(tenants)
@@ -267,18 +268,17 @@ export type OrganizationSystemsSaved =
  */
 export async function setOrganizationSystems(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   systems: readonly string[],
   trace?: ChangeTrace,
 ): Promise<OrganizationSystemsSaved> {
-  if (!isId('tn', tenantId)) {
-    throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
-  }
+  const { tenantId } = authority
   const parsed = SystemsInput.safeParse(systems)
   if (!parsed.success) return { ok: false, error: 'invalid_input' }
   const chosen = canonicalSystems(parsed.data)
   return withTenantWrite(pool, tenantId, async (tx) => {
     await lockTenantDocument(tx, tenantId)
+    await requireInOrganization(tx, authority, 'pos.connect')
     const inUse = await tx
       .selectDistinct({ kind: integrations.kind })
       .from(integrations)

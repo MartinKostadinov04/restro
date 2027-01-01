@@ -18,8 +18,7 @@ import {
   serviceDate,
   type VenueId,
 } from '@restro/core'
-import { archiveVenue } from '@restro/core/apply'
-import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { prepareDeletedVenue, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import {
   applyService,
   cancelGuestBooking,
@@ -1437,7 +1436,9 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
   // Last: without the refusal it deletes the venue every other case uses.
   it('refuses to delete a venue while a prepayment is held', async () => {
     await heldBooking()
-    await expect(archiveVenue(pool, tenantId, venueId, { openCardPayment })).rejects.toMatchObject({
+    await expect(
+      prepareDeletedVenue(pool, tenantId, venueId, { openCardPayment }),
+    ).rejects.toMatchObject({
       code: 'card_payment_open',
       open: { what: 'prepayment' },
     })

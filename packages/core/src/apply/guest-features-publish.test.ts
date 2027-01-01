@@ -64,12 +64,12 @@ describe('input checks (no database needed)', () => {
     ],
     ['an unknown field', { venueId: newId('vn'), features: null, presentation: null }],
   ])('setGuestFeatures refuses %s', async (_label, input) => {
-    await expect(setGuestFeatures({} as DbPool, newId('tn'), input as never)).rejects.toMatchObject(
-      {
-        name: 'GuestFeaturesError',
-        code: 'invalid_input',
-      },
-    )
+    await expect(
+      setGuestFeatures({} as DbPool, seedAuthority(newId('tn')), input as never),
+    ).rejects.toMatchObject({
+      name: 'GuestFeaturesError',
+      code: 'invalid_input',
+    })
   })
 })
 
@@ -170,9 +170,13 @@ describe.skipIf(!hasDatabase)('guest features against Postgres', () => {
       `update restro.venues set settings = settings || '{"other": 1}'::jsonb where id = $1`,
       [venueId],
     )
-    expect(await setGuestFeatures(app, tenant, { venueId, features: FEATURES })).toEqual(CANONICAL)
+    expect(
+      await setGuestFeatures(app, seedAuthority(tenant), { venueId, features: FEATURES }),
+    ).toEqual(CANONICAL)
     expect(await settingsOf()).toEqual({ other: 1, guest_features: CANONICAL })
-    expect(await setGuestFeatures(app, tenant, { venueId, features: CANONICAL })).toEqual(CANONICAL)
+    expect(
+      await setGuestFeatures(app, seedAuthority(tenant), { venueId, features: CANONICAL }),
+    ).toEqual(CANONICAL)
     expect(await settingsOf()).toMatchObject({ guest_features: CANONICAL })
 
     const published = await publish(20)
@@ -188,11 +192,14 @@ describe.skipIf(!hasDatabase)('guest features against Postgres', () => {
       [otherTenant, venueId],
     ] as const) {
       await expect(
-        setGuestFeatures(app, forTenant, { venueId: id, features: DEFAULT_GUEST_FEATURES }),
+        setGuestFeatures(app, seedAuthority(forTenant), {
+          venueId: id,
+          features: DEFAULT_GUEST_FEATURES,
+        }),
       ).rejects.toMatchObject({ name: 'GuestFeaturesError', code: 'venue_not_found' })
     }
     await expect(
-      setGuestFeatures(app, otherTenant, { venueId, features: null }),
+      setGuestFeatures(app, seedAuthority(otherTenant), { venueId, features: null }),
     ).rejects.toBeInstanceOf(GuestFeaturesError)
     expect(await settingsOf()).toMatchObject({ guest_features: CANONICAL })
   })
@@ -200,7 +207,7 @@ describe.skipIf(!hasDatabase)('guest features against Postgres', () => {
   it('turns ordering on only once the venue has a privacy notice link, and leaves it on (RR-O44)', async () => {
     const ORDERING = { ...CANONICAL, ordering: true }
     await expect(
-      setGuestFeatures(app, tenant, { venueId, features: ORDERING }),
+      setGuestFeatures(app, seedAuthority(tenant), { venueId, features: ORDERING }),
     ).rejects.toMatchObject({ name: 'GuestFeaturesError', code: 'privacy_missing' })
     expect(await settingsOf()).toMatchObject({ guest_features: CANONICAL })
 
@@ -215,7 +222,9 @@ describe.skipIf(!hasDatabase)('guest features against Postgres', () => {
         },
       }),
     ])
-    expect(await setGuestFeatures(app, tenant, { venueId, features: ORDERING })).toEqual(ORDERING)
+    expect(
+      await setGuestFeatures(app, seedAuthority(tenant), { venueId, features: ORDERING }),
+    ).toEqual(ORDERING)
 
     // The link gone again: ordering stays on, and the other switches still save.
     await owner.query(
@@ -223,13 +232,17 @@ describe.skipIf(!hasDatabase)('guest features against Postgres', () => {
       [venueId],
     )
     const fewer = { ...ORDERING, bill: false }
-    expect(await setGuestFeatures(app, tenant, { venueId, features: fewer })).toEqual(fewer)
+    expect(
+      await setGuestFeatures(app, seedAuthority(tenant), { venueId, features: fewer }),
+    ).toEqual(fewer)
     // Back to what the next test expects.
-    expect(await setGuestFeatures(app, tenant, { venueId, features: CANONICAL })).toEqual(CANONICAL)
+    expect(
+      await setGuestFeatures(app, seedAuthority(tenant), { venueId, features: CANONICAL }),
+    ).toEqual(CANONICAL)
   })
 
   it('goes back to the defaults with null, leaving other settings alone', async () => {
-    expect(await setGuestFeatures(app, tenant, { venueId, features: null })).toEqual(
+    expect(await setGuestFeatures(app, seedAuthority(tenant), { venueId, features: null })).toEqual(
       DEFAULT_GUEST_FEATURES,
     )
     expect(await settingsOf()).toEqual({ other: 1 })

@@ -193,6 +193,13 @@ describe.skipIf(!hasDatabase)('the pay-first command (as the restro_app role)', 
     expect(after.itemMode).toBe('on_bill')
   })
 
+  const overview = async () =>
+    readPayFirstOverview(
+      world.app,
+      seedCan('account.see', world.tenantId, world.venueId),
+      await stored(),
+    )
+
   it('reads its overview without two queries at once on one connection (#572)', async () => {
     // pg warns (and in pg 9 fails) when a client is asked a second query while it runs one.
     const warnings: string[] = []
@@ -201,7 +208,7 @@ describe.skipIf(!hasDatabase)('the pay-first command (as the restro_app role)', 
     try {
       await set({ table: tableB, value: false })
       await set({ group: areaId, value: true })
-      await readPayFirstOverview(world.app, world.tenantId, world.venueId, await stored())
+      await overview()
       // `process` raises a warning's event on the next tick.
       await new Promise((resolve) => setTimeout(resolve, 20))
     } finally {
@@ -213,15 +220,9 @@ describe.skipIf(!hasDatabase)('the pay-first command (as the restro_app role)', 
   it('drops a table the venue archived, and counts only live areas and tables', async () => {
     await set({ table: tableB, value: false })
     await set({ group: areaId, value: true })
-    expect(
-      (await readPayFirstOverview(world.app, world.tenantId, world.venueId, await stored()))
-        .overrides,
-    ).toBe(3)
+    expect((await overview()).overrides).toBe(3)
     await world.owner.query('update restro.tables set archived_at = now() where id = $1', [tableB])
-    expect(
-      (await readPayFirstOverview(world.app, world.tenantId, world.venueId, await stored()))
-        .overrides,
-    ).toBe(2)
+    expect((await overview()).overrides).toBe(2)
     expect(await set({ applies: true })).toMatchObject({ status: 'accepted' })
     expect(Object.keys((await payFirst()).tables)).toEqual([tableC])
     // The archived table itself can no longer be set.

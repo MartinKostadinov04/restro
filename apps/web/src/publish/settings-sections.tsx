@@ -14,19 +14,8 @@ import { AutomationSettings } from './automation-settings'
 import { VersioningCard } from './versioning-card'
 
 /** Settings › Publish: the Automation settings of a venue with a till (D96). */
-export async function PublishSettingsSection({
-  tenantId,
-  role,
-  venue,
-}: {
-  tenantId: string
-  role: string
-  venue: Venue
-}) {
-  const view = await readAutomation(getPool(), tenantId, {
-    id: venue.id,
-    timezone: venue.timezone,
-  })
+export async function PublishSettingsSection({ role, venue }: { role: string; venue: Venue }) {
+  const view = await readAutomation(getPool(), await versionsToShow(venue.id), venue)
   if (view === null) return null
   return (
     <div className="grid gap-8" data-testid="settings-publish">

@@ -14,9 +14,8 @@
 // held publish is a database change too (`rejectHeld`).
 //
 // A return pauses automatic publishing (the venue's `settings.publish.auto_paused`, T76):
-// otherwise the next sync would publish the document again and undo it. The pause
-// is set BEFORE the pointer moves, so no automatic publish can slip in between; if the return
-// then fails, the pause is taken off again. A manual publish clears it (the worker does that).
+// otherwise the next sync would publish the document again and undo it. `rollbackTo` saves the two
+// together or not at all. A manual publish clears the pause (the worker does that).
 import {
   type Actor,
   type AfterSyncMode,
@@ -52,14 +51,7 @@ import type { DbPool } from '@restro/db'
 
 import { logError } from '../log'
 import { refusedPermission } from '../menu-authority'
-import {
-  loadHeldRows,
-  menuOfSnapshot,
-  menuOfVenue,
-  menuOfVenueById,
-  readOwnPause,
-  readPauseState,
-} from './load'
+import { loadHeldRows, menuOfSnapshot, menuOfVenue, menuOfVenueById, venueHasTill } from './load'
 
 /** Who is asking, for which venue. `canPublish` comes from the organisation role. */
 export interface PublishScope {
@@ -264,16 +256,8 @@ export async function rejectHeldPublish(
 // --- returning to an earlier version -------------------------------------------------------------
 
 /**
- * Whether this venue's automatic publishing is paused (T76: the venue's own flag, else the old one
- * of the integration it is mapped to); null for a venue with no till (nothing to pause).
- */
-function pauseOf(scope: PublishScope): Promise<{ readonly paused: boolean } | null> {
-  return readPauseState(scope.pool, scope.tenantId, scope.venueId)
-}
-
-/**
- * Moves the snapshot's menu back to that earlier published snapshot, pauses automatic publishing,
- * and queues the files for it. A venue with no till has no automatic publishing to pause.
+ * Moves the snapshot's menu back to that earlier published snapshot, which pauses automatic
+ * publishing with it (`rollbackTo`), and queues the files for it.
  */
 export async function rollback(
   scope: PublishScope,
@@ -286,27 +270,6 @@ export async function rollback(
   const menuId = await menuOfDecision(scope, snapshot.data)
   if (menuId === null) return fail('no_menu')
 
-  // Pause first (see the file header); remember whether this call is the one that did.
-  let pausedHere = false
-  try {
-    const pause = await pauseOf(scope)
-    if (pause !== null && !pause.paused) {
-      await setVenueAutoPublishPaused(scope.pool, scope.tenantId, scope.venueId, true)
-      pausedHere = true
-    }
-  } catch (error) {
-    logError('rollback_pause_failed', error)
-    return fail('failed')
-  }
-  const undoPause = async () => {
-    if (!pausedHere) return
-    try {
-      await setVenueAutoPublishPaused(scope.pool, scope.tenantId, scope.venueId, false)
-    } catch (error) {
-      logError('rollback_pause_not_undone', error)
-    }
-  }
-
   let moved: Awaited<ReturnType<typeof rollbackTo>>
   try {
     moved = await rollbackTo(scope.pool, scope.authority, {
@@ -316,7 +279,6 @@ export async function rollback(
       actor: scope.actor,
     })
   } catch (error) {
-    await undoPause()
     if (refusedPermission(error)) return fail('not_allowed')
     if (error instanceof PublishError) {
       if (error.code === 'nothing_published') return fail('nothing_published')
@@ -326,11 +288,8 @@ export async function rollback(
     logError('rollback_failed', error)
     return fail('failed')
   }
-  // Already current: nothing moved, nothing to write, nothing to pause.
-  if (moved.status === 'unchanged') {
-    await undoPause()
-    return { ok: true, queued: false }
-  }
+  // Already current: nothing moved, nothing to write, nothing paused.
+  if (moved.status === 'unchanged') return { ok: true, queued: false }
   try {
     await services.enqueue(JOB_NAMES.publishFiles, {
       tenantId: scope.tenantId as TenantId,
@@ -397,11 +356,7 @@ export interface AutomationInput {
  * schedule (`setVenueSyncSettings`) and whether a sync publishes by itself
  * (`setVenuePublishRules`). Both become the venue's own. Owners and admins, like publishing. A
  * venue without a till has nothing to automate (`not_found`). Nothing is synced or published by
- * the save.
- *
- * `setVenuePublishRules` rewrites the whole of `settings.publish`, which also holds the rollback
- * pause (T76); the pause the venue had is written back right after, so a save never resumes or
- * starts automatic publishing by itself.
+ * the save, and a pause after a return (T76) stays as it is: `setVenuePublishRules` keeps it.
  */
 export async function saveAutomation(
   scope: PublishScope,
@@ -409,11 +364,10 @@ export async function saveAutomation(
 ): Promise<PublishActionResult> {
   if (!scope.canPublish) return fail('not_allowed')
   try {
-    if ((await pauseOf(scope)) === null) return fail('not_found')
-    const pause = await readOwnPause(scope.pool, scope.tenantId, scope.venueId)
+    if (!(await venueHasTill(scope.pool, scope.tenantId, scope.venueId))) return fail('not_found')
     await setVenueSyncSettings(
       scope.pool,
-      scope.tenantId,
+      scope.authority,
       {
         venueId: scope.venueId,
         sync: input.sync,
@@ -422,19 +376,17 @@ export async function saveAutomation(
     )
     await setVenuePublishRules(
       scope.pool,
-      scope.tenantId,
+      scope.authority,
       {
         venueId: scope.venueId,
         rules: { after_sync: input.afterSync },
       },
       scope.trace,
     )
-    if (pause !== null) {
-      await setVenueAutoPublishPaused(scope.pool, scope.tenantId, scope.venueId, pause)
-    }
     // Nothing is queued by a save; `queued: true` is only "nothing went wrong".
     return { ok: true, queued: true }
   } catch (error) {
+    if (refusedPermission(error)) return fail('not_allowed')
     if (error instanceof ProvisionError) {
       return fail(
         error.code === 'venue_missing' || error.code === 'venue_archived' ? 'not_found' : 'invalid',
@@ -452,9 +404,10 @@ export async function saveAutomation(
 export async function resumeAutoPublish(scope: PublishScope): Promise<PublishActionResult> {
   if (!scope.canPublish) return fail('not_allowed')
   try {
-    await setVenueAutoPublishPaused(scope.pool, scope.tenantId, scope.venueId, false, scope.trace)
+    await setVenueAutoPublishPaused(scope.pool, scope.authority, scope.venueId, false, scope.trace)
     return { ok: true, queued: false }
   } catch (error) {
+    if (refusedPermission(error)) return fail('not_allowed')
     if (error instanceof ProvisionError) {
       return fail(error.code === 'invalid_input' ? 'invalid' : 'not_found')
     }

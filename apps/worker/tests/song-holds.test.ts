@@ -49,8 +49,12 @@ import {
   providerRef,
   type VenueId,
 } from '@restro/core'
-import { setModules, setOpenedModules } from '@restro/core/apply'
-import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import {
+  prepareModules,
+  prepareOpenedModules,
+  prepareTenant,
+  prepareVenue,
+} from '@restro/core/prepare-venue'
 import {
   applyService,
   PAYMENT_STUCK_MS,
@@ -334,8 +338,8 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       [tenantId, venueId, SIM_PAY_KIND, accountRef],
     )
     // A venue starts with no access to song requests (D155, D210): it is given, then switched on.
-    await setOpenedModules(pool, tenantId, { venueId, opened: { song_requests: true } })
-    await setModules(pool, tenantId, { venueId, modules: { song_requests: true } })
+    await prepareOpenedModules(pool, tenantId, { venueId, opened: { song_requests: true } })
+    await prepareModules(pool, tenantId, { venueId, modules: { song_requests: true } })
     await apply({
       type: 'song_prices.set',
       requestMinor: PRICE_MINOR,
@@ -3753,7 +3757,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     try {
       await openEvening()
       const { requestId, paymentId } = await held('Switched off mid-night')
-      await setModules(pool, tenantId, { venueId, modules: { song_requests: false } })
+      await prepareModules(pool, tenantId, { venueId, modules: { song_requests: false } })
 
       const tomorrow = new Date(Date.now() + 2 * 24 * 3_600_000)
       expect(await unsweptSongNights(pool, tomorrow, log)).toContainEqual({

@@ -1,11 +1,13 @@
 // The organisation's address memory (D84), as the restro_app role on a real Postgres: the current
 // slug and the earlier ones, recording a rename, refusing another organisation's names, and what
 // is free. Skipped without a database.
+
 import { createPool, type DbPool } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority, seedOrganizationCan } from '../access/seed-authority'
 
 import { newId } from '../ids'
 import { prepareTenant } from '../testing/prepare-venue'
@@ -16,7 +18,6 @@ import {
   recordOrganizationSlug,
   renameTenant,
 } from './organization'
-import { ProvisionError } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 describe.skipIf(!hasDatabase)('the organisation’s address names (as the restro_app role)', () => {
@@ -68,27 +69,45 @@ describe.skipIf(!hasDatabase)('the organisation’s address names (as the restro
 
   it('records an earlier slug once; the current slug and a repeat record nothing', async () => {
     const old = testSlug('night-club')
-    expect(
-      await recordOrganizationSlug(app, { organizationId: tenant, previousSlug: old }),
-    ).toEqual({ ok: true, recorded: true })
-    expect(
-      await recordOrganizationSlug(app, { organizationId: tenant, previousSlug: old }),
-    ).toEqual({ ok: true, recorded: false })
-    expect(
-      await recordOrganizationSlug(app, { organizationId: tenant, previousSlug: slug }),
-    ).toEqual({ ok: true, recorded: false })
+    expect(await recordOrganizationSlug(app, seedAuthority(tenant), old)).toEqual({
+      ok: true,
+      recorded: true,
+    })
+    expect(await recordOrganizationSlug(app, seedAuthority(tenant), old)).toEqual({
+      ok: true,
+      recorded: false,
+    })
+    expect(await recordOrganizationSlug(app, seedAuthority(tenant), slug)).toEqual({
+      ok: true,
+      recorded: false,
+    })
     expect((await organizationAddress(app, tenant))?.oldSlugs).toEqual([old])
 
     // Another organisation's earlier name is not ours to redirect, and not free either.
+    expect(await recordOrganizationSlug(app, seedAuthority(other), old)).toMatchObject({
+      ok: false,
+      error: 'slug_taken',
+    })
+    expect(await organizationSlugIsFree(app, seedOrganizationCan('owner.rename', other), old)).toBe(
+      false,
+    )
     expect(
-      await recordOrganizationSlug(app, { organizationId: other, previousSlug: old }),
-    ).toMatchObject({ ok: false, error: 'slug_taken' })
-    expect(await organizationSlugIsFree(app, other, old)).toBe(false)
-    expect(await organizationSlugIsFree(app, tenant, old)).toBe(true)
+      await organizationSlugIsFree(app, seedOrganizationCan('owner.rename', tenant), old),
+    ).toBe(true)
     // A current slug of another organisation is taken; a brand-new one is free.
-    expect(await organizationSlugIsFree(app, tenant, otherSlug)).toBe(false)
-    expect(await organizationSlugIsFree(app, tenant, testSlug('fresh'))).toBe(true)
-    expect(await organizationSlugIsFree(app, tenant, 'Not A Slug')).toBe(false)
+    expect(
+      await organizationSlugIsFree(app, seedOrganizationCan('owner.rename', tenant), otherSlug),
+    ).toBe(false)
+    expect(
+      await organizationSlugIsFree(
+        app,
+        seedOrganizationCan('owner.rename', tenant),
+        testSlug('fresh'),
+      ),
+    ).toBe(true)
+    expect(
+      await organizationSlugIsFree(app, seedOrganizationCan('owner.rename', tenant), 'Not A Slug'),
+    ).toBe(false)
   })
 
   describe('renameTenant', () => {
@@ -97,12 +116,12 @@ describe.skipIf(!hasDatabase)('the organisation’s address names (as the restro
         .rows[0]?.name
 
     it('renames the tenant row, trimmed, and says nothing changed for the same name again', async () => {
-      expect(await renameTenant(app, tenant, '  Night group & friends  ')).toEqual({
+      expect(await renameTenant(app, seedAuthority(tenant), '  Night group & friends  ')).toEqual({
         ok: true,
         changed: true,
       })
       expect(await nameOf(tenant)).toBe('Night group & friends')
-      expect(await renameTenant(app, tenant, 'Night group & friends')).toEqual({
+      expect(await renameTenant(app, seedAuthority(tenant), 'Night group & friends')).toEqual({
         ok: true,
         changed: false,
       })
@@ -110,37 +129,36 @@ describe.skipIf(!hasDatabase)('the organisation’s address names (as the restro
       expect(await nameOf(other)).toBe('Day group')
     })
 
-    it('refuses an empty, a blank or a too long name, and a bad id, and writes nothing', async () => {
+    it('refuses an empty, a blank or a too long name, and writes nothing', async () => {
       const before = await nameOf(tenant)
       for (const name of ['', '   ', 'x'.repeat(MAX_ORGANIZATION_NAME_LENGTH + 1)]) {
-        await expect(renameTenant(app, tenant, name)).rejects.toMatchObject({
+        await expect(renameTenant(app, seedAuthority(tenant), name)).rejects.toMatchObject({
           name: 'ProvisionError',
           code: 'invalid_input',
         })
       }
       // 200 characters is the longest allowed.
-      expect(await renameTenant(app, tenant, 'y'.repeat(MAX_ORGANIZATION_NAME_LENGTH))).toEqual({
+      expect(
+        await renameTenant(app, seedAuthority(tenant), 'y'.repeat(MAX_ORGANIZATION_NAME_LENGTH)),
+      ).toEqual({
         ok: true,
         changed: true,
       })
-      await renameTenant(app, tenant, before ?? 'Night group')
-      await expect(renameTenant(app, 'nope', 'Fine')).rejects.toBeInstanceOf(ProvisionError)
+      await renameTenant(app, seedAuthority(tenant), before ?? 'Night group')
       expect(await nameOf(tenant)).toBe(before)
     })
 
     it('says there is no such tenant for an id without a row', async () => {
-      await expect(renameTenant(app, newId('tn'), 'Ghost')).rejects.toMatchObject({
+      await expect(renameTenant(app, seedAuthority(newId('tn')), 'Ghost')).rejects.toMatchObject({
         code: 'tenant_missing',
       })
     })
   })
 
-  it('refuses malformed ids and slugs', async () => {
-    expect(
-      await recordOrganizationSlug(app, { organizationId: 'nope', previousSlug: 'fine' }),
-    ).toMatchObject({ ok: false, error: 'invalid_input' })
-    expect(
-      await recordOrganizationSlug(app, { organizationId: tenant, previousSlug: 'Not Fine' }),
-    ).toMatchObject({ ok: false, error: 'invalid_input' })
+  it('refuses a malformed slug', async () => {
+    expect(await recordOrganizationSlug(app, seedAuthority(tenant), 'Not Fine')).toMatchObject({
+      ok: false,
+      error: 'invalid_input',
+    })
   })
 })

@@ -4,6 +4,7 @@
 // service write path checks again.
 import type { Venue } from '@restro/db'
 
+import { accountToShow } from '@/server/composer/access'
 import { loadPayingView } from '@/server/settings/paying-view'
 import { SectionFailed } from '@/service/section-notices'
 import { PayingPanel } from './paying-panel'
@@ -22,7 +23,8 @@ export async function PayingSection({
   /** `?connection=`: the provider's form sent the owner back (`return`), or its link ran out. */
   connection: 'return' | 'refresh' | undefined
 }) {
-  const view = await loadPayingView({ tenantId, venue, canConnect, email }).catch(() => null)
+  const can = await accountToShow(venue.id)
+  const view = await loadPayingView({ tenantId, can, venue, canConnect, email }).catch(() => null)
   // No provider to name (none set for this deployment): there is nothing to connect to.
   if (view === null || view.provider === '') return <SectionFailed what="settings" />
   return <PayingPanel view={view} connection={connection} />

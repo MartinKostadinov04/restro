@@ -1,16 +1,20 @@
-// setVenuePublishRules(): the writer for a venue's publishing rules (brief CF-09b, CF-04, D73),
-// `venues.settings.publish` = {after_sync: 'auto' | 'manual', new_items: 'show' | 'hold'}:
+// The writers of what a venue does by itself after a sync (brief CF-09b, CF-04, D73, D82):
 //
-//   after_sync   a sync that changed the menu publishes it by itself (`auto`), or waits until a
-//                person presses Publish (`manual`);
-//   new_items    items the till adds are shown at once (`show`) or kept hidden until a manager
-//                has looked at them (`hold`).
+//   setVenuePublishRules        `settings.publish.after_sync`: a sync that changed the menu
+//                               publishes it by itself (`auto`), or waits until a person presses
+//                               Publish (`manual`);
+//   setVenueSyncSettings        `settings.sync`: when the till is read;
+//   setVenueAutoPublishPaused   `settings.publish.auto_paused`: the pause after a return (T76);
+//   pauseAfterReturnIn          the same pause, inside the transaction of the return itself.
 //
-// Rule 1 keeps every write of the venue's data in core/apply; the venue's Publishing tab ("Rules")
-// calls this and nothing else. Before a venue saves its rules it reads the integration's old ones
-// (`venuePublishRules`), so nothing changes until someone saves; a save writes both of the venue's
-// own, which from then on win. The worker reads them for the venue its pull belongs to, so two
-// venues on one catalogue each follow their own rule.
+// Rule 1 keeps every write of the venue's data in core/apply. Before a venue saves its own it reads
+// the integration's old ones (`venuePublishRules`, `venueSyncSettings`), so nothing changes until
+// someone saves; a venue's own win from then on. The worker reads them for the venue its pull
+// belongs to, so two venues on one catalogue each follow their own rule.
+//
+// Each writer takes the authority of whoever asks and checks its permission itself, at the venue
+// whose row it locked: the publishing rules and the pause `publish.auto`, the sync mode
+// `venue_pos.rules`. The return asks `publish.back` and hands that proof on for its pause.
 //
 // One atomic `UPDATE` merged inside Postgres: other keys of `settings` (the theme, the guest
 // features) are neither read nor rewritten here, so a save that lands at the same time as a design
@@ -19,18 +23,22 @@
 import { isDeepStrictEqual } from 'node:util'
 
 import { type DbPool, venues } from '@restro/db'
-import { withTenantWrite } from '@restro/db/write'
-import { eq, sql } from 'drizzle-orm'
+import { type WriteTx, withTenantWrite } from '@restro/db/write'
+import { eq, type SQL, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority, Can } from '../access'
+import { tillSettingsOf } from '../connectors/till-venues'
 import { idSchema } from '../ids'
 import {
   type VenuePublishRules,
   VenuePublishRulesSchema,
   type VenueSyncSettings,
   VenueSyncSettingsSchema,
+  venueAutoPublishPaused,
 } from '../sync-settings'
 import type { ChangeTrace } from './change-trace'
+import { requireAt, requireAutoPublishing, requireProof } from './place-check'
 import { ProvisionError } from './provision'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -56,7 +64,7 @@ export type SetVenuePublishRulesInput = z.input<typeof InputSchema>
  */
 export async function setVenuePublishRules(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: SetVenuePublishRulesInput,
   trace?: ChangeTrace,
 ): Promise<VenuePublishRules> {
@@ -64,13 +72,14 @@ export async function setVenuePublishRules(
   if (!parsed.success) throw new ProvisionError('invalid_input', z.prettifyError(parsed.error))
   const { venueId, rules } = parsed.data
   const value = JSON.stringify(rules)
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     // The row lock is taken for update at once (this writer updates the row, so a shared lock
     // would have to be upgraded and two saves could deadlock); a deleted venue is refused.
     const locked = await lockLiveVenue(tx, venueId, 'update')
     if (locked.refused !== null) {
       throw new ProvisionError(locked.refused, venueRefusalText(venueId, locked.refused))
     }
+    await requireAt(tx, authority, 'publish.auto', venueId)
     const rows = await tx
       .update(venues)
       .set({
@@ -107,7 +116,7 @@ export type SetVenueSyncSettingsInput = z.input<typeof SyncInputSchema>
  */
 export async function setVenueSyncSettings(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: SetVenueSyncSettingsInput,
   trace?: ChangeTrace,
 ): Promise<VenueSyncSettings> {
@@ -115,11 +124,12 @@ export async function setVenueSyncSettings(
   if (!parsed.success) throw new ProvisionError('invalid_input', z.prettifyError(parsed.error))
   const { venueId, sync } = parsed.data
   const value = JSON.stringify(sync)
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const locked = await lockLiveVenue(tx, venueId, 'update')
     if (locked.refused !== null) {
       throw new ProvisionError(locked.refused, venueRefusalText(venueId, locked.refused))
     }
+    await requireAt(tx, authority, 'venue_pos.rules', venueId)
     await tx
       .update(venues)
       .set({ settings: sql`${venues.settings} || jsonb_build_object('sync', ${value}::jsonb)` })
@@ -132,15 +142,26 @@ export async function setVenueSyncSettings(
 }
 
 /**
- * Sets or clears the venue's pause of automatic publishing (T76, brief S3-05): `true` after a
- * rollback, `false` once a person published again. Kept inside `settings.publish` next to
- * `after_sync`, which it never touches. A deleted venue is refused (`venue_archived`); the flag
- * is written on the venue even when it inherited the integration's old one, so from then on only
- * the venue's own counts.
+ * The venue's settings with the pause written into `publish`, next to `after_sync`, which it never
+ * touches.
+ */
+const settingsWithPause = (
+  paused: boolean,
+): SQL => sql`${venues.settings} || jsonb_build_object('publish',
+  (case when jsonb_typeof(${venues.settings} -> 'publish') = 'object'
+    then ${venues.settings} -> 'publish' else '{}'::jsonb end)
+  || jsonb_build_object('auto_paused', ${paused}::boolean))`
+
+/**
+ * Sets or clears the venue's pause of automatic publishing by itself (T76, brief S3-05): `false`
+ * when somebody resumes it, or once their publish went through (the publish job, which may only
+ * resume). Going back to an earlier version pauses it in its own transaction (`rollbackTo`). A
+ * deleted venue is refused (`venue_archived`); the flag is written on the venue even when it
+ * inherited the integration's old one, so from then on only the venue's own counts.
  */
 export async function setVenueAutoPublishPaused(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit' | 'publish'>,
   venueId: string,
   paused: boolean,
   trace?: ChangeTrace,
@@ -148,22 +169,43 @@ export async function setVenueAutoPublishPaused(
   if (!idSchema('vn').safeParse(venueId).success) {
     throw new ProvisionError('invalid_input', 'venueId must be a vn_ id')
   }
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const locked = await lockLiveVenue(tx, venueId, 'update')
     if (locked.refused !== null) {
       throw new ProvisionError(locked.refused, venueRefusalText(venueId, locked.refused))
     }
+    await requireAutoPublishing(tx, authority, venueId, paused)
     const rows = await tx
       .update(venues)
-      .set({
-        settings: sql`${venues.settings} || jsonb_build_object('publish',
-          (case when jsonb_typeof(${venues.settings} -> 'publish') = 'object'
-            then ${venues.settings} -> 'publish' else '{}'::jsonb end)
-          || jsonb_build_object('auto_paused', ${paused}::boolean))`,
-      })
+      .set({ settings: settingsWithPause(paused) })
       .where(eq(venues.id, venueId))
       .returning({ id: venues.id })
     if (rows.length > 0) await trace?.(tx, { venueId, what: 'publish' })
     return rows.length > 0
   })
+}
+
+/**
+ * Pauses automatic publishing of a venue whose menu goes back to an earlier version (T76), in the
+ * transaction that moves it back (`rollbackTo`): otherwise the next sync would publish the document
+ * again and undo it. A venue with no till has no automatic publishing to pause, and one that is
+ * paused already keeps what it has.
+ */
+export async function pauseAfterReturnIn(
+  tx: WriteTx,
+  can: Can<'publish.back'>,
+  venueId: string,
+): Promise<void> {
+  const locked = await lockLiveVenue(tx, venueId, 'update')
+  if (locked.refused !== null) {
+    throw new ProvisionError(locked.refused, venueRefusalText(venueId, locked.refused))
+  }
+  const { venue } = locked
+  requireProof(can, 'publish.back', { tenantId: venue.tenantId, venueId })
+  const till = await tillSettingsOf(tx, venueId)
+  if (till === null || venueAutoPublishPaused(venue.settings, till.config)) return
+  await tx
+    .update(venues)
+    .set({ settings: settingsWithPause(true) })
+    .where(eq(venues.id, venueId))
 }

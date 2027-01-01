@@ -26,8 +26,13 @@ import {
   SongQueueFileSchema,
   type VenueId,
 } from '@restro/core'
-import { archiveVenue, setModules, setOpenedModules } from '@restro/core/apply'
-import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import {
+  prepareDeletedVenue,
+  prepareModules,
+  prepareOpenedModules,
+  prepareTenant,
+  prepareVenue,
+} from '@restro/core/prepare-venue'
 import {
   applyService,
   forbiddenPaths,
@@ -252,8 +257,8 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     })
     venueId = venue.id as VenueId
     // A venue starts with no access to song requests (D155, D210): it is given, then switched on.
-    await setOpenedModules(pool, tenantId, { venueId, opened: { song_requests: true } })
-    await setModules(pool, tenantId, { venueId, modules: { song_requests: true } })
+    await prepareOpenedModules(pool, tenantId, { venueId, opened: { song_requests: true } })
+    await prepareModules(pool, tenantId, { venueId, modules: { song_requests: true } })
     // A paid ask needs a connected account to write its payment row against; no provider is called
     // in this test (rule 7), so the account is only a row.
     await query(
@@ -419,13 +424,13 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     expect(settings?.requests_on).toBe(true)
     expect(await readFile(filePath(), 'utf8')).toContain('Мартин')
 
-    await setModules(pool, tenantId, { venueId, modules: { song_requests: false } })
+    await prepareModules(pool, tenantId, { venueId, modules: { song_requests: false } })
     await runQueueJob()
     expect(await readFile(filePath(), 'utf8')).not.toContain('Мартин')
     expect(await published()).toMatchObject({ with_dj: [], waiting: [], waiting_total: 0 })
 
     // On again: the request was only hidden, so it comes back with its name.
-    await setModules(pool, tenantId, { venueId, modules: { song_requests: true } })
+    await prepareModules(pool, tenantId, { venueId, modules: { song_requests: true } })
     await runQueueJob()
     expect((await published()).with_dj[0]?.name).toBe('Мартин')
   })
@@ -447,7 +452,7 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
 
     // While a guest's card is still held for a song the venue can't be deleted (#1290), so the
     // payments of the tests before end first.
-    await expect(archiveVenue(pool, tenantId, venueId, { openCardPayment })).rejects.toThrow(
+    await expect(prepareDeletedVenue(pool, tenantId, venueId, { openCardPayment })).rejects.toThrow(
       'song_request',
     )
     await query(
@@ -457,7 +462,7 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     )
 
     // Deleted (archived, D76): the delete action queues this job, and the file goes.
-    await archiveVenue(pool, tenantId, venueId, { openCardPayment })
+    await prepareDeletedVenue(pool, tenantId, venueId, { openCardPayment })
     await runQueueJob()
     expect(await store.get(songQueuePath(venueId))).toBeNull()
     // Run again (the night's sweep queues it too): nothing is written back.

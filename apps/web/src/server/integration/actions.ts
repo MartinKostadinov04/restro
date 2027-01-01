@@ -26,6 +26,7 @@ import { serverEnv } from '../env'
 import { signInTooOld } from '../fresh-sign-in'
 import { enqueueJob } from '../jobs'
 import { logError } from '../log'
+import { organizationAuthorityOf } from '../menu-authority'
 import { personRecord } from '../restro-record'
 import { canManageIntegration } from '../roles'
 import { requireTenant } from '../session'
@@ -96,6 +97,7 @@ function revalidateOrganisation(): void {
 type OrganisationRun = (
   scope: IntegrationScope,
   services: IntegrationServices,
+  signIn: Parameters<typeof organizationAuthorityOf>[0],
 ) => Promise<IntegrationActionResult>
 
 /**
@@ -121,14 +123,15 @@ async function performOrganisation(
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) return NOT_ALLOWED
     // The systems list and an instance's credentials ask for the password after 15 min (D122 §7).
     if (fresh && signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
-    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const { trace } = await personRecord(signIn)
     const scope: IntegrationScope = {
       pool: getPool(),
       tenantId: organization.id,
       canManage: canManageIntegration(organization.role),
       trace,
     }
-    const result = await run(scope, services())
+    const result = await run(scope, services(), { ...signIn, signedInAt })
     if (result.ok) revalidateOrganisation()
     return result
   } catch (error) {
@@ -179,7 +182,11 @@ export async function saveSystemsAction(
   const parsed = Systems.safeParse(input)
   if (!parsed.success) return INVALID
   const { organizationId: drawnIn, systems } = parsed.data
-  return performOrganisation((scope) => saveSystems(scope, systems), { ...FRESH, drawnIn })
+  return performOrganisation(
+    async (scope, _deps, signIn) =>
+      saveSystems(scope, await organizationAuthorityOf(signIn), systems),
+    { ...FRESH, drawnIn },
+  )
 }
 
 /** "Add {source}": a new instance with its sealed credentials; queues the connection check. */

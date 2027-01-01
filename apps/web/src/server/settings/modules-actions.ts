@@ -18,6 +18,7 @@ import { action, type Refusal } from '@/server/action'
 import { getPool } from '@/server/db'
 import { signInTooOld } from '@/server/fresh-sign-in'
 import { logError } from '@/server/log'
+import { placeAuthorityOf, refusedPermission } from '@/server/menu-authority'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canSwitchModules } from '@/server/roles'
 import { requireTenant } from '@/server/session'
@@ -79,11 +80,12 @@ export async function switchModuleAction(input: unknown): Promise<SwitchModuleRe
     if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
     // Only the one module: the writer merges it with the row it locks, so two people switching
     // different modules at once both keep their change.
-    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const { trace } = await personRecord(signIn)
     const submitted = { [module]: on }
     const modules = await setModules(
       getPool(),
-      organization.id,
+      await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
       { venueId, modules: submitted },
       trace,
       songQueueFileOwed({ tenantId: organization.id, venueId }, submitted),
@@ -125,14 +127,14 @@ export const openModuleAction = action(
   },
   async ({
     input: { venueId, module, opened },
-    person: { organization, user, sessionId },
+    person: { organization, user, sessionId, signedInAt },
   }): Promise<OpenModuleResult> => {
     try {
       const signIn = { tenantId: organization.id, userId: user.id, sessionId }
       const { trace } = await personRecord(signIn)
       const now = await setOpenedModules(
         getPool(),
-        organization.id,
+        await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
         { venueId, opened: { [module]: opened } },
         trace,
       )
@@ -164,6 +166,7 @@ function refusalOf(error: unknown): Refused {
         return { ok: false, error: 'invalid' }
     }
   }
+  if (refusedPermission(error)) return { ok: false, error: 'forbidden' }
   logError('modules_action_failed', error)
   return { ok: false, error: 'failed' }
 }

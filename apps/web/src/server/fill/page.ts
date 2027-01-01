@@ -12,11 +12,11 @@ export async function readFillPage(
   scope: FillScope,
   venue: Venue,
 ): Promise<{ names: FillNames; source: string; publishesItself: boolean } | null> {
-  const { pool, tenantId, venueId } = scope
+  const { pool, see } = scope
   const [menu, automation, paused] = await Promise.all([
     readFillMenu(scope),
-    readAutomation(pool, tenantId, venue),
-    readPaused(pool, tenantId, venueId),
+    readAutomation(pool, see, venue),
+    readPaused(pool, see),
   ])
   if (menu === null) return null
   return {

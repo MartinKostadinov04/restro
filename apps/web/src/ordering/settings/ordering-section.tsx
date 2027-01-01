@@ -4,6 +4,7 @@
 import { hasPrivacyNotice, readGuestFeatures } from '@restro/core'
 import type { Venue } from '@restro/db'
 
+import { venueToShow } from '@/server/composer/access'
 import { readGuestConnections } from '@/server/composer/guest-connections'
 import { loadOrderingView } from '@/server/settings/ordering-view'
 import { SectionFailed } from '@/service/section-notices'
@@ -33,8 +34,10 @@ export async function OrderingSection({
   canEditGuests: boolean
   email: string
 }) {
+  const can = await venueToShow(venue.id)
   const view = await loadOrderingView({
     tenantId,
+    can,
     venue,
     hasPos,
     canChange,

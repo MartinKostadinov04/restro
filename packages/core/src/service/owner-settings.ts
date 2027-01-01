@@ -4,20 +4,27 @@
 // the venue's row lock (core/apply's `patchOrderingSettingsIn`) and is one `settings.changed`
 // `record` Log entry naming the keys that changed. The worker's Telegram poller writes the group
 // it was added to (or removed from) through the same function: a signed link the owner made, not a
-// person, is its authority.
+// person, is its authority (the system reason `telegram`).
 
 import { authMember, logEntries } from '@restro/db'
 import { and, eq, gte, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 
-import { OrderingSettingsError, patchOrderingSettingsIn } from '../apply/ordering-settings'
+import {
+  OrderingSettingsError,
+  type OrderingSettingsPatched,
+  orderingKeysOf,
+  patchOrderingSettingsIn,
+} from '../apply/ordering-settings'
 import {
   ClosedDayHoursSchema,
+  type OrderingSettings,
   OrderingSettingsSchema,
   PreOpeningRuleSchema,
 } from '../ordering-settings'
 import type { ServiceTx } from './definition'
 import { endedAccounts } from './grants'
+import { proofsOf } from './proofs'
 import { accepted, refused, type ServiceResult } from './results'
 import { telegramLinkPerson } from './staff'
 
@@ -47,7 +54,7 @@ export const AlertChangesSchema = z
   .strictObject({ alertRecipientUserIds, telegramChatId })
   .partial()
 
-type Changes = Parameters<typeof patchOrderingSettingsIn>[2]
+type Changes = Partial<OrderingSettings>
 
 /** Applies a patch and logs it; a result that doesn't pass its checks is refused with the problem. */
 async function change(
@@ -55,8 +62,10 @@ async function change(
   patch: Changes,
   reason: 'ordering' | 'alerts' | 'telegram_unlinked',
 ): Promise<ServiceResult> {
+  const usual = reason === 'ordering' ? 'venue.order_rules' : 'venue.alerts'
   try {
-    const done = await patchOrderingSettingsIn(stx.tx, stx.venueId, patch)
+    const proofs = proofsOf(stx, orderingKeysOf(patch), usual)
+    const done = await patchOrderingSettingsIn(stx.tx, proofs, stx.venueId, patch)
     if (done.changed.length > 0) {
       await stx.log({
         kind: 'settings.changed',
@@ -130,6 +139,15 @@ async function groupLinkSpent(stx: ServiceTx, issuedAt: Date): Promise<boolean> 
   return rows.length > 0
 }
 
+/** Sets the venue's Telegram group, or only reads what is set, under the venue's lock. */
+function patchTelegram(
+  stx: ServiceTx,
+  patch: Pick<Changes, 'telegramChatId'>,
+): Promise<OrderingSettingsPatched> {
+  const can = stx.proof('venue.telegram')
+  return patchOrderingSettingsIn(stx.tx, { can }, stx.venueId, patch)
+}
+
 /** The Telegram link command's payload: what the worker heard, after checking a signed link. */
 export const TelegramLinkSchema = z.strictObject({
   type: z.literal('telegram.link'),
@@ -174,15 +192,12 @@ export async function telegramLink(
   if (command.what === 'group') {
     if (
       command.linkIssuedAt !== undefined &&
-      (await patchOrderingSettingsIn(stx.tx, stx.venueId, {})).after.telegramChatId !==
-        command.chatId &&
+      (await patchTelegram(stx, {})).after.telegramChatId !== command.chatId &&
       (await groupLinkSpent(stx, new Date(command.linkIssuedAt)))
     ) {
       return refused(null, 'link_spent')
     }
-    const done = await patchOrderingSettingsIn(stx.tx, stx.venueId, {
-      telegramChatId: command.chatId,
-    })
+    const done = await patchTelegram(stx, { telegramChatId: command.chatId })
     await stx.log({
       kind: 'settings.changed',
       reason: 'telegram_linked',
@@ -191,11 +206,11 @@ export async function telegramLink(
     return accepted(null, { details: { changed: done.changed.length > 0 } })
   }
   // The bot left: only when it is the group this venue has.
-  const done = await patchOrderingSettingsIn(stx.tx, stx.venueId, {})
+  const done = await patchTelegram(stx, {})
   if (done.after.telegramChatId !== command.chatId) {
     return accepted(null, { details: { changed: false } })
   }
-  await patchOrderingSettingsIn(stx.tx, stx.venueId, { telegramChatId: null })
+  await patchTelegram(stx, { telegramChatId: null })
   await stx.log({
     kind: 'settings.changed',
     reason: 'telegram_left',

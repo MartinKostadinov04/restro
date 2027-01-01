@@ -1,5 +1,6 @@
 // The checks of the writers that always need the same permission (the permissions plan, §4): tables,
-// areas, codes, menu routes, the floor, the menu list, tags, languages, stored pictures, publishing.
+// areas, codes, menu routes, the floor, the menu list, tags, languages, stored pictures, publishing,
+// venues with their modules and settings, and the organisation itself.
 // Each runs inside the write's own transaction, with the venue of the row the writer loaded and
 // locked, before its first write. A failed one throws, so the transaction ends with nothing written;
 // a refusal is never a quiet success.
@@ -12,13 +13,19 @@ import type { WriteTx } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
 
 import {
+  type ActionName,
   type AnyOf,
   type Authority,
   type Can,
   type JobPurpose,
+  type KeyOfAction,
+  type OrgKey,
   proves,
+  type RestroKey,
   type Signed,
+  type SystemReason,
   type VenueKey,
+  type Where,
 } from '../access'
 import type { Actor } from '../change-set'
 import { ApplyError } from './apply'
@@ -26,13 +33,38 @@ import { ApplyError } from './apply'
 const notAllowed = (why: string) => new ApplyError('not_allowed', `not allowed: ${why}`)
 
 /** Asks the one permission a write needs, at the venue of the row it loaded. */
-export async function requireAt(
+export async function requireAt<K extends VenueKey | RestroKey>(
   tx: WriteTx,
   authority: Authority<'edit'>,
-  key: VenueKey,
+  key: K,
   venueId: string,
+): Promise<Can<K>> {
+  const can = await authority.can(tx, key, { venueId } as Where<K>)
+  if (can === null) throw notAllowed(`it needs ${key}`)
+  return can
+}
+
+/**
+ * Asks a permission of the whole organisation. The rows a transaction sees are the authority's own
+ * organisation's, so a venue of another one was never loaded.
+ */
+export async function requireInOrganization(
+  tx: WriteTx,
+  authority: Authority<'edit'>,
+  key: OrgKey,
 ): Promise<void> {
-  if ((await authority.can(tx, key, { venueId })) === null) throw notAllowed(`it needs ${key}`)
+  const where = { venueId: null } as Where<OrgKey>
+  if ((await authority.can(tx, key, where)) === null) throw notAllowed(`it needs ${key}`)
+}
+
+/** The same for an action whose sign-in level is its own (`access/action-sign-in.ts`). */
+export async function requireAction<A extends ActionName>(
+  tx: WriteTx,
+  authority: Authority<'edit'>,
+  action: A,
+  where: Where<KeyOfAction<A>>,
+): Promise<void> {
+  if (!(await authority.mayDo(tx, action, where))) throw notAllowed(`it needs to do ${action}`)
 }
 
 /** A proof handed over by a command that has already asked: it must be for this row's venue. */
@@ -42,6 +74,33 @@ export function requireProof<K extends VenueKey>(
   row: { readonly tenantId: string; readonly venueId: string },
 ): void {
   if (!proves(can, key, row as Parameters<typeof proves<K>>[2])) throw notAllowed(`it needs ${key}`)
+}
+
+/**
+ * The same, for a writer whose change may touch what several permissions cover: a proof for each of
+ * `needs`. A change that touches nothing still shows one of `any`, all this writer may need.
+ * One of Restro's own jobs is refused, except for a change that needs only the permission `jobs`
+ * gives it here.
+ */
+export function requireProofs<K extends VenueKey>(
+  given: { readonly can: Can<K>; readonly more?: readonly Can<K>[] },
+  needs: readonly K[],
+  any: readonly K[],
+  row: { readonly tenantId: string; readonly venueId: string },
+  jobs: { readonly [R in SystemReason]?: K } = {},
+): void {
+  const proofs = [given.can, ...(given.more ?? [])]
+  const shown = (key: K) =>
+    proofs.some((can) => proves(can, key, row as Parameters<typeof proves<K>>[2]))
+  const unshown = needs.length === 0 && !any.some(shown) ? any : needs.filter((key) => !shown(key))
+  if (unshown.length > 0) throw notAllowed(`it needs ${unshown.join(', ')}`)
+  for (const { who, key } of proofs) {
+    if (who.kind !== 'system' || who.reason === 'seed') continue
+    const opens = jobs[who.reason]
+    if (key !== opens || needs.some((needed) => needed !== opens)) {
+      throw notAllowed(`the ${who.reason} job may not`)
+    }
+  }
 }
 
 /**
@@ -75,6 +134,14 @@ export function placeOf<K extends VenueKey>(
   return { tenantId, venueId: venueId ?? '' }
 }
 
+/** The same for a proof of the whole organisation: which organisation the read may answer for. */
+export function organizationOf<K extends OrgKey>(can: Can<K>, key: K): string {
+  const where = { tenantId: can.tenantId, venueId: null }
+  if (!proves(can, key, where as Parameters<typeof proves<K>>[2]))
+    throw notAllowed(`it needs ${key}`)
+  return can.tenantId
+}
+
 /** A writer only one of Restro's own jobs may use. */
 export function requireJob<P extends JobPurpose>(
   authority: Authority<P>,
@@ -84,19 +151,54 @@ export function requireJob<P extends JobPurpose>(
   if (!authority.isJob(purpose, venueId)) throw notAllowed(`only the ${purpose} job may`)
 }
 
+/**
+ * Who may pause or resume automatic publishing: whoever holds its permission here. The job that
+ * publishes what a person asked for may resume it too, and nothing else: their publish was asked
+ * about at the tap, and it ends the pause.
+ */
+export async function requireAutoPublishing(
+  tx: WriteTx,
+  authority: Authority<'edit' | 'publish'>,
+  venueId: string,
+  paused: boolean,
+): Promise<void> {
+  if (!paused && authority.isJob('publish', venueId)) return
+  // Null for the job too: only a person's authority answers for a permission.
+  if ((await authority.can(tx, 'publish.auto', { venueId })) === null) {
+    throw notAllowed('it needs publish.auto')
+  }
+}
+
 /** What Restro itself writes because of what the POS sent: the sync signs it as this author. */
 const AS_RESTRO = { source: 'manual', actor: 'system' } as const
 
-/** The sync's own signature. Another job's is no proof here, whatever else it may write. */
-function isSync(signed: Signed | null): boolean {
+/** One job's own signature. Another job's is no proof here, whatever else it may write. */
+function isJobs(signed: Signed | null, reason: SystemReason): boolean {
   const who = signed?.who
-  return who?.kind === 'system' && (who.reason === 'sync' || who.reason === 'seed')
+  return who?.kind === 'system' && (who.reason === reason || who.reason === 'seed')
 }
 
 /** A writer only the sync may use, for something that is no menu change. */
 export async function requireSync(tx: WriteTx, authority: Authority<'edit'>): Promise<void> {
   const stated = { tenantId: authority.tenantId, ...AS_RESTRO }
-  if (!isSync(await authority.check(tx, stated, []))) throw notAllowed('only the sync may')
+  if (!isJobs(await authority.check(tx, stated, []), 'sync')) throw notAllowed('only the sync may')
+}
+
+/**
+ * Asks what giving a venue its first menu needs: whoever may add a venue, or the catalogue upload,
+ * which fills that menu.
+ */
+export async function requireFirstMenu(tx: WriteTx, authority: Authority<'edit'>): Promise<void> {
+  if (!authority.isSystem) return requireInOrganization(tx, authority, 'venues.create')
+  const stated = { tenantId: authority.tenantId, ...AS_RESTRO }
+  if (!isJobs(await authority.check(tx, stated, []), 'catalogue_upload')) {
+    throw notAllowed('only the catalogue upload may')
+  }
+}
+
+/** The writer of a new organisation: the sign-up alone, which holds no permission there yet. */
+export function requireSignUp(authority: Authority<'sign_up'>): void {
+  if (authority.purpose !== 'sign_up') throw notAllowed('only the sign-up may')
 }
 
 /** The permissions whose work puts a picture somewhere. */
@@ -114,7 +216,9 @@ export async function requirePictures(
 ): Promise<void> {
   const stated = { tenantId: authority.tenantId, source: AS_RESTRO.source, actor }
   if (authority.isSystem) {
-    if (!isSync(await authority.check(tx, stated, []))) throw notAllowed('only the sync may')
+    if (!isJobs(await authority.check(tx, stated, []), 'sync')) {
+      throw notAllowed('only the sync may')
+    }
     return
   }
   const venueIds =

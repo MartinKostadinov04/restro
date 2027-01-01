@@ -9,6 +9,7 @@ import {
   fillAuthority,
   fillUndoAuthority,
   menuAuthority,
+  organizationAuthority,
   pictureAuthority,
   placeAuthority,
   putBackAsNewAuthority,
@@ -39,13 +40,25 @@ export async function menuAuthorityOf(signIn: SignInAt): Promise<Authority<'edit
 
 /**
  * For the writes that ask their own permission and are no menu change: tables, areas, codes, menu
- * routes, the menu list, tags, languages. Some ask for a password entered lately, so it says when
- * that was (undefined counts as long ago).
+ * routes, the menu list, tags, languages, the venue itself, its modules and its guest services. Some
+ * ask for a password entered lately, so it says when that was (undefined counts as long ago).
  */
 export async function placeAuthorityOf(
   signIn: SignInAt & { readonly signedInAt: Date | undefined },
 ): Promise<Authority<'edit'>> {
   return placeAuthority({ ...(await personAt(signIn)), signedInAt: signIn.signedInAt })
+}
+
+/**
+ * For the writes that ask about the organisation itself, at none of its venues: its name and
+ * address, the systems it uses, adding a venue, deleting one and bringing it back. `signedInAt` is read as in
+ * `placeAuthorityOf`.
+ */
+export async function organizationAuthorityOf(
+  signIn: SignIn & { readonly signedInAt: Date | undefined },
+): Promise<Authority<'edit'>> {
+  const { tenantId, signedInAt } = signIn
+  return organizationAuthority({ tenantId, actor: await signedInActor(signIn), signedInAt })
 }
 
 /** For putting an item back as new, which is recorded as Restro's own hiding. */

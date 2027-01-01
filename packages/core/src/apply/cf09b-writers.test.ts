@@ -15,6 +15,7 @@ import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { seedAuthority } from '../access/seed-authority'
 import { newId } from '../ids'
 import { venueHoldsNewItems, venueOwnPublishRules, venuePublishesAfterSync } from '../sync-settings'
 import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
@@ -86,7 +87,7 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
   describe('addVenueFromTillVenue ("Add as venue")', () => {
     it('makes exactly one venue, its menu and the link, and returns the venue', async () => {
       const before = (await venuesOf(tenant)).length
-      const result = await addVenueFromTillVenue(app, tenant, integrationId, 1, {
+      const result = await addVenueFromTillVenue(app, seedAuthority(tenant), integrationId, 1, {
         name: 'Main bar',
         slug: testSlug('main-bar'),
       })
@@ -115,7 +116,7 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
       await expect(
         addVenueFromTillVenue(
           app,
-          tenant,
+          seedAuthority(tenant),
           integrationId,
           2,
           { name: 'Roof terrace', slug: testSlug('roof') },
@@ -132,7 +133,7 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
 
     it('a second request for the same till venue makes no second venue', async () => {
       const before = (await venuesOf(tenant)).length
-      const again = await addVenueFromTillVenue(app, tenant, integrationId, 1, {
+      const again = await addVenueFromTillVenue(app, seedAuthority(tenant), integrationId, 1, {
         name: 'Main bar',
         slug: testSlug('main-bar-again'),
       })
@@ -143,11 +144,11 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
     it('two requests at the same time make one venue (the tenant lock serialises them)', async () => {
       const before = (await venuesOf(tenant)).length
       const results = await Promise.all([
-        addVenueFromTillVenue(app, tenant, integrationId, 2, {
+        addVenueFromTillVenue(app, seedAuthority(tenant), integrationId, 2, {
           name: 'Roof terrace',
           slug: testSlug('roof'),
         }),
-        addVenueFromTillVenue(app, tenant, integrationId, 2, {
+        addVenueFromTillVenue(app, seedAuthority(tenant), integrationId, 2, {
           name: 'Roof terrace',
           slug: testSlug('roof'),
         }),
@@ -160,13 +161,13 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
     it('refuses an unknown till venue and another organisation’s, and makes nothing', async () => {
       const before = (await venuesOf(tenant)).length
       expect(
-        await addVenueFromTillVenue(app, tenant, integrationId, 99, {
+        await addVenueFromTillVenue(app, seedAuthority(tenant), integrationId, 99, {
           name: 'Ghost',
           slug: testSlug('ghost'),
         }),
       ).toEqual({ ok: false, error: 'link_missing' })
       expect(
-        await addVenueFromTillVenue(app, otherTenant, integrationId, 3, {
+        await addVenueFromTillVenue(app, seedAuthority(otherTenant), integrationId, 3, {
           name: 'Stolen',
           slug: testSlug('stolen'),
         }),
@@ -179,10 +180,16 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
     it('a bad name or address makes no venue and leaves the till venue free', async () => {
       const before = (await venuesOf(tenant)).length
       await expect(
-        addVenueFromTillVenue(app, tenant, integrationId, 3, { name: '  ', slug: 'shop' }),
+        addVenueFromTillVenue(app, seedAuthority(tenant), integrationId, 3, {
+          name: '  ',
+          slug: 'shop',
+        }),
       ).rejects.toMatchObject({ code: 'invalid_input' })
       await expect(
-        addVenueFromTillVenue(app, tenant, integrationId, 3, { name: 'Shop', slug: 'Not A Slug' }),
+        addVenueFromTillVenue(app, seedAuthority(tenant), integrationId, 3, {
+          name: 'Shop',
+          slug: 'Not A Slug',
+        }),
       ).rejects.toMatchObject({ code: 'invalid_input' })
       expect(await venuesOf(tenant)).toHaveLength(before)
       expect((await linkRow(3))?.venueId).toBeNull()
@@ -265,7 +272,7 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
       ])
       const bBefore = await settingsOf(tenant, venueB)
 
-      const saved = await setVenuePublishRules(app, tenant, {
+      const saved = await setVenuePublishRules(app, seedAuthority(tenant), {
         venueId: venueA,
         rules: { after_sync: 'manual', new_items: 'hold' },
       })
@@ -286,11 +293,11 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
          where id = $1`,
         [venueA],
       )
-      await setVenuePublishRules(app, tenant, {
+      await setVenuePublishRules(app, seedAuthority(tenant), {
         venueId: venueA,
         rules: { after_sync: 'auto', new_items: 'show' },
       })
-      await setVenuePublishRules(app, tenant, {
+      await setVenuePublishRules(app, seedAuthority(tenant), {
         venueId: venueA,
         rules: { after_sync: 'auto', new_items: 'show' },
       })
@@ -315,7 +322,7 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
       expect(venueHoldsNewItems(await settingsOf(tenant, venueA), config)).toBe(false)
 
       // Saving B writes B's own; A and the integration are untouched.
-      await setVenuePublishRules(app, tenant, {
+      await setVenuePublishRules(app, seedAuthority(tenant), {
         venueId: venueB,
         rules: { after_sync: 'auto', new_items: 'hold' },
       })
@@ -333,10 +340,10 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
     it('refuses an unknown venue, another organisation’s venue and bad input', async () => {
       const rules = { after_sync: 'manual', new_items: 'hold' } as const
       await expect(
-        setVenuePublishRules(app, tenant, { venueId: newId('vn'), rules }),
+        setVenuePublishRules(app, seedAuthority(tenant), { venueId: newId('vn'), rules }),
       ).rejects.toMatchObject({ code: 'venue_missing' })
       await expect(
-        setVenuePublishRules(app, tenant, { venueId: otherTenantVenue, rules }),
+        setVenuePublishRules(app, seedAuthority(tenant), { venueId: otherTenantVenue, rules }),
       ).rejects.toMatchObject({ code: 'venue_missing' })
       expect(await settingsOf(otherTenant, otherTenantVenue)).toEqual({})
       for (const bad of [
@@ -345,7 +352,7 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
         { venueId: 'nope', rules },
       ]) {
         await expect(
-          setVenuePublishRules(app, tenant, bad as never),
+          setVenuePublishRules(app, seedAuthority(tenant), bad as never),
           JSON.stringify(bad),
         ).rejects.toMatchObject({ code: 'invalid_input' })
       }

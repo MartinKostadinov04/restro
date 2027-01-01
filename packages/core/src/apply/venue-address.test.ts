@@ -2,9 +2,11 @@
 // remembers the old name, an old name of another venue is not free (neither for a new venue nor
 // for a rename), a venue may take its own old name back, and the organisation's history stays
 // within the organisation (row-level security). Skipped without a database.
+
 import { createPool, type DbPool, venueSlugHistory, withTenant } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { newId } from '../ids'
 import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
@@ -45,7 +47,7 @@ describe.skipIf(!hasDatabase)(
       const first = testSlug('first-name')
       const second = testSlug('second-name')
       const venue = (await prepareVenue(app, tenant, { name: 'Renamed', slug: first })).id
-      expect(await renameVenueSlug(app, tenant, venue, second)).toMatchObject({
+      expect(await renameVenueSlug(app, seedAuthority(tenant), venue, second)).toMatchObject({
         slug: second,
         changed: true,
       })
@@ -55,21 +57,25 @@ describe.skipIf(!hasDatabase)(
 
       // Another venue cannot be created with, or renamed to, the old name.
       await expect(
-        provisionVenue(app, tenant, { name: 'Squatter', slug: first }),
+        provisionVenue(app, seedAuthority(tenant), { name: 'Squatter', slug: first }),
       ).rejects.toMatchObject({ code: 'slug_taken' })
       const neighbour = (
         await prepareVenue(app, tenant, { name: 'Neighbour', slug: testSlug('neighbour') })
       ).id
-      await expect(renameVenueSlug(app, tenant, neighbour, first)).rejects.toMatchObject({
+      await expect(
+        renameVenueSlug(app, seedAuthority(tenant), neighbour, first),
+      ).rejects.toMatchObject({
         code: 'slug_taken',
       })
       // The current name is taken too (as before).
-      await expect(renameVenueSlug(app, tenant, neighbour, second)).rejects.toMatchObject({
+      await expect(
+        renameVenueSlug(app, seedAuthority(tenant), neighbour, second),
+      ).rejects.toMatchObject({
         code: 'slug_taken',
       })
 
       // The venue itself may go back to its old name; both names stay remembered for it.
-      expect(await renameVenueSlug(app, tenant, venue, first)).toMatchObject({
+      expect(await renameVenueSlug(app, seedAuthority(tenant), venue, first)).toMatchObject({
         slug: first,
         changed: true,
       })
@@ -80,7 +86,10 @@ describe.skipIf(!hasDatabase)(
           .sort(),
       ).toEqual([first, second].sort())
       // Another organisation is free to use the same names (the history is per organisation).
-      const elsewhere = await provisionVenue(app, other, { name: 'Elsewhere', slug: first })
+      const elsewhere = await provisionVenue(app, seedAuthority(other), {
+        name: 'Elsewhere',
+        slug: first,
+      })
       expect(elsewhere.slug).toBe(first)
       expect(await withTenant(app, other, (tx) => tx.select().from(venueSlugHistory))).toEqual([])
     })

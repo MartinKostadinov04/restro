@@ -6,8 +6,13 @@
 
 import { randomBytes, randomUUID } from 'node:crypto'
 import { hashTableCode, newId, serviceDate } from '@restro/core'
-import { createArea, createTable, setModules, setOpenedModules } from '@restro/core/apply'
-import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { createArea, createTable } from '@restro/core/apply'
+import {
+  prepareModules,
+  prepareOpenedModules,
+  prepareTenant,
+  prepareVenue,
+} from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
@@ -123,8 +128,8 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
        values ($1, $2, $3, $4, $5, 'one', $6, $7, $8)`,
       [sitting, tenantId, venueId, tableId, night, ...SEED],
     )
-    await setOpenedModules(app, tenantId, { venueId, opened: { song_requests: true } })
-    await setModules(app, tenantId, { venueId, modules: { song_requests: true } })
+    await prepareOpenedModules(app, tenantId, { venueId, opened: { song_requests: true } })
+    await prepareModules(app, tenantId, { venueId, modules: { song_requests: true } })
     await owner.query(
       `insert into restro.song_settings
          (tenant_id, venue_id, requests_on, greetings_on, source, actor, job_id)

@@ -10,12 +10,13 @@ import { paymentAccounts, venues } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 
-import { PayingSettingsError, patchPayingSettingsIn } from '../apply/paying-settings'
+import { PayingSettingsError, patchPayingSettingsIn, payingKeysOf } from '../apply/paying-settings'
 import { LegalDetailsSchema, readLegalDetails } from '../legal-details'
 import { readOrderingSettings } from '../ordering-settings'
 import { MIN_CARD_MAX_MINOR } from '../paying-settings'
 import { readGuestFeatures } from '../theme'
 import type { ServiceTx } from './definition'
+import { proofsOf } from './proofs'
 import { accepted, refused, type ServiceResult } from './results'
 
 /** `settings.paying_set`'s payload: the keys to change; a key left out stays. */
@@ -68,6 +69,7 @@ export async function setPayingChoices(
   try {
     const done = await patchPayingSettingsIn(
       stx.tx,
+      proofsOf(stx, payingKeysOf(command.changes), 'account.minimum'),
       stx.venueId,
       command.changes,
       command.providerMinMinor,

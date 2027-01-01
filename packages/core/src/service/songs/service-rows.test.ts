@@ -24,15 +24,14 @@
 // door is even read.
 //
 // Skipped without a database (`DATABASE_URL_OWNER`), as every integration test of this folder is.
-import { createHash, randomUUID } from 'node:crypto'
 
+import { createHash, randomUUID } from 'node:crypto'
 import { withTenant } from '@restro/db'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
-import { setModules } from '../../apply/modules'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
+import { prepareModules } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
@@ -527,7 +526,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
   })
 
   it('refuses every song command of a venue that has the module off (D155, #461)', async () => {
-    await setModules(world.app, world.tenantId, {
+    await prepareModules(world.app, world.tenantId, {
       venueId: world.venueId,
       modules: { song_requests: false },
     })

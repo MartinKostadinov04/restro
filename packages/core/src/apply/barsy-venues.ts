@@ -17,12 +17,14 @@ import {
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, eq, sql } from 'drizzle-orm'
 
+import type { Authority } from '../access'
 import type { LinkStateName } from '../change-set'
 import { isId, newId } from '../ids'
 import { type AbsenceHeld, absenceHold } from '../sync/absence-hold'
 import { concludeFullPull } from '../sync/conclude-full-pull'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
+import { requireInOrganization } from './place-check'
 import {
   ProvisionError,
   type ProvisionVenueInput,
@@ -261,21 +263,24 @@ export type AddedVenue =
  * all three happen or none does, and two requests for the same barsy venue cannot make two
  * venues: the second finds the link and is refused (`link_taken`). The venue gets
  * `provisionVenue`'s checks, public code and defaults; `input` carries its name and slug.
- * The catalogue root is not chosen here: the person picks the menu category next.
+ * The catalogue root is not chosen here: the person picks the menu category next. Asks
+ * `venues.create`, before it says anything of the till venue.
  */
 export async function addVenueFromTillVenue(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   integrationId: string,
   bid: number,
   input: ProvisionVenueInput,
   trace?: ChangeTrace,
 ): Promise<AddedVenue> {
+  const { tenantId } = authority
   checked(tenantId, integrationId)
   if (!Number.isSafeInteger(bid) || bid < 0) {
     throw new ProvisionError('invalid_input', 'bid must be a non-negative integer')
   }
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requireInOrganization(tx, authority, 'venues.create')
     await lockTenantDocument(tx, tenantId)
     const [row] = await tx
       .select()
@@ -284,8 +289,8 @@ export async function addVenueFromTillVenue(
       .for('update')
     if (!row) return { ok: false, error: 'link_missing' } as const
     if (row.venueId !== null) return { ok: false, error: 'link_taken' } as const
-    const venue = await provisionVenueIn(tx, tenantId, input)
-    await provisionMenuIn(tx, tenantId, venue.id)
+    const venue = await provisionVenueIn(tx, authority, input)
+    await provisionMenuIn(tx, authority, venue.id)
     await tx
       .update(venueLinks)
       .set({ venueId: venue.id, updatedAt: new Date() })
