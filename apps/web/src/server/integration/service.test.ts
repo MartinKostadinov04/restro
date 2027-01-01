@@ -906,6 +906,13 @@ describe.skipIf(!hasDatabase)(
         expect(view.instances).toEqual([])
         expect(view.systems[0]?.instances).toBe(0)
       })
+
+      it('refuses a proof of another organisation', async () => {
+        const theirs = seedOrganizationCan('pos.edit', otherTenant)
+        await expect(loadIntegrationsView(orgScope(), theirs, services())).rejects.toThrow(
+          'the proof is for another place',
+        )
+      })
     })
 
     describe('"Sync everything now" and "Sync this venue"', () => {
@@ -1159,6 +1166,14 @@ describe.skipIf(!hasDatabase)(
         expect(
           linked(await loadMenuSourceView(venueScope(venueC), seesPos(venueC))).lastSyncedAt,
         ).toBeNull()
+      })
+
+      it('refuses a proof of another venue, or of another organisation', async () => {
+        for (const proof of [seesPos(venueB), seesPos(venueA, otherTenant)]) {
+          await expect(loadMenuSourceView(venueScope(venueA), proof)).rejects.toThrow(
+            'the proof is for another place',
+          )
+        }
       })
 
       it('keeps another organisation’s venue and a hand-made venue out', async () => {
