@@ -17,7 +17,7 @@ import { seedAuthority } from '@restro/core/seed-authority'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 // Test-only reach into the asset package's sample images.
-import { makePng } from '../../../packages/assets/src/test-images.ts'
+import { exifOrientation, jpegHeader, makePng } from '../../../packages/assets/src/test-images.ts'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -196,6 +196,15 @@ describe.skipIf(!hasDatabase)('asset-fetch', () => {
     expect(row?.source).toBe(`till:${world.integrationId}`)
     expect(row?.job_id).toMatch(/^jb_/)
     expect(row?.mapping_version).toBe(BARSY_MAPPING_VERSION)
+  })
+
+  it.each([
+    ['kept sideways (EXIF orientation 6)', jpegHeader(400, 300, exifOrientation(6)), [300, 400]],
+    ['without an orientation', jpegHeader(400, 300), [400, 300]],
+  ])('stores the size a photo is shown at: one %s (#835)', async (_label, bytes, shown) => {
+    serve(11, bytes)
+    await fetchJob(11)
+    expect((await assetRows()).map((row) => [row.width, row.height])).toEqual([shown])
   })
 
   it('sends no credentials unless the host asks for them, and then only to its own origin', async () => {

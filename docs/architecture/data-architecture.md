@@ -208,7 +208,7 @@ The tables `staging` has are listed, with each role's privileges, in `packages/d
 | `menus` | id (the menu's root node id) | One row per menu of a venue: venue, template and version, `name` (the header name; null = the venue's name), `sort_key` and `deleted_at` (the menu bin, D91). Its `settings` (layout and guest switch, D92) moved into the design record and the column was dropped (migration 0052, D129). Several per venue; `venues.live_menu_id` names the live one. A menu's venue, template and root node are pinned once it exists |
 | `source_links` | (integration, external\_type, external\_id) | Internal node id ↔ external id, with state (`active`, `missing`, `deleted`), first and last seen, last hash |
 | `overrides` | id | *Design only.* Explicit replacements of source-owned values: value, the source value at the time (basis), author, reason, state |
-| `assets` | id | Images and files: origin (upload or Barsy), origin reference, checksum, CDN variants |
+| `assets` | id | Images and files: origin (upload or Barsy), origin reference, checksum, the size the photo is shown at (its EXIF orientation applied), CDN variants |
 | `areas` | id | A venue's halls and groups of tables: name, `sort_key`, `hidden`, `source_key` (the till's hall id; null for the owner's own areas), `archived_at` (D95) |
 | `tables` | id | A venue's tables: `area_id`, `name` (ours; shown to guests when set), `number` (the till's or the owner's), `sort_key`, `hidden`, `qr_token` (opaque; unique across all organisations), `archived_at` (D95) |
 | `places` | id | The Barsy layer under `tables`: `place_id`, `place_num`, hall (`salon_id`, name, weight), public flag, state; `table_id` points to the platform table it is mirrored into. Carries no token and no label |
@@ -724,7 +724,7 @@ These defaults hold while the venue's publishing rule `settings.publish.after_sy
 | `/snap/<snapshot_id>.json` | The snapshot. Never changes | Immutable, cache for a year |
 | `/m/<menu>/<venue>/current.json` | `{snapshot_id, version, hash}` | 30 seconds, or pushed over SSE to always-on screens |
 | `/m/<menu>/<venue>/live.json` | Live overlay: `{version, items: {"nd_x": {"sold_out": true}}}` from the service edition | 15 seconds |
-| `/a/<asset_id>/<variant>.webp` | Image variants | Immutable |
+| `/a/<asset_id>/<variant>.webp` | Image variants, turned upright. Made by the worker's `asset-variants` job, or by the `variants:backfill` command (`docs/guides/local-development.md`) | Immutable |
 | `/o/<organisation>.json` | The organisation's index (D84): its live venues (D86) by address name, each with `venue_id`, its live `menu_id` and its internal public code, and an `old_names` map from an earlier venue name to the current one. Under an earlier organisation name the file is only `{redirect_to}` | 30 seconds |
 | `/v/<code>.json` | `{venue_id, menu_id, slug, organization}`: the venue's live menu only (D88), for the older address `/m/<slug>-<code>` | 30 seconds |
 | `/t/<code hash>.json` | `{venue_public_id, venue_slug, organization_slug, table_label, menu_id}`: what a table's code means and the menu it opens, resolved by the publisher from the routes (D95). Named by the code's SHA-256 since the codes were sealed (D122 §9) | 30 seconds |
