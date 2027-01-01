@@ -67,6 +67,7 @@ if (
   state !== 'closed' &&
   state !== 'free-door' &&
   state !== 'pay-live' &&
+  state !== 'price' &&
   state !== 'free' &&
   state !== 'free-greetings' &&
   state !== 'refuse-greetings' &&
@@ -74,7 +75,7 @@ if (
   state !== 'read'
 ) {
   console.error(
-    'songs-guest <night|closed|free-door|free|free-greetings|refuse-greetings|play-songs|read|pay-live <title>>',
+    'songs-guest <night|closed|free-door|free|free-greetings|refuse-greetings|play-songs|read|pay-live <title>|price <minor>>',
   )
   process.exit(1)
 }
@@ -128,6 +129,12 @@ try {
     )
   } else if (state === 'pay-live') {
     await plantLivePaidRequest(venue.tenant_id, venue.id, night, songTitle)
+  } else if (state === 'price') {
+    // The club's new price for a song, while a page already open still shows the old one (#1480).
+    await owner.query(`update restro.song_prices set request_minor = $2 where venue_id = $1`, [
+      venue.id,
+      Number(songTitle),
+    ])
   } else if (state === 'refuse-greetings' || state === 'play-songs') {
     await answer(venue.id, night, state === 'refuse-greetings' ? 'greeting' : 'song')
   } else {
