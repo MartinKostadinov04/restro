@@ -19,6 +19,8 @@ export interface AttributeRow {
   readonly guestsSee: boolean
   /** How many items have a text under it, over all menus. */
   readonly items: number
+  /** Guests start or stop seeing it when the menu is published next. */
+  readonly afterPublish: boolean
 }
 
 export type AttributesOp =
@@ -27,12 +29,14 @@ export type AttributesOp =
 
 /**
  * The venue's attributes in its order. `listed` are the items the Tags view lists: an item the POS
- * no longer has counts for no attribute, as for no tag.
+ * no longer has counts for no attribute, as for no tag. `waiting` is what the next publish changes
+ * (`attributesWaiting`).
  */
 export function buildAttributeRows(
   attributes: readonly Attribute[],
   documents: readonly Pick<MenuDocument, 'values'>[],
   listed: ReadonlySet<NodeId>,
+  waiting: ReadonlySet<string>,
 ): AttributeRow[] {
   const holders = new Map<string, Set<NodeId>>()
   for (const { values } of documents) {
@@ -47,6 +51,7 @@ export function buildAttributeRows(
     label,
     guestsSee,
     items: holders.get(key)?.size ?? 0,
+    afterPublish: waiting.has(key),
   }))
 }
 
@@ -63,6 +68,13 @@ export function attributesReducer(
   const at = rest.findIndex((row) => row.key === op.beforeKey)
   rest.splice(at < 0 ? rest.length : at, 0, moved)
   return rest
+}
+
+/** A name with some languages changed; an empty text takes the name in its language away. */
+export function withNames(label: LocalizedText, changes: LocalizedText): LocalizedText {
+  return Object.fromEntries(
+    Object.entries({ ...label, ...changes }).filter(([, name]) => name !== ''),
+  )
 }
 
 /** The attribute after this one, or null: where an Undo of a move puts it back. */

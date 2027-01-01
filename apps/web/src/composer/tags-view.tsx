@@ -169,7 +169,17 @@ export function TagsView({
   /** Saves a tag's name in one or more languages, or its colour; Undo saves it as it was. */
   function change(tag: TagRow, patch: Partial<Pick<TagRow, 'label' | 'color'>>, text: string) {
     const key = patch.label === undefined ? 'color' : 'label'
-    const write = (next: typeof patch) => () => updateTagAction({ venueId, id: tag.id, ...next })
+    // A name in a language taken off the venue's list stays stored and is not ours to send (D218).
+    const listed = ({ label, ...rest }: typeof patch) =>
+      label === undefined
+        ? rest
+        : {
+            label: Object.fromEntries(
+              Object.entries(label).filter(([language]) => languages.includes(language as Locale)),
+            ),
+          }
+    const write = (next: typeof patch) => () =>
+      updateTagAction({ venueId, id: tag.id, ...listed(next) })
     const before = key === 'label' ? { label: tag.label } : { color: tag.color }
     return mutate({ type: 'upsert', tag: { ...tag, ...patch } }, write(patch), () =>
       offerUndo({

@@ -43,6 +43,7 @@ const TAG = 'tg_0123456789ABCDEFGHIJKL'
 const KEY = `attr_${'a'.repeat(24)}`
 const listed = vi.hoisted(() => ({
   attributes: [] as unknown[],
+  waiting: [] as string[],
   held: ['menu.tags_edit', 'menu.item_tags'],
 }))
 vi.mock('./attribute-actions', () => ({
@@ -50,6 +51,7 @@ vi.mock('./attribute-actions', () => ({
   updateAttributeAction: vi.fn(async () => ({ ok: true })),
 }))
 vi.mock('@restro/core/apply', () => ({
+  attributesWaiting: async () => new Set(listed.waiting),
   listAttributes: async () => listed.attributes,
   listTags: async () => [
     { id: TAG, label: { bg_BG: 'Фирмено' }, color: 'accent', archived: false },
@@ -115,5 +117,14 @@ describe('the venue’s attributes', () => {
     renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue }), { locale: 'en' })
     expect(screen.queryByTestId('tag-pencil')).toBeNull()
     expect(screen.getByTestId('attribute-pencil')).toBeTruthy()
+  })
+
+  it('say as the page opens that one waits for the next publish', async () => {
+    listed.attributes = [{ ...attribute, guestsSee: false }]
+    listed.waiting = [KEY]
+    renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue }), { locale: 'en' })
+    expect(screen.getByTestId('attribute-after-publish').textContent).toBe(
+      'Guests will see the change after you publish.',
+    )
   })
 })

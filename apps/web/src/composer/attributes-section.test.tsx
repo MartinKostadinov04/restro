@@ -26,13 +26,21 @@ const COUNTRY: AttributeRow = {
   label: { bg_BG: 'Държава', en_US: 'Country' },
   guestsSee: true,
   items: 3,
+  afterPublish: false,
 }
-const GRAPE: AttributeRow = { key: key('b'), label: { bg_BG: 'Сорт' }, guestsSee: true, items: 1 }
+const GRAPE: AttributeRow = {
+  key: key('b'),
+  label: { bg_BG: 'Сорт' },
+  guestsSee: true,
+  items: 1,
+  afterPublish: false,
+}
 const SUPPLIER: AttributeRow = {
   key: key('c'),
   label: { bg_BG: 'Доставчик' },
   guestsSee: false,
   items: 0,
+  afterPublish: false,
 }
 
 beforeEach(() => {
@@ -116,7 +124,7 @@ describe('a change', () => {
       expect(updateAttributeAction).toHaveBeenCalledWith({
         venueId: VENUE,
         key: COUNTRY.key,
-        label,
+        label: { en_US: 'Origin' },
       }),
     )
     await waitFor(() => expect(toast.success).toHaveBeenCalled())
@@ -126,7 +134,30 @@ describe('a change', () => {
       expect(updateAttributeAction).toHaveBeenLastCalledWith({
         venueId: VENUE,
         key: COUNTRY.key,
-        label: COUNTRY.label,
+        label: { en_US: 'Country' },
+      }),
+    )
+  })
+
+  it('sends only the languages that change, never one taken off the venue’s list', async () => {
+    const label = { bg_BG: 'Държава', en_US: 'Country', de_DE: 'Land' }
+    const { user, serverNow } = setup([{ ...COUNTRY, label }, GRAPE])
+    await user.click(screen.getByTestId('attribute-names'))
+    const panel = await screen.findByTestId('names-panel')
+    await user.clear(panel.querySelector('input[lang=en]') as HTMLInputElement)
+    await user.click(within(panel).getByRole('button', { name: 'Save' }))
+    const sent = { venueId: VENUE, key: COUNTRY.key }
+    await waitFor(() =>
+      expect(updateAttributeAction).toHaveBeenCalledWith({ ...sent, label: { en_US: '' } }),
+    )
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    // Somebody else renamed it in Bulgarian meanwhile: the Undo is about the English name alone.
+    serverNow([{ ...COUNTRY, label: { bg_BG: 'Произход', de_DE: 'Land' } }, GRAPE])
+    await undo()
+    await waitFor(() =>
+      expect(updateAttributeAction).toHaveBeenLastCalledWith({
+        ...sent,
+        label: { en_US: 'Country' },
       }),
     )
   })
@@ -144,7 +175,7 @@ describe('a change', () => {
       expect(updateAttributeAction).toHaveBeenCalledWith({
         venueId: VENUE,
         key: GRAPE.key,
-        label: { bg_BG: 'Сорт', en_US: 'Grape' },
+        label: { en_US: 'Grape' },
       }),
     )
   })
@@ -161,7 +192,7 @@ describe('a change', () => {
       }),
     )
     await waitFor(() => expect(toast.success).toHaveBeenCalled())
-    serverNow([{ ...COUNTRY, guestsSee: false }, GRAPE, SUPPLIER])
+    serverNow([{ ...COUNTRY, guestsSee: false, afterPublish: true }, GRAPE, SUPPLIER])
     expect(screen.getByTestId('attribute-after-publish').textContent).toBe(
       'Guests will see the change after you publish.',
     )
@@ -175,6 +206,15 @@ describe('a change', () => {
     )
     serverNow([COUNTRY, GRAPE, SUPPLIER])
     await waitFor(() => expect(screen.getByTestId('attribute-after-publish').textContent).toBe(''))
+  })
+
+  it('that waits for the next publish is said on a page just opened, and goes with it', () => {
+    const { serverNow } = setup([{ ...COUNTRY, guestsSee: false, afterPublish: true }])
+    expect(screen.getByTestId('attribute-after-publish').textContent).toBe(
+      'Guests will see the change after you publish.',
+    )
+    serverNow([{ ...COUNTRY, guestsSee: false }])
+    expect(screen.getByTestId('attribute-after-publish').textContent).toBe('')
   })
 
   it('of the order is made from the menu, and Undo puts it back', async () => {

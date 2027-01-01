@@ -4,7 +4,12 @@
 // are: the list in the venue's order on the left, the chosen attribute on the right with its name
 // and who sees it. On a phone the list is one select. An attribute is made from a column of a file,
 // so there is no "New" here; an item's text under one is changed in the item panel.
-import { type AttributeKey, type Locale, MAX_ATTRIBUTE_NAME_LENGTH } from '@restro/core'
+import {
+  type AttributeKey,
+  type Locale,
+  type LocalizedText,
+  MAX_ATTRIBUTE_NAME_LENGTH,
+} from '@restro/core'
 import { ArrowDownIcon, ArrowUpIcon, MoreHorizontalIcon, PencilIcon } from 'lucide-react'
 import { useFormatter, useLocale, useTranslations } from 'next-intl'
 import { useRef, useState } from 'react'
@@ -33,6 +38,7 @@ import {
   attributesReducer,
   nextAttribute,
   unnamedLanguages,
+  withNames,
 } from './attributes-data'
 import { languageName } from './item-sheet-support'
 import { NamesPanel } from './names-panel'
@@ -41,7 +47,7 @@ import { RenameField, useFocusAfterRename } from './rename-field'
 import { SortableRows } from './sortable-rows'
 import { TagGap } from './tag-gap'
 import { beforeIdForDrop } from './tag-order'
-import { rescueFocus, sameValue, useUndoable } from './use-undoable'
+import { rescueFocus, useUndoable } from './use-undoable'
 
 export interface AttributesSectionProps {
   readonly venueId: string
@@ -77,10 +83,6 @@ export function AttributesSection({
   const [chosen, setChosen] = useState<AttributeKey | null>(null)
   const [renaming, setRenaming] = useState(false)
   const [naming, setNaming] = useState(false)
-  /** Who saw each attribute as the page opened: what differs waits for the next publish. */
-  const [seenBefore] = useState(
-    () => new Map(attributes.map(({ key, guestsSee }) => [key, guestsSee])),
-  )
   const pencil = useFocusAfterRename(renaming)
   // "Rename" opens its field once the menu has closed: an open menu keeps the focus to itself.
   const renameAfterClose = useRef(false)
@@ -103,26 +105,49 @@ export function AttributesSection({
     setRenaming(false)
   }
 
-  /** Saves the name in one or more languages, or who sees it; Undo saves it as it was. */
-  function change<K extends 'label' | 'guestsSee'>(
+  /**
+   * Saves the name in the languages that changed, or who sees it; Undo saves it as it was. Only
+   * those languages are sent, so a name somebody else gave in another one stays.
+   */
+  function change(
     row: AttributeRow,
-    field: K,
-    next: AttributeRow[K],
+    next: { readonly label: LocalizedText } | { readonly guestsSee: boolean },
     text: string,
   ) {
-    const write = (value: AttributeRow[K]) => () =>
-      updateAttributeAction({ venueId, key: row.key, [field]: value })
-    const withValue = (value: AttributeRow[K]) => ({
+    const back =
+      'label' in next
+        ? {
+            label: Object.fromEntries(
+              Object.keys(next.label).map((language) => [
+                language,
+                row.label[language as Locale] ?? '',
+              ]),
+            ),
+          }
+        : { guestsSee: row.guestsSee }
+    const write = (value: typeof next) => () =>
+      updateAttributeAction({ venueId, key: row.key, ...value })
+    const withValue = (value: typeof next) => ({
       type: 'change' as const,
-      attribute: { ...row, [field]: value },
+      attribute: {
+        ...row,
+        ...('label' in value ? { label: withNames(row.label, value.label) } : value),
+      },
     })
+    const stands = (now: AttributeRow | undefined) =>
+      now !== undefined &&
+      ('label' in next
+        ? Object.entries(next.label).every(
+            ([language, name]) => (now.label[language as Locale] ?? '') === name,
+          )
+        : now.guestsSee === next.guestsSee)
     return mutate(withValue(next), write(next), () =>
       offerUndo({
-        id: `attribute-${field}:${row.key}`,
+        id: `attribute-${'label' in next ? 'label' : 'guestsSee'}:${row.key}`,
         text,
-        op: withValue(row[field]),
-        write: write(row[field]),
-        stillCurrent: (now) => sameValue(now.find(({ key }) => key === row.key)?.[field], next),
+        op: withValue(back),
+        write: write(back),
+        stillCurrent: (now) => stands(now.find(({ key }) => key === row.key)),
       }),
     )
   }
@@ -303,8 +328,7 @@ export function AttributesSection({
                     setRenaming(false)
                     void change(
                       selected,
-                      'label',
-                      { ...selected.label, [renameLocale]: name },
+                      { label: { [renameLocale]: name } },
                       t('undo.renamed', { name }),
                     )
                   }}
@@ -360,7 +384,7 @@ export function AttributesSection({
                   onChange={(value) => {
                     const guestsSee = value === 'guests'
                     if (guestsSee !== selected.guestsSee) {
-                      void change(selected, 'guestsSee', guestsSee, owner('st_saved'))
+                      void change(selected, { guestsSee }, owner('st_saved'))
                     }
                   }}
                 />
@@ -372,9 +396,7 @@ export function AttributesSection({
                 className="text-sm text-muted-foreground empty:hidden"
                 data-testid="attribute-after-publish"
               >
-                {seenBefore.get(selected.key) === !selected.guestsSee
-                  ? words('afterPublish')
-                  : null}
+                {selected.afterPublish ? words('afterPublish') : null}
               </p>
             </div>
           </div>
@@ -394,15 +416,12 @@ export function AttributesSection({
             )
           }}
           onSave={(next, changed) => {
-            const label = { ...selected.label }
-            for (const language of changed) {
-              const text = next[language]?.trim() ?? ''
-              if (text === '') delete label[language]
-              else label[language] = text
-            }
+            const label = Object.fromEntries(
+              changed.map((language) => [language, next[language]?.trim() ?? '']),
+            )
             return changed.length === 0
               ? Promise.resolve(true)
-              : change(selected, 'label', label, owner('st_saved'))
+              : change(selected, { label }, owner('st_saved'))
           }}
         />
       ) : null}

@@ -162,6 +162,8 @@ test('what only staff see is in no published file after the next publish', async
     'aria-pressed',
     'true',
   )
+  const afterPublish = page.getByTestId('attribute-after-publish')
+  await expect(afterPublish).toHaveText('Гостите ще видят промяната, след като публикувате.')
 
   const response = await request.get(`/cdn/snap/${publish()}.json`)
   expect(response.ok()).toBe(true)
@@ -169,4 +171,9 @@ test('what only staff see is in no published file after the next publish', async
   for (const text of [REGION_BG, REGION_EN, TEXT_BG, TEXT_EN]) expect(file).not.toContain(text)
   expect(file).toContain(GRAPE_BG)
   await expect.poll(() => guestReads(browser, 'bg', ITEM_BG), GUEST_WAIT).not.toContain(TEXT_BG)
+  // Published: nothing waits any more.
+  await page.reload()
+  await attributeRow(REGION_BG).getByTestId('attribute-pick').click()
+  await expect(page.getByTestId('attribute-detail')).toContainText(REGION_EN)
+  await expect(afterPublish).toHaveText('')
 })

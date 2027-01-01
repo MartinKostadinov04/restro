@@ -33,10 +33,17 @@ describe('buildAttributeRows', () => {
         document([node('1'), key('a')], [node('3'), key('a')], [node('2'), key('b'), false]),
       ],
       new Set([node('1'), node('2')]),
+      new Set([key('b')]),
     )
     expect(rows).toEqual([
-      { key: key('a'), label: { bg_BG: 'Държава' }, guestsSee: true, items: 2 },
-      { key: key('b'), label: { bg_BG: 'Сорт' }, guestsSee: false, items: 0 },
+      {
+        key: key('a'),
+        label: { bg_BG: 'Държава' },
+        guestsSee: true,
+        items: 2,
+        afterPublish: false,
+      },
+      { key: key('b'), label: { bg_BG: 'Сорт' }, guestsSee: false, items: 0, afterPublish: true },
     ])
   })
 })
@@ -47,6 +54,7 @@ describe('the change shown before the server answers', () => {
     label: { bg_BG: letter },
     guestsSee: true,
     items: 0,
+    afterPublish: false,
   }))
   const order = (next: readonly AttributeRow[]) => next.map((row) => row.label.bg_BG).join('')
 

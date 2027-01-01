@@ -27,7 +27,7 @@ import {
 import { canonicalJson } from '../hash'
 import { idSchema } from '../ids'
 import { type VenueLanguages, venueLanguages } from '../languages'
-import type { Locale, LocalizedText } from '../locales'
+import { type Locale, LocaleSchema, type LocalizedText } from '../locales'
 import { sortKeyBetween } from '../sort-keys'
 import { readAttributes, toAttribute } from './attribute-rows'
 import type { ChangeTrace } from './change-trace'
@@ -49,6 +49,8 @@ export type AttributeWriteError =
   | 'default_language_missing'
   /** The name has text in a language that is not on the venue's list. */
   | 'language_not_enabled'
+  /** Another attribute of the venue has this name, in some language. */
+  | 'name_taken'
 
 /** What an attribute writer answers. */
 export type AttributeWriteResult =
@@ -59,6 +61,9 @@ export type AttributeWriteResult =
 export type AttributeMadeResult =
   | { readonly ok: true; readonly attribute: Attribute; readonly made: boolean }
   | Extract<AttributeWriteResult, { ok: false }>
+
+/** A new name in the languages that change; an empty one takes the name in that language away. */
+const ChangedNamesSchema = z.partialRecord(LocaleSchema, z.string().trim())
 
 const PositionSchema = z.union([z.literal('end'), z.strictObject({ before: AttributeKeySchema })])
 
@@ -172,17 +177,49 @@ async function store(
   return row ? { ok: true, attribute: toAttribute(row) } : unknownAttribute(attribute.key)
 }
 
-/** What `updateAttribute` takes: the name and/or who sees it. */
+/** What `updateAttribute` takes: names and/or who sees it. */
 export interface UpdateAttributeInput {
   readonly venueId: string
   readonly key: string
+  /** Only the languages that change; an empty text takes the name in its language away. */
   readonly label?: unknown
   readonly guestsSee?: boolean | undefined
 }
 
 /**
+ * An attribute's name with the changed languages written over the stored ones, so two people who
+ * name it in two languages at once both keep their words. A name in a language taken off the
+ * venue's list stays, for when it is listed again.
+ */
+function renamed(
+  attribute: Attribute,
+  changes: unknown,
+  languages: VenueLanguages,
+  listed: readonly Attribute[],
+): ReturnType<typeof checkedLabel> {
+  const asked = ChangedNamesSchema.safeParse(changes)
+  if (!asked.success) return failure('invalid_input', z.prettifyError(asked.error))
+  const isListed = ([locale]: [string, unknown]) => languages.listed.includes(locale as Locale)
+  const stored = Object.entries(attribute.label)
+  const next = Object.entries({ ...Object.fromEntries(stored.filter(isListed)), ...asked.data })
+  const checked = checkedLabel(Object.fromEntries(next.filter(([, name]) => name)), languages)
+  if (!checked.ok) return checked
+  // Only a name that is new here: one two attributes already share stops no other change.
+  const fresh = Object.entries(checked.label).filter(
+    ([locale, name]) => attribute.label[locale as Locale] !== name,
+  )
+  const others = listed.filter(({ key }) => key !== attribute.key)
+  const taken = findAttributeByName(others, Object.fromEntries(fresh))
+  if (taken !== undefined) {
+    return failure('name_taken', `${taken.key} of this venue already has that name`)
+  }
+  const unlisted = stored.filter((entry) => !isListed(entry))
+  return { ok: true, label: { ...Object.fromEntries(unlisted), ...checked.label } }
+}
+
+/**
  * Renames or translates an attribute, and/or says who sees it. Saying what it already is changes
- * nothing. A name in a language taken off the venue's list stays, for when it is listed again.
+ * nothing. The name of another attribute is refused: a file's column finds its attribute by name.
  */
 export async function updateAttribute(
   pool: DbPool,
@@ -195,12 +232,9 @@ export async function updateAttribute(
     if (attribute === undefined) return unknownAttribute(input.key)
     let label: LocalizedText = attribute.label
     if (input.label !== undefined) {
-      const checked = checkedLabel(input.label, languages)
-      if (!checked.ok) return checked
-      const unlisted = Object.entries(attribute.label).filter(
-        ([locale]) => !languages.listed.includes(locale as Locale),
-      )
-      label = { ...Object.fromEntries(unlisted), ...checked.label }
+      const next = renamed(attribute, input.label, languages, listed)
+      if (!next.ok) return next
+      label = next.label
     }
     const guestsSee = input.guestsSee ?? attribute.guestsSee
     const same =

@@ -3,7 +3,7 @@
 // The Studio's writes of a venue's attributes (#1447): the name in every language, who sees it,
 // and the order. Like ./tag-actions.ts: each names its permission, and core asks for it again
 // inside its own transaction. An attribute's text on an item is the item panel's to save.
-import { AttributeKeySchema, idSchema, TagLabelSchema } from '@restro/core'
+import { AttributeKeySchema, idSchema, LocaleSchema, MAX_ATTRIBUTE_NAME_LENGTH } from '@restro/core'
 import { type AttributeWriteResult, moveAttribute, updateAttribute } from '@restro/core/apply'
 import { z } from 'zod'
 
@@ -18,7 +18,8 @@ const venueId = idSchema('vn')
 const UpdateAttributeInput = z.strictObject({
   venueId,
   key: AttributeKeySchema,
-  label: TagLabelSchema.optional(),
+  /** Only the languages that change; an empty text takes the name in its language away. */
+  label: z.partialRecord(LocaleSchema, z.string().trim().max(MAX_ATTRIBUTE_NAME_LENGTH)).optional(),
   guestsSee: z.boolean().optional(),
 })
 const MoveAttributeInput = z.strictObject({

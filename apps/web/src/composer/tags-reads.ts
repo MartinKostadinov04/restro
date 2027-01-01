@@ -9,7 +9,7 @@ import {
   VENUE_MENU_TEMPLATE,
   venueLanguages,
 } from '@restro/core'
-import { listAttributes, listTags } from '@restro/core/apply'
+import { attributesWaiting, listAttributes, listTags } from '@restro/core/apply'
 import type { Venue } from '@restro/db'
 import { getLocale, getTranslations } from 'next-intl/server'
 
@@ -38,14 +38,16 @@ export async function loadTagsData(
 }> {
   const pool = getPool()
   const see = await menuToShow(venue.id)
-  const [{ menus, current }, tags, attributes, tillLabels, uiLocale, t] = await Promise.all([
-    studioMenus(see, requested),
-    listTags(pool, see, { includeArchived: true }),
-    listAttributes(pool, see),
-    loadTillLabels(pool, tenantId),
-    getLocale(),
-    getTranslations('composer'),
-  ])
+  const [{ menus, current }, tags, attributes, waiting, tillLabels, uiLocale, t] =
+    await Promise.all([
+      studioMenus(see, requested),
+      listTags(pool, see, { includeArchived: true }),
+      listAttributes(pool, see),
+      attributesWaiting(pool, see),
+      loadTillLabels(pool, tenantId),
+      getLocale(),
+      getTranslations('composer'),
+    ])
   // Every listed language, also one guests do not see yet (D218 point 8); the main one first.
   const { listed: locales, shown: shownLocales } = venueLanguages(venue)
   const now = new Date()
@@ -93,6 +95,7 @@ export async function loadTagsData(
       attributes,
       views.map(({ doc }) => doc),
       listed,
+      waiting,
     ),
     menuId: (current?.id as NodeId | undefined) ?? null,
     locales,

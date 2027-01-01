@@ -17,6 +17,7 @@ import { diffSnapshots } from '../snapshot/diff'
 import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import { findOrCreateAttribute, listAttributes, moveAttribute, updateAttribute } from './attributes'
+import { attributesWaiting } from './attributes-waiting'
 import { loadDraftStamp } from './draft-stamp'
 import { changeVenueLanguages } from './languages'
 import { loadMenuDocument } from './load-document'
@@ -212,6 +213,52 @@ describe.skipIf(!hasDatabase)('attributes against Postgres (as the restro_app ro
         attribute: { label: { bg_BG: 'Сорт грозде', en_US: 'Grape' }, guestsSee: false },
       })
       await updateAttribute(app, edit(), { venueId: venue, key: grape.key, guestsSee: true })
+    })
+
+    it('names two people give in two languages at once both stay, and an empty one goes', async () => {
+      const name = (label: LocalizedText | Record<string, string>) =>
+        updateAttribute(app, edit(), { venueId: venue, key: region.key, label })
+      const nameNow = async () => (await list()).find(({ key }) => key === region.key)?.label
+      await Promise.all([name({ bg_BG: 'Район' }), name({ en_US: 'Area' })])
+      expect(await nameNow()).toEqual({ bg_BG: 'Район', en_US: 'Area' })
+      await name({ bg_BG: 'Регион', en_US: '' })
+      expect(await nameNow()).toEqual({ bg_BG: 'Регион' })
+      await name({ en_US: 'Region' })
+      expect(await name({ bg_BG: '' })).toMatchObject({ error: 'default_language_missing' })
+      expect(await name({ de_DE: 'Region' })).toMatchObject({ error: 'language_not_enabled' })
+      expect(await nameNow()).toEqual(region.label)
+    })
+
+    it('keeps the name in a language taken off the venue’s list, and can be renamed without it', async () => {
+      const languages = (change: LanguageChange) =>
+        changeVenueLanguages(app, seedAuthority(tenant), { venueId: venue, change })
+      const name = (label: LocalizedText) =>
+        updateAttribute(app, edit(), { venueId: venue, key: region.key, label })
+      await languages({ kind: 'add', language: 'fr_FR' })
+      expect((await name({ fr_FR: 'Région' })).ok).toBe(true)
+      await languages({ kind: 'remove', language: 'fr_FR' })
+      expect(await name({ bg_BG: 'Област' })).toMatchObject({
+        ok: true,
+        attribute: { label: { bg_BG: 'Област', en_US: 'Region', fr_FR: 'Région' } },
+      })
+      expect((await name({ bg_BG: 'Регион' })).ok).toBe(true)
+      await owner.query('update restro.attributes set label = $1 where key = $2', [
+        JSON.stringify(region.label),
+        region.key,
+      ])
+    })
+
+    it('can’t be given the name of another one, in any language', async () => {
+      for (const label of [{ bg_BG: ' сорт  ГРОЗДЕ ' }, { en_US: 'Grape' }, { en_US: 'Реколта' }]) {
+        expect(
+          await updateAttribute(app, edit(), { venueId: venue, key: region.key, label }),
+        ).toMatchObject({ ok: false, error: 'name_taken' })
+      }
+      // Its own name again, in other letters, is a rename like any other.
+      const own = (bg_BG: string) =>
+        updateAttribute(app, edit(), { venueId: venue, key: region.key, label: { bg_BG } })
+      expect((await own('РЕГИОН')).ok).toBe(true)
+      expect((await own('Регион')).ok).toBe(true)
     })
 
     it('moves one, and refuses a place that is not there', async () => {
@@ -438,6 +485,41 @@ describe.skipIf(!hasDatabase)('attributes against Postgres (as the restro_app ro
       await languages({ kind: 'show', language: 'de_DE', shown: true })
       expect(JSON.stringify((await publish()).snapshot)).toMatch(/Körper.*Voll|Voll.*Körper/)
     })
+  })
+
+  it('knows which attributes guests start or stop seeing with the next publish', async () => {
+    const waiting = async () => [
+      ...(await attributesWaiting(app, seedCan('menu.see', tenant, venue))),
+    ]
+    const show = (key: string, guestsSee: boolean) =>
+      updateAttribute(app, edit(), { venueId: venue, key, guestsSee })
+    await publish()
+    expect(await waiting()).toEqual([])
+    await show(region.key, false)
+    await show(supplier.key, true)
+    expect((await waiting()).sort()).toEqual([region.key, supplier.key].sort())
+    await show(supplier.key, false)
+    await publish()
+    expect(await waiting()).toEqual([])
+    // One no item has: a publish changes nothing for guests, whoever sees it.
+    const unused = await make({ bg_BG: 'Никъде' })
+    expect(await waiting()).toEqual([])
+    await show(unused.key, false)
+    // A menu that can't be published as it is still loses what staff alone see now.
+    await show(region.key, true)
+    await publish()
+    await show(region.key, false)
+    const visible = (value: boolean) =>
+      write([wine, beer].map((node) => manual(node, 'visible', value)))
+    await visible(false)
+    await expect(publish()).rejects.toMatchObject({ code: 'no_visible_items' })
+    expect(await waiting()).toEqual([region.key])
+    await write([wine, beer].map((node) => clear(node, 'visible')))
+    await show(region.key, true)
+    expect(await waiting()).toEqual([])
+    expect([...(await attributesWaiting(app, seedCan('menu.see', tenant, secondVenue)))]).toEqual(
+      [],
+    )
   })
 
   describe('going back to an older version', () => {
