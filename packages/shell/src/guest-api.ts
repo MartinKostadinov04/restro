@@ -28,6 +28,7 @@ import {
   GUEST_REFUSAL_CODES,
   PAYMENT_STATES,
   PAYMENT_STOPS,
+  PRICE_STOP_CARDS,
   SHARE_HOLD_STATES,
   SHARE_HOLD_STOPS,
   SHARE_STOPS,
@@ -99,10 +100,10 @@ export const GUEST_NIGHT_KNOWN = 'not_open'
  * stopped (#1290), with this value. A page loaded before them refuses an answer that carries one,
  * so without the header the server leaves them out and that page reads as it always did. `1` is a
  * page that knows the stops; `2` also knows that a payment was refunded in full (#1388),
- * and `3` that a bill was paid twice (D221).
+ * `3` that a bill was paid twice (D221), and `4` the new prices that ended a payment (#1479).
  */
 export const GUEST_STOPS_HEADER = 'X-Restro-Stops'
-export const GUEST_STOPS_KNOWN = '3'
+export const GUEST_STOPS_KNOWN = '4'
 
 /** A payment handle: 16 random bytes (128 bits), base64url. */
 export const PAYMENT_HANDLE_PATTERN = /^[A-Za-z0-9_-]{22}$/
@@ -711,6 +712,13 @@ export const GuestPaymentAnswerSchema = z.strictObject({
   refundedInFull: z.literal(true).optional(),
   /** The bill was also paid another way, and this card is still to be refunded (D221). */
   paidTwice: z.literal(true).optional(),
+  /** It ended for a new price (D222, #1479): what its guest is asked, and how far the card had come. */
+  priceChanged: z
+    .strictObject({
+      changes: z.array(PriceChangeSchema).min(1).max(SERVICE_LIMITS.lines),
+      card: z.enum(PRICE_STOP_CARDS),
+    })
+    .optional(),
   /** Milliseconds to the next poll. */
   next: z.int().positive(),
 })

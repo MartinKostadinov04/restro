@@ -26,10 +26,15 @@ export function newPricesOf(lines: readonly SentOrderLine[]): PriceChange[] {
 }
 
 /**
- * The stored lines with the price the POS gave, where it is not the one the guest saw (#1482): the
- * guest is asked about old and new before they send again.
+ * The stored lines with the newly read price, where it is not the one the guest saw (#1482): the
+ * guest is asked about old and new before they send again. A price read from Restro's own copy of the
+ * menu (#1479) is marked so: it is never newer than that menu (`loadSendMenu`).
  */
-export function markNewPrices(stored: unknown, changes: readonly PriceChange[]): SentOrderLine[] {
+export function markNewPrices(
+  stored: unknown,
+  changes: readonly PriceChange[],
+  read: 'pos' | 'menu' = 'pos',
+): SentOrderLine[] {
   const newPrice = new Map(
     changes.map((change) => [orderLineKey({ ...change, note: '' }), change.newMinor]),
   )
@@ -37,7 +42,7 @@ export function markNewPrices(stored: unknown, changes: readonly PriceChange[]):
     const newUnitMinor = newPrice.get(orderLineKey({ ...line, note: '' }))
     return newUnitMinor === undefined || newUnitMinor === line.unitMinor
       ? line
-      : { ...line, newUnitMinor }
+      : { ...line, newUnitMinor, ...(read === 'menu' ? { newUnitFrom: read } : {}) }
   })
 }
 

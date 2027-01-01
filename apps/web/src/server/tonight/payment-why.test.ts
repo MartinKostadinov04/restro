@@ -47,11 +47,11 @@ const REASONS: Readonly<Record<PayWhyOf, readonly string[]>> = {
 /**
  * The reasons that have no line, and never show as a code. A greeting has no song to have been
  * played or to be missing from the DJ's library. `share_short` says what a payment waits for now, and
- * a Log entry is read long after that wait. `price_changed` (#1482) has no approved words yet.
+ * a Log entry is read long after that wait.
  */
 const NO_LINE: Readonly<Record<PayWhyOf, readonly string[]>> = {
-  table: ['price_changed', 'share_short'],
-  card: ['price_changed', 'share_short'],
+  table: ['share_short'],
+  card: ['share_short'],
   song: [],
   greeting: ['played_recently', 'not_in_library'],
   booking: [],
@@ -82,6 +82,7 @@ const APPROVED: readonly (readonly [readonly PayWhyOf[], string, string, string]
     'the group payment stopped before it was finished',
     'груповото плащане спря, преди да завърши',
   ],
+  [['table', 'card'], 'price_changed', 'a price changed', 'променена цена'],
   [['song', 'greeting'], 'not_my_set', "didn't fit the set", 'не пасва на сета'],
   [['song'], 'played_recently', 'the song was played recently', 'песента е пускана наскоро'],
   [['song', 'greeting'], 'not_for_tonight', 'not for tonight', 'не е за тази вечер'],

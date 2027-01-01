@@ -20,11 +20,16 @@ export const SentOrderLineSchema = z.strictObject({
   /** Set when the order ended Not sent because the POS says this item ran out (#80). */
   outOfStock: z.literal(true).optional(),
   /**
-   * The unit price the POS gave right before the order was to go in, where it is not `unitMinor`:
-   * why the order ended Not sent (`price_changed`, #1482). For the guest's question only, never a
-   * price of the menu.
+   * The unit price read before the order was to go in, where it is not `unitMinor`: why the order
+   * ended Not sent (`price_changed`, #1482). For the guest's question only, never a price of the
+   * menu.
    */
   newUnitMinor: z.int().nonnegative().optional(),
+  /**
+   * Set where `newUnitMinor` came from Restro's own copy of the menu (#1479), not from the POS asked
+   * itself: the menu is then the newer source, always.
+   */
+  newUnitFrom: z.literal('menu').optional(),
 })
 
 /** One stored line of a sent order. */

@@ -614,6 +614,7 @@ describe("the payment's screens (#110, D127)", () => {
       again: false,
     })
     expect(ended('enter_refused')).toEqual({ kind: 'ended', end: 'enter_refused', again: false })
+    expect(ended('price_changed')).toEqual({ kind: 'ended', end: 'price_changed', again: false })
     expect(ended('paying_not_offered')).toEqual({ kind: 'ended', end: 'paying_off', again: false })
     expect(ended('something_else')).toEqual({ kind: 'ended', end: 'other', again: false })
     expect(ended(null)).toEqual({ kind: 'ended', end: 'other', again: false })

@@ -12,6 +12,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import {
+  type ChangeSet,
   DEFAULT_GUEST_FEATURES,
   DEFAULT_ORDERING_SETTINGS,
   hashTableCode,
@@ -26,13 +27,15 @@ import {
   type VenueId,
 } from '@restro/core'
 import {
+  apply,
   changeVenueLanguages,
   createIntegration,
   mapBarsyVenue,
+  publishMenu,
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
-import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
@@ -41,8 +44,10 @@ import {
   GuestLimiter,
   guestState,
   HOLD_READ_TRIES,
+  loadSendMenu,
   type SendMenu,
   type ServiceContext,
+  unitPriceMinor,
 } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import {
@@ -73,11 +78,12 @@ import {
   preparePayment,
   withTableNote,
 } from '../src/jobs/payments'
+import { checkPaymentsAtOldPrices, pricesChangedSinceSend } from '../src/jobs/price-while-paying'
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import { SIM_SCENARIO_KEY, serviceConnectorFor } from '../src/service-connectors'
 import { accessWatch } from './access-watch'
-import { captureStops, duringTheFirstRead } from './capture-stopped'
+import { captureStops, duringTheFirstRead, duringTheHold } from './capture-stopped'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -418,12 +424,13 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       )
       expect(added.result.status).toBe('accepted')
     }
-    return sendNow(priceMinor, lines)
+    return sendNow(priceMinor, {}, lines)
   }
 
   /** The Send itself, of gins already on the order; its answer. */
   async function sendNow(
     priceMinor: number,
+    as: { readonly actionId?: string; readonly handle?: string } = {},
     lines: readonly {
       readonly itemId: string
       readonly optionIds: readonly string[]
@@ -437,13 +444,15 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
         {
           type: 'order.send',
           tableId,
-          actionId: randomUUID(),
+          actionId: as.actionId ?? randomUUID(),
           ageMs: 50,
           lines: [],
           payFirst: {
             lines: lines.map((line) => ({ ...line, seenUnitMinor: priceMinor })),
             tip: { kind: 'none' },
-            handleHash: createHash('sha256').update(randomUUID()).digest('hex'),
+            handleHash: createHash('sha256')
+              .update(as.handle ?? randomUUID())
+              .digest('hex'),
           },
         },
         guest(),
@@ -1746,6 +1755,421 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
       expect(asked()).toBe(0)
       expect(goesOn()).toBe(0)
+    })
+  })
+
+  describe('a price Restro reads while the card form is open (#1479, D222)', () => {
+    const NEW_PRICE = 1_250
+    let menuId: string
+    let sourceRecord: string
+    /** The checks the stored prices queued. */
+    let queued: PaymentJob[] = []
+
+    const change = async (source: string, actor: string, ops: unknown[]) => {
+      const set = {
+        id: newId('cs'),
+        source,
+        jobId: newId('jb'),
+        actor,
+        observedAt: new Date().toISOString(),
+        ops,
+      } as unknown as ChangeSet
+      expect((await apply(pool, tenantId, set, seedAuthority(tenantId))).rejected).toEqual([])
+    }
+    const posSays = (fieldKey: string, value: unknown, scope = 'master') => ({
+      op: 'setField',
+      node: {
+        link: {
+          integration: demo.integrationId,
+          externalType: 'article',
+          externalId: ARTICLE,
+        },
+      },
+      fieldKey,
+      layer: 'till',
+      scope,
+      value,
+      sourceRecordId: sourceRecord,
+      mappingVersion: 1,
+    })
+    const readFromPos = (ops: unknown[]) =>
+      change(`till:${demo.integrationId}`, `integration:${demo.integrationId}`, ops)
+    const priceIs = (minor: number) =>
+      readFromPos([
+        posSays('price', { amount_minor: minor, currency: 'EUR' }, `venue:${demo.venueId}`),
+      ])
+
+    /** A menu with the gin on it, as the POS has it, published and live at every table. */
+    beforeAll(async () => {
+      const menu = await prepareMenu(pool, tenantId, demo.venueId)
+      menuId = menu.id
+      sourceRecord = newId('sr')
+      await query(
+        `insert into restro.source_records
+           (id, tenant_id, integration_id, external_type, external_id, scope, content_hash, raw, payload)
+         values ($1, $2, $3, 'article', $4, 'master', $5, '{}', '{}'::jsonb)`,
+        [
+          sourceRecord,
+          tenantId,
+          demo.integrationId,
+          ARTICLE,
+          createHash('sha256').update(sourceRecord).digest('hex'),
+        ],
+      )
+      const section = newId('nd')
+      await change('manual', 'user:us_manager', [
+        {
+          op: 'createNode',
+          id: section,
+          nodeType: 'section',
+          parent: { id: menuId },
+          status: 'active',
+          sortKey: 'end',
+        },
+        {
+          op: 'setField',
+          node: { id: section },
+          fieldKey: 'title',
+          layer: 'manual',
+          scope: 'master',
+          value: { bg_BG: 'Бар', en_US: 'Bar' },
+        },
+      ])
+      await readFromPos([
+        posSays('name', { bg_BG: 'Аперол', en_US: 'Aperol Spritz' }),
+        posSays('visible', true),
+        posSays('allergens', []),
+        posSays('for_sale', true, `venue:${demo.venueId}`),
+      ])
+      await priceIs(POS_PRICE)
+      await change('manual', 'user:us_manager', [
+        { op: 'setPlacement', item: { id: gin }, section: { id: section }, sortKey: 'end' },
+      ])
+      await publishMenu(pool, seedAuthority(tenantId, 'publish'), {
+        menuId,
+        venueId: demo.venueId,
+        reason: 'manual',
+        actor: 'user:us_manager',
+      })
+    })
+    beforeEach(async () => {
+      queued = []
+      logged.length = 0
+      await priceIs(POS_PRICE)
+      await query('update restro.venues set live_menu_id = $2 where id = $1', [
+        demo.venueId,
+        menuId,
+      ])
+    })
+    afterEach(async () => {
+      await query('update restro.venues set live_menu_id = null where id = $1', [demo.venueId])
+    })
+
+    /** Restro reads the menu and the gin costs `minor` now: what storing it queues is kept. */
+    async function restroReads(minor: number) {
+      await priceIs(minor)
+      await checkPaymentsAtOldPrices(
+        {
+          pool,
+          log,
+          enqueue: async (name, data) => {
+            expect(name).toBe('payment-check')
+            queued.push(data as PaymentJob)
+            return randomUUID()
+          },
+        },
+        { tenantId, venueId: demo.venueId },
+      )
+    }
+    /** The worker runs every check the read queued, then the payment as far as it goes. */
+    async function workerRuns(id: string) {
+      for (const job of queued.splice(0)) await checkPayment(env(), job, deps())
+      return drive(id)
+    }
+    /** The payment priced, with its card form open on the phone and no card given yet. */
+    async function formOpen(result?: Awaited<ReturnType<typeof sendNow>>): Promise<string> {
+      const id = paymentOfSend(result ?? (await send()))
+      expect(await preparePayment(env(), target(id), deps())).toEqual({
+        kind: 'at',
+        state: 'awaiting_guest',
+      })
+      return id
+    }
+    const atProvider = async (id: string) =>
+      providerRef((await stored(id))?.provider_payment_ref ?? '')
+    /** Stopped for the price: nothing held or taken, nothing on the POS, the lines free. */
+    async function stoppedForThePrice(id: string, now = NEW_PRICE) {
+      expect(await stored(id)).toMatchObject({
+        state: 'released',
+        reason: 'price_changed',
+        captured_minor: null,
+        payment_table_id: null,
+      })
+      expect(holdOf(id).filter((one) => one.status !== 'released')).toEqual([])
+      expect(holdOf(id).every((one) => (one.capturedMinor ?? 0) === 0)).toBe(true)
+      const [order] = await query<{
+        state: string
+        reason: string | null
+        lines: { unitMinor: number; newUnitMinor?: number }[]
+      }>(
+        `select s.state, s.reason, s.lines from restro.sent_orders s
+           join restro.payments p on p.sent_order_id = s.id where p.id = $1`,
+        [id],
+      )
+      expect(order).toMatchObject({
+        state: 'not_sent',
+        reason: 'price_changed',
+        lines: [{ unitMinor: POS_PRICE, newUnitMinor: now }],
+      })
+    }
+    /** Whether a release step says that the card held the amount when it was let go. */
+    const wasHeld = async (id: string) =>
+      (
+        await query(
+          `select 1 from restro.payment_steps
+            where payment_id = $1 and step = 'release' and answer = 'held'`,
+          [id],
+        )
+      ).length > 0
+    const paymentsOfSitting = () =>
+      query<{ id: string; state: string }>(
+        'select id, state from restro.payments where sitting_id = $1 order by created_at',
+        [sittingId],
+      )
+
+    it('before the hold: no card is ever asked for', async () => {
+      const id = paymentOfSend(await send())
+      await priceIs(NEW_PRICE)
+      await drive(id)
+      await stoppedForThePrice(id)
+      expect(holdOf(id)).toEqual([])
+      expect(await steps(id)).toEqual([])
+      expect(await orderLines()).toEqual([[2, null]])
+    })
+
+    it.each([
+      ['no card was given yet', false],
+      ['a card held the amount at once', true],
+    ])('while the hold is being made, and %s: let go in the same run', async (_how, paid) => {
+      const id = paymentOfSend(await send())
+      const during = duringTheHold(provider, async ({ providerPaymentRef }) => {
+        // The form is not open in Restro's records yet, so this read finds no payment to check.
+        await restroReads(NEW_PRICE)
+        if (paid) engine.guest.pay(providerRef(providerPaymentRef))
+      })
+      await preparePayment(env(), target(id), deps(during))
+      expect(queued).toEqual([])
+      await stoppedForThePrice(id)
+      expect(holdOf(id)).toHaveLength(1)
+      expect(await wasHeld(id)).toBe(paid)
+    })
+
+    it.each([
+      ['up', NEW_PRICE],
+      ['down', 900],
+    ])('a price that went %s while the card form is open ends the payment', async (_way, now) => {
+      const id = await formOpen()
+      await restroReads(now)
+      expect(queued).toEqual([target(id)])
+      await workerRuns(id)
+      await stoppedForThePrice(id, now)
+      expect(holdOf(id)).toHaveLength(1)
+      expect(await wasHeld(id)).toBe(false)
+      expect(await orderLines()).toEqual([[2, null]])
+      expect(calls('addRows')).toBe(0)
+      expect(paymentBills()).toEqual([])
+    })
+
+    it('a card confirmed after the price was seen and before the release: let go, never charged', async () => {
+      const id = await formOpen()
+      const ref = await atProvider(id)
+      await restroReads(NEW_PRICE)
+      for (const job of queued.splice(0)) await checkPayment(env(), job, deps())
+      expect(await stored(id)).toMatchObject({ state: 'cancelling', reason: 'price_changed' })
+      engine.guest.pay(ref)
+      expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'held' })])
+      // The provider's notice of it, and the phone's own return, both late.
+      await checkPayment(env(), target(id), deps())
+      expect(await stored(id)).toMatchObject({ state: 'cancelling' })
+      await drive(id)
+      await stoppedForThePrice(id)
+      // The guest is told that the bank may show the amount.
+      expect(await wasHeld(id)).toBe(true)
+    })
+
+    it('the worker dies as it lets such a card go: the next run ends it, never charged', async () => {
+      const id = await formOpen()
+      const ref = await atProvider(id)
+      await restroReads(NEW_PRICE)
+      for (const job of queued.splice(0)) await checkPayment(env(), job, deps())
+      engine.guest.pay(ref)
+      let died = false
+      const dying = {
+        ...env(),
+        onStep: async ({ step }: { readonly step: string }) => {
+          if (died || step !== 'release') return
+          died = true
+          throw new Error('the worker died')
+        },
+      }
+      await expect(preparePayment(dying, target(id), deps())).rejects.toThrow('the worker died')
+      await drive(id)
+      await stoppedForThePrice(id)
+      expect(await wasHeld(id)).toBe(true)
+    })
+
+    it('a card the provider already has in hand goes on: the last check decides', async () => {
+      // The guest confirmed, and Restro has not heard of it when it reads the new price.
+      const id = await formOpen()
+      engine.guest.pay(await atProvider(id))
+      await restroReads(NEW_PRICE)
+      expect(await workerRuns(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+      expect(calls('addRows')).toBe(1)
+    })
+
+    it.each([
+      ['higher', NEW_PRICE, { state: 'unconfirmed', captured_minor: null }, 'held'],
+      ['lower', 900, { state: 'captured', captured_minor: '1800' }, 'captured'],
+    ])(
+      'after the hold the last check is what it was: a %s total',
+      async (_how, now, ends, standsAt) => {
+        const id = await held()
+        sim.host.engine.waiter.setPrice(ARTICLE, now)
+        await restroReads(now)
+        // No card form is open any more, so there is nothing to check.
+        expect(queued).toEqual([])
+        expect(await drive(id)).toMatchObject(ends)
+        expect(holdOf(id)).toEqual([expect.objectContaining({ status: standsAt })])
+        expect(await alertsOf(id)).toHaveLength(ends.state === 'unconfirmed' ? 1 : 0)
+      },
+    )
+
+    it('confirmed at the new price: one new payment, and the old one can never be paid', async () => {
+      const old = await formOpen()
+      const oldRef = await atProvider(old)
+      await restroReads(NEW_PRICE)
+      await workerRuns(old)
+      await stoppedForThePrice(old)
+
+      const id = await formOpen(await sendNow(NEW_PRICE))
+      expect(id).not.toBe(old)
+      // The old form is still open in another tab: its card is refused by the provider itself.
+      expect(() => engine.guest.pay(oldRef)).toThrow('the guest cannot pay a payment that is')
+      // A late notice and a late return of the old payment change nothing.
+      expect(await checkPayment(env(), target(old), deps())).toEqual({
+        kind: 'at',
+        state: 'released',
+      })
+      await preparePayment(env(), target(old), deps())
+      await stoppedForThePrice(old)
+
+      engine.guest.pay(await atProvider(id))
+      expect(await checkPayment(env(), target(id), deps())).toEqual({ kind: 'at', state: 'held' })
+      sim.host.engine.waiter.setPrice(ARTICLE, NEW_PRICE)
+      expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2500' })
+      expect(calls('addRows')).toBe(1)
+      expect(holdOf(old)).toEqual([expect.objectContaining({ status: 'released' })])
+      await stoppedForThePrice(old)
+    })
+
+    it('two phones confirm the new price at once: one payment', async () => {
+      const old = await formOpen()
+      await restroReads(NEW_PRICE)
+      await workerRuns(old)
+      const answers = await Promise.all([sendNow(NEW_PRICE), sendNow(NEW_PRICE)])
+      expect(answers.map((one) => one.status).sort()).toEqual(['accepted', 'refused'])
+      expect((await paymentsOfSitting()).map((one) => one.state)).toEqual(['released', 'requested'])
+    })
+
+    it('the same confirmation sent again: one payment', async () => {
+      const old = await formOpen()
+      await restroReads(NEW_PRICE)
+      await workerRuns(old)
+      const same = { actionId: randomUUID(), handle: randomUUID() }
+      await Promise.all([sendNow(NEW_PRICE, same), sendNow(NEW_PRICE, same)])
+      await sendNow(NEW_PRICE, same)
+      expect((await paymentsOfSitting()).map((one) => one.state)).toEqual(['released', 'requested'])
+    })
+
+    it('the old payment holds the lines until its card is let go: no second payment beside it', async () => {
+      const old = await formOpen()
+      await restroReads(NEW_PRICE)
+      for (const job of queued.splice(0)) await checkPayment(env(), job, deps())
+      expect(await stored(old)).toMatchObject({ state: 'cancelling' })
+      expect(await sendNow(NEW_PRICE)).toMatchObject({ status: 'refused' })
+      expect(await paymentsOfSitting()).toHaveLength(1)
+    })
+
+    it('an order that is in already keeps its price; only the one at the card form is stopped', async () => {
+      const paid = await held()
+      expect(await drive(paid)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+      const before = await query(
+        `select s.* from restro.sent_orders s join restro.payments p on p.sent_order_id = s.id
+          where p.id = $1`,
+        [paid],
+      )
+      simClock.advance(1_100)
+      const open = await formOpen()
+      await restroReads(NEW_PRICE)
+      expect(queued).toEqual([target(open)])
+      await workerRuns(open)
+      await stoppedForThePrice(open)
+      expect(await stored(paid)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+      expect(
+        await query(
+          `select s.* from restro.sent_orders s join restro.payments p on p.sent_order_id = s.id
+            where p.id = $1`,
+          [paid],
+        ),
+      ).toEqual(before)
+    })
+
+    it('the price it was sent at, read again, stops nothing', async () => {
+      const id = await formOpen()
+      await restroReads(POS_PRICE)
+      expect(queued).toEqual([])
+      expect(await checkPayment(env(), target(id), deps())).toEqual({
+        kind: 'at',
+        state: 'awaiting_guest',
+      })
+    })
+
+    it('a price whose check was lost is found by the next one', async () => {
+      const id = await formOpen()
+      await priceIs(NEW_PRICE)
+      expect(await checkPayment(env(), target(id), deps())).toEqual({
+        kind: 'at',
+        state: 'cancelling',
+      })
+      await drive(id)
+      await stoppedForThePrice(id)
+    })
+
+    it('a menu that could not be read stops nothing, and the log says so', async () => {
+      const id = await formOpen()
+      const broken = { ...env(), pool: null as unknown as DbPool }
+      expect(await pricesChangedSinceSend(broken, target(id))).toEqual([])
+      await checkPaymentsAtOldPrices(
+        { ...broken, enqueue: async () => randomUUID() },
+        { tenantId, venueId: demo.venueId },
+      )
+      expect(logged.filter((line) => line.includes('the payment goes on'))).toHaveLength(1)
+      expect(logged.filter((line) => line.includes('the recovery does it'))).toHaveLength(1)
+      expect(await stored(id)).toMatchObject({ state: 'awaiting_guest' })
+    })
+
+    it('the next Send is asked at the menu as it is now, not at the price that stopped the last', async () => {
+      const id = await formOpen()
+      await restroReads(NEW_PRICE)
+      // The menu changes once more, seen no later than the payment ended.
+      await priceIs(1_300)
+      await query(`update restro.source_links set last_seen_at = now() - interval '1 hour'`)
+      await workerRuns(id)
+      await priceIs(1_400)
+      await query(`update restro.source_links set last_seen_at = now() - interval '1 hour'`)
+      const menu = await loadSendMenu(pool, { tenantId, venueId: demo.venueId, tableId })
+      if (menu === null) throw new Error('no menu')
+      expect(unitPriceMinor(menu, { itemId: gin, optionIds: [] })).toBe(1_400)
     })
   })
 

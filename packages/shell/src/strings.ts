@@ -1578,6 +1578,8 @@ const EN: Strings = {
         enter_refused: 'We couldn’t send this order. Nothing was charged. Please call a waiter.',
         item_unavailable:
           'Something ran out, so nothing was sent and nothing was charged. Pay for the rest when you’re ready.',
+        price_changed:
+          'A price has changed, so nothing was sent and nothing was charged. Check your order and send it again.',
         paying_off: 'Ask your waiter to pay.',
         pay_first_unpaid:
           'Nothing was charged. Your order went through, and your waiter will take the payment.',
@@ -2402,6 +2404,8 @@ const BG: Strings = {
           'Не успяхме да изпратим поръчката. Картата ви не е таксувана. Моля, повикайте сервитьор.',
         item_unavailable:
           'Нещо се изчерпа, затова нищо не е изпратено и картата ви не е таксувана. Платете останалото, когато сте готови.',
+        price_changed:
+          'Има променена цена, затова нищо не е изпратено и картата ви не е таксувана. Прегледайте поръчката и я изпратете отново.',
         paying_off: 'За да платите, попитайте сервитьора.',
         pay_first_unpaid:
           'Картата ви не е таксувана. Поръчката е приета, сервитьорът ще вземе плащането.',

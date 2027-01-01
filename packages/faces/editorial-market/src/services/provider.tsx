@@ -26,6 +26,7 @@ import {
   learnPrices,
   minutesSinceSent,
   type NewerPrices,
+  type NewPricesQuestion,
   NO_NEWER_PRICES,
   NO_TIP,
   newPricesToAsk,
@@ -38,7 +39,6 @@ import {
   payFirstStateOf,
   payingOffHere,
   payMoney,
-  paymentEndedForPrice,
   planPayFirst,
   priceKey,
   type ResolvedBag,
@@ -52,6 +52,7 @@ import {
   stringsFor,
   type TableOrderView,
   type TipChoice,
+  typedMinor,
   type ViewFeatures,
   type ViewItem,
   type ViewModel,
@@ -271,6 +272,8 @@ export interface Services {
    * popup is open. Nothing was sent: `confirmPrices` sends the order at the prices it names.
    */
   readonly priceCheck: readonly PriceCheckItem[] | null
+  /** How far the card of the payment the popup follows had come (#1479); null where there was none. */
+  readonly priceCheckCard: NewPricesQuestion['card']
   readonly confirmPrices: () => void
   /** Takes one of them off the order; the rest stays, and nothing is sent. */
   readonly removeChanged: (key: string) => void
@@ -577,6 +580,8 @@ function ActiveServices({
   const tipsOffered = state.ordering?.tips === true
   const [tipChoice, setTipChoice] = useState<TipChoice>(NO_TIP)
   const [tipOther, setTipOther] = useState('')
+  // The tip the running payment took with it: a payment a new price stopped gives it back (#1479).
+  const sentTip = useRef<{ readonly choice: TipChoice; readonly other: string } | null>(null)
   const payFirst = useMemo(
     () =>
       payFirstState === 'on' ? planPayFirst(order.payFirstLines, tipChoice, tipsOffered) : null,
@@ -663,28 +668,59 @@ function ActiveServices({
   const [priceAsk, setPriceAsk] = useState<{
     readonly changes: readonly PriceChangeView[]
     readonly confirmDuplicateOf: string | undefined
+    readonly card: NewPricesQuestion['card']
   } | null>(null)
   const cancelPrices = useCallback(() => setPriceAsk(null), [])
-  // The POS gave a new price after the Send was accepted (#1482): the order ended Not sent, its lines
-  // are back, and the same popup asks, once per order. A payment that ended for it gives the sheet
-  // back to the order, and a closed order opens for the question; another open sheet is left alone.
+  // A new price stopped the order after the Send was accepted (#1482, #1479): it ended Not sent, its
+  // lines are back, and the same popup asks, once per order. A payment that ended for it gives the
+  // sheet back to the order, with its tip, and a closed order opens for the question; another open
+  // sheet is left alone.
   const askedFor = useRef(new Set<string>())
   useEffect(() => {
-    const ended = newPricesToAsk(state.sentOrders, state.payment).filter(
-      (sent) => !askedFor.current.has(sent.id),
-    )
-    if (ended.length === 0) return
-    for (const sent of ended) askedFor.current.add(sent.id)
-    const changes = ended.flatMap((sent) => sent.priceChanges ?? [])
+    const questions = newPricesToAsk(state.sentOrders, state.payment).flatMap((question) => {
+      if (askedFor.current.has(question.id)) return []
+      // The payment is read on its own, so the order may still be the one from before it ended.
+      if (!order.known) return []
+      const lines = order.lines.filter((line) =>
+        question.changes.some((change) => priceKey(change) === priceKey(line)),
+      )
+      const back = lines.filter((line) => !line.held && !line.pending)
+      if (lines.length > 0 && back.length === 0) return []
+      // None of them is in the order any more: the payment's own screen, or the sent order, says why.
+      const changes = question.changes.filter((change) =>
+        back.some((line) => priceKey(change) === priceKey(line)),
+      )
+      if (changes.length === 0) askedFor.current.add(question.id)
+      return changes.length === 0 ? [] : [{ ...question, changes }]
+    })
+    if (questions.length === 0) return
+    for (const question of questions) askedFor.current.add(question.id)
+    const changes = questions.flatMap((question) => question.changes)
     const changed = new Set(changes.map(priceKey))
+    const paid = questions.find((question) => question.card !== null)
     setNewerPrices((known) => learnPrices(view, known, changes))
     setPriceAsk((ask) => ({
       changes: [...(ask?.changes ?? []).filter((of) => !changed.has(priceKey(of))), ...changes],
       confirmDuplicateOf: ask?.confirmDuplicateOf,
+      card: paid?.card ?? ask?.card ?? null,
     }))
-    if (paymentEndedForPrice(state.payment)) services.payControls?.dismiss()
+    if (paid !== undefined) {
+      // A page loaded again knows the tip by its amount alone.
+      const tipMinor = state.payment?.tipMinor ?? 0
+      const back =
+        sentTip.current ??
+        (tipMinor > 0
+          ? { choice: { kind: 'other' as const, minor: tipMinor }, other: typedMinor(tipMinor) }
+          : null)
+      sentTip.current = null
+      if (back !== null) {
+        setTipChoice(back.choice)
+        setTipOther(back.other)
+      }
+      services.payControls?.dismiss()
+    }
     if (sheet === null) openSheet('bag')
-  }, [state.sentOrders, state.payment, view, services, sheet, openSheet])
+  }, [state.sentOrders, state.payment, view, services, sheet, openSheet, order])
   const priceCheck = useMemo<Services['priceCheck']>(() => {
     if (priceAsk === null) return null
     const drawn = priceAsk.changes.flatMap((change): PriceCheckItem[] => {
@@ -880,6 +916,7 @@ function ActiveServices({
             // A payment that did start takes the tip with it, so the next one opens with nothing
             // selected (D127, DA-6).
             if (paying !== null && refusedPay === null) {
+              sentTip.current = { choice: tipChoice, other: tipOther }
               setTipChoice(NO_TIP)
               setTipOther('')
             }
@@ -887,7 +924,7 @@ function ActiveServices({
           const changes = result?.code === 'price_changed' ? (result.priceChanges ?? []) : []
           if (changes.length > 0 && alive.current) {
             setNewerPrices((known) => learnPrices(latest.current.view, known, changes))
-            setPriceAsk({ changes, confirmDuplicateOf })
+            setPriceAsk({ changes, confirmDuplicateOf, card: null })
           }
           if (result?.code === 'duplicate_order' && result.subjectId != null && alive.current) {
             setAsked({
@@ -905,10 +942,11 @@ function ActiveServices({
         if (alive.current) setSending(false)
       }
     },
-    [act, order, payFirst, payFirstBlock],
+    [act, order, payFirst, payFirstBlock, tipChoice, tipOther],
   )
 
   const askedOf = priceAsk?.confirmDuplicateOf
+  const priceCheckCard = priceAsk?.card ?? null
   const confirmPrices = useCallback(() => void sendOrder(askedOf), [sendOrder, askedOf])
   const removeChanged = useCallback(
     (key: string) => {
@@ -1014,6 +1052,7 @@ function ActiveServices({
       cancelAsk,
       sendOrder,
       priceCheck,
+      priceCheckCard,
       confirmPrices,
       removeChanged,
       cancelPrices,
@@ -1068,6 +1107,7 @@ function ActiveServices({
       cancelAsk,
       sendOrder,
       priceCheck,
+      priceCheckCard,
       confirmPrices,
       removeChanged,
       cancelPrices,

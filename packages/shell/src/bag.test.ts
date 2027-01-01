@@ -622,7 +622,7 @@ describe('a line that can no longer be ordered', () => {
   })
 })
 
-describe('the orders the POS gave a new price for (#1482)', () => {
+describe('the orders a new price stopped (#1482, #1479)', () => {
   const sent = (id: string, changes: Partial<SentOrderView> = {}): SentOrderView => ({
     id,
     state: 'not_sent',
@@ -651,10 +651,14 @@ describe('the orders the POS gave a new price for (#1482)', () => {
     receiptEmail: null,
     timeZone: 'Europe/Sofia',
     form: null,
+    priceChanged: {
+      changes: [{ itemId: nd(2), optionIds: [], oldMinor: 500, newMinor: 450 }],
+      card: 'opened',
+    },
     ...changes,
   })
   const asked = (...args: Parameters<typeof newPricesToAsk>) =>
-    newPricesToAsk(...args).map((order) => order.id)
+    newPricesToAsk(...args).map((question) => question.id)
 
   it("asks about this phone's newest order only", () => {
     expect(asked([sent('so_other', { mine: false }), sent('so_2'), sent('so_1')])).toEqual(['so_2'])
@@ -669,11 +673,33 @@ describe('the orders the POS gave a new price for (#1482)', () => {
     expect(asked()).toEqual([])
   })
 
-  it('takes the order its own ended payment was for, beside the one on the bill', () => {
-    const orders = [sent('so_paid', { mine: false }), sent('so_bill')]
-    expect(asked(orders, payment())).toEqual(['so_bill', 'so_paid'])
+  it("asks about its own ended payment's order, beside the one on the bill", () => {
+    const orders = [sent('so_bill')]
+    expect(asked(orders, payment())).toEqual(['so_bill', 'py_1'])
     expect(asked(orders, payment({ state: 'cancelling' }))).toEqual(['so_bill'])
     expect(asked(orders, payment({ reason: 'expired' }))).toEqual(['so_bill'])
     expect(asked(orders, null)).toEqual(['so_bill'])
+  })
+
+  it('says how far the card had come, which an order on the bill has no part in', () => {
+    expect(newPricesToAsk([sent('so_bill')], payment())).toEqual([
+      {
+        id: 'so_bill',
+        changes: [{ itemId: nd(1), optionIds: [], oldMinor: 700, newMinor: 850 }],
+        card: null,
+      },
+      {
+        id: 'py_1',
+        changes: [{ itemId: nd(2), optionIds: [], oldMinor: 500, newMinor: 450 }],
+        card: 'opened',
+      },
+    ])
+  })
+
+  it("never asks about another phone's order, whatever became of this phone's payment", () => {
+    const theirs = [sent('so_theirs', { mine: false })]
+    expect(asked(theirs, payment({ priceChanged: undefined }))).toEqual([])
+    expect(asked(theirs, payment())).toEqual(['py_1'])
+    expect(asked(theirs, null)).toEqual([])
   })
 })

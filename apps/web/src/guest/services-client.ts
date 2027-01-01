@@ -395,6 +395,7 @@ function paymentViewOf(answer: GuestPaymentAnswer, receiptEmail: string | null):
     ...(answer.stopped === undefined ? {} : { stopped: answer.stopped }),
     ...(answer.refundedInFull === undefined ? {} : { refundedInFull: answer.refundedInFull }),
     ...(answer.paidTwice === undefined ? {} : { paidTwice: answer.paidTwice }),
+    ...(answer.priceChanged === undefined ? {} : { priceChanged: answer.priceChanged }),
   }
 }
 

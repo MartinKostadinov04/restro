@@ -153,7 +153,9 @@ export async function loadSendMenu(
     }
     for (const { lines, settledAt } of asked) {
       for (const line of sentOrderLinesOf(lines)) {
-        if (line.newUnitMinor === undefined || settledAt === null) continue
+        // A price taken from this very menu says nothing the menu doesn't (#1479).
+        if (line.newUnitMinor === undefined || line.newUnitFrom === 'menu') continue
+        if (settledAt === null) continue
         const menuReadAt = Math.max(
           ...[line.itemId, ...line.optionIds].map((id) => readAt.get(id) ?? 0),
         )

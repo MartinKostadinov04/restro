@@ -53,6 +53,7 @@ import type {
   BillLineStatus,
   PaymentState,
   PaymentStop,
+  PriceStopCard,
   RequestStatus,
   ShareHoldState,
   ShareHoldStop,
@@ -759,6 +760,14 @@ export interface PaymentView {
   readonly refundedInFull?: true
   /** The bill was also paid another way, and the venue has still to refund this card (D221). */
   readonly paidTwice?: true
+  /**
+   * It ended because a price had changed (`price_changed`, D222): every changed item of its order,
+   * old and new, and how far the card had come (#1479). Only on the phone that paid.
+   */
+  readonly priceChanged?: {
+    readonly changes: readonly PriceChangeView[]
+    readonly card: PriceStopCard
+  }
 }
 
 /** One line of the shared amount of a group payment: what the table is settling together. */
