@@ -701,6 +701,17 @@ function ActiveServices({
     if (changes.length === priceAsk.changes.length) return
     setPriceAsk(changes.length === 0 ? null : { ...priceAsk, changes })
   }, [priceAsk, order])
+  // Every changed item left the order, or sold out, while the Send was on its way: there is nothing
+  // to ask about, so the refusal says why nothing was sent and the rest can go with the next Send.
+  const pricesAsked = useRef(false)
+  useEffect(() => {
+    if (priceAsk === null) pricesAsked.current = false
+    else if (priceCheck !== null) pricesAsked.current = true
+    else if (!pricesAsked.current) {
+      setPriceAsk(null)
+      setNotice(words.refusals.price_changed)
+    }
+  }, [priceAsk, priceCheck, setNotice, words])
 
   /**
    * Sends one order command; a refusal is worded here (the location panel answers its own codes).
@@ -831,7 +842,8 @@ function ActiveServices({
       try {
         const draft: CommandDraft = {
           kind: 'order.send',
-          // Each line with the price of one the guest sees (D222): the host compares, and charges its own.
+          // Each line with the price of one the guest sees (D222): the host compares, and charges
+          // its own.
           lines: orderLines(taking),
           ...(confirmDuplicateOf === undefined ? {} : { confirmDuplicateOf }),
           // One tap, one Send: the pay-first lines go with it and open their payment (D113).
@@ -888,7 +900,8 @@ function ActiveServices({
     [order, remove],
   )
 
-  // Escape closes the price popup first, then the sheet, unless the location sheet is over it: that one is the top and takes the key.
+  // Escape closes the price popup first, then the sheet, unless the location sheet is over it: that
+  // one is the top and takes the key.
   const locationUp =
     services?.location !== undefined && state.location != null && state.location.prompt !== 'none'
   const pricesUp = sheet === 'bag' && priceCheck !== null

@@ -8,8 +8,8 @@
 // (no location pass, with the guest's own "Allow location"), the host's words when ordering is
 // paused, the table closed, last orders or the venue closed for tonight, the last refusal, the
 // lines (each with its steppers and Remove, a removed line's Undo, the earlier order's Restore),
-// Send (or the duplicate check, or the price popup, D222) and the table's sent orders with their states and the "Show this to
-// your waiter" card.
+// Send (or the duplicate check, or the price popup, D222) and the table's sent orders with their
+// states and the "Show this to your waiter" card.
 //
 // Send says how many items go and waits for the host. A line the live overlay shows sold out, or
 // that the POS refused as out of stock, stays on the order marked, and the button then says "Send
@@ -297,6 +297,19 @@ function PriceCheck({
 export function BagSheet() {
   const o = useServicesRequired()
   const { words, order, locale, state, sendLost, asked, priceCheck } = o
+  const sheet = useRef<HTMLDivElement>(null)
+  const sendButton = useRef<HTMLButtonElement>(null)
+  // The price popup takes the focused control with it when it closes: the focus goes to Send, or to
+  // the order where Send cannot take it. A guest who was elsewhere in the sheet stays there.
+  const askingPrices = priceCheck !== null
+  const askedPrices = useRef(false)
+  useEffect(() => {
+    const closed = askedPrices.current && !askingPrices
+    askedPrices.current = askingPrices
+    if (!closed || document.activeElement !== document.body) return
+    sendButton.current?.focus()
+    if (document.activeElement === document.body) sheet.current?.focus({ preventScroll: true })
+  }, [askingPrices])
   const offline = state.offline === true
   const ordering = state.ordering?.state ?? 'on'
   const night = state.ordering?.night
@@ -325,6 +338,8 @@ export function BagSheet() {
 
   return (
     <div
+      ref={sheet}
+      tabIndex={-1}
       className="ro-sheet"
       aria-busy={o.sending}
       data-slot="order.sheet"
@@ -530,6 +545,7 @@ export function BagSheet() {
             />
           ) : order.sendCount > 0 || paying !== null ? (
             <button
+              ref={sendButton}
               type="button"
               className="ro-primary is-wide"
               data-design-part="button"

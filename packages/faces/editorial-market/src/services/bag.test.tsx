@@ -1319,6 +1319,7 @@ describe('the price popup (D222)', () => {
     await refuse(host, 1, [changed(hummus, 700, 850)])
     fireEvent.click(button(popup(sheet), 'Back'))
     expect(popupOf(sheet)).toBeNull()
+    expect(document.activeElement).toBe(sendButton(sheet))
     expect(host.calls).toHaveLength(1)
     fireEvent.click(sendButton(sheet))
     await waitFor(() => expect(host.of('order.send')).toHaveLength(2))
@@ -1334,8 +1335,48 @@ describe('the price popup (D222)', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(popupOf(sheet)).toBeNull()
     expect(screen.queryByRole('dialog', { name: 'Your bag' })).not.toBeNull()
+    expect(document.activeElement).toBe(sendButton(sheet))
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Your bag' })).toBeNull())
+  })
+
+  it('the last Remove gives the focus to Send, or to the order when it is empty', async () => {
+    const kept = orderLine(mojito)
+    const host = orderHost({ order: orderOf([orderLine(hummus), kept]) })
+    const face = drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await refuse(host, 1, [changed(hummus, 700, 850)])
+    button(popup(sheet), 'Remove: Hummus').focus()
+    face.update({ order: orderOf([kept]) })
+    expect(popupOf(sheet)).toBeNull()
+    expect(document.activeElement).toBe(sendButton(sheet))
+
+    fireEvent.click(sendButton(sheet))
+    await refuse(host, 2, [changed(mojito, 1000, 900)])
+    button(popup(sheet), 'Remove: Mojito').focus()
+    face.update({ order: orderOf([]) })
+    expect(popupOf(sheet)).toBeNull()
+    expect(document.activeElement).toBe(sheet.querySelector('[data-slot="order.sheet"]'))
+  })
+
+  it('says why nothing was sent when the changed item left the order before the answer', async () => {
+    const kept = orderLine(mojito)
+    const host = orderHost({ order: orderOf([orderLine(hummus), kept]) })
+    const face = drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
+    // Another phone takes it off while the Send is on its way.
+    face.update({ order: orderOf([kept]) })
+    await refuse(host, 1, [changed(hummus, 700, 850)])
+    expect(popupOf(sheet)).toBeNull()
+    expect(within(sheet).getByRole('alert').textContent).toBe(W.refusals.price_changed)
+
+    // The rest can be sent, and the sentence goes with the next Send.
+    fireEvent.click(sendButton(sheet))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(2))
+    expect(within(sheet).queryByRole('alert')).toBeNull()
   })
 
   it('still says "Send another" was the answer after the price is confirmed', async () => {
