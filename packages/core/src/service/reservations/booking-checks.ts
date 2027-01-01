@@ -153,11 +153,7 @@ export async function readBookingChecks(
     const night =
       settings === undefined
         ? ('settings_missing' as const)
-        : nightWritable(
-            { serviceDate: reader.today, may: reader.may },
-            input.day,
-            settings,
-          )
+        : nightWritable({ serviceDate: reader.today, may: reader.may }, input.day, settings)
     // The night's end has come for that night (D138): a booking added now is for a closed night.
     // A warning, never a refusal — the night stays writable until it has passed.
     const [record] = await tx

@@ -6,7 +6,7 @@
 // - An off module refuses its screens with the same 404 as no venue (D155, #461), unless the person
 //   has a role here and opens no screen at all (below): the venue's switch is
 //   `venues.settings.modules`, read by core's `readModules`.
-// - Reservations is for a role holding `reservations.tonight` (D141), on a device too.
+// - Reservations is for a role holding `bookings.see` (D212), on a device too.
 // - A shared device works the night (D122 §7, RR-83 to RR-85): Tonight, and Reservations where its
 //   account works them (D141, #326), at its own venue only; any other venue is the 404 of no venue.
 // - A person opens a venue's screens only with a role there (D157, step 0's S4): an owner or admin
@@ -15,7 +15,7 @@
 // - A staff-only sign-in (D157: at this venue, Staff's rights or fewer) opens its service screens,
 //   Tonight and Reservations, and nothing else: the Studio, Design, Table manager and every Settings
 //   send it to its first screen.
-// - Song requests is for a role holding `songs.queue`, on a device too (D171, #526). A DJ-only
+// - Song requests is for a role holding a song permission, on a device too (D212, #526). A DJ-only
 //   sign-in (what it holds is the song queue and the ordering pause its door reuses, and nothing
 //   more: `holdsSongRightsOnly`) opens that screen and no other, so it never reads a bill — its
 //   Settings included, which holds the prices and is settings-class on purpose (#885). With song
@@ -65,9 +65,9 @@ export interface VenueViewer {
    * fewer (`holdsStaffRightsOnly`). Never an owner, an admin or Restro's team.
    */
   readonly staffOnly: boolean
-  /** `reservations.tonight` at this venue (D141). */
+  /** `bookings.see` at this venue (D212). */
   readonly reservations: boolean
-  /** `songs.queue` at this venue (D171): the DJ's screen is theirs. */
+  /** A song permission at this venue (D212): the DJ's screen is theirs. */
   readonly songs: boolean
   /**
    * A DJ-only sign-in at this venue (`holdsSongRightsOnly`): the song queue and the pause its door

@@ -75,6 +75,8 @@ async function isDjsToMark(stx: ServiceTx, request: SongRequest): Promise<boolea
 /** Reading a greeting out is its own permission; playing a song is the other. */
 const permissionToPlay = ({ kind }: { readonly kind: string }) =>
   kind === 'greeting' ? ('songs.greeting' as const) : ('songs.play' as const)
+const permissionToRefuse = ({ kind }: { readonly kind: string }) =>
+  kind === 'greeting' ? ('songs.greeting' as const) : ('songs.refuse' as const)
 
 /**
  * Marks a request played: the one command in the feature that can lead to money being taken. On a
@@ -136,6 +138,7 @@ export async function markSongNotPlayed(
   const locked = await lockRequestOnItsNight(stx, command.songRequestId)
   if ('refusal' in locked) return refuse(locked.refusal)
   const { night, request } = locked
+  if (!stx.may(permissionToRefuse(request))) return refuse('permission_denied')
   if (request.status === 'not_played') {
     return accepted(null, { details: { songRequestId: request.id, status: 'not_played' } })
   }

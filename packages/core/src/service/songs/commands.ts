@@ -4,19 +4,9 @@
 // entry (rule 1). Nothing else writes them; the write-target guard (`write-targets.test.ts`) fails
 // the build if anything tries.
 //
-// The permissions are D171's, and there are only two keys:
-// - `songs.queue` — the DJ's night: the play-marks and their undo, the one-tap refusals, and how
-//   many requests sit with them at once ("adjustable from the DJ's own screen as well, because the
-//   person who knows the number is the DJ"). A greeting needs no key of its own: marking one said
-//   is `songs.mark_played` and refusing it `songs.mark_not_played`, the same two taps (D203);
-// - `settings.songs` — the venue's settings and its prices; settings-class, so a PIN on a shared
-//   device never reaches the price of a request and a stale sign-in asks for the password again
-//   (D122 §7).
-//
-// **The door has no key of its own.** D171: "who may open and close requests is not a setting: it
-// reuses the roles that already hold the ordering pause" — so the door's commands ask for
-// `ordering.pause`. They ask for `songs.queue` beside it (D212): the door stands on the DJ's
-// screen, which only that key opens.
+// Each command asks for its own permission (`asks`, D212): play and refuse (a greeting has its own,
+// `songs.greeting`, asked with the row in hand), the door, the set size, the settings, the prices.
+// `permission` is the older question, which the record of who may do what is still built from.
 //
 // **Where the PIN falls.** The DJ's taps are quick on a shared device, which is D141's own test read
 // honestly: a play-mark is one tap of his night, and on a shared device the Log names the device's
@@ -293,7 +283,8 @@ export const SONG_COMMANDS = {
     }),
     origins: ['staff'],
     permission: 'songs.queue',
-    asks: 'songs.refuse',
+    // As `songs.mark_played`: a greeting is answered with its own permission.
+    asks: { any: ['songs.refuse', 'songs.greeting'] },
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     handle: markSongNotPlayed,

@@ -32,6 +32,7 @@ import {
   withTenant,
 } from '@restro/db'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { PERMISSION_KEYS, PERMISSION_LIST, type VenueKey } from '../../access'
 import type { PayRule } from '../../pay-first-settings'
 import { readPayFirstSettings } from '../../pay-first-settings'
 import { actorText } from '../context'
@@ -41,7 +42,6 @@ import { type CardsStopped, hasPaymentAccount, readPayingNow } from '../paying-p
 import { becauseOf, type PaymentBecause } from '../payment-because'
 import { answeredLate, type PaymentLookKind, paymentLook } from '../payment-look'
 import { NOT_ENDED_KIND, TEAM_TOLD_KIND } from '../payment-trace'
-import { PERMISSION_KEYS, PERMISSION_LIST, type VenueKey } from '../../access'
 import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
 import { type ReservationMoneyRead, readMoney } from './money'
@@ -1025,7 +1025,7 @@ export async function readReservationDetail(
           closeUnresolved:
             prepayment?.closableAt != null &&
             now.getTime() >= prepayment.closableAt.getTime() &&
-            reader.held.has('settings.connect_payments') &&
+            reader.may('booking_money.close') &&
             !reader.device,
         },
         endedByNightEnd: endedByNightEnd(

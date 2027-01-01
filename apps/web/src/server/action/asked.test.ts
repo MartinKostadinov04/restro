@@ -48,7 +48,7 @@ vi.mock('@restro/core/service', async (original) => {
 const doors = [...serverActions(), ...routes()].flatMap((door) => {
   const says = saysOf(door)
   return says !== undefined && 'permission' in says
-    ? [{ ...door, door, permission: says.permission }]
+    ? [{ ...door, door, permission: says.permission, alternative: says.alternative }]
     : []
 })
 
@@ -78,7 +78,7 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
     expect(new Set(doors.map(({ file }) => file.split('/')[0]))).toEqual(new Set(['src', 'app']))
   })
 
-  describe.each(doors)('$name ($permission)', ({ name, door, permission }) => {
+  describe.each(doors)('$name ($permission)', ({ name, door, permission, alternative }) => {
     const { place, signIn } = PERMISSION_LIST[permission]
 
     const somebody = (who: string): Person => {
@@ -152,7 +152,7 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
     }
 
     it('refuses somebody with every permission but its own', async () => {
-      const others = GIVEN.filter((key) => key !== permission)
+      const others = GIVEN.filter((key) => key !== permission && key !== alternative)
       await allRefused(await answers(member(others)), 'not_allowed')
     })
 
@@ -161,6 +161,12 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
         place === 'restro' ? team(signIn === 'fresh') : member([...withNeeds(permission)])
       const owners = (await answers(null)).map(({ said }) => said)
       expect(owners).not.toContain((await refusal('not_allowed')).said)
+      expect((await answers(only)).map(({ said }) => said)).toEqual(owners)
+    })
+
+    it.skipIf(alternative === undefined)('lets in somebody with only the other one', async () => {
+      const only = member([...withNeeds(alternative as PermissionKey)])
+      const owners = (await answers(null)).map(({ said }) => said)
       expect((await answers(only)).map(({ said }) => said)).toEqual(owners)
     })
 

@@ -112,7 +112,7 @@ export function PlanCard({ view, runner }: { view: ReservationsView; runner: Run
   const words = usePlanRefusalWords()
   const { run, pending } = runner
   const { plans, kinds, tables, unreadable } = view.plan
-  const can = view.canChange
+  const can = view.may.plan
   const venueId = view.venueId
 
   const [planChoice, setPlanChoice] = useState<string | null>(null)

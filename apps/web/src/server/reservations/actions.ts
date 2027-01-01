@@ -9,10 +9,11 @@
 // input with Zod, finds who is asking (`requireTenant`: the tenant is the person's organisation,
 // never the request's) and that the venue is theirs, then reads or writes as that signed-in account
 // (or, on a shared device, as the person a PIN names). The service side checks the permission again:
-// `reservations.tonight` to read, `reservations.block` to write. A refused read is a plain
+// each action's own permission (D212). A refused read is a plain
 // `{ ok: false }` and a read that broke says only that it failed: the detail is in the log, never on
 // the screen.
 import { addDaysToDay, idSchema, localInstant, readModules, serviceDate } from '@restro/core'
+import type { ServiceActor } from '@restro/core/service'
 import { guestLinkToken, guestLinkTokenHash } from '@restro/core/service'
 import type { Venue } from '@restro/db'
 import { z } from 'zod'
@@ -21,6 +22,7 @@ import { BLOCK_REASONS } from '@/reservations/block-reasons'
 import { BOOKING_REASONS } from '@/reservations/booking-reasons'
 import { READ_FAILED } from '@/service/read-attempt'
 
+import { action, type Refusal, type RefusalDetail } from '../action'
 import { serverEnv } from '../env'
 import { logError } from '../log'
 import { prepaymentTermsOf } from '../prepayment-terms'
@@ -52,7 +54,7 @@ import type {
   RvPlanView,
   RvSpotHistoryList,
 } from './view'
-import { invalidWrite, performReservationWrite, type RvWriteResult } from './write'
+import { performReservationWrite, type RvWriteResult } from './write'
 
 const venueId = idSchema('vn')
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -110,43 +112,99 @@ async function answer<T>(
   }
 }
 
-/** One night's list of reservations. */
-export async function reservationNightAction(
-  input: unknown,
-): Promise<RvAnswer<{ night: RvNightView }>> {
-  const parsed = Night.safeParse(input)
-  if (!parsed.success) return REFUSED
-  const { venueId: id, day: asked } = parsed.data
-  return answer('reservations_night_failed', async () => {
-    const scope = await scopeOf(id)
-    if (scope === null) return REFUSED
-    return loadReservationNight(scope, asked === undefined ? {} : { day: asked })
-  })
+/** The guest list takes the venue alone. */
+const GuestList = z.strictObject({ venueId })
+
+/** What a read answers where it may not run: why is never said, but a broken one is. */
+function unread(why: readonly Refusal[]) {
+  return why.includes('failed') ? READ_FAILED : REFUSED
 }
 
-/** One reservation's sheet. */
-export async function reservationDetailAction(
-  input: unknown,
-): Promise<RvAnswer<{ detail: RvDetailView | null }>> {
-  const parsed = One.safeParse(input)
-  if (!parsed.success) return REFUSED
-  return answer('reservation_detail_failed', async () => {
-    const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return REFUSED
-    // On a shared device the account reads but the person its PIN named writes: their lines are
-    // this reader's own, so their own write raises no "changed by" notice (S18). Only a notice
-    // rides on it, so a failed lookup reads as nobody remembered rather than failing the sheet.
-    const person =
-      scope.actor.kind === 'user'
-        ? await personAtSharedDevice({
-            tenantId: scope.tenantId,
-            venueId: scope.venue.id,
-            sessionId: scope.actor.sessionId,
-          }).catch(() => null)
-        : null
-    return loadReservationDetail(scope, parsed.data.reservationId, person?.staffMemberId ?? null)
-  })
+/** What a check of a form answers where it may not run. */
+const unchecked = () => REFUSED
+
+/** What a write answers where it may not run, as the service path words it. */
+function refused(why: readonly Refusal[], detail?: RefusalDetail): RvWriteResult {
+  const first = (
+    [
+      'failed',
+      'invalid',
+      'not_shared_device',
+      'pin_wrong',
+      'device_waiting',
+      'venue_missing',
+      'sign_in_again',
+      'module_off',
+      'actor_unknown',
+      'own_sign_in_required',
+      'pin_required',
+    ] as const
+  ).find((code) => why.includes(code))
+  return {
+    ok: false,
+    error: first ?? 'permission_denied',
+    ...(detail?.retryAfterSeconds === undefined
+      ? {}
+      : { retryAfterSeconds: detail.retryAfterSeconds }),
+  }
 }
+
+/** The event a broken write is logged under. */
+const WRITE_FAILED = 'reservation_write_failed'
+
+/** Who acts, as the wrapper found them. */
+const acting = (
+  { actor, named }: { readonly actor: ServiceActor; readonly named: string | null },
+  pin?: string,
+) => ({ actor, named, typed: pin !== undefined })
+
+/** One night's list of reservations. */
+export const reservationNightAction = action(
+  {
+    permission: 'bookings.see',
+    input: Night,
+    venue: (input) => input.venueId,
+    refused: unread,
+    event: 'reservations_night_failed',
+  },
+  async ({ input }): Promise<RvAnswer<{ night: RvNightView }>> => {
+    const { venueId: id, day: asked } = input
+    return answer('reservations_night_failed', async () => {
+      const scope = await scopeOf(id)
+      if (scope === null) return REFUSED
+      return loadReservationNight(scope, asked === undefined ? {} : { day: asked })
+    })
+  },
+)
+
+/** One reservation's sheet. */
+export const reservationDetailAction = action(
+  {
+    permission: 'bookings.see',
+    input: One,
+    venue: (input) => input.venueId,
+    refused: unread,
+    event: 'reservation_detail_failed',
+  },
+  async ({ input }): Promise<RvAnswer<{ detail: RvDetailView | null }>> => {
+    return answer('reservation_detail_failed', async () => {
+      const scope = await scopeOf(input.venueId)
+      if (scope === null) return REFUSED
+      // On a shared device the account reads but the person its PIN named writes: their lines are
+      // this reader's own, so their own write raises no "changed by" notice (S18). Only a notice
+      // rides on it, so a failed lookup reads as nobody remembered rather than failing the sheet.
+      const person =
+        scope.actor.kind === 'user'
+          ? await personAtSharedDevice({
+              tenantId: scope.tenantId,
+              venueId: scope.venue.id,
+              sessionId: scope.actor.sessionId,
+            }).catch(() => null)
+          : null
+      return loadReservationDetail(scope, input.reservationId, person?.staffMemberId ?? null)
+    })
+  },
+)
 
 // ───────────────────────────────── the floor plan (#327) ─────────────────────────────────
 
@@ -154,29 +212,41 @@ const Plan = z.strictObject({ venueId, day: day.optional(), planId: idSchema('fp
 const SpotHistory = z.strictObject({ venueId, spotId: idSchema('sp') })
 
 /** One plan on one night: the spots, their states, and what holds them. */
-export async function floorPlanAction(input: unknown): Promise<RvAnswer<{ plan: RvPlanView }>> {
-  const parsed = Plan.safeParse(input)
-  if (!parsed.success) return REFUSED
-  const { venueId: id, ...query } = parsed.data
-  return answer('reservations_plan_failed', async () => {
-    const scope = await scopeOf(id)
-    if (scope === null) return REFUSED
-    return loadFloorPlan(scope, query)
-  })
-}
+export const floorPlanAction = action(
+  {
+    permission: 'bookings.see',
+    input: Plan,
+    venue: (input) => input.venueId,
+    refused: unread,
+    event: 'reservations_plan_failed',
+  },
+  async ({ input }): Promise<RvAnswer<{ plan: RvPlanView }>> => {
+    const { venueId: id, ...query } = input
+    return answer('reservations_plan_failed', async () => {
+      const scope = await scopeOf(id)
+      if (scope === null) return REFUSED
+      return loadFloorPlan(scope, query)
+    })
+  },
+)
 
 /** One spot's history, from the one Log (D141). */
-export async function spotHistoryAction(
-  input: unknown,
-): Promise<RvAnswer<{ history: RvSpotHistoryList }>> {
-  const parsed = SpotHistory.safeParse(input)
-  if (!parsed.success) return REFUSED
-  return answer('spot_history_failed', async () => {
-    const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return REFUSED
-    return loadSpotHistory(scope, parsed.data.spotId)
-  })
-}
+export const spotHistoryAction = action(
+  {
+    permission: 'bookings.see',
+    input: SpotHistory,
+    venue: (input) => input.venueId,
+    refused: unread,
+    event: 'spot_history_failed',
+  },
+  async ({ input }): Promise<RvAnswer<{ history: RvSpotHistoryList }>> => {
+    return answer('spot_history_failed', async () => {
+      const scope = await scopeOf(input.venueId)
+      if (scope === null) return REFUSED
+      return loadSpotHistory(scope, input.spotId)
+    })
+  },
+)
 
 /** A staff member's 4-digit PIN, entered on a shared device (D141). */
 const pin = z
@@ -203,13 +273,20 @@ const Unblock = z.strictObject({ venueId, reservationId: idSchema('rv'), pin })
  * nights of the venue's own clock (D45), the last one included. The service write path refuses it
  * where a party is already booked and names them, which the screen's toast reads.
  */
-export async function blockSpotAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Block.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, spotId, reason, from, until, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...(typed === undefined ? {} : { pin: typed }) },
-    (venue) => {
+export const blockSpotAction = action(
+  {
+    permission: 'bookings.block',
+    input: Block,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, spotId, reason, from, until } = input
+    return performReservationWrite({ venueId: id, ...by }, (venue) => {
       const now = new Date()
       const today = serviceDate(now, venue.timezone, venue.serviceDayEndsAt)
       const night = from ?? today
@@ -233,20 +310,30 @@ export async function blockSpotAction(input: unknown): Promise<RvWriteResult> {
         spotIds: [spotId],
         reason,
       }
-    },
-  )
-}
+    })
+  },
+)
 
 /** Puts a blocked spot back: one tap for the same permission (#327). */
-export async function unblockSpotAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Unblock.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId: block, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...(typed === undefined ? {} : { pin: typed }) },
-    { type: 'block.remove', reservationId: block, reason: 'block_lifted' },
-  )
-}
+export const unblockSpotAction = action(
+  {
+    permission: 'bookings.block',
+    input: Unblock,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId: block } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'block.remove', reservationId: block, reason: 'block_lifted' },
+    )
+  },
+)
 
 // ───────────────────────────── taking and changing a booking (#328) ─────────────────────────────
 
@@ -273,44 +360,51 @@ const Checks = z.strictObject({
  * and the two things the write would refuse — a spot somebody holds, a night that cannot be
  * written — so she sees them before Save rather than after.
  */
-export async function bookingChecksAction(
-  input: unknown,
-): Promise<{ readonly ok: true; readonly checks: RvChecksView } | { readonly ok: false }> {
-  const parsed = Checks.safeParse(input)
-  if (!parsed.success) return REFUSED
-  const {
-    venueId: id,
-    day: night,
-    time,
-    until,
-    partySize,
-    name,
-    phone,
-    spotIds,
-    reservationId,
-  } = parsed.data
-  try {
-    const scope = await scopeOf(id)
-    if (scope === null) return REFUSED
-    const clock = (at: string) =>
-      localInstant(night, at, scope.venue.timezone, scope.venue.serviceDayEndsAt)
-    const result = await loadBookingChecks(scope, {
+export const bookingChecksAction = action(
+  {
+    permission: 'bookings.see',
+    input: Checks,
+    venue: (input) => input.venueId,
+    refused: unchecked,
+    event: 'reservation_checks_failed',
+  },
+  async ({
+    input,
+  }): Promise<{ readonly ok: true; readonly checks: RvChecksView } | { readonly ok: false }> => {
+    const {
+      venueId: id,
       day: night,
-      startsAt: clock(time),
-      endsAt: until == null ? null : clock(until),
-      partySize: partySize ?? null,
-      name: name ?? null,
-      phone: phone ?? null,
+      time,
+      until,
+      partySize,
+      name,
+      phone,
       spotIds,
-      ...(reservationId === undefined ? {} : { reservationId }),
-    })
-    return result.ok ? result : REFUSED
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('reservation_checks_failed', error)
-    return REFUSED
-  }
-}
+      reservationId,
+    } = input
+    try {
+      const scope = await scopeOf(id)
+      if (scope === null) return REFUSED
+      const clock = (at: string) =>
+        localInstant(night, at, scope.venue.timezone, scope.venue.serviceDayEndsAt)
+      const result = await loadBookingChecks(scope, {
+        day: night,
+        startsAt: clock(time),
+        endsAt: until == null ? null : clock(until),
+        partySize: partySize ?? null,
+        name: name ?? null,
+        phone: phone ?? null,
+        spotIds,
+        ...(reservationId === undefined ? {} : { reservationId }),
+      })
+      return result.ok ? result : REFUSED
+    } catch (error) {
+      if (error instanceof Error && 'digest' in error) throw error
+      logError('reservation_checks_failed', error)
+      return REFUSED
+    }
+  },
+)
 
 const Save = z.strictObject({
   venueId,
@@ -364,13 +458,11 @@ function instantsOf(
   return { startsAt: at(time), endsAt: until == null ? null : at(until) }
 }
 
-const withPin = (typed: string | undefined) => (typed === undefined ? {} : { pin: typed })
-
 /**
  * Takes a booking, or changes one the form was opened on. The phone and the name are the guest's
  * when there is a number (the record holds them, D140) and the booking's own when there is none;
  * the service path decides which, and refuses a missing phone where the venue requires one. Taking
- * a booking and changing one are both `reservations.tonight`, whoever took it — checked inside
+ * a booking is `bookings.take` and changing one `bookings.edit`, whoever took it — checked inside
  * the transaction, never here.
  *
  * A booking with no spot chosen is a booking (#328): a real one the hostess gives a table later,
@@ -378,54 +470,78 @@ const withPin = (typed: string | undefined) => (typed === undefined ? {} : { pin
  * door (`waiting.add`, from the Waiting view) and is never reached from here — nor by an edit that
  * takes the last spot off a booking, which only takes a spot back and leaves the state alone.
  */
-export async function saveBookingAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Save.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const body = parsed.data
-  const phone =
-    body.phone === undefined || body.phone === null || body.phone === '' ? null : body.phone
-  if (body.reservationId === undefined) {
-    return performReservationWrite({ venueId: body.venueId, ...withPin(body.pin) }, (venue) => ({
-      type: 'reservation.create',
-      serviceDate: body.day,
+export const saveBookingAction = action(
+  {
+    permission: 'bookings.take',
+    alternative: 'bookings.edit',
+    input: Save,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    movable: (input) =>
+      input.reservationId === undefined ? ('create' as const) : ('edit' as const),
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const body = input
+    const phone =
+      body.phone === undefined || body.phone === null || body.phone === '' ? null : body.phone
+    if (body.reservationId === undefined) {
+      return performReservationWrite({ venueId: body.venueId, ...by }, (venue) => ({
+        type: 'reservation.create',
+        serviceDate: body.day,
+        ...instantsOf(venue, body.day, body.time, body.until),
+        kind: 'booking',
+        status: 'reserved',
+        partySize: body.partySize,
+        note: body.note ?? null,
+        reason: body.reason ?? null,
+        spotIds: body.spotIds,
+        ...(phone === null ? { partyLabel: body.name } : { phone, guestName: body.name }),
+        ...(body.saveAsRegular === true && phone !== null ? { saveAsRegular: true } : {}),
+      }))
+    }
+    const reservationId = body.reservationId
+    const changed = body.changed ?? { name: true, phone: true }
+    return performReservationWrite({ venueId: body.venueId, ...by }, (venue) => ({
+      type: 'reservation.edit',
+      reservationId,
+      ...(body.version === undefined ? {} : { expectedVersion: body.version }),
       ...instantsOf(venue, body.day, body.time, body.until),
-      kind: 'booking',
-      status: 'reserved',
       partySize: body.partySize,
       note: body.note ?? null,
-      reason: body.reason ?? null,
+      // Left out, the reason stays as it was (a stored code the form does not offer is not wiped).
+      ...(body.reason === undefined ? {} : { reason: body.reason }),
       spotIds: body.spotIds,
-      ...(phone === null ? { partyLabel: body.name } : { phone, guestName: body.name }),
-      ...(body.saveAsRegular === true && phone !== null ? { saveAsRegular: true } : {}),
+      ...(changed.name ? { name: body.name } : {}),
+      ...(changed.phone ? { phone } : {}),
     }))
-  }
-  const reservationId = body.reservationId
-  const changed = body.changed ?? { name: true, phone: true }
-  return performReservationWrite({ venueId: body.venueId, ...withPin(body.pin) }, (venue) => ({
-    type: 'reservation.edit',
-    reservationId,
-    ...(body.version === undefined ? {} : { expectedVersion: body.version }),
-    ...instantsOf(venue, body.day, body.time, body.until),
-    partySize: body.partySize,
-    note: body.note ?? null,
-    // Left out, the reason stays as it was (a stored code the form does not offer is not wiped).
-    ...(body.reason === undefined ? {} : { reason: body.reason }),
-    spotIds: body.spotIds,
-    ...(changed.name ? { name: body.name } : {}),
-    ...(changed.phone ? { phone } : {}),
-  }))
-}
+  },
+)
 
 /** Calls a booking off: the guest's doing, so it stays on the night as Cancelled (D135). */
-export async function cancelBookingAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = BookedWithMoney.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, pin: typed, money } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    { type: 'reservation.cancel', reservationId, ...(money === undefined ? {} : { money }) },
-  )
-}
+export const cancelBookingAction = action(
+  {
+    permission: 'bookings.cancel',
+    input: BookedWithMoney,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    movable: () => 'cancel' as const,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, money } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'reservation.cancel', reservationId, ...(money === undefined ? {} : { money }) },
+    )
+  },
+)
 
 const Confirm = z.strictObject({
   venueId,
@@ -438,101 +554,186 @@ const Confirm = z.strictObject({
  * Confirms an online request with the spots the hostess chose (#578): it becomes Reserved, and a
  * spot somebody took meanwhile is refused `spot_taken`, naming the party that holds it.
  */
-export async function confirmRequestAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Confirm.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, spotIds, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    { type: 'reservation.confirm', reservationId, spotIds },
-  )
-}
+export const confirmRequestAction = action(
+  {
+    permission: 'bookings.online',
+    input: Confirm,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    movable: () => 'answer' as const,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, spotIds } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'reservation.confirm', reservationId, spotIds },
+    )
+  },
+)
 
 /** Declines an online request (#578): it stays on the night as Declined, and the guest is told. */
-export async function declineRequestAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Booked.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    { type: 'reservation.decline', reservationId },
-  )
-}
+export const declineRequestAction = action(
+  {
+    permission: 'bookings.online',
+    input: Booked,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    movable: () => 'answer' as const,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'reservation.decline', reservationId },
+    )
+  },
+)
 
 /** Takes a booking out of the book: one that should never have existed. The Log keeps who. */
-export async function deleteBookingAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = BookedWithMoney.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, pin: typed, money } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    { type: 'reservation.delete', reservationId, ...(money === undefined ? {} : { money }) },
-  )
-}
+export const deleteBookingAction = action(
+  {
+    permission: 'bookings.take',
+    alternative: 'bookings.delete_any',
+    input: BookedWithMoney,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, money } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'reservation.delete', reservationId, ...(money === undefined ? {} : { money }) },
+    )
+  },
+)
 
 /** Brings a deleted booking back; it comes back without a spot somebody took meanwhile. */
-export async function restoreBookingAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Booked.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    { type: 'reservation.restore', reservationId },
-  )
-}
+export const restoreBookingAction = action(
+  {
+    permission: 'bookings.delete_any',
+    input: Booked,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'reservation.restore', reservationId },
+    )
+  },
+)
 
 /** Copies a booking to another night, with the spots chosen for that night. */
-export async function copyBookingAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Copy.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, day: night, time, until, spotIds, pin: typed } = parsed.data
-  return performReservationWrite({ venueId: id, ...withPin(typed) }, (venue) => ({
-    type: 'reservation.copy',
-    reservationId,
-    serviceDate: night,
-    ...instantsOf(venue, night, time, until),
-    spotIds,
-  }))
-}
+export const copyBookingAction = action(
+  {
+    permission: 'bookings.take',
+    input: Copy,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    movable: () => 'copy' as const,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, day: night, time, until, spotIds } = input
+    return performReservationWrite({ venueId: id, ...by }, (venue) => ({
+      type: 'reservation.copy',
+      reservationId,
+      serviceDate: night,
+      ...instantsOf(venue, night, time, until),
+      spotIds,
+    }))
+  },
+)
 
 /** Marks a party that never came: one tap, a floor tap (D141), and the Undo is putting it back. */
-export async function noShowAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Booked.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    { type: 'reservation.set_status', reservationId, status: 'no_show' },
-  )
-}
+export const noShowAction = action(
+  {
+    permission: 'bookings.no_show',
+    input: Booked,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'reservation.set_status', reservationId, status: 'no_show' },
+    )
+  },
+)
 
 /**
  * The Undo of a no-show: the party goes back to Coming. Also "Put back" on a party the night's end
  * closed (#332), one at a time: an admin's, read from the Log by the service path.
  */
-export async function putBackAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Booked.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    { type: 'reservation.put_back', reservationId },
-  )
-}
+export const putBackAction = action(
+  {
+    permission: 'bookings.no_show',
+    alternative: 'bookings.put_back',
+    input: Booked,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'reservation.put_back', reservationId },
+    )
+  },
+)
 
 /**
  * The Undo of putting back a party the night's end closed (#332): it returns to the status the
  * night's end gave it, and is refused once the party has moved since.
  */
-export async function undoPutBackAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Booked.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    { type: 'reservation.undo_put_back', reservationId },
-  )
-}
+export const undoPutBackAction = action(
+  {
+    permission: 'bookings.put_back',
+    input: Booked,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'reservation.undo_put_back', reservationId },
+    )
+  },
+)
 
 // ───────────────────────────────── the door (#329) ─────────────────────────────────
 
@@ -629,28 +830,38 @@ const DoorChecks = z.strictObject({
  * and their bills, whoever is on a spot right now, the party holding one later tonight, and the
  * hour to offer as "Seat until {time}". A read; the write asks its own questions again.
  */
-export async function arrivalChecksAction(
-  input: unknown,
-): Promise<{ readonly ok: true; readonly checks: RvArrivalChecksView } | { readonly ok: false }> {
-  const parsed = DoorChecks.safeParse(input)
-  if (!parsed.success) return REFUSED
-  const { venueId: id, day: night, spotIds, reservationId } = parsed.data
-  try {
-    const scope = await scopeOf(id)
-    if (scope === null) return REFUSED
-    if (spotIds === undefined && reservationId === undefined) return REFUSED
-    const result = await loadArrivalChecks(scope, {
-      ...(spotIds === undefined ? {} : { spotIds }),
-      ...(night === undefined ? {} : { day: night }),
-      ...(reservationId === undefined ? {} : { reservationId }),
-    })
-    return result.ok ? result : REFUSED
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('arrival_checks_failed', error)
-    return REFUSED
-  }
-}
+export const arrivalChecksAction = action(
+  {
+    permission: 'bookings.see',
+    alternative: 'tonight.table_open',
+    input: DoorChecks,
+    venue: (input) => input.venueId,
+    refused: unchecked,
+    event: 'arrival_checks_failed',
+  },
+  async ({
+    input,
+  }): Promise<
+    { readonly ok: true; readonly checks: RvArrivalChecksView } | { readonly ok: false }
+  > => {
+    const { venueId: id, day: night, spotIds, reservationId } = input
+    try {
+      const scope = await scopeOf(id)
+      if (scope === null) return REFUSED
+      if (spotIds === undefined && reservationId === undefined) return REFUSED
+      const result = await loadArrivalChecks(scope, {
+        ...(spotIds === undefined ? {} : { spotIds }),
+        ...(night === undefined ? {} : { day: night }),
+        ...(reservationId === undefined ? {} : { reservationId }),
+      })
+      return result.ok ? result : REFUSED
+    } catch (error) {
+      if (error instanceof Error && 'digest' in error) throw error
+      logError('arrival_checks_failed', error)
+      return REFUSED
+    }
+  },
+)
 
 // ───────────────────────────── guests and regulars (#333) ─────────────────────────────
 
@@ -659,107 +870,147 @@ const OneGuest = z.strictObject({ venueId, guestId })
 const Suggest = z.strictObject({ venueId, query: z.string().max(80) })
 
 /** The venue's list of guests, as the person reads it (D140). */
-export async function guestListAction(
-  input: unknown,
-): Promise<RvAnswer<{ guests: RvGuestListView }>> {
-  const parsed = z.strictObject({ venueId }).safeParse(input)
-  if (!parsed.success) return REFUSED
-  return answer('guest_list_failed', async () => {
-    const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return REFUSED
-    return loadGuestList(scope)
-  })
-}
+export const guestListAction = action(
+  {
+    permission: 'guests.see',
+    input: GuestList,
+    venue: (input) => input.venueId,
+    refused: unread,
+    event: 'guest_list_failed',
+  },
+  async ({ input }): Promise<RvAnswer<{ guests: RvGuestListView }>> => {
+    return answer('guest_list_failed', async () => {
+      const scope = await scopeOf(input.venueId)
+      if (scope === null) return REFUSED
+      return loadGuestList(scope)
+    })
+  },
+)
 
 /** One guest's card: his details, his counts, his recent bookings, and the reader's own note. */
-export async function guestCardAction(
-  input: unknown,
-): Promise<RvAnswer<{ card: RvGuestCardView | null }>> {
-  const parsed = OneGuest.safeParse(input)
-  if (!parsed.success) return REFUSED
-  return answer('guest_card_failed', async () => {
-    const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return REFUSED
-    return loadGuestCard(scope, parsed.data.guestId)
-  })
-}
+export const guestCardAction = action(
+  {
+    permission: 'guests.see',
+    input: OneGuest,
+    venue: (input) => input.venueId,
+    refused: unread,
+    event: 'guest_card_failed',
+  },
+  async ({ input }): Promise<RvAnswer<{ card: RvGuestCardView | null }>> => {
+    return answer('guest_card_failed', async () => {
+      const scope = await scopeOf(input.venueId)
+      if (scope === null) return REFUSED
+      return loadGuestCard(scope, input.guestId)
+    })
+  },
+)
 
 /** The regulars three typed letters suggest in the booking form (D140). */
-export async function guestSuggestAction(input: unknown): Promise<
-  | {
-      readonly ok: true
-      readonly suggestions: readonly {
-        readonly id: string
-        readonly name: string | null
-        readonly phone: string | null
-      }[]
+export const guestSuggestAction = action(
+  {
+    permission: 'guests.see',
+    input: Suggest,
+    venue: (input) => input.venueId,
+    refused: unchecked,
+    event: 'guest_suggest_failed',
+  },
+  async ({
+    input,
+  }): Promise<
+    | {
+        readonly ok: true
+        readonly suggestions: readonly {
+          readonly id: string
+          readonly name: string | null
+          readonly phone: string | null
+        }[]
+      }
+    | { readonly ok: false }
+  > => {
+    try {
+      const scope = await scopeOf(input.venueId)
+      if (scope === null) return REFUSED
+      const read = await loadGuestSuggestions(scope, input.query)
+      return read.ok ? { ok: true, suggestions: read.suggestions } : REFUSED
+    } catch (error) {
+      if (error instanceof Error && 'digest' in error) throw error
+      logError('guest_suggest_failed', error)
+      return REFUSED
     }
-  | { readonly ok: false }
-> {
-  const parsed = Suggest.safeParse(input)
-  if (!parsed.success) return REFUSED
-  try {
-    const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return REFUSED
-    const read = await loadGuestSuggestions(scope, parsed.data.query)
-    return read.ok ? { ok: true, suggestions: read.suggestions } : REFUSED
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('guest_suggest_failed', error)
-    return REFUSED
-  }
-}
+  },
+)
 
 /**
  * The guests are here: the party goes to Seated and their Tables open for phones (D137). One tap
  * on a floor device (D141), and the Undo is `undoArrivalAction`. `sameGuests` is left out where no
  * table of theirs is open; where one is, leaving it out is refused rather than guessed (#329).
  */
-export async function arriveAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Arrive.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const body = parsed.data
-  return performReservationWrite({ venueId: body.venueId, ...withPin(body.pin) }, (venue) => ({
-    type: 'reservation.arrive',
-    reservationId: body.reservationId,
-    ...(body.spotIds === undefined ? {} : { spotIds: body.spotIds }),
-    ...(body.until === undefined
-      ? {}
-      : { endsAt: instantsOf(venue, body.day, '00:00', body.until).endsAt }),
-    ...(body.partySize === undefined ? {} : { partySize: body.partySize }),
-    ...(body.sameGuests === undefined ? {} : { sameGuests: body.sameGuests }),
-  }))
-}
+export const arriveAction = action(
+  {
+    permission: 'bookings.arrive',
+    input: Arrive,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const body = input
+    return performReservationWrite({ venueId: body.venueId, ...by }, (venue) => ({
+      type: 'reservation.arrive',
+      reservationId: body.reservationId,
+      ...(body.spotIds === undefined ? {} : { spotIds: body.spotIds }),
+      ...(body.until === undefined
+        ? {}
+        : { endsAt: instantsOf(venue, body.day, '00:00', body.until).endsAt }),
+      ...(body.partySize === undefined ? {} : { partySize: body.partySize }),
+      ...(body.sameGuests === undefined ? {} : { sameGuests: body.sameGuests }),
+    }))
+  },
+)
 
 /**
  * Somebody nobody booked, put straight on a spot: a walk-in line of the night, Seated from the
  * start, with its Tables open. A name is optional (and where there is a number the guest record
  * holds both, D140); at the door the hostess usually has neither.
  */
-export async function seatWalkInAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = WalkIn.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const body = parsed.data
-  const phone =
-    body.phone === undefined || body.phone === null || body.phone === '' ? null : body.phone
-  const name = body.name === undefined || body.name === null || body.name === '' ? null : body.name
-  return performReservationWrite({ venueId: body.venueId, ...withPin(body.pin) }, (venue) => ({
-    type: 'reservation.seat_walk_in',
-    serviceDate: body.day,
-    spotIds: body.spotIds,
-    partySize: body.partySize,
-    ...(body.until === undefined
-      ? {}
-      : { endsAt: instantsOf(venue, body.day, '00:00', body.until).endsAt }),
-    note: body.note ?? null,
-    ...(body.sameGuests === undefined ? {} : { sameGuests: body.sameGuests }),
-    ...(phone === null
-      ? name === null
+export const seatWalkInAction = action(
+  {
+    permission: 'bookings.arrive',
+    input: WalkIn,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const body = input
+    const phone =
+      body.phone === undefined || body.phone === null || body.phone === '' ? null : body.phone
+    const name =
+      body.name === undefined || body.name === null || body.name === '' ? null : body.name
+    return performReservationWrite({ venueId: body.venueId, ...by }, (venue) => ({
+      type: 'reservation.seat_walk_in',
+      serviceDate: body.day,
+      spotIds: body.spotIds,
+      partySize: body.partySize,
+      ...(body.until === undefined
         ? {}
-        : { partyLabel: name }
-      : { phone, ...(name === null ? {} : { guestName: name }) }),
-  }))
-}
+        : { endsAt: instantsOf(venue, body.day, '00:00', body.until).endsAt }),
+      note: body.note ?? null,
+      ...(body.sameGuests === undefined ? {} : { sameGuests: body.sameGuests }),
+      ...(phone === null
+        ? name === null
+          ? {}
+          : { partyLabel: name }
+        : { phone, ...(name === null ? {} : { guestName: name }) }),
+    }))
+  },
+)
 
 /**
  * A party written down on the night's waiting list (#330, D137): the one door onto the list, from
@@ -768,57 +1019,88 @@ export async function seatWalkInAction(input: unknown): Promise<RvWriteResult> {
  * a number; where there is one the guest record holds both (D140). A booking with no spot yet is a
  * booking and is taken on the booking form (#328), never here.
  */
-export async function addWaitingAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Waiting.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const body = parsed.data
-  const phone =
-    body.phone === undefined || body.phone === null || body.phone === '' ? null : body.phone
-  const name = body.name === undefined || body.name === null || body.name === '' ? null : body.name
-  return performReservationWrite(
-    { venueId: body.venueId, ...withPin(body.pin) },
-    {
-      type: 'waiting.add',
-      serviceDate: body.day,
-      partySize: body.partySize,
-      note: body.note ?? null,
-      reason: body.reason ?? null,
-      ...(phone === null
-        ? name === null
-          ? {}
-          : { partyLabel: name }
-        : { phone, ...(name === null ? {} : { guestName: name }) }),
-    },
-  )
-}
+export const addWaitingAction = action(
+  {
+    permission: 'bookings.waiting',
+    input: Waiting,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const body = input
+    const phone =
+      body.phone === undefined || body.phone === null || body.phone === '' ? null : body.phone
+    const name =
+      body.name === undefined || body.name === null || body.name === '' ? null : body.name
+    return performReservationWrite(
+      { venueId: body.venueId, ...by },
+      {
+        type: 'waiting.add',
+        serviceDate: body.day,
+        partySize: body.partySize,
+        note: body.note ?? null,
+        reason: body.reason ?? null,
+        ...(phone === null
+          ? name === null
+            ? {}
+            : { partyLabel: name }
+          : { phone, ...(name === null ? {} : { guestName: name }) }),
+      },
+    )
+  },
+)
 
 /**
  * More guests joined, or fewer came: the count of a party already sitting. It is the count only —
  * nothing about their table changes, and a sent order they have ordered is not touched (#329).
  */
-export async function setGuestsAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Guests.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, partySize, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    { type: 'reservation.set_guests', reservationId, partySize },
-  )
-}
+export const setGuestsAction = action(
+  {
+    permission: 'bookings.arrive',
+    input: Guests,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, partySize } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'reservation.set_guests', reservationId, partySize },
+    )
+  },
+)
 
 /**
  * The Undo of an arrival: the party goes back where it was, and the tables this very arrival opened
  * close again. Only within the floor's own undo window, and never over a bill being paid (#329).
  */
-export async function undoArrivalAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Booked.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    { type: 'reservation.undo_arrival', reservationId },
-  )
-}
+export const undoArrivalAction = action(
+  {
+    permission: 'bookings.arrive',
+    input: Booked,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'reservation.undo_arrival', reservationId },
+    )
+  },
+)
 
 /**
  * They have gone: the spots go back to the plan and the codes of their Tables close. A table whose
@@ -826,19 +1108,29 @@ export async function undoArrivalAction(input: unknown): Promise<RvWriteResult> 
  * off mid-payment (#329). The bill itself is never read to decide (D134): the screen warns about an
  * open bill first, and the party keeps its status either way (D136).
  */
-export async function freeSpotsAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Free.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, spotIds, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    {
-      type: 'reservation.release_spots',
-      reservationId,
-      ...(spotIds === undefined ? {} : { spotIds }),
-    },
-  )
-}
+export const freeSpotsAction = action(
+  {
+    permission: 'bookings.tables',
+    input: Free,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, spotIds } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      {
+        type: 'reservation.release_spots',
+        reservationId,
+        ...(spotIds === undefined ? {} : { spotIds }),
+      },
+    )
+  },
+)
 
 // ───────────────────────────── the pay rule a party carries (#334) ─────────────────────────────
 
@@ -856,24 +1148,34 @@ const PayRule = z.strictObject({
  * Sets the pay rule this party carries, or takes it away so the club's own rule applies again
  * (#334, D135). It is one level of D122 §5's resolution — under a table's own setting and over the
  * bar's — and it holds for this sitting only. No amount and no payment: the reservation's money
- * record stays empty in part 1 (D136). Its own permission, `reservations.pay_rule`, which a venue
+ * record stays empty in part 1 (D136). Its own permission, `booking_money.rule`, which a venue
  * may give a hostess, is checked inside the transaction; on a shared device the PIN falls on it
  * (D141), and the Log keeps who set it and what it was.
  */
-export async function setPayRuleAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = PayRule.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, rule, expectedVersion, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    {
-      type: 'reservation.set_pay_rule',
-      reservationId,
-      rule,
-      ...(expectedVersion === undefined ? {} : { expectedVersion }),
-    },
-  )
-}
+export const setPayRuleAction = action(
+  {
+    permission: 'booking_money.rule',
+    input: PayRule,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, rule, expectedVersion } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      {
+        type: 'reservation.set_pay_rule',
+        reservationId,
+        rule,
+        ...(expectedVersion === undefined ? {} : { expectedVersion }),
+      },
+    )
+  },
+)
 
 const PrepaymentAmount = z.strictObject({
   venueId,
@@ -888,23 +1190,33 @@ const PrepaymentAmount = z.strictObject({
  * least the smallest amount the venue's payment account takes, which is read here from the
  * provider's declared minimum and handed to the command (core reaches no provider).
  */
-export async function setPrepaymentAmountAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = PrepaymentAmount.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, amountMinor, pin: typed } = parsed.data
-  const scope = await scopeOf(id)
-  if (scope === null) return { ok: false, error: 'venue_missing' }
-  const terms = await prepaymentTermsOf(scope.tenantId, scope.venue)
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    {
-      type: 'reservation.prepayment_amount',
-      reservationId,
-      amountMinor,
-      providerMinimumMinor: terms.minimumMinor,
-    },
-  )
-}
+export const setPrepaymentAmountAction = action(
+  {
+    permission: 'booking_money.rule',
+    input: PrepaymentAmount,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, amountMinor } = input
+    const scope = await scopeOf(id)
+    if (scope === null) return { ok: false, error: 'venue_missing' }
+    const terms = await prepaymentTermsOf(scope.tenantId, scope.venue)
+    return performReservationWrite(
+      { venueId: id, ...by },
+      {
+        type: 'reservation.prepayment_amount',
+        reservationId,
+        amountMinor,
+        providerMinimumMinor: terms.minimumMinor,
+      },
+    )
+  },
+)
 
 const RecordMoney = z
   .strictObject({
@@ -926,37 +1238,57 @@ const RecordMoney = z
  * "Record money…" on a reservation's sheet (#584): the money on it by hand (an amount and how it
  * came), or what became of it. Money that came online keeps its amount and how it came.
  */
-export async function recordReservationMoneyAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = RecordMoney.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, amountMinor, method, returned, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    {
-      type: 'reservation.record_money',
-      reservationId,
-      ...(amountMinor === undefined ? {} : { amountMinor }),
-      ...(method === undefined ? {} : { method }),
-      ...(returned === undefined ? {} : { returned }),
-    },
-  )
-}
+export const recordReservationMoneyAction = action(
+  {
+    permission: 'booking_money.record',
+    input: RecordMoney,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, amountMinor, method, returned } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      {
+        type: 'reservation.record_money',
+        reservationId,
+        ...(amountMinor === undefined ? {} : { amountMinor }),
+        ...(method === undefined ? {} : { method }),
+        ...(returned === undefined ? {} : { returned }),
+      },
+    )
+  },
+)
 
 /**
  * "Deducted in the POS" on Tonight's table sheet (D180): the waiter says the seated party's
  * prepayment came off its bill in the POS. Only a Log entry naming who said it; the app's reserve
- * on the party's bill stays until the bill is gone or the sitting ends. `reservations.tonight`, and
+ * on the party's bill stays until the bill is gone or the sitting ends. `booking_money.till`, and
  * four digits on a shared device.
  */
-export async function deductedAtPosAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Booked.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    { type: 'reservation.deducted_at_pos', reservationId },
-  )
-}
+export const deductedAtPosAction = action(
+  {
+    permission: 'booking_money.till',
+    input: Booked,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'reservation.deducted_at_pos', reservationId },
+    )
+  },
+)
 
 const SendPaymentLink = z.strictObject({
   venueId,
@@ -970,30 +1302,40 @@ const SendPaymentLink = z.strictObject({
  * "Send payment link" (#583): the guest gets an email with his own booking link, where he pays the
  * prepayment as on the booking page (Turnstile first). The link's token is worked out here from the
  * guest link's key and only its hash goes to the command; without the key, the platform's gate or
- * the venue's card payments there is no link to send. `reservations.manage`, checked inside; the
+ * the venue's card payments there is no link to send. `booking_money.link`, checked inside; the
  * Log names who.
  */
-export async function sendPaymentLinkAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = SendPaymentLink.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, email, pin: typed } = parsed.data
-  const scope = await scopeOf(id)
-  if (scope === null) return { ok: false, error: 'venue_missing' }
-  const key = serverEnv().GUEST_LINK_KEY
-  if (key === undefined) return { ok: false, error: 'link_unavailable' }
-  const terms = await prepaymentTermsOf(scope.tenantId, scope.venue)
-  if (!terms.allowed) return { ok: false, error: 'prepayment_off' }
-  if (!terms.payingOn) return { ok: false, error: 'paying_not_set_up' }
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    {
-      type: 'reservation.send_payment_link',
-      reservationId,
-      tokenHash: guestLinkTokenHash(guestLinkToken(key, reservationId)),
-      email,
-    },
-  )
-}
+export const sendPaymentLinkAction = action(
+  {
+    permission: 'booking_money.link',
+    input: SendPaymentLink,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, email } = input
+    const scope = await scopeOf(id)
+    if (scope === null) return { ok: false, error: 'venue_missing' }
+    const key = serverEnv().GUEST_LINK_KEY
+    if (key === undefined) return { ok: false, error: 'link_unavailable' }
+    const terms = await prepaymentTermsOf(scope.tenantId, scope.venue)
+    if (!terms.allowed) return { ok: false, error: 'prepayment_off' }
+    if (!terms.payingOn) return { ok: false, error: 'paying_not_set_up' }
+    return performReservationWrite(
+      { venueId: id, ...by },
+      {
+        type: 'reservation.send_payment_link',
+        reservationId,
+        tokenHash: guestLinkTokenHash(guestLinkToken(key, reservationId)),
+        email,
+      },
+    )
+  },
+)
 
 const PaidInCash = z.strictObject({
   venueId,
@@ -1006,17 +1348,27 @@ const PaidInCash = z.strictObject({
 /**
  * "Paid in cash" (#583): the prepayment is recorded as paid at the venue, the amount the
  * confirmation named; a card form still open is closed. No table's bill is touched.
- * `reservations.manage`, checked inside; the Log names who.
+ * `booking_money.cash`, checked inside; the Log names who.
  */
-export async function paidInCashAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = PaidInCash.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, amountMinor, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    { type: 'reservation.paid_in_cash', reservationId, amountMinor },
-  )
-}
+export const paidInCashAction = action(
+  {
+    permission: 'booking_money.cash',
+    input: PaidInCash,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, amountMinor } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      { type: 'reservation.paid_in_cash', reservationId, amountMinor },
+    )
+  },
+)
 
 const CloseUnresolved = z.strictObject({ venueId, reservationId: idSchema('rv') })
 
@@ -1027,17 +1379,26 @@ const CloseUnresolved = z.strictObject({ venueId, reservationId: idSchema('rv') 
  * the provider is: no PIN is ever taken here, and a shared device is answered
  * `own_sign_in_required`.
  */
-export async function closeUnresolvedPrepaymentAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = CloseUnresolved.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId } = parsed.data
-  return ownSignInOnly(
-    await performReservationWrite(
-      { venueId: id },
-      { type: 'reservation.prepayment_close_unresolved', reservationId },
-    ),
-  )
-}
+export const closeUnresolvedPrepaymentAction = action(
+  {
+    permission: 'booking_money.close',
+    input: CloseUnresolved,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed)
+    const { venueId: id, reservationId } = input
+    return ownSignInOnly(
+      await performReservationWrite(
+        { venueId: id, ...by },
+        { type: 'reservation.prepayment_close_unresolved', reservationId },
+      ),
+    )
+  },
+)
 
 const SaveGuest = z.strictObject({
   venueId,
@@ -1057,39 +1418,59 @@ const SaveGuest = z.strictObject({
  * reservations" (#333), with the PIN on a shared device because it touches a guest's details
  * (D141). A number another guest already has is refused `guest_exists` with that guest's id.
  */
-export async function saveGuestAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = SaveGuest.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, pin: typed, regular, ...fields } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    {
-      type: 'guest.save',
-      ...fields,
-      ...(regular === undefined ? {} : { isRegular: regular }),
-    },
-  )
-}
+export const saveGuestAction = action(
+  {
+    permission: 'guests.edit',
+    input: SaveGuest,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, regular, ...fields } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      {
+        type: 'guest.save',
+        ...fields,
+        ...(regular === undefined ? {} : { isRegular: regular }),
+      },
+    )
+  },
+)
 
 /**
  * The Undo of "Free": the party takes the same spots again, and because it is still sitting the
  * codes of their Tables open again — a new sitting, since the one its guests left was ended when
  * the table was freed (#329).
  */
-export async function holdSpotsAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = Hold.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, spotIds, sameGuests, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    {
-      type: 'reservation.hold_spots',
-      reservationId,
-      spotIds,
-      ...(sameGuests === undefined ? {} : { sameGuests }),
-    },
-  )
-}
+export const holdSpotsAction = action(
+  {
+    permission: 'bookings.tables',
+    input: Hold,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, spotIds, sameGuests } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      {
+        type: 'reservation.hold_spots',
+        reservationId,
+        spotIds,
+        ...(sameGuests === undefined ? {} : { sameGuests }),
+      },
+    )
+  },
+)
 
 /**
  * "Change tables" (#331, D137): the party's spots become the ones saved, and in a swap the other
@@ -1098,22 +1479,32 @@ export async function holdSpotsAction(input: unknown): Promise<RvWriteResult> {
  * venue with a till ever has a bill (a sent order placed to it, or the till's own reading), so a
  * hand-made venue never gets the line (#331's plan).
  */
-export async function changeTablesAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = ChangeTables.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, reservationId, from, spotIds, swap, sameGuests, pin: typed } = parsed.data
-  return performReservationWrite(
-    { venueId: id, ...withPin(typed) },
-    {
-      type: 'reservation.change_tables',
-      reservationId,
-      from,
-      spotIds,
-      ...(swap === undefined ? {} : { swap }),
-      ...(sameGuests === undefined ? {} : { sameGuests }),
-    },
-  )
-}
+export const changeTablesAction = action(
+  {
+    permission: 'bookings.tables',
+    input: ChangeTables,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed, input.pin)
+    const { venueId: id, reservationId, from, spotIds, swap, sameGuests } = input
+    return performReservationWrite(
+      { venueId: id, ...by },
+      {
+        type: 'reservation.change_tables',
+        reservationId,
+        from,
+        spotIds,
+        ...(swap === undefined ? {} : { swap }),
+        ...(sameGuests === undefined ? {} : { sameGuests }),
+      },
+    )
+  },
+)
 
 const PrivateNote = z.strictObject({
   venueId,
@@ -1126,17 +1517,26 @@ const PrivateNote = z.strictObject({
  * Keeps a guest on the person's own private list with a note, or takes him off it (D140). Only
  * the person's own sign-in reaches it (`settings.guests`): no PIN is ever taken here.
  */
-export async function privateNoteAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = PrivateNote.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  const { venueId: id, guestId: guest, note } = parsed.data
-  return ownSignInOnly(
-    await performReservationWrite(
-      { venueId: id },
-      { type: 'guest.private_note', guestId: guest, note },
-    ),
-  )
-}
+export const privateNoteAction = action(
+  {
+    permission: 'guests.notes_edit',
+    input: PrivateNote,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed)
+    const { venueId: id, guestId: guest, note } = input
+    return ownSignInOnly(
+      await performReservationWrite(
+        { venueId: id, ...by },
+        { type: 'guest.private_note', guestId: guest, note },
+      ),
+    )
+  },
+)
 
 /**
  * A settings-class write is never answered with the PIN pad (D141): where a shared device would ask
@@ -1153,13 +1553,22 @@ function ownSignInOnly(result: RvWriteResult): RvWriteResult {
  * deletion. Settings-class and a fresh sign-in (D141): no PIN is ever taken here, and a shared
  * device is answered `own_sign_in_required`.
  */
-export async function eraseGuestAction(input: unknown): Promise<RvWriteResult> {
-  const parsed = OneGuest.safeParse(input)
-  if (!parsed.success) return invalidWrite()
-  return ownSignInOnly(
-    await performReservationWrite(
-      { venueId: parsed.data.venueId },
-      { type: 'guest.erase', guestId: parsed.data.guestId },
-    ),
-  )
-}
+export const eraseGuestAction = action(
+  {
+    permission: 'guests.erase',
+    input: OneGuest,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    refused: refused,
+    event: WRITE_FAILED,
+  },
+  async ({ input, ...allowed }): Promise<RvWriteResult> => {
+    const by = acting(allowed)
+    return ownSignInOnly(
+      await performReservationWrite(
+        { venueId: input.venueId, ...by },
+        { type: 'guest.erase', guestId: input.guestId },
+      ),
+    )
+  },
+)

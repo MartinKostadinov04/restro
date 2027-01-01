@@ -126,9 +126,7 @@ async function onOneTapOf(
   if (fall !== 'tap') return new Set()
   const held = new Set(tabletKeys)
   const door = DOOR.every((key) => held.has(key))
-  return new Set(
-    movable.keys.filter((key) => held.has(key) || (door && WITH_THE_DOOR.has(key))),
-  )
+  return new Set(movable.keys.filter((key) => held.has(key) || (door && WITH_THE_DOOR.has(key))))
 }
 
 async function liveVenues(tx: ReadOnly): Promise<AccessVenue[]> {

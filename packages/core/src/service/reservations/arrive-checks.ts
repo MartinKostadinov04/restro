@@ -360,7 +360,7 @@ export async function readTablesTonight(
     const opened = await open(tx, input)
     if (!opened.ok) return opened
     const { reader } = opened
-    if (!reader.may('bookings.see') && !reader.held.has('tables.open_close')) {
+    if (!reader.may('bookings.see') && !reader.may('tonight.table_open')) {
       return { ok: false, code: 'permission_denied' } as const
     }
     const now = input.now ?? new Date()

@@ -4,7 +4,7 @@
 // service write path checks again.
 import type { Venue } from '@restro/db'
 
-import { venueToShow } from '@/server/composer/access'
+import { offeredOn, venueToShow } from '@/server/composer/access'
 import { loadReservationsView } from '@/server/settings/reservations-view'
 import { SectionFailed } from '@/service/section-notices'
 import { ReservationsPanel } from './reservations-panel'
@@ -12,19 +12,30 @@ import { ReservationsPanel } from './reservations-panel'
 export async function ReservationsSection({
   tenantId,
   venue,
-  canChange,
   email,
 }: {
   tenantId: string
   venue: Venue
-  /** Holds `settings.reservations`: otherwise the section is read-only. */
-  canChange: boolean
   email: string
 }) {
-  const can = await venueToShow(venue.id)
-  const view = await loadReservationsView({ can, tenantId, venue, canChange, email }).catch(
-    () => null,
-  )
+  const [can, held] = await Promise.all([
+    venueToShow(venue.id),
+    offeredOn(venue.id, [
+      'booking_settings.rules',
+      'booking_settings.closed',
+      'booking_settings.online',
+      'booking_settings.prepay',
+      'booking_settings.plan',
+    ]),
+  ])
+  const may = {
+    rules: held.has('booking_settings.rules'),
+    closed: held.has('booking_settings.closed'),
+    online: held.has('booking_settings.online'),
+    prepay: held.has('booking_settings.prepay'),
+    plan: held.has('booking_settings.plan'),
+  }
+  const view = await loadReservationsView({ can, tenantId, venue, may, email }).catch(() => null)
   if (view === null) return <SectionFailed what="settings" />
   return <ReservationsPanel view={view} />
 }

@@ -14,6 +14,7 @@ import {
   PIN_FALL_ACTIONS,
 } from '@restro/core/service'
 import { z } from 'zod'
+import { action } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { revealConfig, revealPinsFor } from '../reveal'
@@ -32,6 +33,7 @@ import {
   INVALID,
   inSettingsScope,
   type ResultDetails,
+  refusedSettings,
   runSettingsCommand,
   type SettingsResult,
   type SettingsScope,
@@ -286,15 +288,22 @@ export async function resetRoleAction(input: unknown): Promise<SettingsResult> {
  * so it needs the person's own sign-in; a venue with no reservation settings yet is refused
  * `settings_missing`, which the screen says in words rather than writing a turn time nobody chose.
  */
-export async function setPinFallAction(input: unknown): Promise<SettingsResult> {
-  const parsed = PinFall.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, action, fall } = parsed.data
-  return change(
-    { venueId: venue },
-    { type: 'reservation_settings.set', pinActions: { [action]: fall } },
-  )
-}
+export const setPinFallAction = action(
+  {
+    permission: 'booking_settings.pin',
+    input: PinFall,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, action, fall } = input
+    return change(
+      { venueId: venue },
+      { type: 'reservation_settings.set', pinActions: { [action]: fall } },
+    )
+  },
+)
 
 /** Retires a venue's own role nobody holds. */
 export async function archiveRoleAction(input: unknown): Promise<SettingsResult> {

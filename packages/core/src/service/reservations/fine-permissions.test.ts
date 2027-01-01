@@ -13,8 +13,8 @@ import { addDaysToDay, serviceDate } from '../../service-day'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceCommand } from '../index'
-import { RESERVATION_COMMANDS } from './commands'
 import { SONG_COMMANDS } from '../songs/commands'
+import { RESERVATION_COMMANDS } from './commands'
 
 const { publicKey } = generateKeyPairSync('x25519')
 const OPTIONS = {
@@ -60,21 +60,20 @@ const ASKED: readonly (readonly [Record<string, unknown>, readonly PermissionKey
   [{ type: 'reservation.set_status', reservationId: rv, status: 'no_show' }, ['bookings.no_show']],
   [{ type: 'reservation.set_status', reservationId: rv, status: 'finished' }, ['bookings.arrive']],
   [{ type: 'reservation.set_guests', reservationId: rv, partySize: 3 }, ['bookings.arrive']],
-  [
-    { type: 'reservation.put_back', reservationId: rv },
-    ['bookings.no_show', 'bookings.put_back'],
-  ],
+  [{ type: 'reservation.put_back', reservationId: rv }, ['bookings.no_show', 'bookings.put_back']],
   [{ type: 'reservation.undo_put_back', reservationId: rv }, ['bookings.put_back']],
   [{ type: 'reservation.release_spots', reservationId: rv }, ['bookings.tables']],
   [{ type: 'waiting.reorder', reservationId: rv }, ['bookings.waiting']],
   [{ type: 'block.remove', reservationId: rv }, ['bookings.block']],
-  [
-    { type: 'block.save', serviceDate: NIGHT, startsAt, spotIds: [sp] },
-    ['bookings.block'],
-  ],
+  [{ type: 'block.save', serviceDate: NIGHT, startsAt, spotIds: [sp] }, ['bookings.block']],
   [{ type: 'night.end' }, ['bookings.end_night']],
   [{ type: 'reservation.deducted_at_pos', reservationId: rv }, ['booking_money.till']],
-  [{ type: 'songs.mark_not_played', songRequestId: sq, reason: 'not_in_library' }, ['songs.refuse']],
+  [
+    { type: 'songs.mark_not_played', songRequestId: sq, reason: 'not_in_library' },
+    ['songs.refuse', 'songs.greeting'],
+  ],
+  [{ type: 'songs.mark_played', songRequestId: sq }, ['songs.play', 'songs.greeting']],
+  [{ type: 'songs.set_awaiting_size', awaitingSetSize: 3 }, ['songs.waiting_size']],
   [{ type: 'songs.open_door' }, ['songs.door']],
 ]
 
@@ -125,7 +124,9 @@ describe.skipIf(!hasDatabase)('one fine permission at a time', () => {
       )
     ).result
 
-  it('lets each command through for its own permission and no other', { timeout: 60_000 }, async () => {
+  it('lets each command through for its own permission and no other', {
+    timeout: 60_000,
+  }, async () => {
     const wrong: string[] = []
     for (const [command, allowed] of ASKED) {
       for (const key of keys) {

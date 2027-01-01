@@ -20,7 +20,7 @@ import { renderWithIntl } from '@/test-utils'
 
 import en from '../../../messages/en.json'
 import { ReservationsPanel } from './reservations-panel'
-import { BOOKING_ADDRESS, makeReservationsView, VENUE_ID } from './test-view'
+import { BOOKING_ADDRESS, makeReservationsView, mayAll, VENUE_ID } from './test-view'
 
 vi.mock('@/server/settings/reservations-actions', () => ({
   saveReservationRulesAction: vi.fn(),
@@ -150,7 +150,7 @@ describe('Settings › Reservations', () => {
   })
 
   it('shows online booking as text to a role that may not change it (#577)', () => {
-    renderWithIntl(<ReservationsPanel view={view({ bookingPage: true }, { canChange: false })} />)
+    renderWithIntl(<ReservationsPanel view={view({ bookingPage: true }, { may: mayAll(false) })} />)
     expect(screen.queryByRole('switch', { name: 'Online booking' })).toBeNull()
     expect(screen.getByTestId('rs-booking-value').textContent).toBe('On')
   })
@@ -159,7 +159,7 @@ describe('Settings › Reservations', () => {
     const user = userEvent.setup()
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    renderWithIntl(<ReservationsPanel view={view({ bookingPage: true }, { canChange: false })} />)
+    renderWithIntl(<ReservationsPanel view={view({ bookingPage: true }, { may: mayAll(false) })} />)
     const embed = screen.getByTestId('rs-embed')
     expect(within(embed).getByRole('heading', { name: 'Embed on your website' })).toBeTruthy()
     expect(screen.getByTestId('rs-booking-address').getAttribute('href')).toBe(ADDRESS)
@@ -224,9 +224,7 @@ describe('Settings › Reservations', () => {
     expect(
       screen.getByRole('switch', { name: 'Allow editing a night that has passed' }),
     ).toBeTruthy()
-    expect(
-      screen.getByRole('switch', { name: 'The manager keeps a private guest list' }),
-    ).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Keep a private guest list' })).toBeTruthy()
   })
 
   it('returns a switch to its saved value when the save is refused, and says why', async () => {
@@ -369,7 +367,7 @@ describe('what guests may do, and bookings that confirm themselves (#580)', () =
   it('shows both values as text to a role that may not change them', () => {
     renderWithIntl(
       <ReservationsPanel
-        view={view({ ...DRAWN, guestMay: 'spot', autoConfirm: true }, { canChange: false })}
+        view={view({ ...DRAWN, guestMay: 'spot', autoConfirm: true }, { may: mayAll(false) })}
       />,
     )
     expect(screen.queryByRole('radio')).toBeNull()
@@ -527,7 +525,7 @@ describe("a booking's prepayment (#582)", () => {
               offBillOffered: false,
             },
           },
-          { canChange: false, prepayment: ALLOWED },
+          { may: mayAll(false), prepayment: ALLOWED },
         )}
       />,
     )
@@ -613,7 +611,7 @@ describe('the prepayment taken off the bill (D181, #682)', () => {
       <ReservationsPanel
         view={view(
           { prepayment: { ...PREPAID, offBill: true } },
-          { canChange: false, prepayment: ALLOWED },
+          { may: mayAll(false), prepayment: ALLOWED },
         )}
       />,
     )
@@ -779,7 +777,7 @@ describe("the club's own website (#609)", () => {
   it('shows a read-only role the list without controls', () => {
     renderWithIntl(
       <ReservationsPanel
-        view={view({ websites: ['https://club.example'] }, { canChange: false })}
+        view={view({ websites: ['https://club.example'] }, { may: mayAll(false) })}
       />,
     )
     expect(screen.getByTestId('rs-web-row').textContent).toBe('https://club.example')
@@ -808,7 +806,7 @@ describe('a role without the right', () => {
             editPastNights: true,
             closedDates: ['2026-12-24'],
           },
-          { canChange: false },
+          { may: mayAll(false) },
         )}
       />,
     )
@@ -872,5 +870,29 @@ describe('a control names the line under its label (#997)', () => {
     renderWithIntl(<ReservationsPanel view={view()} />)
     expect(screen.getByTestId('rs-phone').getAttribute('aria-describedby')).toBeNull()
     expect(document.getElementById('rs-phone-description')).toBeNull()
+  })
+})
+
+describe('Settings › Reservations for somebody who holds one permission of it (D212)', () => {
+  const drawn = (may: Partial<ReturnType<typeof mayAll>>) => {
+    renderWithIntl(<ReservationsPanel view={view({}, { may: { ...mayAll(false), ...may } })} />)
+    return {
+      rules: ['rs-phone', 'rs-past', 'rs-private'].filter((id) => screen.queryByTestId(id) !== null)
+        .length,
+      switches: screen.queryAllByRole('switch').length,
+      readOnly: screen.queryByTestId('settings-readonly') !== null,
+    }
+  }
+
+  it('offers only the rules to who changes the rules', () => {
+    expect(drawn({ rules: true })).toEqual({ rules: 3, switches: 3, readOnly: false })
+  })
+
+  it('offers no rule to who only closes dates, and no read-only line', () => {
+    expect(drawn({ closed: true })).toEqual({ rules: 0, switches: 0, readOnly: false })
+  })
+
+  it('says it is read only to who may change none of it', () => {
+    expect(drawn({})).toEqual({ rules: 0, switches: 0, readOnly: true })
   })
 })

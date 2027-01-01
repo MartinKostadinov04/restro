@@ -68,7 +68,7 @@ function view(
   return {
     venueId: VENUE,
     currency: 'EUR',
-    canChange,
+    may: { settings: canChange, prices: canChange, waitingSize: canChange },
     email: 'owner@example.com',
     settings: { ...DEFAULTS, prices, ...over },
   } satisfies SongsSettingsView
@@ -489,5 +489,30 @@ describe('what a screen reader is told about each row (#1003)', () => {
     await waitFor(() =>
       expect(field.getAttribute('aria-describedby')).toBe('sg-set-problem sg-set-description'),
     )
+  })
+})
+
+describe('Settings › Song requests for somebody who holds one permission of it (D212)', () => {
+  const only = (key: keyof SongsSettingsView['may']) => ({
+    ...view(false, PRICED, { requestsOn: true }),
+    may: { settings: false, prices: false, waitingSize: false, [key]: true },
+  })
+  const drawn = () => ({
+    switches: screen.queryAllByRole('switch').length,
+    price: screen.queryByTestId('sg-price')?.tagName ?? null,
+    size: screen.queryByTestId('sg-set')?.tagName ?? null,
+    cap: screen.queryByTestId('sg-free-cap')?.tagName ?? null,
+    readOnly: screen.queryByTestId('settings-readonly') !== null,
+  })
+
+  it('offers only the price to who changes prices', () => {
+    renderWithIntl(<SongsPanel view={only('prices')} />)
+    expect(drawn()).toEqual({ switches: 0, price: 'INPUT', size: null, cap: null, readOnly: false })
+  })
+
+  it('offers only the waiting size to who sets it', () => {
+    renderWithIntl(<SongsPanel view={only('waitingSize')} />)
+    expect(drawn()).toMatchObject({ switches: 0, size: 'INPUT', cap: null, readOnly: false })
+    expect(screen.queryByTestId('sg-price')?.tagName).not.toBe('INPUT')
   })
 })

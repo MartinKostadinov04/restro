@@ -540,30 +540,35 @@ export function ReservationSheet({
   // What this person may do with this booking, drawn or not (a role that may not is told who may).
   const status = detail?.row.status
   const ended = status !== undefined && (ENDED as readonly string[]).includes(status)
-  // Editing and cancelling are whoever works tonight's (D135 13.18); deleting another's booking and
-  // bringing one back stay the manager's (S20 of the 11-18 screen review). A shared device shows
-  // them all and asks for the PIN.
-  const mayManage = frame.can.manage || frame.device
+  // Each control is its own permission (D212): editing, cancelling, and deleting another's
+  // booking or bringing one back (S20 of the 11-18 screen review).
   const isBlock = detail?.row.kind === 'block'
-  // A block is changed and lifted with the block right (D137), not the booking one: a role
-  // without it is not shown the controls the server would refuse.
-  const mayWork = isBlock ? frame.can.block || frame.device : frame.can.tonight || mayManage
-  const mayEdit = detail !== undefined && detail !== null && writable && mayWork && !ended
+  // A block is changed and lifted with the block permission (D137), not the booking ones.
+  const mayEdit =
+    detail !== undefined &&
+    detail !== null &&
+    writable &&
+    (isBlock ? frame.can.block || frame.device : frame.can.edit) &&
+    !ended
   const mayCancel =
     detail !== undefined &&
     detail !== null &&
     writable &&
-    mayWork &&
+    (isBlock ? frame.can.block || frame.device : frame.can.cancel) &&
     (status === 'reserved' || status === 'waiting')
   // An online request is answered (#578) by whoever works tonight's reservations, and on a shared
   // device by the person the PIN names. A role that may not reads who may.
   const isRequest = detail != null && !isBlock && status === 'requested'
-  const mayAnswer = isRequest && writable && (frame.can.tonight || frame.device)
+  const mayAnswer = isRequest && writable && frame.can.online
   const sayWhoAnswers = isRequest && writable && !mayAnswer
   const mayDelete =
-    detail !== undefined && detail !== null && writable && !isBlock && (mayManage || detail.mine)
-  const mayCopy = detail?.row.kind === 'booking' && frame.can.tonight
-  const mayNoShow = writable && frame.can.tonight && status === 'reserved'
+    detail !== undefined &&
+    detail !== null &&
+    writable &&
+    !isBlock &&
+    (frame.can.deleteAny || frame.device || (detail.mine && frame.can.take))
+  const mayCopy = detail?.row.kind === 'booking' && frame.can.take
+  const mayNoShow = writable && frame.can.noShow && status === 'reserved'
   // The door: a party that is coming can be marked present; one that is sitting can be counted
   // and freed. A block is neither (#329).
   const mayArrive =
@@ -585,14 +590,14 @@ export function ReservationSheet({
     (status === 'reserved' || status === 'seated') &&
     onChangeTables !== null
   const party: PartyName = detail?.row.name ?? t('no_name')
-  // A party the night's end closed (#332): "Put back" is an admin's, and on a shared device it is
-  // present and asks for the PIN. A person signed in whose role may not reads who may.
+  // A party the night's end closed (#332): a shared device asks for the PIN, and a person signed
+  // in whose role does not include putting it back reads so.
   const nightClosedIt = detail != null && writable && detail.endedByNightEnd
-  const mayPutBack = nightClosedIt && mayManage
+  const mayPutBack = nightClosedIt && (frame.can.putBack || frame.device)
   // The money still wanted (#583): Send payment link is the primary action (in the Prepayment
-  // section), so the footer's own buttons step back. It is the booking book's (`manage`, #322);
-  // the write's permission decides on the server.
-  const mayLink = frame.can.manage || frame.device
+  // section), so the footer's own buttons step back. The write's permission
+  // decides on the server.
+  const mayLink = frame.can.link || frame.device
   const linkFirst =
     detail != null && writable && mayLink && onSendPaymentLink !== undefined
       ? detail.prepaymentOffers.link
@@ -635,7 +640,14 @@ export function ReservationSheet({
       detail={detail}
       frame={frame}
       changedBy={changedBy}
-      sayWhoManages={writable && !mayManage && !ended && !isBlock && detail.mine !== true}
+      sayWhoManages={
+        writable &&
+        !frame.can.deleteAny &&
+        !frame.device &&
+        !ended &&
+        !isBlock &&
+        detail.mine !== true
+      }
       busy={busy}
       onPayRule={onPayRule}
       onPrepaymentAmount={

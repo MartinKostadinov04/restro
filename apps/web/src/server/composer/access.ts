@@ -5,7 +5,7 @@
 // (`readModulesView`, `loadOrderingView`, `loadAlertsView`), `accountToShow` of its payment
 // account (`readPayFirstOverview`, `loadPayingView`). The writes ask again, inside their own
 // transaction (`../menu-authority`).
-import type { Access, Can, Where } from '@restro/core'
+import type { Access, Can, VenueKey, Where } from '@restro/core'
 import { readStanding } from '@restro/core/service'
 import { notFound } from 'next/navigation'
 import { cache } from 'react'
@@ -118,3 +118,26 @@ export const accountToShow = cache(
   async (venueId: string): Promise<Can<'account.see'>> =>
     (await accessToShow()).check('account.see', { venueId }) ?? notFound(),
 )
+
+/**
+ * Which of `keys` a settings section offers the signed-in person at the venue (D212). One that only
+ * waits for the password again is offered: the save asks for it.
+ */
+export async function offeredOn<K extends VenueKey>(
+  venueId: string,
+  keys: readonly K[],
+): Promise<ReadonlySet<K>> {
+  const { organization, user, sessionId, facts } = await requireTenant()
+  const signIn = { tenantId: organization.id, userId: user.id, sessionId, facts }
+  const [actor, read] = await Promise.all([signedInActor(signIn), factsOfSignIn(signIn)])
+  const { whyNot } = await readStanding(getPool(), {
+    tenantId: organization.id,
+    actor,
+    facts: read,
+  })
+  return new Set(
+    keys.filter((key) =>
+      whyNot(key as VenueKey, { venueId }).every((why) => why === 'sign_in_again'),
+    ),
+  )
+}

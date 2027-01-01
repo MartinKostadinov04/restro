@@ -14,6 +14,7 @@ import type { RvDetailView, RvFrame, RvHistoryView } from '@/server/reservations
 import { renderWithIntl } from '@/test-utils'
 
 import { ReservationSheet } from './reservation-sheet'
+import { canOf } from './test-can'
 
 vi.mock('@/server/reservations/actions', () => ({ reservationDetailAction: vi.fn() }))
 // The poll, fast enough for a test.
@@ -27,16 +28,7 @@ const frame: RvFrame = {
   device: false,
   editPastNights: false,
   phoneRequired: true,
-  can: {
-    tonight: true,
-    manage: true,
-    block: false,
-    editPast: false,
-    endNight: false,
-    guests: false,
-    payRule: false,
-    plan: false,
-  },
+  can: canOf({ tonight: true, manage: true }),
 }
 
 const line = (seq: number, mine: boolean, name: string): RvHistoryView => ({
@@ -159,7 +151,7 @@ describe('the sheet, for a party sitting down', () => {
     const base = detail([])
     vi.mocked(reservationDetailAction).mockResolvedValue({
       ok: true,
-      frame: { ...frame, can: { ...frame.can, manage: false } },
+      frame: { ...frame, can: canOf({ tonight: true }) },
       detail: {
         ...base,
         row: { ...base.row, kind: 'walk_in', status: 'seated', spots },
@@ -169,7 +161,7 @@ describe('the sheet, for a party sitting down', () => {
     })
     renderWithIntl(
       <ReservationSheet
-        frame={{ ...frame, can: { ...frame.can, manage: false } }}
+        frame={{ ...frame, can: canOf({ tonight: true }) }}
         reservationId="rv_one"
         writable
         busy={false}
@@ -211,7 +203,7 @@ describe('the sheet, on a colleague’s booking', () => {
   // editing and cancelling take tonight's key or the booking book's; deleting another's booking
   // takes the booking book's alone.
   async function openTheirs(can: { tonight: boolean; manage: boolean }) {
-    const roleFrame = { ...frame, can: { ...frame.can, ...can } }
+    const roleFrame = { ...frame, can: canOf(can) }
     vi.mocked(reservationDetailAction).mockResolvedValue({
       ok: true,
       frame: roleFrame,
@@ -263,7 +255,7 @@ describe('the sheet, on an online request (#578)', () => {
     email: string | null,
     onDecline = vi.fn(),
   ) {
-    const roleFrame = { ...frame, can: { ...frame.can, ...can } }
+    const roleFrame = { ...frame, can: canOf(can) }
     const base = detail([])
     vi.mocked(reservationDetailAction).mockResolvedValue({
       ok: true,
@@ -363,7 +355,10 @@ describe('the sheet, on a booking with money (#584)', () => {
       ready?: string
     } = {},
   ) {
-    const roleFrame = { ...frame, can: { ...frame.can, payRule: over.payRule ?? true } }
+    const roleFrame = {
+      ...frame,
+      can: canOf({ tonight: true, manage: true, payRule: over.payRule ?? true }),
+    }
     const base = { ...detail([]), money }
     vi.mocked(reservationDetailAction).mockResolvedValue({
       ok: true,
@@ -568,7 +563,7 @@ describe('the sheet, on a booking with money (#584)', () => {
     // The read after the refusal finds the money: the question shows, unanswered.
     vi.mocked(reservationDetailAction).mockResolvedValue({
       ok: true,
-      frame: { ...frame, can: { ...frame.can, payRule: true } },
+      frame: { ...frame, can: canOf({ tonight: true, manage: true, payRule: true }) },
       detail: { ...detail([]), money: { ...PAID, method: 'online', taking: true } },
     })
     await user.click(screen.getByTestId('rv-cancel-dialog-do'))
@@ -634,7 +629,7 @@ describe('the sheet, when the read gives no reservation (#1257)', () => {
   function expectNotGiven() {
     expect(heading("This can't be opened")).toBeTruthy()
     expect(within(sheet()).getByRole('alert').textContent).toBe(
-      "It's no longer here, or this account has no access to it. Ask a manager.",
+      "It's no longer here, or this account has no access to it. Ask someone who can see it.",
     )
     expect(sheet().getAttribute('aria-busy')).toBe('false')
     expect(within(sheet()).queryByRole('button', { name: 'Try again' })).toBeNull()

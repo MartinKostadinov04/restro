@@ -347,7 +347,9 @@ export const RESERVATION_COMMANDS = {
     // Where the PIN falls has its own permission; every other value of the row is the rules'.
     asksOf: ({ pinActions, ...rules }) => {
       const keys: PermissionKey[] = pinActions === undefined ? [] : ['booking_settings.pin']
-      const other = Object.entries(rules).some(([key, value]) => key !== 'type' && value !== undefined)
+      const other = Object.entries(rules).some(
+        ([key, value]) => key !== 'type' && value !== undefined,
+      )
       return other || keys.length === 0 ? [...keys, 'booking_settings.rules'] : keys
     },
     // A settings-class change: the password is asked again after a stale sign-in (D122 §7, #325).

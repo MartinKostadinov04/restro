@@ -6,7 +6,7 @@
 // carry every guest's number into the browser, and only the sheet's Call button needs one. The one
 // exception is a waiting party (`RvWaitingView`, #330): ringing the next one is the whole of what a
 // queue is for, and core keeps that read short whatever the night does.
-import type { PayRule, PlanScenery, SpotPlace, SpotSymbol } from '@restro/core'
+import type { PayRule, PlanScenery, SpotPlace, SpotSymbol, VenueKey } from '@restro/core'
 import type {
   ArrivalChecks,
   BookingChecks,
@@ -69,28 +69,53 @@ type EverySpotState<T extends readonly SpotState[]> = [Exclude<SpotState, T[numb
 /** One spot state, named as the browser's list names it. */
 export type RvSpotState = EverySpotState<typeof RV_SPOT_STATES>[number]
 
-/** What the screens know about the actor: a control the server would refuse is not drawn. */
+/**
+ * What the screens know about the actor: a control the server would refuse is not drawn. Each is
+ * one permission (D212).
+ */
 export interface RvCan {
-  /** `reservations.tonight`: work the night, and take a booking (#328). */
-  readonly tonight: boolean
-  /**
-   * `reservations.manage`: delete a booking somebody else took, bring one back, and put back a
-   * party the night's end marked (D138); send a pending prepayment's payment link and mark it paid
-   * in cash (#583). Changing and cancelling one is `tonight`'s.
-   */
-  readonly manage: boolean
-  /** `reservations.block`: keep a spot back from booking (#327). */
+  /** `bookings.take`: a new booking, and a copy of one. */
+  readonly take: boolean
+  /** `bookings.edit`. */
+  readonly edit: boolean
+  /** `bookings.cancel`. */
+  readonly cancel: boolean
+  /** `bookings.online`: answer a request made online. */
+  readonly online: boolean
+  /** `bookings.arrive`: seat a party or a walk-in, and count who came. */
+  readonly arrive: boolean
+  /** `bookings.no_show`. */
+  readonly noShow: boolean
+  /** `bookings.tables`: hold, free and change a party's spots. */
+  readonly tables: boolean
+  /** `bookings.waiting`: write a party on the waiting list. */
+  readonly waiting: boolean
+  /** `bookings.delete_any`: delete somebody else's booking and bring one back. */
+  readonly deleteAny: boolean
+  /** `bookings.put_back`: a party the night's end closed. */
+  readonly putBack: boolean
+  /** `bookings.block`: keep a spot back from booking (#327). */
   readonly block: boolean
-  /** `reservations.edit_past`: change a night that has passed, where the owner allows it. */
-  readonly editPast: boolean
-  /** `reservations.end_night`: close the night's book. */
+  /** `bookings.past_night`: change a night that has passed, where the owner allows it. */
+  readonly pastNight: boolean
+  /** `bookings.end_night`: close the night's book. */
   readonly endNight: boolean
-  /** `settings.guests`: the guest records, erasing a guest among them (#333; own sign-in only). */
-  readonly guests: boolean
-  /** `reservations.pay_rule`: set or take away the pay rule a party carries (#334, D135). */
+  /** `guests.edit`: add, change and archive a guest. */
+  readonly guestsEdit: boolean
+  /** `guests.erase`: own sign-in only. */
+  readonly erase: boolean
+  /** `guests.notes_edit`: own sign-in only. */
+  readonly notesEdit: boolean
+  /** `booking_money.rule`: the pay rule a party carries, and the amount Confirm takes. */
   readonly payRule: boolean
+  /** `booking_money.record`. */
+  readonly record: boolean
+  /** `booking_money.link`: send the guest the link to pay. */
+  readonly link: boolean
+  /** `booking_money.cash`: mark a prepayment paid in cash. */
+  readonly cash: boolean
   /**
-   * `settings.reservations`, on the person's own sign-in: draw the floor plan in Settings ›
+   * `booking_settings.plan`, on the person's own sign-in: draw the floor plan in Settings ›
    * Reservations (#397). A screen with no plan to offer leads there; a shared device never does,
    * because a PIN never reaches settings (D141).
    */
@@ -123,6 +148,10 @@ export function rvFrameOf(
   source: string | null = null,
 ): RvFrame {
   const held = new Set<string>(access.permissions)
+  const keys = new Set<string>(access.keys)
+  // The night's work: a shared device draws the control and the PIN names who may (D141). The
+  // other flags say what is held, and the screens that offer them behind a PIN ask `device` too.
+  const pinned = (key: VenueKey) => access.device || keys.has(key)
   return {
     ...(access.cardsStopped == null
       ? {}
@@ -135,14 +164,27 @@ export function rvFrameOf(
     editPastNights: access.editPastNights,
     phoneRequired: access.phoneRequired,
     can: {
-      tonight: held.has('reservations.tonight'),
-      manage: held.has('reservations.manage'),
-      block: held.has('reservations.block'),
-      editPast: held.has('reservations.edit_past'),
-      endNight: held.has('reservations.end_night'),
-      guests: held.has('settings.guests'),
-      payRule: held.has('reservations.pay_rule'),
-      plan: held.has('settings.reservations') && !access.device,
+      take: pinned('bookings.take'),
+      edit: pinned('bookings.edit'),
+      cancel: pinned('bookings.cancel'),
+      online: pinned('bookings.online'),
+      arrive: pinned('bookings.arrive'),
+      noShow: pinned('bookings.no_show'),
+      tables: pinned('bookings.tables'),
+      waiting: pinned('bookings.waiting'),
+      deleteAny: keys.has('bookings.delete_any'),
+      putBack: keys.has('bookings.put_back'),
+      block: keys.has('bookings.block'),
+      pastNight: keys.has('bookings.past_night'),
+      endNight: keys.has('bookings.end_night'),
+      guestsEdit: pinned('guests.edit'),
+      erase: keys.has('guests.erase'),
+      notesEdit: keys.has('guests.notes_edit'),
+      payRule: keys.has('booking_money.rule'),
+      record: keys.has('booking_money.record'),
+      link: keys.has('booking_money.link'),
+      cash: keys.has('booking_money.cash'),
+      plan: keys.has('booking_settings.plan') && !access.device,
     },
   }
 }

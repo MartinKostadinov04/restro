@@ -50,13 +50,12 @@ import {
   type SQL,
   sql,
 } from 'drizzle-orm'
-
-import { offSaleOf, soldOutTonightOf } from '../apply/sold-out'
 import type { VenueKey, Where } from '../access'
+import { offSaleOf, soldOutTonightOf } from '../apply/sold-out'
 import { type LocalizedText, LocalizedTextSchema } from '../locales'
 import { serviceDate } from '../service-day'
+import { standingIn } from './access'
 import type { ActorFacts } from './access/facts'
-import { standingIn } from './access/standing'
 import { TEAM_ALERT_KINDS } from './alert-rules'
 import { type FailureView, failureOfLogDetails, failureView } from './connection-diagnosis'
 import type { ServiceActor } from './context'
@@ -205,13 +204,18 @@ export async function open(tx: ReadTx, input: ReadInput): Promise<Opened> {
   if (!grants.ok) return { ok: false, code: grants.code }
   const held = grants.permissions
   if (!grants.reads) return { ok: false, code: 'permission_denied' }
-  const { access } = await standingIn(tx, {
+  const { whyNot } = await standingIn(tx, {
     tenantId: input.tenantId,
     actor: input.actor,
     facts: input.facts,
     rolesOnly: true,
   })
-  const may = (key: VenueKey) => access.holds(key, { venueId: venue.id } as Where<VenueKey>)
+  // What asks for the password again is still offered: the write asks when it is made. A module
+  // that is off takes nothing from what the person holds: the screens' own rules answer for it.
+  const may = (key: VenueKey) =>
+    whyNot(key, { venueId: venue.id } as Where<VenueKey>).every(
+      (why) => why === 'sign_in_again' || why === 'module_off',
+    )
   return {
     ok: true,
     reader: {

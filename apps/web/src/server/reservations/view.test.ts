@@ -3,7 +3,6 @@
 // carries one, a cancellation the club made is marked as the club's, and what the actor holds
 // decides which controls the screen draws at all.
 import type {
-  Permission,
   ReservationAccess,
   ReservationCounts,
   ReservationDetail,
@@ -29,9 +28,10 @@ const venue = {
   currency: 'BGN',
 }
 
-const accessWith = (permissions: readonly Permission[]): ReservationAccess => ({
+const accessWith = (keys: ReservationAccess['keys']): ReservationAccess => ({
   venue,
-  permissions,
+  permissions: [],
+  keys,
   device: false,
   today: '2026-11-09',
   editPastNights: false,
@@ -311,44 +311,74 @@ describe('one reservation’s sheet', () => {
 })
 
 describe('what the actor holds', () => {
-  it('draws a control only for the permission behind it (#324)', () => {
-    const none = rvFrameOf(accessWith([]), 'vn_demo')
-    expect(none.can).toEqual({
-      tonight: false,
-      manage: false,
-      payRule: false,
-      block: false,
-      editPast: false,
-      endNight: false,
-      guests: false,
-      plan: false,
-    })
+  const NOTHING = {
+    take: false,
+    edit: false,
+    cancel: false,
+    online: false,
+    arrive: false,
+    noShow: false,
+    tables: false,
+    waiting: false,
+    deleteAny: false,
+    putBack: false,
+    block: false,
+    pastNight: false,
+    endNight: false,
+    guestsEdit: false,
+    erase: false,
+    notesEdit: false,
+    payRule: false,
+    record: false,
+    link: false,
+    cash: false,
+    plan: false,
+  }
 
-    const some = rvFrameOf(
-      accessWith(['reservations.tonight', 'reservations.manage', 'reservations.edit_past']),
-      'vn_demo',
-    )
-    // The pay rule is its own key (#334): managing a booking is not deciding how it pays.
-    expect(some.can).toEqual({
-      tonight: true,
-      manage: true,
-      payRule: false,
-      block: false,
-      editPast: true,
+  it('draws a control only for the permission behind it (#324, D212)', () => {
+    expect(rvFrameOf(accessWith([]), 'vn_demo').can).toEqual(NOTHING)
+    const one = [
+      ['bookings.take', 'take'],
+      ['bookings.edit', 'edit'],
+      ['bookings.cancel', 'cancel'],
+      ['bookings.online', 'online'],
+      ['bookings.arrive', 'arrive'],
+      ['bookings.no_show', 'noShow'],
+      ['bookings.tables', 'tables'],
+      ['bookings.waiting', 'waiting'],
+      ['bookings.delete_any', 'deleteAny'],
+      ['bookings.put_back', 'putBack'],
+      ['bookings.block', 'block'],
+      ['bookings.past_night', 'pastNight'],
+      ['bookings.end_night', 'endNight'],
+      ['guests.edit', 'guestsEdit'],
+      ['guests.erase', 'erase'],
+      ['guests.notes_edit', 'notesEdit'],
+      ['booking_money.rule', 'payRule'],
+      ['booking_money.record', 'record'],
+      ['booking_money.link', 'link'],
+      ['booking_money.cash', 'cash'],
+      // Drawing the plan is a setting (#397): the own sign-in leads there.
+      ['booking_settings.plan', 'plan'],
+    ] as const
+    for (const [key, flag] of one) {
+      expect(rvFrameOf(accessWith([key]), 'vn_demo').can, key).toEqual({ ...NOTHING, [flag]: true })
+    }
+  })
+
+  it('draws the work of the night on a shared device, and says only what is held of the rest', () => {
+    const device = rvFrameOf({ ...accessWith(['booking_settings.plan']), device: true }, 'vn_demo')
+    expect(device.can).toMatchObject({
+      take: true,
+      edit: true,
+      cancel: true,
+      record: false,
+      pastNight: false,
       endNight: false,
-      guests: false,
+      erase: false,
+      notesEdit: false,
       plan: false,
     })
-    expect(rvFrameOf(accessWith(['reservations.pay_rule']), 'vn_demo').can).toMatchObject({
-      payRule: true,
-      manage: false,
-    })
-    // Drawing the plan is a setting (#397): the owner's own sign-in leads there, a shared device
-    // never does (D141).
-    expect(rvFrameOf(accessWith(['settings.reservations']), 'vn_demo').can.plan).toBe(true)
-    expect(
-      rvFrameOf({ ...accessWith(['settings.reservations']), device: true }, 'vn_demo').can.plan,
-    ).toBe(false)
   })
 
   it('carries the venue’s clock and the owner’s switch, not the server’s', () => {
