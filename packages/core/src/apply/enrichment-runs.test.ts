@@ -565,6 +565,23 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       expect(await stored(gone, 'portion', 'override')).toBeUndefined()
     })
 
+    it('a text that left the override goes back beside it when the POS has none today', async () => {
+      const item = await newPosItem()
+      const pos = { bg_BG: 'ДЖИН 50', en_US: 'GIN 50' }
+      await byPos([fromPos(item, 'name', pos)])
+      await edit([set(item, 'name', { bg_BG: 'Джин', en_US: 'Gin' }, over(pos))])
+      await byPos([clear(item, 'name', 'till')])
+      const runId = await start([item])
+      const kept = { ...over(pos), basisLocales: [] }
+      await write(runId, item, [
+        set(item, 'name', { bg_BG: 'Джин' }, kept),
+        set(item, 'name', { en_US: 'Dry gin' }),
+      ])
+      expect(await undoAll(runId)).toEqual({ restored: 1, left: [] })
+      expect((await stored(item, 'name', 'override'))?.value).toEqual({ bg_BG: 'Джин' })
+      expect((await stored(item, 'name'))?.value).toEqual({ en_US: 'Gin' })
+    })
+
     it('hides no POS change nobody has looked at: ours goes back over the value it was made over (#1378)', async () => {
       const item = await newPosItem()
       await edit([set(item, 'portion', ml(500), over(ml(330)))])

@@ -101,7 +101,7 @@ export type EnrichmentError =
   | 'unknown_run'
   /** Undo: the upload is older than `ENRICHMENT_UNDO_DAYS`. */
   | 'too_old'
-  /** Undo: an Undo of the upload has finished. */
+  /** Undo: an Undo of the upload has finished, and left nothing its person may not change. */
   | 'already_undone'
 
 interface Refused {
@@ -157,6 +157,13 @@ function runsOf({ venueId, menuId }: EnrichmentScope, kind: string): SQL | undef
     sql`${jobRuns.details} #>> '{enrichment,menu_id}' = ${menuId}`,
   )
 }
+
+/**
+ * Whether an Undo left nothing for somebody else: no item still holds a value its person may not
+ * change. One that did is over but not final, so the upload can still be undone.
+ */
+const leftNothing = (details: SQL) =>
+  sql<boolean>`jsonb_array_length(coalesce(${details} #> '{enrichment,not_allowed}', '[]')) = 0`
 
 const undoes = (runId: string) => sql`${jobRuns.details} #>> '{enrichment,undoes}' = ${runId}`
 
@@ -392,19 +399,33 @@ async function writePermitted(
   const may = (op: SlotWrite) => mayApply(tx, tenantId, setOf([op]), authority)
   const allowed: SlotWrite[] = []
   const withheld: string[] = []
+  // Once its link to the POS has ended an item takes no override, so one from before goes whole or
+  // stays whole. Where it stays, it still shows over whatever is put beside it in its languages:
+  // those are left out too. A plan has the override first.
+  const staying = new Map<string, LocalizedText>()
+  const slotOf = (op: SlotWrite) => JSON.stringify([op.fieldKey, op.scope])
   for (const op of ops) {
-    if (await may(op)) {
+    const over = (op.layer === 'manual' && staying.get(slotOf(op))) || {}
+    const languages = languagesOf(op, held)
+    if (!languages.some((locale) => over[locale] !== undefined) && (await may(op))) {
       allowed.push(op)
       continue
     }
     withheld.push(op.fieldKey)
+    if (op.layer === 'override' && held.links.length === 0) {
+      staying.set(slotOf(op), (heldIn(held, op) ?? {}) as LocalizedText)
+      continue
+    }
     const locales: Locale[] = []
-    for (const locale of languagesOf(op, held)) {
+    // The only language of a write was asked about with the write itself.
+    for (const locale of languages.length > 1 ? languages : []) {
+      if (over[locale] !== undefined) continue
       if (await may(inLanguages(op, held, [locale]))) locales.push(locale)
     }
     if (locales.length > 0) allowed.push(inLanguages(op, held, locales))
   }
-  return { result: allowed.length === 0 ? null : await write(setOf(allowed)), withheld }
+  const fields = [...new Set(withheld)]
+  return { result: allowed.length === 0 ? null : await write(setOf(allowed)), withheld: fields }
 }
 
 /** What the slot of `op`, or the POS's own value of its field, holds now. */
@@ -417,15 +438,16 @@ const heldIn = (held: EnrichmentHeld, op: SlotWrite, layer: Layer = op.layer): u
 const textsAfter = (op: SlotWrite): LocalizedText =>
   (op.op === 'setField' ? op.value : {}) as LocalizedText
 
-/** The languages a write changes a text in, when it can be written one language at a time. */
-function languagesOf(op: SlotWrite, held: EnrichmentHeld): Locale[] {
-  const isText = FILLED_TYPES.some(
-    (type) => findField(VENUE_MENU_TEMPLATE, type, op.fieldKey)?.type === 'localized_text',
+const isText = (fieldKey: string): boolean =>
+  FILLED_TYPES.some(
+    (type) => findField(VENUE_MENU_TEMPLATE, type, fieldKey)?.type === 'localized_text',
   )
-  if (!isText) return []
+
+/** The languages a write changes a text in; none for a value that is no text. */
+function languagesOf(op: SlotWrite, held: EnrichmentHeld): Locale[] {
+  if (!isText(op.fieldKey)) return []
   const [now, after] = [(heldIn(held, op) ?? {}) as LocalizedText, textsAfter(op)]
-  const changed = LOCALES.filter((locale) => now[locale] !== after[locale])
-  return changed.length > 1 ? changed : []
+  return LOCALES.filter((locale) => now[locale] !== after[locale])
 }
 
 /** The same write in these languages only: in the others the slot keeps what it holds. */
@@ -586,7 +608,8 @@ export interface EnrichmentUndoBatch {
 /**
  * Takes a run back, `ENRICHMENT_UNDO_BATCH` items a call: the first call closes the run if it is
  * open; the caller sends `next` back as `from` until it is null. An Undo that was cut short is
- * called again from the start: what it already put back counts as put back and is not touched.
+ * called again from the start: what it already put back counts as put back and is not touched. The
+ * same for one that left values its person may not change: somebody who may puts those back.
  */
 export async function undoEnrichmentRun(
   pool: DbPool,
@@ -615,9 +638,12 @@ export async function undoEnrichmentRun(
   let restoredSections = 0
   const left: EnrichmentLeft[] = []
   for (const itemId of itemIds) {
-    const item = await inVenue(pool, tenantId, input, (tx) =>
-      undoItem(tx, tenantId, input, authority, undo, itemId as NodeId),
-    )
+    const item = await inVenue(pool, tenantId, input, async (tx) => {
+      const done = await undoItem(tx, tenantId, input, authority, undo, itemId as NodeId)
+      const notAllowed = done.left.some((one) => one.reason === 'not_allowed')
+      await rememberLeft(tx, undo.undoId, itemId, notAllowed)
+      return done
+    })
     if (!item.ok) return item
     if (item.restored) {
       if (undo.sections.has(itemId)) restoredSections += 1
@@ -641,6 +667,21 @@ export async function undoEnrichmentRun(
   })
   if (!closed.ok) return closed
   return { ok: true, restored, restoredSections, left, next: finished ? null : handled }
+}
+
+/** Notes on an Undo's run whether the item still holds a value its person may not change. */
+async function rememberLeft(
+  tx: WriteTx,
+  undoId: string,
+  itemId: string,
+  notAllowed: boolean,
+): Promise<void> {
+  const noted = sql`coalesce(${jobRuns.details} #> '{enrichment,not_allowed}', '[]')`
+  const now = sql`(${noted} - ${itemId}::text) || ${JSON.stringify(notAllowed ? [itemId] : [])}::jsonb`
+  await tx
+    .update(jobRuns)
+    .set({ details: sql`jsonb_set(${jobRuns.details}, '{enrichment,not_allowed}', ${now})` })
+    .where(and(eq(jobRuns.id, undoId), notAllowed ? undefined : sql`${noted} ? ${itemId}`))
 }
 
 interface OpenUndo {
@@ -675,10 +716,15 @@ async function openUndo(
     return refuse('too_old', `an upload is undone within ${ENRICHMENT_UNDO_DAYS} days`)
   }
   const tries = await tx
-    .select({ id: jobRuns.id, status: jobRuns.status, counters: jobRuns.counters })
+    .select({
+      id: jobRuns.id,
+      status: jobRuns.status,
+      counters: jobRuns.counters,
+      leftNothing: leftNothing(sql`${jobRuns.details}`),
+    })
     .from(jobRuns)
     .where(and(runsOf(input, UNDO_KIND), undoes(runId)))
-  if (tries.some((one) => one.status === 'completed')) {
+  if (tries.some((one) => one.status === 'completed' && one.leftNothing)) {
     return refuse('already_undone', `the upload ${runId} was undone`)
   }
   await closeRun(tx, runId, now)
@@ -734,6 +780,7 @@ async function undoItem(
   let restored = false
   const left: EnrichmentLeft[] = []
   const ops: SlotWrite[] = []
+  const beside: FieldWrite[] = []
   for (const changes of bySlot.values()) {
     const [first, last] = [changes[0], changes.at(-1)]
     if (first === undefined || last === undefined) continue
@@ -781,7 +828,36 @@ async function undoItem(
     }
     // No op, so apply() does not compare it.
     const same = canonicalJson(heldBy('override') ?? null) === canonicalJson(slot.expected)
+    if (same && isText(fieldKey)) {
+      // A text the run took out of the override goes back beside it, and shows as it did: without
+      // the POS's own there is nothing to lay it over. Without this the name would be lost.
+      const [was, is] = [value, slot.expected ?? {}] as [LocalizedText, LocalizedText]
+      const texts: Partial<Record<Locale, string>> = {}
+      for (const locale of LOCALES) {
+        const text = was[locale]
+        if (text !== undefined && is[locale] === undefined) texts[locale] = text
+      }
+      const now = (heldBy('manual') ?? null) as FieldWrite['value']
+      if (Object.keys(texts).length > 0) {
+        beside.push({ op: 'setField', ...slot, layer: 'manual', value: texts, expected: now })
+      }
+      if (LOCALES.every((locale) => is[locale] === undefined || is[locale] === was[locale])) {
+        continue
+      }
+    }
     left.push({ itemId, fieldKey, reason: same ? 'no_till_value' : 'changed_since' })
+  }
+  for (const write of beside) {
+    // One write of that slot, with what the run itself changed there.
+    const { fieldKey, scope } = write
+    const at = ops.findIndex(
+      (op) => op.layer === 'manual' && op.fieldKey === fieldKey && op.scope === scope,
+    )
+    const [own] = at < 0 ? [] : ops.splice(at, 1)
+    const { expected = null } = own ?? write
+    const under = (own === undefined ? expected : textsAfter(own)) as LocalizedText | null
+    const value = { ...under, ...(write.value as LocalizedText) }
+    ops.push({ ...write, expected, value })
   }
   if (ops.length === 0) return { ok: true, restored, left }
   // Not atomic: a value that cannot go back does not hold up the item's others.
@@ -813,7 +889,7 @@ export interface EnrichmentRun {
   readonly items: number
   /** And how many sections. */
   readonly sections: number
-  /** An Undo of it has finished. */
+  /** An Undo of it has finished, and left nothing its person may not change. */
   readonly undone: boolean
 }
 
@@ -842,6 +918,7 @@ export async function listEnrichmentRuns(
         exists (
           select 1 from restro.job_runs u
           where u.kind = ${UNDO_KIND} and u.status = 'completed'
+            and ${leftNothing(sql`u.details`)}
             and u.details #>> '{enrichment,undoes}' = r.id) as undone
       from restro.job_runs r
       cross join lateral (

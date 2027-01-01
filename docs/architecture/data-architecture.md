@@ -291,7 +291,7 @@ The reads of the Tables page take a proof too: the tables, areas and routes, the
 
 - **The menu list, tags and languages:** `placeAuthority`, one fixed permission per writer. Choosing the live menu needs two, `menu.menu_live` and `publish.now`, because the chosen menu goes to guests.
 - **A stored picture** belongs to the organisation and to no venue. Storing one asks for a permission that uses pictures (`menu.item_photo`, `menu.section_layout` or `design.edit`) at any one venue (`pictureAuthority`, `requirePictures`). Putting a stored one to use asks at the venue being worked on; filling in from a file asks for `menu.fill_from_file` there.
-- **A fill run:** `fillAuthority`, and `fillUndoAuthority` for its Undo.
+- **A fill run:** `fillAuthority`, and `fillUndoAuthority` for its Undo. An Undo that left values its person may not change is not the last: somebody who may undoes the rest.
 - **The worker:** the reason `sync` stores the pictures from the POS and records which languages the POS fills; `upkeep` records a picture's phone-sized copies.
 
 Their reads take a proof too: the menu list needs `menu.see` (or `tables.see`, for the Tables page), the tags `menu.see`, the languages `venue.features`, the uploads `menu.fill_from_file`. Two reads take none, because each runs inside a transaction its caller owns: `venueLanguagesIn`, which only `readVenueLanguages` calls, after its own proof, and `loadTagVocabulary`, which only building a menu's snapshot calls, for a draft or a publish.
