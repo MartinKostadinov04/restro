@@ -16,6 +16,13 @@ export const FORMULA = /^'*[=+\-@\t\r]/
 
 const Rows = z.array(z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])))
 
+/** A list as it was given: cells of text, before any column means something. */
+export interface FillTable {
+  readonly headings: readonly string[]
+  /** The rows under the headings that hold text, each as long as `headings`. */
+  readonly rows: readonly (readonly string[])[]
+}
+
 /** A JSON list as it is read back; `guide` and `languages` are there for whoever fills it in. */
 export const JsonList = z
   .object({

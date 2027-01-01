@@ -10,9 +10,10 @@ import type { FillAnswer } from '@/server/fill/plan'
 import { parsePercent, parsePortion, percentText, portionText } from '@/server/fill/portion'
 
 import { type FillColumnSuggestion, guessColumn, rowsOfTable, suggestColumns } from './columns'
+import type { FillTable } from './file'
 import { type FillCandidate, matchRow, rowsOnOneItem } from './match'
 import { sameFile, suggestPictures } from './pictures'
-import type { FillRead, FillTable } from './read'
+import type { FillRead } from './read'
 import {
   FILL_LIMITS,
   type FillCell,

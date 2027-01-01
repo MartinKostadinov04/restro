@@ -24,7 +24,8 @@ import {
   workbookFiles,
   zip,
 } from './excel-test-data'
-import { type FillTable, readFillList } from './read'
+import type { FillTable } from './file'
+import { readFillList } from './read'
 import { FILL_LIMITS } from './rows'
 
 async function tableOf(bytes: Uint8Array): Promise<FillTable> {

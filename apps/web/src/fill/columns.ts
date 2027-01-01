@@ -13,9 +13,8 @@ import {
 
 import { parsePortion } from '@/server/fill/portion'
 
-import { FILL_COLUMNS, FORMULA } from './file'
+import { FILL_COLUMNS, type FillTable, FORMULA } from './file'
 import { type FillCandidate, fold } from './match'
-import type { FillTable } from './read'
 import { type FillKey, type FillRow, FillRowSchema } from './rows'
 
 /** A column's suggested meaning; null = not used; `ask` = it waits for the person's choice. */

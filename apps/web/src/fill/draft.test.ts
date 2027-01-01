@@ -22,7 +22,7 @@ import {
   sentRows,
   withTicks,
 } from './draft'
-import type { FillTable } from './read'
+import type { FillTable } from './file'
 import { FILL_KEYS, type FillList, type FillListItem } from './rows'
 
 const item = (code: string, name: string, extra: Partial<FillListItem> = {}): FillListItem => ({

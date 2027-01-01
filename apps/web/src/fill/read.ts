@@ -4,14 +4,8 @@ import type { FillListName } from '@restro/core'
 import type { z } from 'zod'
 
 import { listOf } from './columns'
-import { FILL_COLUMNS, JsonList } from './file'
+import { FILL_COLUMNS, type FillTable, JsonList } from './file'
 import { FILL_LIMITS } from './rows'
-
-export interface FillTable {
-  readonly headings: readonly string[]
-  /** The rows under the headings that hold text, each as long as `headings`. */
-  readonly rows: readonly (readonly string[])[]
-}
 
 export type FillRefusal = 'too_big' | 'too_many_rows' | 'unreadable' | 'no_headings'
 

@@ -1,9 +1,9 @@
 // Fixtures for the end-to-end test of "Fill in from a file" (D208, #1223). Run by the test itself:
 //
 //   seed   an organisation "Fill Club" with an owner, its venue (slug `fill-club`) and a small
-//          made-up hand-made menu: four items in two sections, the lemonade already described. No
-//          portions, no pictures, no other descriptions and no earlier uploads. Idempotent: a run puts the
-//          values back. Prints the venue's and the menu's ids.
+//          made-up hand-made menu: five items in two sections, the lemonade already described. The
+//          cider, the ayran and the kitchen have no English name. No alcohol %, no portions, no
+//          pictures, no other descriptions and no earlier uploads. Idempotent: a run puts the values back. Prints the venue's and the menu's ids.
 //
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on
 // this machine.
@@ -29,14 +29,19 @@ const OWNER_EMAIL = 'fill-owner@demo-club.test'
 const nodeId = (name: string) => `nd_${name.padEnd(22, '0')}` as NodeId
 const SECTIONS = [
   { id: nodeId('E2eFillDrinks'), bg: 'Напитки', en: 'Drinks' },
-  { id: nodeId('E2eFillKitchen'), bg: 'Кухня', en: 'Kitchen' },
+  { id: nodeId('E2eFillKitchen'), bg: 'Кухня' },
 ] as const
 const ITEMS = [
   { id: nodeId('E2eFillLemonade'), bg: 'Лимонада', en: 'Lemonade', price: 500, section: 0 },
   { id: nodeId('E2eFillTarator'), bg: 'Таратор', en: 'Tarator', price: 600, section: 1 },
   { id: nodeId('E2eFillCake'), bg: 'Торта', en: 'Cake', price: 700, section: 1 },
-  { id: nodeId('E2eFillAyran'), bg: 'Айрян', en: 'Ayran', price: 300, section: 0 },
+  { id: nodeId('E2eFillAyran'), bg: 'Айрян', price: 300, section: 0 },
+  { id: nodeId('E2eFillCider'), bg: 'Сайдер', price: 800, section: 0 },
 ] as const
+const names = (of: { readonly bg: string; readonly en?: string }) => ({
+  bg_BG: of.bg,
+  ...(of.en === undefined ? {} : { en_US: of.en }),
+})
 const DESCRIBED = { bg_BG: 'Както си беше' }
 
 const manual = (node: string, fieldKey: string, value: unknown) => ({
@@ -135,13 +140,13 @@ async function seed(): Promise<void> {
       ops: [
         ...SECTIONS.flatMap((section) => [
           ...create(section.id, 'section', menu.id),
-          manual(section.id, 'title', { bg_BG: section.bg, en_US: section.en }),
+          manual(section.id, 'title', names(section)),
         ]),
         ...ITEMS.flatMap((item) => [
           ...create(item.id, 'item', null),
-          manual(item.id, 'name', { bg_BG: item.bg, en_US: item.en }),
+          manual(item.id, 'name', names(item)),
           manual(item.id, 'price', { amount_minor: item.price, currency: 'EUR' }),
-          ...['description', 'portion', 'image'].map((fieldKey) => ({
+          ...['abv', 'description', 'portion', 'image'].map((fieldKey) => ({
             op: 'clearField',
             node: { id: item.id },
             fieldKey,

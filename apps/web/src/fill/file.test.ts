@@ -4,8 +4,8 @@ import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import { rowsOfTable, suggestColumns } from './columns'
-import { FILL_COLUMNS, fillFileName } from './file'
-import { type FillTable, readFillList } from './read'
+import { FILL_COLUMNS, type FillTable, fillFileName } from './file'
+import { readFillList } from './read'
 import { FILL_LIMITS, type FillList, type FillListItem, type FillRow } from './rows'
 import { type FillWords, writeFillCsv, writeFillJson } from './write'
 
