@@ -298,17 +298,19 @@ async function seed(): Promise<void> {
   }
 }
 
-/** The service rows of the night, emptied (children first). */
+/**
+ * The service rows of the night, emptied (children first). The order matters beside the worker,
+ * whose hourly tick closes every past day that has sittings, sent orders, payments or reservations
+ * and no `service_days` row (#1489): those go first, so that a `service_days` row is only removed
+ * when its day has nothing left to close, and what the tick writes goes last.
+ */
 const NIGHT_TABLES = [
   'sent_order_notes',
-  'log_entries',
   'locks',
   'bill_readings',
   'waiter_calls',
   'alerts',
   'pauses',
-  'service_days',
-  'night_items',
   'payment_refunds',
   'payment_steps',
   'payment_holds',
@@ -317,6 +319,12 @@ const NIGHT_TABLES = [
   'sent_orders',
   'table_orders',
   'sittings',
+  // A `book` scene leaves a passed night of its own, which the tick would close during the night.
+  'reservation_spots',
+  'reservations',
+  'service_days',
+  'night_items',
+  'log_entries',
 ] as const
 
 /** What each night puts on the screen. */
@@ -691,6 +699,39 @@ async function night(name: string): Promise<void> {
       const earlier = new Date(Date.parse(`${day}T00:00:00Z`) - 24 * 3600_000)
         .toISOString()
         .slice(0, 10)
+      // Written before the night's rows: from the first of them on, the worker's tick would find a
+      // day to close and write this row itself (#1489). A tick that listed the day before the reset
+      // can still have written it, so the seed's totals replace whatever is there.
+      await owner.query(
+        `insert into restro.service_days (tenant_id, venue_id, service_date, totals, source, actor, job_id)
+         values ($1, $2, $3, $4::jsonb, 'worker', 'system', 'e2e-seed')
+         on conflict (tenant_id, venue_id, service_date)
+           do update set totals = excluded.totals, job_id = excluded.job_id`,
+        [
+          tenantId,
+          venueId,
+          earlier,
+          JSON.stringify({
+            sittings: 12,
+            sentOrders: 31,
+            sentOrdersAdded: 28,
+            sentOrdersNotSent: 3,
+            sentOrdersUnconfirmed: 0,
+            addedMinor: 51200,
+            waiterCalls: 6,
+            alerts: 2,
+            pauses: 1,
+            payments: 9,
+            capturedMinor: 40000,
+            tipMinor: 3100,
+          }),
+        ],
+      )
+      // Such a tick leaves a line in tonight's Log, which the night does not have.
+      await owner.query(
+        `delete from restro.log_entries where tenant_id = $1 and kind = 'service_day.closed'`,
+        [tenantId],
+      )
       const old = newId('st')
       await owner.query(
         `insert into restro.sittings
@@ -734,29 +775,6 @@ async function night(name: string): Promise<void> {
         serviceDate: earlier,
         minutesAgo: 1500,
       })
-      await owner.query(
-        `insert into restro.service_days (tenant_id, venue_id, service_date, totals, source, actor, job_id)
-         values ($1, $2, $3, $4::jsonb, 'worker', 'system', 'e2e-seed')`,
-        [
-          tenantId,
-          venueId,
-          earlier,
-          JSON.stringify({
-            sittings: 12,
-            sentOrders: 31,
-            sentOrdersAdded: 28,
-            sentOrdersNotSent: 3,
-            sentOrdersUnconfirmed: 0,
-            addedMinor: 51200,
-            waiterCalls: 6,
-            alerts: 2,
-            pauses: 1,
-            payments: 9,
-            capturedMinor: 40000,
-            tipMinor: 3100,
-          }),
-        ],
-      )
     }
 
     if (name === 'busy' || name === 'bar-paused' || name === 'restro-paused') {
