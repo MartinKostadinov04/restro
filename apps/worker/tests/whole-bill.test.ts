@@ -1037,6 +1037,65 @@ describe.skipIf(!hasDatabase)(
       })
     })
 
+    describe('a paid line whose quantity a waiter raises after the money', () => {
+      /** Table 2's one line goes from 2 to 3, on the same row of the POS. */
+      const raised = () => {
+        const row = sim.host.engine.state.bills
+          .find((bill) => bill.table === POS_TABLES['2'] && bill.state === 'open')
+          ?.rows.at(0)
+        if (row === undefined) throw new Error('table 2 has no line')
+        row.amountMinor = (row.amountMinor / 2) * 3
+        row.quantity = (row.quantity / 2) * 3
+      }
+      it.each([
+        ['alone', false],
+        ['as the whole bill', true],
+      ] as const)('the one left on the guests’ bill can be paid by phone, %s', async (_name, whole) => {
+        await reset({ ...OWN, movePartialQuantity: true })
+        const id = await held('2', await linesOf('2'), true)
+        beforeCapture = () => {
+          beforeCapture = () => {}
+          raised()
+        }
+        expect(await drive(id)).toMatchObject({ state: 'captured', payment_table_id: null })
+        // What was paid for closed on a payment table: it is no longer on the guests' bill.
+        expect(closes()).toHaveLength(1)
+        expect(closes()[0]).not.toBe(POS_TABLES['2'])
+        expect(rowsOn(POS_TABLES['2'])).toEqual(['2002'])
+        expect(await read('2')).toMatchObject({ ended: false })
+        const left = await linesOf('2')
+        expect(left).toMatchObject([{ quantity: '1', beingPaid: false }])
+        const more = await held('2', left, whole)
+        expect(await drive(more)).toMatchObject({ state: 'captured' })
+        expect(closes()).toEqual([expect.not.stringMatching(/^30002$/), POS_TABLES['2']])
+        expect(openBills(POS_TABLES['2'])).toEqual([])
+      })
+
+      it('with no payment table free and the staff closing it on the till: nobody pays the paid ones again', async () => {
+        await reset(OWN)
+        const id = await held('2', await linesOf('2'), true)
+        beforeCapture = () => {
+          beforeCapture = () => {}
+          for (const table of PAYMENT_TABLES) waiter().addRound(table, [{ article: '2002' }])
+          raised()
+        }
+        expect(await drive(id)).toMatchObject({ state: 'unconfirmed', reason: 'close_refused' })
+        await accept({
+          type: 'payment.answer',
+          paymentId: id,
+          answering: 'close',
+          answer: 'close_on_till',
+        } as ServiceCommand)
+        expect(await drive(id)).toMatchObject({ state: 'captured' })
+        expect(closes()).toEqual([])
+        await read('2')
+        const lines = await linesOf('2')
+        expect(lines).toMatchObject([{ quantity: '3', beingPaid: true }])
+        const again = await payStart('2', lines, true)
+        expect(again.ok && again.result).toMatchObject({ status: 'rejected' })
+      })
+    })
+
     describe('a payment table', () => {
       const takePaymentTables = () => {
         for (const table of PAYMENT_TABLES) waiter().addRound(table, [{ article: '2002' }])
