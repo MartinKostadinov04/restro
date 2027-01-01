@@ -1,6 +1,7 @@
 // diffSnapshots on hand-made menus (brief S3-05): what counts as a change waiting to be published.
 import { describe, expect, it } from 'vitest'
 
+import { newAttributeKey, venueTemplate } from '../attributes'
 import type { TagId } from '../ids'
 import { resolve } from '../resolve'
 import { CONTEXT, DocBuilder, eur, nd, ROOT, testId, VENUE_ID } from '../resolve/fixtures'
@@ -328,6 +329,62 @@ describe('diffSnapshots', () => {
     it("a used tag's label changing is a tags change", () => {
       const relabelled = tagged({ [SIGNATURE]: label('Our signature'), [SOUR]: label('Sour') })
       expect(diffSnapshots(base(), relabelled).areas).toEqual(['tags'])
+    })
+  })
+
+  describe('attributes (#1447)', () => {
+    const [REGION, GRAPE, UNUSED] = [newAttributeKey(), newAttributeKey(), newAttributeKey()]
+    const named = (key: typeof REGION, name: string, guestsSee = true) => ({
+      key,
+      label: { bg_BG: name },
+      guestsSee,
+    })
+    const region = named(REGION, 'Регион')
+    const grape = named(GRAPE, 'Сорт')
+    /** Merlot has a region and a grape; Negroni a region. */
+    const withAttributes = (attributes: Parameters<typeof venueTemplate>[0], value = 'Мелник') => {
+      const template = venueTemplate(attributes)
+      const builder = bar((b) => {
+        b.set(MERLOT, REGION, 'manual', { bg_BG: value })
+        b.set(MERLOT, GRAPE, 'manual', { bg_BG: 'Мерло' })
+        b.set(NEGRONI, REGION, 'manual', { bg_BG: 'Флоренция' })
+      })
+      return buildSnapshot(resolve(template, builder.build(), CONTEXT), context({ template }))
+    }
+    const base = () => withAttributes([region, grape])
+    const changed = (next: MenuSnapshot) => {
+      const { otherChanged, areas } = diffSnapshots(base(), next)
+      return { items: otherChanged.map(({ id }) => id), areas }
+    }
+
+    it('one that no item has is not a change, wherever it stands', () => {
+      const next = withAttributes([named(UNUSED, 'Реколта'), region, grape])
+      expect(next.snapshot.hash).toBe(base().snapshot.hash)
+    })
+
+    it('two swapping places, or one renamed, is one change beside the items', () => {
+      const swapped = withAttributes([grape, region])
+      expect(Object.values(swapped.field_types).map(({ label }) => label.bg_BG)).toEqual([
+        'Алкохолно съдържание',
+        'Сорт',
+        'Регион',
+      ])
+      expect(changed(swapped)).toEqual({ items: [], areas: ['tags'] })
+      expect(changed(withAttributes([named(REGION, 'Произход'), grape]))).toEqual({
+        items: [],
+        areas: ['tags'],
+      })
+    })
+
+    it('another value, or one guests stop seeing, is a change of the items that have it', () => {
+      expect(changed(withAttributes([region, grape], 'Сливен'))).toEqual({
+        items: [MERLOT],
+        areas: [],
+      })
+      expect(changed(withAttributes([named(REGION, 'Регион', false), grape]))).toEqual({
+        items: [MERLOT, NEGRONI],
+        areas: [],
+      })
     })
   })
 })

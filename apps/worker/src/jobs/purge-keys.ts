@@ -317,6 +317,10 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   'tables.tables_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'tags.tags_venue_fk': 'children first: erased by a step of the venue purge before the venue row',
+  'attributes.attributes_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'option_headings.option_headings_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
   'venue_roles.venue_roles_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'venue_slug_history.venue_slug_history_venue_fk':

@@ -4,9 +4,15 @@
 // allergens, diet, tags, and three folded lines. Every control writes into the panel's draft, and
 // one Save sends it. What belongs to one field (revert, keep or take the POS's, a disagreement, a
 // translation to review) stands beside that field.
-import type { Locale, LocalizedText, MeasurementUnit } from '@restro/core'
+import {
+  isAttributeKey,
+  type Locale,
+  type LocalizedText,
+  MAX_ATTRIBUTE_VALUE_LENGTH,
+  type MeasurementUnit,
+} from '@restro/core'
 import { CheckIcon, ChevronDownIcon, LockIcon, TriangleAlertIcon } from 'lucide-react'
-import { useLocale, useTranslations } from 'next-intl'
+import { useFormatter, useLocale, useTranslations } from 'next-intl'
 import { type ReactNode, useId } from 'react'
 
 import { Badge } from '@/components/ui/badge'
@@ -35,7 +41,7 @@ import { FieldEditor, FieldValueView } from '@/fields/registry'
 import { useTillLabel } from '@/fields/till-label'
 import { isAdminLocale, toDataLocale } from '@/i18n/locales'
 import { cn } from '@/lib/utils'
-import type { ItemSheetData, SheetField } from '@/server/item-sheet/types'
+import type { ItemSheetData, SheetAttribute, SheetField } from '@/server/item-sheet/types'
 
 import { useFieldMay } from './field-may'
 import {
@@ -56,21 +62,25 @@ import {
   shownText,
   shownValue,
   toggleConfirm,
+  unwrittenIn,
 } from './item-panel-draft'
 import { paymentChoiceOf } from './item-sheet-payment-mode'
 import { badgeProvenance, languageName } from './item-sheet-support'
 import { NameBeside } from './name-beside'
+import { TagGap } from './tag-gap'
 
-export type Fold = 'photo' | 'portion' | 'ordering' | 'note'
+export type Fold = 'photo' | 'portion' | 'attributes' | 'ordering' | 'note'
 
 /** The fold a field stands in, when it stands in one. */
-export const FOLD_OF: Readonly<Record<string, Fold>> = {
+const FOLD_OF: Readonly<Record<string, Fold>> = {
   portion: 'portion',
   abv: 'portion',
   order_mode: 'ordering',
   payment_mode: 'ordering',
   internal_note: 'note',
 }
+export const foldOf = (fieldKey: string): Fold | undefined =>
+  isAttributeKey(fieldKey) ? 'attributes' : FOLD_OF[fieldKey]
 
 export interface ItemPanelFieldsProps {
   data: ItemSheetData
@@ -821,6 +831,102 @@ function PortionAndAlcohol(props: Props & { open: boolean; onFold: (fold: Fold) 
   )
 }
 
+/** An item's text under one of the venue's attributes, in the language the panel shows. */
+function AttributeValue({
+  attribute,
+  field,
+  ...props
+}: Props & { attribute: SheetAttribute; field: SheetField }) {
+  const { data, draft, onDraft, readOnly, busy, languages, language } = props
+  const view = useTranslations('composer.tagsView')
+  const words = useTranslations('composer.attributes')
+  const format = useFormatter()
+  const uiLanguage = useLocale()
+  const id = useId()
+  const may = useFieldMay()
+  const { key, guestsSee, unnamedIn } = attribute
+  const label = useFieldLabel(field.definition)
+  const listed = (locales: readonly Locale[]) =>
+    format.list(
+      locales.map((locale) => languageName(locale, uiLanguage)),
+      { type: 'conjunction' },
+    )
+  const unwritten = unwrittenIn(data, draft, attribute)
+  const written = languages.some((locale) => shownText(data, draft, key, locale).trim() !== '')
+  return (
+    <div
+      className="grid min-w-0 gap-2"
+      data-panel-field={key}
+      data-testid="attribute-value"
+      data-field-key={key}
+      data-locale={language}
+    >
+      <label htmlFor={id} className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
+        {label}
+        {languages.length > 1 ? (
+          <span className="font-normal text-muted-foreground">
+            {` (${languageName(language, uiLanguage)})`}
+          </span>
+        ) : null}
+      </label>
+      <Textarea
+        id={id}
+        rows={1}
+        lang={language.split('_')[0]}
+        className={touch}
+        maxLength={MAX_ATTRIBUTE_VALUE_LENGTH}
+        value={shownText(data, draft, key, language)}
+        readOnly={readOnly || !may(key, language) || field.access.kind !== 'edit'}
+        disabled={busy}
+        aria-describedby={`${id}-said`}
+        // One line of text, however long: guests read it beside its name.
+        onChange={(event) =>
+          onDraft((current) =>
+            setText(data, current, key, language, event.target.value.replace(/\s*\n\s*/g, ' ')),
+          )
+        }
+      />
+      <div id={`${id}-said`} className="grid gap-2 text-xs empty:hidden">
+        {guestsSee ? null : <p className="text-muted-foreground">{words('staffSee')}</p>}
+        {unwritten.length > 0 ? (
+          <TagGap>{view('notTranslated', { languages: listed(unwritten) })}</TagGap>
+        ) : null}
+        {written && unnamedIn.length > 0 ? (
+          <TagGap>{words('notSeen', { languages: listed(unnamedIn) })}</TagGap>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+/** The venue's attributes (#1447), open from the start: a text in one is changed in three taps. */
+function Attributes(props: Props & { open: boolean; onFold: (fold: Fold) => void }) {
+  const { open, onFold, ...rest } = props
+  const { data, draft, language } = rest
+  const t = useTranslations('itemSheet.panel')
+  const words = useTranslations('composer.attributes')
+  if (data.attributes.length === 0) return null
+  const texts = data.attributes
+    .map(({ key }) => shownText(data, draft, key, language).trim())
+    .filter(Boolean)
+  return (
+    <Folded
+      fold="attributes"
+      title={words('title')}
+      summary={texts.join(', ') || t('notFilledIn')}
+      open={open}
+      onFold={onFold}
+    >
+      {data.attributes.map((attribute) => {
+        const field = fieldOf(data, attribute.key)
+        return field ? (
+          <AttributeValue key={attribute.key} {...rest} attribute={attribute} field={field} />
+        ) : null
+      })}
+    </Folded>
+  )
+}
+
 function Radios({
   legend,
   value,
@@ -1056,6 +1162,7 @@ export function ItemPanelFields({
       <Tags {...props} />
       <div className="min-w-0 border-b">
         <PortionAndAlcohol {...props} open={folds.has('portion')} onFold={onFold} />
+        <Attributes {...props} open={folds.has('attributes')} onFold={onFold} />
         <OrderingAndPaying {...props} open={folds.has('ordering')} onFold={onFold} />
         <InternalNote {...props} open={folds.has('note')} onFold={onFold} />
       </div>

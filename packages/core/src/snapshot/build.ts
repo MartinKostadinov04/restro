@@ -16,6 +16,12 @@
 // menu is left without a name. A tag keeps it too, and the shell then leaves the tag out (D220).
 
 import { ALLERGENS, DIETARY_LABELS } from '../allergens'
+import {
+  isAttributeKey,
+  isPublishedAttribute,
+  publishedAttributeKey,
+  withoutPlace,
+} from '../attributes'
 import type { DesignValues } from '../design/contract'
 import { DesignValuesSchema } from '../design/schema'
 import type { FieldDefinition } from '../field-definition'
@@ -214,6 +220,32 @@ export function snapshotContentHash(snapshot: Omit<MenuSnapshot, 'snapshot'>): s
   return sha256Hex(canonicalJson(content))
 }
 
+/**
+ * An older file as it may be served again (#1447): without the venue's attributes that guests no
+ * longer see, name and values. The file itself when it has none of them.
+ */
+export function withoutAttributes(
+  body: MenuSnapshot,
+  guestsSee: (attributeKey: string) => boolean,
+): MenuSnapshot {
+  const stays = (key: string) => !isPublishedAttribute(key) || guestsSee(withoutPlace(key))
+  const keep = <T>(fields: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(fields).filter(([key]) => stays(key)))
+  const records = [body.field_types, ...Object.values(body.items).map(({ fields }) => fields)]
+  if (records.every((fields) => Object.keys(fields).every(stays))) return body
+  const content = {
+    ...body,
+    field_types: keep(body.field_types),
+    items: Object.fromEntries(
+      Object.entries(body.items).map(([id, item]) => [id, { ...item, fields: keep(item.fields) }]),
+    ) as MenuSnapshot['items'],
+  }
+  return parseSnapshot({
+    ...content,
+    snapshot: { ...body.snapshot, hash: snapshotContentHash(content) },
+  })
+}
+
 /** The variant path a face loads: `/a/<as_ id>/w<width>.webp`. */
 export function assetVariantPath(assetId: AssetId, width: number): string {
   return `/a/${assetId}/w${width}.webp`
@@ -378,6 +410,8 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
       .sort(compareText)
     const custom: Record<string, FieldValue> = {}
     for (const def of customItemFields) {
+      // Guests read an attribute by its name, so one they have no name for says nothing (#1447).
+      if (isAttributeKey(def.key) && isEmptyValue(textGuestsSee(def.label, shown))) continue
       const value =
         def.type === 'localized_text'
           ? text('item', fields, def.key)
@@ -462,10 +496,33 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
 
   const fieldTypes: MenuSnapshot['field_types'] = {}
   for (const def of customItemFields) {
+    if (isAttributeKey(def.key)) continue
     fieldTypes[def.key] = {
       type: def.type as MenuSnapshot['field_types'][string]['type'],
       label: nameGuestsSee(def.label, shown),
       unit: def.unit ?? null,
+    }
+  }
+  // The venue's attributes (#1447), only those some item has: one nobody can read stays out of the
+  // file. A file keeps its keys in byte order, not the venue's, so each key starts with the
+  // attribute's place among them.
+  const onItems = Object.values(items)
+  const attributeKeys = new Map<string, string>()
+  for (const def of customItemFields) {
+    if (!isAttributeKey(def.key) || !onItems.some(({ fields }) => def.key in fields)) continue
+    const key = publishedAttributeKey(def.key, attributeKeys.size)
+    attributeKeys.set(def.key, key)
+    fieldTypes[key] = {
+      type: def.type as MenuSnapshot['field_types'][string]['type'],
+      label: textGuestsSee(def.label, shown),
+      unit: null,
+    }
+  }
+  if (attributeKeys.size > 0) {
+    for (const item of onItems) {
+      item.fields = Object.fromEntries(
+        Object.entries(item.fields).map(([key, value]) => [attributeKeys.get(key) ?? key, value]),
+      )
     }
   }
 

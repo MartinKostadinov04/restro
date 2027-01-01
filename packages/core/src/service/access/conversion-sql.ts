@@ -58,9 +58,10 @@ function condition(rule: TodayRule): string | null {
 /** The new permissions of a role, in the list's order, over `old.held`. */
 function newPermissions(): string {
   const byCondition = new Map<string, string[]>()
-  PERMISSION_KEYS.forEach((key, at) => {
-    const entry = PERMISSION_LIST[key]
-    const when = entry.since <= LIST_VERSION ? condition(entry.today) : null
+  // A permission added later stands anywhere in the list, so only the ones there then are counted.
+  const then = PERMISSION_KEYS.filter((key) => PERMISSION_LIST[key].since <= LIST_VERSION)
+  then.forEach((key, at) => {
+    const when = condition(PERMISSION_LIST[key].today)
     if (when === null) return
     byCondition.set(when, [...(byCondition.get(when) ?? []), `(${String(at)}, ${text(key)})`])
   })

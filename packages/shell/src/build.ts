@@ -8,6 +8,7 @@ import {
   BASIC_DESIGN_VALUES,
   DIETARY_LABELS,
   type DietaryLabel,
+  isPublishedAttribute,
   type LiveOverlay,
   type Locale,
   type MenuSnapshot,
@@ -232,15 +233,26 @@ function fieldContext(env: Env, unit: string | null) {
   }
 }
 
-/** R12: public custom fields in template order (the order of `field_types`), formatted per type. */
+/**
+ * R12: public custom fields, formatted per type: the fields every venue has in the order of
+ * `field_types`, then the venue's own attributes in its order, which their keys start with. An
+ * attribute shows only when both its name and the item's value are in the page's language (#1447);
+ * every other field falls back (R3).
+ */
 function extraFields(env: Env, item: MenuSnapshot['items'][string]): ViewExtraField[] {
   const out: ViewExtraField[] = []
-  for (const [key, definition] of Object.entries(env.snapshot.field_types)) {
+  const types = Object.entries(env.snapshot.field_types)
+  const fixed = types.filter(([key]) => !isPublishedAttribute(key))
+  const attributes = types.filter(([key]) => isPublishedAttribute(key))
+  attributes.sort(([a], [b]) => (a < b ? -1 : 1))
+  for (const [key, definition] of [...fixed, ...attributes]) {
     if (!has(item.fields, key)) continue
-    const label = pickText(definition.label, env.chain)
+    const chain = isPublishedAttribute(key) ? [env.locale] : env.chain
+    const label = pickText(definition.label, chain)
     if (label === null) continue
     const type: SnapshotFieldType = definition.type
-    const formatted = formatField(type, item.fields[key], fieldContext(env, definition.unit))
+    const context = { ...fieldContext(env, definition.unit), chain }
+    const formatted = formatField(type, item.fields[key], context)
     if (formatted === null) continue
     out.push({ key, type, label, text: formatted.text, lang: formatted.lang })
   }

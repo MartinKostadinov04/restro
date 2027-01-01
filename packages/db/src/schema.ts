@@ -1817,6 +1817,85 @@ export const tags = restro.table(
   ],
 )
 
+// --- Attributes (#1447) -------------------------------------------------------------------------
+// What a venue says about its items beyond the fields every venue has ("Region", "Supplier"). An
+// item holds its text in `field_values` under the attribute's key, written through apply(); this
+// table says which keys the venue has. Like `tags`: a side table, tenant-scoped, written only by
+// `@restro/core/apply`, and never deleted by the app.
+
+/** One attribute of a venue: its names, its order and who sees it. */
+export const attributes = restro.table(
+  'attributes',
+  {
+    /**
+     * The field key its values are stored under. Made at random and never changed, so a name can
+     * change freely and the key says nothing about it.
+     */
+    key: text('key').notNull(),
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    venueId: text('venue_id').notNull(),
+    /** `LocalizedText`: the name per language (core validates the languages). */
+    label: jsonb('label').$type<Record<string, string>>().notNull(),
+    /** False: only staff see it, and neither its name nor a value is ever published. */
+    guestsSee: boolean('guests_see').notNull(),
+    /** Order among the venue's attributes: a fractional key compared by byte order. */
+    sortKey: byteOrderText('sort_key').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Kept current by the `attributes_touch_updated_at` trigger. */
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // Per organisation, not per venue: two venues can share an item, and their values must not meet.
+    primaryKey({ name: 'attributes_pkey', columns: [t.tenantId, t.key] }),
+    foreignKey({
+      name: 'attributes_venue_fk',
+      columns: [t.tenantId, t.venueId],
+      foreignColumns: [venues.tenantId, venues.id],
+    }),
+    index('attributes_venue_id_idx').on(t.venueId, t.sortKey),
+    check('attributes_key_format', sql`${t.key} ~ '^attr_[0-9a-z]{24}$'`),
+    check(
+      'attributes_label_object',
+      sql`jsonb_typeof(${t.label}) = 'object' and ${t.label} <> '{}'::jsonb`,
+    ),
+    check('attributes_sort_key_format', sql`${t.sortKey} ~ '^[A-Za-z][0-9A-Za-z]*$'`),
+  ],
+)
+
+/**
+ * A venue's translations of one heading of options its POS sends ("Extras"), kept by the POS's own
+ * words, so one translation serves every item that has the heading, later ones too. The POS changing
+ * the words makes another heading.
+ */
+export const optionHeadings = restro.table(
+  'option_headings',
+  {
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    venueId: text('venue_id').notNull(),
+    /** The heading as the POS writes it. */
+    words: text('words').notNull(),
+    /** `LocalizedText`: the translations; empty once the last one is taken away. */
+    label: jsonb('label').$type<Record<string, string>>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Kept current by the `option_headings_touch_updated_at` trigger. */
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'option_headings_pkey', columns: [t.venueId, t.words] }),
+    foreignKey({
+      name: 'option_headings_venue_fk',
+      columns: [t.tenantId, t.venueId],
+      foreignColumns: [venues.tenantId, venues.id],
+    }),
+    check('option_headings_words_length', sql`length(${t.words}) between 1 and 500`),
+    check('option_headings_label_object', sql`jsonb_typeof(${t.label}) = 'object'`),
+  ],
+)
+
 /**
  * An organisation's saved Styles (D129, My styles; migration 0053): a named set of design choices
  * the owner keeps and applies at any venue of the organisation. The row is the organisation's, not

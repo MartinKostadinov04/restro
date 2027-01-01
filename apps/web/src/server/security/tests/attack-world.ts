@@ -14,7 +14,13 @@ import {
   serviceDate,
   styleValuesOf,
 } from '@restro/core'
-import { createArea, createIntegration, createTable, startEnrichmentRun } from '@restro/core/apply'
+import {
+  createArea,
+  createIntegration,
+  createTable,
+  findOrCreateAttribute,
+  startEnrichmentRun,
+} from '@restro/core/apply'
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
@@ -41,6 +47,8 @@ export interface SeededVenue {
   readonly section: string
   readonly item: string
   readonly tag: string
+  /** An attribute of the venue's own, staff's alone, named after the marker (#1447). */
+  readonly attribute: string
   readonly area: string
   readonly table: string
   readonly table2: string
@@ -102,7 +110,7 @@ export function idsOf(org: SeededOrg): string[] {
   const ids = [org.tenantId, org.integration, org.asset, org.readyAsset, org.styleId]
   for (const venue of org.venues) {
     for (const value of Object.values(venue)) {
-      if (/^[a-z]{2}_/.test(value)) ids.push(value)
+      if (/^(?:[a-z]{2}|attr)_/.test(value)) ids.push(value)
     }
   }
   return ids
@@ -167,6 +175,12 @@ async function seedVenue(
   })
   if (!tagDone.ok) throw new Error(`tag refused: ${JSON.stringify(tagDone)}`)
   asked.person = null
+  const attribute = await findOrCreateAttribute(app, seedAuthority(tenantId), {
+    venueId: venue.id,
+    label: { bg_BG: `${marker} attribute` },
+    guestsSee: false,
+  })
+  if (!attribute.ok) throw new Error(`attribute refused: ${JSON.stringify(attribute)}`)
 
   const area = await createArea(app, seedAuthority(tenantId), venue.id, `${marker} hall`)
   if (!area.ok) throw new Error('area refused')
@@ -428,6 +442,7 @@ async function seedVenue(
     section,
     item,
     tag,
+    attribute: attribute.attribute.key,
     area: area.area.id,
     table,
     table2,
@@ -699,7 +714,7 @@ export async function removeOrgs(owner: pg.Pool, orgs: readonly SeededOrg[]): Pr
 
 /** Every id a venue holds. */
 export function idsOfVenue(venue: SeededVenue): string[] {
-  return Object.values(venue).filter((value) => /^[a-z]{2}_/.test(value))
+  return Object.values(venue).filter((value) => /^(?:[a-z]{2}|attr)_/.test(value))
 }
 
 /** Every row of `tenantId` whose `actor` is `actor`, as `table: row`. */

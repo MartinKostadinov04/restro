@@ -47,6 +47,7 @@ export function NamesPanel({
   saved = { own: values, pos: posNames },
   hints,
   focusLocale,
+  maxLength = 120,
   onSave,
   onClose,
 }: {
@@ -64,6 +65,8 @@ export function NamesPanel({
   hints?: NameHints
   /** The language whose field has the focus as the panel opens. */
   focusLocale?: Locale
+  /** Most characters a name may have. */
+  maxLength?: number
   /**
    * Saves the languages typed over; true when it did. `loaded` is what the fields were typed
    * over; `onStale` is called where that changed meanwhile and nothing was saved (#1370).
@@ -267,7 +270,7 @@ export function NamesPanel({
                 }}
                 lang={locale.split('_')[0]}
                 autoComplete="off"
-                maxLength={120}
+                maxLength={maxLength}
                 required={holdsMain && locale === main}
                 pattern={holdsMain && locale === main ? '.*\\S.*' : undefined}
                 className="phone:min-h-11"

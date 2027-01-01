@@ -12,6 +12,7 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority, seedCan } from '../access/seed-authority'
 
+import { newAttributeKey } from '../attributes'
 import { type ChangeSet, tillSource } from '../change-set'
 import { newId } from '../ids'
 import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
@@ -703,6 +704,39 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         'restoreTag',
         (venueId) =>
           applyEntry.restoreTag(app, seedAuthority(tenant), { venueId, id: newId('tg') }),
+        'venue_archived',
+        'unknown_venue',
+      ],
+      [
+        'findOrCreateAttribute',
+        (venueId) =>
+          applyEntry.findOrCreateAttribute(app, seedAuthority(tenant), {
+            venueId,
+            label: { bg_BG: 'Регион' },
+            guestsSee: true,
+          }),
+        'venue_archived',
+        'unknown_venue',
+      ],
+      [
+        'updateAttribute',
+        (venueId) =>
+          applyEntry.updateAttribute(app, seedAuthority(tenant), {
+            venueId,
+            key: newAttributeKey(),
+            guestsSee: true,
+          }),
+        'venue_archived',
+        'unknown_venue',
+      ],
+      [
+        'moveAttribute',
+        (venueId) =>
+          applyEntry.moveAttribute(app, seedAuthority(tenant), {
+            venueId,
+            key: newAttributeKey(),
+            position: 'end',
+          }),
         'venue_archived',
         'unknown_venue',
       ],

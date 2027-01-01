@@ -23,7 +23,7 @@ import fc from 'fast-check'
 import pg from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { shippedRole } from '../../access'
+import { PERMISSION_LIST, shippedRole } from '../../access'
 import { appDatabaseUrl, hasDatabase } from '../../apply/test-database'
 import {
   DEFAULT_ROLE_PERMISSIONS,
@@ -468,7 +468,10 @@ describe.skipIf(!hasDatabase)('the conversion of the roles', () => {
             tenant_id: tenant,
             kind,
             name: shippedRole(kind).name,
-            permissions: [...shippedRole(kind).permissions],
+            // The list as it was on the day: a permission added later comes with its own migration.
+            permissions: shippedRole(kind).permissions.filter(
+              (key) => PERMISSION_LIST[key].since === 1,
+            ),
             edited_at: null,
             source: 'restro',
             actor: 'system',
