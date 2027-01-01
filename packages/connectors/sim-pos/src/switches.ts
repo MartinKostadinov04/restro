@@ -59,6 +59,12 @@ export interface SimSwitches {
   readonly oneLoginPerBar: boolean
   /** Q31, Q13. On: a row may carry a note and options, and they print on the ticket. */
   readonly notesReachTicket: boolean
+  /**
+   * Q43, as D222 point 5 sharpens it (#1482). On: an outside app asks what named articles and
+   * options cost now. Q43 asks whether prices change with the hour; no listed question asks for
+   * the read itself, and no POS has confirmed it.
+   */
+  readonly readsCurrentPrices: boolean
   /** Q24. On: today's closed bills of a table can be read. */
   readonly readClosedBills: boolean
   /** Q4, Q26, Q36. On: an outside app closes a bill with a payment of a chosen type. */
@@ -144,6 +150,7 @@ export const CAUTIOUS: SimSwitches = Object.freeze({
   readsTableBar: false,
   oneLoginPerBar: true,
   notesReachTicket: false,
+  readsCurrentPrices: false,
   readClosedBills: false,
   closeWithPaymentType: false,
   closeRefusesChangedBill: false,
@@ -237,6 +244,7 @@ export function capabilitiesOf(switches: SimSwitches): ServiceCapabilities {
     severalBillsPerTable: several,
     firstItemsOpenBill: switches.firstItemsOpenBill,
     readClosedBills: switches.readClosedBills,
+    currentPrices: switches.readsCurrentPrices,
     notesReachTicket: switches.notesReachTicket,
     receiptNumberOnClose: switches.receiptNumberOnClose,
     electronicReceipt: switches.electronicReceipt,

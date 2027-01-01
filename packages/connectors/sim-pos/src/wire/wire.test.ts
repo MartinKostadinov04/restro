@@ -46,7 +46,7 @@ describe('the wire', () => {
   })
 
   it('answers 404 for a path the POS does not have and 400 for a malformed body', async () => {
-    expect((await serveWire(engineOf(), get('/api/prices'))).status).toBe(404)
+    expect((await serveWire(engineOf(), get('/api/no-such-path'))).status).toBe(404)
     const bad = await serveWire(engineOf(), {
       method: 'POST',
       url: `${BASE}/api/tables/30007/rows`,

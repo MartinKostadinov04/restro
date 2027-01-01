@@ -514,6 +514,30 @@ describe('the services client', () => {
     await other.tick()
     expect(other.client.getState().sentOrders).toMatchObject([{ id: sentId, mine: false }])
   })
+
+  it('passes on the prices the POS gave for an order that ended Not sent (#1482)', async () => {
+    const priceChanges = [{ itemId: ITEM, optionIds: [], oldMinor: 1_200, newMinor: 1_350 }]
+    const { client, tick } = harness(() =>
+      json(200, {
+        ...tableState(2),
+        sentOrders: [
+          {
+            id: newId('so'),
+            state: 'not_sent',
+            reason: 'price_changed',
+            ref: 'K7Q',
+            lines: [{ itemId: ITEM, optionIds: [], qty: 2 }],
+            sentAgoSeconds: 30,
+            sentClock: '19:42',
+            priceChanges,
+          },
+        ],
+      }),
+    )
+    client.start()
+    await tick()
+    expect(client.getState().sentOrders).toMatchObject([{ reason: 'price_changed', priceChanges }])
+  })
 })
 
 /** A tab's session storage in a map. */

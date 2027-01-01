@@ -6,6 +6,10 @@ import { posRef } from '../pos-ref'
 import type { PayAndCloseResult } from '../schemas'
 import {
   capabilitiesCheck,
+  currentPricesCheck,
+  currentPricesFailedPartCheck,
+  currentPricesTimeoutCheck,
+  currentPricesUnknownItemCheck,
   floorCheck,
   floorFailedPartCheck,
   probeAnswersWithoutWritingCheck,
@@ -24,6 +28,7 @@ import {
   writeTimeoutCheck,
 } from './checks-write'
 import { posIdLeaks, waiterActionProblems } from './guard'
+import { KIT_TIMINGS } from './harness'
 import { serviceConnectorSuite } from './suite'
 import {
   TOY_CAPABILITIES,
@@ -41,6 +46,9 @@ const ONE_BILL: ServiceCapabilities = {
   billOpeningTime: true,
   moveLinesToTable: true,
 }
+
+/** The POS answers what a few items cost now (D222 point 5, #1482). */
+const READS_PRICES: ServiceCapabilities = { ...TOY_CAPABILITIES, currentPrices: true }
 
 /** Bills split on their table and closed with a payment type, the tip as one line (D127). */
 const TIP_ON_CLOSE: ServiceCapabilities = {
@@ -67,6 +75,9 @@ serviceConnectorSuite(
     (pos) => toyConnector(pos, ONE_BILL),
     'toy with one bill per table and a payment table, no first items, no staff bills',
   ),
+)
+serviceConnectorSuite(
+  toyHarness((pos) => toyConnector(pos, READS_PRICES), 'toy that reads current prices'),
 )
 serviceConnectorSuite(
   toyHarness((pos) => toyConnector(pos, TIP_ON_CLOSE), 'toy recording a tip on close'),
@@ -243,6 +254,70 @@ describe('the kit catches a connector that is wrong', () => {
     expect(await capabilitiesCheck(harness)).toContain(
       'readAvailability is offered but itemAvailability is not declared',
     )
+  })
+
+  it('current prices offered without being declared, or declared and missing', async () => {
+    const offered = variant(() => ({
+      async readCurrentPrices() {
+        return { complete: true, value: { items: [], options: [] } }
+      },
+    }))
+    expect(await capabilitiesCheck(offered)).toContain(
+      'readCurrentPrices is offered but currentPrices is not declared',
+    )
+    const missing = variant(() => ({ capabilities: READS_PRICES }))
+    expect(await capabilitiesCheck(missing)).toContain(
+      'currentPrices is declared but readCurrentPrices is missing',
+    )
+  })
+
+  describe('a current-prices read that', () => {
+    const answering = (read: NonNullable<ServiceConnector['readCurrentPrices']>) =>
+      toyHarness((pos) => ({ ...toyConnector(pos, READS_PRICES), readCurrentPrices: read }))
+
+    it('answers fewer than it was asked', async () => {
+      const harness = answering(async (_ctx, asked) => ({
+        complete: true,
+        value: { items: asked.items.map((item) => ({ item, priceMinor: 450 })), options: [] },
+      }))
+      expect((await currentPricesCheck(harness)).join()).toContain('the POS holds')
+    })
+
+    it('guesses the price of an item the POS does not know', async () => {
+      const harness = answering(async (_ctx, asked) => ({
+        complete: true,
+        value: {
+          items: asked.items.map((item) => ({ item, priceMinor: 0 })),
+          options: asked.options.map((option) => ({ option, priceMinor: 0 })),
+        },
+      }))
+      expect(await currentPricesUnknownItemCheck(harness)).toContain(
+        'prices of an item the POS does not know came back complete',
+      )
+    })
+
+    it('calls a failed page complete', async () => {
+      const harness = toyHarness((pos) => ({
+        ...toyConnector(pos, READS_PRICES),
+        async readCurrentPrices() {
+          await pos.call('prices.page', false, () => true).catch(() => null)
+          return { complete: true, value: { items: [], options: [] } }
+        },
+      }))
+      expect(await currentPricesFailedPartCheck(harness)).toContain(
+        'a prices read whose call 1 of 1 failed came back complete',
+      )
+    })
+
+    it('ignores the read timeout', async () => {
+      const harness = answering(async () => {
+        await new Promise((resolve) => setTimeout(resolve, KIT_TIMINGS.readTimeoutMs * 7))
+        return { complete: false, reason: 'late' }
+      })
+      expect((await currentPricesTimeoutCheck(harness)).join()).toContain(
+        'it ignores the read timeout',
+      )
+    })
   })
 
   it('a sent order on a staff bill where the capability is not declared', async () => {

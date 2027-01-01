@@ -6,7 +6,13 @@
 // `order.restore` and `order.send`. No local success: nothing is drawn that the host's state does
 // not hold, and a Send is pending, then whatever the host says.
 
-import { ANSWER_LOST_CODE, type CommandResult, stringsFor, type ViewModel } from '@restro/shell'
+import {
+  ANSWER_LOST_CODE,
+  type CommandResult,
+  type SentOrderView,
+  stringsFor,
+  type ViewModel,
+} from '@restro/shell'
 import { fixture } from '@restro/shell/testing'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1377,6 +1383,70 @@ describe('the price popup (D222)', () => {
     fireEvent.click(sendButton(sheet))
     await waitFor(() => expect(host.of('order.send')).toHaveLength(2))
     expect(within(sheet).queryByRole('alert')).toBeNull()
+  })
+
+  // The POS itself was asked right before the order went in (#1482): the Send was accepted, and the
+  // sent order ended Not sent with the prices the POS gave.
+  const endedAtPos = (
+    id: string,
+    priceChanges: NonNullable<SentOrderView['priceChanges']>,
+    options: { mine?: boolean } = {},
+  ): SentOrderView => ({
+    ...sentOrderOf(id, 'not_sent', [{ item: hummus, qty: 1 }], {
+      reason: 'price_changed',
+      minutesAgo: 0,
+    }),
+    mine: options.mine ?? true,
+    priceChanges,
+  })
+
+  it('asks when the POS gave a new price after the Send was accepted (#1482)', async () => {
+    const host = orderHost({ order: orderOf([orderLine(hummus)]) })
+    const face = drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
+    await act(async () => host.of('order.send')[0]?.answer())
+    face.update({
+      order: orderOf([]),
+      sentOrders: [sentOrderOf('so_1', 'sending', [{ item: hummus, qty: 1 }])],
+    })
+    expect(popupOf(sheet)).toBeNull()
+    const ended = [endedAtPos('so_1', [changed(hummus, 700, 850)])]
+    face.update({ order: orderOf([orderLine(hummus)]), sentOrders: ended })
+    expect(popup(sheet).textContent).toContain('Hummus: €7.00 → €8.50')
+
+    fireEvent.click(button(popup(sheet), 'Send at the new price'))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(2))
+    expect(host.of('order.send')[1]?.command.lines[0]?.seenUnitMinor).toBe(850)
+    // The same ended order is asked about once, however often the host tells it again.
+    await act(async () => host.of('order.send')[1]?.answer())
+    face.update({ sentOrders: [...ended] })
+    expect(popupOf(sheet)).toBeNull()
+  })
+
+  it('opens the order for the question when the guest had closed it (#1482)', () => {
+    const host = orderHost({ order: orderOf([]) })
+    const face = drawFace(host)
+    expect(screen.queryByRole('dialog', { name: 'Your bag' })).toBeNull()
+    face.update({
+      order: orderOf([orderLine(hummus)]),
+      sentOrders: [endedAtPos('so_1', [changed(hummus, 700, 650)])],
+    })
+    expect(popup(screen.getByRole('dialog', { name: 'Your bag' })).textContent).toContain(
+      'Hummus: €7.00 → €6.50',
+    )
+  })
+
+  it('asks nothing on a phone that did not send the order (#1482)', () => {
+    const host = orderHost({ order: orderOf([]) })
+    const face = drawFace(host)
+    face.update({
+      order: orderOf([orderLine(hummus)]),
+      sentOrders: [endedAtPos('so_1', [changed(hummus, 700, 850)], { mine: false })],
+    })
+    expect(screen.queryByRole('dialog', { name: 'Your bag' })).toBeNull()
+    expect(popupOf(openBag())).toBeNull()
   })
 
   it('still says "Send another" was the answer after the price is confirmed', async () => {

@@ -17,7 +17,7 @@ import { hashTableCode } from '../qr'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
-import { paymentWorkerJob } from './guest'
+import { paymentWorkerJob, projectGuestState } from './guest'
 import { payFirstPossibleAt } from './pay-first'
 import { DEFAULT_ROLE_PERMISSIONS } from './permissions'
 import { readTableState } from './read'
@@ -687,6 +687,125 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
       }),
     ).toMatchObject({ status: 'accepted', details: { state: 'released' } })
     expect(await orderLines()).toEqual([['gin', 2, null]])
+  })
+
+  describe('a price the POS changed before the order went in (#1482, D222)', () => {
+    const change = { itemId: gin, optionIds: [], oldMinor: 700, newMinor: 800 }
+    const pricesChanged = (id: string, more: Record<string, unknown> = {}) =>
+      step({ type: 'payment.prices_changed', paymentId: id, priceChanges: [change], ...more })
+    const told = async () => {
+      const read = await readTableState(world.app, {
+        tenantId: world.tenantId,
+        tableId,
+        tableCodeHash: codeHash,
+      })
+      if (read === null || read.unchanged) throw new Error('no state')
+      return projectGuestState(read, 'order').sentOrders
+    }
+    /** The payment priced: no hold was asked for yet. */
+    async function priced(): Promise<string> {
+      const id = await split()
+      expect(
+        await step({
+          type: 'payment.price',
+          paymentId: id,
+          lines: [],
+          providerMinimumMinor: 50,
+          tipAllowed: false,
+        }),
+      ).toMatchObject({ details: { state: 'priced' } })
+      return id
+    }
+
+    it('before the hold: the payment ends, the lines are free, the guest is told old and new', async () => {
+      const id = await priced()
+      expect(await pricesChanged(id)).toMatchObject({
+        status: 'accepted',
+        details: { state: 'released', changed: true },
+      })
+      expect(await payment(id)).toMatchObject({ state: 'released', reason: 'price_changed' })
+      const sentOrderId = (await payment(id))?.sent_order_id
+      expect(await sentOrder(sentOrderId)).toMatchObject({
+        state: 'not_sent',
+        reason: 'price_changed',
+        // What the guest agreed to stays as it was: the new price is only kept beside it.
+        total_minor: '1400',
+      })
+      expect(await orderLines()).toEqual([['gin', 2, null]])
+      expect((await told()).find((one) => one.id === sentOrderId)).toMatchObject({
+        state: 'not_sent',
+        reason: 'price_changed',
+        priceChanges: [change],
+      })
+      // A job that runs again changes nothing.
+      expect(await pricesChanged(id)).toMatchObject({
+        details: { state: 'released', changed: false },
+      })
+    })
+
+    it('after the hold: cancelled first, and the guest is asked once the hold is let go', async () => {
+      const id = await split()
+      await queued(id)
+      expect(await pricesChanged(id)).toMatchObject({
+        details: { state: 'cancelling', changed: true },
+      })
+      const sentOrderId = (await payment(id))?.sent_order_id
+      expect(await payment(id)).toMatchObject({ state: 'cancelling', reason: 'price_changed' })
+      expect(await orderLines()).toEqual([['gin', 2, id]])
+      expect((await told()).filter((one) => one.id === sentOrderId)).toEqual([])
+      expect(await pricesChanged(id)).toMatchObject({
+        details: { state: 'cancelling', changed: false },
+      })
+      expect(
+        await step({
+          type: 'payment.settle',
+          paymentId: id,
+          from: 'cancelling',
+          reason: 'cancelled',
+        }),
+      ).toMatchObject({ details: { state: 'released' } })
+      expect(await sentOrder(sentOrderId)).toMatchObject({
+        state: 'not_sent',
+        reason: 'price_changed',
+      })
+      expect(await orderLines()).toEqual([['gin', 2, null]])
+      expect((await told()).find((one) => one.id === sentOrderId)).toMatchObject({
+        priceChanges: [change],
+      })
+    })
+
+    it('changes nothing once a hold was asked for', async () => {
+      const asked = await priced()
+      await recordStep(asked, 'createHold', 'attempting')
+      expect(await pricesChanged(asked)).toMatchObject({
+        details: { state: 'priced', changed: false },
+      })
+      expect(await orderLines()).toEqual([['gin', 2, asked]])
+    })
+
+    it('changes nothing once the order may be on the POS', async () => {
+      const id = await split()
+      await queued(id)
+      await recordStep(id, 'addLines', 'attempting')
+      expect(await pricesChanged(id)).toMatchObject({
+        details: { state: 'queued', changed: false },
+      })
+      await recordStep(id, 'addLines', 'unknown')
+      expect(await pricesChanged(id)).toMatchObject({
+        details: { state: 'queued', changed: false },
+      })
+      expect(await sentOrder((await payment(id))?.sent_order_id)).toMatchObject({
+        state: 'waiting',
+      })
+    })
+
+    it('takes no answer without a changed line', async () => {
+      const id = await priced()
+      expect(await pricesChanged(id, { priceChanges: [] })).toMatchObject({
+        status: 'refused',
+        code: 'invalid_command',
+      })
+    })
   })
 
   it('once entered, the sent order is Added and leaves the order; a lower POS total is captured', async () => {

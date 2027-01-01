@@ -27,7 +27,7 @@ import type { DbPool } from '@restro/db'
 import { SONG_API_MAX_BYTES } from '@restro/shell'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-
+import { openHoursAround } from '../../../../../packages/core/src/testing/open-hours'
 import { getPool } from '../db'
 import { VolumeLimiter } from '../guard/network-volume'
 import {
@@ -115,6 +115,12 @@ interface Phone {
   readonly venueId: string
   readonly value: string
 }
+
+/**
+ * The day end of the file's venues, chosen once: well away from the clock the file starts at, so a
+ * night does not end under a test (#1495).
+ */
+const DAY_ENDS_AT = openHoursAround(new Date(), 'Europe/Sofia').serviceDayEndsAt
 
 describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_app)', () => {
   let owner: pg.Pool
@@ -251,14 +257,17 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
     return { status: response.status, text, body: JSON.parse(text) as unknown, response }
   }
 
-  /** A venue that takes song requests at a price, with a night whose door is open. */
+  /**
+   * A venue that takes song requests at a price, with a night whose door is open. Its service day
+   * ends well away from the clock, so the night does not end under the test (#1495).
+   */
   async function openSongs(org: SeededOrg, at: SeededVenue): Promise<void> {
     await owner.query(
       `update restro.venues
-          set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{modules}',
+          set service_day_ends_at = $2, settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{modules}',
                 '{"ordering": true, "reservations": true, "song_requests": true}'::jsonb)
         where id = $1`,
-      [at.id],
+      [at.id, DAY_ENDS_AT],
     )
     await owner.query(
       `insert into restro.song_settings

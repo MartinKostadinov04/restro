@@ -13,6 +13,7 @@ import {
   lineKey,
   NO_NEWER_PRICES,
   needsChoices,
+  newPricesToAsk,
   orderLines,
   resolveBag,
   selectedOptionIds,
@@ -21,7 +22,7 @@ import {
   toggleOption,
 } from './bag'
 import { buildViewModel } from './build'
-import { SERVICE_LIMITS } from './services'
+import { type PaymentView, SERVICE_LIMITS, type SentOrderView } from './services'
 import type { ViewItem, ViewModel, ViewModifierGroup } from './view-model'
 
 const en = (text: string) => ({ en_US: text })
@@ -618,5 +619,61 @@ describe('a line that can no longer be ordered', () => {
 
   it('cannot be sent when the bag is empty', () => {
     expect(resolveBag(view, []).canSend).toBe(false)
+  })
+})
+
+describe('the orders the POS gave a new price for (#1482)', () => {
+  const sent = (id: string, changes: Partial<SentOrderView> = {}): SentOrderView => ({
+    id,
+    state: 'not_sent',
+    reason: 'price_changed',
+    ref: 'K7Q',
+    lines: [],
+    sentAt: 0,
+    sentClock: '19:42',
+    mine: true,
+    priceChanges: [{ itemId: nd(1), optionIds: [], oldMinor: 700, newMinor: 850 }],
+    ...changes,
+  })
+  const payment = (changes: Partial<PaymentView> = {}): PaymentView => ({
+    id: 'py_1',
+    mode: 'pay_first',
+    number: 'K7Q4M',
+    state: 'released',
+    reason: 'price_changed',
+    currency: 'EUR',
+    amountMinor: 700,
+    tipMinor: 0,
+    lines: [],
+    paidAt: null,
+    taken: false,
+    receiptEmailed: null,
+    receiptEmail: null,
+    timeZone: 'Europe/Sofia',
+    form: null,
+    ...changes,
+  })
+  const asked = (...args: Parameters<typeof newPricesToAsk>) =>
+    newPricesToAsk(...args).map((order) => order.id)
+
+  it("asks about this phone's newest order only", () => {
+    expect(asked([sent('so_other', { mine: false }), sent('so_2'), sent('so_1')])).toEqual(['so_2'])
+    const added = sent('so_2', { state: 'added', reason: null, priceChanges: undefined })
+    expect(asked([added, sent('so_1')])).toEqual([])
+  })
+
+  it('asks nothing of an order that ended for another reason, or of none', () => {
+    expect(asked([sent('so_1', { reason: 'item_unavailable', priceChanges: undefined })])).toEqual(
+      [],
+    )
+    expect(asked()).toEqual([])
+  })
+
+  it('takes the order its own ended payment was for, beside the one on the bill', () => {
+    const orders = [sent('so_paid', { mine: false }), sent('so_bill')]
+    expect(asked(orders, payment())).toEqual(['so_bill', 'so_paid'])
+    expect(asked(orders, payment({ state: 'cancelling' }))).toEqual(['so_bill'])
+    expect(asked(orders, payment({ reason: 'expired' }))).toEqual(['so_bill'])
+    expect(asked(orders, null)).toEqual(['so_bill'])
   })
 })

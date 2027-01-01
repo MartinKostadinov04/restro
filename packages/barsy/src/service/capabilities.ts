@@ -44,7 +44,9 @@ export const BARSY_SERVICE_CAPABILITIES: ServiceCapabilities = {
   //   emptiedBillClosesItself, closeEmptyBill (D221): what becomes of a bill whose last line moved
   //     off, and whether the API closes a bill with nothing on it, has not been asked of Lukanet;
   //   closeRefusesChangedBill (D221): whether Accounts_close refuses a bill that changed since it
-  //     was read has not been asked either. Unknown is the safe side: neither, and no.
+  //     was read has not been asked either. Unknown is the safe side: neither, and no;
+  //   currentPrices (D222 point 5, #1482): the documents name the filter search_article_ids and the
+  //     field current_price, not checked for this use: whether it is the price a bill would get now.
   // closeWithSeveralPayments (D160 §3): Accounts_close takes several payments, each with its
   // ref_num, and payments_history reads them back (methods/accounts/close.html, get.html); whether
   // several card payments print on one fiscal receipt, all or none, is not stated (S1–S5 of the

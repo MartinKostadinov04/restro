@@ -38,6 +38,13 @@ export type SimCall =
   | { readonly method: 'listTables'; readonly page: number }
   | { readonly method: 'listBars'; readonly page: number }
   | {
+      /** What the named articles and options cost now (`readsCurrentPrices`, Q43). */
+      readonly method: 'listPrices'
+      readonly articles: readonly string[]
+      readonly options: readonly string[]
+      readonly page: number
+    }
+  | {
       readonly method: 'listBills'
       readonly table: string
       readonly state: 'open' | 'closed'
@@ -113,6 +120,7 @@ export const READ_METHODS: ReadonlySet<SimMethod> = new Set<SimMethod>([
   'ping',
   'listTables',
   'listBars',
+  'listPrices',
   'listBills',
   'listOpenBills',
   'listRows',

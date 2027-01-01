@@ -72,7 +72,7 @@ import {
 } from '@restro/sim-pay'
 import pg from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-
+import { openHoursAround } from '../../../packages/core/src/testing/open-hours'
 import { deliverAlerts } from '../src/alerts/deliver'
 import type { TelegramClient } from '../src/alerts/telegram'
 import { PaymentBreakers } from '../src/jobs/payment-breaker'
@@ -103,6 +103,12 @@ import { STOPPED_BY, stopCauses } from './stop-cause'
 import { watchedProvider } from './watched-provider'
 
 allowSlowSetup()
+
+/**
+ * The day end of the file's venues, chosen once: well away from the clock the file starts at, so a
+ * night does not end under a test (#1495).
+ */
+const DAY_ENDS_AT = openHoursAround(new Date(), 'Europe/Sofia').serviceDayEndsAt
 
 /** What one request costs: 5.00 in the venue's currency, as an integer (rule 8). */
 const PRICE_MINOR = 500
@@ -337,6 +343,10 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
                'restro', 'system', 'test-seed')`,
       [tenantId, venueId, SIM_PAY_KIND, accountRef],
     )
+    await query('update restro.venues set service_day_ends_at = $2 where id = $1', [
+      venueId,
+      DAY_ENDS_AT,
+    ])
     // A venue starts with no access to song requests (D155, D210): it is given, then switched on.
     await prepareOpenedModules(pool, tenantId, { venueId, opened: { song_requests: true } })
     await prepareModules(pool, tenantId, { venueId, modules: { song_requests: true } })

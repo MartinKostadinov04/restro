@@ -1046,6 +1046,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
           sentClock: sent.sentClock,
           mine: mine.has(sent.id),
           ...(sent.unpaid === true ? { unpaid: true as const } : {}),
+          ...(sent.priceChanges === undefined ? {} : { priceChanges: sent.priceChanges }),
         }),
       ),
       location:

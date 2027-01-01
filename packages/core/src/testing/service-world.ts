@@ -56,7 +56,8 @@ export interface ServiceWorld {
   /**
    * Gives the venue hours that hold `now`, on every weekday (`openHoursAround`): its phones can
    * order. A venue starts with none, which is closed (#1338). A test with a clock of its own names
-   * its instant.
+   * its instant. Left out, `now` is when the world was made, so a file's day end is chosen once
+   * and does not move when a later call comes after 07:00 (#1495).
    */
   openAroundTheClock(now?: Date): Promise<void>
   /** Opens a sitting on the table (what `table.open` will do) and returns its id. */
@@ -89,8 +90,16 @@ export interface ServiceWorld {
   close(): Promise<void>
 }
 
-/** Builds a world named `name` (used in the venue's slug and the pool's application name). */
-export async function openServiceWorld(name: string): Promise<ServiceWorld> {
+/**
+ * Builds a world named `name` (used in the venue's slug and the pool's application name). Its
+ * service day ends at 07:00, or at 12:00 when it is made between 04:00 and 07:00: a night or a
+ * sitting opened at the real time must not end under the test (#1495). A file whose tests name
+ * their own instants passes `dayEndsAt` instead.
+ */
+export async function openServiceWorld(
+  name: string,
+  options: { readonly dayEndsAt?: string } = {},
+): Promise<ServiceWorld> {
   const owner = openOwnerPool()
   const app = createPool(appDatabaseUrl(), { applicationName: `restro-core-${name}-tests` })
   const tenantId = newId('tn')
@@ -122,7 +131,12 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
     tables.push(table.table.id)
   }
 
-  let dayEndsAt = venue.serviceDayEndsAt
+  const madeAt = new Date()
+  let dayEndsAt = options.dayEndsAt ?? openHoursAround(madeAt, venue.timezone).serviceDayEndsAt
+  await owner.query('update restro.venues set service_day_ends_at = $2 where id = $1', [
+    venue.id,
+    dayEndsAt,
+  ])
   const today = (): string => serviceDate(new Date(), venue.timezone, dayEndsAt)
   let instanceId: string | null = null
 
@@ -185,7 +199,7 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
       )
     },
 
-    async openAroundTheClock(now = new Date()) {
+    async openAroundTheClock(now = madeAt) {
       const { serviceDayEndsAt, serviceHours } = openHoursAround(now, venue.timezone)
       await owner.query(
         `update restro.venues

@@ -52,7 +52,7 @@ describe.skipIf(!hasDatabase)('the closing hour (as the restro_app role)', () =>
     ).rows[0]
 
   beforeAll(async () => {
-    world = await openServiceWorld('closing-hour')
+    world = await openServiceWorld('closing-hour', { dayEndsAt: '07:00' })
   })
   afterAll(async () => {
     await world?.close()
