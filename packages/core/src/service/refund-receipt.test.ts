@@ -194,6 +194,20 @@ describe.skipIf(!hasDatabase)('refundHasNoReceipt (as the restro_app role)', () 
     expect(new Set(both.map(([, code]) => code))).toEqual(new Set([true, false]))
   })
 
+  // D221: the receipt is for the other payment, whatever this one was charged and however refunded.
+  it.each([
+    ['of a card', true],
+    ['of the whole payment', false],
+  ] as const)('is true for a refund %s of a payment answered "Paid twice"', async (_, ofCard) => {
+    sitting = await world.openSitting(world.tables[1] as string)
+    const twice = { state: 'unconfirmed', reason: 'paid_twice', took: 5_000, noReceipt: true }
+    expect(await readBack(await seed(twice, ofCard))).toBe(true)
+    await world.owner.query(
+      "update restro.sittings set ended_at = now(), end_reason = 'staff_closed' where id = $1",
+      [sitting],
+    )
+  })
+
   it('is false for a refund of no card, made on the whole payment', async () => {
     sitting = await world.openSitting(world.tables[1] as string)
     const ended = CASES[0] as Case
@@ -215,6 +229,7 @@ describe('whether anybody knows of a receipt (#1290)', () => {
     ['the till still closes the bill', { state: 'checked', reason: null }, true],
     ['the till closed the bill', { state: 'captured', reason: null }, false],
     ['a manager says it was printed', { reason: 'receipt_printed' }, false],
+    ['a manager says it was paid twice', { reason: 'paid_twice' }, false],
     ['its number is known', { receiptNumber: 'R-1' }, false],
     ['a prepayment before its receipt', { kind: 'prepayment', state: 'captured' }, true],
     [

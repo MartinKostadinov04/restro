@@ -199,6 +199,26 @@ describe('the dispute evidence text', () => {
     expect(disputeEvidenceText(by, 'bg')).toContain('(Екип Restro)')
   })
 
+  it('words "Paid twice" and a bill paid on the guests’ table, in both languages (D221)', () => {
+    const of = evidence({
+      steps: [
+        {
+          at: new Date('2026-10-28T21:03:00Z'),
+          kind: 'payment.answered',
+          toState: null,
+          reason: 'paid_twice',
+          who: { kind: 'restro_team' },
+        },
+      ],
+    })
+    expect(disputeEvidenceText(of, 'en')).toContain(
+      'paid twice, the receipt is for the other payment',
+    )
+    expect(disputeEvidenceText(of, 'bg')).toContain(
+      'платено два пъти, бележката е за другото плащане',
+    )
+  })
+
   it('words a payment whose account Restro lost access to, in both languages (D213)', () => {
     const at = (toState: string) =>
       evidence({

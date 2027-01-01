@@ -1,8 +1,8 @@
 // Where a payment that takes the guests' whole bill stands (ticket #1465, D221), read from its own
 // `wholeBill` steps: the payment has no payment table while it is on the guests' own table, so the
-// steps are what says so. Only `payment.whole_bill` and `payment.closed` write them, under the
-// payment's lock, so a run that died and an old worker see one truth. What is decided is in
-// `whole-bill.ts`.
+// steps are what says so. `payment.whole_bill` writes the taken one and `leaveWholeBill`
+// (`pay-route.ts`) the one that leaves, each under the payment's lock, so a run that died and an old
+// worker see one truth. What is decided is in `whole-bill.ts`.
 
 import { paymentLines, paymentSteps, payments, type ReadTx, sittings } from '@restro/db'
 import { and, asc, eq, exists, gt, gte, isNotNull, isNull, lt, not, sql } from 'drizzle-orm'
@@ -18,12 +18,15 @@ interface StepReads {
 
 /** The POS's answer that the bill is not as it was read, which makes the payment leave it. */
 export const WHOLE_BILL_CHANGED = 'bill_changed'
+/** One card of several is short after another was charged, which makes the payment leave it too. */
+export const WHOLE_BILL_SHORT = 'share_short'
 
 /**
  * - `none`: the payment never took the guests' bill: it goes over a payment table.
  * - `own`: it closes `bill`, the POS's own id, on the guests' own table.
- * - `left`: it was there, the money is taken, and the bill had changed before the close: the lines
- *   it paid go to a payment table and are closed there. It never goes back.
+ * - `left`: it was there and money is taken, and then the bill had changed before the close, or one
+ *   card of several was short: its lines go to a payment table and are closed there. It never goes
+ *   back.
  */
 export type WholeBillRoute =
   | { readonly route: 'none'; readonly bill: null }

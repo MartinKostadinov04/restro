@@ -27,6 +27,7 @@ const WHOLE: WholeBillFacts = {
   supported: true,
   onBill: true,
   severalCards: false,
+  severalPayments: false,
   oneTable: true,
   bills: [BILL],
   lines: LINES,
@@ -46,10 +47,14 @@ describe('which route a payment takes (D221)', () => {
     expect(decideWholeBill(WHOLE)).toEqual({ own: true, bill: '900' })
   })
 
+  it('closes it there for several guests’ cards too, where the POS takes one payment per card', () => {
+    expect(why({ severalCards: true, severalPayments: true })).toBe('own')
+  })
+
   it.each<[string, Partial<WholeBillFacts>, string]>([
     ['the POS does not notice a changed bill', { supported: false }, 'not_supported'],
     ['the payment is for an order on no bill yet', { onBill: false }, 'not_on_bill'],
-    ['several guests’ cards pay', { severalCards: true }, 'several_cards'],
+    ['the POS takes one payment per close', { severalCards: true }, 'several_cards'],
     ['a linked table is in it', { oneTable: false }, 'linked_tables'],
     ['the reading is not complete', { bills: null }, 'incomplete'],
     ['the table has no bill', { bills: [] }, 'no_bill'],
@@ -92,6 +97,7 @@ describe('the word of a payment’s step', () => {
     expect(shownPaymentStep('isolated', { ownTable: true })).toBe('own_table')
     expect(shownPaymentStep('checked', {})).toBe('checked')
     expect(shownPaymentStep('checked', { leftOwnTable: true })).toBe('queued')
+    expect(shownPaymentStep('isolated', { leftOwnTable: true })).toBe('queued')
     expect(shownPaymentStep('checked', { paymentTableId: 'tb_1' })).toBe('isolated')
     expect(shownPaymentStep('queued', { paymentTableId: 'tb_1' })).toBe('queued')
     expect(shownPaymentStep(null, {})).toBeNull()

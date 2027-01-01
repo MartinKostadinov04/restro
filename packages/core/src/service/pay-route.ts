@@ -42,7 +42,9 @@
 //   `closed`, then `captured`. Unknown or refused, it is `unconfirmed` and a manager is asked
 //   "Paid by card, not closed" (the alert's `question: 'paid'`): "Receipt printed" or "I'll close
 //   it in the POS" (`close_on_till`) both end it `captured` with a paper receipt to bring. It stays
-//   on the end-of-night list until answered or refunded in full.
+//   on the end-of-night list until answered or refunded in full. "Paid twice" (D221) is for a
+//   payment that stayed on the guests' own table alone (`paid-twice.ts`): it stays `unconfirmed`,
+//   with no receipt to bring, until its card is refunded in full.
 // - A close attempted before the capture (D127's order: groups, payments in flight at the change)
 //   is never undone either: an unknown or refused close is `unconfirmed` until a manager or owner
 //   answers "Receipt printed" (capture) or "No receipt" (put the lines back, release). A close may
@@ -76,12 +78,14 @@ import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor, sumSignedMinor } from '../money'
 import { DecimalQuantitySchema } from '../quantity'
 import { SERVICE_TIMINGS, type ServiceTimings } from '../timings'
+import { closeAlertRows, openAlertsOf } from './alert-rows'
 import {
   cardFormOverdue,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_CHECK_FAILED_KIND,
   PAYMENT_HOLD_EXPIRED_KIND,
   PAYMENT_LINES_NOT_BACK_KIND,
+  PAYMENT_REFUNDED_KIND,
   PAYMENT_RELEASE_REFUSED_KIND,
   PAYMENT_STRANDED_KIND,
   PAYMENT_STUCK_KIND,
@@ -108,6 +112,7 @@ import {
 } from './leases'
 import { ALERT_SAID, recordRetainUntil } from './log'
 import { openOrders } from './open-orders'
+import { PAID_TWICE, PAID_TWICE_DETAIL, paidTwice } from './paid-twice'
 import { orderingPauseId } from './pause-scope'
 import {
   billClosedUntaken,
@@ -125,6 +130,7 @@ import {
   type PaymentRow,
   quantityKey,
   recordPayFinished,
+  SHARE_GATHERING_MS,
   signedSumMinor,
 } from './pay'
 import { settlePayFirstSentOrder } from './pay-first-sent-order'
@@ -132,7 +138,7 @@ import { payingPaused } from './paying-pause'
 import { isTablePaymentKind, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import { lastCallOf, logTeamTold } from './payment-trace'
 import type { Permission } from './permissions'
-import { refundResultColumns } from './refund-result'
+import { refundedInFull, refundResultColumns } from './refund-result'
 import { toldStuck } from './refund-steps'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import { BUDGET_WAIT_MS, LEASE_MARGIN_MS } from './send-timings'
@@ -144,7 +150,12 @@ import {
   WHOLE_BILL_STEP,
   wholeBillNow,
 } from './whole-bill'
-import { recordWholeBill, WHOLE_BILL_CHANGED, wholeBillRoute } from './whole-bill-route'
+import {
+  recordWholeBill,
+  WHOLE_BILL_CHANGED,
+  WHOLE_BILL_SHORT,
+  wholeBillRoute,
+} from './whole-bill-route'
 
 /** The pause before each POS write of the route, inside the POS's calls per second (5 for the pilot). */
 export const PAYMENT_WRITE_PAUSE_MS = 1_000
@@ -185,6 +196,8 @@ export const PAYMENT_ANSWERS = [
   'not_on_till',
   // D202: the money was taken and the till did not close the bill; the manager closes it there.
   'close_on_till',
+  // D221: the bill on the guests' own table was paid another way too; the card is refunded.
+  PAID_TWICE,
 ] as const
 /** The answers a manager gives about a pay-first sent order, before any close (#113). */
 const ENTRY_ANSWERS: readonly string[] = ['on_till', 'not_on_till']
@@ -399,8 +412,12 @@ export async function move(
     .where(eq(payments.id, payment.id))
   // It shows on every table it covers, its own among them (#542).
   await touchPaymentTables(stx, payment)
-  // Nothing moved where no payment table holds it: the Log and the bank's evidence say so (D221).
-  const ownTable = state === 'isolated' && (set.paymentTableId ?? payment.paymentTableId) === null
+  // Nothing moved where no payment table holds it: the Log and the bank's evidence say so (D221),
+  // but not of the write by which it leaves the guests' table.
+  const ownTable =
+    state === 'isolated' &&
+    (set.paymentTableId ?? payment.paymentTableId) === null &&
+    details?.[LEFT_OWN_TABLE_DETAIL] !== true
   await logPayment(
     stx,
     payment,
@@ -566,7 +583,7 @@ export function paymentClaimTable() {
       })
       if (refusedLock(locked)) return locked
       const { payment } = locked
-      if (payment.state === 'checked' && payment.paymentTableId === null) {
+      if (payment.paymentTableId === null && (payment.state === 'checked' || onItsWay(payment))) {
         const { route } = await wholeBillRoute(stx, payment.id)
         if (route === 'left') return await claimAfterMoney(stx, locked, command.freeTables)
       }
@@ -699,7 +716,9 @@ async function leftWaiting(
     .where(
       and(
         eq(payments.venueId, stx.venueId),
-        eq(payments.state, 'checked'),
+        inArray(payments.state, ['checked', 'isolated']),
+        // One that ended waits for its refunds, not for a table.
+        or(isNull(payments.reason), eq(payments.reason, WHOLE_BILL_SHORT)),
         isNull(payments.paymentTableId),
         ne(payments.id, payment.id),
         payment.barId === null ? isNull(payments.barId) : eq(payments.barId, payment.barId),
@@ -727,6 +746,10 @@ async function leftWaiting(
  * account stops it: the money is taken. With none free for `PAYMENT_QUEUE_MS` the bill stays with
  * the guests and staff are asked, as after any close without proof; its lines stay taken, so nobody
  * pays them again.
+ *
+ * One whose cards do not cover the bill yet waits for as long as a share gathers instead, its lines
+ * taken: then it ends, every card charged is refunded whole, and the lines can be paid again. A share
+ * short of a card ends by its own clock (`share.expire`).
  */
 async function claimAfterMoney(
   stx: ServiceTx,
@@ -735,32 +758,39 @@ async function claimAfterMoney(
 ): Promise<ServiceResult> {
   const { payment } = locked
   const now = (await stx.dbNow()).getTime()
-  const endsAt = payment.queueEndsAt ?? new Date(now + PAYMENT_QUEUE_MS)
+  const { state } = payment
+  const waits = uncovered(payment) ? SHARE_GATHERING_MS : PAYMENT_QUEUE_MS
+  const endsAt = payment.queueEndsAt ?? new Date(now + waits)
   const ahead = (await leftWaiting(stx, payment, now)).filter(
     (other) =>
       other.endsAt.getTime() < endsAt.getTime() ||
       (other.endsAt.getTime() === endsAt.getTime() && other.id < payment.id),
   )
   const choice = (await freePaymentTables(stx, locked, read))[ahead.length]
-  const waitedMs = Math.max(0, now - (endsAt.getTime() - PAYMENT_QUEUE_MS))
+  const waitedMs = Math.max(0, now - (endsAt.getTime() - waits))
   if (choice !== undefined) {
     const taken = await takePaymentTable(stx, { key: choice.id, holder: payment.id })
     if (taken.taken) {
       await move(
         stx,
         locked,
-        'checked',
+        state,
         { paymentTableId: choice.id },
         { paymentTableId: choice.id, waitedMs, longWait: waitedMs > PAYMENT_LONG_WAIT_MS },
       )
-      return at(payment, 'checked', true, { paymentTableId: choice.id, waitedMs })
+      return at(payment, state, true, { paymentTableId: choice.id, waitedMs })
     }
   }
-  if (now >= endsAt.getTime()) {
+  if (now >= endsAt.getTime() && uncovered(payment)) {
+    if (payment.reason === null) {
+      await move(stx, locked, state, { reason: 'check_failed' }, { why: 'no_payment_table' })
+      return at(payment, state, true, { reason: 'check_failed', waitedMs })
+    }
+  } else if (now >= endsAt.getTime()) {
     await unproven(stx, locked, 'close_refused', { code: 'no_payment_table', waitedMs })
     return at(payment, 'unconfirmed', true, { waitedMs })
   }
-  return at(payment, 'checked', false, { paymentTableId: null, waiting: true })
+  return at(payment, state, false, { paymentTableId: null, waiting: true })
 }
 
 /**
@@ -834,6 +864,8 @@ export function paymentWholeBill() {
       fence: z.int().nonnegative(),
       /** The POS refuses to close a bill that is not as it was read. */
       supported: z.boolean(),
+      /** The POS takes several payments in one close, one per card of a group payment. */
+      severalPayments: z.boolean().default(false),
       /** Null for a reading that is not complete (rule 6). */
       bills: WholeBillReadingsSchema.nullable(),
     }),
@@ -885,6 +917,7 @@ export function paymentWholeBill() {
         supported: command.supported,
         onBill: payment.kind === 'on_bill',
         severalCards: payment.sharedMinor !== null,
+        severalPayments: command.severalPayments,
         oneTable:
           lines.every((line) => line.tableId === payment.tableId) &&
           (await paymentTablesOf(stx.tx, payment)).length === 1,
@@ -952,6 +985,30 @@ export async function shareRefundsSent(stx: ServiceTx, id: string): Promise<bool
 /** True while a payment waits for its route: no payment table yet, and no lines moved. */
 const isQueuing = (payment: PaymentRow): boolean =>
   (payment.state === 'held' || payment.state === 'queued') && payment.paymentTableId === null
+
+/** True while a payment's lines stand, or are to stand, on a payment table: nothing ended it. */
+const onItsWay = (payment: PaymentRow): boolean =>
+  payment.state === 'isolated' && !UNDONE_REASONS.includes(payment.reason ?? '')
+
+/** True for a group payment that has a card still to charge: it cannot be closed for its amount. */
+const uncovered = (payment: PaymentRow): boolean =>
+  payment.sharedMinor !== null && payment.capturedMinor === null
+
+/** True when any card of the group payment was captured (D202: its money was taken). */
+export async function anyCardTaken(stx: ServiceTx, id: string): Promise<boolean> {
+  const [card] = await stx.tx
+    .select({ id: paymentHolds.id })
+    .from(paymentHolds)
+    .where(
+      and(
+        eq(paymentHolds.paymentId, id),
+        eq(paymentHolds.state, 'captured'),
+        gt(paymentHolds.capturedMinor, 0),
+      ),
+    )
+    .limit(1)
+  return card !== undefined
+}
 
 /** True when the payment's next POS write is moving lines back (an undo). */
 function undoDue(payment: PaymentRow): boolean {
@@ -1023,8 +1080,10 @@ export function paymentTurn() {
         isQueuing(payment) ||
         // On the guests' own table the turn covers the check, the money and the close.
         (route === 'own' && (payment.state === 'isolated' || payment.state === 'checked')) ||
-        // The bill changed after the money: the paid lines go to a payment table.
-        (route === 'left' && payment.state === 'checked' && payment.paymentTableId !== null) ||
+        // It left the guests' own table with money taken: its lines go to a payment table.
+        (route === 'left' &&
+          payment.paymentTableId !== null &&
+          (payment.state === 'checked' || onItsWay(payment))) ||
         undoDue(payment)
       if (!moving) return refused(null, 'payment_moved_on', { state: payment.state })
       const held = locked.leases.get(leaseLedgerKey(lease))?.holder ?? null
@@ -1323,6 +1382,11 @@ export function paymentChecked() {
       }
       if (taken.route === 'own' && command.wholeBill !== null) {
         const now = wholeBillNow(command.wholeBill, taken.bill, confirmed)
+        if (now !== 'same' && (await anyCardTaken(stx, payment.id))) {
+          // A card of several is charged already: the payment leaves with what it paid (D221).
+          await leaveWholeBill(stx, locked)
+          return at(payment, 'isolated', true, { left: true })
+        }
         if (now !== 'same') {
           // Nothing moved and nothing was charged: the hold is let go and the guests see the bill
           // as it is now (D221). Nothing for staff to sort out.
@@ -1393,16 +1457,45 @@ export function paymentChecked() {
 }
 
 /**
- * The payment leaves the guests' own table: the money is taken and the POS says the bill is not the
- * one that was paid, so nothing closed (D221). The one place this is decided. The state stays: only
- * a close is left to do. The lines it paid go to a payment table and are closed there alone; what
- * changed stays with the guests.
+ * The payment leaves the guests' own table: money is taken, and the bill is not the one that was
+ * paid, or one card of several is short (`short`: why), so nothing closed (D221). The one place this
+ * is decided. Its lines go to a payment table and are closed there alone; what changed stays with the
+ * guests.
+ * - All the money taken: the state stays, only a close is left to do.
+ * - A card of several still to charge: it is `isolated` again, as any group payment whose lines are on
+ *   a payment table, where the last check, the cards left and the close follow. It waits for that
+ *   table for as long as a share gathers (`claimAfterMoney`), and a short one takes the guest's new
+ *   card meanwhile.
+ * Returns the payment's state.
  */
-async function leaveWholeBill(stx: ServiceTx, locked: Locked): Promise<void> {
+export async function leaveWholeBill(
+  stx: ServiceTx,
+  locked: Locked,
+  short: string | null = null,
+): Promise<'checked' | 'isolated'> {
   const { payment } = locked
-  await recordWholeBill(stx, payment.id, { outcome: 'refused', answer: WHOLE_BILL_CHANGED })
-  const endsAt = new Date((await stx.dbNow()).getTime() + PAYMENT_QUEUE_MS)
-  await move(stx, locked, 'checked', { queueEndsAt: endsAt }, { [LEFT_OWN_TABLE_DETAIL]: true })
+  const answer = short === null ? WHOLE_BILL_CHANGED : WHOLE_BILL_SHORT
+  await recordWholeBill(stx, payment.id, { outcome: 'refused', answer })
+  const now = (await stx.dbNow()).getTime()
+  if (!uncovered(payment)) {
+    const queueEndsAt = new Date(now + PAYMENT_QUEUE_MS)
+    await move(stx, locked, 'checked', { queueEndsAt }, { [LEFT_OWN_TABLE_DETAIL]: true })
+    return 'checked'
+  }
+  const endsAt = new Date(now + SHARE_GATHERING_MS)
+  await move(
+    stx,
+    locked,
+    'isolated',
+    {
+      reason: short === null ? null : WHOLE_BILL_SHORT,
+      queueEndsAt: endsAt,
+      // One already short keeps its clock.
+      ...(short === null || payment.reason === WHOLE_BILL_SHORT ? {} : { gatheringEndsAt: endsAt }),
+    },
+    { [LEFT_OWN_TABLE_DETAIL]: true, why: short ?? WHOLE_BILL_CHANGED },
+  )
+  return 'isolated'
 }
 
 /** A close nothing proves: nothing is undone or charged again, and a manager is asked. */
@@ -1506,9 +1599,13 @@ export function paymentClosed() {
       }
       if (command.outcome === 'refused' && command.code === WHOLE_BILL_CHANGED) {
         const { route } = await wholeBillRoute(stx, payment.id)
+        if (route === 'own' && uncovered(payment) && !(await anyCardTaken(stx, payment.id))) {
+          // No card of several is charged: nothing was taken and nothing moved, as in the last check.
+          await move(stx, locked, 'cancelling', { reason: 'bill_changed' })
+          return at(payment, 'cancelling', true, { reason: 'bill_changed' })
+        }
         if (route === 'own') {
-          await leaveWholeBill(stx, locked)
-          return at(payment, 'checked', true, { left: true })
+          return at(payment, await leaveWholeBill(stx, locked), true, { left: true })
         }
       }
       await unproven(
@@ -1731,6 +1828,8 @@ export function paymentUndone() {
  * Asked again because the items were not back after "No receipt" (`lines_not_back`, #153):
  * "Receipt printed" captures; "No receipt" releases the hold and settles the payment `stranded`
  * with no move back tried, since the manager saw the items missing.
+ * "Paid twice" (`paid_twice`, D221), only for a payment that stayed on the guests' own table: the
+ * bill was paid another way too. It moves no money and changes no state; a refund follows by hand.
  *
  * The answer names the question it answers (`answering`), so a late tap on the first question (a
  * second manager, a retry, an old push) is never taken for the second: once the second is asked,
@@ -1750,7 +1849,12 @@ export function paymentAnswer() {
     idempotency: 'by_nature',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
-        alertKinds: [PAYMENT_UNCONFIRMED_KIND, PAYMENT_LINES_NOT_BACK_KIND, PAYMENT_STRANDED_KIND],
+        alertKinds: [
+          PAYMENT_UNCONFIRMED_KIND,
+          PAYMENT_LINES_NOT_BACK_KIND,
+          PAYMENT_STRANDED_KIND,
+          PAYMENT_REFUNDED_KIND,
+        ],
       })
       if (refusedLock(locked)) return locked
       const { payment } = locked
@@ -1766,7 +1870,8 @@ export function paymentAnswer() {
       }
       // The money was taken before the close (D202): "Paid by card, not closed on the till".
       if (payment.capturedMinor !== null) return answerTaken(stx, locked, command)
-      if (command.answer === 'close_on_till') {
+      // These make sense only once the money was taken.
+      if (command.answer === 'close_on_till' || command.answer === PAID_TWICE) {
         return refused(null, 'payment_answer_not_asked', { reason: payment.reason })
       }
       if (payment.state !== 'unconfirmed') {
@@ -1850,21 +1955,21 @@ interface Answer {
 /** Closes the payment's open questions with the answer, and logs it (`payment.answered`). */
 async function recordAnswer(stx: ServiceTx, locked: Locked, command: Answer): Promise<void> {
   const { payment } = locked
-  for (const kind of [PAYMENT_UNCONFIRMED_KIND, PAYMENT_LINES_NOT_BACK_KIND]) {
-    const alert = locked.alerts.get(kind)
-    if (alert === undefined || alert.doneAt !== null) continue
-    await stx.tx
-      .update(alerts)
-      .set({
-        doneAt: sql`now()`,
-        doneBy: stx.provenance.actor,
-        via: stx.via,
-        nextRepeatAt: null,
-        ...stx.provenance,
-        updatedAt: sql`now()`,
-      })
-      .where(eq(alerts.id, alert.id))
-  }
+  await closeAlertRows(
+    stx,
+    [PAYMENT_UNCONFIRMED_KIND, PAYMENT_LINES_NOT_BACK_KIND].flatMap(
+      (kind) => locked.alerts.get(kind) ?? [],
+    ),
+  )
+  await logAnswer(stx, payment, command)
+}
+
+/** `payment.answered`: what a manager answered, and to which question. */
+async function logAnswer(
+  stx: ServiceTx,
+  payment: Locked['payment'],
+  command: Answer,
+): Promise<void> {
   await stx.log({
     kind: 'payment.answered',
     paymentId: payment.id,
@@ -1900,13 +2005,20 @@ async function answerTaken(
   if (payment.state !== 'unconfirmed') {
     return refused(null, 'payment_not_unconfirmed', { state: payment.state })
   }
+  // Said once, for good: the card is being refunded (D221).
+  if (paidTwice(payment)) {
+    return command.answer === PAID_TWICE
+      ? at(payment, payment.state, false)
+      : refused(null, 'payment_answered', { answer: PAID_TWICE })
+  }
   if (
     command.answering !== 'close' ||
-    !CLOSE_ANSWERS_TAKEN.includes(command.answer) ||
+    ![...CLOSE_ANSWERS_TAKEN, PAID_TWICE].includes(command.answer) ||
     (payment.reason !== 'close_unknown' && payment.reason !== 'close_refused')
   ) {
     return refused(null, 'payment_answer_not_asked', { reason: payment.reason })
   }
+  if (command.answer === PAID_TWICE) return answerPaidTwice(stx, locked, command)
   await move(
     stx,
     locked,
@@ -1916,6 +2028,58 @@ async function answerTaken(
   )
   await recordAnswer(stx, locked, command)
   return at(payment, 'captured', true, { answer: command.answer })
+}
+
+/**
+ * "Paid twice" (D221, #1465): the bill on the guests' own table was paid another way too, so the
+ * receipt is the other payment's. Only for a bill that stayed there with its whole amount charged:
+ * elsewhere the lines are on a payment table, where nobody pays a second time. Moves no money and
+ * asks nobody for anything but the refund: the payment stays `unconfirmed`, no receipt is to bring,
+ * and a storno asked for an earlier refund of it is asked no more. Its alert stays open, told to
+ * nobody again, until the card is refunded in full (`payment.observe`): the row on Tonight is the
+ * reminder.
+ */
+async function answerPaidTwice(
+  stx: ServiceTx,
+  locked: Locked,
+  command: Answer,
+): Promise<ServiceResult> {
+  const { payment } = locked
+  const told = locked.alerts.get(PAYMENT_UNCONFIRMED_KIND)
+  const [alert] =
+    told === undefined
+      ? []
+      : await stx.tx.select({ details: alerts.details }).from(alerts).where(eq(alerts.id, told.id))
+  const details = alert?.details ?? {}
+  const collect = details.toCollectMinor
+  if (
+    told === undefined ||
+    details[OWN_TABLE_DETAIL] !== true ||
+    (typeof collect === 'number' && collect > 0)
+  ) {
+    return refused(null, 'payment_answer_not_asked', { reason: payment.reason })
+  }
+  await stx.tx
+    .update(payments)
+    .set({ reason: PAID_TWICE, ...stx.provenance, updatedAt: sql`now()` })
+    .where(eq(payments.id, payment.id))
+  await stx.tx
+    .update(alerts)
+    .set({
+      details: {
+        ...details,
+        [PAID_TWICE_DETAIL]: true,
+        quietFor: ['push', 'venueTelegram', 'team'],
+      },
+      nextRepeatAt: null,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(alerts.id, told.id))
+  if (refundedInFull(payment)) await closeAlertRows(stx, [told])
+  await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_REFUNDED_KIND))
+  await logAnswer(stx, payment, command)
+  return at(payment, 'unconfirmed', true, { answer: command.answer })
 }
 
 /** The last answer a manager gave about a payment, as the Log keeps it; null when none. */

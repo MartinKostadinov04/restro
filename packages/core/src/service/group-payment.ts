@@ -95,11 +95,12 @@ import {
   TipSchema,
   tipOf,
 } from './pay'
-import { type Locked, move, UNDONE_REASONS } from './pay-route'
+import { anyCardTaken, type Locked, leaveWholeBill, move, UNDONE_REASONS } from './pay-route'
 import { foundByTable, tablePaymentOnly } from './payment-kind'
 import { accepted, refused, type ServiceResult } from './results'
 import { causeOfEnding } from './stop-cause'
 import { readTableCapabilities } from './table-capabilities'
+import { WHOLE_BILL_SHORT, wholeBillRoute } from './whole-bill-route'
 
 /** Why a phone's share command was refused (the guest screens word each, D160 §3). */
 export const SHARE_REFUSALS = [
@@ -135,7 +136,7 @@ const GATHERING: readonly string[] = ['requested', 'awaiting_guest']
  * hold gone at the last check, or one capture refused for good after the others were taken. The
  * payment stays `isolated` or `checked`; the share takes parts again for what that card held.
  */
-export const SHARE_SHORT = 'share_short'
+export const SHARE_SHORT = WHOLE_BILL_SHORT
 
 /**
  * The reason a group payment ends before its close after some of its cards were captured (D202,
@@ -494,23 +495,31 @@ async function coverIfHeld(stx: ServiceTx, payment: PaymentRow): Promise<boolean
 /**
  * The lines moved and one guest's card is short (D202, #1068): the payment waits `share_short` in
  * its state, the others' holds and captures stand, and the share takes parts again for 10 minutes
- * from now (D160 2.5). Logged with why.
+ * from now (D160 2.5). Logged with why. On the guests' own table it waits there while no card is
+ * charged; with one charged it leaves for a payment table meanwhile (`leaveWholeBill`, D221). Returns
+ * the payment's state.
  */
-async function waitShort(stx: ServiceTx, locked: Locked, why: string): Promise<void> {
-  const now = await stx.dbNow()
+async function waitShort(stx: ServiceTx, locked: Locked, why: string): Promise<string> {
+  const { payment } = locked
+  if (await leavesShort(stx, payment)) return leaveWholeBill(stx, locked, why)
+  const endsAt = new Date((await stx.dbNow()).getTime() + SHARE_GATHERING_MS)
+  // One that left and still waits for a payment table waits for it on the same clock.
+  const left =
+    payment.paymentTableId === null && (await wholeBillRoute(stx, payment.id)).route === 'left'
   await move(
     stx,
     locked,
-    locked.payment.state,
-    { reason: SHARE_SHORT, gatheringEndsAt: new Date(now.getTime() + SHARE_GATHERING_MS) },
+    payment.state,
+    { reason: SHARE_SHORT, gatheringEndsAt: endsAt, ...(left ? { queueEndsAt: endsAt } : {}) },
     { why },
   )
+  return payment.state
 }
 
-/** True when any card of the group payment was captured (D202: its money was taken). */
-export async function anyCardTaken(stx: ServiceTx, id: string): Promise<boolean> {
-  const holds = await holdsOf(stx, id)
-  return holds.some((hold) => hold.state === 'captured' && (hold.capturedMinor ?? 0) > 0)
+/** A share short of a card leaves the guests' own table once another of its cards is charged (D221). */
+async function leavesShort(stx: ServiceTx, payment: PaymentRow): Promise<boolean> {
+  const { route } = await wholeBillRoute(stx, payment.id)
+  return route === 'own' && (await anyCardTaken(stx, payment.id))
 }
 
 /**
@@ -1291,6 +1300,10 @@ export function shareHoldCaptured() {
         await logHold(stx, payment, hold, 'captured')
         // Taken outside the captures: what the share holds, and what is left, reads the same.
         if (!takes) await touchPaymentTables(stx, payment)
+        if (shareShort(payment) && (await leavesShort(stx, payment))) {
+          const state = await leaveWholeBill(stx, locked, 'charged_late')
+          return at(command, payment, state, true, { holdState: 'captured' })
+        }
       } else if (first) {
         // No guest is asked for a card that can't work (#1290).
         if (await accessStillRefused(stx, payment.id)) return refused(null, 'access_refused')
@@ -1304,8 +1317,8 @@ export function shareHoldCaptured() {
         const to = released.has(hold.id) ? 'released' : 'releasing'
         await setHold(stx, hold, to, { reason })
         await logHold(stx, payment, hold, to, reason)
-        await waitShort(stx, locked, reason)
-        return at(command, payment, payment.state, true, { holdState: to, reason: SHARE_SHORT })
+        const state = await waitShort(stx, locked, reason)
+        return at(command, payment, state, true, { holdState: to, reason: SHARE_SHORT })
       } else {
         const reason = command.code ?? 'capture_refused'
         await setHold(stx, hold, 'capture_failed', { reason })

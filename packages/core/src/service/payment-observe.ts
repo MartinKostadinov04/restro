@@ -37,22 +37,23 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { addMinor } from '../money'
+import { closeAlertRows, openAlertsOf } from './alert-rows'
 import {
   PAYMENT_DISPUTED_KIND,
   PAYMENT_REFUNDED_KIND,
+  PAYMENT_UNCONFIRMED_KIND,
   PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND,
   PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { logLateAnswer } from './late-answer'
+import { paidTwiceEnded } from './paid-twice'
 import { type Locked, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import {
-  closeAlertRows,
   FOLLOW_UP_ALERT_PERMISSION,
   lockRefundRoute,
   mayBeStray,
-  openAlertsOf,
   REFUND_LIST_CAP,
   type RefundLocked,
   reconcileRefunds,
@@ -128,7 +129,7 @@ export function paymentObserve() {
       const route = await lockRefundRoute(
         stx,
         command.paymentId,
-        [PAYMENT_REFUNDED_KIND, PAYMENT_DISPUTED_KIND],
+        [PAYMENT_REFUNDED_KIND, PAYMENT_DISPUTED_KIND, PAYMENT_UNCONFIRMED_KIND],
         [],
         await mayBeStray(stx, command.paymentId, command.refunds),
       )
@@ -204,6 +205,7 @@ export function paymentObserve() {
           updatedAt: sql`now()`,
         })
         .where(eq(payments.id, payment.id))
+      await endPaidTwice(stx, { ...payment, refundedMinor })
       return accepted(null, {
         details: {
           changed: true,
@@ -219,6 +221,12 @@ export function paymentObserve() {
       })
     },
   })
+}
+
+/** The full refund of a payment answered "Paid twice" is recorded: its row leaves Tonight (D221). */
+async function endPaidTwice(stx: ServiceTx, payment: Locked['payment']): Promise<void> {
+  if (!paidTwiceEnded(payment)) return
+  await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_UNCONFIRMED_KIND))
 }
 
 /**
@@ -325,6 +333,7 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
       .update(payments)
       .set({ refundedMinor: paymentRefundedMinor, ...stx.provenance, updatedAt: sql`now()` })
       .where(eq(payments.id, payment.id))
+    await endPaidTwice(stx, { ...payment, refundedMinor: paymentRefundedMinor })
   }
   return accepted(null, {
     details: {

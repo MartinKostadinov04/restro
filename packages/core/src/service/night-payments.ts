@@ -79,7 +79,8 @@ import {
   whoOf,
 } from './night-read'
 import { type NightUnknownPayment, readUnknownPayments } from './night-unknown'
-import { PAYMENT_ANSWERS, PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
+import { PAID_TWICE, PAID_TWICE_DETAIL, paidTwice } from './paid-twice'
+import { PAID_NOT_CLOSED, PAYMENT_ANSWERS, PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
 import { type CardsStopped, type PayingProblem, readPayingNow } from './paying-problem'
 import { type LogCard, stoppedCardsOf } from './payment-because'
 import { loadPayingConnection } from './payment-connection'
@@ -280,7 +281,8 @@ export interface NightCardRefund {
 export interface NightPayFix {
   readonly payment: NightPaymentRow
   readonly problem: NightPayProblem
-  readonly question: PayQuestion | null
+  /** `paid`: paid by card before the close (D202), as its alert on Tonight asks. */
+  readonly question: PayQuestion | typeof PAID_NOT_CLOSED | null
   /** The service day of a payment from an earlier night, on today's page; else null. */
   readonly earlier: string | null
   /**
@@ -292,6 +294,8 @@ export interface NightPayFix {
   readonly billOpen?: true
   /** The bill in question is on the guests' own table, not on a payment table (D221). */
   readonly ownTable?: true
+  /** Answered "Paid twice" (D221): only the card's refund is left, and nothing is asked. */
+  readonly paidTwice?: true
   /** What the table still owes of a group payment only some of whose cards were charged (#1290). */
   readonly toCollectMinor?: number
   readonly alert: {
@@ -635,6 +639,9 @@ async function readCardRefunds(
   }))
 }
 
+/** Why an unconfirmed payment is listed: it waits for an answer, or (D221) for its full refund. */
+const UNCONFIRMED_LISTED: readonly (string | null)[] = [...PAYMENT_UNCONFIRMED_REASONS, PAID_TWICE]
+
 /** The problem a payment shows at the end of the night, or null when it is in order. */
 export function problemOf(row: {
   readonly state: string
@@ -648,9 +655,8 @@ export function problemOf(row: {
     // Paid by card and not closed on the till (D202): it stays until a manager answers, or
     // refunds it in full (Martin 12-11).
     if (refundedInFull(row)) return null
-    return (PAYMENT_UNCONFIRMED_REASONS as readonly (string | null)[]).includes(row.reason)
-      ? 'unconfirmed'
-      : null
+    // Answered "Paid twice" (D221), it stays for the refund alone.
+    return UNCONFIRMED_LISTED.includes(row.reason) ? 'unconfirmed' : null
   }
   if (row.state === 'capture_failed') return 'capture_failed'
   if (row.state === 'stranded') return 'stranded'
@@ -677,7 +683,7 @@ const toldBy = (kind: string) =>
 export const FIX_CONDITION = or(
   and(
     eq(payments.state, 'unconfirmed'),
-    inArray(payments.reason, [...PAYMENT_UNCONFIRMED_REASONS]),
+    inArray(payments.reason, [...PAYMENT_UNCONFIRMED_REASONS, PAID_TWICE]),
     // Paid by card, not closed on the till, then refunded in full by a manager (D202): dealt with.
     sql`not (coalesce(${payments.capturedMinor}, 0) > 0 and ${payments.refundedMinor} >= ${payments.capturedMinor})`,
   ),
@@ -825,11 +831,17 @@ export async function readNightPayments(
         {
           payment: rowOf(row, full, cancels),
           problem,
-          question: problem === 'unconfirmed' ? questionOf(row.reason) : null,
+          question:
+            problem !== 'unconfirmed' || paidTwice(row)
+              ? null
+              : alert?.details.question === PAID_NOT_CLOSED
+                ? PAID_NOT_CLOSED
+                : questionOf(row.reason),
           earlier,
           chargeMinor: !full && sees ? row.amountMinor : null,
           ...(alert?.details.billClosed === false ? { billOpen: true } : {}),
           ...(alert?.details[OWN_TABLE_DETAIL] === true ? { ownTable: true } : {}),
+          ...(paidTwice(row) ? { paidTwice: true } : {}),
           ...(problem === 'unconfirmed' && typeof alert?.details.toCollectMinor === 'number'
             ? { toCollectMinor: alert.details.toCollectMinor }
             : {}),
@@ -1109,7 +1121,11 @@ async function moneySections(
         ? { partPaid: true as const }
         : {}),
     }
-    if (row.doneAt === null) return { ...base, answer: null }
+    // One answered "Paid twice" stays open until the card is refunded, and its answer is shown.
+    const { doneAt } = row
+    if (doneAt === null && row.details[PAID_TWICE_DETAIL] !== true) {
+      return { ...base, answer: null }
+    }
     const question =
       row.kind === PAYMENT_UNCONFIRMED_KIND
         ? 'close'
@@ -1130,11 +1146,11 @@ async function moneySections(
         }
       }
       // Closed without an answer: the hold ran out first (`payment.expired`).
-      return {
-        ...base,
-        answer: { code: 'expired', who: RESTRO, via: null, at: row.doneAt },
+      if (doneAt !== null) {
+        return { ...base, answer: { code: 'expired', who: RESTRO, via: null, at: doneAt } }
       }
     }
+    if (doneAt === null) return { ...base, answer: null }
     // A day-close clearing answers nothing: the alert stays "not answered yet".
     if (row.details.clearedAt !== undefined) return { ...base, answer: null }
     return {
@@ -1143,7 +1159,7 @@ async function moneySections(
         code: 'seen',
         who: row.doneBy === null ? RESTRO : (names.get(row.doneBy) ?? RESTRO),
         via: row.via,
-        at: row.doneAt,
+        at: doneAt,
       },
     }
   })
@@ -1835,8 +1851,9 @@ export async function readNightPaymentsReport(
           if (problem === null) return []
           // The group may hold staff, who are not shown these rows: counts of the rest only.
           if (problem === 'capture_failed' || problem === 'expired') return []
-          const what: NightPayWhat =
-            problem === 'unconfirmed' && questionOf(row.reason) === 'lines_not_back'
+          const what: NightPayWhat = paidTwice(row)
+            ? 'paid_twice'
+            : problem === 'unconfirmed' && questionOf(row.reason) === 'lines_not_back'
               ? 'lines_not_back'
               : problem
           // A payment with no receipt number carries its payment number, so a reader sees it is the

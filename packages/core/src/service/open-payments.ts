@@ -16,6 +16,7 @@ import { and, asc, eq, exists, inArray, isNull, ne, or, type SQL, sql } from 'dr
 
 import type { OpenCardPayment } from '../apply/venue-lifecycle'
 import { accessRemovedAt } from '../payment-connection'
+import { paidTwiceEndedSql } from './paid-twice'
 import { OWN_REFUND_ORIGINS } from './refund-origins'
 import { refundGivenUpSql } from './refund-result'
 
@@ -28,11 +29,16 @@ const HOLD_LIFE = sql`interval '7 days'`
 /**
  * The payment itself has not ended: it is not settled, a prepayment held for a booking included
  * (#582), or it is `unconfirmed` at a table: settled, but its card is held until a manager's answer
- * ends it. A prepayment `unconfirmed` was closed as unresolved (#661), so nothing waits for it.
+ * ends it. One answered "Paid twice" (D221) ends with its full refund, since no later answer comes. A
+ * prepayment `unconfirmed` was closed as unresolved (#661), so nothing waits for it.
  */
 const notEnded = or(
   isNull(payments.settledAt),
-  and(eq(payments.state, 'unconfirmed'), ne(payments.kind, 'prepayment')),
+  and(
+    eq(payments.state, 'unconfirmed'),
+    ne(payments.kind, 'prepayment'),
+    sql`not ${paidTwiceEndedSql}`,
+  ),
 ) as SQL
 
 /**

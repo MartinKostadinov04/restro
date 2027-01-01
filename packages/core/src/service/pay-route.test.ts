@@ -517,6 +517,18 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
     })
   })
 
+  it('refuses "Paid twice" where the bill was not left on the guests’ own table (D221)', async () => {
+    const { id, alertId } = await unconfirmed()
+    expect((await answer(user(managerId), id, 'paid_twice')).result).toMatchObject({
+      status: 'refused',
+      code: 'payment_answer_not_asked',
+    })
+    expect(await stored(id, alertId)).toEqual({
+      payment: { state: 'unconfirmed', reason: 'close_unknown' },
+      alertDone: false,
+    })
+  })
+
   it('takes an owner’s "No receipt"', async () => {
     const { id, alertId } = await unconfirmed()
     const { result } = await answer(user(ownerId), id, 'no_receipt')

@@ -115,6 +115,7 @@ import {
   passHolds,
   sealLocationPass,
 } from './location-pass'
+import { paidTwice } from './paid-twice'
 import { chargedAfterLetGo, isFinalPaymentState, moneyTaken, type PAY_REFUSALS } from './pay'
 import { type PayFirstState, type PayingState, payingStateOf } from './pay-first'
 import { loadPayingConnection } from './payment-connection'
@@ -2135,6 +2136,8 @@ export interface GuestPaymentView {
   readonly stopped?: GuestStop
   /** All of what was taken is refunded (#1388): it no longer reads paid. */
   readonly refundedInFull?: true
+  /** The bill was also paid another way, and this card is still to be refunded (D221). */
+  readonly paidTwice?: true
   readonly next: number
 }
 
@@ -2339,6 +2342,7 @@ export async function guestPayment(
         : null,
     ...(found.stop === undefined ? {} : { stopped: found.stop }),
     ...(moneyTaken(payment) && refundedInFull(payment) ? { refundedInFull: true as const } : {}),
+    ...(paidTwice(payment) && !refundedInFull(payment) ? { paidTwice: true as const } : {}),
     next: found.stop === undefined || found.stop === 'checking' ? PAYMENT_POLL_MS : LET_GO_POLL_MS,
   }
   // Every value of the bill and the payment that is the backend's, the provider's reference and
@@ -2414,6 +2418,8 @@ export interface GuestTableShare {
      * (#1388). Their own phone's fact only: another guest's phone never learns it.
      */
     readonly refundedInFull?: true
+    /** The bill was also paid another way, and this card is still to be refunded (D221). */
+    readonly paidTwice?: true
   } | null
   /** Paying stopped before the bill was paid: how its money stands for the whole table (#1290). */
   readonly stopped?: 'checking' | 'uncharged'
@@ -2704,6 +2710,9 @@ async function readShare(
             payment.reason !== SHARE_REFUNDED &&
             refundedInFull(mine)
               ? { refundedInFull: true as const }
+              : {}),
+            ...(paidTwice(payment) && mine.state === 'captured' && !refundedInFull(mine)
+              ? { paidTwice: true as const }
               : {}),
           },
     ...(found.stop.share === undefined ? {} : { stopped: found.stop.share }),
