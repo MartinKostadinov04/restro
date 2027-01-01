@@ -35,6 +35,11 @@ export interface ComposerActions {
     fromSectionId: NodeId | null,
     toSectionId: NodeId | null,
   ) => void
+  /**
+   * Moves every ticked item of the open list to the end of a section, in one change; `null` takes
+   * them to Unsorted (#1450).
+   */
+  readonly moveSelectedTo: (toSectionId: NodeId | null) => void
   /** Moves a section to the end of a parent (`null` = top level). */
   readonly moveSectionTo: (sectionId: NodeId, parentId: NodeId | null) => void
   readonly newSection: (parentId?: NodeId | null) => void

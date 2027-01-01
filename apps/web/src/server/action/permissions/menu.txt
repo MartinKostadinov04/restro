@@ -1,3 +1,4 @@
+moveItemsAction | menu.item_place | src/composer/actions.ts
 saveGuestFeaturesAction | venue.features | src/server/composer/guest-features-actions.ts
 saveItemAction | menu.see | src/server/item-sheet/actions.ts
 setTagItemsAction | menu.item_tags | src/composer/tag-actions.ts

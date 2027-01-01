@@ -353,9 +353,11 @@ async function walkComposer(page: Page) {
   await page.getByTestId('item-menu').first().click()
   await expectFloor(page, 'item menu open', 3)
   await page.keyboard.press('Escape')
-  // No ticks where how items are paid cannot be set (D217); the selection bar is measured at the
-  // venue that has them (pay-first-items.spec.ts).
-  await expect(page.getByTestId('item-select')).toHaveCount(0)
+  // The ticks bring the bar (#1450); its buttons are measured with "Payment mode…" beside them in
+  // pay-first-items.spec.ts.
+  await page.getByTestId('item-select').first().check()
+  await expectFloor(page, 'an item ticked', 3)
+  await page.getByTestId('clear-selection').click()
   // The item sheet and the Publish dialog, over Structure.
   await checkItemSheet(page)
   await checkPublishDialog(page)

@@ -36,6 +36,7 @@ vi.mock('@/server/log', async () => (await import('./attack-session')).logModule
 const MENU_ACTIONS: ReadonlySet<string> = new Set([
   'markSoldOutAction',
   'placeItemAction',
+  'moveItemsAction',
   'moveSectionAction',
   'createSectionAction',
   'createItemAction',

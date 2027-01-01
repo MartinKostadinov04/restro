@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The composer's ticks (brief S3-06, D217): the multi-select bar, the strip with "select all" and
-// the ticks of the rows, which are there only where how several items are paid can be set.
+// The composer's ticks (brief S3-06, #1450): the multi-select bar with "Move to…" and, where pay
+// first can take effect, "Payment mode…"; the strip with "select all" and the ticks of the rows.
 import { DragDropContext } from '@hello-pangea/dnd'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -12,6 +12,7 @@ import { ItemPane } from './item-pane'
 import { ItemToolbar } from './item-toolbar'
 import { SelectionBar } from './selection-bar'
 import { makeTestState, WithComposer } from './test-state'
+import { listedSections } from './truth'
 
 describe('the multi-select bar', () => {
   it('is not there until something is selected', () => {
@@ -36,7 +37,7 @@ describe('the multi-select bar', () => {
     expect(state.clearSelection).toHaveBeenCalledTimes(1)
   })
 
-  it('is not there where how items are paid cannot be set, ticked or not', () => {
+  it('offers moving, and no payment mode, where how items are paid cannot be set', () => {
     const state = makeTestState()
     state.selected = new Set([state.ids.negroni])
     renderWithIntl(
@@ -44,7 +45,53 @@ describe('the multi-select bar', () => {
         <SelectionBar />
       </WithComposer>,
     )
+    expect(screen.getByTestId('move-selected').textContent).toBe('Move to…')
+    expect(screen.queryByTestId('payment-mode')).toBeNull()
+  })
+
+  it('is not there for a person who may not move items, ticked or not', () => {
+    const state = makeTestState({ canEdit: false, payFirstDefault: 'on_bill' })
+    state.selected = new Set([state.ids.negroni])
+    renderWithIntl(
+      <WithComposer state={state}>
+        <SelectionBar />
+        <ItemToolbar visibleIds={[state.ids.negroni]} />
+      </WithComposer>,
+    )
     expect(screen.queryByTestId('selection-bar')).toBeNull()
+    expect(screen.queryByTestId('select-all')).toBeNull()
+  })
+
+  it('lists every section but the open one, then Unsorted, and moves to the one picked', async () => {
+    const state = makeTestState()
+    state.selected = new Set([state.ids.negroni, state.ids.spritz])
+    renderWithIntl(
+      <WithComposer state={state}>
+        <SelectionBar />
+      </WithComposer>,
+    )
+    const places = listedSections(state.view).filter(({ id }) => id !== state.ids.cocktails)
+    await userEvent.click(screen.getByTestId('move-selected'))
+    const listed = await screen.findAllByTestId('move-target')
+    expect(listed).toHaveLength(places.length)
+    await userEvent.click(listed[0] as HTMLElement)
+    expect(state.moveSelectedTo).toHaveBeenCalledWith(places[0]?.id)
+    await userEvent.click(screen.getByTestId('move-selected'))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Move to Unsorted' }))
+    expect(state.moveSelectedTo).toHaveBeenCalledWith(null)
+  })
+
+  it('has no "Move to Unsorted" for items that are unsorted', async () => {
+    const state = makeTestState({ selection: 'unsorted' })
+    state.selected = new Set([state.ids.negroni])
+    renderWithIntl(
+      <WithComposer state={state}>
+        <SelectionBar />
+      </WithComposer>,
+    )
+    await userEvent.click(screen.getByTestId('move-selected'))
+    await screen.findAllByTestId('move-target')
+    expect(screen.queryByRole('menuitem', { name: 'Move to Unsorted' })).toBeNull()
   })
 
   it('sets the payment mode of the whole selection in one call', async () => {
@@ -148,7 +195,7 @@ describe('the item list', () => {
 })
 
 describe('where how items are paid cannot be set', () => {
-  it('draws no tick on a row and no "select all", and keeps the drag handle', () => {
+  it('draws the ticks and "select all" all the same: the items can still be moved (#1450)', () => {
     renderWithIntl(
       <WithComposer state={makeTestState()}>
         <ItemToolbar visibleIds={[makeTestState().ids.negroni]} />
@@ -157,8 +204,9 @@ describe('where how items are paid cannot be set', () => {
         </DragDropContext>
       </WithComposer>,
     )
-    expect(screen.queryByTestId('item-select')).toBeNull()
-    expect(screen.queryByTestId('select-all')).toBeNull()
+    // The pane draws its own strip beside the one above.
+    expect(screen.getAllByTestId('item-select')).toHaveLength(2)
+    expect(screen.getAllByTestId('select-all')).toHaveLength(2)
     expect(screen.getAllByTestId('item-drag')).toHaveLength(2)
   })
 })
