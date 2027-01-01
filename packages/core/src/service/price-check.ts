@@ -11,7 +11,7 @@ import type { NodeId } from '../ids'
 import { orderLineKey } from '../table-order'
 import type { PriceChange } from './results'
 import { type SendMenu, unitPriceMinor } from './send-menu'
-import type { SentOrderLine } from './sent-lines'
+import { type SentOrderLine, sentOrderLinesOf } from './sent-lines'
 
 /**
  * The lines of a sent order whose price the POS gave anew, so it ended Not sent (#1482): what the
@@ -22,6 +22,22 @@ export function newPricesOf(lines: readonly SentOrderLine[]): PriceChange[] {
     lines.map((line) => ({ ...line, seenUnitMinor: line.unitMinor })),
     (line) => line.newUnitMinor ?? null,
   )
+}
+
+/**
+ * The stored lines with the price the POS gave, where it is not the one the guest saw (#1482): the
+ * guest is asked about old and new before they send again.
+ */
+export function markNewPrices(stored: unknown, changes: readonly PriceChange[]): SentOrderLine[] {
+  const newPrice = new Map(
+    changes.map((change) => [orderLineKey({ ...change, note: '' }), change.newMinor]),
+  )
+  return sentOrderLinesOf(stored).map((line) => {
+    const newUnitMinor = newPrice.get(orderLineKey({ ...line, note: '' }))
+    return newUnitMinor === undefined || newUnitMinor === line.unitMinor
+      ? line
+      : { ...line, newUnitMinor }
+  })
 }
 
 /** One line with the unit price the guest saw: its item's price plus its options', in minor units. */

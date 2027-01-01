@@ -693,11 +693,12 @@ export function projectGuestState(
     if (state === undefined) return []
     // A pay-first sent order not on the bill (#113): waiting for its payment, Not sent or unconfirmed,
     // the payment's own screen speaks for it, never a word of a sent order's.
-    // One that ended for a new price asks the guest its question as any other does (D222).
+    // One that ended for a new price asks the guest its question as any other does (D222), once
+    // its card is let go: while the payment is being cancelled, its order still waits.
     if (
       sent.kind === 'pay_first' &&
       PAY_FIRST_UNSHOWN.includes(sent.state) &&
-      sent.priceChanges === undefined
+      (sent.state !== 'not_sent' || sent.priceChanges === undefined)
     ) {
       return []
     }

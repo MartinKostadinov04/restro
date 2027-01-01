@@ -79,6 +79,7 @@ payment.no_receipt_undo | from staff | money.follow_up
 payment.observe | from worker | no permission
 payment.pay_first_checked | from worker | no permission
 payment.price | from worker | no permission
+payment.prices_changed | from worker | no permission
 payment.refund_answer | from staff | money.follow_up
 payment.refund_answer_undo | from staff | money.follow_up
 payment.refund_failed_seen | from staff | money.follow_up

@@ -29,7 +29,6 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { type LandingBasis, LandingBasisSchema } from '../landing-match'
-import { orderLineKey } from '../table-order'
 import { defineCommand, type ServiceTx } from './definition'
 import {
   holdsLease,
@@ -39,6 +38,7 @@ import {
   renewLease,
   takeLease,
 } from './leases'
+import { markNewPrices } from './price-check'
 import {
   accepted,
   type PriceChange,
@@ -211,22 +211,6 @@ function markOutOfStock(stored: unknown, itemIds: readonly string[]): SentOrderL
   return sentOrderLinesOf(stored).map((line) =>
     out.has(line.itemId) ? { ...line, outOfStock: true as const } : line,
   )
-}
-
-/**
- * The stored lines with the price the POS gave, where it is not the one the guest saw (#1482): the
- * guest is asked about old and new before they send again.
- */
-export function markNewPrices(stored: unknown, changes: readonly PriceChange[]): SentOrderLine[] {
-  const newPrice = new Map(
-    changes.map((change) => [orderLineKey({ ...change, note: '' }), change.newMinor]),
-  )
-  return sentOrderLinesOf(stored).map((line) => {
-    const newUnitMinor = newPrice.get(orderLineKey({ ...line, note: '' }))
-    return newUnitMinor === undefined || newUnitMinor === line.unitMinor
-      ? line
-      : { ...line, newUnitMinor }
-  })
 }
 
 /** The table pause and the venue alert of an Unconfirmed sent order (one each). */

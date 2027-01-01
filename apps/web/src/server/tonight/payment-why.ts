@@ -80,6 +80,8 @@ export const TABLE_WHY = {
   busy: word('pr_busy'),
   isolate_refused: word('pr_isolate_refused', 'source'),
   item_unavailable: word('pr_item_unavailable'),
+  /** The POS gave a new price before the order went in (#1482): its words are not approved yet. */
+  price_changed: null,
   enter_refused: word('pr_enter_refused', 'source'),
   enter_unknown: word('pw_enter_unknown', 'source'),
   entered_check_failed: word('pw_entered_check_failed', 'source'),

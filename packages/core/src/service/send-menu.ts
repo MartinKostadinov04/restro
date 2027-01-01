@@ -29,7 +29,7 @@ import { addMinor, type Currency, multiplyMinor } from '../money'
 import { newestPosPrices, POS_PRICE_FIELDS } from '../resolve/pos-prices'
 import { orderLineKey } from '../table-order'
 import type { PaymentMode } from '../templates/venue-menu'
-import { sentOrderLinesOf } from './sent-lines'
+import { sentOrderLinesOf } from './sent-order-line'
 
 /** One option of an item, as a Send prices it. */
 export interface SendMenuOption {
@@ -126,7 +126,6 @@ export async function loadSendMenu(
           and(
             eq(sentOrders.tableId, target.tableId),
             eq(sentOrders.state, 'not_sent'),
-            eq(sentOrders.reason, 'price_changed'),
             isNull(sittings.endedAt),
           ),
         )

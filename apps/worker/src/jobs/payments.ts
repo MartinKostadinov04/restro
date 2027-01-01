@@ -146,6 +146,8 @@ import {
   type PaymentEndReason,
   type PaymentStepLines,
   PaymentStepLinesSchema,
+  PRICE_READ_LIMIT_MS,
+  type PriceChange,
   payFirstTableNote,
   paymentStanding,
   prepaymentReceiptAsk,
@@ -204,6 +206,7 @@ import {
 } from '../service-connectors'
 import type { Limiter } from '../sync/limiter'
 import { type Bounded, bounded } from './connection'
+import { type PriceCheckLine, pricesChangedAtPos } from './current-prices'
 import { connectionPaused, type InstanceBudgets, PosTurn, SHARED_BUDGETS } from './floor'
 import { queueOwedJobs } from './guest-email'
 import { toOrderLine } from './order-send'
@@ -1137,6 +1140,9 @@ async function hold(
     await apply(env, target, { type: 'payment.hold_unknown', paymentId: target.paymentId })
     return
   }
+  // The POS's prices before any card is held (#1482), and before the account is looked at, so
+  // what that says is still fresh when the hold is asked for.
+  if (payment.kind === 'pay_first' && (await endedBeforeHold(env, target, payment, deps))) return
   const account = await accountOf(env, target)
   if (
     account === null ||
@@ -1207,6 +1213,72 @@ async function hold(
     // The confirm deadline's check (design §6): the guest's own return or a notice comes sooner.
     await queueDeadlineCheck(env, target, PAYMENT_CONFIRM_MS)
   }
+}
+
+/**
+ * True when a pay-first payment is not to be held any more: the POS charges other prices now than
+ * the guest saw (#1482, D222 point 5), or the payment ended while the POS was asked. The guest
+ * waits for the card form here, so a POS busy with others is waited for only as long as the read
+ * itself may take; with no turn, no answer or a paused connection the card is held as on a POS
+ * that cannot be asked, and the entry asks again.
+ */
+async function endedBeforeHold(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+): Promise<boolean> {
+  const goOn = (why: string, err?: unknown) =>
+    env.log.warn(
+      { paymentId: payment.id, sentOrderId: payment.sentOrderId, why, err },
+      'the current prices could not be read: the order goes on',
+    )
+  let priceChanges: PriceChange[]
+  try {
+    const found = await placeOf(env, target, payment.tableId)
+    if (found === null) return false
+    const connector = (deps.connectorFor ?? serviceConnectorFor)(found.integration, deps.sim)
+    // No turn is taken at a POS that has nothing to say.
+    if (!connector.capabilities.currentPrices) return false
+    const pos = await posOf(env, target, payment, deps, PRICE_READ_LIMIT_MS)
+    if (pos === null) return false
+    if (pos.paused) {
+      goOn('paused')
+      return false
+    }
+    const lines = await enterLinesOf(env, target, payment, pos)
+    if (lines === null) return false
+    priceChanges = await changedPrices(env, target, payment, pos, lines.priced)
+  } catch (error) {
+    goOn('failed', error)
+    return false
+  } finally {
+    // The POS has no part in the hold: others have their turn meanwhile.
+    deps.posTurn?.release()
+  }
+  if (priceChanges.length > 0) {
+    await route(env, target, { type: 'payment.prices_changed', priceChanges })
+    return true
+  }
+  // The guest may have cancelled while the POS was asked: no card is held for that.
+  return (await paymentOf(env, target))?.state !== 'priced'
+}
+
+/** The sent order's lines whose price at the POS is not the one the guest saw (#1482). */
+function changedPrices(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  pos: PaymentPos,
+  lines: readonly PriceCheckLine[],
+): Promise<PriceChange[]> {
+  return pricesChangedAtPos({
+    connector: pos.connector,
+    budget: pos.budget,
+    context: pos.context,
+    lines,
+    log: env.log.child({ paymentId: target.paymentId, sentOrderId: payment.sentOrderId }),
+  })
 }
 
 /** Asks the provider to let a hold go: an answer that never came, or a call that threw, is unknown. */
@@ -1459,12 +1531,13 @@ async function posOf(
   target: PaymentJob,
   payment: PaymentRow,
   deps: PaymentJobDeps,
+  turnWaitMs: number = BUDGET_WAIT_MS,
 ): Promise<PaymentPos | null> {
   const found = await placeOf(env, target, payment.tableId)
   if (found === null) return null
   const { integration, place } = found
   if (integration.kind === 'sim') assertSimAllowed(deps.sim)
-  if (deps.posTurn !== undefined && !(await deps.posTurn.take(integration.id))) {
+  if (deps.posTurn !== undefined && !(await deps.posTurn.take(integration.id, turnWaitMs))) {
     throw new PaymentStepRetry('the POS gave the step no turn')
   }
   const timings = deps.timings ?? SERVICE_TIMINGS
@@ -2205,6 +2278,10 @@ const enterStep: RouteStep = async (env, target, payment, deps) => {
     await queuePrepare(env, target, READ_BACK_SECONDS)
     return 'wait'
   }
+  if ('priceChanges' in entry) {
+    await route(env, target, { type: 'payment.prices_changed', ...entry })
+    return 'next'
+  }
   await route(env, target, { type: 'payment.entered', ...entry })
   return 'next'
 }
@@ -2214,7 +2291,8 @@ const enterStep: RouteStep = async (env, target, payment, deps) => {
  * the payment table's one bill is that call, landed, only when its lines are the sent order's
  * (`billIsSentOrder`): a waiter's bill there is not the sent order. An earlier call not seen there past the
  * read-back window is unknown (it may land later, C52): never sent again, a manager is asked. A
- * first call is sent only to an empty payment table.
+ * first call is sent only to an empty payment table, and only at the prices the guest saw: the POS
+ * is asked right before it (#1482), however short the hold took, and other prices end the payment.
  */
 async function enter(
   env: PaymentEnvironment,
@@ -2222,7 +2300,7 @@ async function enter(
   payment: PaymentRow,
   pos: PaymentPos,
   paymentTable: PosRef,
-): Promise<Entry | 'later'> {
+): Promise<Entry | 'later' | { readonly priceChanges: PriceChange[] }> {
   const lines = await enterLinesOf(env, target, payment, pos)
   const sentOrder = lines === null ? null : await sentOrderOf(env, target, lines.items)
   const landed = (bills: TableBills): Entry | null => {
@@ -2258,6 +2336,8 @@ async function enter(
       'the table note fits on no line: the sent order goes without it',
     )
   }
+  const priceChanges = await changedPrices(env, target, payment, pos, lines.priced)
+  if (priceChanges.length > 0) return { priceChanges }
   const { timezone, dayEndsAt } = lines.venue
   const ref = `${payment.id}-enter`
   const outcome = await writePos(env, target, pos, 'addLines', ref, () =>
@@ -2317,6 +2397,8 @@ async function enterLinesOf(
   readonly lines: OrderLine[]
   /** Each line's POS item, in order: what the check matches the bill against. */
   readonly items: readonly string[]
+  /** Each line with the price its guest saw: what the POS's current prices are compared with. */
+  readonly priced: readonly PriceCheckLine[]
   /** "For Table 7" was due on the ticket and fit on no line (`withTableNote`). */
   readonly tableNoteDropped: boolean
   readonly venue: { readonly timezone: string; readonly dayEndsAt: string }
@@ -2369,21 +2451,25 @@ async function enterLinesOf(
   const link = new Map(read.links.map((row) => [row.nodeId, row.externalId]))
   const notes = new Map(read.notes.map((row) => [row.lineId, row.note]))
   const lines: OrderLine[] = []
+  const priced: PriceCheckLine[] = []
   for (const line of read.lines) {
     const mapped = toOrderLine(line, link, reach, notes)
     if (mapped === null) return null
     lines.push(mapped)
+    priced.push({ ...line, seenUnitMinor: line.unitMinor, pos: mapped })
   }
   if (lines.length === 0) return null
   const items = lines.map((line) => line.item.pos)
   // The note is for the staff at the bar: the venue's home language, not its menu's (D218).
   const locale = alertLocale(homeLanguage(read.venue))
   const label = read.table === null ? null : tableLabel(locale, read.table)
-  if (!reach || label === null) return { lines, items, tableNoteDropped: false, venue: read.venue }
+  if (!reach || label === null)
+    return { lines, items, priced, tableNoteDropped: false, venue: read.venue }
   const noted = withTableNote(lines, payFirstTableNote(locale, label))
   return {
     lines: noted,
     items,
+    priced,
     tableNoteDropped: noted.every((line, index) => line.note === lines[index]?.note),
     venue: read.venue,
   }

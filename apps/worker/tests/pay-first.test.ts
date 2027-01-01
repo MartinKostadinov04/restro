@@ -53,9 +53,12 @@ import {
 } from '@restro/sim-pay'
 import {
   buildEngine,
+  createSimPosConnector,
   createSimServer,
   type FaultRule,
+  fetchTransport,
   loadScenarioFile,
+  readingLogin,
   ManualClock as SimPosClock,
   type SimServer,
 } from '@restro/sim-pos'
@@ -159,8 +162,9 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
   const policy = { env: 'test', allowHosts: [] } as const
   const env = () => ({ pool, log, now: () => clock, queue, jobId: `payment-${randomUUID()}` })
   /** The real connector; each call takes a moment on the simulator's clock. */
+  let realConnectorFor = serviceConnectorFor
   const connectorFor: typeof serviceConnectorFor = (integration, simPolicy) => {
-    const connector = serviceConnectorFor(integration, simPolicy)
+    const connector = realConnectorFor(integration, simPolicy)
     return new Proxy(connector, {
       get(target, name, receiver) {
         const value = Reflect.get(target, name, receiver)
@@ -408,6 +412,19 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       )
       expect(added.result.status).toBe('accepted')
     }
+    return sendNow(priceMinor, lines)
+  }
+
+  /** The Send itself, of gins already on the order; its answer. */
+  async function sendNow(
+    priceMinor: number,
+    lines: readonly {
+      readonly itemId: string
+      readonly optionIds: readonly string[]
+      readonly qty: number
+      readonly note: string
+    }[] = [{ itemId: gin, optionIds: [], qty: 2, note: '' }],
+  ) {
     return (
       await applyService(
         pool,
@@ -431,10 +448,20 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
 
   /** A pay-first Send of one line per note, priced, held at the provider; the payment's id. */
   async function held(priceMinor = POS_PRICE, ...notes: readonly string[]): Promise<string> {
-    const result = await send(priceMinor, ...notes)
+    return heldOf(await send(priceMinor, ...notes))
+  }
+
+  /** The payment an accepted Send made. */
+  function paymentOfSend(result: Awaited<ReturnType<typeof sendNow>>): string {
     expect(result).toMatchObject({ status: 'accepted' })
     const id = result.status === 'accepted' ? result.details.paymentId : null
     if (typeof id !== 'string') throw new Error('no payment')
+    return id
+  }
+
+  /** That payment priced and held at the provider; its id. */
+  async function heldOf(result: Awaited<ReturnType<typeof sendNow>>): Promise<string> {
+    const id = paymentOfSend(result)
     expect(await preparePayment(env(), target(id), deps())).toEqual({
       kind: 'at',
       state: 'awaiting_guest',
@@ -1407,6 +1434,313 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
         expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
       },
     )
+  })
+
+  describe('a price the POS changed before the order went in (#1482, D222)', () => {
+    const NEW_PRICE = 1_250
+    /** What a test makes of the connector's own read of the prices. */
+    let readPrices: ((real: ServiceConnector) => Partial<ServiceConnector>) | null
+
+    /** The simulated POS as one that reads its current prices, and the connector that says so. */
+    beforeEach(() => {
+      readPrices = null
+      logged.length = 0
+      const scenario = loadScenarioFile('pay-first')
+      const switches = { ...scenario.switches, readsCurrentPrices: true }
+      sim.host.engine = buildEngine({ ...scenario, switches }, { clock: simClock })
+      realConnectorFor = (integration, simPolicy) => {
+        const real = createSimPosConnector({
+          transport: fetchTransport(`http://${integration.host}`, {
+            env: simPolicy.env,
+            allowHosts: simPolicy.allowHosts,
+          }),
+          login: readingLogin(scenario),
+          switches,
+        })
+        return { ...real, ...readPrices?.(real) }
+      }
+    })
+    afterEach(() => {
+      realConnectorFor = serviceConnectorFor
+    })
+
+    const asked = () => calls('listPrices')
+    const goesOn = () => logged.filter((line) => line.includes('the order goes on')).length
+    const posChargesNow = (minor: number) => sim.host.engine.waiter.setPrice(ARTICLE, minor)
+    /** The order's own state and reason, and each line's price: the guest's, and the POS's new one. */
+    const order = async (id: string) =>
+      (
+        await query<{
+          state: string
+          reason: string | null
+          lines: { unitMinor: number; newUnitMinor?: number }[]
+        }>(
+          `select s.state, s.reason, s.lines from restro.sent_orders s
+             join restro.payments p on p.sent_order_id = s.id where p.id = $1`,
+          [id],
+        )
+      ).map((row) => ({
+        ...row,
+        lines: row.lines.map((line) => [line.unitMinor, line.newUnitMinor ?? null]),
+      }))[0]
+    /** Nothing on the POS, nothing charged, the lines the guest's again, old and new kept. */
+    async function endedForThePrice(id: string, now = NEW_PRICE) {
+      expect(await stored(id)).toMatchObject({
+        state: 'released',
+        reason: 'price_changed',
+        captured_minor: null,
+        payment_table_id: null,
+      })
+      expect(await order(id)).toEqual({
+        state: 'not_sent',
+        reason: 'price_changed',
+        lines: [[POS_PRICE, now]],
+      })
+      expect(await orderLines()).toEqual([[2, null]])
+      expect(calls('addRows')).toBe(0)
+      expect(paymentBills()).toEqual([])
+      expect(holdOf(id).filter((one) => one.status !== 'released')).toEqual([])
+      expect(holdOf(id).every((one) => (one.capturedMinor ?? 0) === 0)).toBe(true)
+    }
+
+    it('asks before the hold and before the entry; prices that hold change nothing', async () => {
+      const id = await held()
+      expect(asked()).toBe(1)
+      expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+      expect(asked()).toBe(2)
+      expect(calls('addRows')).toBe(1)
+      expect(goesOn()).toBe(0)
+    })
+
+    it.each([
+      ['up', NEW_PRICE],
+      ['down', 900],
+    ])('a price that went %s before the hold: no card is held at all', async (_way, now) => {
+      posChargesNow(now)
+      const id = paymentOfSend(await send())
+      expect(await preparePayment(env(), target(id), deps())).toEqual({
+        kind: 'at',
+        state: 'released',
+      })
+      await endedForThePrice(id, now)
+      expect(await steps(id)).toEqual([])
+      expect(holdOf(id)).toEqual([])
+      // The job runs again: nothing more happens.
+      await drive(id, 2)
+      await endedForThePrice(id, now)
+      expect(asked()).toBe(1)
+    })
+
+    it.each([
+      ['up', NEW_PRICE],
+      ['down', 900],
+    ])('a price that went %s while the card was held: the hold is let go', async (_way, now) => {
+      const id = await held()
+      posChargesNow(now)
+      await drive(id)
+      await endedForThePrice(id, now)
+      expect(holdOf(id)).toHaveLength(1)
+      await drive(id, 2)
+      await endedForThePrice(id, now)
+    })
+
+    it('sent again at the new price: paid once, as one order, and not asked about again', async () => {
+      const first = await held()
+      posChargesNow(NEW_PRICE)
+      await drive(first)
+      await endedForThePrice(first)
+      simClock.advance(1_100)
+      const id = await heldOf(await sendNow(NEW_PRICE))
+      expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2500' })
+      expect(calls('addRows')).toBe(1)
+      expect(holdOf(first)).toEqual([expect.objectContaining({ status: 'released' })])
+      expect(holdOf(id)).toEqual([
+        expect.objectContaining({ status: 'captured', capturedMinor: 2_500 }),
+      ])
+    })
+
+    /** A worker that dies once, right after it recorded this step. */
+    function diesAfter(step: string, outcome: string) {
+      let died = false
+      return {
+        died: () => died,
+        env: {
+          ...env(),
+          onStep: async (recorded: { readonly step: string; readonly outcome: string }) => {
+            if (died || recorded.step !== step || recorded.outcome !== outcome) return
+            died = true
+            throw new Error('the worker died')
+          },
+        },
+      }
+    }
+
+    it.each(['attempting', 'done'])(
+      'the worker dies while it lets the hold go (%s): the next run ends it, nothing charged',
+      async (outcome) => {
+        const id = await held()
+        posChargesNow(NEW_PRICE)
+        const worker = diesAfter('release', outcome)
+        await expect(preparePayment(worker.env, target(id), deps())).rejects.toThrow(
+          'the worker died',
+        )
+        expect(worker.died()).toBe(true)
+        expect(await stored(id)).toMatchObject({ state: 'cancelling', reason: 'price_changed' })
+        // The guest is not asked yet: the order still waits for the card to be let go.
+        expect(await order(id)).toMatchObject({ state: 'waiting' })
+        await drive(id)
+        await endedForThePrice(id)
+      },
+    )
+
+    it('the worker dies once the hold was asked for: let go, and the price is not asked again', async () => {
+      const id = paymentOfSend(await send())
+      const worker = diesAfter('createHold', 'done')
+      await expect(preparePayment(worker.env, target(id), deps())).rejects.toThrow(
+        'the worker died',
+      )
+      posChargesNow(NEW_PRICE)
+      await drive(id)
+      expect(await stored(id)).toMatchObject({ state: 'released' })
+      expect(asked()).toBe(1)
+      expect(calls('addRows')).toBe(0)
+      expect(await orderLines()).toEqual([[2, null]])
+      expect(holdOf(id).every((one) => one.status === 'released')).toBe(true)
+    })
+
+    it('the worker dies once the order is on the POS: a later price never ends it', async () => {
+      const id = await held()
+      const worker = diesAfter('addLines', 'done')
+      await expect(preparePayment(worker.env, target(id), deps())).rejects.toThrow(
+        'the worker died',
+      )
+      expect(calls('addRows')).toBe(1)
+      posChargesNow(NEW_PRICE)
+      expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+      expect(asked()).toBe(2)
+      expect(calls('addRows')).toBe(1)
+      expect(holdOf(id)).toEqual([
+        expect.objectContaining({ status: 'captured', capturedMinor: 2_200 }),
+      ])
+    })
+
+    it('two runs at once end it once', async () => {
+      const id = await held()
+      posChargesNow(NEW_PRICE)
+      const run = () =>
+        preparePayment(env(), target(id), deps()).catch((error: unknown) => {
+          if (!(error instanceof PaymentStepRetry)) throw error
+        })
+      await Promise.all([run(), run()])
+      await drive(id)
+      await endedForThePrice(id)
+      expect(holdOf(id)).toHaveLength(1)
+    })
+
+    it('a guest who cancels while the prices are read: no card is held', async () => {
+      const id = paymentOfSend(await send())
+      readPrices = (real) => ({
+        readCurrentPrices: async (ctx, what) => {
+          await applyService(
+            pool,
+            { type: 'payment.settle', paymentId: id, from: 'priced', reason: 'cancelled' },
+            {
+              tenantId,
+              venueId: demo.venueId,
+              origin: 'worker',
+              actor: { kind: 'system' },
+              jobId: `cancel-${randomUUID()}`,
+            },
+          )
+          return real.readCurrentPrices?.(ctx, what) ?? { complete: false, reason: 'no read' }
+        },
+      })
+      expect(await preparePayment(env(), target(id), deps())).toEqual({
+        kind: 'at',
+        state: 'released',
+      })
+      expect(await stored(id)).toMatchObject({ reason: 'cancelled' })
+      expect(holdOf(id)).toEqual([])
+    })
+
+    it.each<[string, (real: ServiceConnector) => Partial<ServiceConnector>]>([
+      [
+        'fails',
+        () => ({
+          readCurrentPrices: async () => {
+            throw new Error('the POS hung up')
+          },
+        }),
+      ],
+      [
+        'is incomplete',
+        () => ({
+          readCurrentPrices: async () => ({ complete: false, reason: 'one price is missing' }),
+        }),
+      ],
+      [
+        'outlives its limit',
+        (real) => ({
+          readCurrentPrices: async (ctx, what) => {
+            await new Promise((resolve) => setTimeout(resolve, ctx.timings.readTimeoutMs + 200))
+            return real.readCurrentPrices?.(ctx, what) ?? { complete: false, reason: 'no read' }
+          },
+        }),
+      ],
+    ])(
+      'a read that %s stops neither the hold nor the order, and the log says so',
+      async (_how, change) => {
+        posChargesNow(NEW_PRICE)
+        readPrices = change
+        const id = await held()
+        expect(goesOn()).toBe(1)
+        await drive(id)
+        expect(goesOn()).toBe(2)
+        expect(calls('addRows')).toBe(1)
+        // As before the price check: a higher total than the guest agreed to is never charged.
+        expect(await stored(id)).toMatchObject({
+          state: 'unconfirmed',
+          reason: 'entered_check_failed',
+          captured_minor: null,
+        })
+      },
+    )
+
+    it('a POS that got busy with others does not keep the guest from the card form', async () => {
+      const id = paymentOfSend(await send())
+      const busy = deps()
+      let free = () => {}
+      let others: Promise<void> | undefined
+      // Somebody else queues while the step that prices the payment has the POS's turn.
+      readPrices = () => {
+        others ??= busy.budgets?.chainOf(demo.integrationId).run(
+          () =>
+            new Promise<void>((resolve) => {
+              free = resolve
+            }),
+        )
+        return {}
+      }
+      try {
+        expect(await preparePayment(env(), target(id), busy)).toEqual({
+          kind: 'at',
+          state: 'awaiting_guest',
+        })
+      } finally {
+        free()
+        await others
+      }
+      expect(asked()).toBe(0)
+      expect(goesOn()).toBe(1)
+    })
+
+    it('a POS whose connector does not declare the read is not asked', async () => {
+      readPrices = (real) => ({ capabilities: { ...real.capabilities, currentPrices: false } })
+      const id = await held()
+      expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+      expect(asked()).toBe(0)
+      expect(goesOn()).toBe(0)
+    })
   })
 
   it('is not offered where the POS cannot open a bill that names itself', async () => {
