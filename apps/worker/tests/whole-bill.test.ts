@@ -2060,6 +2060,41 @@ describe.skipIf(!hasDatabase)(
           await endedRefunded(id, already)
         })
 
+        // The payment table is claimed and nothing can be moved to it (#1510).
+        it.each([
+          ['closed in cash', () => waiter().closeBill(billNow())],
+          [
+            'one item short',
+            () => {
+              const bill = sim.host.engine.state.bills.find((one) => one.id === billNow())
+              waiter().voidLine(bill?.id as string, bill?.rows[1]?.id as string)
+            },
+          ],
+        ] as const)(
+          'the bill is %s meanwhile: refunded once, and no alert about items that never moved',
+          async (_name, change) => {
+            const { id } = await oneCharged()
+            const already = charged()
+            change()
+            await runs(id, 6)
+            expect(await refundsOf(id)).toMatchObject([
+              { amount_minor: String(already), origin: 'share_ended' },
+            ])
+            await sendRefunds()
+            await runs(id, 4)
+            expect(await stored(id)).toMatchObject({
+              state: 'released',
+              reason: 'share_refunded',
+              captured_minor: null,
+              payment_table_id: null,
+            })
+            expect(await alertsOf(id)).toEqual([])
+            expect(charged()).toBe(0)
+            expect(await refundsOf(id)).toHaveLength(1)
+            expect([closes().length, calls('moveRows')]).toEqual([0, 0])
+          },
+        )
+
         it('a waiter closed the bill meanwhile: nothing more is charged, and the charged card goes back', async () => {
           const { id } = await oneCharged()
           const already = charged()
@@ -2636,6 +2671,58 @@ describe.skipIf(!hasDatabase)(
       expect(await drive(id, 2)).toMatchObject({ state: 'unconfirmed', reason: 'paid_twice' })
       expect([closes().length, calls('moveRows')]).toEqual([sent, 0])
       expect(await alertsOf(id)).toEqual(['payment_unconfirmed'])
+    })
+
+    // A payment table that was claimed but never used (#1510): the money is taken, the bill loses an
+    // item, and nothing can be moved, so the guests' own table is still where the bill stands.
+    describe('a payment table claimed with nothing moved to it', () => {
+      const voided = () => {
+        const bill = sim.host.engine.state.bills.find((one) => one.id === billNow())
+        waiter().voidLine(bill?.id as string, bill?.rows[1]?.id as string)
+      }
+      const askedOf = async (id: string) =>
+        (
+          await query<{ details: Record<string, unknown> }>(
+            `select details from restro.alerts
+              where subject_id = $1 and kind = 'payment_unconfirmed' and done_at is null`,
+            [id],
+          )
+        )[0]?.details
+      const sentMoves = (id: string) =>
+        query(
+          `select outcome from restro.payment_steps
+            where payment_id = $1 and step = 'isolateLines' order by seq`,
+          [id],
+        )
+
+      it.each(['money', 'close', 'sent'] as const)(
+        'an item cancelled at %s: staff are pointed to the guests’ own table',
+        async (step) => {
+          await reset(OWN)
+          const id = await wholeHeld()
+          expect(await changedAt(id, step, voided)).toMatchObject({ state: 'unconfirmed' })
+          expect((await stored(id))?.payment_table_id).not.toBeNull()
+          expect(await sentMoves(id)).toEqual([])
+          expect(calls('moveRows')).toBe(0)
+          expect(await askedOf(id)).toMatchObject({ ownTable: true })
+        },
+      )
+
+      it('and the bill closed in cash after: "Paid twice" is offered, and the server takes it', async () => {
+        await reset(OWN)
+        const id = await wholeHeld()
+        expect(await changedAt(id, 'close', voided)).toMatchObject({ state: 'unconfirmed' })
+        waiter().closeBill(billNow())
+        expect(await askedOf(id)).toMatchObject({ ownTable: true })
+        await accept({
+          type: 'payment.answer',
+          paymentId: id,
+          answering: 'close',
+          answer: 'paid_twice',
+        } as ServiceCommand)
+        expect(await drive(id, 3)).toMatchObject({ state: 'unconfirmed', reason: 'paid_twice' })
+        expect([closes().length, calls('moveRows')]).toEqual([0, 0])
+      })
     })
 
     it('the bill is refused as changed every time: it leaves once, and closes once', async () => {
