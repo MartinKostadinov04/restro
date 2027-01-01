@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The whole Structure screen for a member (RR-70): the Composer itself, not its parts under a
-// hand-made state, so the read-only line, the left column and the pane are wired from `canEdit`.
+// hand-made state, so the read-only line, the left column and the pane are wired from the keys held.
 // The server actions and the navigation are the only fakes.
 import { screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
@@ -35,17 +35,14 @@ describe('the Composer for a member (RR-70)', () => {
         enabledLocales={['bg_BG', 'en_US']}
         shownLocales={['bg_BG', 'en_US']}
         currency="EUR"
-        canEdit={false}
-        canMarkSoldOut={false}
-        canCreateItem={false}
+        held={[]}
         hasTill={false}
-        canDelete={false}
         payFirstDefault={null}
       />,
       { locale: 'en' },
     )
     expect(screen.getByTestId('composer-read-only').textContent).toBe(
-      'You can look at the menu here. Only an owner or admin can change it.',
+      "You can look at the menu here. Your role doesn't include changing it.",
     )
     // Everything is there to read: the sections and the open section's items.
     expect(screen.getAllByTestId('section-node').length).toBeGreaterThan(0)

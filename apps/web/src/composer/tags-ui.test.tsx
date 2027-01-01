@@ -50,7 +50,7 @@ describe('the multi-select bar', () => {
   })
 
   it('is not there for a person who may not move items, ticked or not', () => {
-    const state = makeTestState({ canEdit: false, payFirstDefault: 'on_bill' })
+    const state = makeTestState({ can: () => false, payFirstDefault: 'on_bill' })
     state.selected = new Set([state.ids.negroni])
     renderWithIntl(
       <WithComposer state={state}>

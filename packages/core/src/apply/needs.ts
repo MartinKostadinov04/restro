@@ -182,6 +182,30 @@ function editNeeds(change: MenuChange, main: Locale): readonly VenueKey[] | null
   }
 }
 
+/**
+ * What typing over one of an item's fields by hand asks, for a screen to know which boxes to open:
+ * the same table `needsOf` reads. Without a language, what the venue's main one asks.
+ */
+export function itemFieldKeys(
+  fieldKey: string,
+  main: Locale,
+  locale: Locale = main,
+): readonly VenueKey[] {
+  const typed: MenuChange = {
+    kind: 'field',
+    nodeType: 'item',
+    fieldKey,
+    layer: 'override',
+    before: null,
+    after: { [locale]: ' ' },
+    isNew: false,
+  }
+  return editNeeds(typed, main) ?? []
+}
+
+/** The permissions that use pictures: a picture belongs to no venue, so one at any venue is enough. */
+export const PICTURE_KEYS = ['menu.item_photo', 'menu.section_layout', 'design.edit'] as const
+
 /** What fill in from a file may write, on an item, and nothing else (D208, D212). */
 const FILLED_FIELDS: ReadonlySet<string> = new Set(['description', 'portion', 'image'])
 

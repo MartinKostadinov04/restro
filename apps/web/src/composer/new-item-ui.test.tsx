@@ -23,6 +23,7 @@ function dialog(overrides: Partial<Parameters<typeof NewItemDialog>[0]> = {}, lo
       defaultLocale="bg_BG"
       enabledLocales={['bg_BG', 'en_US']}
       currency="EUR"
+      withPrice
       sectionLabel="Cocktails"
       onCreate={onCreate}
       {...overrides}

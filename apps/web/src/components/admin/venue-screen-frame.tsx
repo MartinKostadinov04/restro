@@ -90,7 +90,6 @@ export async function VenueScreenFrame({
     screen === 'studio' ? (
       <StudioTitle
         tenantId={organization.id}
-        role={organization.role}
         venueId={venue.id}
         venueName={venue.name}
         menu={menu}

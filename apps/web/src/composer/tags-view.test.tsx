@@ -70,6 +70,7 @@ function setup({
       locales={languages}
       shownLocales={shown}
       canEdit={canEdit}
+      canAssign={canEdit}
       features={FEATURES}
       canSwitchFilter={canEdit}
     />

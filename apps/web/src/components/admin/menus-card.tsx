@@ -60,6 +60,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { RenameField, useFocusAfterRename } from '@/composer/rename-field'
+import { canOf, type MenuKey } from '@/lib/held'
 import { cn } from '@/lib/utils'
 import { WRAPS_FORM } from '@/lib/wrapping'
 import {
@@ -283,7 +284,7 @@ export function MenusCard({
   venueName,
   hasTill,
   source,
-  canManage,
+  held,
   menus,
   deleted,
   binDays,
@@ -295,8 +296,8 @@ export function MenusCard({
   hasTill: boolean
   /** The name of that POS (`{source}`, D82); empty for a hand-made venue. */
   source: string
-  /** Owner or admin. */
-  canManage: boolean
+  /** The menu permissions the person holds at the venue. */
+  held: readonly MenuKey[]
   /** The menus in use, in order. */
   menus: readonly MenuRow[]
   /** The binned menus, most recently deleted first. */
@@ -392,9 +393,16 @@ export function MenusCard({
 
   const day = (at: Date) => format.dateTime(at, { dateStyle: 'medium', timeZone })
   const purgeDate = (deletedAt: string) => day(new Date(Date.parse(deletedAt) + binDays * DAY_MS))
-  const canAdd = canManage && handMade
+  const can = canOf(held)
+  const canEdit = can('menu.menu_edit')
+  const canDelete = can('menu.menu_delete')
+  const canLive = can('menu.menu_live')
+  // A row with buttons of its own; without one it holds the chevron alone.
+  const canManage = canEdit || canDelete || canLive
+  const canAdd = canEdit && handMade
+  const canImport = can('menu.menu_copy') && handMade
   // With one menu there is nothing to order: no handle, no Move up / Move down (as in the Studio).
-  const canOrder = canManage && ordered.length > 1
+  const canOrder = canEdit && ordered.length > 1
 
   return (
     <FormSection
@@ -508,12 +516,14 @@ export function MenusCard({
                           >
                             {canManage ? (
                               <>
-                                <RenamePencil
-                                  editing={renaming === menu.id}
-                                  disabled={pending}
-                                  onClick={() => setRenaming(menu.id)}
-                                />
-                                {menu.live ? null : (
+                                {canEdit ? (
+                                  <RenamePencil
+                                    editing={renaming === menu.id}
+                                    disabled={pending}
+                                    onClick={() => setRenaming(menu.id)}
+                                  />
+                                ) : null}
+                                {menu.live || !canLive ? null : (
                                   <Button
                                     type="button"
                                     variant="outline"
@@ -526,7 +536,7 @@ export function MenusCard({
                                     {t('setLive.open')}
                                   </Button>
                                 )}
-                                {handMade ? (
+                                {handMade && canDelete ? (
                                   <Button
                                     type="button"
                                     variant="ghost"
@@ -608,9 +618,9 @@ export function MenusCard({
         <p className="text-xs text-muted-foreground">{t('deleteLive')}</p>
       ) : null}
 
-      {canAdd ? (
+      {canAdd || canImport ? (
         <div className="flex flex-wrap items-center gap-2">
-          {ordered.length > 0 ? (
+          {canAdd && ordered.length > 0 ? (
             <Button
               type="button"
               variant="outline"
@@ -623,18 +633,20 @@ export function MenusCard({
               {t('add.open')}
             </Button>
           ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className={WRAPS_FORM}
-            disabled={pending}
-            onClick={() => setImporting(true)}
-            data-testid="menu-import"
-          >
-            <ImportIcon aria-hidden />
-            {t('import.open')}
-          </Button>
+          {canImport ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className={WRAPS_FORM}
+              disabled={pending}
+              onClick={() => setImporting(true)}
+              data-testid="menu-import"
+            >
+              <ImportIcon aria-hidden />
+              {t('import.open')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
@@ -675,7 +687,7 @@ export function MenusCard({
                       </span>
                     ) : null}
                   </span>
-                  {canManage ? (
+                  {canDelete ? (
                     <Button
                       type="button"
                       variant="outline"

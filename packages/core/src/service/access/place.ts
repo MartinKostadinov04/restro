@@ -51,6 +51,17 @@ export function holdsAtVenue(facts: ActorFacts, venueId: string, key: Permission
 }
 
 /**
+ * Whether one of the account's roles, at any place, holds one of `keys`: asked of the account also
+ * on a shared tablet, by a door that refuses the tablet next in its own words.
+ */
+export function accountHolds(facts: ActorFacts, keys: readonly PermissionKey[]): boolean {
+  if (!facts.member || facts.ended) return false
+  return facts.roles.some(
+    (role) => role.kind === 'owner' || keys.some((key) => role.keys.includes(key)),
+  )
+}
+
+/**
  * What the person's own sign-in opens at a live venue of the organisation. A shared tablet is not a
  * person's sign-in, so it has no role by this: its venue and its own role say what it opens.
  */

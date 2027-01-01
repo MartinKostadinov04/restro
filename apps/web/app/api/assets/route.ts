@@ -10,9 +10,9 @@ import { getPool } from '@/server/db'
 import { enqueueJob } from '@/server/jobs'
 import { pictureAuthorityOf } from '@/server/menu-authority'
 import { personRecord } from '@/server/restro-record'
-import { canEditMenu } from '@/server/roles'
 import { getAccess } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
+import { mayStorePictures, venuePersonOf } from '@/server/venue-viewer'
 
 export async function POST(request: Request): Promise<Response> {
   const access = await getAccess()
@@ -20,7 +20,9 @@ export async function POST(request: Request): Promise<Response> {
     tenantId: async () => access?.organization?.id ?? null,
     sharedDevice: async (tenantId) =>
       access !== null && (await onSharedDevice({ tenantId, sessionId: access.sessionId })),
-    editsMenu: () => canEditMenu(access?.organization?.role),
+    editsMenu: async () =>
+      access?.organization != null &&
+      (await mayStorePictures(venuePersonOf({ ...access, organization: access.organization }))),
     author: async (tenantId) => {
       if (access === null) throw new Error('an upload needs a signed-in person')
       const signIn = { tenantId, userId: access.user.id, sessionId: access.sessionId }

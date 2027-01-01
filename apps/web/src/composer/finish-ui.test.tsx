@@ -14,6 +14,7 @@ import en from '../../messages/en.json'
 
 import { renameSectionAction, undoSectionNamesAction } from './actions'
 import { Composer } from './composer'
+import { allBut } from './test-state'
 import { makeTestView } from './test-view'
 import type { ComposerIssue, ComposerItem, ComposerSection, ComposerView } from './view-model'
 
@@ -120,11 +121,8 @@ function screenOf(
       enabledLocales={locales}
       shownLocales={shownLocales}
       currency="EUR"
-      canEdit={canEdit}
-      canMarkSoldOut={canEdit}
-      canCreateItem={false}
+      held={canEdit ? allBut('menu.item_add') : []}
       hasTill={hasTill}
-      canDelete={canEdit}
       payFirstDefault={null}
     />
   )

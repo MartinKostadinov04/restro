@@ -9,10 +9,10 @@ import { Suspense } from 'react'
 
 import { MenuSourceSkeleton } from '@/integration/menu-source-skeleton'
 import { MenuSourceTab } from '@/integration/menu-source-tab'
-import { menuToShow, venueToShow } from '@/server/composer/access'
+import { menuKeysToShow, menuToShow, venueToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { readLanguagesCard } from '@/server/languages'
-import { canDeleteVenue, canManageIntegration, canSwitchModules } from '@/server/roles'
+import { canDeleteVenue, canSwitchModules } from '@/server/roles'
 import { tillLabelOfVenue } from '@/server/tables/service'
 import { readUntranslated } from '@/server/untranslated'
 
@@ -39,11 +39,12 @@ export async function VenueSettingsGeneral({
   /** A sign-in of Restro's team, which gives a venue access to a module (D210). */
   restroTeam: boolean
 }) {
-  const [all, source, modules, languages] = await Promise.all([
+  const [all, source, modules, languages, menuKeys] = await Promise.all([
     menuToShow(venue.id).then((see) => listMenus(getPool(), see, { includeDeleted: true })),
     hasTill ? tillLabelOfVenue(getPool(), tenantId, venue.id) : null,
     venueToShow(venue.id).then((see) => readModulesView(getPool(), see)),
     readLanguagesCard(venue),
+    menuKeysToShow(venue.id),
   ])
   // Not awaited: the list of languages shows first and the counts follow in their place (#1374).
   const untranslated = readUntranslated(venue)
@@ -74,7 +75,7 @@ export async function VenueSettingsGeneral({
         venueName={venue.name}
         hasTill={hasTill}
         source={source ?? ''}
-        canManage={canManageIntegration(role)}
+        held={menuKeys}
         menus={inUse}
         deleted={deleted}
         binDays={MENU_BIN_DAYS}

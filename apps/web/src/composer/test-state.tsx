@@ -1,6 +1,9 @@
 // A composer state for the component tests of this folder: the hand-made view of ./test-view.ts
 // and an action that is a spy. Not part of the app.
+import { PERMISSION_KEYS } from '@restro/core'
 import { vi } from 'vitest'
+
+import { canOf, type MenuKey } from '@/lib/held'
 
 import { ComposerProvider, type ComposerState } from './composer-context'
 import { makeTestView, type TestView } from './test-view'
@@ -9,6 +12,15 @@ import { makeTestView, type TestView } from './test-view'
 export type TestState = { -readonly [K in keyof ComposerState]: ComposerState[K] } & {
   readonly ids: TestView['ids']
 }
+
+/** Every permission of the menu, as a role that holds the whole of it. */
+export const MENU_HELD: readonly MenuKey[] = PERMISSION_KEYS.filter((key): key is MenuKey =>
+  key.startsWith('menu.'),
+)
+
+/** The menu's permissions without these. */
+export const allBut = (...keys: readonly MenuKey[]): readonly MenuKey[] =>
+  MENU_HELD.filter((key) => !keys.includes(key))
 
 /** A state with every action a spy, over the test view; `overrides` replaces any part of it. */
 export function makeTestState(overrides: Partial<ComposerState> = {}): TestState {
@@ -24,11 +36,9 @@ export function makeTestState(overrides: Partial<ComposerState> = {}): TestState
     narrowed: null,
     languages: ['en_US'],
     shownLanguages: ['en_US'],
-    canEdit: true,
-    canMarkSoldOut: true,
+    can: canOf(MENU_HELD),
     canCreateItem: true,
     hasTill: false,
-    canDelete: true,
     payFirstDefault: null,
     renaming: null,
     select: vi.fn(),
