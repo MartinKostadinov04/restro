@@ -248,11 +248,13 @@ describe("a close's third proof (D127)", () => {
     receiptNumber?: string
     restroRefs?: string[]
     totalMinor?: number
+    paymentRefs?: string[]
   }) => ({
     ref: posRef('b1'),
     totalMinor: extra.totalMinor ?? 2200,
     receiptNumber: extra.receiptNumber ?? null,
     restroRefs: extra.restroRefs ?? [],
+    ...(extra.paymentRefs === undefined ? {} : { paymentRefs: extra.paymentRefs }),
   })
 
   it("takes a receipt number or one of Restro's references", () => {
