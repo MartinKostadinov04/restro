@@ -84,6 +84,7 @@ import { type Advance, advanceOf, deductionOn } from './reservations/prepayment-
 import { accepted, refused, type ServiceResult } from './results'
 import { whyEnded } from './stop-cause'
 import { readTableCapabilities } from './table-capabilities'
+import { closeTried } from './whole-bill-route'
 
 export {
   billClosedUntaken,
@@ -1500,7 +1501,10 @@ export const PAYMENT_STEP_NAMES = [
 /** The steps whose `attempting` row may name, as its answer, the POS bill the call is about. */
 const BILL_NAMING_STEPS: readonly string[] = ['payAndClose', 'undoIsolate', 'closePaymentBill']
 
-/** The POS writes a payment makes once: a second `attempting` is refused (#113). */
+/**
+ * The POS writes a payment makes once: a second `attempting` is refused (#113). A payment that left
+ * the guests' own table closes once more, on its payment table (D221, `closeTried`).
+ */
 const ONCE_STEPS: readonly string[] = ['payAndClose', 'addLines', 'issueReceipt']
 
 /**
@@ -1719,7 +1723,13 @@ export function paymentStep() {
           .where(and(eq(paymentSteps.paymentId, payment.id), eq(paymentSteps.step, command.step)))
           .orderBy(desc(paymentSteps.seq))
           .limit(1)
-        if (latest !== undefined && (command.step !== 'addLines' || latest.outcome !== 'refused')) {
+        const over =
+          command.step === 'addLines'
+            ? latest?.outcome === 'refused'
+            : // The POS refused the close on the guests' own table, as the bill had changed, and the
+              // payment left it: the close on its payment table is another one (D221).
+              command.step === 'payAndClose' && !(await closeTried(stx, payment.id))
+        if (latest !== undefined && !over) {
           return refused(null, 'step_attempted', { step: command.step })
         }
       }
