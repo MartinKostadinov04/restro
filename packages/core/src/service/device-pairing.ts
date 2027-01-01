@@ -34,6 +34,8 @@ import {
   authUser,
   DEVICE_CODE_MAX_WRONG_TRIES,
   devicePairingCodes,
+  logEntries,
+  roles,
   sharedDevices,
   staffMembers,
 } from '@restro/db'
@@ -42,24 +44,21 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { defineCommand, type ServiceTx } from './definition'
-import { appendOrganizationLogEntry } from './log'
+import { isDeviceAccountEmail } from './device-account'
 import { accepted, refused, type ServiceResult } from './results'
-import { organizationRoleOf } from './shipped-roles'
+import {
+  fitsATablet,
+  setDeviceRole,
+  type TabletRole,
+  TabletRoleSchema,
+  tabletRoleFor,
+} from './staff'
 
-/**
- * The reserved domain of every paired tablet's own account (`.invalid` reaches nobody, RFC 2606).
- * It lives on the account itself, so a device's account is told from a person's even once its
- * shared device row is gone (a removed device, a purged venue).
- */
-export const DEVICE_ACCOUNT_EMAIL_DOMAIN = 'devices.restro.invalid'
-
-/** The name every device account carries: never the owner's name for the tablet (venue data). */
-export const DEVICE_ACCOUNT_NAME = 'Restro device'
-
-/** True for a paired tablet's own account, never a person's. */
-export function isDeviceAccountEmail(email: string): boolean {
-  return email.toLowerCase().endsWith(`@${DEVICE_ACCOUNT_EMAIL_DOMAIN}`)
-}
+export {
+  DEVICE_ACCOUNT_EMAIL_DOMAIN,
+  DEVICE_ACCOUNT_NAME,
+  isDeviceAccountEmail,
+} from './device-account'
 
 /** Crockford's base32: digits and capitals without I, L, O and U. */
 export const DEVICE_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -206,11 +205,19 @@ async function expired(stx: ServiceTx, code: CodeRow): Promise<boolean> {
  */
 export async function issueDeviceCode(
   stx: ServiceTx,
-  command: { readonly name: string; readonly selector: string; readonly codeHash: string },
+  command: {
+    readonly name: string
+    readonly selector: string
+    readonly codeHash: string
+    /** What the tablet will hold; left out, the shipped role. */
+    readonly roleId?: TabletRole | undefined
+  },
 ): Promise<ServiceResult> {
   if (stx.actor.kind !== 'user' && stx.actor.kind !== 'operator') {
     return refused(null, 'own_session_required')
   }
+  const picked = await tabletRoleFor(stx, command.roleId ?? 'shared_tablet')
+  if (!picked.ok) return picked.result
   await markExpired(stx)
   // At most a few live codes per organisation, so no one fills the selectors (a 1 in 32,768
   // space shared by every organisation). Counted under a lock of the organisation's own, so two
@@ -242,7 +249,13 @@ export async function issueDeviceCode(
     .onConflictDoNothing()
     .returning({ deviceId: devicePairingCodes.deviceId })
   if (row === undefined) return refused(null, 'code_taken')
-  await stx.log({ kind: 'device.changed', toState: 'code_issued', details: { deviceId } })
+  // The role waits in the Log's line: the tablet is not there yet, and the code's row has no place
+  // for it.
+  await stx.log({
+    kind: 'device.changed',
+    toState: 'code_issued',
+    details: { deviceId, roleId: picked.roleId },
+  })
   return accepted(null, { details: { deviceId, expiresAt: expiresAt.toISOString() } })
 }
 
@@ -336,6 +349,24 @@ export async function tryDeviceCode(
 }
 
 /**
+ * The role picked when the code was made, while it still fits a tablet; a role gone since leaves
+ * the tablet with none, which may do nothing until somebody picks another.
+ */
+async function roleOfCode(stx: ServiceTx, deviceId: string) {
+  const [role] = await stx.tx
+    .select()
+    .from(roles)
+    .where(
+      eq(
+        roles.id,
+        sql`(select details ->> 'roleId' from ${logEntries} where ${logEntries.venueId} = ${stx.venueId} and ${logEntries.kind} = 'device.changed' and ${logEntries.toState} = 'code_issued' and ${logEntries.details} ->> 'deviceId' = ${deviceId} limit 1)`,
+      ),
+    )
+    .for('share')
+  return role !== undefined && fitsATablet(role, stx.venueId) ? role : null
+}
+
+/**
  * `device.pair`: the code is used up for the tablet's own account and its new session, both made
  * by the server a moment before and named in the command. It comes from the tablet, which is
  * nobody until this succeeds, so it is a guest's command, as the try before it is: the account
@@ -385,9 +416,7 @@ export async function pairDevice(
     stx.keepOnRefusal(() => endCode(stx, code, 'expired'))
     return refused(null, 'code_expired')
   }
-  const roleId = await organizationRoleOf(stx, 'shared_tablet', (entry) =>
-    appendOrganizationLogEntry(stx.tx, stx, entry),
-  )
+  const role = await roleOfCode(stx, code.deviceId)
   const [row] = await stx.tx
     .insert(sharedDevices)
     .values({
@@ -398,8 +427,8 @@ export async function pairDevice(
       sessionId: command.sessionId,
       accountUserId: userId,
       credentialHash: command.credentialHash,
-      roleId,
-      roleHolder: 'tablet',
+      roleId: role?.id ?? null,
+      roleHolder: role?.holder ?? null,
       ...stx.provenance,
     })
     .onConflictDoNothing()
@@ -418,9 +447,11 @@ export const DEVICE_PAIRING_COMMANDS = {
       name: NameSchema,
       selector: SelectorSchema,
       codeHash: HashSchema,
+      roleId: TabletRoleSchema.optional(),
     }),
     origins: ['staff'],
     permission: 'settings.roles',
+    asks: 'devices.add',
     freshSignIn: true,
     idempotency: 'by_nature',
     handle: issueDeviceCode,
@@ -429,9 +460,23 @@ export const DEVICE_PAIRING_COMMANDS = {
     schema: z.strictObject({ type: z.literal('device.code_cancel'), deviceId: idSchema('dv') }),
     origins: ['staff'],
     permission: 'settings.roles',
+    asks: 'devices.add',
     freshSignIn: true,
     idempotency: 'by_nature',
     handle: cancelDeviceCode,
+  }),
+  'device.set_role': defineCommand({
+    schema: z.strictObject({
+      type: z.literal('device.set_role'),
+      deviceId: idSchema('dv'),
+      roleId: TabletRoleSchema,
+    }),
+    origins: ['staff'],
+    permission: 'settings.roles',
+    asks: 'devices.add',
+    freshSignIn: true,
+    idempotency: 'by_nature',
+    handle: setDeviceRole,
   }),
   'device.code_try': defineCommand({
     schema: z.strictObject({

@@ -30,24 +30,7 @@
     "savePayingAction",
     "savePayFirstAction"
   ],
-  "src/server/settings/staff-actions.ts": [
-    "addPersonAction",
-    "revealPinAction",
-    "newPinAction",
-    "renamePersonAction",
-    "assignRoleAction",
-    "removeFromVenueAction",
-    "removeForGoodAction",
-    "linkAccountAction",
-    "copyRoleAction",
-    "updateRoleAction",
-    "resetRoleAction",
-    "archiveRoleAction",
-    "markSharedDeviceAction",
-    "revokeSharedDeviceAction",
-    "addDeviceAction",
-    "cancelDeviceCodeAction"
-  ],
+  "src/server/settings/staff-actions.ts": ["markSharedDeviceAction"],
   "src/server/tables/actions.ts": [
     "revealCodesAction",
     "createAllCodesAction",

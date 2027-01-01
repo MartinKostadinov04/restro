@@ -27,7 +27,10 @@ describe('an action with a sign-in level of its own', () => {
   it('is one of these', () => {
     expect(
       Object.entries(ACTION_SIGN_IN).map(([name, { key, signIn }]) => [name, key, signIn]),
-    ).toEqual([['venue.restore', 'owner.venue_delete', 'own']])
+    ).toEqual([
+      ['venue.restore', 'owner.venue_delete', 'own'],
+      ['account.return', 'account.connect', 'own'],
+    ])
   })
 
   it('differs from its permission, and says why', () => {

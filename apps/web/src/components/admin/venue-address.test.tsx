@@ -173,7 +173,7 @@ describe('the venue address', () => {
 
   it('says what went wrong for each refusal, and keeps the address it had', async () => {
     for (const [error, text] of [
-      ['not_allowed', 'Only an owner or admin can change the address.'],
+      ['not_allowed', "Your role doesn't include this. Ask someone whose role does."],
       ['invalid', 'This address cannot be used. Check it and try again.'],
       ['taken', 'Another venue of yours already has this address name. Choose another one.'],
       ['failed', "Restro couldn't change the address. Nothing changed; try again."],

@@ -227,7 +227,6 @@ export function VenueSettingsScreen({
                       sessionId={sessionId}
                       email={user.email}
                       held={held}
-                      role={organization.role}
                     />
                   </Suspense>
                 ) : (

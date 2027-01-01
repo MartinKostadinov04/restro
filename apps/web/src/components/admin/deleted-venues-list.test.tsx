@@ -124,7 +124,7 @@ describe('the deleted venues', () => {
   })
 
   it.each([
-    ['not_allowed', 'Only an owner can restore a venue.'],
+    ['not_allowed', "Your role doesn't include this. Ask someone whose role does."],
     ['invalid', 'This venue could not be found.'],
     ['failed', "Restro couldn't restore the venue. Nothing changed; try again."],
   ] as const)('shows the answer %s and keeps the venue in the list', async (error, text) => {

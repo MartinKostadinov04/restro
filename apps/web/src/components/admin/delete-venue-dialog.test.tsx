@@ -130,7 +130,7 @@ describe('the delete dialog', () => {
   })
 
   it.each([
-    ['not_allowed', 'Only an owner can delete a venue.'],
+    ['not_allowed', "Your role doesn't include this. Ask someone whose role does."],
     ['name_mismatch', 'The name does not match. Type it exactly as shown.'],
     ['venue_archived', 'This venue was deleted.'],
     ['invalid', 'This venue could not be found.'],

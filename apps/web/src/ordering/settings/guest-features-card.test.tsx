@@ -186,7 +186,7 @@ describe('the "For guests" card', () => {
       await userEvent.click(switchNamed('Pay from the phone'))
       await waitFor(() => expect(toast.error).toHaveBeenCalled())
       expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
-        "Ordering is off for this venue. If the venue has access to it, the organisation's owner switches it on in Venue settings › General › Modules.",
+        'Ordering is off for this venue. If the venue has access to it, someone whose role includes switching modules can switch it on in Venue settings › General › Modules.',
       )
       expect(toast.success).not.toHaveBeenCalled()
       // The switch is back where it was saved (the optimistic value ends with the failed save).
@@ -218,7 +218,7 @@ describe('the "For guests" card', () => {
       await userEvent.click(switchNamed('Call a waiter'))
       await waitFor(() => expect(toast.error).toHaveBeenCalled())
       expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
-        'Only owners and admins can change what guests can use.',
+        "Your role doesn't include this. Ask someone whose role does.",
       )
     })
   })
@@ -261,7 +261,7 @@ describe('the "For guests" card', () => {
   it('is read-only for a person who may not change the venue', () => {
     setup({ canEdit: false, features: { ...FEATURES, call_waiter: { enabled: true, kinds: [] } } })
     expect(screen.getByTestId('guest-features-read-only').textContent).toBe(
-      'Only owners and admins can change these.',
+      "Your role doesn't include changing these. Ask someone whose role does.",
     )
     for (const name of [
       'Call a waiter',

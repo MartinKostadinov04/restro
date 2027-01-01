@@ -284,11 +284,18 @@ export async function executeCommand(
       // A command that names its permission of the new list (D212) is asked that, here, under the
       // same locks; the others are asked what they were.
       const every = definition.asksOf?.(parsed.data)
-      const any = typeof definition.asks === 'string' ? [definition.asks] : definition.asks?.any
+      const asks = definition.asks
+      const action = typeof asks === 'object' && 'action' in asks ? asks.action : undefined
+      const any =
+        typeof asks === 'string'
+          ? [asks]
+          : asks !== undefined && 'any' in asks
+            ? asks.any
+            : undefined
       const keys = every ?? any
       let may: ServiceTx['may'] = () => false
       let permitted: boolean
-      if (keys === undefined) {
+      if (keys === undefined && action === undefined) {
         permitted =
           (needed === null ||
             grants.permissions.has(needed) ||
@@ -301,14 +308,19 @@ export async function executeCommand(
           signedInAt: context.signedInAt,
           now,
           rolesOnly: true,
-          ...(reservationAction === null
+          ...(reservationAction === null || keys === undefined
             ? {}
             : { movable: { venueId: venue.id, action: reservationAction, keys } }),
         })
         may = (key) => access.holds(key, { venueId: venue.id })
         const holds = (key: PermissionKey) =>
           access.holds(key, { venueId: venue.id } as Where<PermissionKey>)
-        permitted = every === undefined ? keys.some(holds) : keys.every(holds)
+        permitted =
+          action !== undefined
+            ? access.mayDo(action, { venueId: venue.id })
+            : every === undefined
+              ? (keys ?? []).some(holds)
+              : every.every(holds)
       }
       if (!permitted) {
         // A reservation action the venue put on one tap, from a device with nobody on it: the

@@ -7,7 +7,7 @@ import type { KeyObject } from 'node:crypto'
 import type { Venue } from '@restro/db'
 import type { z } from 'zod'
 
-import type { Can, PermissionKey, VenueKey } from '../access'
+import type { ActionName, Can, PermissionKey, VenueKey } from '../access'
 import type { VenueLockStrength } from '../apply/venue-lock'
 import type { GuestEventInput } from '../events'
 import type { GuestEmailKind } from '../jobs'
@@ -158,9 +158,12 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
    * The permission of the new list (D212) this command checks, in place of `permission`,
    * `alsoPermittedBy` and `alsoNeeds`: those stay as what it asked before, until #1281. One key, or
    * any one of several, where which of them is needed depends on the row (the handler asks,
-   * `stx.may`).
+   * `stx.may`), or an action whose sign-in level is its own (`access/action-sign-in.ts`).
    */
-  readonly asks?: PermissionKey | { readonly any: readonly PermissionKey[] }
+  readonly asks?:
+    | PermissionKey
+    | { readonly any: readonly PermissionKey[] }
+    | { readonly action: ActionName }
   /** Where its parts need different rights, every key this command needs. */
   asksOf?(command: z.infer<S>): readonly PermissionKey[]
   /**
