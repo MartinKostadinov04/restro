@@ -1307,7 +1307,16 @@ describe.skipIf(!hasDatabase)(
           sendTableOrders(
             env(),
             { tenantId, venueId: demo.venueId, tableId: tableId('1') },
-            { ...deps(), readBackEveryMs: 1_000, budgets },
+            {
+              sim: policy,
+              budgets,
+              connectorFor,
+              timings: TIMINGS,
+              readBackEveryMs: 1_000,
+              sleep: async (ms) => {
+                simClock.advance(ms)
+              },
+            },
           )
         const orderNow = async (id: string) =>
           (
