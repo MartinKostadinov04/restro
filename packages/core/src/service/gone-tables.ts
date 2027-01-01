@@ -176,6 +176,7 @@ export function removeGoneTables() {
     schema: z.strictObject({ type: z.literal('tables.remove_gone'), tableIds }),
     origins: ['staff'],
     permission: 'settings.payment_tables',
+    asks: 'tables.pos_tables',
     proves: { key: 'tables.pos_tables' },
     freshSignIn: true,
     venueLock: 'update',
@@ -209,6 +210,7 @@ export function linkPosTable() {
     schema: z.strictObject({ type: z.literal('table.link'), tableId, toTableId: tableId }),
     origins: ['staff'],
     permission: 'settings.payment_tables',
+    asks: 'tables.pos_tables',
     proves: { key: 'tables.pos_tables' },
     freshSignIn: true,
     venueLock: 'update',
@@ -216,6 +218,11 @@ export function linkPosTable() {
     async handle(stx, command): Promise<ServiceResult> {
       if (command.tableId === command.toTableId) return refused(null, 'invalid_command')
       const both = [command.tableId, command.toTableId].sort()
+      const here = await stx.tx
+        .select({ id: venueTables.id })
+        .from(venueTables)
+        .where(and(inArray(venueTables.id, both), eq(venueTables.venueId, stx.venueId)))
+      if (here.length !== both.length) return refused(null, 'table_missing')
       const open = await stx.rows.openSittings(both, 'share')
       if (both.some((id) => (open.get(id) ?? null) !== null)) return refused(null, 'table_open')
       stx.rows.claim('table', both)

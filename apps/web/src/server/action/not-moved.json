@@ -1,28 +1,5 @@
 {
   "src/server/settings/staff-actions.ts": ["markSharedDeviceAction"],
-  "src/server/tables/actions.ts": [
-    "revealCodesAction",
-    "createAllCodesAction",
-    "issueCodeAction",
-    "turnOffCodeAction",
-    "renameTableAction",
-    "createAreaAction",
-    "renameAreaAction",
-    "setAreaHiddenAction",
-    "moveAreaAction",
-    "deleteAreaAction",
-    "createTableAction",
-    "setTableNumberAction",
-    "setTableHiddenAction",
-    "moveTableAction",
-    "deleteTableAction",
-    "setMenuRouteAction"
-  ],
-  "src/server/tables/tag-actions.ts": [
-    "setTableTagAction",
-    "linkTableAction",
-    "removeGoneTablesAction"
-  ],
   "src/server/tonight/actions.ts": [
     "openTableAction",
     "closeTableAction",
@@ -74,7 +51,6 @@
   "app/api/guest/share/route.ts": ["GET /api/guest/share"],
   "app/api/guest/state/route.ts": ["GET /api/guest/state"],
   "app/api/payments/notices/[kind]/route.ts": ["POST /api/payments/notices/[kind]"],
-  "app/api/tables/[tableId]/qr/route.ts": ["GET /api/tables/[tableId]/qr"],
   "app/api/venues/[venueId]/changes/route.ts": ["GET /api/venues/[venueId]/changes"],
   "app/api/venues/[venueId]/night/route.ts": ["GET /api/venues/[venueId]/night"],
   "app/api/venues/[venueId]/publisher/route.ts": ["GET /api/venues/[venueId]/publisher"],

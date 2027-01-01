@@ -2,7 +2,7 @@
 
 // The three-way control of a table's tag (D194 §2): Not assigned, Guest, Payment, three buttons of
 // which the set one is pressed. One tap sets it.
-// A person who may not tag (no `settings.payment_tables`) reads the tag as a badge. The row's New
+// A person who may not tag (no `tables.payment_table`) reads the tag as a badge. The row's New
 // badge is not part of it.
 import { useTranslations } from 'next-intl'
 

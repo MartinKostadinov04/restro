@@ -445,19 +445,22 @@ ordering off | staff without reservations.tonight | sent to /venues/…/songs/of
 ## /venues/[venueId]/tables
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
 own sign-in | member, empty role, manager elsewhere, another organisation | not found
-own sign-in | venue owner, manager, staff and log, reservations only | ok, but TablesPanel.view.canManage, VenueHeader.canPublish false
+own sign-in | venue owner | ok, but no TablesPanel.view.held.codes.{create, replace, see}, TablesPanel.view.held.menu.menu_route, TablesPanel.view.held.tables.{area_delete, area_edit, table_delete, table_edit}; VenueHeader.canPublish false
+own sign-in | manager, staff and log, reservations only | ok, but no TablesPanel.view.held.account.connect, TablesPanel.view.held.codes.{create, replace, see}, TablesPanel.view.held.menu.menu_route, TablesPanel.view.held.tables.{area_delete, area_edit, pay_first, payment_table, pos_tables, table_delete, table_edit}; VenueHeader.canPublish false
 own sign-in | staff | sent to /venues/…/reservations
 own sign-in | DJ | sent to /venues/…/songs
-own sign-in | reservations.manage only | ok, but TablesPanel.view.canManage, VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
+own sign-in | reservations.manage only | ok, but no TablesPanel.view.held.account.connect, TablesPanel.view.held.codes.{create, replace, see}, TablesPanel.view.held.menu.menu_route, TablesPanel.view.held.tables.{area_delete, area_edit, pay_first, payment_table, pos_tables, table_delete, table_edit}; VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 one old permission | tables.open_close, tables.resume, ordering.pause, alerts.answer, sold_out, night.view | sent to /venues/…/tonight
-one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but TablesPanel.view.canManage, VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
+one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.alerts, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but no TablesPanel.view.held.account.connect, TablesPanel.view.held.codes.{create, replace, see}, TablesPanel.view.held.menu.menu_route, TablesPanel.view.held.tables.{area_delete, area_edit, pay_first, payment_table, pos_tables, table_delete, table_edit}; VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
 one old permission | reservations.tonight | sent to /venues/…/reservations
+one old permission | settings.payment_tables | ok, but no TablesPanel.view.held.account.connect, TablesPanel.view.held.codes.{create, replace, see}, TablesPanel.view.held.menu.menu_route, TablesPanel.view.held.tables.{area_delete, area_edit, table_delete, table_edit}; VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
+one old permission | settings.connect_payments | ok, but no TablesPanel.view.held.codes.{create, replace, see}, TablesPanel.view.held.menu.menu_route, TablesPanel.view.held.tables.{area_delete, area_edit, pay_first, payment_table, pos_tables, table_delete, table_edit}; VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
 one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
-every module off | owner | ok, but TablesTab.venue.settings.modules.{ordering, reservations, song_requests}, VenueScreenFrame.context.venue.settings.modules.{ordering, reservations, song_requests}, VenueScreenFrame.context.viewer.modules.{ordering, reservations, song_requests} false
+every module off | owner | ok, but no TablesPanel.view.held.tables.pay_first; TablesTab.venue.settings.modules.{ordering, reservations, song_requests}, VenueScreenFrame.context.venue.settings.modules.{ordering, reservations, song_requests}, VenueScreenFrame.context.viewer.modules.{ordering, reservations, song_requests} false
 every module off | DJ, staff, marked | sent to /venues/…/songs/off
 ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 

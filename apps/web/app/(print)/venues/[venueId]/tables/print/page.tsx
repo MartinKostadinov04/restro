@@ -2,7 +2,7 @@
 // own, outside the admin frame (no sidebar), so what the browser prints is only the cards. It is
 // behind the sign-in like the rest of the admin: the proxy sends a visitor without a session to
 // /login, and this page checks the session and the venue itself. Read-only: the codes are revealed
-// only for an owner or admin; anyone else is told so (S25).
+// only for somebody who may see them; anyone else is told so (S25).
 import { venuePath } from '@restro/core'
 import { ArrowLeftIcon } from 'lucide-react'
 import type { Metadata } from 'next'
@@ -15,7 +15,6 @@ import { getPool } from '@/server/db'
 import { loadVenueLogo } from '@/server/design/service'
 import { defaultQrBaseUrl } from '@/server/env'
 import { revealConfig, revealFor } from '@/server/reveal'
-import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { tablesReadsOf } from '@/server/tables/access'
 import { loadTablesView } from '@/server/tables/service'
@@ -51,8 +50,8 @@ export default async function PrintTablesPage({
   const { restroTeam } = await requireTenant()
 
   const t = await getTranslations('tables')
-  // The sheet prints the codes the worker reveals for the signed-in owner or admin (#70),
-  // or for Restro's team, and writes in the Log who asked (D211).
+  // The sheet prints the codes the worker reveals for whoever may see them (#70), and writes in the
+  // Log who asked (D211).
   const actor = { userId: user.id, sessionId, operator: restroTeam }
   const { see, codes } = await tablesReadsOf({
     tenantId: organization.id,
@@ -67,8 +66,7 @@ export default async function PrintTablesPage({
       tenantId: organization.id,
       see,
       venue,
-      canManage: canManageIntegration(organization.role),
-      actor,
+      held: codes === null ? [] : ['codes.see'],
     },
     defaultQrBaseUrl(),
     undefined,
@@ -106,8 +104,8 @@ export default async function PrintTablesPage({
           <h1 style={{ margin: 0, fontSize: '1.125rem', fontWeight: 600 }}>
             {t('print.title', { venue: venue.name })}
           </h1>
-          {/* Only an owner or admin has a sheet and the Print button the intro speaks of (S25). */}
-          {view.canManage ? (
+          {/* Without the codes there is no sheet and no Print button for the intro to speak of (S25). */}
+          {codes !== null ? (
             <p style={{ margin: '4px 0 0', fontSize: '0.8125rem', color: '#52525b' }}>
               {t('print.intro')}
             </p>
@@ -142,8 +140,8 @@ export default async function PrintTablesPage({
       </header>
       {cards.length > 0 ? (
         <PrintSheets venueName={venue.name} logoUrl={logo?.url ?? null} cards={cards} />
-      ) : !view.canManage ? (
-        // Only owners and admins are given the codes (#70; S25): say so, not "try again".
+      ) : codes === null ? (
+        // Their role is not given the codes (#70; S25): say so, not "try again".
         <p style={{ padding: '16px', textAlign: 'center' }} data-testid="print-codes-hidden">
           {t('codesOwnersOnly')}
         </p>

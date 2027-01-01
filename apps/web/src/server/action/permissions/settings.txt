@@ -1,5 +1,5 @@
 disconnectPayingAction | account.connect | src/server/settings/paying-actions.ts
-finishConnectionAction | account.connect | src/server/settings/paying-actions.ts
+finishConnectionAction | account.connect, as account.return | src/server/settings/paying-actions.ts
 linkGroupAction | venue.telegram | src/server/settings/alerts-actions.ts
 linkPersonAction | venue.telegram | src/server/settings/alerts-actions.ts
 openModuleAction | restro.module_open | src/server/settings/modules-actions.ts

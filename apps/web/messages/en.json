@@ -1852,8 +1852,8 @@
     "title": "Table manager",
     "intro": "Each table can have a QR code: a guest scans it and sees the menu.",
     "summary": "{total, plural, one {# table} other {# tables}}, {coded} with a code",
-    "readOnly": "They also change the areas, tables and menus.",
-    "codesOwnersOnly": "Only owners and admins can see the codes.",
+    "readOnly": "You can look at the tables here. Your role doesn't include changing them.",
+    "codesOwnersOnly": "Your role doesn't include seeing the codes. Ask someone whose role does.",
     "venueMenuNone": "This venue has no menu yet. An area or a table shows the live menu once the venue has one.",
     "empty": {
       "title": "No tables yet",
@@ -2014,7 +2014,7 @@
     },
     "errors": {
       "invalid": "That did not work: check what you typed.",
-      "forbidden": "Only owners and admins can do this.",
+      "forbidden": "Your role doesn't include this. Ask someone whose role does.",
       "not_found": "This table, area or venue is not there any more. Reload the page.",
       "no_label": "A table needs a name or a number.",
       "hidden": "A hidden table gets no code. Show it first.",

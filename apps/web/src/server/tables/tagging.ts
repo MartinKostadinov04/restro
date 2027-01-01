@@ -39,14 +39,14 @@ function bookingFileIfZonesWent(
 export interface TagContext {
   readonly scope: SettingsScope
   /**
-   * That the person may open Tables at this venue; null when they may not. The command is asked first
-   * and gives the refusal: whoever it lets through may open Tables too.
+   * That the person may open Tables at this venue; null when they may not. The command asks for its
+   * own permission alone, and what is read here after it is only for somebody who may open Tables.
    */
   readonly see: Can<'tables.see'> | null
   /** Who writes, at this venue: core asks what the change needs. */
   readonly authority: Authority<'edit'>
-  /** The same person as an owner or admin of the organisation: may show a hidden table. */
-  readonly canManage: boolean
+  /** The person may hide and show a table (`tables.table_edit`). */
+  readonly mayShow: boolean
   /** Records in the Log that a hidden table was shown, for Restro's team only (`personRecord`). */
   readonly trace: ChangeTrace | undefined
 }
@@ -86,9 +86,8 @@ export async function tagTable(
     queued = await queueTokenFiles(scope, services, scope.venueId, retired)
   }
   // A Guest table is a real table in the room: a hidden one is shown in the same step.
-  if (input.tag === 'guest' && context.canManage) {
-    const { see } = context
-    if (see === null) return { ok: false, error: 'forbidden' }
+  const { see } = context
+  if (input.tag === 'guest' && context.mayShow && see !== null) {
     const found = await findVenueTable(scope.pool, see, input.tableId)
     if (found?.hidden === true) {
       const tables = {
@@ -96,8 +95,7 @@ export async function tagTable(
         tenantId: scope.tenantId,
         see,
         authority: context.authority,
-        venue: { id: scope.venueId, name: '' },
-        canManage: context.canManage,
+        venue: { id: scope.venueId },
         actor: { userId: scope.userId, sessionId: scope.sessionId, operator: scope.operator },
         trace: context.trace,
       }
