@@ -250,7 +250,7 @@ const EN: Words = {
     held: 'amount held',
     queued: 'waiting for a payment table',
     isolated: 'moved to a payment table',
-    own_table: "bill stays on the guests' table",
+    own_table: 'bill stays on the guests’ table',
     entered: 'entered on the till',
     checked: 'checked',
     closed: 'bill closed',
