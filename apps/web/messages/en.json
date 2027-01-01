@@ -4639,7 +4639,7 @@
   "fill": {
     "button": "Fill in from a file",
     "title": "Fill in from a file",
-    "intro": "Add descriptions, translations, portions and pictures to many items at once. Names, prices and sections stay as they are.",
+    "intro": "Add names, descriptions, translations, alcohol %, portions and pictures to many items at once, and name your sections. Prices stay as they are, and nothing is moved.",
     "stepFiles": "1. Files",
     "stepMatch": "2. What is what",
     "stepChoose": "3. Which items",
@@ -4655,6 +4655,7 @@
     "reading": "Reading the files…",
     "noHeadings": "Restro can't find the headings. Put them in the first row and add the list again.",
     "tooBig": "The list is too big. The most is 2,000 rows and 5 MB.",
+    "tooManyColumns": "The list has more than 100 columns. Remove the ones you don't need and add the list again.",
     "unreadable": "The list can't be read. Save it as an Excel file (.xlsx) without a password and add it again.",
     "back": "Back to the Studio",
     "columnsTitle": "The columns in the file",
@@ -4680,7 +4681,11 @@
       "description": "Description, {language}",
       "portion": "Portion",
       "picture": "Picture file",
-      "alt": "Alternative text, {language}"
+      "alt": "Alternative text, {language}",
+      "menu_name": "Name on the menu, {language}",
+      "abv": "Alcohol, %",
+      "section_name": "Section name, {language}",
+      "sectionFinds": "Section (finds the section)"
     },
     "swapped": "The two swapped places.",
     "showAll": "Show all {count}",
@@ -4760,6 +4765,11 @@
     "readyHint": "The save finishes when every picture is ready. Until then the menu stays as it was.",
     "notReady": "These pictures aren't ready: {files}.",
     "saveWithout": "Save without these items",
-    "leftForPicture": "{item} was left out because its picture wasn't ready."
+    "leftForPicture": "{item} was left out because its picture wasn't ready.",
+    "fromSource": "From {source}. Only helps to find the item.",
+    "notAllowed": "You don't have permission to change this, so it is left out.",
+    "nothingAllowed": "Nothing in this file is something you may change. Ask the person who manages permissions.",
+    "percentHint": "A number from 0 to 100",
+    "sections": "{count, plural, one {# section} other {# sections}}"
   }
 }

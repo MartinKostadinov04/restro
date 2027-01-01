@@ -80,6 +80,16 @@ describe('a row whose code is on the menu', () => {
     expect(matchRow(row, twins)).toEqual(suggested('nd_one', 'namesake'))
   })
 
+  it('a section is certain by its code, though another has its name: nothing else tells them apart', () => {
+    const twins = ['nd_one', 'nd_two'].map((id) => item(id, ['Вино']))
+    const row = { code: 'nd_two', section: 'Вино' }
+    expect(matchRow(row, twins, 'sections')).toEqual({ kind: 'matched', itemId: 'nd_two' })
+    expect(matchRow({ ...row, section: 'Бира' }, twins, 'sections')).toEqual(
+      suggested('nd_two', 'name_differs'),
+    )
+    expect(matchRow({ section: 'Вино' }, twins, 'sections')).toEqual(leftOut('several_matches'))
+  })
+
   it('is only a suggestion when the name is another: one column was sorted alone in Excel', () => {
     // The codes moved up by one; the names, and the texts beside them, stayed.
     const names = ['Лимонада', 'Супа', 'Торта']
@@ -184,6 +194,46 @@ describe('a row without a code this menu has', () => {
       leftOut('no_name'),
     )
     expect(matchRow({}, MENU)).toEqual(leftOut('no_name'))
+  })
+})
+
+describe('a row with no column that finds', () => {
+  const menu: FillCandidate[] = [
+    { id: 'nd_a', names: ['Кока-Кола', 'Coke'], sections: [], price: undefined },
+    { id: 'nd_b', names: ['Фанта'], sections: [], price: undefined },
+  ]
+
+  it('is found by the names it brings: the one that is as it was says which item', () => {
+    const row = { 'menu_name.bg_BG': 'Кока-Кола', 'menu_name.en_US': 'Coca-Cola' }
+    expect(matchRow(row, menu)).toEqual({
+      kind: 'suggested',
+      itemId: 'nd_a',
+      reason: 'no_known_code',
+    })
+  })
+
+  it('is left out when its names fit two items', () => {
+    const row = { 'menu_name.bg_BG': 'Фанта', 'menu_name.en_US': 'Coke' }
+    expect(matchRow(row, menu)).toEqual({ kind: 'left_out', reason: 'several_matches' })
+  })
+})
+
+describe('a row about a section', () => {
+  const menu: FillCandidate[] = [
+    { id: 'nd_x', names: ['Напитки', 'Drinks'], sections: [], price: undefined },
+    { id: 'nd_y', names: ['Кухня'], sections: [], price: undefined },
+  ]
+
+  it('is found by Restro’s code with its name, or by its name', () => {
+    expect(matchRow({ code: 'nd_x', section: 'Напитки' }, menu, 'sections')).toEqual({
+      kind: 'matched',
+      itemId: 'nd_x',
+    })
+    expect(matchRow({ section: 'кухня' }, menu, 'sections')).toMatchObject({ itemId: 'nd_y' })
+    expect(matchRow({ 'section_name.en_US': 'Drinks' }, menu, 'sections')).toMatchObject({
+      itemId: 'nd_x',
+    })
+    expect(matchRow({ section: 'Десерти' }, menu, 'sections')).toMatchObject({ kind: 'left_out' })
   })
 })
 

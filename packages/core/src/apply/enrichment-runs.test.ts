@@ -392,6 +392,34 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
     })
   })
 
+  describe('sections', () => {
+    it('names a section beside an item, lists the two apart and puts both back', async () => {
+      const section = newId('nd')
+      const title = { bg_BG: 'Вина' }
+      const parent = { id: scope.menuId }
+      const node = { op: 'createNode', id: section, nodeType: 'section', parent, status: 'active' }
+      await edit([node, set(section, 'title', title)])
+      const item = await newItem()
+      const runId = await start([section, item])
+      const both = { ...title, en_US: 'Filled wine' }
+      expect(await write(runId, section, [set(section, 'title', both)])).toMatchObject({
+        kind: 'saved',
+      })
+      await write(runId, item, text(item, 'Filled'))
+      const can = seedCan('menu.fill_from_file', tenant, scope.venueId)
+      const list = await listEnrichmentRuns(app, can, scope.menuId)
+      expect(list.find((run) => run.runId === runId)).toMatchObject({ items: 1, sections: 1 })
+      expect(await undo(runId)).toMatchObject({ restored: 1, restoredSections: 1, left: [] })
+      expect((await stored(section, 'title'))?.value).toEqual(title)
+    })
+
+    it('takes no menu, option or anything else for an item', async () => {
+      const runId = await start([scope.menuId])
+      const ops = [set(scope.menuId, 'title', { bg_BG: 'Друго' })]
+      expect(await write(runId, scope.menuId as NodeId, ops)).toEqual(left('item_gone'))
+    })
+  })
+
   describe('the picture check', () => {
     const variants = { thumb: 320, card: 640, full: 800 }
     async function asset(status: string, sizes: object | null, tenantId = tenant) {
@@ -535,6 +563,51 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       const back = { value: ml(500), basis: ml(400) }
       expect(await stored(item, 'portion', 'override')).toMatchObject(back)
       expect(await stored(gone, 'portion', 'override')).toBeUndefined()
+    })
+
+    it('a text that left the override goes back beside it when the POS has none today', async () => {
+      const item = await newPosItem()
+      const pos = { bg_BG: 'ДЖИН 50', en_US: 'GIN 50' }
+      await byPos([fromPos(item, 'name', pos)])
+      await edit([set(item, 'name', { bg_BG: 'Джин', en_US: 'Gin' }, over(pos))])
+      await byPos([clear(item, 'name', 'till')])
+      const runId = await start([item])
+      const kept = { ...over(pos), basisLocales: [] }
+      await write(runId, item, [
+        set(item, 'name', { bg_BG: 'Джин' }, kept),
+        set(item, 'name', { en_US: 'Dry gin' }),
+      ])
+      expect(await undoAll(runId)).toEqual({ restored: 1, left: [] })
+      expect((await stored(item, 'name', 'override'))?.value).toEqual({ bg_BG: 'Джин' })
+      expect((await stored(item, 'name'))?.value).toEqual({ en_US: 'Gin' })
+    })
+
+    it('keeps what somebody wrote since in a text the upload only uncovered', async () => {
+      const pos = { bg_BG: 'ДЖИН 50', en_US: 'GIN 50' }
+      /** The upload takes ours off; the text beneath it is already what the file says. */
+      const uncovered = async () => {
+        const item = await newPosItem()
+        await byPos([fromPos(item, 'name', pos)])
+        await edit([
+          set(item, 'name', { en_US: 'Dry gin' }),
+          set(item, 'name', { en_US: 'Gin' }, over(pos)),
+        ])
+        await byPos([clear(item, 'name', 'till')])
+        const runId = await start([item])
+        await write(runId, item, [clear(item, 'name', 'override')])
+        return { item, runId }
+      }
+      const edited = await uncovered()
+      await edit([set(edited.item, 'name', { en_US: 'Theirs' })])
+      expect(await undoAll(edited.runId)).toEqual({
+        restored: 0,
+        left: [{ itemId: edited.item, fieldKey: 'name', reason: 'changed_since' }],
+      })
+      expect((await stored(edited.item, 'name'))?.value).toEqual({ en_US: 'Theirs' })
+
+      const untouched = await uncovered()
+      expect(await undoAll(untouched.runId)).toEqual({ restored: 1, left: [] })
+      expect((await stored(untouched.item, 'name'))?.value).toEqual({ en_US: 'Gin' })
     })
 
     it('hides no POS change nobody has looked at: ours goes back over the value it was made over (#1378)', async () => {
@@ -751,8 +824,8 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
         menu.menuId,
       )
       expect(list).toEqual([
-        { runId: second, startedAt: expect.any(Date), actor, items: 1, undone: true },
-        { runId: first, startedAt: expect.any(Date), actor, items: 2, undone: false },
+        { runId: second, startedAt: expect.any(Date), actor, items: 1, sections: 0, undone: true },
+        { runId: first, startedAt: expect.any(Date), actor, items: 2, sections: 0, undone: false },
       ])
       expect(
         await listEnrichmentRuns(

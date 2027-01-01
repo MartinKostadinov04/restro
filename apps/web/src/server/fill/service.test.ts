@@ -18,6 +18,7 @@ import {
   type FillMenu,
   type FillScope,
   fillListOf,
+  type MayFill,
   previewRows,
   readFillMenu,
   storedPictures,
@@ -26,6 +27,8 @@ import {
 
 const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
 const ml = (value: number) => ({ value, unit: 'ml' })
+/** Somebody who may change everything a file can fill in. */
+const may: MayFill = () => true
 
 describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', () => {
   const tenant = newId('tn')
@@ -175,6 +178,13 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
           layer: 'override',
           basis: ml(330),
         },
+        {
+          ...byHand(soda, 'name', { bg_BG: 'Сода' }),
+          layer: 'override',
+          basis: { bg_BG: 'Газирана', en_US: 'Soda' },
+        },
+        byHand(soda, 'abv', 4.8),
+        byHand(drinks, 'title', { fr_FR: 'Boissons' }),
       ]),
     )
     // French is on the venue's list because the POS fills it.
@@ -224,9 +234,10 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       {
         code: water,
         names: ['Вода'],
-        sections: ['Напитки', 'Drinks', 'Бутилки'],
+        sections: ['Напитки', 'Drinks', 'Boissons', 'Бутилки'],
         section: 'Напитки',
         name: 'Вода',
+        pos_name: 'Вода',
         price: '12,50\u00a0€',
         'description.fr_FR': 'Eau plate',
         picture_now: true,
@@ -237,16 +248,21 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         sections: ['Минерални'],
         section: 'Минерални',
         name: 'Вода',
+        pos_name: 'Вода',
         price: '3,00\u00a0€',
         picture_now: false,
       },
       {
         code: soda,
-        names: ['Газирана', 'Soda'],
+        names: ['Сода', 'Soda', 'Газирана'],
         sections: ['Бутилки'],
         section: 'Бутилки',
-        name: 'Газирана',
+        name: 'Сода',
+        pos_name: 'Газирана',
         price: '4,50\u00a0€',
+        // Ours over the POS's, in the one language it has; the other shows the POS's.
+        'menu_name.bg_BG': 'Сода',
+        abv: '4,8',
         // German is not on this venue's list, so the list has no such column.
         'description.bg_BG': 'Освежаваща',
         portion: '500 ml',
@@ -256,11 +272,22 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       {
         code: loose,
         name: 'Нова',
+        pos_name: 'Нова',
         price: '1,00\u00a0€',
         picture_now: false,
         names: ['Нова'],
         sections: [],
       },
+    ])
+    expect(list.sections).toEqual([
+      {
+        code: drinks,
+        section: 'Напитки',
+        names: ['Напитки', 'Drinks', 'Boissons'],
+        'section_name.fr_FR': 'Boissons',
+      },
+      { code: mineral, section: 'Минерални', names: ['Минерални'], inside: 'Напитки' },
+      { code: bottles, section: 'Бутилки', names: ['Бутилки'] },
     ])
   })
 
@@ -293,13 +320,22 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
 
   it('a list given back untouched changes nothing, with "Also replace" on', async () => {
     const menu = await menuOf()
-    const rows = fillListOf(menu).items.map(
-      ({ picture_now: _, names: _names, sections: _sections, ...cells }) => ({
-        cells,
+    const { items, sections } = fillListOf(menu)
+    const rows = [
+      // As the files print it: `name` is the POS's.
+      ...items.map(
+        ({ picture_now: _, names: _names, sections: _sections, pos_name, ...cells }) => ({
+          cells: { ...cells, ...(pos_name === undefined ? {} : { name: pos_name }) },
+          replace: true,
+        }),
+      ),
+      ...sections.map(({ names: _names, inside: _inside, ...cells }) => ({
+        // Without a name of ours a row of a section has nothing to fill in, and is not sent.
+        cells: { 'section_name.bg_BG': '', ...cells },
         replace: true,
-      }),
-    )
-    for (const row of previewRows(menu, rows)) {
+      })),
+    ]
+    for (const row of previewRows(menu, rows, may)) {
       expect(row.kind).toBe('matched')
       if (row.kind === 'left_out') continue
       expect(row.cells.filter((cell) => cell.answer !== 'same')).toEqual([])
@@ -313,6 +349,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       previewRows(
         await menuOf(),
         rows.map((row) => ({ cells: row, replace: false })),
+        may,
       ),
     ).toMatchObject([
       {
@@ -332,7 +369,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       'description.fr_FR': 'Nouvelle',
       'description.de_DE': 'Neu',
     }
-    expect(previewRows(await menuOf(), [{ cells, replace: true }])).toMatchObject([
+    expect(previewRows(await menuOf(), [{ cells, replace: true }], may)).toMatchObject([
       {
         cells: [
           { cell: 'description.de_DE', answer: 'unusable', reason: 'language_off' },
@@ -345,10 +382,14 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
   it('replaces what is there only on the rows that say so', async () => {
     const cells: FillRow = { code: soda, 'description.bg_BG': 'Леденостудена' }
     expect(
-      previewRows(await menuOf(), [
-        { cells, replace: true },
-        { cells, replace: false },
-      ]),
+      previewRows(
+        await menuOf(),
+        [
+          { cells, replace: true },
+          { cells, replace: false },
+        ],
+        may,
+      ),
     ).toMatchObject([{ cells: [{ answer: 'replaces' }] }, { cells: [{ answer: 'kept' }] }])
   })
 
@@ -366,13 +407,14 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         cells: row,
         replace: false,
       })),
+      may,
     )
     expect(rows).toEqual([
       { kind: 'left_out', reason: 'no_match' },
       {
         kind: 'matched',
         itemId: soda,
-        item: { name: 'Газирана', section: 'Бутилки' },
+        item: { name: 'Сода', section: 'Бутилки' },
         cells: [
           {
             cell: 'description.bg_BG',
@@ -384,6 +426,12 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
           { cell: 'portion', answer: 'kept', now: '500 ml', after: '0.33 l' },
         ],
         loaded: {
+          name: {
+            manual: null,
+            override: { bg_BG: 'Сода' },
+            till: { bg_BG: 'Газирана', en_US: 'Soda' },
+          },
+          abv: { manual: 4.8, override: null, till: null },
           description: {
             manual: { bg_BG: 'Освежаваща', de_DE: 'Frisch' },
             override: null,
@@ -404,6 +452,8 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         item: { name: 'Нова', section: undefined },
         cells: [{ cell: 'portion', answer: 'new', now: null, after: '1 l' }],
         loaded: {
+          name: { manual: null, override: null, till: { bg_BG: 'Нова' } },
+          abv: { manual: null, override: null, till: null },
           description: { manual: null, override: null, till: null },
           portion: { manual: null, override: null, till: null },
           image: { manual: null, override: null, till: null },
@@ -412,13 +462,59 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
     ])
   })
 
+  it('finds a section by its name, in any language, and says what its new name would do', async () => {
+    const rows = [
+      { section: 'drinks', 'section_name.en_US': 'Cold drinks' },
+      { code: bottles, section: 'Бутилки', 'section_name.en_US': 'Bottles' },
+      { section: 'Вода', 'section_name.en_US': 'Water' },
+    ].map((cells) => ({ cells, replace: true }))
+    expect(previewRows(await menuOf(), rows, may)).toEqual([
+      {
+        kind: 'suggested',
+        itemId: drinks,
+        reason: 'no_known_code',
+        item: { name: 'Напитки', section: undefined },
+        cells: [
+          {
+            cell: 'section_name.en_US',
+            answer: 'replaces',
+            now: 'Drinks',
+            after: 'Cold drinks',
+          },
+        ],
+        loaded: {
+          title: {
+            manual: { fr_FR: 'Boissons' },
+            override: null,
+            till: { bg_BG: 'Напитки', en_US: 'Drinks' },
+          },
+        },
+      },
+      expect.objectContaining({ kind: 'matched', itemId: bottles }),
+      { kind: 'left_out', reason: 'no_match' },
+    ])
+  })
+
+  it('answers a cell the person may not fill in as such, and the rest of its row as ever', async () => {
+    const cells: FillRow = { code: soda, 'menu_name.en_US': 'Fizz', abv: '150' }
+    const translator: MayFill = (column) => column !== 'abv'
+    expect(previewRows(await menuOf(), [{ cells, replace: true }], translator)).toMatchObject([
+      {
+        cells: [
+          { cell: 'menu_name.en_US', answer: 'replaces', now: 'Soda', after: 'Fizz' },
+          { cell: 'abv', answer: 'unusable', reason: 'not_allowed' },
+        ],
+      },
+    ])
+  })
+
   it('takes a picture’s asset, or that it is on its way, by row', async () => {
     const row = { cells: { code: loose, picture: 'new.png' }, replace: false }
-    const answers = previewRows(await menuOf(), [
-      { ...row, asset: ours },
-      { ...row, asset: 'pending' },
-      row,
-    ]).map((row) => (row.kind === 'left_out' ? [] : row.cells))
+    const answers = previewRows(
+      await menuOf(),
+      [{ ...row, asset: ours }, { ...row, asset: 'pending' }, row],
+      may,
+    ).map((row) => (row.kind === 'left_out' ? [] : row.cells))
     expect(answers).toEqual([
       [{ cell: 'picture', answer: 'new', now: null, after: ours }],
       [{ cell: 'picture', answer: 'new', now: null, after: null }],
@@ -472,15 +568,17 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       cells,
       replace: true,
     }))
-    expect(previewRows(await menuOf(), rows)).toEqual([
+    expect(previewRows(await menuOf(), rows, may)).toEqual([
       { kind: 'left_out', reason: 'no_name' },
       { kind: 'left_out', reason: 'no_match' },
     ])
     // The other venue of the same organisation: this venue's items are not on its menu.
     expect(
-      previewRows(await menuOf(otherVenue), [
-        { cells: { code: soda, name: 'Soda' }, replace: true },
-      ]),
+      previewRows(
+        await menuOf(otherVenue),
+        [{ cells: { code: soda, name: 'Soda' }, replace: true }],
+        may,
+      ),
     ).toEqual([{ kind: 'left_out', reason: 'no_match' }])
   })
 

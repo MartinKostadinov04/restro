@@ -108,8 +108,11 @@ export async function saveRun<T extends { readonly itemId: string }>(
 }
 
 export interface SaveSummary {
-  /** How many items were written. */
+  /** How many items were written, and how many sections. */
   readonly saved: number
+  readonly savedSections: number
+  /** Those with something left out, because the person may not change it. */
+  readonly notAllowed: readonly string[]
   /** Our ids of the items left out, by why. */
   readonly changed: readonly string[]
   readonly gone: readonly string[]
@@ -119,32 +122,46 @@ export interface SaveSummary {
   readonly closed: boolean
 }
 
-export function summaryOf<T extends { readonly itemId: string }>(run: SaveRun<T>): SaveSummary {
+/** `isSection`: which of the rows are about a section. */
+export function summaryOf<T extends { readonly itemId: string }>(
+  run: SaveRun<T>,
+  isSection: (itemId: string) => boolean = () => false,
+): SaveSummary {
   const changed: string[] = []
   const gone: string[] = []
   const notReady: string[] = []
   const refused: string[] = []
+  const notAllowed: string[] = []
   let saved = 0
+  let savedSections = 0
   run.answers.forEach((answer, at) => {
     const itemId = run.rows[at]?.itemId
     if (itemId === undefined) return
-    if (answer.kind === 'saved') saved += 1
+    if (answer.kind !== 'left_out' && answer.notAllowed) notAllowed.push(itemId)
+    if (answer.kind === 'saved') {
+      if (isSection(itemId)) savedSections += 1
+      else saved += 1
+    }
     if (answer.kind !== 'left_out' || answer.reason === 'run_closed') return
     if (answer.reason === 'changed_since') changed.push(itemId)
     else if (answer.reason === 'item_gone' || answer.reason === 'not_on_menu') gone.push(itemId)
     else if (answer.reason === 'picture_not_ready') notReady.push(itemId)
     else refused.push(itemId)
   })
-  return { saved, changed, gone, notReady, refused, closed: run.answers.some(isClosed) }
+  const closed = run.answers.some(isClosed)
+  return { saved, savedSections, notAllowed, changed, gone, notReady, refused, closed }
 }
 
 export interface UndoState {
   readonly status: 'running' | 'done' | 'failed' | 'already'
-  /** How many items of the run have been handled. */
+  /** How many items and sections of the run have been handled. */
   readonly handled: number
   readonly restored: number
-  /** The names of the items left as they are, by our id; no name = no longer on the menu. */
+  readonly restoredSections: number
+  /** The names of what is left as it is, by our id; no name = no longer on the menu. */
   readonly left: ReadonlyMap<string, string | undefined>
+  /** Those of which something stays because this person may not change it. */
+  readonly notAllowed: ReadonlyMap<string, string | undefined>
 }
 
 type UndoAnswer = FillUndoBatch | { readonly ok: false; readonly error: string }
@@ -158,7 +175,9 @@ export async function undoRun(
   let state: UndoState = {
     handled: before?.handled ?? 0,
     restored: before?.restored ?? 0,
+    restoredSections: before?.restoredSections ?? 0,
     left: before?.left ?? new Map(),
+    notAllowed: before?.notAllowed ?? new Map(),
     status: 'running',
   }
   report(state)
@@ -176,9 +195,20 @@ export async function undoRun(
     }
     if (!answer.ok) return end(answer.error === 'already_undone' ? 'already' : 'failed')
     const left = new Map(state.left)
-    for (const one of answer.left) left.set(one.itemId, one.name)
+    const notAllowed = new Map(state.notAllowed)
+    for (const one of answer.left) {
+      const names = one.reason === 'not_allowed' ? notAllowed : left
+      names.set(one.itemId, one.name)
+    }
     const handled = answer.next ?? state.handled
-    state = { ...state, handled, restored: state.restored + answer.restored, left }
+    state = {
+      ...state,
+      handled,
+      restored: state.restored + answer.restored,
+      restoredSections: state.restoredSections + answer.restoredSections,
+      left,
+      notAllowed,
+    }
     if (answer.next === null) return end('done')
     report(state)
   }

@@ -1,0 +1,109 @@
+// Rule 5 over a whole file, whatever its headings and cells say: no file can put an item back on
+// sale, show a hidden one or change a price. From the file's own table to what would be written.
+import {
+  FILL_KINDS,
+  type FillKind,
+  type FillListName,
+  fillColumns,
+  isFilled,
+  VENUE_MENU_TEMPLATE,
+} from '@restro/core'
+import fc from 'fast-check'
+import { expect, it } from 'vitest'
+
+import { listOf, rowsOfTable, suggestColumns } from '@/fill/columns'
+import { type FillRow, FillRowSchema } from '@/fill/rows'
+
+import { type FillItem, planFill } from './plan'
+
+const LANGUAGES = ['bg_BG', 'en_US'] as const
+/** All a file may ever write. */
+const WRITABLE = {
+  item: ['name', 'abv', 'description', 'portion', 'image'],
+  section: ['title'],
+}
+/** What sells, shows, prices or hides something, on any kind of node. */
+const GUARDED = [
+  ...['price', 'price_delta', 'for_sale', 'visible', 'availability'],
+  ...['order_mode', 'payment_mode', 'min', 'max', 'sold_out', 'status', 'hidden'],
+]
+
+const KEYS = [...fillColumns('items', LANGUAGES), ...fillColumns('sections', LANGUAGES)]
+const WORDS = (FILL_KINDS as readonly FillKind[]).flatMap(({ words }) => [...words.bg, ...words.en])
+const heading = fc.oneof(
+  fc.constantFrom(...GUARDED, ...KEYS, ...WORDS),
+  fc.constantFrom(...GUARDED, ...KEYS).map((key) => `Column [${key}]`),
+  fc.constantFrom('Видим', 'Продава се', 'Изчерпан', 'Скрит', 'Hidden', 'Sold out', '__proto__'),
+  fc.string({ maxLength: 20 }),
+)
+const cell = fc.oneof(
+  fc.constantFrom('true', 'false', 'да', 'yes', '1', '0', '0,01', '12.50', '4,8', '40%', '330 ml'),
+  fc.constantFrom('', 'Cake', 'cake.png', '{"visible":true}'),
+  fc.string({ maxLength: 20 }),
+)
+const table = fc.integer({ min: 1, max: 8 }).chain((width) =>
+  fc.record({
+    headings: fc.array(heading, { minLength: width, maxLength: width }),
+    rows: fc.array(fc.array(cell, { minLength: width, maxLength: width }), { maxLength: 4 }),
+  }),
+)
+const on = (nodeType: FillItem['nodeType'], linkedToTill: boolean): FillItem => ({
+  nodeType,
+  linkedToTill,
+  layers: {},
+})
+
+it('no kind of information names a price, a sale state or what is shown', () => {
+  for (const kind of FILL_KINDS as readonly FillKind[]) {
+    expect(kind.fields.filter((field) => GUARDED.includes(field))).toEqual([])
+  }
+  for (const [nodeType, { fields }] of Object.entries(VENUE_MENU_TEMPLATE.nodeTypes)) {
+    const filled = fields.map(({ key }) => key).filter((key) => isFilled(nodeType as 'item', key))
+    expect({ [nodeType]: filled.sort() }).toEqual({
+      [nodeType]: [...(WRITABLE[nodeType as 'item'] ?? [])].sort(),
+    })
+  }
+})
+
+it('no file writes anything but the values of the kinds', () => {
+  let written = 0
+  fc.assert(
+    fc.property(
+      table,
+      fc.constantFrom<FillListName | undefined>('items', 'sections', undefined),
+      fc.boolean(),
+      fc.boolean(),
+      (given, chosen, replace, linked) => {
+        const list = chosen ?? listOf(given.headings) ?? 'items'
+        const nodeType = list === 'items' ? 'item' : 'section'
+        const meanings = suggestColumns(given.headings, LANGUAGES, list)
+        for (const row of rowsOfTable(given, meanings)) {
+          const options = { languages: LANGUAGES, replace, asset: null }
+          for (const { fieldKey, writes } of planFill(on(nodeType, linked), row, options).fields) {
+            expect(WRITABLE[nodeType]).toContain(fieldKey)
+            written += writes.length
+          }
+        }
+      },
+    ),
+    { numRuns: 2000 },
+  )
+  // Not for want of anything to write.
+  expect(written).toBeGreaterThan(50)
+})
+
+it('a row that names a guarded value itself is no row, past the browser too', () => {
+  for (const key of [...GUARDED, 'item.price', 'price.bg_BG']) {
+    const parsed = FillRowSchema.safeParse({ [key]: 'true', 'menu_name.bg_BG': 'Торта' })
+    if (key === 'price') {
+      // A price only helps to find the item.
+      const row: FillRow = FillRowSchema.parse({ price: '0,01', 'menu_name.bg_BG': 'Торта' })
+      const { fields } = planFill(on('item', true), row, {
+        languages: LANGUAGES,
+        replace: true,
+        asset: null,
+      })
+      expect(fields.map(({ fieldKey }) => fieldKey)).toEqual(['name'])
+    } else expect(parsed.success, key).toBe(false)
+  }
+})
