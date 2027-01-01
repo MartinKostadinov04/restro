@@ -39,7 +39,14 @@ import {
   takeLease,
 } from './leases'
 import { ORDER_UNCONFIRMED_CAUSE } from './open-orders'
-import { accepted, refused, type ServiceResult } from './results'
+import { markNewPrices } from './price-check'
+import {
+  accepted,
+  type PriceChange,
+  PriceChangeSchema,
+  refused,
+  type ServiceResult,
+} from './results'
 import type { SentOrder } from './rows'
 import { orderingPaused, type SentOrderLine, sentOrderLinesOf } from './send'
 import { slotLeaseSeconds } from './send-timings'
@@ -115,6 +122,7 @@ export async function moveSentOrder(
     readonly posBillRef?: string
     readonly matchedLines?: readonly string[]
     readonly outOfStock?: readonly string[]
+    readonly priceChanges?: readonly PriceChange[]
     readonly landingBasis?: LandingBasis
   },
   claim: LeaseClaim | null,
@@ -140,6 +148,9 @@ export async function moveSentOrder(
       ...(change.matchedLines === undefined ? {} : { matchedLines: [...change.matchedLines] }),
       ...(to === 'not_sent' && change.outOfStock !== undefined && change.outOfStock.length > 0
         ? { lines: markOutOfStock(sent.lines, change.outOfStock) }
+        : {}),
+      ...(to === 'not_sent' && change.priceChanges !== undefined && change.priceChanges.length > 0
+        ? { lines: markNewPrices(sent.lines, change.priceChanges) }
         : {}),
       ...(settles ? { settledAt: sql`now()` } : {}),
       ...stx.provenance,
@@ -388,6 +399,7 @@ export interface TransitionCommand {
   readonly matchedLines?: readonly string[] | undefined
   /** Not sent because the POS says these items ran out: their lines are flagged (#80). */
   readonly outOfStock?: readonly string[] | undefined
+  readonly priceChanges?: readonly PriceChange[] | undefined
   /** The reading before the write, for a late landing (#135); kept with the move to Sending. */
   readonly landingBasis?: LandingBasis | undefined
 }
@@ -437,6 +449,7 @@ export async function transitionSentOrder(
       ...(command.posBillRef === undefined ? {} : { posBillRef: command.posBillRef }),
       ...(command.matchedLines === undefined ? {} : { matchedLines: command.matchedLines }),
       ...(command.outOfStock === undefined ? {} : { outOfStock: command.outOfStock }),
+      ...(command.priceChanges === undefined ? {} : { priceChanges: command.priceChanges }),
       ...(command.landingBasis === undefined ? {} : { landingBasis: command.landingBasis }),
     },
     claim,
@@ -492,6 +505,8 @@ export const SENT_ORDER_COMMANDS = {
       posBillRef: z.string().min(1).max(200).optional(),
       matchedLines: z.array(z.string().min(1).max(200)).max(200).optional(),
       outOfStock: z.array(idSchema('nd')).max(200).optional(),
+      /** The lines whose price the POS gave anew right before the order was to go in (#1482). */
+      priceChanges: z.array(PriceChangeSchema).max(200).optional(),
       landingBasis: LandingBasisSchema.optional(),
     }),
     origins: ['worker'],

@@ -21,7 +21,13 @@
 import { addMinor, MoneyError, multiplyMinor, type NodeId, subtractMinor } from '@restro/core'
 
 import { viewMinor } from './money'
-import { type OrderLine, type PriceChangeView, SERVICE_LIMITS } from './services'
+import {
+  type OrderLine,
+  type PaymentView,
+  type PriceChangeView,
+  SERVICE_LIMITS,
+  type SentOrderView,
+} from './services'
 import type {
   HiddenItem,
   ViewItem,
@@ -349,6 +355,35 @@ export function learnPrices(
     }
   }
   return next
+}
+
+/** The code of an order, and of its payment, that ended because the POS gave a new price (#1482). */
+export const PRICE_CHANGED_CODE = 'price_changed'
+
+/** True for a payment before ordering that was let go because a price had changed (#1482). */
+export function paymentEndedForPrice(payment: PaymentView | null | undefined): boolean {
+  return (
+    payment?.mode === 'pay_first' &&
+    payment.state === 'released' &&
+    payment.reason === PRICE_CHANGED_CODE
+  )
+}
+
+/**
+ * The sent orders this phone asks its guest about (#1482, D222): they ended Not sent because the POS
+ * gave a new price right before they went in. That is this phone's newest sent order, and the order
+ * its payment was for, which no Send's answer names. An older one is over: the guest sent again.
+ */
+export function newPricesToAsk(
+  sentOrders: readonly SentOrderView[] = [],
+  payment: PaymentView | null = null,
+): readonly SentOrderView[] {
+  const ended = (sent: SentOrderView | undefined) =>
+    sent?.state === 'not_sent' && (sent.priceChanges ?? []).length > 0 ? [sent] : []
+  const paidFirst = paymentEndedForPrice(payment)
+    ? sentOrders.find((sent) => !sent.mine && ended(sent).length > 0)
+    : undefined
+  return [...ended(sentOrders.find((sent) => sent.mine)), ...ended(paidFirst)]
 }
 
 function resolveLine(

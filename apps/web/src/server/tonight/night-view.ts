@@ -106,13 +106,14 @@ const REASON_WORDS: Readonly<Record<string, ReasonWord>> = {
 /**
  * Codes that sit on a sent order and are rightly worded elsewhere or not at all: the staff
  * answers (shown as the answer), and why an order ended Unconfirmed (the row says "Check the
- * bill" and nothing more).
+ * bill" and nothing more). `price_changed` (#1482) has no approved word yet: the row says Not sent.
  */
 const SILENT_REASONS: ReadonlySet<string> = new Set([
   'staff_found',
   'staff_not_found',
   'check_timed_out',
   'check_ambiguous',
+  'price_changed',
 ])
 
 /** The reason's word and whether the code has no word at all (reported, never shown raw). */

@@ -9,6 +9,8 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 
 import type { ServiceTx } from './definition'
 import { rerollNightOrders } from './night-orders-reroll'
+import { markNewPrices } from './price-check'
+import type { PriceChange } from './results'
 import { giveLinesBack } from './sent-lines'
 
 /** What a pay-first sent order moves by: its payment's row. */
@@ -53,6 +55,26 @@ export async function movePayFirstSentOrder(
     })
   }
   return moved.length > 0
+}
+
+/**
+ * Keeps on a waiting pay-first sent order the prices the POS gave (#1482), beside the ones its guest
+ * agreed to, so the phone can ask about old and new once the order is back in the bag. The order
+ * itself ends with its payment. The caller holds its lock (`lockSentOrder`).
+ */
+export async function keepNewPrices(
+  stx: ServiceTx,
+  payment: PayFirstPayment,
+  changes: readonly PriceChange[],
+): Promise<void> {
+  if (payment.sentOrderId === null) return
+  const waiting = and(eq(sentOrders.id, payment.sentOrderId), eq(sentOrders.state, 'waiting'))
+  const [sent] = await stx.tx.select({ lines: sentOrders.lines }).from(sentOrders).where(waiting)
+  if (sent === undefined) return
+  await stx.tx
+    .update(sentOrders)
+    .set({ lines: markNewPrices(sent.lines, changes), ...stx.provenance, updatedAt: sql`now()` })
+    .where(waiting)
 }
 
 /**

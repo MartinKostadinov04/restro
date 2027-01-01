@@ -94,6 +94,11 @@ export interface DemoBarTable {
    * takes no order (#1338). Hours given here win.
    */
   readonly ordering: Record<string, unknown>
+  /**
+   * The simulator scenario whose switches the worker's connector declares: the one the test loads,
+   * where it turns a switch on. Demo Bar's when left out.
+   */
+  readonly scenario?: string
   /** The venue's `service_day_ends_at` for a seeding now, where the fixture moves it itself. */
   readonly serviceDayEndsAt?: (now: Date, timeZone: string) => string
   readonly features: Parameters<typeof setGuestFeatures>[2]['features']
@@ -123,6 +128,23 @@ async function ensureDemoBar(
   )
   if (instance === undefined) throw new Error(`${tenantId} has Demo Bar but no simulated instance`)
   return { venueId: found.id as VenueId, integrationId: instance.id as IntegrationId }
+}
+
+/**
+ * Only the seeded tenant's instance is read from here on; the other fixtures' instances on this
+ * simulator rest, marked removed, until their own seed brings them back. They all sign in with the
+ * simulator's one login, which allows five calls in any second, and the worker keeps reading and
+ * pinging every instance in use. One Send makes five calls, so a single call for a venue whose spec
+ * had already ended got the Send refused, and its order ended Not sent.
+ */
+async function readOnlyThisTenant(owner: pg.Pool, tenantId: string, simHost: string) {
+  await owner.query(
+    `update restro.integrations
+        set removed_at = case when tenant_id = $1 then null else now() end
+      where kind = 'sim' and tenant_id like 'tn\\_E2e%'
+        and (tenant_id = $1 or (host = $2 and removed_at is null))`,
+    [tenantId, simHost],
+  )
 }
 
 /** The venue draws this Style from its next publish: the Style's values through `setDesign`. */
@@ -177,11 +199,12 @@ export async function seedDemoBarTable(
          on conflict (id) do nothing`,
       [tenantId, organizationName, organizationSlug],
     )
+    await readOnlyThisTenant(owner, tenantId, simHost)
     const demo = await ensureDemoBar(pool, tenantId)
-    // The instance points at the test's simulator; any of the scenarios shares Demo Bar's switches.
+    // The instance points at the test's simulator; most scenarios share Demo Bar's switches.
     await updateIntegration(pool, seedAuthority(tenantId), demo.integrationId, {
       host: simHost,
-      config: { sim_scenario: 'demo-bar' },
+      config: { sim_scenario: options.scenario ?? 'demo-bar' },
       status: 'connected',
     })
 

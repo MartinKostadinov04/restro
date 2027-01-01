@@ -47,11 +47,11 @@ const REASONS: Readonly<Record<PayWhyOf, readonly string[]>> = {
 /**
  * The reasons that have no line, and never show as a code. A greeting has no song to have been
  * played or to be missing from the DJ's library. `share_short` says what a payment waits for now, and
- * a Log entry is read long after that wait.
+ * a Log entry is read long after that wait. `price_changed` (#1482) has no approved words yet.
  */
 const NO_LINE: Readonly<Record<PayWhyOf, readonly string[]>> = {
-  table: ['share_short'],
-  card: ['share_short'],
+  table: ['price_changed', 'share_short'],
+  card: ['price_changed', 'share_short'],
   song: [],
   greeting: ['played_recently', 'not_in_library'],
   booking: [],

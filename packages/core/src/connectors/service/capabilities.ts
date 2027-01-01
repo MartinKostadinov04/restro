@@ -62,6 +62,13 @@ export const SERVICE_CAPABILITIES = [
   'openPayCloseInOneCall',
   /** Item availability right before an order (D122 §4, Stock): `readAvailability` exists. */
   'itemAvailability',
+  /**
+   * The current prices of a few items and options, asked right before an order goes in (D222
+   * point 5, #1482): `readCurrentPrices` exists. Undeclared, the order goes in at the newest price
+   * Restro has read, and the bill shows the POS's own. No real POS declares it until its official
+   * documents state such a read, and that the price it gives is the one the POS would charge now.
+   */
+  'currentPrices',
   /** Restro's own reference on a line, read back (C21). */
   'ownLineReference',
   /** A repeated add creates nothing (C20). */

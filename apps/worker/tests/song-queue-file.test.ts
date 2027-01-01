@@ -43,7 +43,7 @@ import {
 import { createPool, type DbPool } from '@restro/db'
 import type { Job } from 'pg-boss'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
+import { openHoursAround } from '../../../packages/core/src/testing/open-hours'
 import { WorkerStatus } from '../src/health'
 import { createPublishJobs } from '../src/jobs/publish'
 import { releaseExpiredSongs } from '../src/jobs/song-nights'
@@ -256,6 +256,11 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
       slug: testSlug('song-queue'),
     })
     venueId = venue.id as VenueId
+    // The night must not end under the test: the venue's day ends well away from the clock (#1495).
+    await query('update restro.venues set service_day_ends_at = $2 where id = $1', [
+      venueId,
+      openHoursAround(new Date(), 'Europe/Sofia').serviceDayEndsAt,
+    ])
     // A venue starts with no access to song requests (D155, D210): it is given, then switched on.
     await prepareOpenedModules(pool, tenantId, { venueId, opened: { song_requests: true } })
     await prepareModules(pool, tenantId, { venueId, modules: { song_requests: true } })

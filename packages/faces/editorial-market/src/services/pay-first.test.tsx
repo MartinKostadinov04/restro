@@ -21,6 +21,7 @@ import {
   payingOf,
   paymentOf,
   resetPage,
+  sentOrderOf,
   tableBillOf,
 } from './test-kit'
 
@@ -427,6 +428,44 @@ describe('their payment, in the sheet the guest is in', () => {
     expect(sheet.querySelector(`[data-pay-end]`)).not.toBeNull()
     expect(within(sheet).queryByRole('button', { name: 'Pay again' }) !== null).toBe(again)
     expect(within(sheet).getByRole('button', { name: 'Back to the bill' })).toBeTruthy()
+  })
+
+  it('asks about the new price in place of the ended payment, and sends at it (#1482)', async () => {
+    const lines = [orderLine(mojito, 1, { mode: 'pay_first' as const })]
+    const host = payFirstHost({}, lines)
+    const face = drawFace(host)
+    const sheet = openBag()
+    face.update({
+      order: orderOf([]),
+      payment: paymentOf({ mode: 'pay_first', state: 'held', form: null }),
+    })
+    expect(sheet.querySelector('[data-pay-screen="waiting"]')).not.toBeNull()
+    // Its own ended payment says whose order it was: the answer to a Send names no pay-first order.
+    face.update({
+      order: orderOf(lines),
+      payment: paymentOf({
+        mode: 'pay_first',
+        state: 'released',
+        reason: 'price_changed',
+        form: null,
+      }),
+      sentOrders: [
+        {
+          ...sentOrderOf('so_1', 'not_sent', [{ item: mojito, qty: 1 }], {
+            reason: 'price_changed',
+          }),
+          mine: false,
+          priceChanges: [{ itemId: mojito.id, optionIds: [], oldMinor: 1000, newMinor: 1200 }],
+        },
+      ],
+    })
+    await waitFor(() => expect(host.dismissed()).toBe(1))
+    face.update({ payment: null })
+    const popup = sheet.querySelector('[data-price-check]') as HTMLElement
+    expect(popup.textContent).toContain('Mojito: €10.00 → €12.00')
+    fireEvent.click(within(popup).getByRole('button', { name: 'Send and pay €12.00' }))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
+    expect(host.of('order.send')[0]?.command.payFirst?.lines[0]?.seenUnitMinor).toBe(1200)
   })
 
   it('draws r_pay_first_unpaid for a pay-first sent order that reached the till, never as a failed bill payment', () => {

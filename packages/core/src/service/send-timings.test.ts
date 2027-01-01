@@ -9,6 +9,7 @@ import {
   BUDGET_WAIT_MS,
   closeLeaseSeconds,
   LEASE_MARGIN_MS,
+  PRICE_READ_LIMIT_MS,
   slotLeaseSeconds,
 } from './send-timings'
 import { SLOT_CHECKING_SECONDS, SLOT_SENDING_SECONDS, SLOT_START_SECONDS } from './sent-order'
@@ -19,11 +20,13 @@ describe('the slot lease of each state', () => {
     const write = BUDGET_WAIT_MS + SERVICE_TIMINGS.writeTimeoutMs
     const probe = BUDGET_WAIT_MS + SERVICE_TIMINGS.probeBudgetMs
     const lease = slotLeaseSeconds()
-    // The probe (#79), the availability read (#80), then the read with its tries and pauses.
+    // The probe (#79), the availability read (#80), then the read with its tries and pauses,
+    // and the read of the current prices: its turn, then its answer (#1482).
     expect(lease.start * 1_000).toBeGreaterThanOrEqual(
       probe +
         (AVAILABILITY_READS + BEFORE_READ_TRIES) * read +
         (BEFORE_READ_TRIES - 1) * BEFORE_READ_PAUSE_MS +
+        2 * PRICE_READ_LIMIT_MS +
         LEASE_MARGIN_MS,
     )
     // The write, and its further tries after a closed or locked bill.

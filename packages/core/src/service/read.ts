@@ -107,6 +107,7 @@ import {
   refundsToDo,
 } from './payment-todos'
 import type { Permission } from './permissions'
+import { newPricesOf } from './price-check'
 import { type ReceiptToBring, receiptsToBring } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
 import { refundResultColumns } from './refund-result'
@@ -139,6 +140,7 @@ import {
   readPrepaymentWarnings,
 } from './reservations/prepayment-warnings'
 import { type SeatedParty, seatedPartiesAtTables } from './reservations/seated-parties'
+import type { PriceChange } from './results'
 import { sentOrderLinesOf } from './send'
 import { type GatheringShare, gatheringShares } from './share-rows'
 import { withoutTipMinor } from './staff-amount'
@@ -243,6 +245,8 @@ export interface TableStateRead {
       /** The POS said this item ran out, so the order ended Not sent (#80). */
       readonly outOfStock?: true
     }[]
+    /** Why it ended Not sent (`price_changed`, #1482): the lines' old prices and the POS's new. */
+    readonly priceChanges?: readonly PriceChange[]
   }[]
   /**
    * The open sitting's latest waiter call (#81), open or ended; null when it has none. `endedAt` is
@@ -1149,16 +1153,21 @@ export async function readTableState(
               earlierAt: order.earlierAt,
               idleExpiresAt: order.idleExpiresAt,
             },
-      sentOrders: sent.map(({ lines, ...row }) => ({
-        ...row,
-        unpaid: unpaid.has(row.id),
-        lines: sentOrderLinesOf(lines).map((line) => ({
-          itemId: line.itemId,
-          optionIds: line.optionIds,
-          qty: line.qty,
-          ...(line.outOfStock === true ? { outOfStock: true } : {}),
-        })),
-      })),
+      sentOrders: sent.map(({ lines: stored, ...row }) => {
+        const lines = sentOrderLinesOf(stored)
+        const priceChanges = newPricesOf(lines)
+        return {
+          ...row,
+          unpaid: unpaid.has(row.id),
+          lines: lines.map((line) => ({
+            itemId: line.itemId,
+            optionIds: line.optionIds,
+            qty: line.qty,
+            ...(line.outOfStock === true ? { outOfStock: true } : {}),
+          })),
+          ...(priceChanges.length === 0 ? {} : { priceChanges }),
+        }
+      }),
       waiterCall:
         call === undefined
           ? null

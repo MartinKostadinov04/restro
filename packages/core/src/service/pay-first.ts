@@ -10,14 +10,23 @@
 //   bill names it) and paying is on (`payFirstState`); elsewhere the line reads "Order this from
 //   your waiter". Whether pay-first applies at a table, and an item's default mode, are the
 //   venue's settings (`pay-first-settings.ts`).
+// - The POS's prices are asked twice where it can be asked (#1482): before the hold, and right before
+//   the entry. Another price than the guest saw ends it, nothing charged (`payment.prices_changed`).
 // - Until `entered`, a failure releases the hold and frees the lines on the order (`release`).
 // - After `entered` (the sent order is on the POS, or may be), nothing releases on its own: a POS total
 //   lower than the lines captures the POS's amount where the provider captures less; a higher
 //   total, any failed check, or an entry whose outcome stays unknown is `unconfirmed`, for a
 //   manager's answer.
 
-import { paymentLines, payments, publishPointers, type ReadTx, snapshots } from '@restro/db'
-import { eq, sql } from 'drizzle-orm'
+import {
+  paymentLines,
+  paymentSteps,
+  payments,
+  publishPointers,
+  type ReadTx,
+  snapshots,
+} from '@restro/db'
+import { and, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { resolveRoutesIn } from '../apply/menu-routes'
@@ -41,19 +50,20 @@ import { PAYMENT_UNCONFIRMED_KIND } from './alert-rules'
 import type { AlertLocale } from './alert-text'
 import { paymentLineName } from './bill'
 import { defineCommand, type ServiceTx } from './definition'
-import type { EnterRefusalReason } from './end-reasons'
+import { type EnterRefusalReason, PRICE_CHANGED_REASON } from './end-reasons'
 import { writeOrder } from './order'
 import {
   closeAttempted,
   enterAttempted,
   openPaymentsOn,
   quantityKey,
+  release,
   signedSumMinor,
   TABLE_OPEN_PAYMENTS,
   type TipSchema,
   tipOf,
 } from './pay'
-import { movePayFirstSentOrder } from './pay-first-sent-order'
+import { keepNewPrices, movePayFirstSentOrder } from './pay-first-sent-order'
 import {
   at,
   CodeSchema,
@@ -68,6 +78,7 @@ import {
 } from './pay-route'
 import { payingPaused, payingPausedAt } from './paying-pause'
 import { loadPayingConnection, type PayingConnection } from './payment-connection'
+import { PriceChangeSchema } from './results'
 import { lineAvailable, type PricedLine, priceSentLines, type SendMenu } from './send-menu'
 import { readTableCapabilities, readVenueCapabilities } from './table-capabilities'
 
@@ -487,6 +498,58 @@ export function paymentEntered() {
 }
 
 /**
+ * `payment.prices_changed`: the POS charges another price than the guest saw, found before the order
+ * went in (#1482, D222). Nothing is charged: a payment no hold was asked for ends here; a held one is
+ * cancelled, and the worker lets the card go before the payment ends. Either way the order ends Not
+ * sent with its lines back in the bag and the new prices kept on them, for the guest to answer.
+ * Changes nothing once a hold was asked for and the payment is not queued yet, or once the order may
+ * be on the POS: there the check after the entry decides.
+ */
+export function paymentPricesChanged() {
+  return defineCommand({
+    schema: z.strictObject({
+      type: z.literal('payment.prices_changed'),
+      paymentId,
+      priceChanges: z.array(PriceChangeSchema).min(1).max(200),
+    }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    async handle(stx, command) {
+      const locked = await lockRoute(stx, command.paymentId)
+      if (refusedLock(locked)) return locked
+      const { payment } = locked
+      if (payment.kind !== 'pay_first') return at(payment, payment.state, false)
+      if (payment.state === 'priced' && !(await holdAsked(stx, payment.id))) {
+        await keepNewPrices(stx, payment, command.priceChanges)
+        await release(stx, payment, PRICE_CHANGED_REASON)
+        return at(payment, 'released', true)
+      }
+      if (
+        payment.state === 'queued' &&
+        payment.paymentTableId !== null &&
+        !(await enterAttempted(stx, payment.id))
+      ) {
+        await keepNewPrices(stx, payment, command.priceChanges)
+        await move(stx, locked, 'cancelling', { reason: PRICE_CHANGED_REASON })
+        return at(payment, 'cancelling', true)
+      }
+      return at(payment, payment.state, false)
+    },
+  })
+}
+
+/** True once the provider was asked for the payment's hold, whatever it answered. */
+async function holdAsked(stx: ServiceTx, id: string): Promise<boolean> {
+  const [step] = await stx.tx
+    .select({ seq: paymentSteps.seq })
+    .from(paymentSteps)
+    .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, 'createHold')))
+    .limit(1)
+  return step !== undefined
+}
+
+/**
  * The note on a pay-first sent order's first line, where notes reach the ticket: the guest's table, so
  * the bar takes the sent order there although it is entered on a payment table ("for Table 7").
  */
@@ -733,5 +796,6 @@ export function paymentPayFirstChecked() {
 /** The pay-first route's commands, for the registry. */
 export const PAY_FIRST_COMMANDS = {
   'payment.entered': paymentEntered(),
+  'payment.prices_changed': paymentPricesChanged(),
   'payment.pay_first_checked': paymentPayFirstChecked(),
 } as const

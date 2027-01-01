@@ -56,7 +56,7 @@ describe.skipIf(!hasDatabase)('the moved-party window (as the restro_app role)',
   }
 
   beforeAll(async () => {
-    world = await openServiceWorld('moved-window')
+    world = await openServiceWorld('moved-window', { dayEndsAt: '07:00' })
     table = world.tables[0] as string
   })
   afterAll(async () => {

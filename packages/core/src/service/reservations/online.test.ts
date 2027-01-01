@@ -87,7 +87,7 @@ describe.skipIf(!hasDatabase)('the booking page (as the restro_app role)', () =>
     ).rows
 
   beforeAll(async () => {
-    world = await openServiceWorld('booking-page')
+    world = await openServiceWorld('booking-page', { dayEndsAt: '07:00' })
     ownerId = await world.addUser('owner')
     await world.owner.query(
       `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,

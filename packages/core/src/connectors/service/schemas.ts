@@ -10,7 +10,7 @@ import { z } from 'zod'
 
 import { addMinor, CurrencySchema, MoneyError } from '../../money'
 import { DecimalQuantitySchema } from '../../quantity'
-import { PosRefSchema } from './pos-ref'
+import { type PosRef, PosRefSchema } from './pos-ref'
 
 // ---------------------------------------------------------------------------------------------
 // Values
@@ -328,6 +328,23 @@ export const AvailabilitySchema = z.strictObject({
   items: z.array(z.strictObject({ item: PosRefSchema, available: z.boolean() })),
 })
 export type Availability = z.output<typeof AvailabilitySchema>
+
+/** The items and options an order is about to send, each once (D222 point 5, #1482). */
+export interface CurrentPricesRequest {
+  readonly items: readonly PosRef[]
+  readonly options: readonly PosRef[]
+}
+
+/**
+ * The current-prices read (D222 point 5, #1482), only where `currentPrices` is declared: an item's
+ * own price, and what an option adds to it (negative where it takes off), in the venue's currency
+ * (rule 8). Items and options apart, because a POS may number the two alike.
+ */
+export const CurrentPricesSchema = z.strictObject({
+  items: z.array(z.strictObject({ item: PosRefSchema, priceMinor: MinorSchema })),
+  options: z.array(z.strictObject({ option: PosRefSchema, priceMinor: SignedMinorSchema })),
+})
+export type CurrentPrices = z.output<typeof CurrentPricesSchema>
 
 // ---------------------------------------------------------------------------------------------
 // Write requests
