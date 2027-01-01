@@ -133,6 +133,12 @@ describe.skipIf(!hasDatabase)(
     /** The POS table of each close sent since the last `reset`, in order. */
     let closeSent: string[] = []
     let beforeCall: (method: string, args: unknown[]) => void | Promise<void> = () => {}
+    /** An answer the POS gives in place of its own, for one the simulated POS never gives. */
+    let insteadOf: (method: string) => unknown = () => undefined
+    const ALREADY_DONE = {
+      kind: 'refused',
+      refusal: { code: 'already_done', scope: 'bill', line: null, detail: null },
+    } as const
     /** What was queued since the last `reset`, as "<job> <table number>". */
     let queued: string[] = []
     const queue: JobQueue = {
@@ -180,8 +186,8 @@ describe.skipIf(!hasDatabase)(
               closeSent.push((args[1] as PayAndCloseRequest).isolated.table.pos)
             }
             const before = beforeCall(String(name), args)
-            if (before instanceof Promise) return before.then(() => value.apply(target, args))
-            return value.apply(target, args)
+            const call = () => insteadOf(String(name)) ?? value.apply(target, args)
+            return before instanceof Promise ? before.then(call) : call()
           }
         },
       }) as ServiceConnector
@@ -342,6 +348,7 @@ describe.skipIf(!hasDatabase)(
       forgetGuestCodes()
       LOOSE.clear()
       beforeCall = () => {}
+      insteadOf = () => undefined
       beforeCapture = () => {}
       engine.clearFaults()
       engine.allowAccess(providerRef(accountRef))
@@ -930,6 +937,28 @@ describe.skipIf(!hasDatabase)(
       })
     })
 
+    describe('the POS answers our close with "already done"', () => {
+      const answering = () => {
+        insteadOf = (method) =>
+          method === 'payAndClose' ? Promise.resolve(ALREADY_DONE) : undefined
+      }
+      it('a waiter closed the bill for cash: a manager is asked', async () => {
+        await reset({ ...PROVES, receiptNumberOnClose: true })
+        const id = await wholeHeld()
+        answering()
+        const row = await changedAt(id, 'sent', () => waiter().closeBill(billNow()))
+        expect(row).toMatchObject({ state: 'unconfirmed' })
+        expect(await alertsOf(id)).toEqual(['payment_unconfirmed'])
+      })
+      it('on a payment table, where only Restro closes a bill, it is proof as before', async () => {
+        await reset({})
+        const id = await wholeHeld()
+        answering()
+        expect(await drive(id)).toMatchObject({ state: 'captured' })
+        expect(await alertsOf(id)).toEqual([])
+      })
+    })
+
     describe('the close gets no answer', () => {
       it("it landed, and the closed bill shows the payment's own reference: captured", async () => {
         await reset(PROVES)
@@ -957,6 +986,40 @@ describe.skipIf(!hasDatabase)(
         expect(await read('1')).toMatchObject({ ended: false })
         const again = await payStart('1', await linesOf('1'), true)
         expect(again.ok && again.result.status).not.toBe('accepted')
+      })
+    })
+
+    describe('the paid lines while they stand on the guests’ own bill', () => {
+      const refused = async () => {
+        const lines = await linesOf('1')
+        expect(lines).toHaveLength(2)
+        expect(lines.every((line) => line.beingPaid)).toBe(true)
+        for (const again of [await payStart('1', lines), await payStart('1', lines, true)]) {
+          expect(again.ok && again.result).toMatchObject({ status: 'rejected' })
+        }
+      }
+      it('paid and closed: nobody pays them again before the next reading', async () => {
+        await reset(OWN)
+        const id = await wholeHeld()
+        expect(await drive(id)).toMatchObject({ state: 'captured' })
+        await refused()
+      })
+      it('the staff close it on the till: nobody pays them again until that is read', async () => {
+        await reset(PROVES)
+        const id = await wholeHeld()
+        fault({ on: 'closeBill', fault: { kind: 'hang' } })
+        expect(await drive(id)).toMatchObject({ state: 'unconfirmed' })
+        await accept({
+          type: 'payment.answer',
+          paymentId: id,
+          answering: 'close',
+          answer: 'close_on_till',
+        } as ServiceCommand)
+        expect(await drive(id)).toMatchObject({ state: 'captured' })
+        await read('1')
+        await refused()
+        waiter().closeBill(billNow())
+        expect(await read('1')).toMatchObject({ ended: true })
       })
     })
 
@@ -1325,6 +1388,59 @@ describe.skipIf(!hasDatabase)(
         expect(tillTook()).toEqual([{ table: TABLE, paid: 2_150, lines: ['2001', '2002'] }])
         expect(await alertsOf(id)).toEqual([])
         expect(await slot('1')).toBeNull()
+      })
+
+      it('after the POS answered "already done" and a waiter had closed the bill: a manager is asked', async () => {
+        await reset({ ...PROVES, receiptNumberOnClose: true })
+        const id = await wholeHeld()
+        await killAfter(id, 'payAndClose', 'attempting')
+        waiter().closeBill(billNow())
+        await query(
+          `insert into restro.payment_steps
+             (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
+              source, actor, job_id)
+           select tenant_id, venue_id, id, 'payAndClose', 'refused', 'already_done', id || '-close',
+                  'worker', 'system', 'test-seed'
+             from restro.payments where id = $1`,
+          [id],
+        )
+        await recovered(id)
+        expect(await drive(id)).toMatchObject({ state: 'unconfirmed' })
+        expect(closes()).toEqual([])
+        expect(await alertsOf(id)).toEqual(['payment_unconfirmed'])
+      })
+
+      it('the bill closes before this payment is settled: the visit ends only after it', async () => {
+        await reset(PROVES)
+        const id = await wholeHeld()
+        await killAfter(id, 'payAndClose', 'attempting')
+        waiter().closeBill(billNow())
+        for (const _ of [1, 2, 3]) expect(await read('1')).toMatchObject({ ended: false })
+        await recovered(id)
+        expect(await drive(id)).toMatchObject({ state: 'unconfirmed' })
+        expect(await read('1')).toMatchObject({ ended: true })
+      })
+
+      it('another run has the table’s turn after the money: the close waits for it', async () => {
+        await reset(OWN)
+        const id = await wholeHeld()
+        const turnOf = (holder: string | null) =>
+          query(
+            `update restro.locks
+                set holder = $2, fence = fence + 1,
+                    deadline = case when $2::text is null then null else now() + interval '1 hour' end
+              where scope = 'order_slot' and key = $1`,
+            [tableId('1'), holder],
+          )
+        beforeCapture = async () => {
+          await turnOf(newId('so'))
+        }
+        expect(await drive(id, 4)).toMatchObject({ state: 'checked', captured_minor: '2150' })
+        expect(closes()).toEqual([])
+        beforeCapture = () => {}
+        await turnOf(null)
+        expect(await drive(id)).toMatchObject({ state: 'captured' })
+        expect(closes()).toHaveLength(1)
       })
 
       it('after the close is recorded as sent: never sent twice, and a manager is asked', async () => {

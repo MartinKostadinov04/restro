@@ -245,6 +245,28 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     expect(await steps(id)).toEqual(['done', 'refused'])
   })
 
+  it('the close is sent once on the guests’ table, and once more only on the payment table', async () => {
+    const id = await payment()
+    await take(id, await turn(id))
+    await check(id, bills())
+    await sql(`update restro.payments set captured_minor = $2 where id = $1`, [id, AMOUNT])
+    const attempt = () =>
+      ask({
+        type: 'payment.step',
+        paymentId: id,
+        step: 'payAndClose',
+        outcome: 'attempting',
+        answer: null,
+        idempotencyKey: `${id}-close`,
+      })
+    expect(await attempt()).toMatchObject({ status: 'accepted' })
+    expect(await attempt()).toMatchObject({ status: 'refused', code: 'step_attempted' })
+    await closed(id, 'bill_changed')
+    await claim(id)
+    expect(await attempt()).toMatchObject({ status: 'accepted' })
+    expect(await attempt()).toMatchObject({ status: 'refused', code: 'step_attempted' })
+  })
+
   it('another refusal on the guests’ table is a question, and leaves nothing', async () => {
     const id = await payment()
     await take(id, await turn(id))
