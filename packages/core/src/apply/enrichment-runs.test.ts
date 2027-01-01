@@ -392,6 +392,34 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
     })
   })
 
+  describe('sections', () => {
+    it('names a section beside an item, lists the two apart and puts both back', async () => {
+      const section = newId('nd')
+      const title = { bg_BG: 'Вина' }
+      const parent = { id: scope.menuId }
+      const node = { op: 'createNode', id: section, nodeType: 'section', parent, status: 'active' }
+      await edit([node, set(section, 'title', title)])
+      const item = await newItem()
+      const runId = await start([section, item])
+      const both = { ...title, en_US: 'Filled wine' }
+      expect(await write(runId, section, [set(section, 'title', both)])).toMatchObject({
+        kind: 'saved',
+      })
+      await write(runId, item, text(item, 'Filled'))
+      const can = seedCan('menu.fill_from_file', tenant, scope.venueId)
+      const list = await listEnrichmentRuns(app, can, scope.menuId)
+      expect(list.find((run) => run.runId === runId)).toMatchObject({ items: 1, sections: 1 })
+      expect(await undo(runId)).toMatchObject({ restored: 1, restoredSections: 1, left: [] })
+      expect((await stored(section, 'title'))?.value).toEqual(title)
+    })
+
+    it('takes no menu, option or anything else for an item', async () => {
+      const runId = await start([scope.menuId])
+      const ops = [set(scope.menuId, 'title', { bg_BG: 'Друго' })]
+      expect(await write(runId, scope.menuId as NodeId, ops)).toEqual(left('item_gone'))
+    })
+  })
+
   describe('the picture check', () => {
     const variants = { thumb: 320, card: 640, full: 800 }
     async function asset(status: string, sizes: object | null, tenantId = tenant) {
@@ -751,8 +779,8 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
         menu.menuId,
       )
       expect(list).toEqual([
-        { runId: second, startedAt: expect.any(Date), actor, items: 1, undone: true },
-        { runId: first, startedAt: expect.any(Date), actor, items: 2, undone: false },
+        { runId: second, startedAt: expect.any(Date), actor, items: 1, sections: 0, undone: true },
+        { runId: first, startedAt: expect.any(Date), actor, items: 2, sections: 0, undone: false },
       ])
       expect(
         await listEnrichmentRuns(

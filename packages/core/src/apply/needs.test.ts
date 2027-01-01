@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { PERMISSION_LIST, type VenueKey } from '../access'
 import { NODE_STATUSES, NODE_TYPES, type NodeType } from '../node-types'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
-import { itemFieldKeys, type MenuChange, needsOf, styleNeeds } from './needs'
+import { fillColumnNeeds, itemFieldKeys, type MenuChange, needsOf, styleNeeds } from './needs'
 
 const MAIN = 'bg_BG'
 const edit = (change: MenuChange) => needsOf('edit', change, MAIN)
@@ -241,19 +241,65 @@ describe('the bulk writers', () => {
   ]
 
   it.each(['fill', 'fill_undo'] as const)(
-    '%s writes a description, a portion and a picture of an item, and nothing else',
+    '%s writes what the list of kinds fills in and nothing else, and asks it by hand too',
     (purpose) => {
       const written = FIELDS.filter(
         ({ nodeType, key }) => needsOf(purpose, field(nodeType, key), MAIN) !== null,
       ).map(({ nodeType, key }) => `${nodeType}.${key}`)
-      expect(written.sort()).toEqual(['item.description', 'item.image', 'item.portion'])
-      expect(needsOf(purpose, field('item', 'portion'), MAIN)).toEqual(['menu.fill_from_file'])
-      // Never as the POS, and never on an item of its own.
-      expect(needsOf(purpose, field('item', 'portion', { layer: 'till' }), MAIN)).toBeNull()
-      expect(needsOf(purpose, field('item', 'portion', { isNew: true }), MAIN)).toBeNull()
+      expect(written.sort()).toEqual([
+        'item.abv',
+        'item.description',
+        'item.image',
+        'item.name',
+        'item.portion',
+        'section.title',
+      ])
+      for (const key of written) {
+        const [nodeType, fieldKey] = key.split('.') as [NodeType, string]
+        const asks = (more: Partial<Field> = {}) =>
+          needsOf(purpose, field(nodeType, fieldKey, more), MAIN)
+        expect(asks()).toEqual(['menu.fill_from_file', ...(ASKED[key] ?? [])])
+        // Never as the POS, and never on an item or a section of its own.
+        expect(asks({ layer: 'till' })).toBeNull()
+        expect(asks({ isNew: true })).toBeNull()
+      }
       for (const change of OTHERS) expect(needsOf(purpose, change, MAIN)).toBeNull()
     },
   )
+
+  it.each(['fill', 'fill_undo'] as const)(
+    '%s asks a text by its languages, as by hand',
+    (purpose) => {
+      const before = { bg_BG: 'Мохито', en_US: 'Mojito' }
+      const asks = (after: unknown) =>
+        needsOf(purpose, field('item', 'name', { before, after, layer: 'override' }), MAIN)
+      expect(asks({ ...before, en_US: 'Mojito!' })).toEqual([
+        'menu.fill_from_file',
+        'menu.item_translate',
+      ])
+      expect(asks({ ...before, bg_BG: 'Мохито!' })).toEqual([
+        'menu.fill_from_file',
+        'menu.item_name',
+      ])
+      expect(asks(null)).toEqual(['menu.fill_from_file', 'menu.item_name', 'menu.item_translate'])
+    },
+  )
+
+  it('a column asks what its field asks, and one that only finds its row asks nothing', () => {
+    expect(fillColumnNeeds('menu_name.en_US', MAIN)).toEqual([
+      'menu.fill_from_file',
+      'menu.item_translate',
+    ])
+    expect(fillColumnNeeds('section_name.bg_BG', MAIN)).toEqual([
+      'menu.fill_from_file',
+      'menu.section_name',
+    ])
+    expect(fillColumnNeeds('alt.en_US', MAIN)).toEqual(['menu.fill_from_file', 'menu.item_photo'])
+    expect(fillColumnNeeds('abv', MAIN)).toEqual(['menu.fill_from_file', 'menu.item_text'])
+    for (const column of ['code', 'section', 'name', 'price', 'for_sale', 'constructor']) {
+      expect(fillColumnNeeds(column, MAIN)).toEqual([])
+    }
+  })
 
   it('a copy writes only what it makes, and leaves out tags', () => {
     const copy = (change: MenuChange) => needsOf('copy', change, MAIN)

@@ -2641,6 +2641,51 @@ export async function applyInTransaction(
   authority: Authority,
   options: ApplyOptions = {},
 ): Promise<ApplyResult> {
+  const { run, set, state, signed, unchanged } = await decide(
+    tx,
+    tenantId,
+    changeSet,
+    authority,
+    options,
+  )
+  if (signed === null && !unchanged) throw notAllowed('a permission it needs is missing')
+  if (options.atomic === true && run.rejected.length > 0) {
+    const first = run.rejected[0]
+    throw new ApplyError(
+      'change_set_rejected',
+      `${run.rejected.length} op(s) were refused and nothing was written; the first: ${first?.code} (${first?.reason})`,
+      run.rejected,
+    )
+  }
+  if (signed !== null) await flush(tx, signed, set, state)
+  return run.result()
+}
+
+/**
+ * Whether the person holds every permission a change set asks, by the check `apply()` itself makes.
+ * Writes nothing. For a writer in this folder that leaves out what somebody may not change and
+ * writes the rest (`enrichment-runs.ts`); the write is checked again all the same.
+ */
+export async function mayApply(
+  tx: WriteTx,
+  tenantId: string,
+  changeSet: ChangeSet,
+  authority: Authority,
+): Promise<boolean> {
+  const { source, actor } = changeSet
+  if (!authority.signs({ tenantId, source, actor })) return false
+  const { signed, unchanged } = await decide(tx, tenantId, changeSet, authority, {})
+  return signed !== null || unchanged
+}
+
+/** Everything `apply()` does before its first write: every op decided in memory, and the check. */
+async function decide(
+  tx: WriteTx,
+  tenantId: string,
+  changeSet: ChangeSet,
+  authority: Authority,
+  options: ApplyOptions,
+) {
   const parsed = parseChangeSet(changeSet)
   if (!parsed.ok) throw new ApplyError('invalid_change_set', parsed.reason)
   const set = parsed.value
@@ -2661,17 +2706,7 @@ export async function applyInTransaction(
   // A change set that changes nothing needs nothing: a save sent twice, or every op rejected.
   const unchanged = writesNothing(state)
   const signed = unchanged ? null : await checkChange(tx, authority, stated, state)
-  if (signed === null && !unchanged) throw notAllowed('a permission it needs is missing')
-  if (options.atomic === true && run.rejected.length > 0) {
-    const first = run.rejected[0]
-    throw new ApplyError(
-      'change_set_rejected',
-      `${run.rejected.length} op(s) were refused and nothing was written; the first: ${first?.code} (${first?.reason})`,
-      run.rejected,
-    )
-  }
-  if (signed !== null) await flush(tx, signed, set, state)
-  return run.result()
+  return { run, set, state, signed, unchanged }
 }
 
 /** A person's authority is for the venue they work at: the one the writer was asked about. */

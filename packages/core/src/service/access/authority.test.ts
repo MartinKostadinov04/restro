@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type Authority, PERMISSION_LIST_VERSION, type PermissionKey } from '../../access'
 import { seedAuthority } from '../../access/seed-authority'
 import { apply } from '../../apply/apply'
-import { startEnrichmentRun, writeEnrichment } from '../../apply/enrichment-runs'
+import { startEnrichmentRun, undoEnrichmentRun, writeEnrichment } from '../../apply/enrichment-runs'
 import { importMenu } from '../../apply/menus'
 import { setSoldOutTonight } from '../../apply/sold-out'
 import { hasDatabase, NO_OPEN_PAYMENTS, testSlug } from '../../apply/test-database'
@@ -41,6 +41,7 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
   let loose: NodeId
   const refused = { name: 'ApplyError', code: 'not_allowed' }
 
+  const ml = (value: number) => ({ value, unit: 'ml' })
   const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
   const set = (id: string, fieldKey: string, value: unknown, scope = 'master') => ({
     op: 'setField',
@@ -413,20 +414,20 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
   })
 
   describe('the bulk writers', () => {
-    const filling = async (who: Person, ops: unknown[]) => {
+    const filling = async (who: Person, ops: unknown[], itemId = mine) => {
       const scope = { venueId: here, menuId: menuOf[here] as NodeId }
       // Opened by the seeds: what the person may do is asked of the write below.
       const run = await startEnrichmentRun(
         world.app,
         world.tenantId,
-        { ...scope, itemIds: [mine], actor: 'system' },
+        { ...scope, itemIds: [itemId], actor: 'system' },
         seedAuthority(world.tenantId, 'fill', { venueId: here }),
       )
       if (!run.ok) throw new Error(run.reason)
       return writeEnrichment(
         world.app,
         world.tenantId,
-        { ...scope, runId: run.runId, itemId: mine, actor: `user:${who.userId}` },
+        { ...scope, runId: run.runId, itemId, actor: `user:${who.userId}` },
         fillAuthority({ tenantId: world.tenantId, venueId: here, actor: who.actor }),
         () => ops as never,
       )
@@ -447,19 +448,183 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
         ok: true,
         outcome: { kind: 'left_out', reason: 'refused' },
       })
-      // With a description beside it, neither is written.
-      const both = [set(mine, 'description', { bg_BG: 'Нов' }), set(mine, 'price', eur(1))]
-      expect(await filling(who, both)).toMatchObject({ outcome: { reason: 'refused' } })
       expect(await lines(mine)).toBe(before)
-      expect(await filling(who, both.slice(0, 1))).toMatchObject({ outcome: { kind: 'saved' } })
+      // With a description beside it, that alone is written.
+      const both = [set(mine, 'description', { bg_BG: 'Нов' }), set(mine, 'price', eur(1))]
+      expect(await filling(who, both)).toMatchObject({
+        outcome: { kind: 'saved', changes: [{ fieldKey: 'description' }], notAllowed: true },
+      })
     })
 
-    it('a fill asks its own permission, not the one of the text it writes', async () => {
-      const editor = await person({ [here]: ['menu.see', 'menu.item_text'] })
-      const text = [set(mine, 'description', { bg_BG: 'По рецепта' })]
-      expect(await filling(editor, text)).toMatchObject({ outcome: { reason: 'refused' } })
+    /** One value of each kind a file fills in, and what it asks beside filling in from a file. */
+    const KINDS: readonly (readonly [string, string, unknown, PermissionKey])[] = [
+      ['item', 'name', { bg_BG: 'Мохито' }, 'menu.item_name'],
+      ['item', 'description', { bg_BG: 'По рецепта' }, 'menu.item_text'],
+      ['item', 'portion', ml(300), 'menu.item_text'],
+      ['item', 'abv', 12.5, 'menu.item_text'],
+      ['section', 'title', { bg_BG: 'Коктейли' }, 'menu.section_name'],
+    ]
+    it.each(KINDS)('a fill of %s.%s asks to fill in and what it asks by hand', async (...kind) => {
+      const [nodeType, fieldKey, value, key] = kind
+      const id = nodeType === 'section' ? (sectionOf[here] as NodeId) : mine
+      const ops = [set(id, fieldKey, value)]
+      const before = await lines(id)
+      for (const keys of [['menu.fill_from_file'], [key]] as const) {
+        const who = await person({ [here]: ['menu.see', ...keys] })
+        expect(await filling(who, ops, id)).toMatchObject({ outcome: { reason: 'refused' } })
+      }
+      expect(await lines(id)).toBe(before)
+      const who = await person({ [here]: ['menu.see', 'menu.fill_from_file', key] })
+      expect(await filling(who, ops, id)).toMatchObject({ outcome: { kind: 'saved' } })
+    })
+
+    it('a picture asks for pictures, though a fill may upload one', async () => {
+      const assetId = newId('as')
+      await world.owner.query(
+        `insert into restro.assets
+           (id, tenant_id, origin, status, checksum, storage_key, content_type, variants)
+         values ($1, $2, 'upload', 'stored', $3, 'k', 'image/png', $4::jsonb)`,
+        [
+          assetId,
+          world.tenantId,
+          'c'.repeat(64),
+          JSON.stringify({ thumb: 320, card: 640, full: 800 }),
+        ],
+      )
+      const ops = [set(mine, 'image', { asset_id: assetId, alt: {}, focal: null })]
       const filler = await person({ [here]: ['menu.see', 'menu.fill_from_file'] })
-      expect(await filling(filler, text)).toMatchObject({ outcome: { kind: 'saved' } })
+      expect(await filling(filler, ops)).toMatchObject({ outcome: { reason: 'refused' } })
+      const who = await person({ [here]: ['menu.fill_from_file', 'menu.item_photo'] })
+      expect(await filling(who, ops)).toMatchObject({ outcome: { kind: 'saved' } })
+    })
+
+    it('somebody who may only translate fills in the other languages and nothing else', async () => {
+      const who = await person({ [here]: ['menu.fill_from_file', 'menu.item_translate'] })
+      const now = { bg_BG: 'Вино' }
+      for (const [id, fieldKey] of [
+        [mine, 'name'],
+        [mine, 'description'],
+        [sectionOf[here] as NodeId, 'title'],
+      ] as const) {
+        await seed([set(id, fieldKey, now)])
+        const fill = (value: object) => filling(who, [set(id, fieldKey, value)], id)
+        expect(await fill({ bg_BG: 'Друго' })).toMatchObject({ outcome: { reason: 'refused' } })
+        // Both at once: the translation goes in, the main language does not, and it says so.
+        expect(await fill({ bg_BG: 'Друго', en_US: 'Wine' })).toEqual({
+          ok: true,
+          outcome: {
+            kind: 'saved',
+            changes: [{ fieldKey, oldValue: now, newValue: { ...now, en_US: 'Wine' } }],
+            notAllowed: true,
+          },
+        })
+      }
+    })
+
+    it('a value they may not write does not hold back the others of the item', async () => {
+      const who = await person({ [here]: ['menu.fill_from_file', 'menu.item_text'] })
+      const ops = [set(mine, 'name', { bg_BG: 'Чуждо име' }), set(mine, 'abv', 21)]
+      expect(await filling(who, ops)).toMatchObject({
+        outcome: { kind: 'saved', changes: [{ fieldKey: 'abv', newValue: 21 }], notAllowed: true },
+      })
+    })
+
+    const undoing = async (who: Person, runId: string) => {
+      const answer = await undoEnrichmentRun(
+        world.app,
+        world.tenantId,
+        {
+          venueId: here,
+          menuId: menuOf[here] as NodeId,
+          runId,
+          actor: `user:${who.userId}`,
+        },
+        fillUndoAuthority({ tenantId: world.tenantId, venueId: here, actor: who.actor }),
+      )
+      if (!answer.ok) throw new Error(answer.reason)
+      return answer
+    }
+    /** What the field holds in one of our layers. */
+    const held = async (id: string, fieldKey: string, layer = 'manual') => {
+      const { rows } = await world.owner.query<{ value: unknown }>(
+        'select value from restro.field_values where node_id = $1 and field_key = $2 and layer = $3',
+        [id, fieldKey, layer],
+      )
+      return rows[0]?.value
+    }
+    const lastRun = async (id: string) => {
+      const { rows } = await world.owner.query<{ job_id: string }>(
+        'select job_id from restro.events where node_id = $1 order by seq desc limit 1',
+        [id],
+      )
+      return rows[0]?.job_id ?? ''
+    }
+    const whole = ['menu.fill_from_file', 'menu.item_name', 'menu.item_text'] as const
+
+    it('undo asks for each value what writing it asked, and leaves the rest where it is', async () => {
+      await seed([set(mine, 'name', { bg_BG: 'Преди' }), set(mine, 'portion', ml(100))])
+      const filler = await person({ [here]: [...whole, 'menu.item_translate'] })
+      const after = { bg_BG: 'След', en_US: 'After' }
+      await filling(filler, [set(mine, 'name', after), set(mine, 'portion', ml(200))])
+      const translator = await person({ [here]: ['menu.fill_from_file', 'menu.item_translate'] })
+      expect(await undoing(translator, await lastRun(mine))).toMatchObject({
+        restored: 1,
+        left: [
+          { itemId: mine, fieldKey: 'name', reason: 'not_allowed' },
+          { itemId: mine, fieldKey: 'portion', reason: 'not_allowed' },
+        ],
+      })
+      expect(await held(mine, 'name')).toEqual({ bg_BG: 'След' })
+      expect(await held(mine, 'portion')).toEqual(ml(200))
+    })
+
+    it('undo of a name over the POS’s puts back the languages they may, and the rest stays ours', async () => {
+      const [item, integration, record] = [newId('nd'), newId('in'), newId('sr')]
+      await world.owner.query(
+        `insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'sim', 'demo.example')`,
+        [integration, world.tenantId],
+      )
+      await world.owner.query(
+        `insert into restro.source_records
+           (id, tenant_id, integration_id, external_type, external_id, scope, content_hash, raw, payload)
+         values ($1, $2, $3, 'article', 'pos-article-1', 'master', $4, '{}', '{}'::jsonb)`,
+        [record, world.tenantId, integration, 'a'.repeat(64)],
+      )
+      const pos = { bg_BG: 'ДЖИН 50', en_US: 'GIN 50' }
+      const link = { integration, externalType: 'article', externalId: 'pos-gin' }
+      const byPos = changeSet(
+        `integration:${integration}`,
+        [
+          create(item),
+          { op: 'linkSource', node: { id: item }, link },
+          { ...set(item, 'name', pos), layer: 'till', sourceRecordId: record, mappingVersion: 1 },
+        ],
+        `till:${integration}`,
+      )
+      await apply(world.app, world.tenantId, byPos, seedAuthority(world.tenantId), { atomic: true })
+      await seed([place(item, section(here), 'a2')])
+      const filler = await person({ [here]: [...whole, 'menu.item_translate'] })
+      const ours = { bg_BG: 'Джин', en_US: 'Gin' }
+      const over = { ...set(item, 'name', ours), layer: 'override', basis: pos }
+      expect(await filling(filler, [over], item)).toMatchObject({ outcome: { kind: 'saved' } })
+      const translator = await person({ [here]: ['menu.fill_from_file', 'menu.item_translate'] })
+      expect(await undoing(translator, await lastRun(item))).toMatchObject({
+        restored: 1,
+        left: [{ itemId: item, fieldKey: 'name', reason: 'not_allowed' }],
+      })
+      expect(await held(item, 'name', 'override')).toEqual({ bg_BG: 'Джин' })
+      expect(await held(item, 'name', 'till')).toEqual(pos)
+    })
+
+    it('an item also on another venue’s menu asks there too, and its other values go in', async () => {
+      const who = await person({
+        [here]: whole,
+        [there]: ['menu.fill_from_file', 'menu.item_text'],
+      })
+      const ops = [set(shared, 'name', { bg_BG: 'Ново' }), set(shared, 'abv', 5)]
+      expect(await filling(who, ops, shared)).toMatchObject({
+        outcome: { kind: 'saved', changes: [{ fieldKey: 'abv' }], notAllowed: true },
+      })
     })
 
     it('a bulk writer’s authority carries nothing past its own limits, even forced', async () => {
