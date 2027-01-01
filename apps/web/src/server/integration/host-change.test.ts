@@ -9,7 +9,7 @@ import { generateKeyPairSync } from 'node:crypto'
 import { type ChangeSet, newId } from '@restro/core'
 import { apply, createIntegration, mapBarsyVenue, upsertBarsyVenues } from '@restro/core/apply'
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedOrganizationCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -35,7 +35,7 @@ describe.skipIf(!hasDatabase)('changing the host of a connection that holds a me
   const sent: string[] = []
   const services: IntegrationServices = {
     sealPublicKey: PUBLIC_KEY,
-    enqueue: async (name) => {
+    enqueueIn: async (_queue, name) => {
       sent.push(name)
       return 'job-1'
     },
@@ -43,7 +43,12 @@ describe.skipIf(!hasDatabase)('changing the host of a connection that holds a me
   let instanceId = ''
   let venueId = ''
   const connect = (host: string, password = PASSWORD, integrationId = instanceId) =>
-    saveConnection(scope, services, { integrationId, host, user: API_USER, password })
+    saveConnection(scope, seedAuthority(scope.tenantId), services, {
+      integrationId,
+      host,
+      user: API_USER,
+      password,
+    })
 
   const integrationRow = async (id = instanceId) =>
     (
@@ -230,7 +235,11 @@ describe.skipIf(!hasDatabase)('changing the host of a connection that holds a me
   })
 
   it('the view still loads for an instance whose change was refused', async () => {
-    const view = await loadIntegrationsView(scope, services)
+    const view = await loadIntegrationsView(
+      scope,
+      seedOrganizationCan('pos.edit', scope.tenantId),
+      services,
+    )
     expect(view.instances.find((instance) => instance.id === instanceId)?.host).toBe(
       'second.barsyonline.com',
     )

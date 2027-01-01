@@ -26,6 +26,7 @@ const target = {
   integrationId: 'in_x',
   venueId: 'vn_x',
   kind: 'barsy_full_pull',
+  reason: 'sync' as const,
   failure: 'codes' as const,
 }
 
@@ -103,7 +104,7 @@ describe('trackedRun: why a run failed', () => {
     )
     expect(apply.updateIntegration).toHaveBeenCalledWith(
       env.pool,
-      'tn_x',
+      expect.objectContaining({ tenantId: 'tn_x', purpose: 'edit' }),
       'in_x',
       expect.objectContaining({ statusDetail: 'wrong_credentials' }),
     )
@@ -159,7 +160,7 @@ describe('trackedRun: why a run failed', () => {
     await fails(new SyncError('host_refused', 'x'))
     expect(apply.updateIntegration).toHaveBeenCalledWith(
       env.pool,
-      'tn_x',
+      expect.objectContaining({ tenantId: 'tn_x', purpose: 'edit' }),
       'in_x',
       expect.objectContaining({ status: 'error', statusDetail: 'host_refused' }),
     )
@@ -167,7 +168,12 @@ describe('trackedRun: why a run failed', () => {
 })
 
 describe('trackedRun: a run without failure codes keeps its text, as before', () => {
-  const plain = { tenantId: 'tn_x', integrationId: 'in_x', kind: 'publish_menu' }
+  const plain = {
+    tenantId: 'tn_x',
+    integrationId: 'in_x',
+    kind: 'publish_menu',
+    reason: 'publish' as const,
+  }
 
   it('writes the credentials line for a refusing POS, and no code', async () => {
     const auth = new BarsyAuthError(
