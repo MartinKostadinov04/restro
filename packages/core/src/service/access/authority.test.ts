@@ -6,9 +6,15 @@ import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { type Authority, PERMISSION_LIST_VERSION, type PermissionKey } from '../../access'
-import { seedAuthority } from '../../access/seed-authority'
+import { seedAuthority, seedCan } from '../../access/seed-authority'
 import { apply } from '../../apply/apply'
-import { startEnrichmentRun, writeEnrichment } from '../../apply/enrichment-runs'
+import {
+  ENRICHMENT_UNDO_BATCH,
+  listEnrichmentRuns,
+  startEnrichmentRun,
+  undoEnrichmentRun,
+  writeEnrichment,
+} from '../../apply/enrichment-runs'
 import { importMenu } from '../../apply/menus'
 import { setSoldOutTonight } from '../../apply/sold-out'
 import { hasDatabase, NO_OPEN_PAYMENTS, testSlug } from '../../apply/test-database'
@@ -41,6 +47,7 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
   let loose: NodeId
   const refused = { name: 'ApplyError', code: 'not_allowed' }
 
+  const ml = (value: number) => ({ value, unit: 'ml' })
   const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
   const set = (id: string, fieldKey: string, value: unknown, scope = 'master') => ({
     op: 'setField',
@@ -413,20 +420,20 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
   })
 
   describe('the bulk writers', () => {
-    const filling = async (who: Person, ops: unknown[]) => {
+    const filling = async (who: Person, ops: unknown[], itemId = mine) => {
       const scope = { venueId: here, menuId: menuOf[here] as NodeId }
       // Opened by the seeds: what the person may do is asked of the write below.
       const run = await startEnrichmentRun(
         world.app,
         world.tenantId,
-        { ...scope, itemIds: [mine], actor: 'system' },
+        { ...scope, itemIds: [itemId], actor: 'system' },
         seedAuthority(world.tenantId, 'fill', { venueId: here }),
       )
       if (!run.ok) throw new Error(run.reason)
       return writeEnrichment(
         world.app,
         world.tenantId,
-        { ...scope, runId: run.runId, itemId: mine, actor: `user:${who.userId}` },
+        { ...scope, runId: run.runId, itemId, actor: `user:${who.userId}` },
         fillAuthority({ tenantId: world.tenantId, venueId: here, actor: who.actor }),
         () => ops as never,
       )
@@ -447,19 +454,351 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
         ok: true,
         outcome: { kind: 'left_out', reason: 'refused' },
       })
-      // With a description beside it, neither is written.
-      const both = [set(mine, 'description', { bg_BG: 'Нов' }), set(mine, 'price', eur(1))]
-      expect(await filling(who, both)).toMatchObject({ outcome: { reason: 'refused' } })
       expect(await lines(mine)).toBe(before)
-      expect(await filling(who, both.slice(0, 1))).toMatchObject({ outcome: { kind: 'saved' } })
+      // With a description beside it, that alone is written.
+      const both = [set(mine, 'description', { bg_BG: 'Нов' }), set(mine, 'price', eur(1))]
+      expect(await filling(who, both)).toMatchObject({
+        outcome: { kind: 'saved', changes: [{ fieldKey: 'description' }], notAllowed: true },
+      })
     })
 
-    it('a fill asks its own permission, not the one of the text it writes', async () => {
-      const editor = await person({ [here]: ['menu.see', 'menu.item_text'] })
-      const text = [set(mine, 'description', { bg_BG: 'По рецепта' })]
-      expect(await filling(editor, text)).toMatchObject({ outcome: { reason: 'refused' } })
+    /** One value of each kind a file fills in, and what it asks beside filling in from a file. */
+    const KINDS: readonly (readonly [string, string, unknown, PermissionKey])[] = [
+      ['item', 'name', { bg_BG: 'Мохито' }, 'menu.item_name'],
+      ['item', 'description', { bg_BG: 'По рецепта' }, 'menu.item_text'],
+      ['item', 'portion', ml(300), 'menu.item_text'],
+      ['item', 'abv', 12.5, 'menu.item_text'],
+      ['section', 'title', { bg_BG: 'Коктейли' }, 'menu.section_name'],
+    ]
+    it.each(KINDS)('a fill of %s.%s asks to fill in and what it asks by hand', async (...kind) => {
+      const [nodeType, fieldKey, value, key] = kind
+      const id = nodeType === 'section' ? (sectionOf[here] as NodeId) : mine
+      const ops = [set(id, fieldKey, value)]
+      const before = await lines(id)
+      for (const keys of [['menu.fill_from_file'], [key]] as const) {
+        const who = await person({ [here]: ['menu.see', ...keys] })
+        expect(await filling(who, ops, id)).toMatchObject({ outcome: { reason: 'refused' } })
+      }
+      expect(await lines(id)).toBe(before)
+      const who = await person({ [here]: ['menu.see', 'menu.fill_from_file', key] })
+      expect(await filling(who, ops, id)).toMatchObject({ outcome: { kind: 'saved' } })
+    })
+
+    it('a picture asks for pictures, though a fill may upload one', async () => {
+      const assetId = newId('as')
+      await world.owner.query(
+        `insert into restro.assets
+           (id, tenant_id, origin, status, checksum, storage_key, content_type, variants)
+         values ($1, $2, 'upload', 'stored', $3, 'k', 'image/png', $4::jsonb)`,
+        [
+          assetId,
+          world.tenantId,
+          'c'.repeat(64),
+          JSON.stringify({ thumb: 320, card: 640, full: 800 }),
+        ],
+      )
+      const ops = [set(mine, 'image', { asset_id: assetId, alt: {}, focal: null })]
       const filler = await person({ [here]: ['menu.see', 'menu.fill_from_file'] })
-      expect(await filling(filler, text)).toMatchObject({ outcome: { kind: 'saved' } })
+      expect(await filling(filler, ops)).toMatchObject({ outcome: { reason: 'refused' } })
+      const who = await person({ [here]: ['menu.fill_from_file', 'menu.item_photo'] })
+      expect(await filling(who, ops)).toMatchObject({ outcome: { kind: 'saved' } })
+    })
+
+    it('somebody who may only translate fills in the other languages and nothing else', async () => {
+      const who = await person({ [here]: ['menu.fill_from_file', 'menu.item_translate'] })
+      const now = { bg_BG: 'Вино' }
+      for (const [id, fieldKey] of [
+        [mine, 'name'],
+        [mine, 'description'],
+        [sectionOf[here] as NodeId, 'title'],
+      ] as const) {
+        await seed([set(id, fieldKey, now)])
+        const fill = (value: object) => filling(who, [set(id, fieldKey, value)], id)
+        expect(await fill({ bg_BG: 'Друго' })).toMatchObject({ outcome: { reason: 'refused' } })
+        // Both at once: the translation goes in, the main language does not, and it says so.
+        expect(await fill({ bg_BG: 'Друго', en_US: 'Wine' })).toEqual({
+          ok: true,
+          outcome: {
+            kind: 'saved',
+            changes: [{ fieldKey, oldValue: now, newValue: { ...now, en_US: 'Wine' } }],
+            notAllowed: true,
+          },
+        })
+      }
+    })
+
+    it('a value they may not write does not hold back the others of the item', async () => {
+      const who = await person({ [here]: ['menu.fill_from_file', 'menu.item_text'] })
+      const ops = [set(mine, 'name', { bg_BG: 'Чуждо име' }), set(mine, 'abv', 21)]
+      expect(await filling(who, ops)).toMatchObject({
+        outcome: { kind: 'saved', changes: [{ fieldKey: 'abv', newValue: 21 }], notAllowed: true },
+      })
+    })
+
+    const undoOf = (who: Person, runId: string, from = 0) =>
+      undoEnrichmentRun(
+        world.app,
+        world.tenantId,
+        {
+          venueId: here,
+          menuId: menuOf[here] as NodeId,
+          runId,
+          actor: `user:${who.userId}`,
+          from,
+        },
+        fillUndoAuthority({ tenantId: world.tenantId, venueId: here, actor: who.actor }),
+      )
+    const undoing = async (who: Person, runId: string, from = 0) => {
+      const answer = await undoOf(who, runId, from)
+      if (!answer.ok) throw new Error(answer.reason)
+      return answer
+    }
+    /** What the field holds in one of our layers. */
+    const held = async (id: string, fieldKey: string, layer = 'manual') => {
+      const { rows } = await world.owner.query<{ value: unknown }>(
+        'select value from restro.field_values where node_id = $1 and field_key = $2 and layer = $3',
+        [id, fieldKey, layer],
+      )
+      return rows[0]?.value
+    }
+    const lastRun = async (id: string) => {
+      const { rows } = await world.owner.query<{ job_id: string }>(
+        'select job_id from restro.events where node_id = $1 order by seq desc limit 1',
+        [id],
+      )
+      return rows[0]?.job_id ?? ''
+    }
+    const whole = ['menu.fill_from_file', 'menu.item_name', 'menu.item_text'] as const
+
+    it('undo asks for each value what writing it asked, and leaves the rest where it is', async () => {
+      await seed([set(mine, 'name', { bg_BG: 'Преди' }), set(mine, 'portion', ml(100))])
+      const filler = await person({ [here]: [...whole, 'menu.item_translate'] })
+      const after = { bg_BG: 'След', en_US: 'After' }
+      await filling(filler, [set(mine, 'name', after), set(mine, 'portion', ml(200))])
+      const translator = await person({ [here]: ['menu.fill_from_file', 'menu.item_translate'] })
+      expect(await undoing(translator, await lastRun(mine))).toMatchObject({
+        restored: 1,
+        left: [
+          { itemId: mine, fieldKey: 'name', reason: 'not_allowed' },
+          { itemId: mine, fieldKey: 'portion', reason: 'not_allowed' },
+        ],
+      })
+      expect(await held(mine, 'name')).toEqual({ bg_BG: 'След' })
+      expect(await held(mine, 'portion')).toEqual(ml(200))
+    })
+
+    /** An item of the POS on the menu here, its name there, and `unlink`, which ends the link. */
+    const posItem = async (pos: object) => {
+      const [item, integration, record] = [newId('nd'), newId('in'), newId('sr')]
+      await world.owner.query(
+        `insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'sim', 'demo.example')`,
+        [integration, world.tenantId],
+      )
+      await world.owner.query(
+        `insert into restro.source_records
+           (id, tenant_id, integration_id, external_type, external_id, scope, content_hash, raw, payload)
+         values ($1, $2, $3, 'article', 'pos-article-1', 'master', $4, '{}', '{}'::jsonb)`,
+        [record, world.tenantId, integration, 'a'.repeat(64)],
+      )
+      const link = { integration, externalType: 'article', externalId: 'pos-gin' }
+      const byPos = (ops: unknown[]) =>
+        apply(
+          world.app,
+          world.tenantId,
+          changeSet(`integration:${integration}`, ops, `till:${integration}`),
+          seedAuthority(world.tenantId),
+          { atomic: true },
+        )
+      await byPos([
+        create(item),
+        { op: 'linkSource', node: { id: item }, link },
+        { ...set(item, 'name', pos), layer: 'till', sourceRecordId: record, mappingVersion: 1 },
+      ])
+      await seed([place(item, section(here), 'a2')])
+      const unlink = () => seed([{ op: 'unlinkSource', node: { id: item }, link }])
+      return { item, unlink }
+    }
+
+    it('undo of a name over the POS’s puts back the languages they may, and the rest stays ours', async () => {
+      const pos = { bg_BG: 'ДЖИН 50', en_US: 'GIN 50' }
+      const { item } = await posItem(pos)
+      const filler = await person({ [here]: [...whole, 'menu.item_translate'] })
+      const ours = { bg_BG: 'Джин', en_US: 'Gin' }
+      const over = { ...set(item, 'name', ours), layer: 'override', basis: pos }
+      expect(await filling(filler, [over], item)).toMatchObject({ outcome: { kind: 'saved' } })
+      const translator = await person({ [here]: ['menu.fill_from_file', 'menu.item_translate'] })
+      expect(await undoing(translator, await lastRun(item))).toMatchObject({
+        restored: 1,
+        left: [{ itemId: item, fieldKey: 'name', reason: 'not_allowed' }],
+      })
+      expect(await held(item, 'name', 'override')).toEqual({ bg_BG: 'Джин' })
+      expect(await held(item, 'name', 'till')).toEqual(pos)
+    })
+
+    describe('an old name of ours over the POS’s, on an item whose link has ended', () => {
+      const ours = { bg_BG: 'Джин', en_US: 'Gin' }
+      /** What saving `next` plans there: the old name moves beside what the POS left. */
+      const plan = (item: string, next: object) => [
+        {
+          op: 'clearField',
+          node: { id: item },
+          fieldKey: 'name',
+          layer: 'override',
+          scope: 'master',
+        },
+        set(item, 'name', next),
+        set(item, 'description', { en_US: 'Dry' }),
+      ]
+      const unlinked = async () => {
+        const pos = { bg_BG: 'ДЖИН 50' }
+        const { item, unlink } = await posItem(pos)
+        await seed([{ ...set(item, 'name', ours), layer: 'override', basis: pos }])
+        await unlink()
+        expect(await held(item, 'name')).toEqual(pos)
+        return item
+      }
+      const translating = () => person({ [here]: ['menu.fill_from_file', 'menu.item_translate'] })
+
+      it('a language it does not have goes in, and so do the item’s other values', async () => {
+        const item = await unlinked()
+        const ops = plan(item, { ...ours, de_DE: 'Der Gin' })
+        expect(await filling(await translating(), ops, item)).toMatchObject({
+          outcome: { kind: 'saved', notAllowed: true },
+        })
+        expect(await held(item, 'name', 'override')).toEqual(ours)
+        expect(await held(item, 'name')).toEqual({ bg_BG: 'ДЖИН 50', de_DE: 'Der Gin' })
+        expect(await held(item, 'description')).toEqual({ en_US: 'Dry' })
+      })
+
+      it('a language it has cannot go in under it, and the item’s other values do', async () => {
+        const item = await unlinked()
+        const ops = plan(item, { ...ours, en_US: 'Dry gin' })
+        expect(await filling(await translating(), ops, item)).toMatchObject({
+          outcome: { kind: 'saved', changes: [{ fieldKey: 'description' }], notAllowed: true },
+        })
+        expect(await held(item, 'name', 'override')).toEqual(ours)
+        expect(await held(item, 'name')).toEqual({ bg_BG: 'ДЖИН 50' })
+      })
+
+      it('the owner’s own undo of one leaves no name lost', async () => {
+        const item = await unlinked()
+        const owner = await person({ [here]: [...whole, 'menu.item_translate'] })
+        await filling(owner, plan(item, { ...ours, en_US: 'Dry gin' }), item)
+        expect(await held(item, 'name')).toEqual({ ...ours, en_US: 'Dry gin' })
+        expect(await undoing(owner, await lastRun(item))).toMatchObject({ restored: 1, left: [] })
+        // Ours is where it shows as before; what the POS called it is in the changelog.
+        expect(await held(item, 'name')).toEqual(ours)
+        expect(await held(item, 'description')).toBeUndefined()
+      })
+    })
+
+    /** Whether the list of uploads says this one was undone. */
+    const undone = async (runId: string) => {
+      const can = seedCan('menu.fill_from_file', world.tenantId, here)
+      const runs = await listEnrichmentRuns(world.app, can, menuOf[here] as NodeId)
+      return runs.find((run) => run.runId === runId)?.undone
+    }
+
+    it('an Undo that left what its person may not change leaves the rest to somebody who may', async () => {
+      const before = { bg_BG: 'Преди', en_US: 'Before' }
+      await seed([set(mine, 'name', before), set(mine, 'portion', ml(100))])
+      const owner = await person({ [here]: [...whole, 'menu.item_translate'] })
+      const after = { bg_BG: 'След', en_US: 'After' }
+      await filling(owner, [set(mine, 'name', after), set(mine, 'portion', ml(200))])
+      const runId = await lastRun(mine)
+
+      const filler = await person({ [here]: ['menu.fill_from_file'] })
+      const nothing = await undoing(filler, runId)
+      expect(nothing).toMatchObject({ restored: 0, next: null })
+      expect(nothing.left.map(({ reason }) => reason)).toEqual(['not_allowed', 'not_allowed'])
+      expect(await undone(runId)).toBe(false)
+
+      const translator = await person({ [here]: ['menu.fill_from_file', 'menu.item_translate'] })
+      expect(await undoing(translator, runId)).toMatchObject({ restored: 1, next: null })
+      expect(await held(mine, 'name')).toEqual({ ...before, bg_BG: 'След' })
+      expect(await undone(runId)).toBe(false)
+
+      expect(await undoing(owner, runId)).toMatchObject({ restored: 1, left: [], next: null })
+      expect(await held(mine, 'name')).toEqual(before)
+      expect(await held(mine, 'portion')).toEqual(ml(100))
+      expect(await undone(runId)).toBe(true)
+      expect(await undoOf(owner, runId)).toMatchObject({ error: 'already_undone' })
+    })
+
+    /** An upload of two batches: `who` gives its first and its last item a name. */
+    const longUpload = async (who: Person, sortKey: string, names: readonly [object, object]) => {
+      const items = Array.from({ length: ENRICHMENT_UNDO_BATCH + 1 }, () => newId('nd'))
+      await seed(items.flatMap((id) => [create(id), place(id, section(here), sortKey)]))
+      const scope = { venueId: here, menuId: menuOf[here] as NodeId }
+      const run = await startEnrichmentRun(
+        world.app,
+        world.tenantId,
+        { ...scope, itemIds: items, actor: 'system' },
+        seedAuthority(world.tenantId, 'fill', { venueId: here }),
+      )
+      if (!run.ok) throw new Error(run.reason)
+      const [first, last] = [items[0], items.at(-1)] as [NodeId, NodeId]
+      for (const [itemId, name] of [
+        [first, names[0]],
+        [last, names[1]],
+      ] as const) {
+        await writeEnrichment(
+          world.app,
+          world.tenantId,
+          { ...scope, runId: run.runId, itemId, actor: `user:${who.userId}` },
+          fillAuthority({ tenantId: world.tenantId, venueId: here, actor: who.actor }),
+          () => [set(itemId, 'name', name)] as never,
+        )
+      }
+      return { runId: run.runId, first }
+    }
+
+    it('what the first batch left is still known at the last, until somebody puts it back', async () => {
+      const owner = await person({ [here]: [...whole, 'menu.item_translate'] })
+      const names = [{ bg_BG: 'Ново' }, { en_US: 'New' }] as const
+      const { runId, first } = await longUpload(owner, 'a3', names)
+      const translator = await person({ [here]: ['menu.fill_from_file', 'menu.item_translate'] })
+      const from = ENRICHMENT_UNDO_BATCH
+      expect(await undoing(translator, runId)).toMatchObject({
+        left: [{ itemId: first, reason: 'not_allowed' }],
+        next: from,
+      })
+      expect(await undoing(translator, runId, from)).toMatchObject({
+        restored: 1,
+        left: [],
+        next: null,
+      })
+      expect(await undone(runId)).toBe(false)
+
+      // The one who may goes through both batches from the start, and that is the end of it.
+      expect(await undoing(owner, runId)).toMatchObject({ restored: 1, left: [], next: from })
+      expect(await held(first, 'name')).toBeUndefined()
+      expect(await undoing(owner, runId, from)).toMatchObject({ left: [], next: null })
+      expect(await undone(runId)).toBe(true)
+    })
+
+    it('joining an Undo somebody left halfway, the one who may finishes it', async () => {
+      const owner = await person({ [here]: whole })
+      const names = [{ bg_BG: 'Ново' }, { bg_BG: 'И това' }] as const
+      const { runId, first } = await longUpload(owner, 'a4', names)
+      // Their tab was closed after the first batch: that Undo is still open.
+      const filler = await person({ [here]: ['menu.fill_from_file'] })
+      expect((await undoing(filler, runId)).left).toHaveLength(1)
+      expect(await undoing(owner, runId)).toMatchObject({ restored: 1, left: [] })
+      expect(await undoing(owner, runId, ENRICHMENT_UNDO_BATCH)).toMatchObject({ next: null })
+      expect(await held(first, 'name')).toBeUndefined()
+      expect(await undone(runId)).toBe(true)
+    })
+
+    it('an item also on another venue’s menu asks there too, and its other values go in', async () => {
+      const who = await person({
+        [here]: whole,
+        [there]: ['menu.fill_from_file', 'menu.item_text'],
+      })
+      const ops = [set(shared, 'name', { bg_BG: 'Ново' }), set(shared, 'abv', 5)]
+      expect(await filling(who, ops, shared)).toMatchObject({
+        outcome: { kind: 'saved', changes: [{ fieldKey: 'abv' }], notAllowed: true },
+      })
     })
 
     it('a bulk writer’s authority carries nothing past its own limits, even forced', async () => {

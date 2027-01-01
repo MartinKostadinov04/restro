@@ -1,11 +1,13 @@
 // The list of a menu as the two files Restro writes (D208; spec "The file"). Runs in the browser.
+import { type FillListName, fillColumns } from '@restro/core'
+
 import { type FillColumn, FORMULA, JSON_FORMAT, JSON_VERSION } from './file'
-import type { FillList, FillListItem } from './rows'
+import type { FillKey, FillList, FillListItem, FillListSection } from './rows'
 
 /** The words of a written list, in the admin's language. */
 export interface FillWords {
-  /** Each column's readable label; CSV only, followed there by the column's key. */
-  readonly headings: Readonly<Record<FillColumn, string>>
+  /** Each column of the items' readable label; CSV only, followed there by the column's key. */
+  readonly headings: Readonly<Partial<Record<FillColumn, string>>>
   /** The section cell of an item that is in none. */
   readonly unsorted: string
   readonly yes: string
@@ -14,23 +16,18 @@ export interface FillWords {
   readonly guide: string
 }
 
-function columnsOf({ languages }: FillList): FillColumn[] {
-  return [
-    'code',
-    'section',
-    'name',
-    'price',
-    ...languages.map((locale) => `description.${locale}` as const),
-    'portion',
-    'picture_now',
-    'picture',
-    ...languages.map((locale) => `alt.${locale}` as const),
-  ]
+/** The columns of a written list: those of the kinds, and "Has a picture" before the picture. */
+export function writtenColumns({ languages }: FillList, list: FillListName): FillColumn[] {
+  return fillColumns(list, languages).flatMap((column) =>
+    column === 'picture' ? (['picture_now', column] as const) : [column],
+  )
 }
 
 function textOf(item: FillListItem, column: FillColumn, words: FillWords): string {
   if (column === 'picture_now') return item.picture_now ? words.yes : words.no
   if (column === 'section') return item.section ?? words.unsorted
+  // The POS's own name, which only finds the item; ours has columns of its own.
+  if (column === 'name') return item.pos_name ?? item.name ?? ''
   return item[column] ?? ''
 }
 
@@ -39,22 +36,23 @@ function textOf(item: FillListItem, column: FillColumn, words: FillWords): strin
  * CRLF line ends. A cell Excel would run as a formula gets one more `'`; `./columns` takes it off.
  */
 export function writeFillCsv(list: FillList, words: FillWords): Uint8Array<ArrayBuffer> {
-  const columns = columnsOf(list)
+  const columns = writtenColumns(list, 'items')
   const cell = (text: string) => {
     const safe = FORMULA.test(text) ? `'${text}` : text
     return /[";,\t\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
   }
   const lines = [
-    columns.map((column) => `${words.headings[column]} [${column}]`),
+    columns.map((column) => `${words.headings[column] ?? ''} [${column}]`),
     ...list.items.map((item) => columns.map((column) => textOf(item, column, words))),
   ]
   const text = lines.map((line) => line.map(cell).join(';')).join('\r\n')
   return new TextEncoder().encode(`\uFEFF${text}\r\n`)
 }
 
-/** Every item with every column, an empty one as `""`, so there is a place to fill it in. */
+/** Every item and every section with every column, an empty one as `""`, so there is a place to fill it in. */
 export function writeFillJson(list: FillList, words: FillWords): Uint8Array<ArrayBuffer> {
-  const columns = columnsOf(list)
+  const columns = writtenColumns(list, 'items')
+  const sectionColumns = writtenColumns(list, 'sections') as FillKey[]
   const file = {
     format: JSON_FORMAT,
     version: JSON_VERSION,
@@ -62,6 +60,9 @@ export function writeFillJson(list: FillList, words: FillWords): Uint8Array<Arra
     languages: list.languages,
     items: list.items.map((item) =>
       Object.fromEntries(columns.map((column) => [column, textOf(item, column, words)])),
+    ),
+    sections: list.sections.map((section: FillListSection) =>
+      Object.fromEntries(sectionColumns.map((column) => [column, section[column] ?? ''])),
     ),
   }
   return new TextEncoder().encode(`${JSON.stringify(file, null, 2)}\n`)

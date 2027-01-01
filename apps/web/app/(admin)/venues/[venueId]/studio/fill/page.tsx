@@ -1,5 +1,7 @@
-// /venues/<id>/studio/fill: "Fill in from a file" (D208), descriptions and portions of many items
-// from a list, on the menu `?menu=` names. For whoever holds `menu.fill_from_file`. Nothing here writes; the page's actions are `server/fill/actions.ts`.
+// /venues/<id>/studio/fill: "Fill in from a file" (D208), names, texts, alcohol %, portions and
+// pictures of many items, and the names of sections, from a list, on the menu `?menu=` names. For
+// whoever holds `menu.fill_from_file`; each column asks what the same change asks by hand (D220).
+// Nothing here writes; the page's actions are `server/fill/actions.ts`.
 import { venuePath } from '@restro/core'
 import { notFound, redirect } from 'next/navigation'
 
@@ -23,7 +25,8 @@ export default async function FillFromFilePage({
   const query = await searchParams
   keepScreenAddress(context, 'studio-fill', query)
   const { organization, venue } = context
-  if (!(await menuKeysToShow(venue.id)).includes('menu.fill_from_file')) notFound()
+  const held = await menuKeysToShow(venue.id)
+  if (!held.includes('menu.fill_from_file')) notFound()
   const see = await menuToShow(venue.id)
   const { current } = await composerMenusOf(see, query.menu)
   // A venue without a menu has nothing to fill in: the Studio says so.
@@ -44,6 +47,7 @@ export default async function FillFromFilePage({
         timeZone={venue.timezone}
         serviceDayEndsAt={venue.serviceDayEndsAt}
         studioHref={venuePath(venue.id, 'studio', { menu })}
+        held={held}
         {...own}
       />
     </VenueScreenFrame>

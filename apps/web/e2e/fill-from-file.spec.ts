@@ -3,14 +3,17 @@ import { readFile } from 'node:fs/promises'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { makePng } from '../../../packages/assets/src/test-images'
-import { ML, num, text, workbook } from '../src/fill/excel-test-data'
+import { ML, num, OWN_PERCENT, text, workbook } from '../src/fill/excel-test-data'
 import { runScript } from './global-setup'
+import { addressOfVenue } from './menu-path'
 import { signInAs } from './sign-in'
 
 // "Fill in from a file" (D208, #1223, #1224), end to end on a made-up menu, in Bulgarian: a list
 // with its own headings and three pictures, one column, one row and one picture put right, the item
 // that would lose a text left as it was, Save, the texts and pictures in the item sheet, Undo;
 // pictures with no list; the list of the menu; a phone's width and the keyboard alone. The taps
+// The whole way at the end (#1443): the list downloaded, filled in under the person's own headings,
+// saved, published, read by a guest in two languages, and taken back. The taps
 // counted are the tickets' targets (choosing a file in the computer's own window is not one).
 test.describe.configure({ mode: 'serial' })
 
@@ -294,10 +297,12 @@ test('makes every choice with the keyboard alone, the focus staying', async ({ p
   const column = page.getByRole('combobox', { name: /За нея/ })
   await column.press('Enter')
   const described = page.getByRole('option', { name: /^Описание, български$/i })
-  // "Not used" has the focus; the descriptions come after what finds an item.
+  // "Not used" has the focus; the descriptions come after what finds an item and its names.
   await expect(page.getByRole('option', { name: 'Не се използва' })).toBeFocused()
   // The menu moves its focus just after a key press: the next press waits for it.
-  for (const next of [/^Име/, /^Код/, /^Секция/, /^Цена/]) {
+  const finders = [/^Име \(/, /^Код/, /^Секция/, /^Цена/]
+  const names = [/^Име в менюто, български/, /^Име в менюто, английски/, /^Алкохол/]
+  for (const next of [...finders, ...names]) {
     await page.keyboard.press('ArrowDown')
     await expect(page.getByRole('option', { name: next })).toBeFocused()
   }
@@ -323,4 +328,110 @@ test('makes every choice with the keyboard alone, the focus staying', async ({ p
   await lemonade.press('Space')
   await expect(lemonade).toBeChecked()
   await expect(lemonade).toBeFocused()
+})
+
+/** The menu as the JSON list prints it, every item and section with every column. */
+async function listOfMenu(page: Page) {
+  await page.goto(`/venues/${venueId}/studio/fill?menu=${menuId}`)
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Изтегли за AI (JSON)' }).click()
+  const list = await readFile(await (await download).path(), 'utf8')
+  return JSON.parse(list) as Record<'items' | 'sections', Record<string, string>[]>
+}
+
+// The next kinds of information add their columns here (#1444 and on).
+test('the whole way: a list is filled in, saved, published, read by a guest and taken back', async ({
+  page,
+  browser,
+  context,
+}) => {
+  // The worker writes the published files.
+  test.setTimeout(150_000)
+  await signInAs(page, OWNER_EMAIL)
+  const before = await listOfMenu(page)
+  const nameOf = (rows: Record<string, string>[], column: string, name: string) => {
+    const row = rows.find((one) => one[column] === name)
+    if (row === undefined) throw new Error(`${name} is not in the list`)
+    return text(row[column] ?? '')
+  }
+
+  // Filled in on the person's own computer, under their own headings; the sections on a second sheet.
+  const filledIn = workbook(
+    [
+      ['Напитка', 'Ново име', 'Име EN', 'Алкохол %', 'Цена'].map(text),
+      [
+        nameOf(before.items, 'name', 'Сайдер'),
+        text('Ябълков сайдер'),
+        text('Apple cider'),
+        num('0.048', OWN_PERCENT),
+        // Somebody's own price: it changes nothing.
+        text('0,01'),
+      ],
+      [nameOf(before.items, 'name', 'Айрян'), text(''), text('Ayran'), text('0'), text('')],
+    ],
+    [
+      ['Секция', 'Секция EN'].map(text),
+      [nameOf(before.sections, 'section', 'Кухня'), text('Food')],
+    ],
+  )
+  await addFiles(page, () => chooseFiles(page).click(), filledIn)
+  const column = page.getByRole('combobox', { name: /^Ново име/ })
+  await expect(column).toContainText('Не се използва')
+  await column.click()
+  await page.getByRole('option', { name: 'Име в менюто, български' }).click()
+  await expect(page.getByRole('combobox', { name: /^Име EN/ })).toContainText(
+    'Име в менюто, английски',
+  )
+  await expect(page.getByTestId('fill-section-columns')).toContainText('Име на секцията, английски')
+  await expect(page.getByTestId('fill-section-rows')).toContainText('Кухня')
+
+  // The cider's name would be replaced, so it waits for its tick.
+  await page.getByRole('button', { name: 'Избери артикулите' }).click()
+  const cider = page.getByRole('checkbox', { name: 'Сайдер' })
+  await expect(cider).not.toBeChecked()
+  await cider.click()
+  await page.getByRole('button', { name: 'Запази' }).click()
+  await expect(page.getByText('Записано. Попълнени артикули: 2 · 1 секция')).toBeVisible({
+    timeout: 60_000,
+  })
+
+  const studioPage = await context.newPage()
+  await studioPage.goto(studio())
+  // Streamed parts wait in hidden containers until React shows them.
+  await expect(studioPage.locator('[hidden][id*="S:"]')).toHaveCount(0)
+  await studioPage.getByTestId('publish-button').click()
+  await studioPage.getByTestId('publish-confirm').click()
+  await expect(studioPage.getByTestId('publish-outcome-title')).toHaveText(
+    /^Версия \d+ е на живо$/,
+    { timeout: 45_000 },
+  )
+  await studioPage.close()
+
+  const { path } = await addressOfVenue({ venueId })
+  const phone = await browser.newContext()
+  try {
+    const guest = await phone.newPage()
+    const card = (name: string) =>
+      guest
+        .locator('[data-item]')
+        .filter({ has: guest.getByRole('heading', { name, exact: true }) })
+    const section = (name: string) =>
+      guest.getByRole('main').getByRole('heading', { level: 2, name, exact: true })
+
+    await guest.goto(`${path}?lang=bg`)
+    await expect(card('Ябълков сайдер')).toContainText('4,8')
+    await expect(card('Ябълков сайдер')).toContainText(/8,00\s?€/)
+    await expect(section('Кухня')).toBeVisible()
+
+    await guest.goto(`${path}?lang=en`)
+    await expect(card('Apple cider')).toContainText('4.8')
+    await expect(card('Ayran')).toHaveCount(1)
+    await expect(section('Food')).toBeVisible()
+  } finally {
+    await phone.close()
+  }
+
+  await page.getByRole('button', { name: 'Върни' }).click()
+  await expect(page.getByText('2 артикула са върнати както бяха. Върнато · 1 секция')).toBeVisible()
+  expect(await listOfMenu(page)).toEqual(before)
 })

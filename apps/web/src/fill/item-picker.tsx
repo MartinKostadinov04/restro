@@ -1,6 +1,6 @@
 'use client'
 
-// Choosing an item of the menu (D208): a list that can be searched, not a Select, which would hold
+// Choosing an item, or a section, of the menu (D208): a list that can be searched, not a Select, which would hold
 // every item once per row. The WAI-ARIA combobox of `reservations/guest-suggest.tsx`, in a popover:
 // the search box keeps the focus, the arrow keys move the highlight, Enter takes it, Escape closes,
 // and the focus returns to the button that opened it.
@@ -15,10 +15,13 @@ import { cn } from '@/lib/utils'
 
 import type { FillListItem } from './rows'
 
+/** What is chosen from: the items of the menu, or its sections. */
+export type PickerItem = Pick<FillListItem, 'code' | 'name' | 'names' | 'section' | 'price'>
+
 const fold = (text: string) => text.normalize('NFC').toLowerCase().trim()
 
 /** The items with `query` in one of their names. */
-export function itemsFound(items: readonly FillListItem[], query: string): FillListItem[] {
+export function itemsFound(items: readonly PickerItem[], query: string): PickerItem[] {
   const wanted = fold(query)
   return items.filter(
     (item) => wanted === '' || item.names.some((name) => fold(name).includes(wanted)),
@@ -43,7 +46,7 @@ export function ItemPicker({
   label?: string
   /** The line under the control that says who chose. */
   describedBy?: string
-  items: readonly FillListItem[]
+  items: readonly PickerItem[]
   value: string | null
   /** Shown while no item is chosen. */
   placeholder: string
@@ -59,7 +62,7 @@ export function ItemPicker({
 
   const chosen = items.find((item) => item.code === value)
   const found = open ? itemsFound(items, query) : []
-  const options: (FillListItem | null)[] = allowNone && query === '' ? [null, ...found] : found
+  const options: (PickerItem | null)[] = allowNone && query === '' ? [null, ...found] : found
   const optionId = (at: number) => `${listId}-${at}`
 
   function show(next: boolean) {
