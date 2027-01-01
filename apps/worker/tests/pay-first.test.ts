@@ -29,11 +29,10 @@ import {
   changeVenueLanguages,
   createIntegration,
   mapBarsyVenue,
-  provisionTenant,
-  provisionVenue,
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
@@ -218,7 +217,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-pay-first-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Pay-first club' })
+    await prepareTenant(pool, { tenantId, name: 'Pay-first club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Pay-first club', $2)`,
       [tenantId, `pay-first-${newId('tn').slice(3, 11)}`],
@@ -232,7 +231,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     const host = `127.0.0.1:${await sim.listen(0)}`
 
     const integrationId = (await createIntegration(pool, tenantId, { kind: 'sim', host })).id
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Demo Bar',
       slug: testSlug('pay-first'),
     })

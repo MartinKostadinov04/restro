@@ -6,14 +6,8 @@
 // It lives here because it needs both sides: barsy may import core, never the other way round.
 
 import { newId } from '@restro/core'
-import {
-  apply,
-  loadMenuDocument,
-  type ProvisionedMenu,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
-} from '@restro/core/apply'
+import { apply, loadMenuDocument, type ProvisionedMenu } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -43,9 +37,9 @@ describe.skipIf(!hasDatabase)('mapCatalogue → apply(): the demo catalogue and 
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-barsy-apply-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Mapping acceptance club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Demo', slug: testSlug('demo') })).id
-    menu = await provisionMenu(app, tenant, venueId)
+    await prepareTenant(app, { tenantId: tenant, name: 'Mapping acceptance club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Demo', slug: testSlug('demo') })).id
+    menu = await prepareMenu(app, tenant, venueId)
     await owner.query(
       `insert into restro.integrations (id, tenant_id, kind, host)
        values ($1, $2, 'barsy', 'demo.barsyonline.com')`,

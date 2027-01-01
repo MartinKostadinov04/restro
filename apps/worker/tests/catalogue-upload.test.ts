@@ -30,10 +30,9 @@ import {
   createAsset,
   createIntegration,
   mapBarsyVenue,
-  provisionTenant,
-  provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { createSimServer, type SimServer } from '@restro/sim-pos'
@@ -163,7 +162,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-upload-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Test Bar group' })
+    await prepareTenant(pool, { tenantId, name: 'Test Bar group' })
     for (const userId of [operator, stranger]) {
       await query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
         userId,
@@ -232,7 +231,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
 
   /** A venue of ours served by the instance (or hand-made, without one). */
   async function venue(integrationId: IntegrationId | null): Promise<VenueId> {
-    const created = await provisionVenue(pool, tenantId, {
+    const created = await prepareVenue(pool, tenantId, {
       name: 'Test Bar',
       slug: testSlug('upload'),
     })

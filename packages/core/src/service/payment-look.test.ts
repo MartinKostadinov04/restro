@@ -8,10 +8,10 @@ import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { seedAuthority, seedCan } from '../access/seed-authority'
 import { setModules, setOpenedModules } from '../apply/modules'
-import { provisionVenue } from '../apply/provision'
 import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
+import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceActor } from './context'
@@ -262,7 +262,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
 
   /** Another venue of the same organisation, with one table and guests at it. */
   async function secondVenue(): Promise<ServiceWorld> {
-    const { id: venueId } = await provisionVenue(world.app, world.tenantId, {
+    const { id: venueId } = await prepareVenue(world.app, world.tenantId, {
       name: 'Second',
       slug: testSlug('look-second'),
     })

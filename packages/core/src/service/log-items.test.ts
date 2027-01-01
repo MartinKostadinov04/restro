@@ -8,11 +8,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
 
 import { apply } from '../apply/apply'
-import { provisionMenu } from '../apply/provision'
 import { publishMenu } from '../apply/publish'
 import { hasDatabase } from '../apply/test-database'
 import type { ChangeSet } from '../change-set'
 import { newId } from '../ids'
+import { prepareMenu } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import { applyService, readLog, type ServiceCommand } from './index'
@@ -80,7 +80,7 @@ describe.skipIf(!hasDatabase)('the items a Log line names (as the restro_app rol
   beforeAll(async () => {
     world = await openServiceWorld('log-items')
     ownerUserId = await world.addUser('owner')
-    menuId = (await provisionMenu(world.app, world.tenantId, world.venueId)).id
+    menuId = (await prepareMenu(world.app, world.tenantId, world.venueId)).id
     const section = newId('nd')
     const made = await apply(
       world.app,

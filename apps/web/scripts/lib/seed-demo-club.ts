@@ -45,8 +45,6 @@ import {
   issueAllTableTokens,
   listVenueTables,
   mapBarsyVenue,
-  provisionMenu,
-  provisionVenue,
   publishMenu,
   setFloorSource,
   setGuestFeatures,
@@ -56,6 +54,7 @@ import {
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import {
   type DbPool,
@@ -149,7 +148,7 @@ async function venueOf(pool: DbPool, tenantId: string): Promise<VenueId> {
     tx.select({ id: venues.id }).from(venues).where(eq(venues.slug, DEMO_VENUE.slug)).limit(1),
   )
   if (found !== undefined) return found.id as VenueId
-  const made = await provisionVenue(pool, tenantId, DEMO_VENUE)
+  const made = await prepareVenue(pool, tenantId, DEMO_VENUE)
   return made.id as VenueId
 }
 
@@ -672,7 +671,7 @@ export async function seedDemoClub(
 
   const venueId = await venueOf(pool, tenantId)
   const integrationId = await instanceOf(pool, tenantId, options.simHost)
-  const menu = await provisionMenu(pool, tenantId, venueId)
+  const menu = await prepareMenu(pool, tenantId, venueId)
 
   // The till venue the club serves, then the POS's floor and its catalogue.
   await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: DEMO_BID, name: DEMO_VENUE.name }])

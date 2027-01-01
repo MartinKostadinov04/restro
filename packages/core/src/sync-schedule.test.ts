@@ -1,12 +1,24 @@
 import { describe, expect, it } from 'vitest'
 
-import { dueSyncs, fullPullSlotToday, nextSyncRuns, type SyncScheduleState } from './sync-schedule'
+import { DEFAULT_ORDERING_SETTINGS, type ServiceHours } from './ordering-settings'
+import type { ServiceClock } from './service-hours'
+import {
+  beforeOpeningReadTime,
+  type DueSyncs,
+  dueSyncs,
+  fullPullSlotToday,
+  nextSyncRuns,
+  type SyncScheduleState,
+} from './sync-schedule'
 import { type ScheduleSettings, SYNC_DEFAULTS } from './sync-settings'
 
 const SOFIA = 'Europe/Sofia'
 const at = (iso: string) => new Date(iso)
+// No opening hours: a set time, and the 12:00 of a venue without them.
+const CLOCK = { timeZone: SOFIA, dayEndsAt: '07:00', hours: DEFAULT_ORDERING_SETTINGS.serviceHours }
 const settings = (patch: Partial<ScheduleSettings> = {}): ScheduleSettings => ({
   ...SYNC_DEFAULTS.schedule,
+  full_pull_time: '12:00',
   ...patch,
 })
 const iso = (date: Date | null) => date?.toISOString() ?? null
@@ -106,7 +118,7 @@ describe('fullPullSlotToday: the venue-local time on the venue-local date', () =
 describe('dueSyncs: the change check', () => {
   const now = at('2026-10-10T09:05:00.300Z')
   const due = (state: SyncScheduleState, patch: Partial<ScheduleSettings> = {}, when = now) =>
-    dueSyncs(when, SOFIA, settings(patch), state).incremental
+    dueSyncs(when, CLOCK, settings(patch), state).incremental
 
   it('is due the first time (no state)', () => {
     expect(due({})).toBe(true)
@@ -177,7 +189,7 @@ describe('dueSyncs: the full pull', () => {
   // Noon in Sofia in October is 09:00 UTC.
   const slot = '2026-10-10T09:00:00.000Z'
   const due = (now: string, state: SyncScheduleState = {}, patch: Partial<ScheduleSettings> = {}) =>
-    dueSyncs(at(now), SOFIA, settings(patch), state)
+    dueSyncs(at(now), CLOCK, settings(patch), state)
 
   it('is not due before today’s time, and due from that minute on', () => {
     expect(due('2026-10-10T08:59:59Z').fullPull).toBe(false)
@@ -303,7 +315,7 @@ describe('dueSyncs: the full pull', () => {
 describe('nextSyncRuns', () => {
   const now = at('2026-10-10T09:07:20Z') // 12:07:20 in Sofia
   const next = (state: SyncScheduleState = {}, patch: Partial<ScheduleSettings> = {}, when = now) =>
-    nextSyncRuns(when, SOFIA, settings(patch), state)
+    nextSyncRuns(when, CLOCK, settings(patch), state)
 
   it('says "at the next tick" for what is due now', () => {
     const result = next()
@@ -359,7 +371,164 @@ describe('nextSyncRuns', () => {
     const named = next(state).incremental
     if (named === null) throw new Error('expected a time')
     const minuteBefore = new Date(named.getTime() - 60_000)
-    expect(dueSyncs(minuteBefore, SOFIA, settings(), state).incremental).toBe(false)
-    expect(dueSyncs(named, SOFIA, settings(), state).incremental).toBe(true)
+    expect(dueSyncs(minuteBefore, CLOCK, settings(), state).incremental).toBe(false)
+    expect(dueSyncs(named, CLOCK, settings(), state).incremental).toBe(true)
+  })
+})
+
+describe('the daily read when nobody set a time (D222)', () => {
+  const unset = settings({ full_pull_time: null, incremental_enabled: false })
+  const everyDay = (opens: string, patch: Partial<ServiceHours> = {}): ServiceHours => {
+    const day = { opens, lastOrders: '05:00', closes: '05:30' }
+    return {
+      mon: day,
+      tue: day,
+      wed: day,
+      thu: day,
+      fri: day,
+      sat: day,
+      sun: day,
+      ...patch,
+    }
+  }
+  const clock = (hours: ServiceHours): ServiceClock => ({
+    timeZone: SOFIA,
+    dayEndsAt: '07:00',
+    hours,
+  })
+  const nine = clock(everyDay('09:00'))
+  /** The state a tick leaves behind after queuing `result`. */
+  const queued = (result: DueSyncs): SyncScheduleState => ({
+    last_full_pull_slot: result.fullPullSlot?.toISOString(),
+    last_full_pull_day: result.fullPullDay ?? undefined,
+  })
+  const due = (now: string, venue: ServiceClock, state: SyncScheduleState = {}) =>
+    dueSyncs(at(now), venue, unset, state)
+  /** Yesterday's read is done, so only today's can be owed. */
+  const yesterday = { last_full_pull_slot: '2026-10-09T05:00:00.000Z' }
+
+  /** Every minute's tick from `from` to `to`: the slots a read was queued for. */
+  const ticks = (venue: ServiceClock, from: string, to: string) => {
+    let state: SyncScheduleState = {}
+    const slots: (string | null)[] = []
+    for (let ms = at(from).getTime(); ms <= at(to).getTime(); ms += 60_000) {
+      const result = dueSyncs(new Date(ms), venue, unset, state)
+      if (result.fullPull) {
+        state = queued(result)
+        slots.push(iso(result.fullPullSlot))
+      }
+    }
+    return slots
+  }
+
+  it('starts an hour before the opening, in the venue’s time zone', () => {
+    expect(due('2026-10-10T04:59:00Z', nine, yesterday).fullPull).toBe(false)
+    const result = due('2026-10-10T05:00:00Z', nine, yesterday)
+    expect(result.fullPull).toBe(true)
+    expect(iso(result.fullPullSlot)).toBe('2026-10-10T05:00:00.000Z') // 08:00 in Sofia
+    expect(result.fullPullDay).toBe('2026-10-10')
+  })
+
+  it('keeps 12:00 on a day with no opening', () => {
+    const closedSaturday = clock(everyDay('09:00', { sat: null }))
+    expect(due('2026-10-10T08:59:00Z', closedSaturday, yesterday).fullPull).toBe(false)
+    expect(iso(due('2026-10-10T09:00:00Z', closedSaturday, yesterday).fullPullSlot)).toBe(
+      '2026-10-10T09:00:00.000Z',
+    )
+  })
+
+  it('keeps 12:00 for a venue with no opening hours', () => {
+    const none = clock(DEFAULT_ORDERING_SETTINGS.serviceHours)
+    expect(due('2026-10-10T08:59:00Z', none).fullPull).toBe(false)
+    expect(iso(due('2026-10-10T09:00:00Z', none).fullPullSlot)).toBe('2026-10-10T09:00:00.000Z')
+    expect(beforeOpeningReadTime(at('2026-10-10T09:00:00Z'), none)).toBeNull()
+  })
+
+  it('comes before an opening after midnight, on the evening of its service day', () => {
+    const late = clock(everyDay('00:30'))
+    // Saturday's service day opens at 00:30 on Sunday: the read is at 23:30 on Saturday.
+    const friday = { last_full_pull_slot: '2026-10-09T20:30:00.000Z' }
+    expect(due('2026-10-10T20:29:00Z', late, friday).fullPull).toBe(false)
+    const result = due('2026-10-10T20:30:00Z', late, friday)
+    expect(iso(result.fullPullSlot)).toBe('2026-10-10T20:30:00.000Z')
+    expect(result.fullPullDay).toBe('2026-10-10')
+  })
+
+  it('runs once for each service day, also where the read falls before the day starts', () => {
+    // Opening at 07:00, when the service day ends at 07:00: the read is at 06:00.
+    expect(ticks(clock(everyDay('07:00')), '2026-10-10T03:00:00Z', '2026-10-12T20:00:00Z')).toEqual(
+      ['2026-10-10T03:00:00.000Z', '2026-10-11T03:00:00.000Z', '2026-10-12T03:00:00.000Z'],
+    )
+  })
+
+  it.each([
+    ['spring', '2026-03-28', ['2026-03-28T06', '2026-03-29T05', '2026-03-30T05']],
+    ['autumn', '2026-10-24', ['2026-10-24T05', '2026-10-25T06', '2026-10-26T06']],
+  ])('runs once a day across the %s clock change', (_season, first, hours) => {
+    const slots = ticks(nine, `${hours[0]}:00:00Z`, `${hours[2]}:30:00Z`)
+    expect(slots).toEqual(hours.map((hour) => `${hour}:00:00.000Z`))
+    expect(slots[0]?.startsWith(first)).toBe(true)
+  })
+
+  it.each([
+    // An opening inside the skipped hour (03:00 to 04:00) is read as the jump, 04:00.
+    ['skipped in spring', '03:30', '2026-03-28T00:30:00Z', '2026-03-29T00:00:00.000Z'],
+    // A time read twice (03:30 on 25 Oct) is the later of the two, as the opening itself is.
+    ['read twice in autumn', '03:30', '2026-10-24T00:30:00Z', '2026-10-25T00:30:00.000Z'],
+  ])('comes before an opening whose time is %s, once', (_what, opens, from, slot) => {
+    const venue = clock(everyDay(opens))
+    const before = { last_full_pull_slot: new Date(at(from).getTime()).toISOString() }
+    const result = due(slot, venue, before)
+    expect(iso(result.fullPullSlot)).toBe(slot)
+    expect(
+      due(new Date(at(slot).getTime() + 7_200_000).toISOString(), venue, queued(result)),
+    ).toMatchObject({ fullPull: false })
+  })
+
+  describe('opening hours changed', () => {
+    const ran = queued(due('2026-10-10T05:00:00Z', nine, yesterday))
+
+    it('after today’s read: no second one, and tomorrow’s moves', () => {
+      const later = clock(everyDay('18:00'))
+      expect(due('2026-10-10T14:00:00Z', later, ran).fullPull).toBe(false)
+      expect(due('2026-10-10T20:00:00Z', later, ran).fullPull).toBe(false)
+      expect(iso(due('2026-10-11T14:00:00Z', later, ran).fullPullSlot)).toBe(
+        '2026-10-11T14:00:00.000Z',
+      )
+      // Also when the day now has no opening, and when the venue has no hours any more.
+      const closed = clock(everyDay('09:00', { sat: null }))
+      expect(due('2026-10-10T09:00:00Z', closed, ran).fullPull).toBe(false)
+      const none = clock(DEFAULT_ORDERING_SETTINGS.serviceHours)
+      expect(due('2026-10-10T09:00:00Z', none, ran).fullPull).toBe(false)
+    })
+
+    it('to a later opening before today’s read: it waits for the new time', () => {
+      const later = clock(everyDay('18:00'))
+      expect(due('2026-10-10T05:00:00Z', later, yesterday).fullPull).toBe(false)
+      expect(due('2026-10-10T14:00:00Z', later, yesterday).fullPull).toBe(true)
+    })
+
+    it('to a time already passed, with today’s not read: it runs at once', () => {
+      const result = due('2026-10-10T06:30:00Z', clock(everyDay('08:00')), yesterday)
+      expect(iso(result.fullPullSlot)).toBe('2026-10-10T04:00:00.000Z')
+    })
+  })
+
+  it('a read a person started after the moment counts; one from before it does not', () => {
+    const after = { last_full_pull_at: '2026-10-10T05:10:00Z' }
+    const early = { last_full_pull_at: '2026-10-10T03:00:00Z' }
+    expect(due('2026-10-10T05:20:00Z', nine, after).fullPull).toBe(false)
+    expect(due('2026-10-10T05:20:00Z', nine, early).fullPull).toBe(true)
+  })
+
+  it('names the next read for the tab and for the next runs', () => {
+    expect(beforeOpeningReadTime(at('2026-10-10T12:00:00Z'), nine)).toBe('08:00')
+    const ran = queued(due('2026-10-10T05:00:00Z', nine, yesterday))
+    const next = (venue: ServiceClock, now: string, state: SyncScheduleState) =>
+      iso(nextSyncRuns(at(now), venue, unset, state).fullPull)
+    expect(next(nine, '2026-10-10T06:00:00Z', ran)).toBe('2026-10-11T05:00:00.000Z')
+    expect(next(nine, '2026-10-10T06:00:00Z', yesterday)).toBe('2026-10-10T06:01:00.000Z')
+    const none = clock(DEFAULT_ORDERING_SETTINGS.serviceHours)
+    expect(next(none, '2026-10-10T06:00:00Z', {})).toBe('2026-10-10T09:00:00.000Z')
   })
 })

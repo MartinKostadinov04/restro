@@ -5,13 +5,8 @@
 
 import { randomUUID } from 'node:crypto'
 import { newId } from '@restro/core'
-import {
-  createIntegration,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
-  upsertBarsyVenues,
-} from '@restro/core/apply'
+import { createIntegration, upsertBarsyVenues } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { parseSealPublicKey, sealBarsyCredentials } from '@restro/core/seal'
 import { generateSealKeyPair, parseSealPrivateKey } from '@restro/core/seal-open'
 import { createPool, type DbPool } from '@restro/db'
@@ -111,11 +106,11 @@ export async function createWorld(
   }
 
   const tenantId = newId('tn')
-  await provisionTenant(pool, { tenantId, name: 'Sync test club' })
+  await prepareTenant(pool, { tenantId, name: 'Sync test club' })
   // A slug of its own per world, so a test can tell its venue from another world's.
   const slug = testSlug('demo-club')
-  const venue = await provisionVenue(pool, tenantId, { name: 'Demo club', slug })
-  const menu = await provisionMenu(pool, tenantId, venue.id)
+  const venue = await prepareVenue(pool, tenantId, { name: 'Demo club', slug })
+  const menu = await prepareMenu(pool, tenantId, venue.id)
 
   const integrationId = newId('in')
   if (options.publicMenu !== true) {

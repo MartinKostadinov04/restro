@@ -706,8 +706,8 @@ describe.skipIf(!hasDatabase)('pauses (as the restro_app role)', () => {
 
 /** A second venue of the world's tenant, for a connection shared by two venues. */
 async function openServiceWorldVenue(world: ServiceWorld): Promise<string> {
-  const { provisionVenue } = await import('../apply/provision')
-  const venue = await provisionVenue(world.app, world.tenantId, {
+  const { prepareVenue } = await import('../testing/prepare-venue')
+  const venue = await prepareVenue(world.app, world.tenantId, {
     name: 'Second club',
     slug: `second-${randomUUID().slice(0, 8)}`,
   })

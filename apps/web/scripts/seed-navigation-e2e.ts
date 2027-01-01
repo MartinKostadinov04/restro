@@ -10,7 +10,7 @@
 //
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on
 // this machine.
-import { provisionMenu, provisionVenue } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { authOrganization } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
@@ -121,8 +121,8 @@ async function seed(): Promise<void> {
   const pool = getPool()
   const made: string[] = []
   for (const venue of VENUES) {
-    const { id } = await provisionVenue(pool, organizationId, venue)
-    await provisionMenu(pool, organizationId, id)
+    const { id } = await prepareVenue(pool, organizationId, venue)
+    await prepareMenu(pool, organizationId, id)
     made.push(id)
   }
   // The plain member's role at each venue, which reads and changes nothing: without a role at a

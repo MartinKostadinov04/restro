@@ -62,6 +62,7 @@ import {
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { serviceDate } from '../service-day'
+import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { LOG_KIND_GROUP } from './log-view'
 import { recordTeamEntry, restroTrace } from './restro-trace'
@@ -437,7 +438,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     it('one in every venue’s Log for a change of the organisation, but a deleted venue’s', async () => {
       const { app, tenantId } = world
       const checks = { openCardPayment: async () => null }
-      const gone = await provisionVenue(app, tenantId, { name: 'Gone', slug: testSlug('trace') })
+      const gone = await prepareVenue(app, tenantId, { name: 'Gone', slug: testSlug('trace') })
       await archiveVenue(app, tenantId, gone.id, checks)
       const jobId = newId('jb')
       await renameTenant(

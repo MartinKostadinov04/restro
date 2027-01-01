@@ -14,12 +14,8 @@
 // refuses to run unless NODE_ENV is development and the database is on this machine. No provider
 // is called: the test's connect runs against the worker's simulated provider.
 import { newId } from '@restro/core'
-import {
-  createIntegration,
-  mapBarsyVenue,
-  provisionVenue,
-  upsertBarsyVenues,
-} from '@restro/core/apply'
+import { createIntegration, mapBarsyVenue, upsertBarsyVenues } from '@restro/core/apply'
+import { prepareVenue } from '@restro/core/prepare-venue'
 import { authOrganization, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
@@ -108,7 +104,7 @@ async function seed(): Promise<void> {
       )
     let [venue] = await findVenue()
     if (!venue) {
-      await provisionVenue(pool, tenantId, { name: VENUE.name, slug: VENUE.slug })
+      await prepareVenue(pool, tenantId, { name: VENUE.name, slug: VENUE.slug })
       ;[venue] = await findVenue()
     }
     if (!venue) throw new Error('the venue was not made')

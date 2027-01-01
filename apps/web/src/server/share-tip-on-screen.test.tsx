@@ -7,14 +7,8 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { type MenuSnapshot, newId, serviceDate } from '@restro/core'
-import {
-  createArea,
-  createIntegration,
-  createTable,
-  provisionTenant,
-  provisionVenue,
-  upsertBarsyVenues,
-} from '@restro/core/apply'
+import { createArea, createIntegration, createTable, upsertBarsyVenues } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, forgetGuestCodes, hashPaymentHandle } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
@@ -131,8 +125,8 @@ describe.skipIf(!hasDatabase)('a part of a shared bill with a tip, on the guestâ
     app = createPool(appDatabaseUrl(), { max: 4 })
     const slug = testSlug('share-tip')
     tenantId = newId('tn')
-    await provisionTenant(app, { tenantId, name: slug })
-    const venue = await provisionVenue(app, tenantId, { name: slug, slug })
+    await prepareTenant(app, { tenantId, name: slug })
+    const venue = await prepareVenue(app, tenantId, { name: slug, slug })
     venueId = venue.id
     night = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
     const area = await createArea(app, seedAuthority(tenantId), venueId, 'Hall')

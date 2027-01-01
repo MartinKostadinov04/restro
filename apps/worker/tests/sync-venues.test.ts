@@ -15,13 +15,8 @@
 //   - the publishing rules are the venue's (CF-09b, CF-04): after a pull that changed a shared
 //     catalogue, each venue on it publishes by its own rule, and holds new items by its own rule.
 import { JOB_NAMES, type NodeId, resolve, VENUE_MENU_TEMPLATE, type VenueId } from '@restro/core'
-import {
-  loadMenuDocument,
-  provisionMenu,
-  provisionVenue,
-  setVenuePublishRules,
-  upsertBarsyVenues,
-} from '@restro/core/apply'
+import { loadMenuDocument, setVenuePublishRules, upsertBarsyVenues } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 // Test-only reach into barsy's mapping test data: the category tree of catalogue 72.
@@ -91,12 +86,12 @@ describe.skipIf(!hasDatabase)('several venues on one barsy account (CF-16)', () 
       `update restro.barsy_venues set catalogue_root_cat_id = $1 where integration_id = $2 and bid = $3`,
       [C72_ROOT, world.integrationId, BID_A],
     )
-    const second = await provisionVenue(world.pool, world.tenantId, {
+    const second = await prepareVenue(world.pool, world.tenantId, {
       name: 'Burgers bar',
       slug: testSlug('burgers'),
     })
     venueB = second.id
-    menuB = (await provisionMenu(world.pool, world.tenantId, venueB)).rootNodeId
+    menuB = (await prepareMenu(world.pool, world.tenantId, venueB)).rootNodeId
     await upsertBarsyVenues(world.pool, world.tenantId, world.integrationId, [
       { bid: BID_B, name: 'Burgers' },
     ])
@@ -468,7 +463,7 @@ describe.skipIf(!hasDatabase)('several venues on one barsy account (CF-16)', () 
   })
 
   it('reads the tables of a venue as soon as it is mapped, without a catalogue root (T67)', async () => {
-    const third = await provisionVenue(world.pool, world.tenantId, {
+    const third = await prepareVenue(world.pool, world.tenantId, {
       name: 'Catering',
       slug: testSlug('catering'),
     })

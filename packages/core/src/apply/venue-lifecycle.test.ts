@@ -14,10 +14,11 @@ import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import { type ChangeSet, tillSource } from '../change-set'
 import { newId } from '../ids'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import { mapBarsyVenue, type PlaceInput, upsertBarsyVenues, upsertPlaces } from './barsy-venues'
 import * as applyEntry from './index'
-import { ProvisionError, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import { ProvisionError } from './provision'
 import { createIntegration, removeIntegration } from './sources'
 import { issueTableToken, listVenueTables, loadTokenFiles } from './tables'
 import {
@@ -111,11 +112,11 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-cf18-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'CF-18 club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'CF-18 club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
     integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 'cf18.test' })).id
     otherTenantVenue = (
-      await provisionVenue(app, otherTenant, { name: 'Other venue', slug: testSlug('other') })
+      await prepareVenue(app, otherTenant, { name: 'Other venue', slug: testSlug('other') })
     ).id
   })
 
@@ -129,8 +130,8 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
   /** A live venue with its menu. */
   async function liveVenue(name = 'Club') {
-    const venue = await provisionVenue(app, tenant, { name, slug: testSlug('cf18') })
-    const menu = await provisionMenu(app, tenant, venue.id)
+    const venue = await prepareVenue(app, tenant, { name, slug: testSlug('cf18') })
+    const menu = await prepareMenu(app, tenant, venue.id)
     return { venueId: venue.id, menuId: menu.id, publicId: venue.publicId, slug: venue.slug }
   }
 

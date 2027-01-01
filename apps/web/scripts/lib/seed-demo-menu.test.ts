@@ -10,14 +10,8 @@ import {
   resolve,
   VENUE_MENU_TEMPLATE,
 } from '@restro/core'
-import {
-  apply,
-  loadMenuDocument,
-  loadUnplacedItems,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
-} from '@restro/core/apply'
+import { apply, loadMenuDocument, loadUnplacedItems } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -64,8 +58,8 @@ describe.skipIf(!hasDatabase)('the demo menu against Postgres (as the restro_app
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-demo-menu-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Demo menu test club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Demo', slug: testSlug('demo') })).id
+    await prepareTenant(app, { tenantId: tenant, name: 'Demo menu test club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Demo', slug: testSlug('demo') })).id
   })
 
   afterAll(async () => {
@@ -105,7 +99,7 @@ describe.skipIf(!hasDatabase)('the demo menu against Postgres (as the restro_app
   })
 
   it('shows what the composer shows: four sections, 20 placed items, two in Unsorted', async () => {
-    const menu = await provisionMenu(app, tenant, venueId)
+    const menu = await prepareMenu(app, tenant, venueId)
     const document = mergeDocumentParts(
       await loadMenuDocument(app, tenant, menu.id),
       await loadUnplacedItems(app, tenant, menu.id),
@@ -147,7 +141,7 @@ describe.skipIf(!hasDatabase)('the demo menu against Postgres (as the restro_app
   })
 
   it('cannot show the item barsy hides (rule 5), however it is asked', async () => {
-    const menu = await provisionMenu(app, tenant, venueId)
+    const menu = await prepareMenu(app, tenant, venueId)
     const before = await loadMenuDocument(app, tenant, menu.id)
     const node = Object.values(
       resolve(VENUE_MENU_TEMPLATE, before, {

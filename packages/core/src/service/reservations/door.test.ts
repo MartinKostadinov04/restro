@@ -19,10 +19,10 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { provisionVenue } from '../../apply/provision'
 import { hasDatabase, testSlug } from '../../apply/test-database'
 import { type Id, newId } from '../../ids'
 import { addDaysToDay, serviceDate as serviceDateOf } from '../../service-day'
+import { prepareVenue } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceActor, ServiceContext } from '../context'
@@ -842,7 +842,7 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
       })
 
     it('reads a party of another venue of the organization as nothing (X1)', async () => {
-      const other = await provisionVenue(world.app, world.tenantId, {
+      const other = await prepareVenue(world.app, world.tenantId, {
         name: 'Second club',
         slug: testSlug('door-2'),
       })

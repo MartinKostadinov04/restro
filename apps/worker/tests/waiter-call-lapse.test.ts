@@ -4,7 +4,8 @@
 
 import { randomUUID } from 'node:crypto'
 import { DEFAULT_ORDERING_SETTINGS, hashTableCode, newId, serviceDate } from '@restro/core'
-import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { createArea, createTable } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { forgetGuestCodes, guestAct } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
@@ -60,12 +61,12 @@ describe.skipIf(!hasDatabase)('the waiter-call lapse job', () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-waiter-lapse-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Lapse club' })
+    await prepareTenant(pool, { tenantId, name: 'Lapse club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Lapse club', $2)`,
       [tenantId, `lapse-${newId('tn').slice(3, 11)}`],
     )
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Lapse Bar',
       slug: testSlug('lapse'),
     })

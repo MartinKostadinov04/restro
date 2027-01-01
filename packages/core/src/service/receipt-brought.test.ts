@@ -10,11 +10,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
 
-import { provisionVenue } from '../apply/provision'
 import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { serviceDate } from '../service-day'
+import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import {
@@ -321,7 +321,7 @@ describe.skipIf(!hasDatabase)('Bring the receipt (as the restro_app role)', () =
   })
 
   it('does not touch a payment of another venue of the same organisation', async () => {
-    const venue = await provisionVenue(world.app, world.tenantId, {
+    const venue = await prepareVenue(world.app, world.tenantId, {
       name: 'Second club',
       slug: testSlug('receipt-second'),
     })

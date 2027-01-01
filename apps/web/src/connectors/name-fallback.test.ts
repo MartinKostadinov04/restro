@@ -4,7 +4,8 @@
 
 import type { AssetStore } from '@restro/assets'
 import { type ChangeSet, newId } from '@restro/core'
-import { apply, provisionMenu, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { apply } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool, withTenant } from '@restro/db'
 import type pg from 'pg'
@@ -117,14 +118,14 @@ describe.skipIf(!hasDatabase)('names that are the till’s own, against Postgres
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-name-fallback-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Name fallback club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
+    await prepareTenant(app, { tenantId: tenant, name: 'Name fallback club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
     await owner.query(
       `insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'barsy', 'demo.example')`,
       [integration, tenant],
     )
-    const menu = await provisionMenu(app, tenant, venueId)
+    const menu = await prepareMenu(app, tenant, venueId)
 
     // Records as the sync stores them: the article or category as the till sent it.
     await insertRecord(record.ownArticle, 'article', '1', {

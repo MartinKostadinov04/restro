@@ -15,7 +15,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { backupKey, LocalBackupStore } from '@restro/assets'
 import { newId } from '@restro/core'
-import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { createArea, createTable } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type { Job } from 'pg-boss'
@@ -129,14 +130,14 @@ describe.skipIf(!hasDatabase || !hasTools)('the real dump and restore', () => {
     folder = await mkdtemp(join(tmpdir(), 'restro-backup-test-'))
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-backup-tests', max: 2 })
     const tenantId = newId('tn')
-    await provisionTenant(pool, { tenantId, name: 'Backup club' })
+    await prepareTenant(pool, { tenantId, name: 'Backup club' })
     await withOwnerClient(db.ownerUrl, (client) =>
       client.query(
         `insert into restro.auth_organization (id, name, slug) values ($1, 'Backup club', $2)`,
         [tenantId, `backup-${newId('tn').slice(3, 11)}`],
       ),
     )
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Backup Bar',
       slug: testSlug('backup'),
     })

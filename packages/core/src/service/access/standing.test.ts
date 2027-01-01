@@ -15,9 +15,9 @@ import {
   shippedRole,
   type Where,
 } from '../../access'
-import { provisionVenue } from '../../apply/provision'
 import { hasDatabase, testSlug } from '../../apply/test-database'
 import { newId } from '../../ids'
+import { prepareVenue } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import type { ServiceActor } from '../context'
 import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '../permissions'
@@ -183,7 +183,7 @@ describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', (
 
   it('compares what somebody’s roles contain, place by place, however they signed in', async () => {
     const venueId = world.venueId
-    const second = await provisionVenue(world.app, world.tenantId, {
+    const second = await prepareVenue(world.app, world.tenantId, {
       name: 'Bar',
       slug: testSlug('bar'),
     })
@@ -217,7 +217,7 @@ describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', (
   })
 
   it('counts at a deleted venue only what is held for the whole organisation', async () => {
-    const gone = await provisionVenue(world.app, world.tenantId, {
+    const gone = await prepareVenue(world.app, world.tenantId, {
       name: 'Gone',
       slug: testSlug('gone'),
     })
@@ -251,7 +251,7 @@ describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', (
 
   it('does not know somebody who left, nor a tablet at a venue it is not of', async () => {
     const here = { venueId: world.venueId }
-    const second = await provisionVenue(world.app, world.tenantId, {
+    const second = await prepareVenue(world.app, world.tenantId, {
       name: 'Second',
       slug: testSlug('standing'),
     })

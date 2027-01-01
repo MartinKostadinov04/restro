@@ -2,7 +2,8 @@
 // composer would show. Goes through core/apply only; see ./demo-menu.ts for what is in it.
 
 import { type NodeId, newId } from '@restro/core'
-import { appendSourceRecords, apply, createIntegration, provisionMenu } from '@restro/core/apply'
+import { appendSourceRecords, apply, createIntegration } from '@restro/core/apply'
+import { prepareMenu } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import type { DbPool } from '@restro/db'
 import { fieldValues, sourceLinks, withTenant } from '@restro/db'
@@ -31,7 +32,7 @@ export async function seedDemoMenu(
   venueId: string,
   userId: string,
 ): Promise<{ sections: number; articles: number; created: number }> {
-  const menu = await provisionMenu(pool, tenantId, venueId)
+  const menu = await prepareMenu(pool, tenantId, venueId)
   const integration = await createIntegration(pool, tenantId, {
     kind: 'barsy',
     host: DEMO_BARSY_HOST,

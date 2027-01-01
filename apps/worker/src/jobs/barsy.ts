@@ -30,6 +30,7 @@ import {
   dueSyncs,
   JOB_NAMES,
   prepareJob,
+  readOrderingSettings,
   type VenueSyncJob,
   VenueSyncJobSchema,
   venueSyncSchedule,
@@ -747,6 +748,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
       /** The venue's own settings (its sync mode, D82) and time zone. */
       venueSettings: unknown
       venueTimeZone: string
+      venueDayEndsAt: string
     }[] = []
     for (const organisation of organisations) {
       const rows = await withTenant(context.pool, organisation.id, (tx) =>
@@ -761,6 +763,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
             config: integrations.config,
             venueSettings: ourVenues.settings,
             venueTimeZone: ourVenues.timezone,
+            venueDayEndsAt: ourVenues.serviceDayEndsAt,
           })
           .from(integrations)
           .innerJoin(venueLinks, eq(venueLinks.integrationId, integrations.id))
@@ -789,6 +792,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
             config: row.config,
             venueSettings: row.venueSettings,
             venueTimeZone: row.venueTimeZone,
+            venueDayEndsAt: row.venueDayEndsAt,
           })
         }
       }
@@ -804,8 +808,8 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
    * tables were never read gets a places read (CF-16, T67). The queued time (a change check) or slot (a full pull) is written
    * to the sync state, so the interval is counted from the last attempt, and a pull that failed
    * is not asked for again every minute. With the settings at their defaults this is what the two
-   * fixed schedules did: a change check every 5 minutes and a full pull daily at 12:00 (D41,
-   * D50/P31).
+   * fixed schedules did: a change check every 5 minutes and a full pull daily (D41, D50/P31),
+   * since D222 an hour before the venue opens unless a time was set.
    */
   const syncTick = defineJob({
     name: JOB_NAMES.barsySyncTick,
@@ -852,7 +856,13 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
           }
           if (!target.hasRoot) continue
           const schedule = venueSyncSchedule(target.venueSettings, target.config)
-          const due = dueSyncs(now, target.venueTimeZone, schedule, state)
+          const clock = {
+            timeZone: target.venueTimeZone,
+            dayEndsAt: target.venueDayEndsAt,
+            hours: readOrderingSettings(target.venueSettings as Record<string, unknown>)
+              .serviceHours,
+          }
+          const due = dueSyncs(now, clock, schedule, state)
           if (due.incremental) {
             const job = prepareJob(JOB_NAMES.barsyIncremental, payload)
             const id = await context.queue.send(JOB_NAMES.barsyIncremental, job.data, {
@@ -870,7 +880,10 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
             })
             if (id !== null) {
               fullPulls += 1
-              await record({ last_full_pull_slot: due.fullPullSlot.toISOString() })
+              await record({
+                last_full_pull_slot: due.fullPullSlot.toISOString(),
+                ...(due.fullPullDay === null ? {} : { last_full_pull_day: due.fullPullDay }),
+              })
             }
           }
         } catch (error) {

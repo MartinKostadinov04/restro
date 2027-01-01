@@ -14,15 +14,8 @@ import {
   serviceDate,
   styleValuesOf,
 } from '@restro/core'
-import {
-  createArea,
-  createIntegration,
-  createTable,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
-  startEnrichmentRun,
-} from '@restro/core/apply'
+import { createArea, createIntegration, createTable, startEnrichmentRun } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { endpointHashOf } from '@restro/core/service'
@@ -127,7 +120,7 @@ export interface VenueClock {
 }
 
 async function seedVenue(
-  app: Parameters<typeof provisionVenue>[0],
+  app: Parameters<typeof prepareVenue>[0],
   owner: pg.Pool,
   org: { tenantId: string; marker: string; ownerId: string },
   index: number,
@@ -135,12 +128,12 @@ async function seedVenue(
 ): Promise<SeededVenue> {
   const { tenantId, marker } = org
   const name = `${marker} club ${index}`
-  const venue = await provisionVenue(app, tenantId, {
+  const venue = await prepareVenue(app, tenantId, {
     name,
     slug: `attack-${randomUUID().replaceAll('-', '').slice(0, 10)}`,
     ...clock,
   })
-  const menu = await provisionMenu(app, tenantId, venue.id)
+  const menu = await prepareMenu(app, tenantId, venue.id)
   const menuId = menu.id
   asked.person = { userId: org.ownerId, tenantId, role: 'owner', sessionId: `s-${org.ownerId}` }
 
@@ -500,13 +493,13 @@ export async function openTheVenues(
  * given here and never changed afterwards.
  */
 export async function seedOrg(
-  app: Parameters<typeof provisionVenue>[0],
+  app: Parameters<typeof prepareVenue>[0],
   owner: pg.Pool,
   marker: string,
   clock?: VenueClock,
 ): Promise<SeededOrg> {
   const tenantId = newId('tn')
-  await provisionTenant(app, { tenantId, name: `${marker} organisation` })
+  await prepareTenant(app, { tenantId, name: `${marker} organisation` })
   await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
     tenantId,
     `${marker} organisation`,

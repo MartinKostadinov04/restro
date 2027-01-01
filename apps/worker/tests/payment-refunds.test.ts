@@ -20,7 +20,8 @@ import {
   providerRef,
   type RefundLineRequest,
 } from '@restro/core'
-import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { createArea, createTable } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
@@ -156,12 +157,12 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-refund-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Refund club' })
+    await prepareTenant(pool, { tenantId, name: 'Refund club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Refund club', $2)`,
       [tenantId, `refund-${newId('tn').slice(3, 11)}`],
     )
-    const venue = await provisionVenue(pool, tenantId, { name: 'Club', slug: testSlug('refund') })
+    const venue = await prepareVenue(pool, tenantId, { name: 'Club', slug: testSlug('refund') })
     venueId = venue.id
     const area = await createArea(pool, seedAuthority(tenantId), venueId, 'Hall')
     if (!area.ok) throw new Error('no area')
@@ -1225,12 +1226,12 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
     async function alertAtAnotherClub() {
       await forgetKeyAlerts()
       const first = newId('tn')
-      await provisionTenant(pool, { tenantId: first, name: 'First club' })
+      await prepareTenant(pool, { tenantId: first, name: 'First club' })
       await query(
         `insert into restro.auth_organization (id, name, slug) values ($1, 'First club', $2)`,
         [first, `refund-${newId('tn').slice(3, 11)}`],
       )
-      const { id: firstVenue } = await provisionVenue(pool, first, {
+      const { id: firstVenue } = await prepareVenue(pool, first, {
         name: 'First club',
         slug: testSlug('refund'),
       })

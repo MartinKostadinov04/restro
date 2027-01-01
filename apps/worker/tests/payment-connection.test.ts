@@ -16,7 +16,8 @@ import {
   providerRef,
   readAccountChecks,
 } from '@restro/core'
-import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { createArea, createTable } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, loadPayingConnection } from '@restro/core/service'
 import { recordProviderNotice } from '@restro/core/service/notices'
@@ -85,12 +86,12 @@ describe.skipIf(!hasDatabase)('connecting a venue’s payment account (simulated
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-connection-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Connect club' })
+    await prepareTenant(pool, { tenantId, name: 'Connect club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Connect club', $2)`,
       [tenantId, `connect-${newId('tn').slice(3, 11)}`],
     )
-    const venue = await provisionVenue(pool, tenantId, { name: 'Club', slug: testSlug('connect') })
+    const venue = await prepareVenue(pool, tenantId, { name: 'Club', slug: testSlug('connect') })
     venueId = venue.id
     // The venue's legal details are part of what turns paying on (#198); these tests are about the
     // provider's notices and the owner's ticks, so they are filled in.

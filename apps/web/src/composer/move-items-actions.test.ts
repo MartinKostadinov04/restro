@@ -4,7 +4,8 @@
 // asking; the roles themselves are real rows, because core reads them again (D212).
 
 import { type ChangeSet, newId } from '@restro/core'
-import { apply, provisionMenu, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { apply } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
@@ -134,7 +135,7 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
     useTestServerEnvironment()
     owner = openOwnerPool()
     const pool = getPool()
-    await provisionTenant(pool, { tenantId: tenant, name: 'Move club' })
+    await prepareTenant(pool, { tenantId: tenant, name: 'Move club' })
     asked.tenantId = tenant
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
       tenant,
@@ -156,8 +157,8 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
       )
     }
     await roleRows(owner, tenant).holdEverywhere(asked.ids.get('owner'), 'owner')
-    venueId = (await provisionVenue(pool, tenant, { name: 'Main', slug: testSlug('move') })).id
-    menuId = (await provisionMenu(pool, tenant, venueId)).id
+    venueId = (await prepareVenue(pool, tenant, { name: 'Main', slug: testSlug('move') })).id
+    menuId = (await prepareMenu(pool, tenant, venueId)).id
   })
 
   // Each test starts from the same three sections.

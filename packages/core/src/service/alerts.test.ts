@@ -5,10 +5,10 @@ import { randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { provisionVenue } from '../apply/provision'
 import { createIntegration } from '../apply/sources'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
+import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { readDelivery } from './alert-delivery'
 import { endpointHashOf, PushSubscribeSchema } from './alerts'
@@ -378,7 +378,7 @@ describe.skipIf(!hasDatabase)('alerts (as the restro_app role)', () => {
 
     beforeAll(async () => {
       other = (
-        await provisionVenue(world.app, world.tenantId, {
+        await prepareVenue(world.app, world.tenantId, {
           name: 'No ordering here',
           slug: testSlug('alerts-off'),
         })
@@ -612,7 +612,7 @@ describe.skipIf(!hasDatabase)('alerts (as the restro_app role)', () => {
       })
 
       it('refuses the tablet of another venue, and stores nothing (RR-84)', async () => {
-        const other = await provisionVenue(world.app, world.tenantId, {
+        const other = await prepareVenue(world.app, world.tenantId, {
           name: 'Second club',
           slug: testSlug('alerts-second'),
         })

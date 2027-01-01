@@ -41,6 +41,8 @@ export interface ConnectorServer {
    * for it, and never calls `seal`.
    */
   readonly takesCredentials: boolean
+  /** Whether the worker reads this system's menu on a schedule (the venue's sync mode, D82). */
+  readonly readsOnSchedule: boolean
   /** The names of the connector's queue jobs, to tell whether one is waiting for an instance. */
   readonly jobNames: { readonly connect: string; readonly pull: string }
   /**

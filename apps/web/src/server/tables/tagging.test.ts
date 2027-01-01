@@ -8,11 +8,10 @@ import { JOB_NAMES, newId } from '@restro/core'
 import {
   createIntegration,
   mapBarsyVenue,
-  provisionTenant,
-  provisionVenue,
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool, type Venue } from '@restro/db'
@@ -111,7 +110,7 @@ describe.skipIf(!hasDatabase)(
       spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
       owner = openOwnerPool()
       app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-tagging-tests' })
-      await provisionTenant(app, { tenantId: tenant, name: 'Tagging club' })
+      await prepareTenant(app, { tenantId: tenant, name: 'Tagging club' })
       await owner.query(
         'insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)',
         [tenant, 'Tagging club', testSlug('tagging-org')],
@@ -127,7 +126,7 @@ describe.skipIf(!hasDatabase)(
         [`mb-${userId}`, tenant, userId],
       )
       await roleRows(owner, tenant).holdEverywhere(userId, 'owner')
-      venue = await provisionVenue(app, tenant, {
+      venue = await prepareVenue(app, tenant, {
         name: 'Tagging venue',
         slug: testSlug('tagging'),
       })

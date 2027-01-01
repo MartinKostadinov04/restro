@@ -14,6 +14,7 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { newId } from '../ids'
+import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import type { ApplyRejection } from './apply'
 import {
   clearBarsyVenueChoices,
@@ -23,7 +24,6 @@ import {
   upsertBarsyVenues,
 } from './barsy-venues'
 import { buildJobRunDetails, finishJobRun, MAX_DETAIL_ENTRIES, startJobRun } from './job-runs'
-import { provisionTenant, provisionVenue } from './provision'
 import { createIntegration, updateIntegration } from './sources'
 import { readCachedTree, storeCachedTree } from './sync-config'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
@@ -82,12 +82,12 @@ describe.skipIf(!hasDatabase)('the Integration tab’s writers (as the restro_ap
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-integration-writer-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Integration tab club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueA = (await provisionVenue(app, tenant, { name: 'Venue A', slug: testSlug('venue-a') })).id
-    venueB = (await provisionVenue(app, tenant, { name: 'Venue B', slug: testSlug('venue-b') })).id
+    await prepareTenant(app, { tenantId: tenant, name: 'Integration tab club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueA = (await prepareVenue(app, tenant, { name: 'Venue A', slug: testSlug('venue-a') })).id
+    venueB = (await prepareVenue(app, tenant, { name: 'Venue B', slug: testSlug('venue-b') })).id
     otherTenantVenue = (
-      await provisionVenue(app, otherTenant, { name: 'Elsewhere', slug: testSlug('e') })
+      await prepareVenue(app, otherTenant, { name: 'Elsewhere', slug: testSlug('e') })
     ).id
     integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 'tab.test' })).id
     await upsertBarsyVenues(app, tenant, integrationId, [

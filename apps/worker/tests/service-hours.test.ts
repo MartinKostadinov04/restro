@@ -19,10 +19,9 @@ import {
   createIntegration,
   createTable,
   mapBarsyVenue,
-  provisionTenant,
-  provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -83,7 +82,7 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-service-hours-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Night club' })
+    await prepareTenant(pool, { tenantId, name: 'Night club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Night club', $2)`,
       [tenantId, `night-${newId('tn').slice(3, 11)}`],
@@ -103,7 +102,7 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
     let untouchedSitting: string
 
     async function venueWithOpenTables(name: string, hours: unknown, count: number) {
-      const venue = await provisionVenue(pool, tenantId, { name, slug: testSlug('close') })
+      const venue = await prepareVenue(pool, tenantId, { name, slug: testSlug('close') })
       await setOrdering(venue.id, hours)
       const area = await createArea(pool, seedAuthority(tenantId), venue.id, 'Hall')
       if (!area.ok) throw new Error(area.reason)
@@ -280,7 +279,7 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
       const integrationId = (
         await createIntegration(pool, tenantId, { kind: 'sim', host: `127.0.0.1:${9500 + host}` })
       ).id
-      const venue = await provisionVenue(pool, tenantId, {
+      const venue = await prepareVenue(pool, tenantId, {
         name: 'Opening Bar',
         slug: testSlug('opening'),
       })
@@ -441,7 +440,7 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
     })
 
     it('leaves a venue with no POS instance alone', async () => {
-      const handMade = await provisionVenue(pool, tenantId, {
+      const handMade = await prepareVenue(pool, tenantId, {
         name: 'Hand-made Bar',
         slug: testSlug('hand'),
       })

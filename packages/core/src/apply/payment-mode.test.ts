@@ -10,9 +10,9 @@ import { seedAuthority } from '../access/seed-authority'
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
 import { type NodeId, newId } from '../ids'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import { MAX_PAYMENT_MODE_ITEMS, PaymentModeError, setItemPaymentMode } from './payment-mode'
-import { provisionMenu, provisionTenant, provisionVenue } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 describe('input checks (no database needed)', () => {
@@ -95,14 +95,14 @@ describe.skipIf(!hasDatabase)('the payment mode of a selection (as the restro_ap
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-payment-mode-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Payment mode test club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('pm') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Payment mode test club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('pm') }))
       .id as `vn_${string}`
-    const menu = await provisionMenu(app, tenant, venueId)
+    const menu = await prepareMenu(app, tenant, venueId)
     const otherVenue = (
-      await provisionVenue(app, tenant, { name: 'Other', slug: testSlug('pm-other') })
+      await prepareVenue(app, tenant, { name: 'Other', slug: testSlug('pm-other') })
     ).id
-    const otherMenu = await provisionMenu(app, tenant, otherVenue)
+    const otherMenu = await prepareMenu(app, tenant, otherVenue)
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`
         insert into restro.integrations (id, tenant_id, kind, host)

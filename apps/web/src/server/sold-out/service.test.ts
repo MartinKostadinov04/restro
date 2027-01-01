@@ -4,15 +4,8 @@
 // (live.json and the rollover) is tested in apps/worker.
 
 import { type ChangeSet, JOB_NAMES, newId, type ProducedJobName, type VenueId } from '@restro/core'
-import {
-  apply,
-  loadLiveOverlay,
-  type ProvisionedMenu,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
-  publishMenu,
-} from '@restro/core/apply'
+import { apply, loadLiveOverlay, type ProvisionedMenu, publishMenu } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -79,14 +72,13 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-sold-out-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Sold out action club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Sold out action club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
       .id as VenueId
-    menu = await provisionMenu(app, tenant, venueId)
-    emptyVenueId = (
-      await provisionVenue(app, tenant, { name: 'No menu', slug: testSlug('no-menu') })
-    ).id as VenueId
+    menu = await prepareMenu(app, tenant, venueId)
+    emptyVenueId = (await prepareVenue(app, tenant, { name: 'No menu', slug: testSlug('no-menu') }))
+      .id as VenueId
     const section = newId('nd')
     const result = await apply(
       app,

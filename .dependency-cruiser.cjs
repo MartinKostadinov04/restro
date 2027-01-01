@@ -506,6 +506,29 @@ module.exports = {
         ],
       },
     },
+    // An organisation, a venue and a first menu made as set-up, with nobody asked (#1273).
+    {
+      name: 'prepare-venue-only-from-tests-and-seeds',
+      severity: 'error',
+      comment:
+        'Only tests, their helpers, the end-to-end harnesses and the seed scripts may import @restro/core/prepare-venue (packages/core/src/testing/prepare-venue.ts): it makes organisations, venues and first menus as set-up. The app makes them through the writers in @restro/core/apply.',
+      from: {
+        pathNot: [
+          '\\.test\\.[jt]sx?$',
+          '(^|/)tests/',
+          '^apps/web/src/server/access-record/',
+          '^apps/web/scripts/',
+          '^apps/worker/src/e2e/',
+          '^packages/core/src/testing/',
+        ],
+      },
+      to: {
+        path: [
+          '^packages/core/src/testing/prepare-venue\\.ts$',
+          '^@restro/core/prepare-venue(/|$)',
+        ],
+      },
+    },
     {
       name: 'system-authority-only-from-worker',
       severity: 'error',

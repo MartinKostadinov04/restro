@@ -10,7 +10,6 @@ import { seedAuthority } from '../access/seed-authority'
 
 import { upsertBarsyVenues } from '../apply/barsy-venues'
 import { setModules, setOpenedModules } from '../apply/modules'
-import { provisionTenant, provisionVenue } from '../apply/provision'
 import { createIntegration } from '../apply/sources'
 import { createArea, createTable } from '../apply/tables'
 import { appDatabaseUrl, cleanUp, openOwnerPool, testSlug } from '../apply/test-database'
@@ -22,6 +21,7 @@ import { DEFAULT_GUEST_FEATURES } from '../theme/presentation'
 import { untilNoneCanGoOn, untilWaitingBehind } from './lock-waits'
 import { openHoursAround } from './open-hours'
 import { withoutTimeLimits } from './overlap'
+import { prepareTenant, prepareVenue } from './prepare-venue'
 import { roleRows } from './role-rows'
 
 /** The provenance of seeded rows. */
@@ -97,13 +97,13 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
   const tenantId = newId('tn')
   const users: string[] = []
 
-  await provisionTenant(app, { tenantId, name: `Service ${name}` })
+  await prepareTenant(app, { tenantId, name: `Service ${name}` })
   // The tenant id is the Better Auth organisation id (D122 §7): owners and admins are its members.
   await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $1)', [
     tenantId,
     `Service ${name}`,
   ])
-  const venue = await provisionVenue(app, tenantId, { name: 'Club', slug: testSlug(name) })
+  const venue = await prepareVenue(app, tenantId, { name: 'Club', slug: testSlug(name) })
   // Ordering from the phone is on (the Design tab's switch): guests may order, as the service
   // path's tests need. A test that is about the switch turns it off itself.
   await owner.query(

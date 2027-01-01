@@ -3,7 +3,7 @@
 
 import { type AssetStore, parseAssetKey } from '@restro/assets'
 import { MAX_IMAGE_BYTES, newId } from '@restro/core'
-import { provisionTenant } from '@restro/core/apply'
+import { prepareTenant } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { assets, createPool, type DbPool, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
@@ -114,8 +114,8 @@ describe.skipIf(!hasDatabase)('uploading an image (as the restro_app role)', () 
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-upload-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Upload test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Upload test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
   })
 
   afterAll(async () => {

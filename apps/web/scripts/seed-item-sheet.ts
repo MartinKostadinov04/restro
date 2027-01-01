@@ -11,7 +11,8 @@
 
 import { createHash } from 'node:crypto'
 import { type ChangeSetOp, newId } from '@restro/core'
-import { apply, provisionMenu } from '@restro/core/apply'
+import { apply } from '@restro/core/apply'
+import { prepareMenu } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
@@ -43,7 +44,7 @@ async function main(): Promise<void> {
     tx.select({ id: venues.id }).from(venues).where(eq(venues.slug, 'demo-club')).limit(1),
   )
   if (!venue) throw new Error('Run `pnpm db:seed:dev` first: there is no demo venue.')
-  const menu = await provisionMenu(pool, tenantId, venue.id)
+  const menu = await prepareMenu(pool, tenantId, venue.id)
 
   const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 })
   try {

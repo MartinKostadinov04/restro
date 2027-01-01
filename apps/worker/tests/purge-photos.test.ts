@@ -30,10 +30,9 @@ import {
   archiveVenue,
   claimStoredAssets,
   createAsset,
-  provisionMenu,
-  provisionVenue,
   setAssetVariants,
 } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
@@ -483,12 +482,12 @@ describe.skipIf(!hasPurge)('the photo cleanup (as the restro_purge role)', () =>
     it("a deleted venue's photo another venue uses; the rest go the night after", async () => {
       const [shared, own] = [await photo(), await photo()]
       const closing = (
-        await provisionVenue(world.pool, world.tenantId, {
+        await prepareVenue(world.pool, world.tenantId, {
           name: 'Closing',
           slug: testSlug('closing'),
         })
       ).id
-      const menu = (await provisionMenu(world.pool, world.tenantId, closing)).id
+      const menu = (await prepareMenu(world.pool, world.tenantId, closing)).id
       const items = [await itemWith(shared, menu), await itemWith(own, menu)]
       const survivor = await itemWith(shared)
       await archiveVenue(world.pool, world.tenantId, closing, { openCardPayment })

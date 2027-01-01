@@ -20,6 +20,7 @@ import {
 import type { LocalizedText } from '../locales'
 import { diffSnapshots } from '../snapshot/diff'
 import type { MenuSnapshot } from '../snapshot/schema'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import {
   changeVenueLanguages,
@@ -29,7 +30,7 @@ import {
 } from './languages'
 import { setMenuRoute } from './menu-routes'
 import { createMenu } from './menus'
-import { ProvisionError, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import { ProvisionError } from './provision'
 import { loadCurrentSnapshot, loadDraft, publishMenu } from './publish'
 import { createArea } from './tables'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
@@ -52,8 +53,8 @@ describe.skipIf(!hasDatabase)('venue languages against Postgres (as the restro_a
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-languages-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Languages test' })
-    const venue = await provisionVenue(app, tenant, {
+    await prepareTenant(app, { tenantId: tenant, name: 'Languages test' })
+    const venue = await prepareVenue(app, tenant, {
       name: 'Languages',
       slug: testSlug('languages'),
       defaultLocale: 'bg_BG',
@@ -142,7 +143,7 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-languages-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Languages change test' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Languages change test' })
   })
 
   afterAll(async () => {
@@ -155,7 +156,7 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
 
   /** A venue created in Bulgarian and English, made by hand until a test reports a POS read. */
   async function newVenue(): Promise<string> {
-    const venue = await provisionVenue(app, tenant, {
+    const venue = await prepareVenue(app, tenant, {
       name: 'Languages',
       slug: testSlug('languages'),
       defaultLocale: 'bg_BG',
@@ -455,7 +456,7 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
     /** A venue whose menu has a section and two items, one of them only in Bulgarian. */
     async function venueWithMenu() {
       const venueId = await newVenue()
-      const menu = await provisionMenu(app, tenant, venueId)
+      const menu = await prepareMenu(app, tenant, venueId)
       const made = await fill(menu.id, { bg_BG: 'Коктейли', en_US: 'Cocktails' }, [
         { bg_BG: 'Негрони', en_US: 'Negroni' },
         { bg_BG: 'Домашна лимонада' },
@@ -563,7 +564,7 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
 
     it('Undo gives the earlier main language back even when a name is missing in it by then', async () => {
       const venueId = await newVenue()
-      const menu = await provisionMenu(app, tenant, venueId)
+      const menu = await prepareMenu(app, tenant, venueId)
       await fill(menu.id, { bg_BG: 'Коктейли', en_US: 'Cocktails' }, [
         { bg_BG: 'Негрони', en_US: 'Negroni' },
       ])
@@ -649,7 +650,7 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
 
       it('leaves no item or section out: a name in any language shows, one switched off included', async () => {
         const venueId = await newVenue()
-        const { id: menuId } = await provisionMenu(app, tenant, venueId)
+        const { id: menuId } = await prepareMenu(app, tenant, venueId)
         const scope = { venueId, menuId }
         const { section, items } = await fill(menuId, { en_US: 'Cocktails' }, [
           { bg_BG: 'Негрони', en_US: 'Negroni' },

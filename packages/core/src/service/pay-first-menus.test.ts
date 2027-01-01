@@ -7,9 +7,9 @@ import { createHash } from 'node:crypto'
 import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { provisionMenu } from '../apply/provision'
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
+import { prepareMenu } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { menusWithPayFirstItem } from './pay-first'
 
@@ -41,7 +41,7 @@ describe.skipIf(!hasDatabase)('menusWithPayFirstItem (as the restro_app role)', 
 
   beforeAll(async () => {
     world = await openServiceWorld('pay-first-menus')
-    menuId = (await provisionMenu(world.app, world.tenantId, world.venueId)).id
+    menuId = (await prepareMenu(world.app, world.tenantId, world.venueId)).id
     snapshotId = newId('sn')
     await world.owner.query(
       `insert into restro.snapshots

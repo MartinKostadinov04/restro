@@ -25,11 +25,11 @@ import {
   appendSourceRecords,
   finishJobRun,
   mapBarsyVenue,
-  provisionVenue,
   startJobRun,
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareVenue } from '@restro/core/prepare-venue'
 import { authOrganization, barsyVenues, integrations, venues, withTenant } from '@restro/db'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import pg from 'pg'
@@ -171,7 +171,7 @@ async function seed(): Promise<void> {
   const [venue] = await withTenant(pool, organizationId, (tx) =>
     tx.select({ id: venues.id }).from(venues).where(eq(venues.slug, VENUE.slug)).limit(1),
   )
-  if (!venue) await provisionVenue(pool, organizationId, { name: VENUE.name, slug: VENUE.slug })
+  if (!venue) await prepareVenue(pool, organizationId, { name: VENUE.name, slug: VENUE.slug })
 
   await ensureQueues()
   await dropJobs(organizationId, [JOB_NAMES.barsyConnect, JOB_NAMES.barsyFullPull])

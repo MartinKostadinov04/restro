@@ -45,12 +45,11 @@ import {
   apply,
   createAsset,
   loadCurrentSnapshot,
-  provisionMenu,
-  provisionVenue,
   renameVenueSlug,
   rollbackTo,
   setAssetVariants,
 } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import type { Job } from 'pg-boss'
 import sharp, { type WriteableMetadata } from 'sharp'
@@ -437,11 +436,11 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
     })
 
     it('a refused publish (V10) is recorded as failed and is not retried', async () => {
-      const venue = await provisionVenue(world.pool, world.tenantId, {
+      const venue = await prepareVenue(world.pool, world.tenantId, {
         name: 'Empty',
         slug: testSlug('empty-venue'),
       })
-      const menu = await provisionMenu(world.pool, world.tenantId, venue.id)
+      const menu = await prepareMenu(world.pool, world.tenantId, venue.id)
       await runJob(JOB_NAMES.publishMenu, {
         tenantId: world.tenantId,
         menuId: menu.id,

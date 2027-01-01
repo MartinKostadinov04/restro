@@ -10,7 +10,7 @@
 // tenant. Safe to repeat: an account, the organisation and a membership are found before they are
 // made, and an existing account is given the run's password again.
 
-import { provisionTenant } from '@restro/core/apply'
+import { prepareTenant } from '@restro/core/prepare-venue'
 import { authOrganization } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import { createAuth } from '../../src/server/auth'
@@ -80,7 +80,7 @@ export async function runDemoSeed(input: {
   let tenantId: string
   if (found) {
     tenantId = found.id
-    await provisionTenant(pool, { tenantId, name: DEMO_ORGANIZATION.name })
+    await prepareTenant(pool, { tenantId, name: DEMO_ORGANIZATION.name })
   } else {
     const created = await auth.api.createOrganization({
       body: { name: DEMO_ORGANIZATION.name, slug: DEMO_ORGANIZATION.slug, userId: ownerId },

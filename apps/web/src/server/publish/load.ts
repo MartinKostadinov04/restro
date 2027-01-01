@@ -18,12 +18,14 @@
 // summary.ts; the Automation settings (D96) are read here too (`readAutomation`).
 import { readVenueIndex } from '@restro/assets'
 import {
+  beforeOpeningReadTime,
   type Can,
   diffSnapshots,
   JOB_NAMES,
   type MenuSnapshot,
   type NodeId,
   parseSnapshot,
+  readOrderingSettings,
   venueAutoPublishPaused,
   venueOwnPublishRules,
   venueOwnSyncSettings,
@@ -57,6 +59,7 @@ import {
 } from '@restro/db'
 import { and, asc, desc, eq, getTableColumns, inArray, isNull, lt, sql } from 'drizzle-orm'
 
+import { connectorServer } from '../../connectors/server'
 import { getAuthDb } from '../db'
 import { tillLabelOfKind } from '../till-label'
 import { getTokenSource } from './table-token'
@@ -563,6 +566,14 @@ async function settingsOf(pool: DbPool, tenantId: string, venueId: string): Prom
   return venue?.settings ?? {}
 }
 
+/** When the venue's service day ends (`HH:mm:ss`). */
+async function dayEndsAtOf(pool: DbPool, tenantId: string, venueId: string): Promise<string> {
+  const [venue] = await withTenant(pool, tenantId, (tx) =>
+    tx.select({ at: venues.serviceDayEndsAt }).from(venues).where(eq(venues.id, venueId)),
+  )
+  return venue?.at ?? '07:00'
+}
+
 /**
  * The venue's own pause flag as stored (`settings.publish.auto_paused`), or null when it has none.
  * Saving the Automation settings rewrites `settings.publish`; the flag is written back after it.
@@ -588,6 +599,7 @@ export async function readAutomation(
   pool: DbPool,
   tenantId: string,
   venue: { readonly id: string; readonly timezone: string },
+  now: Date = new Date(),
 ): Promise<AutomationView | null> {
   const integration = await integrationOf(pool, tenantId, venue.id)
   if (integration === null) return null
@@ -597,6 +609,13 @@ export async function readAutomation(
     timeZone: venue.timezone,
     sync: venueSyncSettings(settings, integration.config),
     syncInherited: venueOwnSyncSettings(settings) === null,
+    beforeOpening: connectorServer(integration.kind)?.readsOnSchedule
+      ? beforeOpeningReadTime(now, {
+          timeZone: venue.timezone,
+          dayEndsAt: await dayEndsAtOf(pool, tenantId, venue.id),
+          hours: readOrderingSettings(settings as Record<string, unknown>).serviceHours,
+        })
+      : null,
     afterSync: venuePublishRules(settings, integration.config).after_sync,
     afterSyncInherited: venueOwnPublishRules(settings).after_sync === null,
   }

@@ -11,10 +11,9 @@ import {
   apply,
   createIntegration,
   mapBarsyVenue,
-  provisionMenu,
-  provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { type DbPool, fieldValues, sourceLinks, venues, withTenant } from '@restro/db'
 import { and, eq, inArray } from 'drizzle-orm'
@@ -47,8 +46,8 @@ export async function seedDemoTill(
   const [found] = await withTenant(pool, tenantId, (tx) =>
     tx.select({ id: venues.id }).from(venues).where(eq(venues.slug, DEMO_TILL_VENUE.slug)).limit(1),
   )
-  const venueId = found?.id ?? (await provisionVenue(pool, tenantId, DEMO_TILL_VENUE)).id
-  const menu = await provisionMenu(pool, tenantId, venueId)
+  const venueId = found?.id ?? (await prepareVenue(pool, tenantId, DEMO_TILL_VENUE)).id
+  const menu = await prepareMenu(pool, tenantId, venueId)
 
   // The instance: the seed's made-up barsy installation (the one Demo Club Sofia's menu cites, so
   // a re-run or the demo menu finds it). No credentials and never connected: nothing syncs it.

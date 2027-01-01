@@ -9,7 +9,7 @@
 //     (a name differing only in case or in spaces) answer `name_taken` themselves.
 
 import { BASIC_DESIGN_VALUES, newId, type StyleValues, styleValuesOf } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -70,11 +70,11 @@ describe.skipIf(!hasDatabase)('My styles (as the restro_app role)', () => {
   beforeAll(async () => {
     useTestServerEnvironment()
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId: tenant, name: 'Styles club' })
-    await provisionTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(getPool(), tenant, { name: 'Main', slug: testSlug('ms') })).id
+    await prepareTenant(getPool(), { tenantId: tenant, name: 'Styles club' })
+    await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(getPool(), tenant, { name: 'Main', slug: testSlug('ms') })).id
     secondVenueId = (
-      await provisionVenue(getPool(), tenant, { name: 'Second', slug: testSlug('ms2') })
+      await prepareVenue(getPool(), tenant, { name: 'Second', slug: testSlug('ms2') })
     ).id
   }, 60_000)
 

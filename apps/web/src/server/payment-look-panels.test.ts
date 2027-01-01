@@ -6,14 +6,8 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { newId, serviceDate } from '@restro/core'
-import {
-  createArea,
-  createTable,
-  provisionTenant,
-  provisionVenue,
-  setModules,
-  setOpenedModules,
-} from '@restro/core/apply'
+import { createArea, createTable, setModules, setOpenedModules } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import type { Permission } from '@restro/core/service'
@@ -153,8 +147,8 @@ describe.skipIf(!hasDatabase)('card payments that stopped, on each staff panel (
     useTestServerEnvironment()
     owner = openOwnerPool()
     app = getPool()
-    await provisionTenant(app, { tenantId, name: 'Look club' })
-    venue = await provisionVenue(app, tenantId, { name: 'Look club', slug: testSlug('look') })
+    await prepareTenant(app, { tenantId, name: 'Look club' })
+    venue = await prepareVenue(app, tenantId, { name: 'Look club', slug: testSlug('look') })
     night = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
     const modules = { reservations: true, song_requests: true }
     await setOpenedModules(app, tenantId, { venueId: venue.id, opened: modules })

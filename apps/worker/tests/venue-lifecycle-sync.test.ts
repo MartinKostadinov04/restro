@@ -7,14 +7,8 @@
 //   - a till venue released by a deletion and linked to another venue builds that venue's own
 //     sections; the deleted venue's nodes are neither moved nor reused (the CF-16 keys).
 import { JOB_NAMES, type NodeId } from '@restro/core'
-import {
-  archiveVenue,
-  mapBarsyVenue,
-  provisionMenu,
-  provisionVenue,
-  restoreVenue,
-  setCatalogueRoot,
-} from '@restro/core/apply'
+import { archiveVenue, mapBarsyVenue, restoreVenue, setCatalogueRoot } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { openCardPayment } from '@restro/core/service'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -230,12 +224,12 @@ describe.skipIf(!hasDatabase)('a deleted venue and the sync (CF-18)', () => {
       const archived = await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
       expect(archived.releasedTill).toBe(true)
       const venueB = (
-        await provisionVenue(world.pool, world.tenantId, {
+        await prepareVenue(world.pool, world.tenantId, {
           name: 'Second owner',
           slug: testSlug('second-owner'),
         })
       ).id
-      const menuB = (await provisionMenu(world.pool, world.tenantId, venueB)).id
+      const menuB = (await prepareMenu(world.pool, world.tenantId, venueB)).id
       expect(
         await mapBarsyVenue(world.pool, world.tenantId, world.integrationId, DEMO_BID, venueB),
       ).toMatchObject({ ok: true })

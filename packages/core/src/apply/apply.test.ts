@@ -26,10 +26,11 @@ import { type NodeId, newId } from '../ids'
 import * as core from '../index'
 import { resolve } from '../resolve'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { type ApplyResult, apply } from './apply'
 import * as applyEntry from './index'
 import { loadMenuDocument } from './load-document'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import { type ProvisionedMenu, provisionMenu } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 // Distinctive external ids, so a leak into the read model would be found by a text search.
@@ -209,21 +210,19 @@ describe.skipIf(!hasDatabase)('apply() against Postgres (as the restro_app role)
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-apply-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Apply test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
-    secondVenueId = (
-      await provisionVenue(app, tenant, { name: 'Second', slug: testSlug('second') })
-    ).id
-    otherVenueId = (
-      await provisionVenue(app, otherTenant, { name: 'Other', slug: testSlug('main') })
-    ).id
+    await prepareTenant(app, { tenantId: tenant, name: 'Apply test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
+    secondVenueId = (await prepareVenue(app, tenant, { name: 'Second', slug: testSlug('second') }))
+      .id
+    otherVenueId = (await prepareVenue(app, otherTenant, { name: 'Other', slug: testSlug('main') }))
+      .id
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`
         insert into restro.integrations (id, tenant_id, kind, host)
         values (${integration}, ${tenant}, 'barsy', 'demo.example')`),
     )
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     const categoryRecord = await sourceRecord('category', CATEGORY)
     const articleRecord = await sourceRecord('article', ARTICLE)
     pull = till([

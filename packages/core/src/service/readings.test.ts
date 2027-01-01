@@ -15,12 +15,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import { apply } from '../apply/apply'
-import { provisionMenu } from '../apply/provision'
 import { loadCurrentSnapshot, publishMenu } from '../apply/publish'
 import { hasDatabase } from '../apply/test-database'
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
 import { isId, newId } from '../ids'
+import { prepareMenu } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { billBackendValues, forbiddenPaths, parseStoredBills } from './bill'
 import { applyService, readTableState } from './index'
@@ -426,7 +426,7 @@ describe.skipIf(!hasDatabase)('names on the table bill come from the published m
       `insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'sim', '127.0.0.1:9')`,
       [integrationId, world.tenantId],
     )
-    const menu = await provisionMenu(world.app, world.tenantId, world.venueId)
+    const menu = await prepareMenu(world.app, world.tenantId, world.venueId)
     menuId = menu.id
     const section = newId('nd')
     await run(

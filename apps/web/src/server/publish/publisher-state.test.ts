@@ -3,14 +3,8 @@
 // snapshots, which is the whole point of asking it instead of reloading the page.
 
 import { type NodeId, newId } from '@restro/core'
-import {
-  createMenu,
-  finishJobRun,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
-  startJobRun,
-} from '@restro/core/apply'
+import { createMenu, finishJobRun, startJobRun } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
@@ -41,10 +35,10 @@ describe.skipIf(!hasDatabase)('loadPublisherState (as the restro_app role)', () 
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-publisher-state-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Publisher state club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
-    const first = await provisionMenu(app, tenant, venueId)
+    await prepareTenant(app, { tenantId: tenant, name: 'Publisher state club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
+    const first = await prepareMenu(app, tenant, venueId)
     const second = await createMenu(app, seedAuthority(tenant), { venueId, name: 'Brunch' })
     if (!second.ok) throw new Error('the second menu was not made')
     menus = [first.id, second.menu.id]

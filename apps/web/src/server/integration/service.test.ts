@@ -14,14 +14,13 @@ import {
   createIntegration,
   finishJobRun,
   mapBarsyVenue,
-  provisionTenant,
-  provisionVenue,
   readOrganizationSystems,
   startJobRun,
   updateIntegration,
   updateSyncState,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { sealKeyId } from '@restro/core/seal'
 import { applyService, openCardPayment } from '@restro/core/service'
 import {
@@ -179,10 +178,10 @@ describe.skipIf(!hasDatabase)(
       )
       owner = openOwnerPool()
       app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-integration-tests' })
-      await provisionTenant(app, { tenantId: tenant, name: 'Integration club' })
-      await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+      await prepareTenant(app, { tenantId: tenant, name: 'Integration club' })
+      await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
       const make = async (id: string, name: string, slug: string) => {
-        const venue = await provisionVenue(app, id, { name, slug: testSlug(slug) })
+        const venue = await prepareVenue(app, id, { name, slug: testSlug(slug) })
         return { id: venue.id, name: venue.name, timezone: venue.timezone }
       }
       venueA = await make(tenant, 'Venue A', 'venue-a')

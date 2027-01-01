@@ -390,8 +390,8 @@ describe.skipIf(!hasDatabase)('the Undo window of Tonight (as the restro_app rol
     })
 
     it('refuses an Open all token of another venue as expired', async () => {
-      const { provisionVenue } = await import('../apply/provision')
-      const other = await provisionVenue(world.app, world.tenantId, {
+      const { prepareVenue } = await import('../testing/prepare-venue')
+      const other = await prepareVenue(world.app, world.tenantId, {
         name: 'Other club',
         slug: `other-${randomUUID().slice(0, 8)}`,
       })

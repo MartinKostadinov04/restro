@@ -1,7 +1,7 @@
 // Integration tests on a real Postgres: organisation = tenant, the tenant-scoped venue reads, and
 // what Better Auth refuses over HTTP. They go through the same createAuth() the app uses.
 import { isId } from '@restro/core'
-import { provisionVenue } from '@restro/core/apply'
+import { prepareVenue } from '@restro/core/prepare-venue'
 import { tenants, withTenant } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -96,11 +96,11 @@ describe.skipIf(!hasDatabase)('organisation = tenant (Better Auth over the app r
   })
 
   it('shows each organisation only its own venues (listVenues and getVenue)', async () => {
-    const venueA = await provisionVenue(getPool(), orgA, {
+    const venueA = await prepareVenue(getPool(), orgA, {
       name: 'Venue A',
       slug: testSlug('main'),
     })
-    const venueB = await provisionVenue(getPool(), orgB, {
+    const venueB = await prepareVenue(getPool(), orgB, {
       name: 'Venue B',
       slug: testSlug('main'),
     })
