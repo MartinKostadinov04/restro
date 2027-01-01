@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The POS's headings of options in the Studio's Tags view (#1447): what the list says of each, a
 // translation with its Undo, and what somebody without the permissions sees.
-import type { Locale } from '@restro/core'
+import type { Locale, LocalizedText, MenuDocument, NodeId, ResolvedMenu } from '@restro/core'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/test-utils'
 
 import { translateHeadingAction } from './heading-actions'
-import type { HeadingRow } from './headings-data'
+import { buildHeadingRows, type HeadingRow } from './headings-data'
 import { HeadingsSection } from './headings-section'
 
 vi.mock('./heading-actions', () => ({ translateHeadingAction: vi.fn() }))
@@ -170,6 +170,48 @@ describe('a translation', () => {
         texts: { en_US: 'Choose a sauce' },
       }),
     )
+  })
+
+  it('of a common heading emptied shows Restro’s word again, and Undo puts the venue’s back (#1446)', async () => {
+    const group = 'nd_group' as NodeId
+    const item = 'nd_item' as NodeId
+    const value = { bg_BG: 'Размер' }
+    const doc = {
+      menu: { venueId: VENUE },
+      nodes: [{ id: group, parentId: item, type: 'modifier_group', status: 'active' }],
+      values: [
+        { nodeId: group, fieldKey: 'name', layer: 'till', scope: 'master', value, valid: true },
+      ],
+    } as unknown as MenuDocument
+    const resolved = {
+      modifierGroups: { [group]: { fields: { name: { value } } } },
+    } as unknown as Pick<ResolvedMenu, 'modifierGroups'>
+    /** The list as the page makes it from what is stored. */
+    const listed = (label: LocalizedText) =>
+      buildHeadingRows([{ doc, resolved }], [{ words: 'Размер', label }], new Set([item]), [
+        'bg_BG',
+        'en_US',
+      ])
+
+    const { user, serverNow } = setup(listed({ en_US: 'How big?' }))
+    await translate(user, 'Размер', '')
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    serverNow(listed({}))
+    expect(within(row('Размер')).queryByTestId('tag-gap')).toBeNull()
+    await waitFor(() => expect(screen.queryByTestId('names-panel')).toBeNull())
+    await user.click(within(row('Размер')).getByTestId('heading-names'))
+    const panel = await screen.findByTestId('names-panel')
+    expect(panel.querySelector('input[lang=en]')).toMatchObject({ value: '', placeholder: 'Size' })
+    await user.click(within(panel).getByRole('button', { name: 'Cancel' }))
+    await undo()
+    await waitFor(() =>
+      expect(translateHeadingAction).toHaveBeenLastCalledWith({
+        venueId: VENUE,
+        words: 'Размер',
+        texts: { en_US: 'How big?' },
+      }),
+    )
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('that fails goes back to what it was and says so', async () => {
