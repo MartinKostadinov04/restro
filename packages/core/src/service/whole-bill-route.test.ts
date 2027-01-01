@@ -159,6 +159,15 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
       )
     ).map((row) => row.outcome)
 
+  /** What the question to staff says of it. */
+  const asked = async (id: string) =>
+    (
+      await sql<{ details: Record<string, unknown> }>(
+        `select details from restro.alerts where subject_id = $1 and kind = 'payment_unconfirmed'`,
+        [id],
+      )
+    )[0]?.details
+
   /** A payment whose bill changed between the money and the close: it waits for a payment table. */
   async function left(): Promise<string> {
     const id = await payment()
@@ -232,6 +241,7 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     expect(await claim(id)).toMatchObject({ details: { paymentTableId: paymentTable() } })
     await closed(id, 'bill_changed')
     expect(await stored(id)).toMatchObject({ state: 'unconfirmed', reason: 'close_refused' })
+    expect(await asked(id)).not.toHaveProperty('ownTable')
     expect(await steps(id)).toEqual(['done', 'refused'])
   })
 
@@ -298,5 +308,6 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     const none = await ask({ type: 'payment.claim_table', paymentId: id, freeTables: [] })
     expect(none).toMatchObject({ details: { state: 'unconfirmed' } })
     expect(await stored(id)).toMatchObject({ reason: 'close_refused', on: null, open: true })
+    expect(await asked(id)).toMatchObject({ question: 'paid', ownTable: true })
   })
 })

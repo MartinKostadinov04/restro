@@ -2877,6 +2877,7 @@
     "m_paid_till": "I'll close it in {source}",
     "m_paid_ok_b": "Nothing more is charged: the card already paid {amt}.",
     "m_paid_till_b": "The card already paid {amt}. Close the bill on its payment table in {source} and give the guest the receipt.",
+    "m_paid_own_b": "The card already paid {amt}. Close the bill of {table} in {source} and give the guest the receipt.",
     "m_part_t": "Part paid by card, the rest is still owed",
     "m_part_night_t": "Only part was paid by card",
     "m_part_q": "Only some of the cards were charged. Was the rest paid and the receipt printed?",

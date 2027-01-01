@@ -112,7 +112,7 @@ import {
 } from './refund-result'
 import { refundWaitsForAccessSql } from './refund-steps'
 import { withoutTipMinor } from './staff-amount'
-import { shownPaymentStep } from './whole-bill'
+import { OWN_TABLE_DETAIL, shownPaymentStep } from './whole-bill'
 
 export { PAYMENT_ALERT_KINDS }
 
@@ -290,6 +290,8 @@ export interface NightPayFix {
   readonly chargeMinor: number | null
   /** A capture that failed with the bill still open on the POS (#1290). */
   readonly billOpen?: true
+  /** The bill in question is on the guests' own table, not on a payment table (D221). */
+  readonly ownTable?: true
   /** What the table still owes of a group payment only some of whose cards were charged (#1290). */
   readonly toCollectMinor?: number
   readonly alert: {
@@ -827,6 +829,7 @@ export async function readNightPayments(
           earlier,
           chargeMinor: !full && sees ? row.amountMinor : null,
           ...(alert?.details.billClosed === false ? { billOpen: true } : {}),
+          ...(alert?.details[OWN_TABLE_DETAIL] === true ? { ownTable: true } : {}),
           ...(problem === 'unconfirmed' && typeof alert?.details.toCollectMinor === 'number'
             ? { toCollectMinor: alert.details.toCollectMinor }
             : {}),

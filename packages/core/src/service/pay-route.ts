@@ -1421,7 +1421,11 @@ async function unproven(
     locked,
     PAYMENT_UNCONFIRMED_KIND,
     'money.follow_up',
-    locked.payment.capturedMinor === null ? {} : { question: PAID_NOT_CLOSED },
+    {
+      ...(locked.payment.capturedMinor === null ? {} : { question: PAID_NOT_CLOSED }),
+      // Where the bill to close is: the guests' own table, or a payment table (D221).
+      ...(locked.payment.paymentTableId === null ? { [OWN_TABLE_DETAIL]: true } : {}),
+    },
     true,
   )
 }

@@ -1246,6 +1246,31 @@ describe.skipIf(!hasDatabase)(
         expect(rowsOn(TABLE)).toEqual(['2001', '2002'])
         expect(await slot('1')).toBeNull()
       })
+
+      it.each([
+        ['its turn', 1],
+        ['the last check', 2],
+      ])('paying is stopped at the club at %s: nothing charged or closed', async (_at, nth) => {
+        await reset(OWN)
+        const id = await wholeHeld()
+        let reads = 0
+        beforeCall = async (method) => {
+          if (method !== 'readTable') return
+          reads += 1
+          if (reads !== nth) return
+          await query(
+            'update restro.payment_accounts set paying_paused_at = now() where venue_id = $1',
+            [demo.venueId],
+          )
+        }
+        const row = await drive(id)
+        expect(reads).toBeGreaterThanOrEqual(nth)
+        expect(row).toMatchObject({ state: 'released', captured_minor: null })
+        expect(closes()).toEqual([])
+        expect(rowsOn(TABLE)).toEqual(['2001', '2002'])
+        expect(await slot('1')).toBeNull()
+        expect(await read('1')).toMatchObject({ ended: false })
+      })
     })
 
     describe('the worker dies', () => {
