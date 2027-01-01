@@ -17,15 +17,7 @@
 // order has joined meanwhile: that is safe only because the POS never closes a bill that holds a line
 // (`closeEmptyBill` in the connector contract).
 
-import {
-  alerts,
-  billReadings,
-  pauses,
-  paymentLines,
-  paymentSteps,
-  payments,
-  sentOrders,
-} from '@restro/db'
+import { alerts, billReadings, paymentLines, paymentSteps, payments } from '@restro/db'
 import { and, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { idSchema, newId, type PaymentId } from '../ids'
@@ -34,6 +26,7 @@ import { parseStoredBills, type StoredBill } from './bill'
 import { isFinalPaymentState } from './capture-state'
 import { defineCommand, type ServiceTx } from './definition'
 import {
+  BUSY_ANSWER,
   CLOSE_EMPTY_BILL_STEP,
   decideEmptiedBill,
   type EmptiedBillCloses,
@@ -43,9 +36,10 @@ import {
   paymentStanding,
 } from './emptied-bill'
 import { type LeaseKey, releaseLease, takeLease } from './leases'
+import type { OpenOrders } from './open-orders'
 import { accepted, refused } from './results'
 import { closeLeaseSeconds } from './send-timings'
-import { ORDER_UNCONFIRMED_CAUSE } from './sent-order'
+import { tookWholeBill } from './whole-bill-route'
 
 /** What became of a try, as `bill.close_ended` records it. */
 export const BILL_CLOSE_OUTCOMES = ['done', 'refused', 'unknown'] as const
@@ -142,60 +136,23 @@ export async function touchedBills(
   })
 }
 
-/** What the visit's orders say about closing its bills. */
-export interface OpenOrders {
-  /** One waits or is on its way. */
-  readonly orderOpen: boolean
-  /** One is unconfirmed and nobody has dealt with it. */
-  readonly orderUnconfirmed: boolean
-}
-
-/**
- * The orders of this visit that are not settled: one that waits or is on its way, and one that is
- * unconfirmed and nobody has dealt with (its pause still stands and no reading has shown it on a
- * bill). One the POS holds for a waiter's approval is not among them: it reached the POS, its state
- * never changes again, and the POS refuses to close a bill that holds it.
- */
-export async function openOrders(
-  stx: ServiceTx,
-  tableId: string,
-  sittingId: string,
-): Promise<OpenOrders> {
-  const rows = await stx.tx
-    .selectDistinct({ unconfirmed: sql<boolean>`${sentOrders.state} = 'unconfirmed'` })
-    .from(sentOrders)
-    .where(
-      and(
-        eq(sentOrders.sittingId, sittingId),
-        or(
-          inArray(sentOrders.state, ['waiting', 'sending', 'checking']),
-          and(
-            eq(sentOrders.state, 'unconfirmed'),
-            isNull(sentOrders.matchedLines),
-            sql`exists (select 1 from ${pauses} where ${pauses.scope} = 'table'
-              and ${pauses.targetId} = ${tableId} and ${pauses.cause} = ${ORDER_UNCONFIRMED_CAUSE}
-              and ${pauses.liftedAt} is null)`,
-          ),
-        ),
-      ),
-    )
-  return {
-    orderOpen: rows.some((row) => !row.unconfirmed),
-    orderUnconfirmed: rows.some((row) => row.unconfirmed),
-  }
-}
-
 /** The tries at closing guests' bills of this table since the visit opened, oldest first. */
 async function triesOf(
   stx: ServiceTx,
   tableId: string,
   visit: OpenVisit,
 ): Promise<
-  { readonly paymentId: string; readonly outcome: string; readonly answer: string | null }[]
+  {
+    readonly paymentId: string
+    readonly step: string
+    readonly outcome: string
+    readonly answer: string | null
+  }[]
 > {
   return await stx.tx
     .select({
       paymentId: paymentSteps.paymentId,
+      step: paymentSteps.step,
       outcome: paymentSteps.outcome,
       answer: paymentSteps.answer,
     })
@@ -203,7 +160,20 @@ async function triesOf(
     .where(
       and(
         eq(paymentSteps.venueId, stx.venueId),
-        eq(paymentSteps.step, CLOSE_EMPTY_BILL_STEP),
+        or(
+          eq(paymentSteps.step, CLOSE_EMPTY_BILL_STEP),
+          // A payment that closed the guests' whole bill on their own table (D221).
+          and(
+            eq(paymentSteps.step, 'payAndClose'),
+            inArray(
+              paymentSteps.paymentId,
+              stx.tx
+                .select({ id: payments.id })
+                .from(payments)
+                .where(and(eq(payments.tableId, tableId), tookWholeBill(stx.tx))),
+            ),
+          ),
+        ),
         gte(paymentSteps.at, visit.openedAt),
         inArray(
           paymentSteps.paymentId,
@@ -230,7 +200,14 @@ export interface OwnCloses {
   readonly any: boolean
   /** The bills whose last try the POS answered with "done", or did not answer. */
   readonly mayHaveClosed: ReadonlySet<string>
+  /**
+   * How often the POS was busy when asked to close an emptied bill, by the payment that emptied it
+   * last: a bill that is filled and paid again starts over.
+   */
+  readonly busy: ReadonlyMap<string, number>
 }
+
+const busyKey = (bill: string, paymentId: string | null) => `${paymentId} ${bill}`
 
 export async function ownCloses(
   stx: ServiceTx,
@@ -239,6 +216,7 @@ export async function ownCloses(
 ): Promise<OwnCloses> {
   const last = new Map<string, string>()
   const asking = new Map<string, string>()
+  const busy = new Map<string, number>()
   for (const step of await triesOf(stx, tableId, visit)) {
     if (step.outcome === 'attempting') {
       if (step.answer === null) continue
@@ -246,11 +224,17 @@ export async function ownCloses(
       last.set(step.answer, 'attempting')
     } else {
       const bill = asking.get(step.paymentId)
-      if (bill !== undefined) last.set(bill, step.outcome)
+      if (bill === undefined) continue
+      last.set(bill, step.outcome)
+      if (step.step === CLOSE_EMPTY_BILL_STEP && step.answer === BUSY_ANSWER) {
+        const key = busyKey(bill, step.paymentId)
+        busy.set(key, (busy.get(key) ?? 0) + 1)
+      }
     }
   }
   return {
     any: last.size > 0,
+    busy,
     mayHaveClosed: new Set([...last].filter(([, how]) => how !== 'refused').map(([bill]) => bill)),
   }
 }
@@ -263,7 +247,12 @@ export interface DecidedBill extends TouchedBill {
 /** Asks `decideEmptiedBill` for each bill. Only one call is made at a time: the slot is the table's. */
 export function decideBills(
   touched: readonly TouchedBill[],
-  facts: OpenOrders & { readonly closes: EmptiedBillCloses; readonly slotFree: boolean },
+  facts: OpenOrders & {
+    readonly closes: EmptiedBillCloses
+    readonly slotFree: boolean
+    /** Null where no bill of the table stands empty after a payment. */
+    readonly own: OwnCloses | null
+  },
 ): DecidedBill[] {
   let slotFree = facts.slotFree
   return touched.map((one) => {
@@ -277,6 +266,7 @@ export function decideBills(
       slotFree,
       closes: facts.closes,
       tries: one.closing?.tries ?? 0,
+      busy: facts.own?.busy.get(busyKey(one.bill.id, one.paidBy)) ?? 0,
     })
     if (decision.do === 'close') slotFree = false
     return { ...one, decision }

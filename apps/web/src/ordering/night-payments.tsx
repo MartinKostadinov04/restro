@@ -26,7 +26,7 @@ import { useMoney } from '@/service/money'
 import { LookMark } from '@/service/payment-look'
 import {
   PAYMENT_ANSWER_WORDS,
-  PAYMENT_STATE_WORDS,
+  paymentStateKey,
   paymentStateWords,
   reconnectHelps,
   releaseReasonWord,
@@ -217,7 +217,7 @@ function PaymentLine({
   const money = useMoney()
   const tableName = useTableName()
   const name = tableName(row.table, row.numbered)
-  const stateKey = PAYMENT_STATE_WORDS[row.state]
+  const stateKey = paymentStateKey(row)
   const reason = releaseReasonWord(say, row, source)
   const state = stateKey === undefined ? '' : t(stateKey)
   const head =

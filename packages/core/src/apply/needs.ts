@@ -204,7 +204,13 @@ export function itemFieldKeys(
 }
 
 /** The permissions that use pictures: a picture belongs to no venue, so one at any venue is enough. */
-export const PICTURE_KEYS = ['menu.item_photo', 'menu.section_layout', 'design.edit'] as const
+export const PICTURE_KEYS = [
+  'menu.item_photo',
+  'menu.section_layout',
+  'design.edit',
+  // Filling in from a file writes pictures too, and uploads them through the same door.
+  'menu.fill_from_file',
+] as const
 
 /** What fill in from a file may write, on an item, and nothing else (D208, D212). */
 const FILLED_FIELDS: ReadonlySet<string> = new Set(['description', 'portion', 'image'])

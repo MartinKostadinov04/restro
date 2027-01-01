@@ -9,8 +9,9 @@ import { Suspense } from 'react'
 
 import { MenuSourceSkeleton } from '@/integration/menu-source-skeleton'
 import { MenuSourceTab } from '@/integration/menu-source-tab'
-import { menuKeysToShow, menuToShow, venueToShow } from '@/server/composer/access'
+import { accessToShow, menuKeysToShow, menuToShow, venueToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
+import { heldAt } from '@/server/held-keys'
 import { readLanguagesCard } from '@/server/languages'
 import { canDeleteVenue, canSwitchModules } from '@/server/roles'
 import { tillLabelOfVenue } from '@/server/tables/service'
@@ -44,7 +45,10 @@ export async function VenueSettingsGeneral({
     hasTill ? tillLabelOfVenue(getPool(), tenantId, venue.id) : null,
     venueToShow(venue.id).then((see) => readModulesView(getPool(), see)),
     readLanguagesCard(venue),
-    menuKeysToShow(venue.id),
+    Promise.all([
+      menuKeysToShow(venue.id),
+      accessToShow().then((access) => heldAt(access, venue.id, ['publish.now'])),
+    ]).then(([menu, publish]) => [...menu, ...publish]),
   ])
   // Not awaited: the list of languages shows first and the counts follow in their place (#1374).
   const untranslated = readUntranslated(venue)

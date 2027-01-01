@@ -2,6 +2,7 @@
 // The Structure screen for a person holding one fine permission of the menu (D212, #1274): it opens,
 // shows that one control and no other. The server's refusals are `server/action`'s generated tests.
 import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { MenuKey } from '@/lib/held'
@@ -66,6 +67,27 @@ describe('the Studio for one fine permission', () => {
     expect(screen.queryByTestId('composer-read-only')).toBeNull()
     expect(drawn()).toEqual(controls)
     expect([...new Set(pressable())]).toEqual(switches)
+  })
+})
+
+describe('the names a new item or section asks for', () => {
+  it.each([
+    ['menu.item_add', 'new-item'],
+    ['menu.section_add', 'new-section'],
+  ] as const)('%s alone asks for the main language only', async (key, control) => {
+    studio([key])
+    await userEvent.click(screen.getByTestId(control))
+    expect(screen.getByTestId(`${control}-name-bg_BG`)).toBeDefined()
+    expect(screen.queryByTestId(`${control}-name-en_US`)).toBeNull()
+  })
+
+  it.each([
+    ['menu.item_add', 'new-item'],
+    ['menu.section_add', 'new-section'],
+  ] as const)('%s with translating asks for the other languages too', async (key, control) => {
+    studio([key, 'menu.item_translate'])
+    await userEvent.click(screen.getByTestId(control))
+    expect(screen.getByTestId(`${control}-name-en_US`)).toBeDefined()
   })
 })
 

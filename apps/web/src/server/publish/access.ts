@@ -48,9 +48,12 @@ const pageReads = cache(async (venueId: string): Promise<PublishReads> => {
   })
 })
 
-/** The proof the publish header and its warnings share, or the page's 404. */
-export async function publishStateToShow(venueId: string): Promise<PublishStateProof> {
-  return (await pageReads(venueId)).state ?? notFound()
+/**
+ * The proof the publish header and its warnings share; null where the person may not see how the
+ * menus stand, and they leave themselves out: the screen under them is still theirs.
+ */
+export async function publishStateToShow(venueId: string): Promise<PublishStateProof | null> {
+  return (await pageReads(venueId)).state
 }
 
 /** The proof of a page that shows a venue's versions, or the page's 404. */

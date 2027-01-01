@@ -16,10 +16,9 @@ import { HeldBanner } from './held-banner'
 import { PausedBanner } from './paused-banner'
 
 export async function VenueWarnings({ venueId }: { venueId: string }) {
-  const [state, keys] = await Promise.all([
-    publishStateToShow(venueId).then(venuePublishState),
-    publishKeysToShow(venueId),
-  ])
+  const proof = await publishStateToShow(venueId)
+  if (proof === null) return null
+  const [state, keys] = await Promise.all([venuePublishState(proof), publishKeysToShow(venueId)])
   const canPublish = keys.includes('publish.now')
   const several = state.menus.length > 1
   const held = state.menus.flatMap((menu) =>

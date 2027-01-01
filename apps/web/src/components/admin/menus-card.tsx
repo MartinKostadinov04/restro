@@ -297,7 +297,8 @@ export function MenusCard({
   /** The name of that POS (`{source}`, D82); empty for a hand-made venue. */
   source: string
   /** The menu permissions the person holds at the venue. */
-  held: readonly MenuKey[]
+  /** With `publish.now`: choosing the live menu publishes it with the same tap. */
+  held: readonly (MenuKey | 'publish.now')[]
   /** The menus in use, in order. */
   menus: readonly MenuRow[]
   /** The binned menus, most recently deleted first. */
@@ -396,7 +397,7 @@ export function MenusCard({
   const can = canOf(held)
   const canEdit = can('menu.menu_edit')
   const canDelete = can('menu.menu_delete')
-  const canLive = can('menu.menu_live')
+  const canLive = can('menu.menu_live') && can('publish.now')
   // A row with buttons of its own; without one it holds the chevron alone.
   const canManage = canEdit || canDelete || canLive
   const canAdd = canEdit && handMade

@@ -97,6 +97,7 @@ import {
   saysAnEnding,
   stopOfEntry,
 } from './stop-chain'
+import { shownPaymentStep } from './whole-bill'
 
 export { type EndedCount, RESTRO, type StopKind, type Who, whoOf }
 
@@ -1085,7 +1086,8 @@ async function logLinesOf(
       songKind: row.songKind,
       ...songOfPayment(row),
       fromState: row.fromState,
-      toState: row.toState,
+      toState:
+        row.kind === 'payment.state' ? shownPaymentStep(row.toState, row.details) : row.toState,
       reason: row.reason,
       who: names.get(row.actor) ?? RESTRO,
       via: row.via,

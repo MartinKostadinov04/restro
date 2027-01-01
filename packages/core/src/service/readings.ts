@@ -37,7 +37,7 @@ import {
   snapshots,
   sourceLinks,
 } from '@restro/db'
-import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { resolveRoutesIn } from '../apply/menu-routes'
@@ -62,7 +62,6 @@ import {
 import {
   askStaffToClose,
   decideBills,
-  openOrders,
   ownCloses,
   recordTry,
   type StartedClose,
@@ -73,10 +72,12 @@ import { defineCommand, type ServiceTx } from './definition'
 import { EMPTIED_BILL_CLOSES, holdsVisit } from './emptied-bill'
 import { lockLateCandidates, recordLateLandings } from './late-landing'
 import { leaseLedgerKey, lockLeases } from './leases'
+import { openOrders } from './open-orders'
 import { LIFT_REASONS, liftTablePauses, READING_FAILED_CAUSE } from './pauses'
 import { accepted } from './results'
 import { ORDER_UNCONFIRMED_CAUSE } from './sent-order'
 import { endSitting } from './sittings'
+import { tookWholeBill } from './whole-bill-route'
 
 const ITEM_NAME = findField(VENUE_MENU_TEMPLATE, 'item', 'name')
 
@@ -216,12 +217,23 @@ async function lineItems(
   return found
 }
 
-/** True while some of the sitting's lines sit on a payment table (part 2's hook). */
+/**
+ * True while some of the sitting's lines sit on a payment table (part 2's hook), or a payment is
+ * closing the whole bill on the guests' own table (D221): the visit ends once that is over.
+ */
 async function onPaymentTable(stx: ServiceTx, sittingId: string): Promise<boolean> {
   const [held] = await stx.tx
     .select({ id: payments.id })
     .from(payments)
-    .where(and(eq(payments.sittingId, sittingId), isNotNull(payments.paymentTableId)))
+    .where(
+      and(
+        eq(payments.sittingId, sittingId),
+        or(
+          isNotNull(payments.paymentTableId),
+          and(inArray(payments.state, ['isolated', 'checked', 'closed']), tookWholeBill(stx.tx)),
+        ),
+      ),
+    )
     .limit(1)
   return held !== undefined
 }
@@ -413,8 +425,13 @@ export function recordReading() {
       const gone = known.filter(
         (bill) => (bill.closing?.tries ?? 0) > 0 && read.every((other) => other.id !== bill.id),
       )
+      const standsEmpty = touched.some(
+        (one) => one.closing !== undefined && one.bill.lines.length === 0,
+      )
       const own =
-        lines === 0 || gone.length > 0 ? await ownCloses(stx, command.tableId, sitting) : null
+        lines === 0 || gone.length > 0 || standsEmpty
+          ? await ownCloses(stx, command.tableId, sitting)
+          : null
       const emptied = touched.some((one) => one.closing !== undefined) || own?.any === true
       const orders = emptied
         ? await openOrders(stx, command.tableId, sitting.id)
@@ -423,6 +440,7 @@ export function recordReading() {
         closes: command.emptied?.closes ?? 'staff',
         ...orders,
         slotFree: slotHolder === null,
+        own,
       })
       let started: StartedClose | null = null
       const bills: StoredBill[] = []

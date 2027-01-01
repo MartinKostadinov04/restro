@@ -30,8 +30,10 @@ async function HeaderBar({
   canPublish: boolean
   onlyWhatWorks?: boolean
 }) {
+  const proof = await publishStateToShow(venueId)
+  if (proof === null) return null
   const [state, venue, keys] = await Promise.all([
-    publishStateToShow(venueId).then(venuePublishState),
+    venuePublishState(proof),
     getVenue(tenantId, venueId),
     publishKeysToShow(venueId),
   ])
