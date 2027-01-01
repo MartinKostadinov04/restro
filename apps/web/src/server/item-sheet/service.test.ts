@@ -17,7 +17,7 @@ import {
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool, events, fieldValues, withTenant } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -1751,7 +1751,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       const eventsOf = async () =>
         (
           await withTenant(app, tenant, (tx) =>
-            tx.select().from(events).where(eq(events.nodeId, item)),
+            tx.select().from(events).where(eq(events.nodeId, item)).orderBy(asc(events.seq)),
           )
         ).filter((event) => event.fieldKey !== null)
       const changeSetsOf = (rows: Awaited<ReturnType<typeof eventsOf>>) =>
