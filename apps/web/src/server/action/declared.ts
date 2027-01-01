@@ -7,7 +7,9 @@ import ts from 'typescript'
 
 import { type Door, textOf } from '../access-record/doors'
 
-export type Says = { readonly permission: PermissionKey } | { readonly public: string }
+export type Says =
+  | { readonly permission: PermissionKey; readonly alternative?: PermissionKey }
+  | { readonly public: string }
 
 const WRAPPER = 'src/server/action'
 const MAKERS = ['action', 'route']
@@ -54,7 +56,11 @@ function saysIn(spec: ts.Expression | undefined): Says | null {
   }
   if (said.has('permission') === said.has('public')) return null
   const permission = said.get('permission')
-  if (permission && isPermissionKey(permission)) return { permission }
+  if (permission && isPermissionKey(permission)) {
+    if (!said.has('alternative')) return { permission }
+    const alternative = said.get('alternative')
+    return alternative && isPermissionKey(alternative) ? { permission, alternative } : null
+  }
   const reason = said.get('public')
   return reason?.trim() ? { public: reason } : null
 }

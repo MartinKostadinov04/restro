@@ -191,7 +191,7 @@ export async function putBackReservation(
   if (!move.ok) return refuse(move.code)
   const lines = await statusLines(stx, reservation.id)
   const byNightEnd = endedByNightEnd(lines, from)
-  if (byNightEnd && !stx.permissions.has('reservations.manage')) {
+  if (!stx.may(byNightEnd ? 'bookings.put_back' : 'bookings.no_show')) {
     return refuse('permission_denied')
   }
   const to = move.status

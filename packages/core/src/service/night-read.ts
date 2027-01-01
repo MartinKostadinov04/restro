@@ -50,10 +50,11 @@ import {
   type SQL,
   sql,
 } from 'drizzle-orm'
-
+import type { VenueKey, Where } from '../access'
 import { offSaleOf, soldOutTonightOf } from '../apply/sold-out'
 import { type LocalizedText, LocalizedTextSchema } from '../locales'
 import { serviceDate } from '../service-day'
+import { standingIn } from './access'
 import type { ActorFacts } from './access/facts'
 import { TEAM_ALERT_KINDS } from './alert-rules'
 import { type FailureView, failureOfLogDetails, failureView } from './connection-diagnosis'
@@ -137,6 +138,8 @@ export interface Reader {
     readonly currency: string
   }
   readonly held: ReadonlySet<Permission>
+  /** Whether they hold this permission of the new list here (D212). */
+  may(key: VenueKey): boolean
   /** A shared device's own account: a person's PIN names who answers (D122 §7). */
   readonly device: boolean
   /** Restro's team: only they read the team's own alerts in the Log (D122 §7). */
@@ -202,6 +205,18 @@ export async function open(tx: ReadTx, input: ReadInput): Promise<Opened> {
   if (!grants.ok) return { ok: false, code: grants.code }
   const held = grants.permissions
   if (!grants.reads) return { ok: false, code: 'permission_denied' }
+  const { whyNot } = await standingIn(tx, {
+    tenantId: input.tenantId,
+    actor: input.actor,
+    facts: input.facts,
+    rolesOnly: true,
+  })
+  // What asks for the password again is still offered: the write asks when it is made. A module
+  // that is off takes nothing from what the person holds: the screens' own rules answer for it.
+  const may = (key: VenueKey) =>
+    whyNot(key, { venueId: venue.id } as Where<VenueKey>).every(
+      (why) => why === 'sign_in_again' || why === 'module_off',
+    )
   return {
     ok: true,
     reader: {
@@ -213,6 +228,7 @@ export async function open(tx: ReadTx, input: ReadInput): Promise<Opened> {
         currency: venue.currency,
       },
       held,
+      may,
       device: grants.device === true,
       operator: input.actor.kind === 'operator',
       today: serviceDate(input.now ?? new Date(), venue.timezone, venue.serviceDayEndsAt),

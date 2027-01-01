@@ -1,8 +1,8 @@
 // The read side of the DJ's screen (ticket #526; D164, D168, D169, D171): the night's requests as
 // the booth reads them — the greetings ordered tonight, the awaiting-play set and the queue behind
 // the set — with the door and the night's arithmetic (waiting against played). Read-only on `withTenant`: nothing here writes, no POS and no payment provider is called
-// (rule 7), and the actor's grants decide whether anything is read at all (`songs.queue`): a role
-// without it is refused `permission_denied`, never shown an empty screen.
+// (rule 7), and the actor's grants decide whether anything is read at all (`songs.see`, which each of
+// the night's other permissions needs): a role without it is refused `permission_denied`, never shown an empty screen.
 //
 // Our own ids and public fields only (rule 3). A guest is a session hash and a chosen name at most
 // (D165): the hash never leaves this file. The Log is not read here.
@@ -23,7 +23,7 @@ import {
   withTenant,
 } from '@restro/db'
 import { and, asc, count, eq, inArray, isNull, or } from 'drizzle-orm'
-
+import type { VenueKey } from '../../access'
 import { type Opened, open, type Reader, type ReadInput } from '../night-read'
 import { type CardsStopped, hasPaymentAccount, readPayingNow } from '../paying-problem'
 import { type PaymentLook, readSongLooks } from '../payment-look'
@@ -41,6 +41,8 @@ export const MAX_QUEUE_ROWS = 100
 export interface SongAccess {
   readonly venue: Reader['venue']
   readonly permissions: readonly Permission[]
+  /** What they hold of the song requests' permissions (D212): what the screen offers. */
+  readonly keys: readonly VenueKey[]
   /** A shared device's own account: a person's PIN names who writes (D122 §7). */
   readonly device: boolean
   /** The venue's current service day (D45). */
@@ -112,20 +114,33 @@ export interface SongQueueRead {
   readonly cardsStopped: CardsStopped | null
 }
 
-/** Opens the DJ's screens: the actor must hold the song queue (D171). */
+/** What the DJ's screen does. Each needs `songs.see`, which opens it; the settings' permissions don't. */
+const QUEUE_KEYS: readonly VenueKey[] = [
+  'songs.see',
+  'songs.play',
+  'songs.refuse',
+  'songs.greeting',
+  'songs.door',
+  'songs.waiting_size',
+]
+const SONG_KEYS: readonly VenueKey[] = [...QUEUE_KEYS, 'songs.settings', 'songs.prices']
+
+/** Opens the DJ's screens: the actor must hold `songs.see` (D212). */
 async function openSongs(
   tx: ReadTx,
   input: ReadInput,
 ): Promise<Opened | { readonly ok: false; readonly code: SongReadRefusal }> {
   const opened = await open(tx, input)
   if (!opened.ok) return opened
-  if (!opened.reader.held.has('songs.queue')) return { ok: false, code: 'permission_denied' }
+  // Each of the night's other permissions needs `songs.see`, and the screen reads again with it.
+  if (!opened.reader.may('songs.see')) return { ok: false, code: 'permission_denied' }
   return opened
 }
 
 const accessOf = (reader: Reader): SongAccess => ({
   venue: reader.venue,
   permissions: [...reader.held],
+  keys: SONG_KEYS.filter((key) => reader.may(key)),
   device: reader.device,
   today: reader.today,
 })
@@ -350,7 +365,7 @@ export async function readSongQueue(
       queue: {
         access: accessOf(reader),
         requestsOn: settings?.requestsOn ?? false,
-        mayDoor: reader.held.has('ordering.pause'),
+        mayDoor: reader.may('songs.door'),
         requestsOpen: door?.requestsOpen ?? false,
         autoStopped: door?.requestsOpen !== true && door?.autoStoppedAt != null,
         awaitingSetSize: settings?.awaitingSetSize ?? 3,

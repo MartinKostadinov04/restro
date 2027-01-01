@@ -2,7 +2,6 @@
 // restro_app. Every server action takes arbitrary JSON, and JSON that holds the org's real ids under
 // the names the actions use: none may throw, or let a bad value reach the database. The guest API
 // takes mutated bodies and never answers a 5xx.
-import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 
 import type { DbPool } from '@restro/db'
@@ -10,6 +9,7 @@ import fc from 'fast-check'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { serverActions } from '../access-record/doors'
 import { getPool } from '../db'
 import { handleGuestAction, handleGuestState } from '../guest-api'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
@@ -23,28 +23,12 @@ vi.mock('next-intl/server', async () => (await import('./attack-session')).intlM
 vi.mock('@/server/jobs', async () => (await import('./attack-session')).jobsModule)
 vi.mock('@/server/log', async () => (await import('./attack-session')).logModule)
 
-/** Every `export async function` of every 'use server' file. */
-function serverActions(): readonly [string, string][] {
-  const root = path.resolve(__dirname, '../..')
-  const files: string[] = []
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const full = path.join(dir, name)
-      if (statSync(full).isDirectory()) walk(full)
-      else if (/\.tsx?$/.test(name) && !name.includes('.test.')) files.push(full)
-    }
-  }
-  walk(root)
-  const found: [string, string][] = []
-  for (const file of files) {
-    const text = readFileSync(file, 'utf8')
-    if (!/^\s*(\/\/.*\n\s*)*['"]use server['"]/.test(text)) continue
-    for (const match of text.matchAll(/^export async function (\w+)/gm)) {
-      if (match[1] !== undefined) found.push([file, match[1]])
-    }
-  }
-  return found
-}
+/** Just under how many actions there are (241), so that a way of finding them that loses some is seen. */
+const FLOOR = 235
+
+/** Every action of every 'use server' file, declared or wrapped, with the path to import it from. */
+const everyAction = (): readonly [string, string][] =>
+  serverActions().map(({ file, name }) => [path.resolve(__dirname, '../../..', file), name])
 
 /** Text a validator should refuse, with the ones that reach a query if it does not. */
 const hostileText = fc.constantFrom(
@@ -69,7 +53,7 @@ describe.skipIf(!hasDatabase)('fuzz (as restro_app)', () => {
   let owner: pg.Pool
   let app: DbPool
   let org: SeededOrg
-  const actions = serverActions()
+  const actions = everyAction()
 
   const dbErrors = () =>
     seen.errors.filter((line) => /Failed query|violates|invalid input|out of range/.test(line))
@@ -97,7 +81,7 @@ describe.skipIf(!hasDatabase)('fuzz (as restro_app)', () => {
   }, 120_000)
 
   it('finds the actions', () => {
-    expect(actions.length).toBeGreaterThan(100)
+    expect(actions.length).toBeGreaterThan(FLOOR)
   })
 
   describe('every server action', () => {

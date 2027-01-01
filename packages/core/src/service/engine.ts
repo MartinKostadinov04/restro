@@ -307,6 +307,10 @@ export async function executeCommand(
           actor: context.actor,
           signedInAt: context.signedInAt,
           now,
+          rolesOnly: true,
+          ...(reservationAction === null || keys === undefined
+            ? {}
+            : { movable: { venueId: venue.id, action: reservationAction, keys } }),
         })
         may = (key) => access.holds(key, { venueId: venue.id })
         const holds = (key: PermissionKey) =>

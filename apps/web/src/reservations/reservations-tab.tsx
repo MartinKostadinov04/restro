@@ -14,6 +14,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import {
   loadFloorPlan,
   loadGuestList,
+  loadReservationAccess,
   loadReservationNight,
   type RvScope,
 } from '@/server/reservations/load'
@@ -73,8 +74,14 @@ export async function ReservationsTab({
       </EmptyHeader>
     </Empty>
   )
-  const views: readonly ReservationViewName[] = RESERVATION_VIEW_NAMES
-  const open: ReservationViewName = isReservationView(view) && views.includes(view) ? view : 'list'
+  // Each view asks for its own permission; one the person may not open is not listed.
+  const access = await loadReservationAccess(scope)
+  if (!access.ok) return noAccess
+  const { bookingsSee, guestsSee } = access.frame.can
+  const views: readonly ReservationViewName[] = RESERVATION_VIEW_NAMES.filter((name) =>
+    name === 'guests' ? guestsSee : bookingsSee,
+  )
+  const open = isReservationView(view) && views.includes(view) ? view : (views[0] ?? 'list')
   // The mark of what the list and the plan read, made before they read it (#1203).
   const markNow = () =>
     drawnMark({

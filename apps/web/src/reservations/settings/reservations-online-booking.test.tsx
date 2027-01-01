@@ -36,7 +36,7 @@ function Card({
   view?: ReturnType<typeof makeReservationsView>
 }) {
   const runner = useSettingsRun('owner@example.com')
-  return <OnlineBookingCard view={view} runner={runner} enabled />
+  return <OnlineBookingCard view={view} runner={runner} />
 }
 
 describe('"Online booking"', () => {
