@@ -201,7 +201,7 @@ describe('step 2, from a POS: nothing is typed', () => {
 
   it('says what went wrong for the other refusals, and for a server action that throws', async () => {
     for (const [error, text] of [
-      ['not_allowed', 'Only an owner or admin can create a venue.'],
+      ['not_allowed', "Your role doesn't include this. Ask someone whose role does."],
       ['invalid', 'Check the name, the address and the languages, then try again.'],
       ['failed', "Restro couldn't create the venue. Nothing changed; try again."],
     ] as const) {
@@ -488,7 +488,7 @@ describe('creating by hand', () => {
 
   it('says what went wrong for the other refusals', async () => {
     for (const [error, text] of [
-      ['not_allowed', 'Only an owner or admin can create a venue.'],
+      ['not_allowed', "Your role doesn't include this. Ask someone whose role does."],
       ['invalid', 'Check the name, the address and the languages, then try again.'],
       ['failed', "Restro couldn't create the venue. Nothing changed; try again."],
     ] as const) {

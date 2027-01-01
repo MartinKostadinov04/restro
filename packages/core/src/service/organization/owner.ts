@@ -7,7 +7,7 @@ import { authMember, authUser, roleAssignments, sharedDevices, staffMembers } fr
 import { and, asc, eq, isNull } from 'drizzle-orm'
 
 import { newId } from '../../ids'
-import { isDeviceAccountEmail } from '../device-pairing'
+import { isDeviceAccountEmail } from '../device-account'
 import { endedAccounts, holdsOperatorGrant } from '../grants'
 import { hasOwnerWhoCanSignIn, ownersOf } from '../owners'
 import { accepted, refused, type ServiceResult } from '../results'

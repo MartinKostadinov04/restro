@@ -20,6 +20,9 @@
 import { logEntries, TABLE_TAGS } from '@restro/db'
 import { inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { orderingKeysOf } from '../apply/ordering-settings'
+import { payFirstKeyOf } from '../apply/pay-first-settings'
+import { payingKeysOf } from '../apply/paying-settings'
 
 import { idSchema } from '../ids'
 import { ORDER_EDIT_MAX_AGE_MS, ORDER_LIMITS } from '../table-order'
@@ -312,7 +315,7 @@ function rolesChange<T extends string, F extends z.ZodRawShape>(
   type: T,
   fields: F,
   handle: CommandHandler<z.infer<z.ZodObject<F & { type: z.ZodLiteral<T> }>>>,
-  more: Pick<CommandDefinition, 'venueLock' | 'proves'> = {},
+  more: Pick<CommandDefinition, 'venueLock' | 'proves' | 'asks' | 'asksOf'>,
 ) {
   return defineCommand({
     schema: z.strictObject({ type: z.literal(type), ...fields }),
@@ -325,6 +328,10 @@ function rolesChange<T extends string, F extends z.ZodRawShape>(
     handle,
   })
 }
+
+/** The keys a change asks for; one that changes nothing asks for `otherwise`, never for nothing. */
+const atLeast = <K>(keys: readonly K[], otherwise: K): readonly K[] =>
+  keys.length === 0 ? [otherwise] : keys
 
 /**
  * For a command that may end with somebody off the team: it also takes them off the alerts in
@@ -631,6 +638,8 @@ export const SERVICE_COMMANDS = {
     }),
     origins: ['staff'],
     permission: 'settings.guards',
+    // No change only checks the right.
+    asksOf: ({ changes }) => atLeast(orderingKeysOf(changes), 'venue.order_rules'),
     proves: { key: 'venue.order_rules', also: ['venue.hours'] },
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
     venueLock: 'update',
@@ -645,6 +654,7 @@ export const SERVICE_COMMANDS = {
     }),
     origins: ['staff'],
     permission: 'settings.alerts',
+    asksOf: ({ changes }) => atLeast(orderingKeysOf(changes), 'venue.telegram'),
     proves: { key: 'venue.alerts', also: ['venue.telegram'] },
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
     venueLock: 'update',
@@ -660,6 +670,7 @@ export const SERVICE_COMMANDS = {
     schema: ConnectSchema,
     origins: ['staff'],
     permission: CONNECT_PERMISSION,
+    asks: 'account.connect',
     freshSignIn: true,
     idempotency: 'by_nature',
     handle: connectAccount,
@@ -669,6 +680,7 @@ export const SERVICE_COMMANDS = {
     schema: ReturnSchema,
     origins: ['staff'],
     permission: CONNECT_PERMISSION,
+    asks: { action: 'account.return' },
     idempotency: 'by_nature',
     handle: returnFromProvider,
   }),
@@ -677,6 +689,7 @@ export const SERVICE_COMMANDS = {
     schema: DisconnectSchema,
     origins: ['staff'],
     permission: CONNECT_PERMISSION,
+    asks: 'account.connect',
     freshSignIn: true,
     idempotency: 'by_nature',
     handle: disconnectAccount,
@@ -687,6 +700,7 @@ export const SERVICE_COMMANDS = {
     schema: SetPayingSchema,
     origins: ['staff'],
     permission: CONNECT_PERMISSION,
+    asksOf: ({ changes }) => atLeast(payingKeysOf(changes), 'account.minimum'),
     proves: { key: 'account.minimum', also: ['account.legal'] },
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
     venueLock: 'update',
@@ -702,6 +716,7 @@ export const SERVICE_COMMANDS = {
     schema: SetPayFirstSchema,
     origins: ['staff'],
     permission: CONNECT_PERMISSION,
+    asksOf: ({ change }) => [payFirstKeyOf(change)],
     permissionOf: payFirstPermissionOf,
     proves: { key: 'account.pay_first' },
     provesOf: payFirstProofOf,
@@ -717,6 +732,7 @@ export const SERVICE_COMMANDS = {
     schema: TickCheckSchema,
     origins: ['staff'],
     permission: CONNECT_PERMISSION,
+    asks: 'account.connect',
     freshSignIn: true,
     idempotency: 'by_nature',
     handle: tickCheck,
@@ -726,6 +742,7 @@ export const SERVICE_COMMANDS = {
     'role.copy',
     { fromRoleId: RoleRefSchema, name: RoleNameSchema },
     copyRole,
+    { asks: 'roles.edit' },
   ),
   // A default role below the owner's is ticked and unticked here too (#366), named by its kind
   // when the venue has no row for it yet; its name stays as Restro ships it.
@@ -737,30 +754,44 @@ export const SERVICE_COMMANDS = {
       permissions: PermissionListSchema.optional(),
     },
     updateRole,
+    { asks: 'roles.edit' },
   ),
   /** Puts a default role back as Restro ships it (#366). */
-  'role.reset': rolesChange('role.reset', { roleId: RoleRefSchema }, resetRole),
-  'role.archive': rolesChange('role.archive', { roleId: idSchema('rl') }, archiveRole),
+  'role.reset': rolesChange('role.reset', { roleId: RoleRefSchema }, resetRole, {
+    asks: 'roles.edit',
+  }),
+  'role.archive': rolesChange('role.archive', { roleId: idSchema('rl') }, archiveRole, {
+    asks: 'roles.edit',
+  }),
   // #72: staff members and their assignment at this venue.
   'staff.add': rolesChange(
     'staff.add',
     { displayName: DisplayNameSchema, roleId: RoleRefSchema },
     addStaff,
+    { asks: 'people.edit' },
   ),
   'staff.rename': rolesChange(
     'staff.rename',
     { staffMemberId, displayName: DisplayNameSchema },
     renameStaff,
+    { asks: 'people.edit' },
   ),
   'staff.assign': rolesChange(
     'staff.assign',
     { staffMemberId, roleId: RoleRefSchema },
     assignStaff,
+    { asks: 'people.give_role' },
   ),
   // #1252: these two and `staff.link_account` also rewrite the alert recipients in
   // `venues.settings`, so they queue on the row.
-  'staff.unassign': rolesChange('staff.unassign', { staffMemberId }, unassignStaff, LEAVING),
-  'staff.archive': rolesChange('staff.archive', { staffMemberId }, archiveStaff, LEAVING),
+  'staff.unassign': rolesChange('staff.unassign', { staffMemberId }, unassignStaff, {
+    ...LEAVING,
+    asks: 'people.remove',
+  }),
+  'staff.archive': rolesChange('staff.archive', { staffMemberId }, archiveStaff, {
+    ...LEAVING,
+    asks: 'people.remove',
+  }),
   'staff.link_account': rolesChange(
     'staff.link_account',
     {
@@ -771,7 +802,7 @@ export const SERVICE_COMMANDS = {
         .nullable(),
     },
     linkStaffAccount,
-    LEAVING,
+    { ...LEAVING, asks: 'people.phone' },
   ),
   // #87: a person's Telegram id (who may press Done in the venue's group); the owner can only
   // unlink here (`null`). Only the worker's `telegram.link` sets an id, once the person pressed Start
@@ -780,14 +811,16 @@ export const SERVICE_COMMANDS = {
     'staff.link_telegram',
     { staffMemberId, telegramUserId: z.null() },
     linkStaffTelegram,
+    { asks: 'people.edit' },
   ),
   // #72: PINs. "New PIN" draws another; seeing PINs again is the worker's reveal endpoint, which
   // opens the sealed copies once this is accepted. Both need a fresh sign-in.
-  'pin.reset': rolesChange('pin.reset', { staffMemberId }, resetPin),
+  'pin.reset': rolesChange('pin.reset', { staffMemberId }, resetPin, { asks: 'people.pin' }),
   'pin.reveal': rolesChange(
     'pin.reveal',
     { staffMemberIds: z.array(staffMemberId).min(1).max(MAX_REVEALED_PINS) },
     revealPins,
+    { asks: 'people.pin' },
   ),
   // #72: shared devices (the signed-in session marks itself; revoking is done from another). A
   // staff-only account marks its own browser the bar tablet (RR-O35, Martin 11-06): it holds no
@@ -802,7 +835,9 @@ export const SERVICE_COMMANDS = {
     idempotency: 'by_nature',
     handle: markSharedDevice,
   }),
-  'device.revoke': rolesChange('device.revoke', { deviceId: idSchema('dv') }, revokeSharedDevice),
+  'device.revoke': rolesChange('device.revoke', { deviceId: idSchema('dv') }, revokeSharedDevice, {
+    asks: 'devices.remove',
+  }),
   // #311 (D153): a bar tablet paired with a one-time code from Settings › Team.
   ...DEVICE_PAIRING_COMMANDS,
 

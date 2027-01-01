@@ -142,6 +142,7 @@ const REFUSED_COMMANDS = [
   'archiveRoleAction',
   'markSharedDeviceAction',
   'cancelDeviceCodeAction',
+  'setDeviceRoleAction',
   'markPaymentTableAction',
   'linkTableAction',
   'removeGoneTablesAction',

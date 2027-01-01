@@ -102,6 +102,11 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
   const [fresh, setFresh] = useState<{ name: string; pin: string | null } | null>(null)
   const [search, setSearch] = useState('')
 
+  const may = (key: StaffView['may'][number]) => view.may.includes(key)
+  const givable = view.roles.filter((role) => role.givable)
+  const acts =
+    may('people.edit') || may('people.pin') || may('people.phone') || may('people.remove')
+  const changes = acts || may('people.give_role')
   const roleName = (ref: string) => view.roles.find((role) => role.ref === ref)?.name ?? ''
   const visible =
     view.people.length > SEARCH_FROM && search.trim() !== ''
@@ -179,7 +184,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
         <h3 id="staff-people" className="text-lg font-medium">
           {t('sf_people')}
         </h3>
-        {view.people.length > 0 ? (
+        {view.people.length > 0 && may('people.edit') ? (
           <Button
             variant="outline"
             size="sm"
@@ -197,9 +202,11 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
           <EmptyHeader>
             <EmptyDescription>{t('sf_empty', { venue: view.venueName })}</EmptyDescription>
           </EmptyHeader>
-          <EmptyContent>
-            <Button onClick={() => setAdding(true)}>{t('sf_add')}</Button>
-          </EmptyContent>
+          {may('people.edit') ? (
+            <EmptyContent>
+              <Button onClick={() => setAdding(true)}>{t('sf_add')}</Button>
+            </EmptyContent>
+          ) : null}
         </Empty>
       ) : (
         <>
@@ -219,37 +226,43 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
                 <li key={person.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
                   <div className="min-w-0 flex-1 basis-40">
                     <p className="break-words font-medium">{person.name}</p>
-                    {person.manageable ? (
+                    {person.manageable || !changes ? (
                       person.accountId === null ? null : (
                         <p className="text-xs text-muted-foreground">{t('sf_own_phone')}</p>
                       )
                     ) : (
-                      <p className="text-xs text-muted-foreground">
-                        {t('sf_cant_manage', { role: person.neededRole ?? roleName('owner') })}
-                      </p>
+                      <p className="text-xs text-muted-foreground">{t('sf_cant_manage')}</p>
                     )}
                   </div>
-                  {person.manageable ? (
-                    <>
-                      <Select
-                        value={person.roleRef}
-                        onValueChange={(ref) => changeRole(person, ref)}
-                        disabled={pending}
+                  {person.manageable && may('people.give_role') ? (
+                    <Select
+                      value={person.roleRef}
+                      onValueChange={(ref) => changeRole(person, ref)}
+                      disabled={pending}
+                    >
+                      <SelectTrigger
+                        className="w-44 max-w-full"
+                        aria-label={`${t('sf_role')}: ${person.name}`}
                       >
-                        <SelectTrigger
-                          className="w-44 max-w-full"
-                          aria-label={`${t('sf_role')}: ${person.name}`}
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {view.roles.map((role) => (
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {view.roles
+                          .filter((role) => role.givable || role.ref === person.roleRef)
+                          .map((role) => (
                             <SelectItem key={role.ref} value={role.ref}>
                               {role.name}
                             </SelectItem>
                           ))}
-                        </SelectContent>
-                      </Select>
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <span className="text-sm text-muted-foreground">
+                      {roleName(person.roleRef)}
+                    </span>
+                  )}
+                  {person.manageable && may('people.pin') ? (
+                    <>
                       <span
                         className="min-w-[4ch] font-mono tabular-nums"
                         data-testid={`pin-${person.id}`}
@@ -269,64 +282,70 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
                           {pin === undefined ? <EyeIcon aria-hidden /> : <EyeOffIcon aria-hidden />}
                         </Button>
                       ) : null}
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" aria-label={person.name}>
-                            <EllipsisIcon aria-hidden />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
+                    </>
+                  ) : null}
+                  {person.manageable && acts ? (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="icon" aria-label={person.name}>
+                          <EllipsisIcon aria-hidden />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {may('people.edit') ? (
                           <DropdownMenuItem onSelect={() => setAsk({ kind: 'rename', person })}>
                             {t('sf_rename')}
                           </DropdownMenuItem>
+                        ) : null}
+                        {may('people.pin') ? (
                           <DropdownMenuItem onSelect={() => newPin(person)}>
                             {t('sf_newpin')}
                           </DropdownMenuItem>
-                          {person.accountId === null ? (
-                            <DropdownMenuItem onSelect={() => setAsk({ kind: 'link', person })}>
-                              {t('sf_link')}
-                            </DropdownMenuItem>
-                          ) : (
-                            <DropdownMenuItem
-                              onSelect={() =>
-                                run(
-                                  () =>
-                                    linkAccountAction({
-                                      venueId: view.venueId,
-                                      staffMemberId: person.id,
-                                      userId: null,
-                                    }),
-                                  {
-                                    done: (answer) =>
-                                      answer.ok && answer.details.signIn === 'ended'
-                                        ? t('sf_unlinked', { name: person.name })
-                                        : t('st_saved'),
-                                    words: (error) => accountWords(error, person.name),
-                                  },
-                                )
-                              }
-                            >
-                              {t('sf_unlink')}
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem onSelect={() => removeHere(person)}>
-                            {t('sf_remove_here', { venue: view.venueName })}
+                        ) : null}
+                        {!may('people.phone') ? null : person.accountId === null ? (
+                          <DropdownMenuItem onSelect={() => setAsk({ kind: 'link', person })}>
+                            {t('sf_link')}
                           </DropdownMenuItem>
+                        ) : (
                           <DropdownMenuItem
-                            variant="destructive"
-                            onSelect={() => setAsk({ kind: 'forGood', person })}
+                            onSelect={() =>
+                              run(
+                                () =>
+                                  linkAccountAction({
+                                    venueId: view.venueId,
+                                    staffMemberId: person.id,
+                                    userId: null,
+                                  }),
+                                {
+                                  done: (answer) =>
+                                    answer.ok && answer.details.signIn === 'ended'
+                                      ? t('sf_unlinked', { name: person.name })
+                                      : t('st_saved'),
+                                  words: (error) => accountWords(error, person.name),
+                                },
+                              )
+                            }
                           >
-                            {t('sf_remove_all')}
+                            {t('sf_unlink')}
                           </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </>
-                  ) : (
-                    <span className="text-sm text-muted-foreground">
-                      {roleName(person.roleRef)}
-                    </span>
-                  )}
+                        )}
+                        {may('people.remove') ? (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem onSelect={() => removeHere(person)}>
+                              {t('sf_remove_here', { venue: view.venueName })}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onSelect={() => setAsk({ kind: 'forGood', person })}
+                            >
+                              {t('sf_remove_all')}
+                            </DropdownMenuItem>
+                          </>
+                        ) : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ) : null}
                 </li>
               )
             })}
@@ -348,22 +367,28 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
                     <p className="text-xs text-muted-foreground">{person.organizationRole}</p>
                   )}
                 </div>
-                <Select value="" onValueChange={(ref) => giveRole(person, ref)} disabled={pending}>
-                  <SelectTrigger
-                    className="w-44 max-w-full"
-                    aria-label={`${t('sf_role')}: ${person.name}`}
+                {may('people.give_role') ? (
+                  <Select
+                    value=""
+                    onValueChange={(ref) => giveRole(person, ref)}
+                    disabled={pending}
                   >
-                    <SelectValue placeholder={t('sf_role')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {view.roles.map((role) => (
-                      <SelectItem key={role.ref} value={role.ref}>
-                        {role.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {person.removable ? (
+                    <SelectTrigger
+                      className="w-44 max-w-full"
+                      aria-label={`${t('sf_role')}: ${person.name}`}
+                    >
+                      <SelectValue placeholder={t('sf_role')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {givable.map((role) => (
+                        <SelectItem key={role.ref} value={role.ref}>
+                          {role.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : null}
+                {person.removable && may('people.remove') ? (
                   <Button
                     variant="outline"
                     size="sm"
@@ -471,13 +496,16 @@ function AddPersonDialog({
   const t = useTranslations('ownerSettings')
   const { pending, run } = runner
   const [name, setName] = useState('')
-  const [role, setRole] = useState('staff')
+  const givable = view.roles.filter((candidate) => candidate.givable)
+  const preselected = (givable.find((candidate) => candidate.defaultKind === 'staff') ?? givable[0])
+    ?.ref
+  const [role, setRole] = useState(preselected ?? 'staff')
   useEffect(() => {
     if (open) {
       setName('')
-      setRole('staff')
+      setRole(preselected ?? 'staff')
     }
-  }, [open])
+  }, [open, preselected])
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -516,7 +544,7 @@ function AddPersonDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {view.roles.map((candidate) => (
+                {givable.map((candidate) => (
                   <SelectItem key={candidate.ref} value={candidate.ref}>
                     {candidate.name}
                   </SelectItem>

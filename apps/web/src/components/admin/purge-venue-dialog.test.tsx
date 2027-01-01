@@ -126,7 +126,7 @@ describe('the Delete permanently dialog', () => {
   })
 
   it.each([
-    ['not_allowed', 'Only an owner can delete a venue permanently.'],
+    ['not_allowed', "Your role doesn't include this. Ask someone whose role does."],
     ['invalid', 'This venue could not be found.'],
     ['not_deleted', 'This venue is not in the deleted venues. Delete it first.'],
     ['name_mismatch', 'The name does not match. Type it exactly as shown.'],

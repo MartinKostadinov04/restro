@@ -17,7 +17,6 @@ export async function StaffSection({
   sessionId,
   email,
   held,
-  role,
 }: {
   tenantId: string
   venue: Venue
@@ -25,8 +24,6 @@ export async function StaffSection({
   sessionId: string
   email: string
   held: Parameters<typeof loadStaffView>[0]['held']
-  /** The person's role in the organisation. */
-  role: string
 }) {
   const view = await loadStaffView({
     tenantId,
@@ -36,7 +33,6 @@ export async function StaffSection({
     sessionId,
     email,
     held,
-    role,
   })
   if (view === null) return <SectionFailed what="staff" />
   // The three default roles are stored under English names; the screen words them itself.
@@ -44,20 +40,18 @@ export async function StaffSection({
   const named = (name: string, kind: string | null) =>
     kind === 'staff' || kind === 'manager' || kind === 'owner' ? t(`sf_role_default.${kind}`) : name
   const roles = view.roles.map((role) => ({ ...role, name: named(role.name, role.defaultKind) }))
-  const neededRole = (name: string | null) =>
-    roles.find(
-      (role) =>
-        role.defaultKind !== null &&
-        view.roles.some((r) => r.name === name && r.defaultKind === role.defaultKind),
-    )?.name ?? name
+  const tabletRole = <Role extends { readonly name: string; readonly kind: string | null }>(
+    role: Role,
+  ): Role => ({ ...role, name: named(role.name, role.kind) })
   return (
     <StaffPanel
       view={{
         ...view,
         roles,
-        people: view.people.map((person) => ({
-          ...person,
-          neededRole: neededRole(person.neededRole),
+        tabletRoles: view.tabletRoles.map(tabletRole),
+        devices: view.devices.map((device) => ({
+          ...device,
+          role: device.role === null ? null : tabletRole(device.role),
         })),
       }}
     />
