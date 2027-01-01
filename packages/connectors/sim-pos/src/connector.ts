@@ -124,6 +124,8 @@ const ClosedBillItem = BillItem.extend({
   // closeProof matches only the references Restro sent.
   payments: z.array(z.object({ ref: z.string().nullable().optional() })).optional(),
 })
+/** What an article costs or an option adds, now (Q43): an option may take something off. */
+const PriceItem = z.object({ kind: z.enum(['article', 'option']), id: Id, price: SignedMoney })
 const RowItem = z.object({
   id: Id,
   article: Id,
@@ -365,6 +367,31 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
     return { complete: true, value: { table, currency, bills } }
   }
 
+  /** What the named articles and options cost now (Q43): an id the POS does not answer is a gap. */
+  const readCurrentPrices: ServiceConnector['readCurrentPrices'] = (ctx, asked) =>
+    within(ctx.timings.readTimeoutMs, async (signal) => {
+      const query = new URLSearchParams()
+      for (const item of asked.items) query.append('article', item.pos)
+      for (const option of asked.options) query.append('option', option.pos)
+      const listed = await list(paced(ctx), `/api/prices?${query}`, PriceItem, signal)
+      if (!listed.ok) return incomplete(listed.reason, listed.busy)
+      const of = (kind: 'article' | 'option') =>
+        new Map(listed.items.flatMap((p) => (p.kind === kind ? [[p.id, p.price] as const] : [])))
+      const [articles, options] = [of('article'), of('option')]
+      const items = asked.items.flatMap((item) => {
+        const priceMinor = articles.get(item.pos)
+        return priceMinor === undefined || priceMinor < 0 ? [] : [{ item, priceMinor }]
+      })
+      const adds = asked.options.flatMap((option) => {
+        const priceMinor = options.get(option.pos)
+        return priceMinor === undefined ? [] : [{ option, priceMinor }]
+      })
+      if (items.length !== asked.items.length || adds.length !== asked.options.length) {
+        return incomplete('the POS gave no price for everything asked')
+      }
+      return { complete: true, value: { items, options: adds } }
+    })
+
   /** The bill if it is among the table's closed ones (Q24), else null. */
   const readClosedBill: ServiceConnector['readClosedBill'] = (ctx, bill) =>
     within(ctx.timings.readTimeoutMs, async (signal) => {
@@ -483,6 +510,7 @@ export function createSimPosConnector(options: SimPosConnectorOptions): ServiceC
     capabilities,
     callsPerSecond: options.switches.rateLimit.perSecond,
     ...(capabilities.readClosedBills ? { readClosedBill } : {}),
+    ...(capabilities.currentPrices ? { readCurrentPrices } : {}),
     ...(capabilities.closeEmptyBill ? { closeEmptyBill } : {}),
     ...(capabilities.prepaymentReceipt ? { issuePrepaymentReceipt } : {}),
 

@@ -3,14 +3,43 @@
 // compares. Any difference, up or down, goes back to the guest before anything is written: what is
 // charged is always Restro's own price, never the one the phone sent.
 //
-// One comparison for every place a guest agrees to an item's price, and one for every place they
-// agree to a single amount (a song request, a greeting, a join, a booking's prepayment: #1480).
-// Pure: no I/O.
+// One comparison for every place a guest agrees to an item's price (at Send against Restro's newest
+// reading, and at the worker against what the POS says right before the order goes in: #1482), and
+// one for every place they agree to a single amount (a song request, a greeting, a join, a booking's
+// prepayment: #1480). Pure: no I/O.
 
 import type { NodeId } from '../ids'
 import { orderLineKey } from '../table-order'
 import { type PriceChange, refused, type ServiceResult } from './results'
 import { type SendMenu, unitPriceMinor } from './send-menu'
+import { type SentOrderLine, sentOrderLinesOf } from './sent-lines'
+
+/**
+ * The lines of a sent order whose price the POS gave anew, so it ended Not sent (#1482): what the
+ * guest is asked, old and new.
+ */
+export function newPricesOf(lines: readonly SentOrderLine[]): PriceChange[] {
+  return priceChangesOf(
+    lines.map((line) => ({ ...line, seenUnitMinor: line.unitMinor })),
+    (line) => line.newUnitMinor ?? null,
+  )
+}
+
+/**
+ * The stored lines with the price the POS gave, where it is not the one the guest saw (#1482): the
+ * guest is asked about old and new before they send again.
+ */
+export function markNewPrices(stored: unknown, changes: readonly PriceChange[]): SentOrderLine[] {
+  const newPrice = new Map(
+    changes.map((change) => [orderLineKey({ ...change, note: '' }), change.newMinor]),
+  )
+  return sentOrderLinesOf(stored).map((line) => {
+    const newUnitMinor = newPrice.get(orderLineKey({ ...line, note: '' }))
+    return newUnitMinor === undefined || newUnitMinor === line.unitMinor
+      ? line
+      : { ...line, newUnitMinor }
+  })
+}
 
 /** One line with the unit price the guest saw: its item's price plus its options', in minor units. */
 export interface SeenPriceLine {
@@ -20,15 +49,26 @@ export interface SeenPriceLine {
 }
 
 /**
- * Every line whose shown unit price is not the menu's own, in the lines' order; empty when the
- * guest saw every price right. An item with the same options is named once, however many lines of
- * it there are (two lines may differ only in their note). A line the menu can't price is left to
+ * Every line whose shown unit price is not the menu's own. A line the menu can't price is left to
  * the caller's own refusal (`priceSentLines`: `item_unavailable`).
  */
 export function changedPrices(menu: SendMenu, lines: readonly SeenPriceLine[]): PriceChange[] {
+  return priceChangesOf(lines, (line) => unitPriceMinor(menu, line))
+}
+
+/**
+ * Every line whose shown unit price is not `newUnit`'s, in the lines' order; empty when the guest
+ * saw every price right. An item with the same options is named once, however many lines of it
+ * there are (two lines may differ only in their note). `null` says the new price is not known: such
+ * a line is no change.
+ */
+export function priceChangesOf<Line extends SeenPriceLine>(
+  lines: readonly Line[],
+  newUnit: (line: Line) => number | null,
+): PriceChange[] {
   const changes = new Map<string, PriceChange>()
   for (const line of lines) {
-    const newMinor = unitPriceMinor(menu, line)
+    const newMinor = newUnit(line)
     if (newMinor === null || newMinor === line.seenUnitMinor) continue
     const key = orderLineKey({ ...line, note: '' })
     if (changes.has(key)) continue

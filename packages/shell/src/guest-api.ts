@@ -247,6 +247,14 @@ export const GuestTableShareSchema = z.strictObject(ShareFields)
 /** The share inside the state answer. */
 export type GuestTableShare = z.output<typeof GuestTableShareSchema>
 
+/** One item whose price is not the one the guest saw (D222): public ids and the two prices of one. */
+const PriceChangeSchema = z.strictObject({
+  itemId: idSchema('nd'),
+  optionIds: z.array(idSchema('nd')).max(SERVICE_LIMITS.options),
+  oldMinor: z.int().nonnegative(),
+  newMinor: z.int().nonnegative(),
+})
+
 /** The table's state as a phone may see it. */
 export const GuestTableStateSchema = z.strictObject({
   unchanged: z.literal(false),
@@ -388,6 +396,11 @@ export const GuestTableStateSchema = z.strictObject({
         sentClock: z.string().regex(/^\d{2}:\d{2}$/),
         /** A pay-first sent order on the POS whose card was not charged ("No receipt", #114). */
         unpaid: z.literal(true).optional(),
+        /**
+         * The prices the POS gave right before the order went in, where they were not the ones the
+         * guest saw (#1482, D222): the order ended Not sent and the phone asks about them.
+         */
+        priceChanges: z.array(PriceChangeSchema).max(SERVICE_LIMITS.lines).optional(),
       }),
     )
     .max(50),
@@ -593,14 +606,6 @@ export const GuestEventsAnswerSchema = z.strictObject({ recorded: z.int().nonneg
 
 /** What `POST /api/guest/events` answers. */
 export type GuestEventsAnswer = z.output<typeof GuestEventsAnswerSchema>
-
-/** One item of a Send refused for a changed price (D222): public ids and the two prices of one. */
-const PriceChangeSchema = z.strictObject({
-  itemId: idSchema('nd'),
-  optionIds: z.array(idSchema('nd')).max(SERVICE_LIMITS.options),
-  oldMinor: z.int().nonnegative(),
-  newMinor: z.int().nonnegative(),
-})
 
 /** A command's answer. */
 export const GuestCommandResultSchema = z.strictObject({

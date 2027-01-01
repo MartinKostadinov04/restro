@@ -606,7 +606,7 @@ export {
   PermissionSchema,
 } from './permissions'
 export { checkPinPepper, MIN_PIN_PEPPER_LENGTH } from './pins'
-export { changedPrices, type SeenPriceLine } from './price-check'
+export { changedPrices, priceChangesOf, type SeenPriceLine } from './price-check'
 export {
   type AccountVenue,
   markProviderNoticeHandled,
@@ -973,6 +973,7 @@ export {
   BEFORE_READ_TRIES,
   BUDGET_WAIT_MS,
   LEASE_MARGIN_MS,
+  PRICE_READ_LIMIT_MS,
   READ_BACK_EVERY_MS,
   type SlotLeaseSeconds,
   slotLeaseSeconds,

@@ -40,6 +40,10 @@
 // order Not sent (`item_unavailable`, its lines flagged and given back) before anything is sent,
 // and marks the item sold out. Elsewhere the POS's refusal that names a line does the same after
 // the add.
+// Prices (#1482, `current-prices.ts`): where the connector declares `currentPrices`, the POS is
+// asked what the lines cost now, beside the stock. A price the guest did not see settles the whole
+// order Not sent (`price_changed`, old and new kept on its lines) before anything is sent, and the
+// guest is asked. A read that gives no full answer stops nothing.
 
 import { randomUUID } from 'node:crypto'
 
@@ -72,6 +76,7 @@ import {
   BEFORE_READ_TRIES,
   type BreakerEvent,
   type FailureFields,
+  type PriceChange,
   READ_BACK_EVERY_MS,
   type SentOrderLine,
   sentOrderLinesOf,
@@ -105,6 +110,7 @@ import {
 import { type ConnectionBreakers, SHARED_BREAKERS } from './breaker'
 import { bounded, probeConnection } from './connection'
 import { failureOfError, readingFailure } from './connection-failure'
+import { pricesChangedAtPos } from './current-prices'
 import { connectionPaused, type InstanceBudgets, PosTurn, SHARED_BUDGETS } from './floor'
 import { noteStock, readAvailability } from './stock'
 import {
@@ -255,6 +261,7 @@ async function sendOne(
       readonly posBillRef?: string
       readonly matchedLines?: readonly string[]
       readonly outOfStock?: readonly string[]
+      readonly priceChanges?: readonly PriceChange[]
       readonly landingBasis?: LandingBasis
     } = {},
   ): Promise<Readonly<Record<string, unknown>> | null> =>
@@ -341,6 +348,19 @@ async function sendOne(
     const out = findings.filter((found) => !found.available).map((found) => found.itemId)
     if (out.length > 0) return outOfStock(out)
   }
+
+  // The current prices, where the POS can be asked (#1482). No full answer: go on.
+  const priceChanges = await pricesChangedAtPos({
+    connector: prepared.connector,
+    budget,
+    context,
+    lines: prepared.sentLines.flatMap((line, index) => {
+      const pos = prepared.lines[index]
+      return pos === undefined ? [] : [{ ...line, seenUnitMinor: line.unitMinor, pos }]
+    }),
+    log: env.log.child({ tableId: payload.tableId, sentOrderId }),
+  })
+  if (priceChanges.length > 0) return settle('not_sent', 'price_changed', { priceChanges })
 
   const readTable = async (): Promise<Reading<TableBills>> => {
     const started = clock()
