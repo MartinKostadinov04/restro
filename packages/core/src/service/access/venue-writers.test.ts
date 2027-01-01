@@ -204,6 +204,7 @@ const JOBS: readonly JobReason[] = [
   'upkeep',
   'publish',
   'telegram',
+  'purge',
 ]
 
 // It reads the types of the whole package: slow beside other test files.
