@@ -1,4 +1,4 @@
-// Each reservation and song command asks for its own permission (D212): a person who holds exactly
+// Each reservation command asks for its own permission (D212): a person who holds exactly
 // one is let through the commands of that one and refused every other, by `applyService` itself.
 // A command that gets past the check may still be refused for what it names (no such party): only
 // the permission answer is read. Skipped without a database.
@@ -13,7 +13,6 @@ import { addDaysToDay, serviceDate } from '../../service-day'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceCommand } from '../index'
-import { SONG_COMMANDS } from '../songs/commands'
 import { RESERVATION_COMMANDS } from './commands'
 
 const { publicKey } = generateKeyPairSync('x25519')
@@ -26,7 +25,6 @@ const startsAt = `${NIGHT}T21:00:00Z`
 
 const rv = newId('rv')
 const sp = newId('sp')
-const sq = newId('sq')
 
 /** One command of every kind a person sends, and the keys any one of which lets it through. */
 const ASKED: readonly (readonly [Record<string, unknown>, readonly PermissionKey[]])[] = [
@@ -68,13 +66,6 @@ const ASKED: readonly (readonly [Record<string, unknown>, readonly PermissionKey
   [{ type: 'block.save', serviceDate: NIGHT, startsAt, spotIds: [sp] }, ['bookings.block']],
   [{ type: 'night.end' }, ['bookings.end_night']],
   [{ type: 'reservation.deducted_at_pos', reservationId: rv }, ['booking_money.till']],
-  [
-    { type: 'songs.mark_not_played', songRequestId: sq, reason: 'not_in_library' },
-    ['songs.refuse', 'songs.greeting'],
-  ],
-  [{ type: 'songs.mark_played', songRequestId: sq }, ['songs.play', 'songs.greeting']],
-  [{ type: 'songs.set_awaiting_size', awaitingSetSize: 3 }, ['songs.waiting_size']],
-  [{ type: 'songs.open_door' }, ['songs.door']],
 ]
 
 describe.skipIf(!hasDatabase)('one fine permission at a time', () => {
@@ -84,7 +75,6 @@ describe.skipIf(!hasDatabase)('one fine permission at a time', () => {
 
   beforeAll(async () => {
     world = await openServiceWorld('fine-permissions')
-    await world.switchSongRequestsOn()
     for (const key of keys) {
       const userId = await world.addUser('member')
       const staffMemberId = await world.addStaff([], userId)
@@ -142,11 +132,10 @@ describe.skipIf(!hasDatabase)('one fine permission at a time', () => {
   })
 
   it('names what it asks on every command a person sends', () => {
-    const silent = Object.entries({ ...RESERVATION_COMMANDS, ...SONG_COMMANDS })
+    const silent = Object.entries(RESERVATION_COMMANDS)
       .filter(([, command]) => command.permission !== null)
       .filter(([, command]) => !('asks' in command) && !('asksOf' in command))
       .map(([type]) => type)
-    // Answering a guest's report of a song has no permission of its own in the list yet.
-    expect(silent).toEqual(['songs.reply_report'])
+    expect(silent).toEqual([])
   })
 })

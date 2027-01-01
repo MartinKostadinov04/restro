@@ -24,7 +24,6 @@ import { MUSIC_PROVIDER_KIND, searchMusic } from '@restro/youtube'
 import { and, eq, isNull } from 'drizzle-orm'
 import { headers } from 'next/headers'
 import { z } from 'zod'
-import { action } from '../server/action'
 import { getPool } from '../server/db'
 import { logInfo, logWarn } from '../server/log'
 import { spendSearchShare } from '../server/songs/search-share'
@@ -56,86 +55,81 @@ export type SongSearchRefusal = 'not_open'
  * The songs a guest may ask for. Answers a refusal rather than an empty list when the venue is not
  * taking requests, so the screen can tell the two apart.
  */
-export const searchSongsAction = action(
-  { public: 'A guest asks for songs from their phone, without an account.' },
-  async (
-    input: unknown,
-  ): Promise<
-    { ok: true; answer: SongSearchAnswer } | { ok: false; refusal: SongSearchRefusal }
-  > => {
-    const parsed = InputSchema.safeParse(input)
-    if (!parsed.success) return { ok: false, refusal: 'not_open' }
-    const pool = getPool()
-    const { organization, venue } = parsed.data
-    if (!(await requestsOpen(pool, organization, venue))) {
-      return { ok: false, refusal: 'not_open' }
-    }
+export async function searchSongsAction(
+  input: unknown,
+): Promise<{ ok: true; answer: SongSearchAnswer } | { ok: false; refusal: SongSearchRefusal }> {
+  const parsed = InputSchema.safeParse(input)
+  if (!parsed.success) return { ok: false, refusal: 'not_open' }
+  const pool = getPool()
+  const { organization, venue } = parsed.data
+  if (!(await requestsOpen(pool, organization, venue))) {
+    return { ok: false, refusal: 'not_open' }
+  }
 
-    const key = musicKey()
-    const jobId = `music-search-${randomUUID()}`
-    const now = new Date()
-    // Counted before anything else and on the attempt, not the success (#963): the brake has to
-    // count a search that goes on to fail, or machine-speed traffic that always fails costs nothing.
-    const networkAllowed = searchAllowed(await headers(), venue)
-    const answer = await searchSongs(
-      {
-        ourOwn: (query, limit) => catalogueMatches(pool, { query, limit }),
-        // Three limits in order, cheapest and most local first, so the one above never pays for the
-        // one below: this network's brake, then this venue's share of the day, then the platform's
-        // ration. A venue past its share therefore costs the platform nothing.
-        spend: async (): Promise<SpendState> => {
-          if (!networkAllowed) {
-            return { ok: false, spent: 0, ration: 0, why: 'too_many_searches' }
-          }
-          const share = await spendSearchShare(pool, {
-            tenantId: organization,
-            venueId: venue,
-            providerKind: MUSIC_PROVIDER_KIND,
-            now,
-            jobId,
-          })
-          if (!share.ok) {
-            logInfo('music_venue_share_spent', { venueId: venue, share: share.ration })
-            return share
-          }
-          // The platform's own unit last, and told whether this was the venue's first of the day:
-          // that is where the count of venues spending the day is kept, and the venue's share row is
-          // what knows (it has just been created or incremented). The row the share writes and the
-          // row the ration writes each have their one writer; this call is the only thing that knows
-          // both and it writes neither.
-          const state = await spendOneSearch(pool, {
-            now,
-            jobId,
-            providerKind: MUSIC_PROVIDER_KIND,
-            firstForVenue: share.created,
-          })
-          if (state.ok && state.spent >= WARN_AT_SPENT) {
-            logWarn('music_ration_running_out', { spent: state.spent, ration: state.ration })
-          }
-          return state
-        },
-        service:
-          key === null
-            ? null
-            : async (query) =>
-                searchMusic({ query, apiKey: key, country: GUEST_COUNTRY, pageToken: null }),
-        log: (level, fields, message) => {
-          const safe = Object.fromEntries(
-            Object.entries(fields).map(([name, value]) => [name, String(value)]),
-          )
-          if (level === 'warn') logWarn('music_search', { ...safe, message })
-          else logInfo('music_search', { ...safe, message })
-        },
+  const key = musicKey()
+  const jobId = `music-search-${randomUUID()}`
+  const now = new Date()
+  // Counted before anything else and on the attempt, not the success (#963): the brake has to
+  // count a search that goes on to fail, or machine-speed traffic that always fails costs nothing.
+  const networkAllowed = searchAllowed(await headers(), venue)
+  const answer = await searchSongs(
+    {
+      ourOwn: (query, limit) => catalogueMatches(pool, { query, limit }),
+      // Three limits in order, cheapest and most local first, so the one above never pays for the
+      // one below: this network's brake, then this venue's share of the day, then the platform's
+      // ration. A venue past its share therefore costs the platform nothing.
+      spend: async (): Promise<SpendState> => {
+        if (!networkAllowed) {
+          return { ok: false, spent: 0, ration: 0, why: 'too_many_searches' }
+        }
+        const share = await spendSearchShare(pool, {
+          tenantId: organization,
+          venueId: venue,
+          providerKind: MUSIC_PROVIDER_KIND,
+          now,
+          jobId,
+        })
+        if (!share.ok) {
+          logInfo('music_venue_share_spent', { venueId: venue, share: share.ration })
+          return share
+        }
+        // The platform's own unit last, and told whether this was the venue's first of the day:
+        // that is where the count of venues spending the day is kept, and the venue's share row is
+        // what knows (it has just been created or incremented). The row the share writes and the
+        // row the ration writes each have their one writer; this call is the only thing that knows
+        // both and it writes neither.
+        const state = await spendOneSearch(pool, {
+          now,
+          jobId,
+          providerKind: MUSIC_PROVIDER_KIND,
+          firstForVenue: share.created,
+        })
+        if (state.ok && state.spent >= WARN_AT_SPENT) {
+          logWarn('music_ration_running_out', { spent: state.spent, ration: state.ration })
+        }
+        return state
       },
-      { query: parsed.data.query, wider: parsed.data.wider },
-    )
-    if (answer.narrowed !== null) {
-      const spent = await searchesSpent(pool, { now, providerKind: MUSIC_PROVIDER_KIND })
-      logInfo('music_search_narrowed', { why: answer.narrowed, spent: spent.spent })
-    }
-    return { ok: true, answer }
-  },
-)
+      service:
+        key === null
+          ? null
+          : async (query) =>
+              searchMusic({ query, apiKey: key, country: GUEST_COUNTRY, pageToken: null }),
+      log: (level, fields, message) => {
+        const safe = Object.fromEntries(
+          Object.entries(fields).map(([name, value]) => [name, String(value)]),
+        )
+        if (level === 'warn') logWarn('music_search', { ...safe, message })
+        else logInfo('music_search', { ...safe, message })
+      },
+    },
+    { query: parsed.data.query, wider: parsed.data.wider },
+  )
+  if (answer.narrowed !== null) {
+    const spent = await searchesSpent(pool, { now, providerKind: MUSIC_PROVIDER_KIND })
+    logInfo('music_search_narrowed', { why: answer.narrowed, spent: spent.spent })
+  }
+  return { ok: true, answer }
+}
 
 /**
  * The country a guest's results are filtered for: the pilot's own, and the only one release 1

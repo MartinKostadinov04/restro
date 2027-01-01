@@ -6,21 +6,14 @@ import type { Venue } from '@restro/db'
 
 import { getPool } from '../db'
 
-/** The parts of the section, each changed with its own permission. */
-export interface SongSettingsMay {
-  readonly settings: boolean
-  readonly prices: boolean
-  readonly waitingSize: boolean
-}
-
 /** Everything the section draws. */
 export interface SongsSettingsView {
   readonly venueId: string
   readonly settings: SongSettingsView
   /** The venue's currency, for a price typed before any is saved. */
   readonly currency: string
-  /** Which parts the person may change, each by its own permission (D212). */
-  readonly may: SongSettingsMay
+  /** True when the person holds `settings.songs`: otherwise the section is read-only. */
+  readonly canChange: boolean
   /** The signed-in person's email, for the password again. */
   readonly email: string
 }
@@ -29,7 +22,7 @@ export interface SongsSettingsView {
 export async function loadSongsSettingsView(input: {
   readonly tenantId: string
   readonly venue: Venue
-  readonly may: SongSettingsMay
+  readonly canChange: boolean
   readonly email: string
 }): Promise<SongsSettingsView> {
   const settings = await readSongSettings(getPool(), input.tenantId, input.venue.id)
@@ -37,7 +30,7 @@ export async function loadSongsSettingsView(input: {
     venueId: input.venue.id,
     settings,
     currency: settings.prices?.currency ?? input.venue.currency,
-    may: input.may,
+    canChange: input.canChange,
     email: input.email,
   }
 }

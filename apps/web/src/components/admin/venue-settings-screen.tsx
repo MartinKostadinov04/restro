@@ -171,7 +171,12 @@ export function VenueSettingsScreen({
             ? {
                 songs: open('songs') ? (
                   <Suspense fallback={skeleton}>
-                    <SongsSection tenantId={organization.id} venue={venue} email={user.email} />
+                    <SongsSection
+                      tenantId={organization.id}
+                      venue={venue}
+                      canChange={held.includes('settings.songs')}
+                      email={user.email}
+                    />
                   </Suspense>
                 ) : (
                   skeleton

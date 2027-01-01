@@ -1,5 +1,5 @@
 // The read of the DJ's screen (#526), as the signed-in actor, shaped for the screen. Reads only:
-// the service read side refuses a role with no song permission, and no POS and no payment provider is
+// the service read side refuses a role without `songs.queue`, and no POS and no payment provider is
 // called (rule 7). Our ids and public fields only (rule 3): a guest is never more than the name he
 // chose to show.
 import {
@@ -46,19 +46,13 @@ export interface DjView {
   /** The venue runs song requests at all; where it does not, the door cannot be opened. */
   readonly requestsOn: boolean
   /**
-   * Whether this person may change that switch: they hold `songs.settings` and are on their own
+   * Whether this person may change that switch: they hold `settings.songs` and are on their own
    * sign-in (a shared device opens no settings). It only decides what is shown; the settings page
    * and its command check for themselves.
    */
   readonly mayChangeSetting: boolean
-  /** `songs.door`: without it the door is only read. */
+  /** The roles holding the ordering pause may work the door (D171); others only read it. */
   readonly mayDoor: boolean
-  /** `songs.play`: mark a song played. */
-  readonly mayPlay: boolean
-  /** `songs.refuse`: a song "didn't play". */
-  readonly mayRefuse: boolean
-  /** `songs.greeting`: both taps on a greeting. */
-  readonly mayGreet: boolean
   readonly requestsOpen: boolean
   readonly autoStopped: boolean
   readonly awaitingSetSize: number
@@ -103,11 +97,8 @@ export function djViewOf(read: SongQueueRead, source: string | null = null): DjV
           }),
         }),
     requestsOn: read.requestsOn,
-    mayChangeSetting: !read.access.device && read.access.keys.includes('songs.settings'),
+    mayChangeSetting: !read.access.device && read.access.permissions.includes('settings.songs'),
     mayDoor: read.mayDoor,
-    mayPlay: read.access.keys.includes('songs.play'),
-    mayRefuse: read.access.keys.includes('songs.refuse'),
-    mayGreet: read.access.keys.includes('songs.greeting'),
     requestsOpen: read.requestsOpen,
     autoStopped: read.autoStopped,
     awaitingSetSize: read.awaitingSetSize,

@@ -57,9 +57,6 @@ const withSong = (songRequestId: string, title: string) => ({
 const VIEW: DjView = {
   requestsOn: true,
   mayDoor: true,
-  mayPlay: true,
-  mayRefuse: true,
-  mayGreet: true,
   mayChangeSetting: false,
   requestsOpen: true,
   autoStopped: false,
@@ -554,7 +551,7 @@ describe('the DJ’s screen: song requests switched off', () => {
   it('tells anyone else who can switch it on, with no link', () => {
     renderWithIntl(<DjScreen venueId={VENUE} initial={OFF} />)
     expect(banner().textContent).toBe(
-      'Song requests are switched off. Someone whose role includes the song settings can switch on “Take song requests” in Song request settings.',
+      'Song requests are switched off. An owner or admin can switch on “Take song requests” in Song request settings.',
     )
     expect(within(banner()).queryByRole('link')).toBeNull()
   })
@@ -567,7 +564,7 @@ describe('the DJ’s screen: song requests switched off', () => {
     ],
     [
       false,
-      'Заявките за песни са изключени. Човек, чиято роля включва настройките за песните, може да включи „Приемай заявки за песни“ в „Настройки на заявките за песни“.',
+      'Заявките за песни са изключени. Собственик или администратор може да включи „Приемай заявки за песни“ в „Настройки на заявките за песни“.',
       '',
     ],
   ])('says it in Bulgarian (may change: %s)', (mayChangeSetting, text, link) => {

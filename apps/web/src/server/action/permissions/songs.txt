@@ -1,10 +1,4 @@
-clearSongPricesAction | songs.prices | src/server/settings/songs-actions.ts
-markNotPlayedAction | songs.refuse or songs.greeting | src/server/songs/actions.ts
-markPlayedAction | songs.play or songs.greeting | src/server/songs/actions.ts
-saveSongPricesAction | songs.prices | src/server/settings/songs-actions.ts
-saveSongSetSizeAction | songs.waiting_size | src/server/settings/songs-actions.ts
+markNotPlayedAction | songs.refuse | src/server/songs/actions.ts
+markPlayedAction | songs.play | src/server/songs/actions.ts
 saveSongSettingsAction | songs.settings | src/server/settings/songs-actions.ts
-searchSongsAction | anybody: A guest asks for songs from their phone, without an account. | src/music/actions.ts
-setDoorAction | songs.door | src/server/songs/actions.ts
-songQueueAction | songs.see | src/server/songs/actions.ts
-undoMarkAction | songs.play or songs.greeting | src/server/songs/actions.ts
+undoMarkAction | songs.play | src/server/songs/actions.ts

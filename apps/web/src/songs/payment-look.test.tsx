@@ -43,9 +43,6 @@ const OPEN = { looks: [{ look: 'open', provider: 'Stripe' }] } as const
 const VIEW: DjView = {
   requestsOn: true,
   mayDoor: true,
-  mayPlay: true,
-  mayRefuse: true,
-  mayGreet: true,
   mayChangeSetting: false,
   requestsOpen: true,
   autoStopped: false,

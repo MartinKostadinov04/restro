@@ -42,10 +42,6 @@ export interface CardActions {
   readonly venueId: string
   /** Whether a write for this request is still running: its buttons wait. */
   readonly waiting: (id: string) => boolean
-  /** Whether this person may mark this request played (a greeting: read out). */
-  readonly mayPlay: (request: DjRequest) => boolean
-  /** Whether they may answer it "didn't play" (a greeting: won't read). */
-  readonly mayRefuse: (request: DjRequest) => boolean
   readonly played: (request: DjRequest) => void
   readonly notPlayed: (request: DjRequest, reason: DjReason) => void
 }
@@ -117,54 +113,47 @@ function PlayedAndNot({
 }) {
   const t = useTranslations('songs')
   const waiting = actions.waiting(request.id)
-  const play = actions.mayPlay(request)
-  const refuse = actions.mayRefuse(request)
-  if (!play && !refuse) return null
   return (
     <div className="flex flex-wrap gap-2">
-      {play ? (
-        <Button
-          type="button"
-          className={`${WRAPS} min-w-32 flex-1 text-base`}
-          disabled={waiting}
-          {...(playedAria === undefined ? {} : { 'aria-label': playedAria })}
-          {...(describedBy === undefined ? {} : { 'aria-describedby': describedBy })}
-          data-testid="card-played"
-          onClick={() => actions.played(request)}
-        >
-          {playedLabel}
-        </Button>
-      ) : null}
-      {refuse ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              className={`${WRAPS} min-w-32 flex-1 text-base`}
-              disabled={waiting}
-              aria-label={notAria}
-              {...(describedBy === undefined ? {} : { 'aria-describedby': describedBy })}
-              data-testid="card-not-played"
+      <Button
+        type="button"
+        className={`${WRAPS} min-w-32 flex-1 text-base`}
+        disabled={waiting}
+        {...(playedAria === undefined ? {} : { 'aria-label': playedAria })}
+        {...(describedBy === undefined ? {} : { 'aria-describedby': describedBy })}
+        data-testid="card-played"
+        onClick={() => actions.played(request)}
+      >
+        {playedLabel}
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            className={`${WRAPS} min-w-32 flex-1 text-base`}
+            disabled={waiting}
+            aria-label={notAria}
+            {...(describedBy === undefined ? {} : { 'aria-describedby': describedBy })}
+            data-testid="card-not-played"
+          >
+            {notLabel}
+            <ChevronDownIcon aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-56">
+          {reasons.map((reason) => (
+            <DropdownMenuItem
+              key={reason}
+              className="min-h-12 text-base"
+              data-testid={`reason-${reason}`}
+              onSelect={() => actions.notPlayed(request, reason)}
             >
-              {notLabel}
-              <ChevronDownIcon aria-hidden />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-56">
-            {reasons.map((reason) => (
-              <DropdownMenuItem
-                key={reason}
-                className="min-h-12 text-base"
-                data-testid={`reason-${reason}`}
-                onSelect={() => actions.notPlayed(request, reason)}
-              >
-                {t(`reasons.${reason}`)}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : null}
+              {t(`reasons.${reason}`)}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   )
 }
@@ -277,32 +266,30 @@ export function QueueRow({
         <Meta request={request} />
         <Looks request={request} />
       </div>
-      {actions.mayPlay(request) ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-11 shrink-0"
-              disabled={actions.waiting(request.id)}
-              aria-label={t('queue.actions', { song: name })}
-              data-testid="queue-menu"
-            >
-              <MoreHorizontalIcon aria-hidden />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-56">
-            <DropdownMenuItem
-              className="min-h-12 text-base"
-              data-testid="queue-mark-played"
-              onSelect={() => actions.played(request)}
-            >
-              {t('queue.markPlayed')}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : null}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-11 shrink-0"
+            disabled={actions.waiting(request.id)}
+            aria-label={t('queue.actions', { song: name })}
+            data-testid="queue-menu"
+          >
+            <MoreHorizontalIcon aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-56">
+          <DropdownMenuItem
+            className="min-h-12 text-base"
+            data-testid="queue-mark-played"
+            onSelect={() => actions.played(request)}
+          >
+            {t('queue.markPlayed')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </li>
   )
 }
