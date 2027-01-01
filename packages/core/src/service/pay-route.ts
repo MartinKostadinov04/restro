@@ -91,6 +91,7 @@ import {
   PAYMENT_STUCK_KIND,
   PAYMENT_UNCONFIRMED_KIND,
   PREPAYMENT_DEDUCTION_UNPROVEN_KIND,
+  ruleOf,
 } from './alert-rules'
 import { anyCaptureUnanswered } from './capture-state'
 import { ACCESS_REFUSED_REASON } from './capture-stop-rule'
@@ -526,7 +527,8 @@ function saidOf(
 
 /**
  * Raises the alert in place of one of its kind that is still open, which is closed: what the open one
- * says about the payment, its amounts or its words, is no longer so (#1290).
+ * says about the payment, its amounts or its words, is no longer so (#1290). Nothing is over by it, so
+ * a kind whose end is told (`resolvedNotice`) closes quietly here.
  */
 export async function raiseInstead(
   stx: ServiceTx,
@@ -536,7 +538,9 @@ export async function raiseInstead(
   more: Readonly<Record<string, string | number | boolean>> = {},
 ): Promise<void> {
   const earlier = locked.alerts.get(kind)
-  if (earlier !== undefined && earlier.doneAt === null) await closePaymentAlert(stx, earlier.id)
+  if (earlier !== undefined && earlier.doneAt === null) {
+    await closePaymentAlert(stx, earlier.id, ruleOf(kind, 'venue').resolvedNotice === true)
+  }
   const others = new Map([...locked.alerts].filter(([other]) => other !== kind))
   await raise(stx, { ...locked, alerts: others }, kind, permission, more)
 }
@@ -2087,11 +2091,26 @@ async function lastAnswer(stx: ServiceTx, id: string): Promise<string | null> {
 // ---------------------------------------------------------------------------------------------
 // Recovery (#112)
 
+/** The code an alert was raised with; its row is locked with the payment's (`lockRoute`). */
+async function alertCode(stx: ServiceTx, id: string): Promise<unknown> {
+  const [row] = await stx.tx
+    .select({ details: alerts.details })
+    .from(alerts)
+    .where(eq(alerts.id, id))
+  return row?.details.code
+}
+
 /**
  * `payment.release_refused`: the provider refused to release a cancelled payment. It stays
  * `cancelling`, and the owners and Restro's team are told once. A hold that stood is read back by the
  * worker until the provider drops it (`payment.expired`); a card form still open is cancelled again
  * until that lands (`payment.settle`, #1215). Either end closes the alert.
+ *
+ * `already_captured` says the card was charged after all, by hand at the provider, and Restro sends
+ * no refund for it. So an open `payment_check_failed` of the payment, which says that no card was
+ * charged and the guests can pay again, closes as this one stands (#1516). One told before for
+ * another reason says that the card was not charged, so a new one takes its place. Any other code
+ * leaves the alert told before as it is.
  */
 export function paymentReleaseRefused() {
   return defineCommand({
@@ -2105,17 +2124,26 @@ export function paymentReleaseRefused() {
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
-        alertKinds: [PAYMENT_RELEASE_REFUSED_KIND],
+        alertKinds: [PAYMENT_RELEASE_REFUSED_KIND, PAYMENT_CHECK_FAILED_KIND],
       })
       if (refusedLock(locked)) return locked
       const { payment } = locked
       if (payment.state !== 'cancelling') return at(payment, payment.state, false)
-      if (locked.alerts.has(PAYMENT_RELEASE_REFUSED_KIND)) return at(payment, payment.state, false)
+      const told = locked.alerts.get(PAYMENT_RELEASE_REFUSED_KIND)
+      const stopped = locked.alerts.get(PAYMENT_CHECK_FAILED_KIND)
+      // Never where the alert about the release is done already: then neither would be open.
+      const stands = told === undefined || told.doneAt === null
+      const charged = command.code === 'already_captured' && stands
+      const closes = charged && stopped?.doneAt === null
+      if (closes) await closePaymentAlert(stx, stopped.id)
+      const replaces =
+        charged && told !== undefined && (await alertCode(stx, told.id)) !== command.code
+      if (told !== undefined && !replaces) return at(payment, payment.state, closes)
       // The refusal's code picks the words: `already_captured` means the card was charged.
-      await raise(stx, locked, PAYMENT_RELEASE_REFUSED_KIND, 'money.follow_up', {
-        code: command.code,
-      })
-      await logPayment(stx, payment, payment.state, 'release_refused', { code: command.code })
+      const more = { code: command.code }
+      await raiseInstead(stx, locked, PAYMENT_RELEASE_REFUSED_KIND, 'money.follow_up', more)
+      // One in place of another is in the Log with its code already (`alert.raised`).
+      if (!replaces) await logPayment(stx, payment, payment.state, 'release_refused', more)
       return at(payment, payment.state, true)
     },
   })

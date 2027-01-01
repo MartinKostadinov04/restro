@@ -595,6 +595,38 @@ describe('a payment Restro stopped because the provider refused its access (#129
   })
 })
 
+describe('a payment Restro stopped after a card was charged (#1516)', () => {
+  const words = {
+    en: {
+      title: 'Table 7: a card payment was stopped before closing',
+      body: 'The bill changed, its payment table was busy or a card was refused, so it stopped before it closed. At least one card was already charged. Restro sends a full refund to each charged card.',
+    },
+    bg: {
+      title: 'Маса 7: плащане с карта е спряно преди приключване',
+      body: 'Сметката се промени, масата ѝ за плащане беше заета или някоя карта беше отказана, затова плащането спря преди приключване. Поне една карта вече е таксувана. За всяка таксувана карта Restro изпраща връщане на цялата сума.',
+    },
+  }
+
+  it.each([
+    ['en', {}],
+    ['bg', {}],
+    ['en', { reason: 'access_refused' }],
+    ['bg', { reason: 'access_refused' }],
+    ['en', { reason: 'access_removed' }],
+    ['bg', { reason: 'access_removed' }],
+  ] as const)('says so, whatever stopped it (%s, %o)', (locale, details) => {
+    const alert = { kind: 'payment_check_failed', details, cardCharged: true }
+    expect(alertMessage(alert, withProvider(locale), 'new')).toEqual(words[locale])
+  })
+
+  it('keeps the words of a removed account where no card was charged', () => {
+    const removed = { kind: 'payment_check_failed', details: { reason: 'access_removed' } }
+    expect(alertMessage(removed, withProvider('en'), 'new')).toEqual(
+      alertMessage({ kind: 'payment_check_failed', details: {} }, withProvider('en'), 'new'),
+    )
+  })
+})
+
 describe('a card payment that failed where "a closed bill" or "not charged" is not true (#1290)', () => {
   const message = (details: Record<string, unknown>, locale: AlertLocale) =>
     alertMessage({ kind: 'payment_capture_failed', details }, withProvider(locale), 'new')

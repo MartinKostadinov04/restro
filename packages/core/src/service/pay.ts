@@ -323,11 +323,19 @@ async function lockOpenAlert(stx: ServiceTx, kind: string, id: string): Promise<
   return alert?.id ?? null
 }
 
-/** Closes an alert about a payment by itself: what it told of is over. The caller locked it. */
-export async function closePaymentAlert(stx: ServiceTx, id: string): Promise<void> {
+/**
+ * Closes an alert about a payment by itself: what it told of is over. The caller locked it. Closed
+ * `quietly`, nobody is told that it is over (`quietReceivers`).
+ */
+export async function closePaymentAlert(
+  stx: ServiceTx,
+  id: string,
+  quietly = false,
+): Promise<void> {
   await stx.tx
     .update(alerts)
     .set({
+      ...(quietly ? { details: sql`${alerts.details} || '{"closedQuietly": true}'::jsonb` } : {}),
       doneAt: sql`now()`,
       doneBy: stx.provenance.actor,
       via: stx.via,
