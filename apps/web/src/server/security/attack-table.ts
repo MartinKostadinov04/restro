@@ -368,7 +368,7 @@ export const ATTACKS: readonly Attack[] = [
     action: 'translateHeadingAction',
     call: (v) => {
       return headings.translateHeadingAction({
-        venueId: v.venues[1].id,
+        venueId: v.venues[0].id,
         words: v.heading,
         texts: { en_US: 'attack' },
       })
