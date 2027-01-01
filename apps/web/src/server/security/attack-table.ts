@@ -9,6 +9,7 @@ import { DEFAULT_DESIGN, newId, styleValuesOf } from '@restro/core'
 
 import * as composer from '@/composer/actions'
 import * as attributes from '@/composer/attribute-actions'
+import * as headings from '@/composer/heading-actions'
 import * as paymentMode from '@/composer/payment-mode-actions'
 import * as soldOut from '@/composer/sold-out-actions'
 import * as tags from '@/composer/tag-actions'
@@ -361,6 +362,16 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) => {
       const x = v.venues[0]
       return attributes.moveAttributeAction({ venueId: x.id, key: x.attribute, beforeKey: null })
+    },
+  },
+  {
+    action: 'translateHeadingAction',
+    call: (v) => {
+      return headings.translateHeadingAction({
+        venueId: v.venues[0].id,
+        words: v.heading,
+        texts: { en_US: 'attack' },
+      })
     },
   },
   {
@@ -2525,6 +2536,15 @@ export const MIXED: readonly Attack[] = [
         beforeKey: v.venues[0].attribute,
       })
     },
+  },
+  {
+    action: 'translateHeadingAction',
+    call: (v, a) =>
+      headings.translateHeadingAction({
+        venueId: a.venues[0].id,
+        words: v.heading,
+        texts: { en_US: 'attack' },
+      }),
   },
   {
     action: 'saveItemAction',

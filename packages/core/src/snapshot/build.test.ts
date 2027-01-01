@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { type AttributeKey, isPublishedAttribute, venueTemplate } from '../attributes'
-import type { AssetId, TagId } from '../ids'
+import type { AssetId, NodeId, TagId } from '../ids'
+import type { LocalizedText } from '../locales'
 import { resolve } from '../resolve'
 import { CONTEXT, DocBuilder, eur, nd, ROOT, testId, VENUE, VENUE_ID } from '../resolve/fixtures'
 import type { ResolveContext } from '../resolve/types'
@@ -16,7 +17,12 @@ import {
   snapshotContentHash,
 } from './build'
 import { SnapshotError } from './errors'
-import { assertSnapshotSafe, attributeTexts, collectForbiddenValues } from './leak-guard'
+import {
+  assertSnapshotSafe,
+  attributeTexts,
+  collectForbiddenValues,
+  headingTexts,
+} from './leak-guard'
 import { buildLiveOverlay } from './overlay'
 import { LiveOverlaySchema, MenuSnapshotSchema, menuSnapshotJsonSchema } from './schema'
 
@@ -635,6 +641,73 @@ describe('the guard and a venue’s attributes (#1447)', () => {
         file.items[NEGRONI].description = { bg_BG: 'Чужда бележка' }
       }),
     ).toEqual(['staff_only'])
+  })
+})
+
+describe('the guard and the venue’s translations of option headings (#1447)', () => {
+  const GROUP = nd('bread')
+  const OTHER = nd('sauce')
+  const SECRET = 'tenants/tn_x/as_y/original.jpg'
+  const name = { bg_BG: 'Избери си хляб', en_US: '2019' }
+
+  /** What the guard says of a file with two groups, the first translated as `fills` say. */
+  function guard(
+    poke: (file: Poke) => void = () => {},
+    fills: ReadonlyMap<NodeId, LocalizedText> = new Map([[GROUP, { en_US: '2019' }]]),
+  ): unknown {
+    const builder = barMenu()
+    const file = structuredClone(snapshotOf(builder)) as unknown as Poke
+    const option = nd('option')
+    const second = nd('option2')
+    file.modifier_groups = {
+      [GROUP]: { name: { ...name }, min: 0, max: 1, options: [option] },
+      [OTHER]: { name: { bg_BG: 'Сос' }, min: 0, max: 1, options: [second] },
+    }
+    for (const id of [option, second])
+      file.options[id] = { name: { bg_BG: 'Да' }, price_delta: null }
+    file.items[MERLOT].modifier_groups = [GROUP, OTHER]
+    poke(file)
+    const forbidden = collectForbiddenValues({
+      ...{ template: VENUE_MENU_TEMPLATE, doc: builder.build() },
+      ...{ externalIds: ['2019', '88'], backendOnly: [SECRET], publicStrings: ['2019'] },
+    })
+    try {
+      assertSnapshotSafe(file, forbidden, { headings: headingTexts(fills, [SECRET]) })
+    } catch (error) {
+      return (error as SnapshotError).problems.map(({ code }) => code)
+    }
+    return 'passed'
+  }
+
+  it('a translation may read like a POS id, in the name of its group and its language', () => {
+    expect(guard()).toBe('passed')
+  })
+
+  it('the same text is refused everywhere else, and with no translation', () => {
+    const elsewhere = [
+      guard((file) => {
+        file.modifier_groups[OTHER].name.en_US = '2019'
+      }),
+      guard((file) => {
+        file.modifier_groups[GROUP].name.bg_BG = '2019'
+      }),
+      guard((file) => {
+        file.options[nd('option')].name.en_US = '2019'
+      }),
+      guard((file) => {
+        file.items[MERLOT].description = { en_US: '2019' }
+      }),
+      guard(undefined, new Map()),
+    ]
+    expect(elsewhere).toEqual(elsewhere.map(() => ['external_id']))
+  })
+
+  it('another POS id in the translation’s place is refused, and a backend text always', () => {
+    const put = (text: string) => (file: Poke) => {
+      file.modifier_groups[GROUP].name.en_US = text
+    }
+    expect(guard(put('88'))).toEqual(['external_id'])
+    expect(guard(put(SECRET), new Map([[GROUP, { en_US: SECRET }]]))).toEqual(['backend_only'])
   })
 })
 

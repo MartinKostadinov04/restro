@@ -9,7 +9,7 @@ import {
   VENUE_MENU_TEMPLATE,
   venueLanguages,
 } from '@restro/core'
-import { attributesWaiting, listAttributes, listTags } from '@restro/core/apply'
+import { attributesWaiting, listAttributes, listOptionHeadings, listTags } from '@restro/core/apply'
 import type { Venue } from '@restro/db'
 import { getLocale, getTranslations } from 'next-intl/server'
 
@@ -19,6 +19,7 @@ import { getPool } from '@/server/db'
 import { loadTillLabels, tillLabelOf } from '@/server/till-label'
 
 import { type AttributeRow, buildAttributeRows } from './attributes-data'
+import { buildHeadingRows, type HeadingRow } from './headings-data'
 import { studioDocument, studioMenus } from './studio-reads'
 import { buildTagsData, type TagsData } from './tags-data'
 import { buildComposerView } from './view-model'
@@ -31,6 +32,8 @@ export async function loadTagsData(
   data: TagsData
   /** The venue's attributes, which stand under its tags (#1447). */
   attributes: readonly AttributeRow[]
+  /** The headings of options its POS sends, which stand under those. */
+  headings: { readonly source: string; readonly rows: readonly HeadingRow[] }
   menuId: NodeId | null
   locales: readonly Locale[]
   /** The ones guests see: a tag without a name in one of them is hidden there (D220). */
@@ -38,12 +41,13 @@ export async function loadTagsData(
 }> {
   const pool = getPool()
   const see = await menuToShow(venue.id)
-  const [{ menus, current }, tags, attributes, waiting, tillLabels, uiLocale, t] =
+  const [{ menus, current }, tags, attributes, waiting, translations, tillLabels, uiLocale, t] =
     await Promise.all([
       studioMenus(see, requested),
       listTags(pool, see, { includeArchived: true }),
       listAttributes(pool, see),
       attributesWaiting(pool, see),
+      listOptionHeadings(pool, see),
       loadTillLabels(pool, tenantId),
       getLocale(),
       getTranslations('composer'),
@@ -63,6 +67,7 @@ export async function loadTagsData(
       })
       return {
         doc,
+        resolved,
         name: menu.name ?? venue.name,
         view: buildComposerView({
           doc,
@@ -97,6 +102,10 @@ export async function loadTagsData(
       listed,
       waiting,
     ),
+    headings: {
+      source: views.map(({ doc }) => tillLabelOf(doc.links, tillLabels)).find(Boolean) ?? '',
+      rows: buildHeadingRows(views, translations, listed, locales),
+    },
     menuId: (current?.id as NodeId | undefined) ?? null,
     locales,
     shownLocales,

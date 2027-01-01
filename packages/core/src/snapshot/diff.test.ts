@@ -90,6 +90,28 @@ describe('diffSnapshots', () => {
     expect(diff.otherChanged).toEqual([])
   })
 
+  it('a heading or an option changed is a change of each item that has it', () => {
+    const extras = nd('extras')
+    const olive = nd('olive')
+    const withExtras = (heading: string, option: string) =>
+      snapshotOf(
+        bar((b) => {
+          b.node(extras, 'modifier_group', NEGRONI).node(olive, 'option', extras)
+          b.set(extras, 'name', 'manual', { bg_BG: heading })
+          b.set(extras, 'min', 'manual', 0)
+          b.set(extras, 'max', 'manual', 1)
+          b.set(olive, 'name', 'manual', { bg_BG: option })
+        }),
+      )
+    const before = withExtras('Добавки', 'Маслина')
+    expect(Object.keys(before.modifier_groups)).toEqual([extras])
+    for (const next of [withExtras('Екстри', 'Маслина'), withExtras('Добавки', 'Портокал')]) {
+      const diff = diffSnapshots(before, next)
+      expect(diff).toMatchObject({ total: 1, otherChanged: [{ id: NEGRONI }], areas: [] })
+    }
+    expect(diffSnapshots(before, withExtras('Добавки', 'Маслина')).total).toBe(0)
+  })
+
   it('a new name is a rename', () => {
     const next = snapshotOf(
       bar((b) => b.set(MERLOT, 'name', 'manual', { bg_BG: 'Мерло резерва', en_US: 'Merlot' })),

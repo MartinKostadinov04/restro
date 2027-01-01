@@ -1,5 +1,5 @@
 // The Studio's Tags view, the server half (D217): the venue's tags and the items of its menus,
-// and under them the venue's attributes (#1447).
+// and under them the venue's attributes and the headings of options from its POS (#1447).
 import { readGuestFeatures } from '@restro/core'
 import type { Venue } from '@restro/db'
 
@@ -7,6 +7,7 @@ import { menuKeysToShow } from '@/server/composer/access'
 import { canManageIntegration } from '@/server/roles'
 
 import { AttributesSection } from './attributes-section'
+import { HeadingsSection } from './headings-section'
 import { loadTagsData } from './tags-reads'
 import { TagsView } from './tags-view'
 
@@ -21,7 +22,7 @@ export async function TagsSubtab({
   venue: Venue
   menu?: unknown
 }) {
-  const { data, attributes, menuId, locales, shownLocales } = await loadTagsData(
+  const { data, attributes, headings, menuId, locales, shownLocales } = await loadTagsData(
     tenantId,
     venue,
     menu,
@@ -46,6 +47,15 @@ export async function TagsSubtab({
         locales={locales}
         shownLocales={shownLocales}
         canEdit={held.includes('menu.attributes_edit')}
+      />
+      <HeadingsSection
+        venueId={venue.id}
+        source={headings.source}
+        headings={headings.rows}
+        locales={locales}
+        shownLocales={shownLocales}
+        canMain={held.includes('menu.item_options')}
+        canOthers={held.includes('menu.item_translate')}
       />
     </div>
   )

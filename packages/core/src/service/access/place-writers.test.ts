@@ -37,6 +37,7 @@ import {
   restoreMenu,
   setLiveMenu,
 } from '../../apply/menus'
+import { translateHeading } from '../../apply/option-headings'
 import { archiveTablesIn, linkPosTableIn } from '../../apply/pos-tables'
 import { publishMenu, rejectHeld, requestPublish, rollbackTo } from '../../apply/publish'
 import type { QueueExecutor } from '../../apply/queue-executor'
@@ -76,7 +77,7 @@ import { hasDatabase, testSlug } from '../../apply/test-database'
 import { archiveEmptyZonesIn } from '../../apply/till-tables'
 import type { PersonActor } from '../../change-set'
 import { type AssetId, type NodeId, newId, type TagId } from '../../ids'
-import { prepareMenu, prepareVenue } from '../../testing/prepare-venue'
+import { prepareMenu, preparePosHeading, prepareVenue } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { personWith, storedOf } from '../../testing/writer-cases'
 import { writersOf } from '../../testing/writers'
@@ -91,7 +92,15 @@ import {
 
 const FILES = [
   ...['tables', 'till-tables', 'pos-tables', 'menu-routes', 'floor', 'menus', 'menu-rows'],
-  ...['tags', 'attributes', 'languages', 'create-asset', 'enrichment-runs', 'publish'],
+  ...[
+    'tags',
+    'attributes',
+    'option-headings',
+    'languages',
+    'create-asset',
+    'enrichment-runs',
+    'publish',
+  ],
 ]
 /** These have their own cases in `authority.test.ts`. */
 const ELSEWHERE = ['importMenu', 'writeEnrichment']
@@ -340,6 +349,29 @@ const PUBLISHING: Readonly<Record<string, Asking<Authority<'edit'>, PublishRows>
   ],
 }
 
+/** A heading of options from the POS, which only this venue has. */
+interface HeadingRows {
+  readonly venueId: string
+  readonly words: string
+}
+
+/** Each language by itself asks its own permission, and both ask both. */
+const HEADINGS: Readonly<Record<string, Asking<Authority<'edit'>, HeadingRows>>> = {
+  translateHeading: [
+    ['menu.item_options', 'menu.item_translate'],
+    (by, at) =>
+      translateHeading(world.app, by, { ...at, texts: { bg_BG: 'Хляб', en_US: 'Bread' } }),
+  ],
+  'translateHeading into the main language': [
+    'menu.item_options',
+    (by, at) => translateHeading(world.app, by, { ...at, texts: { bg_BG: 'Хляб' } }),
+  ],
+  'translateHeading into another language': [
+    'menu.item_translate',
+    (by, at) => translateHeading(world.app, by, { ...at, texts: { en_US: 'Bread' } }),
+  ],
+}
+
 /** They make something new at the venue they name, or change the venue itself. */
 const NAMES_NO_ROW = [
   ...['createArea', 'issueAllTableTokens', 'setFloorSource'],
@@ -447,7 +479,7 @@ it('has a case for every writer of these files that takes a proof', { timeout: 3
       ...[ASKING, MENU_LIST, ITEM_TAGS, FILL_RUNS, FILL_UNDO, PICTURES, GIVEN, JOBS].flatMap(
         (group) => Object.keys(group),
       ),
-      ...Object.keys(PUBLISHING).filter((name) => !name.includes(' ')),
+      ...Object.keys({ ...PUBLISHING, ...HEADINGS }).filter((name) => !name.includes(' ')),
       ...SYNC,
       ...ELSEWHERE,
     ].sort(),
@@ -574,6 +606,12 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
       itemId,
       runId: run.runId,
     }
+  }
+
+  async function headingRowsAt(venueId: string): Promise<HeadingRows> {
+    const words = `Добавки ${next++}`
+    await preparePosHeading(world.app, world.tenantId, { menuId: menuOf[venueId] ?? '', words })
+    return { venueId, words }
   }
 
   /** Something guests can see in a menu, so that it can be published. */
@@ -729,6 +767,7 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
   asksForItself(ASKING, rowsAt, as)
   asksForItself(MENU_LIST, menuRowsAt, as)
   asksForItself(PUBLISHING, publishRowsAt, as)
+  asksForItself(HEADINGS, headingRowsAt, as)
   asksForItself(ITEM_TAGS, menuRowsAt, (actor, venueId) => menuAuthority(at(actor, venueId)))
   asksForItself(FILL_RUNS, menuRowsAt, (actor, venueId) => fillAuthority(at(actor, venueId)))
   asksForItself(FILL_UNDO, menuRowsAt, (actor, venueId) => fillUndoAuthority(at(actor, venueId)))
