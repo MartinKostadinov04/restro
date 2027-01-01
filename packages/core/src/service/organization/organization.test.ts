@@ -335,7 +335,11 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
    * first entry in the Log, so before it commits. Without a lock they share, both would get that
    * far, each still counting the other one's owner.
    */
-  const bothBeforeEitherCommits = async <T>(starts: readonly (() => Promise<T>)[]) => {
+  const bothBeforeEitherCommits = async <T>(
+    starts: readonly (() => Promise<T>)[],
+    // Each starts only once the one before it holds its locks.
+    inTurn = false,
+  ) => {
     let atTheLog = 0
     let letGo = () => {}
     const open = new Promise<void>((resolve) => {
@@ -343,7 +347,12 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
     })
     return withoutTimeLimits(
       async () => {
-        const running = Promise.all(starts.map((start) => start()))
+        const running = Promise.all(
+          starts.map(async (start, turn) => {
+            if (inTurn) await untilTheyMeet(async () => atTheLog >= turn)
+            return start()
+          }),
+        )
         try {
           await untilTheyMeet(async () => atTheLog + (await waitingForLock()) === starts.length)
         } finally {
@@ -683,10 +692,12 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
     await workAt(world.venueId, anaId)
     await workAt(second.id, borisId)
     const team = await restroTeam()
-    const results = await bothBeforeEitherCommits([
-      () => link(anaId, null, team),
-      () => link(borisId, null, team, second.id),
-    ])
+    // In turn: started together, each can hold its own venue and wait for the other's, and the
+    // one that gives way is answered "busy" and asked again.
+    const results = await bothBeforeEitherCommits(
+      [() => link(anaId, null, team), () => link(borisId, null, team, second.id)],
+      true,
+    )
     expect(results.map(({ status }) => status).sort()).toEqual(['accepted', 'refused'])
     expect(results.find(({ status }) => status === 'refused')).toMatchObject({ code: 'last_owner' })
   }, 60_000)

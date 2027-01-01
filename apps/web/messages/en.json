@@ -4011,7 +4011,7 @@
     "sf_remove_telegram": "If {name} is in the Telegram group, remove them there too. Until then they can still read the alerts in it.",
     "sf_remove_all_go": "Remove {name}",
     "sf_keep": "Keep",
-    "sf_cant_manage": "This person's role includes something yours doesn't, so you can't change this person.",
+    "sf_cant_manage": "You can't change this person: they have permissions you don't.",
     "sf_no_role_title": "No role at any venue",
     "sf_role_people": "{n, plural, one {# person} other {# people}}",
     "sf_default": "Default",

@@ -286,9 +286,7 @@ describe('Settings › Staff and roles', () => {
     renderWithIntl(<StaffPanel view={view()} />)
     const row = screen.getByText('Boris').closest('li') as HTMLElement
     expect(
-      within(row).getByText(
-        "This person's role includes something yours doesn't, so you can't change this person.",
-      ),
+      within(row).getByText("You can't change this person: they have permissions you don't."),
     ).toBeTruthy()
     expect(within(row).queryByRole('combobox')).toBeNull()
     expect(within(row).queryByRole('button')).toBeNull()
