@@ -1522,6 +1522,24 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     for (const number of NUMBERS) expect(await read(number)).toMatchObject({ complete: true })
   }
 
+  it('a whole bill is paid and closed on the guests’ own table (D221)', async () => {
+    await reset({ closeRefusesChangedBill: true })
+    const [bill] = openBills(POS_TABLES['1'])
+    const closedOn: string[] = []
+    beforeCall = async (method, args) => {
+      if (method !== 'payAndClose') return
+      closedOn.push((args[1] as { isolated: { table: { pos: string } } }).isolated.table.pos)
+    }
+    const id = await held('1', await linesOf('1'), true)
+    expect(await drive(id)).toMatchObject({ state: 'captured', payment_table_id: null })
+    expect({
+      closedOn,
+      moved: (await steps(id)).filter((step) => step.startsWith('isolateLines')),
+      bill: sim.host.engine.state.bills.find((one) => one.id === bill?.id)?.state,
+    }).toEqual({ closedOn: [POS_TABLES['1']], moved: [], bill: 'closed' })
+    expect(await read('1')).toMatchObject({ ended: true })
+  })
+
   it('linked tables paid together: each table closes its own emptied bill', async () => {
     await reset(STAYS)
     await linked()
