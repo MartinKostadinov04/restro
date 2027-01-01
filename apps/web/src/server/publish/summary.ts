@@ -193,7 +193,7 @@ export async function loadVenuePublishState(
   const [menus, areas, paused, lastRun] = await Promise.all([
     listMenusForPublishing(pool, can),
     areaNamesByMenu(pool, can),
-    readPaused(pool, tenantId, venueId),
+    readPaused(pool, can),
     readLastRun(pool, can),
   ])
   const day = serviceDate(deps.now ?? new Date(), venue.timezone, venue.dayEndsAt)

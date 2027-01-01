@@ -22,10 +22,5 @@
     "storeCachedTree",
     "updateSyncState"
   ],
-  "apply/till-tables.ts": ["mirrorTillTables"],
-  "apply/venue-publish-rules.ts": [
-    "setVenueAutoPublishPaused",
-    "setVenuePublishRules",
-    "setVenueSyncSettings"
-  ]
+  "apply/till-tables.ts": ["mirrorTillTables"]
 }

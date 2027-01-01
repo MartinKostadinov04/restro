@@ -272,7 +272,7 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
       ])
       const bBefore = await settingsOf(tenant, venueB)
 
-      const saved = await setVenuePublishRules(app, tenant, {
+      const saved = await setVenuePublishRules(app, seedAuthority(tenant), {
         venueId: venueA,
         rules: { after_sync: 'manual', new_items: 'hold' },
       })
@@ -293,11 +293,11 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
          where id = $1`,
         [venueA],
       )
-      await setVenuePublishRules(app, tenant, {
+      await setVenuePublishRules(app, seedAuthority(tenant), {
         venueId: venueA,
         rules: { after_sync: 'auto', new_items: 'show' },
       })
-      await setVenuePublishRules(app, tenant, {
+      await setVenuePublishRules(app, seedAuthority(tenant), {
         venueId: venueA,
         rules: { after_sync: 'auto', new_items: 'show' },
       })
@@ -322,7 +322,7 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
       expect(venueHoldsNewItems(await settingsOf(tenant, venueA), config)).toBe(false)
 
       // Saving B writes B's own; A and the integration are untouched.
-      await setVenuePublishRules(app, tenant, {
+      await setVenuePublishRules(app, seedAuthority(tenant), {
         venueId: venueB,
         rules: { after_sync: 'auto', new_items: 'hold' },
       })
@@ -340,10 +340,10 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
     it('refuses an unknown venue, another organisation’s venue and bad input', async () => {
       const rules = { after_sync: 'manual', new_items: 'hold' } as const
       await expect(
-        setVenuePublishRules(app, tenant, { venueId: newId('vn'), rules }),
+        setVenuePublishRules(app, seedAuthority(tenant), { venueId: newId('vn'), rules }),
       ).rejects.toMatchObject({ code: 'venue_missing' })
       await expect(
-        setVenuePublishRules(app, tenant, { venueId: otherTenantVenue, rules }),
+        setVenuePublishRules(app, seedAuthority(tenant), { venueId: otherTenantVenue, rules }),
       ).rejects.toMatchObject({ code: 'venue_missing' })
       expect(await settingsOf(otherTenant, otherTenantVenue)).toEqual({})
       for (const bad of [
@@ -352,7 +352,7 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
         { venueId: 'nope', rules },
       ]) {
         await expect(
-          setVenuePublishRules(app, tenant, bad as never),
+          setVenuePublishRules(app, seedAuthority(tenant), bad as never),
           JSON.stringify(bad),
         ).rejects.toMatchObject({ code: 'invalid_input' })
       }

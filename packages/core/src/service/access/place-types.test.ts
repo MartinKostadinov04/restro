@@ -37,6 +37,7 @@ import {
   sealPlainTableCodes,
 } from '../../apply/tables'
 import { listTags } from '../../apply/tags'
+import { setVenueAutoPublishPaused, setVenuePublishRules } from '../../apply/venue-publish-rules'
 import { readPayFirstOverview, readPayFirstTablesBoard } from '../pay-first-settings'
 import { readTablesPaying } from '../payment-look'
 
@@ -147,6 +148,10 @@ const neverCalled = [
   () => requestPublish(pool, publishJob, publish, async () => {}),
   // @ts-expect-error the publish job is not a person's edit
   () => rollbackTo(pool, publishJob, back),
+  // @ts-expect-error the publish job is not a person's edit
+  () => setVenuePublishRules(pool, publishJob, { venueId: 'vn_x', rules: { after_sync: 'auto' } }),
+  // @ts-expect-error a job of ours does not resume publishing
+  () => setVenueAutoPublishPaused(pool, upkeep, 'vn_x', false),
   // @ts-expect-error a job of ours is not a person's edit
   () => createArea(pool, upkeep, 'vn_x', 'Hall'),
   // @ts-expect-error a job of ours is not a person's edit
@@ -173,5 +178,5 @@ const neverCalled = [
 ]
 
 it('a read or a writer of a venue without its proof does not compile', () => {
-  expect(neverCalled).toHaveLength(52)
+  expect(neverCalled).toHaveLength(54)
 })

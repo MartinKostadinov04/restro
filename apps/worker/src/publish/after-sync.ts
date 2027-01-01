@@ -26,6 +26,7 @@ import {
   venuePublishesAfterSync,
 } from '@restro/core'
 import { loadMenusUsingAsset, setVenueAutoPublishPaused } from '@restro/core/apply'
+import { systemAuthority } from '@restro/core/system-authority'
 import { assets, barsyVenues, integrations, menus, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 
@@ -232,6 +233,11 @@ export async function resumeAutoPublish(
   target: { readonly tenantId: string; readonly venueId: string },
 ): Promise<boolean> {
   if (!(await autoPublishIsPaused(env, target))) return false
-  await setVenueAutoPublishPaused(env.pool, target.tenantId, target.venueId, false)
+  await setVenueAutoPublishPaused(
+    env.pool,
+    systemAuthority({ tenantId: target.tenantId, reason: 'publish' }),
+    target.venueId,
+    false,
+  )
   return true
 }

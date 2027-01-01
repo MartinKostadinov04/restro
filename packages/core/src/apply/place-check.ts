@@ -33,13 +33,15 @@ import { ApplyError } from './apply'
 const notAllowed = (why: string) => new ApplyError('not_allowed', `not allowed: ${why}`)
 
 /** Asks the one permission a write needs, at the venue of the row it loaded. */
-export async function requireAt(
+export async function requireAt<K extends VenueKey | RestroKey>(
   tx: WriteTx,
   authority: Authority<'edit'>,
-  key: VenueKey | RestroKey,
+  key: K,
   venueId: string,
-): Promise<void> {
-  if ((await authority.can(tx, key, { venueId })) === null) throw notAllowed(`it needs ${key}`)
+): Promise<Can<K>> {
+  const can = await authority.can(tx, key, { venueId } as Where<K>)
+  if (can === null) throw notAllowed(`it needs ${key}`)
+  return can
 }
 
 /**
@@ -147,6 +149,24 @@ export function requireJob<P extends JobPurpose>(
   venueId: string | null,
 ): void {
   if (!authority.isJob(purpose, venueId)) throw notAllowed(`only the ${purpose} job may`)
+}
+
+/**
+ * Who may pause or resume automatic publishing: whoever holds its permission here. The job that
+ * publishes what a person asked for may resume it too, and nothing else: their publish was asked
+ * about at the tap, and it ends the pause.
+ */
+export async function requireAutoPublishing(
+  tx: WriteTx,
+  authority: Authority<'edit' | 'publish'>,
+  venueId: string,
+  paused: boolean,
+): Promise<void> {
+  if (!paused && authority.isJob('publish', venueId)) return
+  // Null for the job too: only a person's authority answers for a permission.
+  if ((await authority.can(tx, 'publish.auto', { venueId })) === null) {
+    throw notAllowed('it needs publish.auto')
+  }
 }
 
 /** What Restro itself writes because of what the POS sent: the sync signs it as this author. */

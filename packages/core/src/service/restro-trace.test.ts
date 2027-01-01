@@ -318,14 +318,20 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       ],
       [
         'publish',
-        (t) => setVenuePublishRules(app, tenantId, { venueId, rules: { after_sync: 'manual' } }, t),
+        (t) =>
+          setVenuePublishRules(
+            app,
+            seedAuthority(tenantId),
+            { venueId, rules: { after_sync: 'manual' } },
+            t,
+          ),
       ],
       [
         'sync',
         (t) =>
           setVenueSyncSettings(
             app,
-            tenantId,
+            seedAuthority(tenantId),
             { venueId, sync: { mode: 'manual', incremental_minutes: 5, full_pull_time: '05:00' } },
             t,
           ),
@@ -336,7 +342,11 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       await silent(step)
     }
     expect(
-      (await change((t) => setVenueAutoPublishPaused(app, tenantId, venueId, true, t))).told,
+      (
+        await change((t) =>
+          setVenueAutoPublishPaused(app, seedAuthority(tenantId), venueId, true, t),
+        )
+      ).told,
     ).toEqual([{ venueId, what: 'publish' }])
   })
 

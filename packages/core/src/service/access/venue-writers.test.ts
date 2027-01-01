@@ -1,5 +1,5 @@
-// Every writer of a venue's life, modules and guest services, and of the organisation, refuses a
-// call without its permission, by itself and whoever calls it (the permissions plan, §4): against
+// Every writer of a venue's life, modules, guest services and publishing rules, and of the
+// organisation, refuses a call without its permission, by itself and whoever calls it (the permissions plan, §4): against
 // Postgres as restro_app, generated cases for each writer. The lists below must name each of them,
 // so a new writer in these files fails here until it has a case. `place-writers.test.ts` does the
 // same for what is inside a venue, `settings-writers.test.ts` for the settings of its services.
@@ -8,9 +8,16 @@ import { fileURLToPath } from 'node:url'
 import { withTenantWrite } from '@restro/db/write'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { type Authority, PERMISSION_KEYS, PERMISSION_LIST, type PermissionKey } from '../../access'
+import {
+  type Authority,
+  type Can,
+  PERMISSION_KEYS,
+  PERMISSION_LIST,
+  type PermissionKey,
+  type VenueKey,
+} from '../../access'
 import { ACTION_SIGN_IN } from '../../access/action-sign-in'
-import { seedAuthority } from '../../access/seed-authority'
+import { seedAuthority, seedCan } from '../../access/seed-authority'
 import { signUpAuthority } from '../../access/sign-up'
 import { type JobReason, systemAuthority } from '../../access/system-authority'
 import { addVenueFromTillVenue, upsertBarsyVenues } from '../../apply/barsy-venues'
@@ -37,6 +44,12 @@ import {
   restoreVenue,
   unpublishVenue,
 } from '../../apply/venue-lifecycle'
+import {
+  pauseAfterReturnIn,
+  setVenueAutoPublishPaused,
+  setVenuePublishRules,
+  setVenueSyncSettings,
+} from '../../apply/venue-publish-rules'
 import { newId } from '../../ids'
 import { prepareMenu, prepareTenant, prepareVenue } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
@@ -46,7 +59,10 @@ import { DEFAULT_GUEST_FEATURES } from '../../theme'
 import type { ServiceActor } from '../context'
 import { organizationAuthority, placeAuthority } from './authority'
 
-const FILES = ['venue-lifecycle', 'modules', 'guest-features', 'organization', 'provision']
+const FILES = [
+  ...['venue-lifecycle', 'modules', 'guest-features', 'organization', 'provision'],
+  'venue-publish-rules',
+]
 /** In a file whose other writers have their turn later. */
 const ONE_BY_ONE = ['addVenueFromTillVenue']
 const SRC = fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/')
@@ -78,6 +94,23 @@ const AT_A_VENUE = {
       setGuestFeatures(world.app, by, {
         venueId,
         features: { ...DEFAULT_GUEST_FEATURES, filters: !DEFAULT_GUEST_FEATURES.filters },
+      }),
+  ],
+  setVenuePublishRules: [
+    'publish.auto',
+    (by, { venueId }) =>
+      setVenuePublishRules(world.app, by, { venueId, rules: { after_sync: 'manual' } }),
+  ],
+  setVenueAutoPublishPaused: [
+    'publish.auto',
+    (by, { venueId }) => setVenueAutoPublishPaused(world.app, by, venueId, true),
+  ],
+  setVenueSyncSettings: [
+    'venue_pos.rules',
+    (by, { venueId }) =>
+      setVenueSyncSettings(world.app, by, {
+        venueId,
+        sync: { mode: 'manual', incremental_minutes: 15, full_pull_time: '04:00' },
       }),
   ],
 } as const satisfies Record<string, readonly [PermissionKey, Write]>
@@ -152,8 +185,8 @@ const IN_AN_ORGANIZATION = {
   ],
 } as const satisfies Record<string, readonly [PermissionKey, Write, More?]>
 
-/** The sign-up alone, with a proof no permission answers for. */
-const SIGN_UP = ['provisionTenant']
+/** They have cases of their own below: the sign-up's proof, and the proof a return hands on. */
+const ALONE = ['provisionTenant', 'pauseAfterReturnIn']
 
 /** Restro's team alone. */
 const RESTRO = {
@@ -182,7 +215,7 @@ it('has a case for every writer of these files that takes a proof', { timeout: 3
   expect(writers.map(({ name }) => name).sort()).toEqual(
     [
       ...[AT_A_VENUE, IN_AN_ORGANIZATION, RESTRO].flatMap((group) => Object.keys(group)),
-      ...SIGN_UP,
+      ...ALONE,
     ].sort(),
   )
 })
@@ -320,6 +353,64 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
       })
     },
   )
+
+  describe('resuming automatic publishing', () => {
+    const resume: Write = (by, { venueId }) =>
+      setVenueAutoPublishPaused(world.app, by, venueId, false)
+    const publishJob = (tenantId: string) => systemAuthority({ tenantId, reason: 'publish' })
+    const paused = async () => {
+      const row = await venue()
+      await setVenueAutoPublishPaused(world.app, seedAuthority(world.tenantId), row.venueId, true)
+      return row
+    }
+
+    it('is open to the job that publishes, which may not pause', async () => {
+      const row = await paused()
+      await refusesEveryJob(resume, row, ['publish'])
+      await writes(() => resume(publishJob(world.tenantId) as never, row))
+      const pause = () =>
+        setVenueAutoPublishPaused(world.app, publishJob(world.tenantId), row.venueId, true)
+      await refuses(pause)
+    })
+
+    it('leaves the venue of another organisation to that one’s job', async () => {
+      await leavesAnotherOrganizationAlone(resume, publishJob(world.tenantId) as never)
+    })
+
+    it('refuses somebody without the permission', async () => {
+      const row = await paused()
+      const others = await personWith(world, { [EVERYWHERE]: allBut('publish.auto') })
+      await refuses(() => resume(at(others, row.venueId), row))
+    })
+  })
+
+  describe('pauseAfterReturnIn', () => {
+    const pause = (can: Can<VenueKey>, venueId: string) => () =>
+      withTenantWrite(world.app, world.tenantId, (tx) =>
+        pauseAfterReturnIn(tx, can as Can<'publish.back'>, venueId),
+      )
+    /** A venue on a till: one without has no automatic publishing to pause. */
+    const onATill = async () => {
+      const { venueId, till } = await venue()
+      await world.owner.query(
+        'update restro.barsy_venues set venue_id = $1 where integration_id = $2 and bid = $3',
+        [venueId, till.integrationId, till.bid],
+      )
+      return venueId
+    }
+
+    it('refuses a proof of another permission, venue or organisation', async () => {
+      const [venueId, another] = [await onATill(), await onATill()]
+      await refuses(pause(seedCan('publish.auto', world.tenantId, venueId), venueId))
+      await refuses(pause(seedCan('publish.back', world.tenantId, another), venueId))
+      await refuses(pause(seedCan('publish.back', otherTenantId, venueId), venueId))
+    })
+
+    it('pauses with the proof of the return', async () => {
+      const venueId = await onATill()
+      await writes(pause(seedCan('publish.back', world.tenantId, venueId), venueId))
+    })
+  })
 
   describe.each(Object.entries(IN_AN_ORGANIZATION))(
     '%s',

@@ -598,7 +598,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       [
         'setVenuePublishRules',
         (venueId) =>
-          applyEntry.setVenuePublishRules(app, tenant, {
+          applyEntry.setVenuePublishRules(app, seedAuthority(tenant), {
             venueId,
             rules: { after_sync: 'manual', new_items: 'hold' },
           }),

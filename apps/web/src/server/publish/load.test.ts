@@ -292,7 +292,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
         ok: false,
         error: 'nothing_published',
       })
-      expect(await readPaused(app, tenant, venueId)).toBe(false)
+      expect(await readPaused(app, publishing())).toBe(false)
     })
   })
 
@@ -384,13 +384,13 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
   describe('returning to an earlier version', () => {
     it('moves the live version back, pauses automatic publishing, and queues the files', async () => {
       sent.length = 0
-      expect(await readPaused(app, tenant, venueId)).toBe(false)
+      expect(await readPaused(app, publishing())).toBe(false)
       expect(await rollback(scope(), services, snapshotIds.v1 as string)).toEqual({
         ok: true,
         queued: true,
       })
       expect((await current())?.id).toBe(snapshotIds.v1)
-      expect(await readPaused(app, tenant, venueId)).toBe(true)
+      expect(await readPaused(app, publishing())).toBe(true)
       expect(sent).toEqual([
         { name: JOB_NAMES.publishFiles, data: { tenantId: tenant, menuId: menu.id, venueId } },
       ])
@@ -430,7 +430,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
         },
       })
       expect(saved).toBe(true)
-      expect(await readPaused(app, tenant, venueId)).toBe(true)
+      expect(await readPaused(app, publishing())).toBe(true)
     })
 
     it('does not pause again, or change the pause, when the version is current already', async () => {
@@ -440,32 +440,32 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
         queued: false,
       })
       expect(sent).toEqual([])
-      expect(await readPaused(app, tenant, venueId)).toBe(true)
+      expect(await readPaused(app, publishing())).toBe(true)
     })
 
     it('takes a pause it set off again when the return fails; leaves an earlier pause alone', async () => {
-      await setVenueAutoPublishPaused(app, tenant, venueId, false)
+      await setVenueAutoPublishPaused(app, seedAuthority(tenant), venueId, false)
       expect(await rollback(scope(), services, newId('sn'))).toEqual({
         ok: false,
         error: 'not_restorable',
       })
-      expect(await readPaused(app, tenant, venueId)).toBe(false)
+      expect(await readPaused(app, publishing())).toBe(false)
 
-      await setVenueAutoPublishPaused(app, tenant, venueId, true)
+      await setVenueAutoPublishPaused(app, seedAuthority(tenant), venueId, true)
       expect(await rollback(scope(), services, newId('sn'))).toEqual({
         ok: false,
         error: 'not_restorable',
       })
       // It was paused before this call: still paused.
-      expect(await readPaused(app, tenant, venueId)).toBe(true)
+      expect(await readPaused(app, publishing())).toBe(true)
     })
 
     it('is for owners and admins only, and changes nothing for anyone else', async () => {
-      await setVenueAutoPublishPaused(app, tenant, venueId, false)
+      await setVenueAutoPublishPaused(app, seedAuthority(tenant), venueId, false)
       expect(
         await rollback(scope({ canPublish: false }), services, snapshotIds.v2 as string),
       ).toEqual({ ok: false, error: 'not_allowed' })
-      expect(await readPaused(app, tenant, venueId)).toBe(false)
+      expect(await readPaused(app, publishing())).toBe(false)
       expect((await current())?.id).toBe(snapshotIds.v1)
     })
 
@@ -475,8 +475,8 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
         queued: true,
       })
       expect((await current())?.id).toBe(snapshotIds.v2)
-      expect(await readPaused(app, tenant, venueId)).toBe(true)
-      await setVenueAutoPublishPaused(app, tenant, venueId, false)
+      expect(await readPaused(app, publishing())).toBe(true)
+      await setVenueAutoPublishPaused(app, seedAuthority(tenant), venueId, false)
     })
 
     it('pauses nothing for a venue with no barsy integration', async () => {
@@ -518,7 +518,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
       expect(
         await rollback(scope({ venueId: lone }), services, first.snapshot.id as string),
       ).toEqual({ ok: true, queued: true })
-      expect(await readPaused(app, tenant, venueId)).toBe(false)
+      expect(await readPaused(app, publishing())).toBe(false)
     })
   })
 
