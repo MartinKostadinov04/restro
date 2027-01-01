@@ -576,53 +576,86 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     await stays(late)
   })
 
-  it('moves when a card of an ended shared bill is answered, though the Log says nothing', async () => {
-    const id = await addPayment({ state: 'outcome_unknown', ended: true, shared: true })
-    const addCard = async (state: string, chargedMinor: number | null) => {
-      const card = newId('ph')
+  describe('a shared bill that ended not known', () => {
+    /** One card of the payment: charged, or asked for with no answer yet. */
+    async function addCard(paymentId: string, charged: boolean, venueId = world.venueId) {
+      const id = newId('ph')
       await run(
         `insert into restro.payment_holds
            (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, tip_minor,
             captured_minor, currency, provider_kind, settled_at, source, actor, job_id)
          values ($1, $2, $3, $4, $5, $6, 600, 0, $7, 'EUR', 'sim', now(), $8, $9, $10)`,
         [
-          card,
-          world.tenantId,
-          world.venueId,
           id,
-          state,
-          createHash('sha256').update(card).digest('hex'),
-          chargedMinor,
+          world.tenantId,
+          venueId,
+          paymentId,
+          charged ? 'captured' : 'outcome_unknown',
+          createHash('sha256').update(id).digest('hex'),
+          charged ? 600 : null,
           ...SEED,
         ],
       )
-      return card
+      if (!charged) await says(paymentId, id, 'capture', 'attempting', null, venueId)()
+      return id
     }
-    await addCard('captured', 600)
-    const open = await addCard('outcome_unknown', null)
-    const other = await addCard('outcome_unknown', null)
-    const answered = (holdId: string, outcome: string, answer: string | null) => () =>
-      work({
-        type: 'payment.step',
-        paymentId: id,
-        holdId,
-        step: 'capture',
-        outcome,
-        answer,
-        idempotencyKey: `restro:${holdId}:capture`,
-      } as ServiceCommand)
-    await answered(open, 'attempting', null)()
-    await answered(other, 'attempting', null)()
-    // Asked about with no answer, or the same answer read again, it says nothing new.
-    await stays(answered(open, 'unknown', null))
-    await moves(answered(open, 'refused', 'gone'))
-    await stays(answered(open, 'refused', 'gone'))
-    await moves(answered(other, 'refused', 'gone'))
-    const { rows } = await world.owner.query(
-      "select seq from restro.log_entries where payment_id = $1 and kind = 'payment.late_answer'",
-      [id],
-    )
-    expect(rows).toEqual([])
+    /** One step of a card (or of a payment of one card), as the worker records it. */
+    const says =
+      (
+        paymentId: string,
+        holdId: string | null,
+        step: 'capture' | 'release',
+        outcome: string,
+        answer: string | null = null,
+        venueId = world.venueId,
+      ) =>
+      () =>
+        work(
+          {
+            type: 'payment.step',
+            paymentId,
+            ...(holdId === null ? {} : { holdId }),
+            step,
+            outcome,
+            answer,
+            idempotencyKey: `restro:${holdId ?? paymentId}:${step}`,
+          } as ServiceCommand,
+          venueId,
+        )
+    const lateInLog = async (paymentId: string) => {
+      const { rows } = await run(
+        "select seq from restro.log_entries where payment_id = $1 and kind = 'payment.late_answer'",
+        [paymentId],
+      )
+      return rows
+    }
+
+    it('moves when a card is answered, though the Log says nothing', async () => {
+      const id = await addPayment({ state: 'outcome_unknown', ended: true, shared: true })
+      await addCard(id, true)
+      const open = await addCard(id, false)
+      const other = await addCard(id, false)
+      // Asked about with no answer, or the same answer read again, it says nothing new.
+      await stays(says(id, open, 'capture', 'unknown'))
+      await moves(says(id, open, 'capture', 'unknown', 'gone'))
+      await stays(says(id, open, 'capture', 'unknown', 'gone'))
+      await moves(says(id, other, 'capture', 'unknown', 'gone'))
+      expect(await lateInLog(id)).toEqual([])
+    })
+
+    it('moves when the last try of a card is refused for the reason of an earlier one', async () => {
+      const id = await addPayment({ state: 'closed', shared: true })
+      await addCard(id, true)
+      const card = await addCard(id, false)
+      await says(id, card, 'capture', 'refused', 'access_lost')()
+      await says(id, card, 'capture', 'attempting')()
+      await run(
+        `update restro.payments set state = 'outcome_unknown', settled_at = now() where id = $1`,
+        [id],
+      )
+      await moves(says(id, card, 'capture', 'refused', 'access_lost'))
+      expect(await lateInLog(id)).toEqual([])
+    })
   })
 
   it('moves for the reservations when the answer is of a prepayment of that night', async () => {
