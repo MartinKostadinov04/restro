@@ -93,9 +93,9 @@ The worker's `dev` script loads the root `.env.local` and then `.env.worker.loca
 - `pnpm --filter @restro/worker variants:backfill` makes those of photos that have none recorded.
 - `pnpm --filter @restro/worker variants:backfill --force` makes those of every stored photo again, also where the database says they exist. Use it when the publish folder was wiped, and once for photos stored before #835, whose recorded size was the file's own and not the one shown (a portrait phone photo is often stored sideways).
 
-Both are safe to repeat. A photo that cannot be made does not stop the rest: the last line counts such photos and lists them by id with the reason (`notMade`).
+Both are safe to repeat. A photo that cannot be made does not stop the rest: the last line counts such photos and lists them by id with the reason (`notMade`), and the command then ends with exit code 1.
 
-Neither command publishes anything. The rebuilt files are at their old addresses, so guests see them at once; a corrected size is part of the published menu, so **guests get it only with that menu's next publish**. A wiped folder has also lost the published menus themselves, and the command does not make those: publish each menu again.
+Neither command publishes anything. The rebuilt files are at their old addresses, so guests see them at once; a corrected size is part of the published menu, so **guests get it only with that menu's next publish**. A wiped folder has also lost the published menus themselves, and the command does not make those. The venue's live menu can be published again, also when nothing in it changed. For another menu with no changes there is no way yet: it counts as up to date, so its Publish button stays off until something in it changes.
 
 **Stopping.** SIGTERM and SIGINT stop the worker cleanly: `/health` turns 503, pg-boss stops fetching and gives running jobs 20 seconds, both connection pools close, the process exits 0. A second signal, or a stop that takes longer than 30 seconds, exits 1. The platform's shutdown grace period must be longer than 20 seconds.
 

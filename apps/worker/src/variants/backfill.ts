@@ -57,6 +57,11 @@ export interface BackfillSummary {
   readonly notMade: readonly NotMade[]
 }
 
+/** How the command ends: 1 when a photo was not made, so the shell sees it too. */
+export function backfillExitCode(summary: BackfillSummary): 0 | 1 {
+  return summary.notMade.length > 0 ? 1 : 0
+}
+
 /** Assets are read this many at a time per tenant. */
 const PAGE = 100
 

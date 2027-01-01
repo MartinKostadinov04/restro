@@ -62,7 +62,7 @@ import { createLogger } from '../src/logger'
 import { VenueCodeTakenError } from '../src/publish/files'
 import { type LiveAsks, queueLiveRollovers, REASSERT_AFTER_MS } from '../src/publish/rollover'
 import { assetsWithoutVariants, renderVariant, runAssetVariants } from '../src/publish/variants'
-import { backfillOptions, backfillVariants } from '../src/variants/backfill'
+import { backfillExitCode, backfillOptions, backfillVariants } from '../src/variants/backfill'
 import { startWorker, type Worker } from '../src/worker'
 import {
   allowSlowSetup,
@@ -1347,6 +1347,7 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
 
           const summary = await backfill({ force: true })
           expect(summary).toMatchObject({ found: 3, made: 1, skipped: 1, failed: 1 })
+          expect(backfillExitCode(summary)).toBe(1)
           expect(new Set(summary.notMade)).toEqual(
             new Set([
               { assetId: missing.id, reason: 'missing_original' },
@@ -1354,6 +1355,18 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
             ]),
           )
           expect(store.puts.sort()).toEqual([variantPath(fine.id, 320), variantPath(fine.id, 640)])
+        })
+
+        it('ends as a failure for an unreadable original alone, and well when all were made', async () => {
+          const fine = await storeAsset(await makeImage(640, 480), 640, 480)
+          expect(backfillExitCode(await backfill({ force: true }))).toBe(0)
+
+          const junk = await storeAsset(new TextEncoder().encode('not an image at all'), 10, 10)
+          const summary = await backfill({ force: true })
+          expect(summary).toMatchObject({ found: 2, made: 1, skipped: 1, failed: 0 })
+          expect(summary.notMade).toEqual([{ assetId: junk.id, reason: 'unreadable' }])
+          expect(backfillExitCode(summary)).toBe(1)
+          expect(await variantsOf(fine.id)).not.toBeNull()
         })
       })
     })

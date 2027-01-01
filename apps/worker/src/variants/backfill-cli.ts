@@ -9,7 +9,12 @@ import { createPool } from '@restro/db'
 
 import { ConfigError, loadConfig } from '../config'
 import { createLogger } from '../logger'
-import { type BackfillOptions, backfillOptions, backfillVariants } from './backfill'
+import {
+  type BackfillOptions,
+  backfillExitCode,
+  backfillOptions,
+  backfillVariants,
+} from './backfill'
 
 async function main(): Promise<void> {
   let options: BackfillOptions
@@ -36,7 +41,7 @@ async function main(): Promise<void> {
     const store = await createPublishStore(config.publish)
     const summary = await backfillVariants({ pool, assets, store, log }, options)
     log.info(summary, 'photo variants backfilled')
-    if (summary.failed > 0) process.exitCode = 1
+    process.exitCode = backfillExitCode(summary)
   } finally {
     await pool.end()
   }
