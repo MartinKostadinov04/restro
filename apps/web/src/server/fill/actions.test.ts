@@ -1,7 +1,7 @@
 // Who may ask for the list, the preview, Save and Undo of "Fill in from a file" (D208), on a real
 // Postgres as restro_app, through the real actions: whoever holds the permission for it. Another
 // organisation's owner and the shared tablet are attacked with every action (`../security`).
-import { JOB_NAMES, newId } from '@restro/core'
+import { JOB_NAMES, newAttributeKey, newId } from '@restro/core'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
 import type pg from 'pg'
@@ -166,6 +166,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
       restored: 1,
       restoredSections: 0,
       left: [],
+      emptied: [],
       next: null,
     })
     expect(await undoFillRunAction(run)).toEqual({ ok: false, error: 'already_undone' })
@@ -277,6 +278,101 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
     })
   }, 30_000)
 
+  it('a new attribute asks who is asking; one that is there takes its texts without (#1448)', async () => {
+    const { id, item, role } = org.venues[0]
+    const { rows: kept } = await owner.query(
+      'select kind, permissions from restro.roles where id = $1',
+      [role],
+    )
+    const give = (permissions: readonly string[], kind: string | null) =>
+      owner.query('update restro.roles set permissions = $2, kind = $3 where id = $1', [
+        role,
+        permissions,
+        kind,
+      ])
+    const made = async () =>
+      (
+        await owner.query<{ key: string; guests_see: boolean }>(
+          `select key, guests_see from restro.attributes where venue_id = $1 and label::text like '%Made up grape%'`,
+          [id],
+        )
+      ).rows
+    const grape = {
+      key: newAttributeKey(),
+      label: { bg_BG: 'Made up grape' },
+      guestsSee: false,
+    }
+    const upload = (key: string) => ({
+      cells: { [`${key}.bg_BG`]: 'Мавруд', [`${key}.en_US`]: 'Mavrud' },
+      itemId: item,
+      replace: true,
+    })
+    const words = ['menu.item_text', 'menu.item_translate']
+    const filler = ['tonight.see', 'menu.see', 'menu.fill_from_file', ...words]
+    const refused = { ok: false, error: 'not_allowed' }
+    const asking = { ...target(), itemIds: [item], attributes: [grape] }
+    try {
+      as('member')
+      await give(filler, null)
+      expect(
+        await previewFillAction(preview({ rows: [upload(grape.key)], attributes: [grape] })),
+      ).toEqual(refused)
+      expect(await startFillRunAction(asking)).toEqual(refused)
+      expect(await made()).toEqual([])
+
+      await give([...filler, 'menu.attributes_edit'], null)
+      expect(
+        await previewFillAction(preview({ rows: [upload(grape.key)], attributes: [grape] })),
+      ).toMatchObject({ ok: true, rows: [{ cells: [{ answer: 'new' }, { answer: 'new' }] }] })
+      // The preview makes nothing.
+      expect(await made()).toEqual([])
+      const started = await startFillRunAction(asking)
+      if (!started.ok) throw new Error(started.error)
+      const [one] = await made()
+      expect(one).toMatchObject({ guests_see: false })
+      expect(started.attributes).toEqual([{ asked: grape.key, key: one?.key, made: true }])
+      expect(await startFillRunAction(asking)).toMatchObject({
+        attributes: [{ key: one?.key, made: false }],
+      })
+      expect(await made()).toHaveLength(1)
+
+      // The list knows it now, and the texts go in without the permission for attributes.
+      await give(filler, null)
+      const key = String(one?.key)
+      expect(await loadFillListAction(target())).toMatchObject({
+        list: { attributes: expect.arrayContaining([{ ...grape, key }]) },
+      })
+      const shown = await previewFillAction(preview({ rows: [upload(key)] }))
+      if (!shown.ok || shown.rows[0]?.kind === 'left_out') throw new Error('no preview')
+      const run = { ...target(), runId: await start() }
+      const rows = [{ ...upload(key), loaded: shown.rows[0]?.loaded }]
+      expect(await saveFillRowsAction({ ...run, rows })).toEqual({
+        ok: true,
+        rows: [{ kind: 'saved', itemId: item, written: [`${key}.bg_BG`, `${key}.en_US`] }],
+      })
+      expect(await undoFillRunAction(run)).toMatchObject({
+        ok: true,
+        restored: 1,
+        emptied: ['Made up grape'],
+      })
+      expect(await made()).toHaveLength(1)
+    } finally {
+      await give(kept[0].permissions, kept[0].kind)
+    }
+    as('owner')
+    for (const wrong of [
+      { ...grape, label: { bg_BG: 'Ед. цена' } },
+      { ...grape, label: { bg_BG: '  ' } },
+      { ...grape, label: {} },
+      { ...grape, key: 'description' },
+      { key: grape.key, label: grape.label },
+    ]) {
+      const invalid = { ok: false, error: expect.stringMatching(/^invalid/) }
+      expect(await startFillRunAction({ ...asking, attributes: [wrong] })).toEqual(invalid)
+      expect(await previewFillAction(preview({ attributes: [wrong] }))).toEqual(invalid)
+    }
+  }, 60_000)
+
   it('a batch after Undo, or for another venue’s run, writes nothing', async () => {
     as('owner')
     const [mine, theirs] = org.venues
@@ -313,6 +409,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
       restored: 0,
       restoredSections: 0,
       left: [{ itemId: item, fieldKey: 'portion', reason: 'changed_since', name: 'FILL item' }],
+      emptied: [],
       next: null,
     })
   }, 30_000)

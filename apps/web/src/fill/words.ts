@@ -81,8 +81,11 @@ export const BETWEEN_WORDS = '; '
 
 // --- what a person may fill in -------------------------------------------------------------------
 
-/** A column of a file, or one of the kinds in "Labels and tags": a label, a tag, a tag to be made. */
-export type FillAsked = FillKey | FillWordKind
+/**
+ * A column of a file, one of the kinds in "Labels and tags" (a label, a tag, a tag to be made), or an
+ * attribute to be made.
+ */
+export type FillAsked = FillKey | FillWordKind | 'new_attributes'
 export type FillWordKind = 'dietary' | 'tags' | 'new_tags'
 /** Whether the person may fill it in at the venue (D220). */
 export type MayFill = (asked: FillAsked) => boolean
@@ -95,6 +98,7 @@ export function mayFill(holds: (key: VenueKey) => boolean, main: Locale): MayFil
   const fields = (column: FillKey) =>
     fillColumnNeeds(column, main).map(({ field, needs }) => ({ field, held: needs.every(holds) }))
   const may = (asked: FillAsked): boolean => {
+    if (asked === 'new_attributes') return holds('menu.attributes_edit')
     if (asked === 'new_tags') return may('tags') && holds('menu.tags_edit')
     if (asked === 'dietary' || asked === 'tags') {
       return fields('labels').some(({ field, held }) => field === asked && held)

@@ -14,6 +14,7 @@ import {
   type Access,
   type Actor,
   type AssetId,
+  AttributeKeySchema,
   type Can,
   filledFields,
   idSchema,
@@ -24,6 +25,7 @@ import {
   type ChangeTrace,
   type EnrichmentError,
   type EnrichmentLeft,
+  findOrCreateAttribute,
   findOrCreateTags,
   finishEnrichmentRun,
   listEnrichmentRuns,
@@ -33,12 +35,14 @@ import {
 import { z } from 'zod'
 import {
   FILL_LIMITS,
+  type FillAttribute,
   type FillList,
   FillMatchedSchema,
   FillOptionsNowSchema,
   FillRowSchema,
   FillSettledSchema,
   type FillStoredPicture,
+  NewAttributesSchema,
 } from '@/fill/rows'
 import { unsettled } from '@/fill/words'
 import { action, type Person, type Refusal } from '@/server/action'
@@ -57,8 +61,10 @@ import { authPersonNames } from '../publish/load'
 import { personRecord } from '../restro-record'
 import { revalidateVenueScreens } from '../revalidate-venue'
 import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
-import { type FillRowResult, saveFillRows, startFillRun } from './save'
+import { type FillAttributeMade, type FillRowResult, saveFillRows, startFillRun } from './save'
 import {
+  attributeName,
+  type FillAttributesRefusal,
   type FillMenu,
   type FillRowPreview,
   type FillScope,
@@ -68,6 +74,7 @@ import {
   previewRows,
   readFillMenu,
   storedPictures,
+  withNewAttributes,
   withPictures,
 } from './service'
 
@@ -92,17 +99,21 @@ const PreviewInput = Scope.extend({
     )
     .min(1)
     .max(FILL_LIMITS.previewRows),
+  /** The attributes the cells name that the upload would make. */
+  attributes: NewAttributesSchema.optional(),
 })
 
 /** A field's layers as the preview showed them (`FillRowPreview.loaded`). */
 const Loaded = z.strictObject({ manual: z.json(), override: z.json(), till: z.json() })
 /** By the key of each field a file can fill in. */
 const LoadedFields = z.partialRecord(
-  z.enum([...filledFields('item'), ...filledFields('section')]),
+  z.union([z.enum([...filledFields('item'), ...filledFields('section')]), AttributeKeySchema]),
   Loaded,
 )
 const StartInput = Scope.extend({
   itemIds: z.array(idSchema('nd')).min(1).max(MAX_ENRICHMENT_ITEMS),
+  /** The attributes to make: the same as the preview was asked with. */
+  attributes: NewAttributesSchema.optional(),
 })
 const RunInput = Scope.extend({ runId: idSchema('jb') })
 const SaveInput = RunInput.extend({
@@ -143,11 +154,21 @@ const UndoInput = RunInput.extend({
   from: z.int().min(0).optional(),
 })
 
-type FillError = 'invalid' | 'not_allowed' | 'not_found' | 'too_old' | 'already_undone' | 'failed'
+type FillError =
+  | 'invalid'
+  | 'not_allowed'
+  | 'not_found'
+  | 'too_old'
+  | 'already_undone'
+  /** An attribute to be made has the name of one the venue has. */
+  | 'name_taken'
+  | 'failed'
 type Refused = { readonly ok: false; readonly error: FillError }
 
-const REFUSALS: Readonly<Record<EnrichmentError, FillError>> = {
+const REFUSALS: Readonly<Record<EnrichmentError | FillAttributesRefusal, FillError>> = {
   invalid_input: 'invalid',
+  not_allowed: 'not_allowed',
+  name_taken: 'name_taken',
   unknown_venue: 'not_found',
   venue_archived: 'not_found',
   unknown_run: 'not_found',
@@ -160,7 +181,7 @@ interface Asked {
   readonly scope: FillScope
   readonly actor: Actor
   readonly signIn: SignInAt
-  /** The Log's line for a tag the upload makes: only what Restro's team does leaves one. */
+  /** The Log's line for a tag or an attribute the upload makes: only what Restro's team does leaves one. */
   readonly trace: ChangeTrace | undefined
   /** That they may fill in from a file here: what the list of uploads asks for. */
   readonly fill: Can<'menu.fill_from_file'>
@@ -215,7 +236,9 @@ function withMenu<T extends { readonly ok: true }>(
   answer: (
     menu: FillMenu,
     asked: Asked,
-  ) => T | Promise<T | { readonly ok: false; readonly error: EnrichmentError }>,
+  ) =>
+    | T
+    | Promise<T | { readonly ok: false; readonly error: EnrichmentError | FillAttributesRefusal }>,
 ): Promise<T | Refused> {
   return asEditor<T | Refused>(venueId, editor, async () => {
     const signIn = signInOf(editor, venueId)
@@ -313,19 +336,24 @@ export const previewFillAction = action(
     can,
   }): Promise<{ readonly ok: true; readonly rows: readonly FillRowPreview[] } | Refused> => {
     const editor: Editor = { person, access, fill: can }
-    const { rows, ...scope } = input
+    const { rows, attributes = [], ...scope } = input
     return withMenu<{ readonly ok: true; readonly rows: readonly FillRowPreview[] }>(
       scope,
       editor,
-      async (menu, { may }) =>
-        rows.some((row) => unsettled(row, may))
-          ? { ok: false, error: 'invalid_input' }
-          : { ok: true, rows: previewRows(menu, rows, may) },
+      async (menu, { may }) => {
+        if (rows.some((row) => unsettled(row, may))) return { ok: false, error: 'invalid_input' }
+        const asked = withNewAttributes(menu, attributes, may)
+        return asked.ok ? { ok: true, rows: previewRows(asked.menu, rows, may) } : asked
+      },
     )
   },
 )
 
-/** Opens the run of a Save, over the items and sections it means to change; those not on the menu are left out. */
+/**
+ * Opens the run of a Save, over the items and sections it means to change; those not on the menu are
+ * left out. The attributes the upload asks for are made here, with the person's own right to, and the
+ * answer says the key each has.
+ */
 export const startFillRunAction = action(
   {
     permission: 'menu.fill_from_file',
@@ -339,12 +367,30 @@ export const startFillRunAction = action(
     person,
     access,
     can,
-  }): Promise<{ readonly ok: true; readonly runId: string } | Refused> => {
+  }): Promise<
+    | {
+        readonly ok: true
+        readonly runId: string
+        readonly attributes: readonly FillAttributeMade[]
+      }
+    | Refused
+  > => {
     const editor: Editor = { person, access, fill: can }
-    const { itemIds, ...target } = input
-    return withMenu(target, editor, async (menu, { scope, actor, signIn }) =>
-      startFillRun(scope, menu, { itemIds, actor }, await fillAuthorityOf(signIn)),
-    )
+    const { itemIds, attributes = [], ...target } = input
+    const answer = await withMenu(target, editor, async (menu, asked) => {
+      const { scope, actor, signIn, may, trace } = asked
+      const { venueId } = target
+      const makeAttribute = async (attribute: Pick<FillAttribute, 'label' | 'guestsSee'>) => {
+        const authority = await placeAuthorityOf({ ...signIn, signedInAt: person.signedInAt })
+        return findOrCreateAttribute(getPool(), authority, { venueId, ...attribute }, trace)
+      }
+      const wanted = { itemIds, actor, attributes, may, makeAttribute }
+      return startFillRun(scope, menu, wanted, await fillAuthorityOf(signIn))
+    })
+    if (answer.ok && answer.attributes.some(({ made }) => made)) {
+      revalidateVenueScreens(target.venueId)
+    }
+    return answer
   },
 )
 
@@ -368,7 +414,10 @@ export const saveFillRowsAction = action(
   }): Promise<{ readonly ok: true; readonly rows: readonly FillRowResult[] } | Refused> => {
     const editor: Editor = { person, access, fill: can }
     const { rows, runId, ...target } = input
-    const answer = await withMenu(target, editor, async (menu, asked) => {
+    const answer = await withMenu<{
+      readonly ok: true
+      readonly rows: readonly FillRowResult[]
+    }>(target, editor, async (menu, asked) => {
       const { scope, actor, signIn, may, trace } = asked
       const makeTags = async (names: readonly string[]) => {
         const authority = await placeAuthorityOf({ ...signIn, signedInAt: person.signedInAt })
@@ -415,6 +464,11 @@ export interface FillUndoBatch {
   /** And how many sections. */
   readonly restoredSections: number
   readonly left: readonly (EnrichmentLeft & { readonly name: string | undefined })[]
+  /**
+   * With the last batch: the names of the attributes the upload wrote under that hold nothing now.
+   * They stay in the venue's list.
+   */
+  readonly emptied: readonly string[]
   /** Send it as `from` for the next batch; null = the Undo has finished. */
   readonly next: number | null
 }
@@ -442,7 +496,13 @@ export const undoFillRunAction = action(
         if (!batch.ok) return batch
         const nameOf = (id: string) =>
           [...menu.items, ...menu.menuSections].find((one) => one.id === id)?.name
-        return { ...batch, left: batch.left.map((one) => ({ ...one, name: nameOf(one.itemId) })) }
+        return {
+          ...batch,
+          left: batch.left.map((one) => ({ ...one, name: nameOf(one.itemId) })),
+          emptied: menu.attributes
+            .filter(({ key }) => batch.emptied.includes(key))
+            .map((one) => attributeName(menu, one)),
+        }
       },
     )
     if (answer.ok && answer.restored + answer.restoredSections > 0)

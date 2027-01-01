@@ -1,4 +1,5 @@
 // What the writer and the reader of a list share (D208; spec "The file").
+import { type AttributeKey, LOCALES } from '@restro/core'
 import { z } from 'zod'
 
 import { FILL_KEYS, type FillKey } from './rows'
@@ -10,6 +11,28 @@ export const READ_COLUMNS = ['picture_now', 'options_now'] as const
 export type FillColumn = FillKey | (typeof READ_COLUMNS)[number]
 
 export const FILL_COLUMNS: readonly string[] = [...FILL_KEYS, ...READ_COLUMNS]
+
+const ATTRIBUTE = '(attr_[0-9a-z]{24})\\.([a-z]{2}_[a-z]{2})'
+const ATTRIBUTE_COLUMN = new RegExp(`^${ATTRIBUTE}$`, 'i')
+/** The key of any column of a list Restro writes, in brackets, as part of a pattern. */
+export const OWN_KEY = `\\[(?:${FILL_COLUMNS.join('|').replaceAll('.', '\\.')}|${ATTRIBUTE})\\]`
+
+/**
+ * The column of a list Restro writes that a key names, whatever its capital letters: one of an
+ * attribute too, whichever venue has it.
+ */
+export function ourColumn(key: string): string | undefined {
+  const [, attribute, language] = ATTRIBUTE_COLUMN.exec(key) ?? []
+  if (attribute === undefined || language === undefined) {
+    return FILL_COLUMNS.find((column) => column.toLowerCase() === key.toLowerCase())
+  }
+  const locale = LOCALES.find((one) => one.toLowerCase() === language.toLowerCase())
+  return locale && `${attribute.toLowerCase()}.${locale}`
+}
+
+/** Whether a heading ends with the key of an attribute, or is one. */
+export const isAttributeHeading = (heading: string): boolean =>
+  ATTRIBUTE_COLUMN.test(/\[([^\]]+)\]\s*$/.exec(heading)?.[1] ?? heading.trim())
 
 export const JSON_FORMAT = 'restro-fill'
 export const JSON_VERSION = 1
@@ -24,6 +47,8 @@ export interface FillTable {
   readonly headings: readonly string[]
   /** The rows under the headings that hold text, each as long as `headings`. */
   readonly rows: readonly (readonly string[])[]
+  /** What a JSON list calls its attributes: a heading there is the key alone. */
+  readonly named?: Readonly<Partial<Record<AttributeKey, string>>>
 }
 
 /** A JSON list as it is read back; `guide` and `languages` are there for whoever fills it in. */
@@ -33,6 +58,8 @@ export const JsonList = z
     version: z.literal(JSON_VERSION),
     items: Rows.optional(),
     sections: Rows.optional(),
+    /** The names of the venue's attributes, by their keys. */
+    attributes: z.record(z.string(), z.string()).optional().catch(undefined),
   })
   .refine(({ items, sections }) => items !== undefined || sections !== undefined)
 

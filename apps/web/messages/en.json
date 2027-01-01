@@ -4824,6 +4824,17 @@
     "optionsDiffer": "{source} has {options}, your file has {names}. Say which is which.",
     "nameInFile": "Name in your file",
     "noOptionName": "No name",
-    "leaveOptions": "Leave this item's options as they are"
+    "leaveOptions": "Leave this item's options as they are",
+    "newAttribute": "New attribute",
+    "attributeName": "Name of the attribute",
+    "columnLanguage": "Language of the column",
+    "guestsWillSee": "Guests will see it after you publish the menu.",
+    "staffWillSee": "Only staff will see it. It is never on the guest menu.",
+    "priceNoAttribute": "A price can't be an attribute, because guests would see two prices.",
+    "attributeTaken": "You already have an attribute with this name.",
+    "attributesNotAllowed": "You don't have permission to make attributes.",
+    "attributeStays": "The attribute “{name}” stays in your list, without values.",
+    "optionsOrder": "The order alone does not show which name goes with which option. Say which is which.",
+    "tooManyOptions": "This item has more than {max} options, so their names are left out."
   }
 }

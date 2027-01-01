@@ -42,6 +42,7 @@ const LIST: FillList = {
     { code: 'nd_y', section: 'Kitchen', names: ['Kitchen'] },
   ],
   tags: [],
+  attributes: [],
 }
 
 const table = (headings: string[], ...rows: string[][]): FillTable => ({ headings, rows })

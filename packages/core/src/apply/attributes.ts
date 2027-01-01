@@ -28,6 +28,7 @@ import { canonicalJson } from '../hash'
 import { idSchema } from '../ids'
 import { type VenueLanguages, venueLanguages } from '../languages'
 import { type Locale, LocaleSchema, type LocalizedText } from '../locales'
+import { namesPrice } from '../price-words'
 import { sortKeyBetween } from '../sort-keys'
 import { readAttributes, toAttribute } from './attribute-rows'
 import type { ChangeTrace } from './change-trace'
@@ -51,6 +52,8 @@ export type AttributeWriteError =
   | 'language_not_enabled'
   /** Another attribute of the venue has this name, in some language. */
   | 'name_taken'
+  /** A new one's name says it is a price: guests would see a second one (D220). */
+  | 'price_name'
 
 /** What an attribute writer answers. */
 export type AttributeWriteResult =
@@ -130,8 +133,9 @@ export interface CreateAttributeInput {
 
 /**
  * The venue's attribute by this name, in any language, or a new one at the end of the list. One it
- * finds stays as it is: its name and who sees it are not touched. Reading and making are one
- * step under the document lock, so the same upload sent twice at once makes one.
+ * finds stays as it is: its name and who sees it are not touched, so the caller compares
+ * `guestsSee` before it puts anything under it. Reading and making are one step under the document
+ * lock, so the same upload sent twice at once makes one.
  */
 export async function findOrCreateAttribute(
   pool: DbPool,
@@ -142,6 +146,9 @@ export async function findOrCreateAttribute(
   return inVenue(pool, authority, input.venueId, async (tx, languages, listed) => {
     const checked = checkedLabel(input.label, languages)
     if (!checked.ok) return checked
+    if (Object.values(checked.label).some(namesPrice)) {
+      return failure('price_name', 'a price is no attribute')
+    }
     const found = findAttributeByName(listed, checked.label)
     if (found !== undefined) return { ok: true, attribute: found, made: false } as const
     const [row] = await tx

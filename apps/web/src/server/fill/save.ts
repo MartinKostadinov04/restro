@@ -5,18 +5,20 @@
 
 import {
   type Actor,
+  type AttributeKey,
+  attributeKind,
   FILL_KINDS,
   type FieldDefinition,
   type FillKind,
   fillKindOf,
-  findField,
+  findAttributeByName,
+  isAttributeKey,
   itemOptions,
   LOCALES,
   type LocalizedText,
   type NodeId,
-  VENUE_MENU_TEMPLATE,
 } from '@restro/core'
-import type { Authority, TagsMadeResult } from '@restro/core/apply'
+import type { AttributeMadeResult, Authority, TagsMadeResult } from '@restro/core/apply'
 import {
   type EnrichmentChange,
   type EnrichmentError,
@@ -28,15 +30,22 @@ import {
 
 import { rowsOnOneItem } from '@/fill/match'
 import { namesOptions } from '@/fill/options'
-import { FILL_LIMITS, type FillCell, type FillTag } from '@/fill/rows'
+import {
+  attributesIn,
+  FILL_LIMITS,
+  type FillAttribute,
+  type FillCell,
+  type FillTag,
+} from '@/fill/rows'
 import { readLabels, unsettled } from '@/fill/words'
 import { loadedValues } from '../item-sheet/layers'
 import { sameFieldValue } from '../item-sheet/plan'
 import { opsFor } from '../item-sheet/service'
 import type { SheetLoadedValues } from '../item-sheet/types'
-import { type FillNodeType, fillItemOf, planFill, wordsRefused } from './plan'
+import { definitionOf, type FillNodeType, fillItemOf, planFill, wordsRefused } from './plan'
 import {
   allowedCells,
+  type FillAttributesRefusal,
   type FillLoadedOption,
   type FillMenu,
   type FillRowInput,
@@ -46,6 +55,7 @@ import {
   type MayFill,
   previewRows,
   typeOnMenu,
+  withNewAttributes,
 } from './service'
 
 /** A row as Save takes it: with what the preview showed of its item, and a picture that is up. */
@@ -93,16 +103,83 @@ export type FillRowResult =
 
 type Refused = { readonly ok: false; readonly error: EnrichmentError }
 
-/** Opens the run of an upload, over those of `itemIds` that are on the menu. */
+/** An attribute an upload asked for, as the venue has it now. */
+export interface FillAttributeMade {
+  /** The key the browser made up for it. */
+  readonly asked: AttributeKey
+  /** Its own, which the cells of the rows name from now on. */
+  readonly key: AttributeKey
+  /** This upload made it; false = it was there: the same upload sent again, or somebody else's. */
+  readonly made: boolean
+}
+
+/**
+ * Opens the run of an upload, over those of `itemIds` that are on the menu, and makes the attributes
+ * the upload asks for: they are there before any item is written. One that is there by now under the
+ * same name is used when the same people see it, and `name_taken` otherwise: a text meant for staff
+ * never goes under an attribute guests see. So is a name that by now belongs to one attribute with
+ * another name of the same upload.
+ */
 export async function startFillRun(
   { pool, tenantId, venueId, menuId }: FillScope,
   menu: FillMenu,
-  { itemIds, actor }: { readonly itemIds: readonly string[]; readonly actor: Actor },
+  {
+    itemIds,
+    actor,
+    attributes,
+    may,
+    makeAttribute,
+  }: {
+    readonly itemIds: readonly string[]
+    readonly actor: Actor
+    readonly attributes: readonly FillAttribute[]
+    readonly may: MayFill
+    /** Finds or makes one of the venue's attributes by its name, as somebody who may. */
+    readonly makeAttribute: (
+      attribute: Pick<FillAttribute, 'label' | 'guestsSee'>,
+    ) => Promise<AttributeMadeResult>
+  },
   authority: Authority<'fill'>,
-): Promise<{ readonly ok: true; readonly runId: string } | Refused> {
+): Promise<
+  | {
+      readonly ok: true
+      readonly runId: string
+      readonly attributes: readonly FillAttributeMade[]
+    }
+  | { readonly ok: false; readonly error: EnrichmentError | FillAttributesRefusal }
+> {
+  // As if the venue had none: a name that is taken by now is looked at below.
+  const checked = withNewAttributes({ ...menu, attributes: [] }, attributes, may)
+  if (!checked.ok) return checked
+  const asked = checked.menu.attributes
+  const there = asked.map(({ label }) => findAttributeByName(menu.attributes, label))
+  const usable = (found: FillAttribute | undefined, at: number) =>
+    found === undefined || found.guestsSee === asked[at]?.guestsSee
+  const found = there.flatMap((one) => (one === undefined ? [] : [one.key]))
+  if (!there.every(usable) || new Set(found).size < found.length) {
+    return { ok: false, error: 'name_taken' }
+  }
   const onMenu = new Set<string>([...menu.items, ...menu.menuSections].map(({ id }) => id))
   const ours = itemIds.filter((id) => onMenu.has(id))
-  return startEnrichmentRun(pool, tenantId, { venueId, menuId, itemIds: ours, actor }, authority)
+  const run = await startEnrichmentRun(
+    pool,
+    tenantId,
+    { venueId, menuId, itemIds: ours, actor },
+    authority,
+  )
+  if (!run.ok) return run
+  const answers: FillAttributeMade[] = []
+  for (const [at, { key, label, guestsSee }] of asked.entries()) {
+    const answer = await makeAttribute({ label, guestsSee })
+    if (!answer.ok) return { ok: false, error: 'invalid_input' }
+    // Somebody may have made one since the menu was read.
+    const { attribute, made } = answer
+    if (!usable(attribute, at) || answers.some((one) => one.key === attribute.key)) {
+      return { ok: false, error: 'name_taken' }
+    }
+    answers.push({ asked: key, key: attribute.key, made })
+  }
+  return { ok: true, runId: run.runId, attributes: answers }
 }
 
 /** The names of the tags to be made for the rows that would put them on an item, each once. */
@@ -183,7 +260,7 @@ export async function saveFillRows(
       leftOut('two_rows')
       continue
     }
-    const { cells, refused } = allowedCells(row.cells, may)
+    const { cells, refused } = allowedCells(row.cells, may, menu)
     const nodeType = typeOnMenu(menu, itemId) ?? 'item'
     const answer = await writeEnrichment(
       pool,
@@ -253,7 +330,7 @@ function planRow(
   may: MayFill,
 ) {
   const { cells, loaded, replace, asset = null, settled = [], matched, optionsNow } = row
-  const { venueScope, languages, tags } = menu
+  const { venueScope, languages, tags, attributes } = menu
   const filled = new Set(
     Object.keys(cells).flatMap((cell) => {
       const kind = fillKindOf(cell)?.kind
@@ -270,7 +347,8 @@ function planRow(
   const tooMany = row.options === undefined && options.length > FILL_LIMITS.options
   const named = matched !== 'leave' && namesOptions(cells) && !tooMany
   if (named && !sameLoadedOptions(row.options, loadedOptions(held, options))) return null
-  const { fields } = planFill(fillItemOf(held, nodeType, itemId, venueScope, options), cells, {
+  const item = fillItemOf(held, nodeType, itemId, venueScope, options, attributesIn(cells))
+  const { fields } = planFill(item, cells, {
     languages,
     replace,
     asset,
@@ -278,6 +356,7 @@ function planRow(
     matched,
     optionsNow,
     tags,
+    attributes,
     may,
   })
   return fields.flatMap(({ fieldKey, optionId, writes }) =>
@@ -292,9 +371,8 @@ function sameLoadedOptions(
   seen: readonly FillLoadedOption[] | undefined,
   now: readonly FillLoadedOption[],
 ): boolean {
-  const definition = findField(VENUE_MENU_TEMPLATE, 'option', 'name')
+  const definition = definitionOf('option', 'name')
   return (
-    definition !== undefined &&
     seen !== undefined &&
     seen.length === now.length &&
     now.every(({ id, groupId, name }, at) => {
@@ -312,9 +390,7 @@ function sameLoaded(
   fieldKey: string,
   loaded: SheetLoadedValues,
 ): boolean {
-  const definition = findField(VENUE_MENU_TEMPLATE, nodeType, fieldKey)
-  if (definition === undefined) return false
-  return sameValues(definition, loaded, loadedValues(held, itemId, fieldKey))
+  return sameValues(definitionOf(nodeType, fieldKey), loaded, loadedValues(held, itemId, fieldKey))
 }
 
 const sameValues = (
@@ -326,14 +402,16 @@ const sameValues = (
     sameFieldValue(definition, seen[layer], now[layer]),
   )
 
+type FillCellKind = (typeof FILL_KINDS)[number]['key'] | AttributeKey
+
 /** The cells one change of the changelog stands for. */
 function cellsOf(
   nodeType: FillNodeType | 'option',
   { fieldKey, oldValue, newValue }: EnrichmentChange,
 ): FillCell[] {
-  const kinds = FILL_KINDS.filter(
-    (kind: FillKind) => kind.of === nodeType && kind.fields.includes(fieldKey),
-  )
+  const kinds: readonly (FillKind & { readonly key: FillCellKind })[] = isAttributeKey(fieldKey)
+    ? [attributeKind(fieldKey)]
+    : FILL_KINDS.filter((kind: FillKind) => kind.of === nodeType && kind.fields.includes(fieldKey))
   const [was, is] = [oldValue, newValue] as ({ asset_id: string; alt: LocalizedText } | null)[]
   return kinds.flatMap((kind): FillCell[] => {
     if (!kind.languages) {
@@ -344,7 +422,7 @@ function cellsOf(
       kind.key === 'alt' ? [was?.alt ?? {}, is?.alt ?? {}] : [oldValue ?? {}, newValue ?? {}]
     ) as [LocalizedText, LocalizedText]
     return LOCALES.filter((locale) => before[locale] !== after[locale]).map(
-      (locale) => `${kind.key}.${locale}` as const,
+      (locale) => `${kind.key}.${locale}` as FillCell,
     )
   })
 }

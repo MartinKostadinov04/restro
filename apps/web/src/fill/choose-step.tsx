@@ -2,7 +2,7 @@
 
 // The last step, "Which items" (D208): what each item would get, a tick each. An item where something
 // would be replaced starts unticked, with now and after. Nothing is written before Save.
-import { fillKindOf, MAX_TAG_NAME_LENGTH } from '@restro/core'
+import { fillKindOf, MAX_ATTRIBUTE_VALUE_LENGTH, MAX_TAG_NAME_LENGTH } from '@restro/core'
 import { InfoIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 
@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils'
 import type { FillAnswer, FillListWord, FillOptionChange } from '@/server/fill/plan'
 
 import { changesOf, type FillUnusable, unusableOf } from './draft'
-import { useFieldName } from './field-name'
+import type { FieldName } from './field-name'
 import { ShowAll, useShowAll } from './list-parts'
 import { optionsFit } from './options'
 import { FILL_LIMITS, type FillCell, type FillRow } from './rows'
@@ -56,6 +56,7 @@ const SAID = new Set([
   'options_differ',
   'options_changed',
   'too_many_options',
+  'is_a_price',
 ])
 
 const saidOf = (cells: readonly FillAnswer[]): FillUnusable[] =>
@@ -69,11 +70,13 @@ const entryId = (itemId: string) => `fill-item-${itemId}`
 
 function Entry({
   entry,
+  fieldName,
   source,
   pictures,
   onTick,
 }: {
   entry: FillEntry
+  fieldName: FieldName
   source: string
   /** The upload has pictures: every item keeps a place for one. */
   pictures: boolean
@@ -81,7 +84,6 @@ function Entry({
 }) {
   const t = useTranslations('fill')
   const tHints = useTranslations('fields.hints')
-  const fieldName = useFieldName()
   const allergenName = useOptionLabel({ key: 'allergens' })
   const dietaryName = useOptionLabel({ key: 'dietary' })
   /** The words of a list, as the page calls them. */
@@ -134,8 +136,13 @@ function Entry({
     if (reason === 'no_own_picture') return t('altAlone')
     if (reason === 'options_differ') return about(cell, t('numbersDiffer'))
     if (reason === 'options_changed') return about(cell, t('changedSince', { item: entry.name }))
-    // Without the reason: that sentence waits for its words (#1446).
-    if (reason === 'too_many_options') return about(cell, t('leftOut'))
+    if (reason === 'too_many_options') {
+      return about(cell, t('tooManyOptions', { max: FILL_LIMITS.options }))
+    }
+    if (reason === 'is_a_price') return about(cell, t('priceNoAttribute'))
+    if (fillKindOf(cell)?.kind.cell === 'attribute') {
+      return about(cell, tHints('maxLength', { max: MAX_ATTRIBUTE_VALUE_LENGTH }))
+    }
     if (fillKindOf(cell)?.kind.cell === 'options') {
       const fits = optionsFit(entry.sent[cell] ?? '')
       const max = fits ? FILL_LIMITS.nameLength : FILL_LIMITS.optionsLength
@@ -261,6 +268,7 @@ function Entry({
 export function ChooseStep({
   check,
   entries,
+  fieldName,
   pictures,
   unchanged,
   gone,
@@ -272,6 +280,7 @@ export function ChooseStep({
 }: {
   check: FillCheck
   entries: readonly FillEntry[]
+  fieldName: FieldName
   pictures: boolean
   /** The names of the items and sections with no change. */
   unchanged: readonly string[]
@@ -333,6 +342,7 @@ export function ChooseStep({
                 <Entry
                   key={entry.itemId}
                   entry={entry}
+                  fieldName={fieldName}
                   source={source}
                   pictures={pictures}
                   onTick={(on) => onTick(entry, on)}
