@@ -9,7 +9,12 @@ import { assets, createPool, type DbPool, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { jpegHeader, makePng, pngHeader } from '../../../../../packages/assets/src/test-images'
+import {
+  exifOrientation,
+  jpegHeader,
+  makePng,
+  pngHeader,
+} from '../../../../../packages/assets/src/test-images'
 import { appDatabaseUrl, hasDatabase, openOwnerPool } from '../test-database'
 import { checksumOf, storeImage, UploadError } from './upload'
 import { handleUpload, isSameOrigin, readBodyLimited } from './upload-handler'
@@ -148,6 +153,20 @@ describe.skipIf(!hasDatabase)('uploading an image (as the restro_app role)', () 
     expect(store.objects.get(row?.storageKey ?? '')?.bytes).toEqual(bytes)
     expect(store.objects.get(row?.storageKey ?? '')?.contentType).toBe('image/png')
     expect(await rowsOf(otherTenant, stored.assetId)).toHaveLength(0)
+  })
+
+  it('stores the size a photo is shown at: a phone photo kept sideways is portrait (#835)', async () => {
+    store = new MemoryStore()
+    const upload = async (bytes: Uint8Array) => {
+      const stored = await storeImage({ pool: app, tenantId: tenant, ...author, store, bytes })
+      const [row] = await rowsOf(tenant, stored.assetId)
+      return { told: [stored.width, stored.height], kept: [row?.width, row?.height] }
+    }
+    const sideways = await upload(jpegHeader(400, 300, exifOrientation(6)))
+    expect(sideways).toEqual({ told: [300, 400], kept: [300, 400] })
+    for (const upright of [jpegHeader(400, 300), jpegHeader(400, 300, exifOrientation(1))]) {
+      expect(await upload(upright)).toEqual({ told: [400, 300], kept: [400, 300] })
+    }
   })
 
   it('refuses a file before anything is stored', async () => {

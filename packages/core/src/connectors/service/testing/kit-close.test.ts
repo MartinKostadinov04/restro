@@ -546,6 +546,40 @@ describe('the kit catches the wrong connectors the separate read found', () => {
     expect(await closeProblems(harness)).toContain('a refused close closed an open bill')
   })
 
+  it('A. closes the bill asked for, and every other empty bill on its table', async () => {
+    const harness = wrong(APP_CLOSES, (connector, pos) => ({
+      async closeEmptyBill(ctx, request) {
+        const outcome = (await connector.closeEmptyBill?.(ctx, request)) ?? DONE
+        if (outcome.kind === 'done') {
+          closeOthers(pos, request.table.pos, request.bill.pos, OTHERS.empty)
+        }
+        return outcome
+      },
+    }))
+    expect(await closeProblems(harness)).toContain('closing an empty bill closed an open bill')
+  })
+
+  it.each([
+    ['done', DONE],
+    ['bill_changed', refused('bill_changed')],
+  ] as const)(
+    "A. given a paid bill's ref, closes the new empty bill on its table, and answers %s",
+    async (_, answer) => {
+      const harness = wrong(APP_CLOSES, (connector, pos) => ({
+        async closeEmptyBill(ctx, request) {
+          const found = bill(pos, request.bill.pos)
+          // A paid bill keeps its lines when it closes; an emptied one has none.
+          if (found?.closed && found.lines.length > 0) {
+            closeOthers(pos, request.table.pos, request.bill.pos, OTHERS.empty)
+            return answer
+          }
+          return (await connector.closeEmptyBill?.(ctx, request)) ?? DONE
+        },
+      }))
+      expect(await closeProblems(harness)).toContain('the close of a paid bill closed an open bill')
+    },
+  )
+
   it('B. passes a right connector that reads first and takes no payment', async () => {
     const harness = wrong(APP_CLOSES, (connector) => ({
       async closeEmptyBill(ctx, request) {

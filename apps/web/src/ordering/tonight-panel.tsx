@@ -197,7 +197,7 @@ function Content({
       fresh
         .map((row) =>
           row.money !== undefined
-            ? t(moneyTitleKey(row.money))
+            ? t(moneyTitleKey(row.money), { source: view.source })
             : row.kind === 'call'
               ? t('c_t', {
                   table: tableName(row.table, row.numbered),

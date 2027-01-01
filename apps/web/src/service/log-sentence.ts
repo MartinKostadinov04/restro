@@ -295,6 +295,8 @@ export const SENTENCES = {
           answer: c.say(l.answer === 'found' ? 's_ok' : 's_no'),
         })
       : c.say('lg_so_state', { ref: ref(l), state: stateText(l, c) }),
+  'bill.closed': (l, c) => c.say('lg_bill_closed', { table: c.table(l) }),
+  'bill.left_open': (l, c) => c.say('lg_bill_left', { table: c.table(l), source: c.source }),
   'sent_order.landed_late': (l, c) => c.say('lg_so_late', { ref: ref(l) }),
   // A connection pause says why after its cause (#918): the failure's words, never its text.
   'pause.started': (l, c) =>

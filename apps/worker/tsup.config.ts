@@ -1,8 +1,9 @@
 import { defineConfig } from 'tsup'
 
 export default defineConfig({
-  // The worker, and the command that hands out the newest dump (docs/runbooks/db-restore.md).
-  entry: ['src/index.ts', 'src/latest-backup.ts'],
+  // The worker, and the commands run beside it: the one that hands out the newest dump
+  // (docs/runbooks/db-restore.md), and the one that makes the photo variants again (#835).
+  entry: ['src/index.ts', 'src/latest-backup.ts', 'src/variants/backfill-cli.ts'],
   format: ['esm'],
   platform: 'node',
   target: 'node24',

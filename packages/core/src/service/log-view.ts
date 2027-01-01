@@ -19,6 +19,8 @@ export const LOG_KIND_GROUP = {
   'sitting.ended': 'orders',
   'sent_order.state': 'orders',
   'sent_order.landed_late': 'orders',
+  'bill.closed': 'orders',
+  'bill.left_open': 'orders',
   'waiter_call.called': 'orders',
   'waiter_call.done': 'orders',
   'waiter_call.lapsed': 'orders',

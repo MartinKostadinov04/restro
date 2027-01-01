@@ -32,6 +32,12 @@ import { requireJob, requirePictures } from './place-check'
  */
 const STORAGE_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/
 
+const shownSize = {
+  width: z.int().min(1).max(MAX_IMAGE_SIDE),
+  height: z.int().min(1).max(MAX_IMAGE_SIDE),
+}
+const ShownSizeSchema = z.strictObject(shownSize)
+
 const CreateAssetInputSchema = z.strictObject({
   /** Who stores it: the person, or `system` for the sync. It is checked and not recorded. */
   actor: ActorSchema,
@@ -43,8 +49,8 @@ const CreateAssetInputSchema = z.strictObject({
   contentType: z.enum(ASSET_IMAGE_TYPES),
   /** SHA-256 of the stored bytes: 64 lower-case hex characters. */
   checksum: z.string().regex(/^[0-9a-f]{64}$/, 'expected a SHA-256 in lower-case hex'),
-  width: z.int().min(1).max(MAX_IMAGE_SIDE),
-  height: z.int().min(1).max(MAX_IMAGE_SIDE),
+  /** The size the picture is shown at, its EXIF orientation applied (#835). */
+  ...shownSize,
   storageKey: z
     .string()
     .max(255)
@@ -131,12 +137,17 @@ export async function createAsset(
  * it AFTER the files are written, because a published snapshot names these files. Returns
  * whether the tenant has such a stored asset. Idempotent: the same record changes nothing. Only
  * Restro's own upkeep may.
+ *
+ * `shown` is the size the photo is shown at, as the job that decoded it saw it. It corrects the
+ * row of a photo stored when the file's own sides were recorded (#835); menus carry it from their
+ * next publish on. Left out, the size stays as it is.
  */
 export async function setAssetVariants(
   pool: DbPool,
   authority: Authority<'upkeep'>,
   assetId: string,
   variants: AssetVariantWidths,
+  shown?: { readonly width: number; readonly height: number },
 ): Promise<boolean> {
   const id = idSchema('as').safeParse(assetId)
   const stored = parseAssetVariants(variants)
@@ -146,11 +157,13 @@ export async function setAssetVariants(
       'expected an as_ id and growing thumb/card/full widths',
     )
   }
+  const size = ShownSizeSchema.optional().safeParse(shown)
+  if (!size.success) throw new CreateAssetError('invalid_input', z.prettifyError(size.error))
   return withTenantWrite(pool, authority.tenantId, async (tx) => {
     requireJob(authority, 'upkeep', null)
     const rows = await tx
       .update(assets)
-      .set({ variants: stored })
+      .set({ variants: stored, ...size.data })
       .where(and(eq(assets.id, id.data), eq(assets.status, 'stored')))
       .returning({ id: assets.id })
     return rows.length > 0
