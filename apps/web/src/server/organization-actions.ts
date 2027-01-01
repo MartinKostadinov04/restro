@@ -171,7 +171,7 @@ async function updateOrganization(
 ): Promise<UpdateOrganizationResult> {
   const pool = getPool()
   const tenantId = organization.id
-  const before: OrganizationAddress | null = await organizationAddress(pool, tenantId)
+  const before: OrganizationAddress | null = await organizationAddress(pool, can)
   if (before === null) return { ok: false, error: 'invalid' }
 
   const slugChanged = slug !== undefined && slug !== before.slug

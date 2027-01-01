@@ -6,7 +6,7 @@
 // per connector, in its own folder (`barsy/server.ts` today), listed in `server.ts`.
 
 import type { IntegrationKind, JobPayload, ProducedJobName } from '@restro/core'
-import type { ChangeTrace } from '@restro/core/apply'
+import type { Authority, ChangeTrace } from '@restro/core/apply'
 import type { DbPool, Integration, ReadTx } from '@restro/db'
 
 import type { InstanceSettingsData, VenueSourceData } from './data'
@@ -70,7 +70,11 @@ export interface ConnectorServer {
     },
   ): Promise<string | null>
   /** Forgets what was chosen for the instance's venues at its old host (they mean nothing at the new one). */
-  forgetInstallation(pool: DbPool, tenantId: string, integrationId: string): Promise<void>
+  forgetInstallation(
+    pool: DbPool,
+    authority: Authority<'edit'>,
+    integrationId: string,
+  ): Promise<void>
 
   /** Whether the system has told us what to read for a linked venue, so that a pull can run. */
   canPull(link: TillVenueLink): boolean
@@ -86,6 +90,8 @@ export interface ConnectorServer {
     deps: {
       readonly pool: DbPool
       readonly tenantId: string
+      /** Whoever saves it: core asks it inside the write. */
+      readonly authority: Authority<'edit'>
       readonly integration: Integration
       /** Records the change in the Log when Restro's team makes it (D211). */
       readonly trace?: ChangeTrace | undefined
@@ -99,6 +105,8 @@ export interface ConnectorServer {
     deps: {
       readonly pool: DbPool
       readonly tenantId: string
+      /** Whoever saves it: core asks it inside the write. */
+      readonly authority: Authority<'edit'>
       readonly integration: Integration
       readonly link: TillVenueLink
       /** Records the change in the Log when Restro's team makes it (D211). */

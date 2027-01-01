@@ -225,7 +225,10 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
       'update restro.integrations set removed_at = now() where host = $1 and removed_at is null',
       [instanceHost],
     )
-    const created = await createIntegration(pool, tenantId, { kind: 'sim', host: instanceHost })
+    const created = await createIntegration(pool, seedAuthority(tenantId), {
+      kind: 'sim',
+      host: instanceHost,
+    })
     return created.id as IntegrationId
   }
 
@@ -237,8 +240,12 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     })
     if (integrationId !== null) {
       const bid = nextBid++
-      await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid, name: 'Test Bar' }])
-      expect((await mapBarsyVenue(pool, tenantId, integrationId, bid, created.id)).ok).toBe(true)
+      await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
+        { bid, name: 'Test Bar' },
+      ])
+      expect(
+        (await mapBarsyVenue(pool, seedAuthority(tenantId), integrationId, bid, created.id)).ok,
+      ).toBe(true)
     }
     return created.id as VenueId
   }

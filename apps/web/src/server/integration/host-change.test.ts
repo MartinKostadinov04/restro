@@ -91,7 +91,10 @@ describe.skipIf(!hasDatabase)('changing the host of a connection that holds a me
     await prepareMenu(app, tenant, venue.id)
     venueId = venue.id
     instanceId = (
-      await createIntegration(app, tenant, { kind: 'barsy', host: 'first.barsyonline.com' })
+      await createIntegration(app, seedAuthority(tenant), {
+        kind: 'barsy',
+        host: 'first.barsyonline.com',
+      })
     ).id
     scope = { pool: app, tenantId: tenant, canManage: true }
   })
@@ -200,18 +203,18 @@ describe.skipIf(!hasDatabase)('changing the host of a connection that holds a me
   })
 
   it('refuses a different host once a venue is linked to the instance, even before anything was pulled', async () => {
-    const other = await createIntegration(app, tenant, {
+    const other = await createIntegration(app, seedAuthority(tenant), {
       kind: 'barsy',
       host: 'venuelink.barsyonline.com',
     })
-    await upsertBarsyVenues(app, tenant, other.id, [{ bid: 5, name: 'Main bar' }])
+    await upsertBarsyVenues(app, seedAuthority(tenant), other.id, [{ bid: 5, name: 'Main bar' }])
     // A till venue nobody uses does not stand in the way ...
     expect(await connect('venuelink-new.barsyonline.com', PASSWORD, other.id)).toEqual({
       ok: true,
       queued: true,
     })
     // ... a venue that serves one does: its source never changes.
-    expect((await mapBarsyVenue(app, tenant, other.id, 5, venueId)).ok).toBe(true)
+    expect((await mapBarsyVenue(app, seedAuthority(tenant), other.id, 5, venueId)).ok).toBe(true)
     const before = await integrationRow(other.id)
     expect(await connect('venuelink-other.barsyonline.com', PASSWORD, other.id)).toEqual({
       ok: false,

@@ -4,6 +4,7 @@
 // role in the organisation, here for what to draw and again in every action for what to allow.
 import type { Venue } from '@restro/db'
 
+import { venuePosToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { loadMenuSourceView } from '@/server/integration/service'
 import { canManageIntegration } from '@/server/roles'
@@ -19,11 +20,14 @@ export async function MenuSourceTab({
   role: string
   venue: Venue
 }) {
-  const view = await loadMenuSourceView({
-    pool: getPool(),
-    tenantId,
-    venue: { id: venue.id, name: venue.name, timezone: venue.timezone },
-    canManage: canManageIntegration(role),
-  })
+  const view = await loadMenuSourceView(
+    {
+      pool: getPool(),
+      tenantId,
+      venue: { id: venue.id, name: venue.name, timezone: venue.timezone },
+      canManage: canManageIntegration(role),
+    },
+    await venuePosToShow(venue.id),
+  )
   return <MenuSourceCard venueId={venue.id} view={view} />
 }

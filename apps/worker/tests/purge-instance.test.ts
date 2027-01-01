@@ -78,14 +78,17 @@ describe.skipIf(!hasPurge)('the purge of a removed POS instance (as the restro_p
   /** A new instance of the tenant (its own host, so it is not the world's). */
   async function newInstance(): Promise<{ id: string; host: string }> {
     const host = `${testSlug('till')}.barsyonline.com`
-    const created = await createIntegration(world.pool, world.tenantId, { kind: 'barsy', host })
+    const created = await createIntegration(world.pool, seedAuthority(world.tenantId), {
+      kind: 'barsy',
+      host,
+    })
     return { id: created.id, host }
   }
   /** Tier-1 records of `instance` for the till writes to cite (`<type>:<external id>`). */
   async function records(instance: string, keys: string[]): Promise<string[]> {
     const stored = await appendSourceRecords(
       world.pool,
-      world.tenantId,
+      seedAuthority(world.tenantId),
       instance,
       keys.map((key) => {
         const [externalType = '', externalId = ''] = key.split('=')
@@ -196,12 +199,12 @@ describe.skipIf(!hasPurge)('the purge of a removed POS instance (as the restro_p
     const instance = await newInstance()
     const till = tillSource(instance.id)
     // The till layer: a till venue with two places, and a run.
-    await upsertBarsyVenues(world.pool, world.tenantId, instance.id, [
+    await upsertBarsyVenues(world.pool, seedAuthority(world.tenantId), instance.id, [
       { bid: 20, name: 'Second bar' },
     ])
     await upsertPlaces(
       world.pool,
-      world.tenantId,
+      seedAuthority(world.tenantId),
       instance.id,
       20,
       [
@@ -259,7 +262,9 @@ describe.skipIf(!hasPurge)('the purge of a removed POS instance (as the restro_p
     ])
     await change('manual', [place(placed, holding), place(strayed, stray)])
     await asOwner('delete from restro.menus where id = $1', [created.menu.id])
-    expect(await removeIntegration(world.pool, world.tenantId, instance.id)).toEqual({ ok: true })
+    expect(await removeIntegration(world.pool, seedAuthority(world.tenantId), instance.id)).toEqual(
+      { ok: true },
+    )
 
     const result = await purge(instance.id)
     expect(result).toMatchObject({ status: 'purged', instanceErased: true })
@@ -330,7 +335,9 @@ describe.skipIf(!hasPurge)('the purge of a removed POS instance (as the restro_p
       },
       place(kept, section),
     ])
-    expect(await removeIntegration(world.pool, world.tenantId, instance.id)).toEqual({ ok: true })
+    expect(await removeIntegration(world.pool, seedAuthority(world.tenantId), instance.id)).toEqual(
+      { ok: true },
+    )
 
     // The item stays with its till value; its link goes; the record that value cites and the
     // instance row stay (a foreign key).
@@ -371,8 +378,12 @@ describe.skipIf(!hasPurge)('the purge of a removed POS instance (as the restro_p
 
     // A removed instance whose till venue a venue of ours serves again (a restore relinks it).
     const instance = await newInstance()
-    await upsertBarsyVenues(world.pool, world.tenantId, instance.id, [{ bid: 30, name: 'Third' }])
-    expect(await removeIntegration(world.pool, world.tenantId, instance.id)).toEqual({ ok: true })
+    await upsertBarsyVenues(world.pool, seedAuthority(world.tenantId), instance.id, [
+      { bid: 30, name: 'Third' },
+    ])
+    expect(await removeIntegration(world.pool, seedAuthority(world.tenantId), instance.id)).toEqual(
+      { ok: true },
+    )
     const live = await liveVenue('Relinked')
     await asOwner('update restro.barsy_venues set venue_id = $1 where integration_id = $2', [
       live.venueId,
@@ -389,7 +400,9 @@ describe.skipIf(!hasPurge)('the purge of a removed POS instance (as the restro_p
     const young = await newInstance()
     for (const instance of [due, young]) {
       await records(instance.id, ['article=701'])
-      expect(await removeIntegration(world.pool, world.tenantId, instance.id)).toEqual({ ok: true })
+      expect(
+        await removeIntegration(world.pool, seedAuthority(world.tenantId), instance.id),
+      ).toEqual({ ok: true })
     }
     await asOwner(
       "update restro.integrations set removed_at = now() - interval '31 days' where id = $1",

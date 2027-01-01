@@ -1,8 +1,10 @@
 // Tenancy and roles on the route handlers that aren't server actions (the repair-review's A7), on a
 // real Postgres as restro_app: the CSV downloads, the QR file, the upload, the two file routes.
+
 import { newId } from '@restro/core'
 import { finishJobRun, startJobRun } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -296,8 +298,10 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
     let runId: string
 
     beforeAll(async () => {
-      const started = await startJobRun(app, victim.tenantId, { kind: 'publish_menu' })
-      await finishJobRun(app, victim.tenantId, started.id, {
+      const started = await startJobRun(app, seedAuthority(victim.tenantId, 'publish'), {
+        kind: 'publish_menu',
+      })
+      await finishJobRun(app, seedAuthority(victim.tenantId), started.id, {
         status: 'completed',
         counters: { snapshot_version: 4, published: 1 },
         summary: 'published version 4',

@@ -83,7 +83,9 @@ describe.skipIf(!hasDatabase)('loadPublisherState (as the restro_app role)', () 
   })
 
   it('reads the latest publish run, as the page words it', async () => {
-    const started = await startJobRun(app, tenant, { kind: 'publish_menu' })
+    const started = await startJobRun(app, seedAuthority(tenant, 'publish'), {
+      kind: 'publish_menu',
+    })
     expect(
       (await loadPublisherState(app, seedCan('publish.see', tenant, venueId))).lastRun,
     ).toEqual({
@@ -92,7 +94,7 @@ describe.skipIf(!hasDatabase)('loadPublisherState (as the restro_app role)', () 
       version: null,
       refusal: null,
     })
-    await finishJobRun(app, tenant, started.id, {
+    await finishJobRun(app, seedAuthority(tenant), started.id, {
       status: 'completed',
       counters: { snapshot_version: 5, published: 1 },
       summary: 'published version 5',
@@ -130,7 +132,9 @@ describe.skipIf(!hasDatabase)('loadPublisherState (as the restro_app role)', () 
   })
 
   it("never shows another organisation's run, nor a venue it does not have", async () => {
-    const run = await startJobRun(app, otherTenant, { kind: 'publish_menu' })
+    const run = await startJobRun(app, seedAuthority(otherTenant, 'publish'), {
+      kind: 'publish_menu',
+    })
     const own = await loadPublisherState(app, seedCan('publish.see', tenant, venueId))
     expect(own.lastRun?.id).not.toBe(run.id)
     expect(

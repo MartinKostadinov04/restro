@@ -3,9 +3,8 @@
 //
 //   seed        an organisation "Publish Club" with its venue (slug `publish-club`), an owner and a
 //               plain member (the member only reads the tab), a small hand-made menu (five drinks in
-//               two sections, Bulgarian and English names), a barsy integration mapped to the venue
-//               (its config holds the pause of automatic publishing), and a clean slate: nothing
-//               published, no held publish, no runs, no waiting jobs, no published files. Idempotent.
+//               two sections, Bulgarian and English names), a barsy integration mapped to the venue,
+//               and a clean slate: nothing published, no held publish, no runs, no waiting jobs, no published files. Idempotent.
 //   price <n> [i]  the manual price of drink number i (0 = Negroni, the default), in euro cents.
 //   hide        hides three of the five drinks (an AUTOMATIC publish of that goes live, D191).
 //   auto        queues an AUTOMATIC publish for the worker to run at once (it is skipped while paused).
@@ -18,13 +17,7 @@ import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { publishStoreConfig } from '@restro/assets'
 import { type ChangeSet, JOB_NAMES, type NodeId, newId, prepareJob } from '@restro/core'
-import {
-  apply,
-  createIntegration,
-  mapBarsyVenue,
-  setAutoPublishPaused,
-  upsertBarsyVenues,
-} from '@restro/core/apply'
+import { apply, createIntegration, mapBarsyVenue, upsertBarsyVenues } from '@restro/core/apply'
 import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, nodes, venues, withTenant } from '@restro/db'
@@ -224,14 +217,15 @@ async function seed(): Promise<void> {
   if (result.rejected.length > 0) throw new Error('the publish e2e fixtures were refused')
   await unhide()
 
-  // The integration the pause lives in, mapped to the venue (no credentials: nothing syncs).
-  const integration = await createIntegration(pool, organizationId, {
+  // The integration, mapped to the venue (no credentials: nothing syncs).
+  const integration = await createIntegration(pool, seedAuthority(organizationId), {
     kind: 'barsy',
     host: 'publish-e2e.barsyonline.com',
   })
-  await upsertBarsyVenues(pool, organizationId, integration.id, [{ bid: 1, name: 'Main bar' }])
-  await mapBarsyVenue(pool, organizationId, integration.id, 1, venueId)
-  await setAutoPublishPaused(pool, organizationId, integration.id, false)
+  await upsertBarsyVenues(pool, seedAuthority(organizationId), integration.id, [
+    { bid: 1, name: 'Main bar' },
+  ])
+  await mapBarsyVenue(pool, seedAuthority(organizationId), integration.id, 1, venueId)
 
   // A clean slate: nothing published, held, run or queued. The app role cannot delete these.
   const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 })

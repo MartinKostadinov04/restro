@@ -144,13 +144,13 @@ describe.skipIf(!hasDatabase)(
 
     /** A connected instance with its credentials (as a connection check leaves it). */
     async function connectedInstance(host: string, name?: string): Promise<string> {
-      const created = await createIntegration(app, tenant, {
+      const created = await createIntegration(app, seedAuthority(tenant), {
         kind: 'barsy',
         host,
         ...(name ? { name } : {}),
         credentialsSealed: 'rs1.AAAA.BBBB.CCCC.DDDD',
       })
-      await updateIntegration(app, tenant, created.id, {
+      await updateIntegration(app, seedAuthority(tenant), created.id, {
         status: 'connected',
         lastCheckedAt: new Date('2026-10-09T10:00:00.000Z'),
       })
@@ -163,10 +163,10 @@ describe.skipIf(!hasDatabase)(
       venue: { id: string },
       roots: { publicCatId?: number | null; treeCatId?: number | null } = { publicCatId: 1171 },
     ) {
-      await upsertBarsyVenues(app, tenant, integrationId, [
+      await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [
         { bid, name: `Till venue ${bid}`, ...roots },
       ])
-      const mapped = await mapBarsyVenue(app, tenant, integrationId, bid, venue.id)
+      const mapped = await mapBarsyVenue(app, seedAuthority(tenant), integrationId, bid, venue.id)
       expect(mapped.ok).toBe(true)
     }
 
@@ -466,7 +466,7 @@ describe.skipIf(!hasDatabase)(
 
       it('on the same host replaces the envelope, resets the status, keeps the instance, and queues the check', async () => {
         const before = await rowOfHost('club.barsyonline.com')
-        await updateIntegration(app, tenant, id, {
+        await updateIntegration(app, seedAuthority(tenant), id, {
           status: 'error',
           statusDetail: 'Wrong user or password',
         })
@@ -488,14 +488,16 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('moves to another address when nothing depends on the old one, forgetting what was cached for it', async () => {
-        await updateIntegration(app, tenant, id, {
+        await updateIntegration(app, seedAuthority(tenant), id, {
           config: {
             default_locale: 'en_US',
             catalogue_trees: { '1': { fetched_at: '2026-10-09T10:00:00.000Z', categories: [] } },
             not_used: [3],
           },
         })
-        await updateSyncState(app, tenant, id, 1, { last_full_pull_at: '2026-10-09T10:00:00.000Z' })
+        await updateSyncState(app, seedAuthority(tenant), id, 1, {
+          last_full_pull_at: '2026-10-09T10:00:00.000Z',
+        })
         const result = await saveConnection(orgScope(), services(), {
           ...connection,
           host: 'https://sofia-new.barsyonline.com',
@@ -566,7 +568,7 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('needs credentials first', async () => {
-        const bare = await createIntegration(app, tenant, {
+        const bare = await createIntegration(app, seedAuthority(tenant), {
           kind: 'barsy',
           host: 'bare.barsyonline.com',
         })
@@ -729,7 +731,7 @@ describe.skipIf(!hasDatabase)(
             details: { k102: { detail_name: 'Алергени' }, k103: { detail_name: 'Грамаж' } },
           },
         ]
-        await appendSourceRecords(app, tenant, id, [
+        await appendSourceRecords(app, seedAuthority(tenant), id, [
           {
             externalType: 'article_details',
             externalId: 'tree',
@@ -934,14 +936,14 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('is closed while the connection is not working', async () => {
-        await updateIntegration(app, tenant, id, { status: 'error' })
+        await updateIntegration(app, seedAuthority(tenant), id, { status: 'error' })
         expect((await instanceOf(id)).gate).toEqual({ enabled: false, reason: 'not_connected' })
         expect(await syncAll(orgScope(), services(), id)).toEqual({ ok: false, error: 'not_ready' })
         expect(await syncNow(venueScope(venueA), services())).toEqual({
           ok: false,
           error: 'not_ready',
         })
-        await updateIntegration(app, tenant, id, { status: 'connected' })
+        await updateIntegration(app, seedAuthority(tenant), id, { status: 'connected' })
       })
     })
 
@@ -1018,15 +1020,17 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('uses the instance’s old default price for a venue that never saved its own', async () => {
-        await updateIntegration(app, tenant, id, { config: { price_source: 'current_price' } })
+        await updateIntegration(app, seedAuthority(tenant), id, {
+          config: { price_source: 'current_price' },
+        })
         expect(linked(await loadMenuSourceView(venueScope(venueC))).connector).toMatchObject({
           priceSource: 'current_price',
         })
-        await updateIntegration(app, tenant, id, { config: { price_source: null } })
+        await updateIntegration(app, seedAuthority(tenant), id, { config: { price_source: null } })
       })
 
       it('shows when it last synced, from the venue’s own sync state', async () => {
-        await updateSyncState(app, tenant, id, 7, {
+        await updateSyncState(app, seedAuthority(tenant), id, 7, {
           last_full_pull_at: '2026-10-09T09:00:00.000Z',
           last_incremental_at: '2026-10-09T09:30:00.000Z',
         })
@@ -1053,12 +1057,12 @@ describe.skipIf(!hasDatabase)(
 
       it('gives a venue its own history, with its runs only, newest first', async () => {
         const run = async (venue: { id: string } | null, kind = 'barsy_full_pull') => {
-          const started = await startJobRun(app, tenant, {
+          const started = await startJobRun(app, seedAuthority(tenant), {
             kind,
             integrationId: id,
             ...(venue ? { venueId: venue.id } : {}),
           })
-          await finishJobRun(app, tenant, started.id, {
+          await finishJobRun(app, seedAuthority(tenant), started.id, {
             status: 'completed',
             counters: { created: 3 },
             ...(venue ? { venueId: venue.id } : {}),
@@ -1068,12 +1072,15 @@ describe.skipIf(!hasDatabase)(
         await run(venueA, 'barsy_incremental')
         await run(venueA)
         await run(null, 'barsy_connect')
-        const photo = await startJobRun(app, tenant, {
+        const photo = await startJobRun(app, seedAuthority(tenant), {
           kind: 'asset_fetch',
           integrationId: id,
           venueId: venueA.id,
         })
-        await finishJobRun(app, tenant, photo.id, { status: 'completed', venueId: venueA.id })
+        await finishJobRun(app, seedAuthority(tenant), photo.id, {
+          status: 'completed',
+          venueId: venueA.id,
+        })
 
         const card = linked(await loadMenuSourceView(venueScope(venueA)))
         expect(card.runs.map((r) => r.kind)).toEqual(['barsy_full_pull', 'barsy_incremental'])
@@ -1082,12 +1089,12 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('shows the held sync of this venue only', async () => {
-        const held = await startJobRun(app, tenant, {
+        const held = await startJobRun(app, seedAuthority(tenant), {
           kind: 'barsy_full_pull',
           integrationId: id,
           venueId: venueA.id,
         })
-        await finishJobRun(app, tenant, held.id, {
+        await finishJobRun(app, seedAuthority(tenant), held.id, {
           status: 'completed',
           venueId: venueA.id,
           counters: { articles_seen: 4, failed_pages: 0 },
@@ -1122,17 +1129,26 @@ describe.skipIf(!hasDatabase)(
       it('lists the latest runs of the instance, newest first, without photo downloads', async () => {
         // 25 photo downloads, then a connection check, then a pull with refusals.
         for (let i = 0; i < 25; i += 1) {
-          const photo = await startJobRun(app, tenant, { kind: 'asset_fetch', integrationId: id })
-          await finishJobRun(app, tenant, photo.id, { status: 'completed' })
+          const photo = await startJobRun(app, seedAuthority(tenant), {
+            kind: 'asset_fetch',
+            integrationId: id,
+          })
+          await finishJobRun(app, seedAuthority(tenant), photo.id, { status: 'completed' })
         }
-        const check = await startJobRun(app, tenant, { kind: 'barsy_connect', integrationId: id })
-        await finishJobRun(app, tenant, check.id, { status: 'completed', counters: { venues: 2 } })
-        const pull = await startJobRun(app, tenant, {
+        const check = await startJobRun(app, seedAuthority(tenant), {
+          kind: 'barsy_connect',
+          integrationId: id,
+        })
+        await finishJobRun(app, seedAuthority(tenant), check.id, {
+          status: 'completed',
+          counters: { venues: 2 },
+        })
+        const pull = await startJobRun(app, seedAuthority(tenant), {
           kind: 'barsy_full_pull',
           integrationId: id,
           venueId: venueA.id,
         })
-        await finishJobRun(app, tenant, pull.id, {
+        await finishJobRun(app, seedAuthority(tenant), pull.id, {
           status: 'completed',
           counters: { articles_seen: 58, created: 58, failed_pages: 1 },
           summary: 'deletion check skipped: 1 of 3 pages failed',
@@ -1147,7 +1163,7 @@ describe.skipIf(!hasDatabase)(
             },
           ],
         })
-        const legacy = await startJobRun(app, tenant, {
+        const legacy = await startJobRun(app, seedAuthority(tenant), {
           kind: 'barsy_incremental',
           integrationId: id,
         })
@@ -1187,11 +1203,11 @@ describe.skipIf(!hasDatabase)(
 
       it('shows only the latest twenty', async () => {
         for (let i = 0; i < 25; i += 1) {
-          const run = await startJobRun(app, tenant, {
+          const run = await startJobRun(app, seedAuthority(tenant), {
             kind: 'barsy_incremental',
             integrationId: id,
           })
-          await finishJobRun(app, tenant, run.id, { status: 'completed' })
+          await finishJobRun(app, seedAuthority(tenant), run.id, { status: 'completed' })
         }
         expect((await instanceOf(id)).runs).toHaveLength(HISTORY_LENGTH)
       })

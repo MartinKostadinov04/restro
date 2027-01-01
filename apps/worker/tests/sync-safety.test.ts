@@ -7,7 +7,7 @@
 // in-memory installation (nothing leaves the machine).
 
 import { JOB_NAMES } from '@restro/core'
-import { issueAllTableTokens, setCatalogueRoot } from '@restro/core/apply'
+import { issueAllTableTokens } from '@restro/core/apply'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -122,6 +122,12 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
     )
     return row?.config.sync?.[String(DEMO_BID)] ?? {}
   }
+  /** The category the venue's menu is read from, as a row of before the venues' menus were found. */
+  const setRoot = (catId: number) =>
+    world.query(
+      'update restro.barsy_venues set catalogue_root_cat_id = $3 where integration_id = $1 and bid = $2',
+      [world.integrationId, DEMO_BID, catId],
+    )
   const articleOf = (id: number) => {
     const article = fake.articles.find((a) => a.article_id === id)
     if (!article) throw new Error(`no article ${id}`)
@@ -450,15 +456,8 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
       expect((await syncState()).scope_hash).toBe(before)
     })
 
-    it('after setCatalogueRoot the next incremental queues a full pull and reads no article', async () => {
-      const changed = await setCatalogueRoot(
-        world.pool,
-        world.tenantId,
-        world.integrationId,
-        DEMO_BID,
-        SMALL_ROOT_CAT,
-      )
-      expect(changed.ok).toBe(true)
+    it('after the root changes the next incremental queues a full pull and reads no article', async () => {
+      await setRoot(SMALL_ROOT_CAT)
       const articleCalls = fake.callsOf('Articles_getlist').length
       await incremental()
 
@@ -479,13 +478,7 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
     it('respects the cool-down: a full pull that ran a moment ago is not asked for again', async () => {
       // Back inside the cool-down of the full pull of the set-up.
       world.clock = new Date(world.clock.getTime() - 15 * MINUTE)
-      await setCatalogueRoot(
-        world.pool,
-        world.tenantId,
-        world.integrationId,
-        DEMO_BID,
-        SMALL_ROOT_CAT,
-      )
+      await setRoot(SMALL_ROOT_CAT)
       const articleCalls = fake.callsOf('Articles_getlist').length
       await incremental()
       expect(fullPullJobs()).toHaveLength(0)
@@ -548,13 +541,7 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
 
       // A -> B: queued; the full pull reads B (a small category). D191 (Martin's yes, D67): this
       // asserted that the read held and hid nothing; it is adopted now and reported as a big change.
-      await setCatalogueRoot(
-        world.pool,
-        world.tenantId,
-        world.integrationId,
-        DEMO_BID,
-        SMALL_ROOT_CAT,
-      )
+      await setRoot(SMALL_ROOT_CAT)
       await incremental()
       expect(fullPullJobs()).toHaveLength(1)
       await fullPull()
@@ -567,13 +554,7 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
 
       // B -> A: queued again, not an incremental against B's cursor.
       advance(20)
-      await setCatalogueRoot(
-        world.pool,
-        world.tenantId,
-        world.integrationId,
-        DEMO_BID,
-        DEMO_ROOT_CAT,
-      )
+      await setRoot(DEMO_ROOT_CAT)
       const articleCalls = fake.callsOf('Articles_getlist').length
       await incremental()
       expect(fullPullJobs()).toHaveLength(2)
@@ -596,13 +577,7 @@ describe.skipIf(!hasDatabase)('barsy sync safety (CF-02)', () => {
     it('D191: a wrong menu category is a big change: queued, read in full, adopted and reported', async () => {
       const menuBefore = (await links()).filter((l) => l.state === 'active').length
       expect(menuBefore).toBeGreaterThan(50)
-      await setCatalogueRoot(
-        world.pool,
-        world.tenantId,
-        world.integrationId,
-        DEMO_BID,
-        SMALL_ROOT_CAT,
-      )
+      await setRoot(SMALL_ROOT_CAT)
       await incremental()
       await fullPull()
 

@@ -1,9 +1,11 @@
 // barsy-connect against the in-memory installation (MSW + the demo recordings), on a real
 // Postgres: success, wrong password, a host this worker must not use, credentials sealed for
 // something else. As restro_app, through the job's real handler.
+
 import { JOB_NAMES, newId } from '@restro/core'
 import { updateIntegration } from '@restro/core/apply'
 import { sealBarsyCredentials } from '@restro/core/seal'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   allowSlowSetup,
@@ -163,7 +165,7 @@ describe.skipIf(!hasDatabase)('barsy-connect', () => {
   })
 
   it('refuses a host outside the allowed suffixes: status error, no request goes out', async () => {
-    await updateIntegration(world.pool, world.tenantId, world.integrationId, {
+    await updateIntegration(world.pool, seedAuthority(world.tenantId), world.integrationId, {
       host: 'evil.example.com',
     })
     await world.run(JOB_NAMES.barsyConnect, payload())
@@ -175,7 +177,7 @@ describe.skipIf(!hasDatabase)('barsy-connect', () => {
   })
 
   it('a staging worker refuses a production host', async () => {
-    await updateIntegration(world.pool, world.tenantId, world.integrationId, {
+    await updateIntegration(world.pool, seedAuthority(world.tenantId), world.integrationId, {
       host: 'live-club.barsyonline.com',
     })
     await world.run(JOB_NAMES.barsyConnect, payload())
@@ -197,7 +199,7 @@ describe.skipIf(!hasDatabase)('barsy-connect', () => {
         publicKey: world.publicKeyText,
       },
     )
-    await updateIntegration(world.pool, world.tenantId, world.integrationId, {
+    await updateIntegration(world.pool, seedAuthority(world.tenantId), world.integrationId, {
       credentialsSealed: sealedElsewhere,
     })
     await world.run(JOB_NAMES.barsyConnect, payload())

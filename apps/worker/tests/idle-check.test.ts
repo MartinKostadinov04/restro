@@ -163,7 +163,10 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
   async function connection() {
     host += 1
     const integrationId = (
-      await createIntegration(pool, tenantId, { kind: 'sim', host: `127.0.0.1:${9700 + host}` })
+      await createIntegration(pool, seedAuthority(tenantId), {
+        kind: 'sim',
+        host: `127.0.0.1:${9700 + host}`,
+      })
     ).id
     const venue = await prepareVenue(pool, tenantId, { name: 'Idle Bar', slug: testSlug('idle') })
     await query(
@@ -179,8 +182,12 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
       number: '1',
     })
     if (!table.ok) throw new Error(table.reason)
-    await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Idle Bar' }])
-    expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
+    await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
+      { bid: 1, name: 'Idle Bar' },
+    ])
+    expect(
+      (await mapBarsyVenue(pool, seedAuthority(tenantId), integrationId, 1, venue.id)).ok,
+    ).toBe(true)
     return {
       venueId: venue.id as VenueId,
       integrationId: integrationId as IntegrationId,
@@ -581,7 +588,10 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
     // A second instance at its own venue; the first's connector throws (a missing scenario file,
     // say).
     const other = (
-      await createIntegration(pool, tenantId, { kind: 'sim', host: `127.0.0.1:${9600 + host}` })
+      await createIntegration(pool, seedAuthority(tenantId), {
+        kind: 'sim',
+        host: `127.0.0.1:${9600 + host}`,
+      })
     ).id
     const venue = await prepareVenue(pool, tenantId, {
       name: 'Other Bar',
@@ -591,8 +601,8 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
       `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
       [venue.id, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, serviceHours: HOURS })],
     )
-    await upsertBarsyVenues(pool, tenantId, other, [{ bid: 2, name: 'Other Bar' }])
-    expect((await mapBarsyVenue(pool, tenantId, other, 2, venue.id)).ok).toBe(true)
+    await upsertBarsyVenues(pool, seedAuthority(tenantId), other, [{ bid: 2, name: 'Other Bar' }])
+    expect((await mapBarsyVenue(pool, seedAuthority(tenantId), other, 2, venue.id)).ok).toBe(true)
     const brokenHost = `127.0.0.1:${9700 + host}`
     const broken = deps({
       connectorFor: (integration) => {

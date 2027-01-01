@@ -24,7 +24,6 @@ import { z } from 'zod'
 import type { Authority, Can } from '../access'
 import { INTEGRATION_KINDS, type IntegrationKind } from '../connectors'
 import { isOrganizationSlug } from '../guest-files'
-import { isId } from '../ids'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
 import { organizationOf, requireInOrganization } from './place-check'
@@ -65,13 +64,18 @@ export async function organizationAddressIn(
   }
 }
 
-/** `organizationAddressIn` in a read transaction of its own. */
+/**
+ * What reading the organisation's name and addresses asks for: changing them, adding a venue (the
+ * new venue's address starts with it), or seeing the settings of one of its venues.
+ */
+export type OrganizationAddressProof = Can<'owner.rename'> | Can<'venues.create'> | Can<'venue.see'>
+
+/** `organizationAddressIn` in a read transaction of its own, for the organisation of the proof. */
 export function organizationAddress(
   pool: DbPool,
-  organizationId: string,
+  can: OrganizationAddressProof,
 ): Promise<OrganizationAddress | null> {
-  if (!isId('tn', organizationId)) return Promise.resolve(null)
-  return withTenant(pool, organizationId, (tx) => organizationAddressIn(tx, organizationId))
+  return withTenant(pool, can.tenantId, (tx) => organizationAddressIn(tx, can.tenantId))
 }
 
 /** Why `recordOrganizationSlug` refused. */
@@ -230,22 +234,36 @@ function canonicalSystems(kinds: Iterable<string>): IntegrationKind[] {
 }
 
 /**
- * The systems the organisation chose, in core's order. A stored list that is not an array, or
+ * What reading the chosen systems asks for: setting a connection up, connecting one (the system
+ * must be chosen first), or seeing the POS of one of the organisation's venues.
+ */
+export type OrganizationSystemsProof = Can<'pos.edit'> | Can<'pos.connect'> | Can<'venue_pos.see'>
+
+/**
+ * The systems the organisation chose, in core's order, inside a transaction the caller owns. A stored list that is not an array, or
  * names a kind this build does not know, counts for what it does hold (the known kinds), so a
  * hand-edited setting never breaks the page.
  */
-export async function readOrganizationSystems(
-  pool: DbPool,
-  tenantId: string,
+export async function readOrganizationSystemsIn(
+  tx: ReadTx,
+  can: OrganizationSystemsProof,
 ): Promise<IntegrationKind[]> {
-  if (!isId('tn', tenantId)) return []
-  return withTenant(pool, tenantId, async (tx) => {
-    const [row] = await tx.select({ settings: tenants.settings }).from(tenants)
-    const systems = row?.settings.systems
-    return Array.isArray(systems)
-      ? canonicalSystems(systems.filter((kind): kind is string => typeof kind === 'string'))
-      : []
-  })
+  const [row] = await tx
+    .select({ settings: tenants.settings })
+    .from(tenants)
+    .where(eq(tenants.id, can.tenantId))
+  const systems = row?.settings.systems
+  return Array.isArray(systems)
+    ? canonicalSystems(systems.filter((kind): kind is string => typeof kind === 'string'))
+    : []
+}
+
+/** `readOrganizationSystemsIn` in a read transaction of its own, for the organisation of the proof. */
+export function readOrganizationSystems(
+  pool: DbPool,
+  can: OrganizationSystemsProof,
+): Promise<IntegrationKind[]> {
+  return withTenant(pool, can.tenantId, (tx) => readOrganizationSystemsIn(tx, can))
 }
 
 /** Why `setOrganizationSystems` refused. */

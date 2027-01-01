@@ -22,7 +22,6 @@ import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { addVenueFromTillVenue, mapBarsyVenue, upsertBarsyVenues } from './barsy-venues'
 import { finishJobRun, startJobRun } from './job-runs'
 import { createIntegration, updateIntegration } from './sources'
-import { readNotUsedVenues, setTillVenueNotUsed } from './sync-config'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 import { setVenuePublishRules } from './venue-publish-rules'
 
@@ -62,8 +61,10 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-cf09b-tests' })
     await prepareTenant(app, { tenantId: tenant, name: 'CF-09b club' })
     await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 'cf09b.test' })).id
-    await upsertBarsyVenues(app, tenant, integrationId, [
+    integrationId = (
+      await createIntegration(app, seedAuthority(tenant), { kind: 'barsy', host: 'cf09b.test' })
+    ).id
+    await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [
       { bid: 1, name: 'Main bar' },
       { bid: 2, name: 'Roof terrace' },
       { bid: 3, name: 'Shop' },
@@ -198,8 +199,10 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
 
   describe('mapBarsyVenue with venueMustBeUnlinked ("Link to an existing venue")', () => {
     it('refuses a venue that already has a link, and changes nothing', async () => {
-      expect(await mapBarsyVenue(app, tenant, integrationId, 3, venueA)).toMatchObject({ ok: true })
-      const refused = await mapBarsyVenue(app, tenant, integrationId, 4, venueA, {
+      expect(
+        await mapBarsyVenue(app, seedAuthority(tenant), integrationId, 3, venueA),
+      ).toMatchObject({ ok: true })
+      const refused = await mapBarsyVenue(app, seedAuthority(tenant), integrationId, 4, venueA, {
         venueMustBeUnlinked: true,
       })
       expect(refused).toEqual({ ok: false, error: 'venue_already_linked' })
@@ -209,58 +212,28 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
 
     it('links a venue that has none, and refuses a till venue another venue holds', async () => {
       expect(
-        await mapBarsyVenue(app, tenant, integrationId, 4, venueB, { venueMustBeUnlinked: true }),
+        await mapBarsyVenue(app, seedAuthority(tenant), integrationId, 4, venueB, {
+          venueMustBeUnlinked: true,
+        }),
       ).toMatchObject({ ok: true })
       expect((await linkRow(4))?.venueId).toBe(venueB)
       expect(
-        await mapBarsyVenue(app, tenant, integrationId, 4, venueA, { venueMustBeUnlinked: true }),
+        await mapBarsyVenue(app, seedAuthority(tenant), integrationId, 4, venueA, {
+          venueMustBeUnlinked: true,
+        }),
       ).toEqual({ ok: false, error: 'barsy_venue_taken' })
       expect((await linkRow(4))?.venueId).toBe(venueB)
     })
 
     it('without the option a deliberate change still moves the venue and frees the old one', async () => {
       // Venue A serves till venue 3; the Menu source card's "Change…" moves it to a free one.
-      await upsertBarsyVenues(app, tenant, integrationId, [{ bid: 5, name: 'Terrace 2' }])
+      await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [
+        { bid: 5, name: 'Terrace 2' },
+      ])
       expect((await linkRow(3))?.venueId).toBe(venueA)
-      await mapBarsyVenue(app, tenant, integrationId, 5, venueA)
+      await mapBarsyVenue(app, seedAuthority(tenant), integrationId, 5, venueA)
       expect((await linkRow(5))?.venueId).toBe(venueA)
       expect((await linkRow(3))?.venueId).toBeNull()
-    })
-  })
-
-  describe('"Not used" (config.not_used)', () => {
-    it('round-trips, one till venue at a time, and keeps every other key', async () => {
-      await updateIntegration(app, tenant, integrationId, {
-        config: { price_source: 'current_price' },
-      })
-      expect(readNotUsedVenues(await configOf())).toEqual(new Set())
-
-      expect(await setTillVenueNotUsed(app, tenant, integrationId, 3, true)).toBe(true)
-      expect(await setTillVenueNotUsed(app, tenant, integrationId, 3, true)).toBe(true)
-      expect(await setTillVenueNotUsed(app, tenant, integrationId, 7, true)).toBe(true)
-      expect(readNotUsedVenues(await configOf())).toEqual(new Set([3, 7]))
-      expect((await configOf()).price_source).toBe('current_price')
-
-      expect(await setTillVenueNotUsed(app, tenant, integrationId, 3, false)).toBe(true)
-      expect(readNotUsedVenues(await configOf())).toEqual(new Set([7]))
-      expect(await setTillVenueNotUsed(app, tenant, integrationId, 3, false)).toBe(true)
-      expect(await setTillVenueNotUsed(app, tenant, integrationId, 7, false)).toBe(true)
-      expect(readNotUsedVenues(await configOf())).toEqual(new Set())
-    })
-
-    it('reads junk as empty, replaces a stored value that is not an object, and checks input', async () => {
-      for (const junk of [null, undefined, 'x', 3, [], { not_used: 'x' }, { not_used: { a: 1 } }]) {
-        expect(readNotUsedVenues(junk)).toEqual(new Set())
-      }
-      await updateIntegration(app, tenant, integrationId, { config: { not_used: 'broken' } })
-      expect(await setTillVenueNotUsed(app, tenant, integrationId, 5, true)).toBe(true)
-      expect((await configOf()).not_used).toEqual({ '5': true })
-      expect(await setTillVenueNotUsed(app, tenant, newId('in'), 5, true)).toBe(false)
-      expect(await setTillVenueNotUsed(app, otherTenant, integrationId, 5, true)).toBe(false)
-      await expect(setTillVenueNotUsed(app, tenant, integrationId, -1, true)).rejects.toMatchObject(
-        { code: 'invalid_input' },
-      )
-      await setTillVenueNotUsed(app, tenant, integrationId, 5, false)
     })
   })
 
@@ -310,7 +283,7 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
     })
 
     it('a venue without rules of its own follows the integration, one with them does not', async () => {
-      await updateIntegration(app, tenant, integrationId, {
+      await updateIntegration(app, seedAuthority(tenant), integrationId, {
         config: { publish: { after_sync: 'manual', new_items: 'hold' } },
       })
       const config = await configOf()
@@ -361,13 +334,13 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
 
   describe('the venue of a job run', () => {
     it('is kept in details.venue_id from the start to the finish', async () => {
-      const run = await startJobRun(app, tenant, {
+      const run = await startJobRun(app, seedAuthority(tenant), {
         kind: 'barsy_full_pull',
         integrationId,
         venueId: venueA,
       })
       expect(run.details).toEqual({ notes: [], refused: [], venue_id: venueA })
-      const finished = await finishJobRun(app, tenant, run.id, {
+      const finished = await finishJobRun(app, seedAuthority(tenant), run.id, {
         status: 'completed',
         counters: { created: 1 },
         venueId: venueA,
@@ -376,9 +349,14 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
     })
 
     it('a run with no venue has no details until it finishes, as before', async () => {
-      const run = await startJobRun(app, tenant, { kind: 'barsy_connect', integrationId })
+      const run = await startJobRun(app, seedAuthority(tenant), {
+        kind: 'barsy_connect',
+        integrationId,
+      })
       expect(run.details).toBeNull()
-      const finished = await finishJobRun(app, tenant, run.id, { status: 'completed' })
+      const finished = await finishJobRun(app, seedAuthority(tenant), run.id, {
+        status: 'completed',
+      })
       expect(finished?.details).toEqual({ notes: [], refused: [] })
       const rows = await withTenant(app, tenant, (tx) =>
         tx.select().from(jobRuns).where(eq(jobRuns.id, run.id)),
@@ -388,7 +366,11 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
 
     it('refuses a venue id that is not one', async () => {
       await expect(
-        startJobRun(app, tenant, { kind: 'barsy_full_pull', integrationId, venueId: 'nope' }),
+        startJobRun(app, seedAuthority(tenant), {
+          kind: 'barsy_full_pull',
+          integrationId,
+          venueId: 'nope',
+        }),
       ).rejects.toMatchObject({ code: 'invalid_input' })
     })
   })

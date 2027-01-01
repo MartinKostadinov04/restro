@@ -780,7 +780,7 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
 
   describe('a menu that changed a lot (D191)', () => {
     it('tells the ticked devices, the venue group and the team once, naming the menu’s source', async () => {
-      const created = await createIntegration(pool, tenantId, {
+      const created = await createIntegration(pool, seedAuthority(tenantId), {
         kind: 'sim',
         host: `alerts-${randomUUID().slice(0, 8)}.test`,
       })
@@ -835,7 +835,10 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
 
     beforeAll(async () => {
       integrationId = (
-        await createIntegration(pool, tenantId, { kind: 'sim', host: '127.0.0.1:9432' })
+        await createIntegration(pool, seedAuthority(tenantId), {
+          kind: 'sim',
+          host: '127.0.0.1:9432',
+        })
       ).id
       await query(
         `insert into restro.payment_accounts
@@ -1006,7 +1009,10 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
         await prepareVenue(pool, tenantId, { name: 'Second Bar', slug: testSlug('alerts-two') })
       ).id
       integrationId = (
-        await createIntegration(pool, tenantId, { kind: 'sim', host: '127.0.0.1:9433' })
+        await createIntegration(pool, seedAuthority(tenantId), {
+          kind: 'sim',
+          host: '127.0.0.1:9433',
+        })
       ).id
       // Hours, group and people like the first venue's, so only Ordering tells them apart.
       await query(

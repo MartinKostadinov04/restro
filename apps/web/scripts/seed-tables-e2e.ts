@@ -237,12 +237,14 @@ async function seed(): Promise<void> {
     if (!integration) throw new Error('The demo venue has no integration: run db:seed:dev first.')
     integrationId = integration.id
     bid = BID
-    await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid, name: 'Demo tables' }])
-    const mapped = await mapBarsyVenue(pool, tenantId, integrationId, bid, venueId)
+    await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
+      { bid, name: 'Demo tables' },
+    ])
+    const mapped = await mapBarsyVenue(pool, seedAuthority(tenantId), integrationId, bid, venueId)
     if (!mapped.ok) throw new Error(`could not map the barsy venue: ${mapped.error}`)
   }
   if (integrationId === undefined) throw new Error('no integration')
-  await upsertPlaces(pool, tenantId, integrationId, bid, PLACES, { pagesOk: [true] })
+  await upsertPlaces(pool, seedAuthority(tenantId), integrationId, bid, PLACES, { pagesOk: [true] })
 
   // A clean slate: no codes (and no files of earlier codes), no names, the default address.
   const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 })

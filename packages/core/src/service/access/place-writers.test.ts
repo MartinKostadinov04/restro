@@ -827,9 +827,9 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
       await priceItem(itemId, 500)
       unpublished = { venueId: there, menuId }
       const host = `${tenantId.slice(3, 15).toLowerCase()}.place-writers.test`
-      const { id } = await createIntegration(app, tenantId, { kind: 'sim', host })
-      await upsertBarsyVenues(app, tenantId, id, [{ bid: 7, name: 'Bar' }])
-      expect((await mapBarsyVenue(app, tenantId, id, 7, there)).ok).toBe(true)
+      const { id } = await createIntegration(app, seedAuthority(tenantId), { kind: 'sim', host })
+      await upsertBarsyVenues(app, seedAuthority(tenantId), id, [{ bid: 7, name: 'Bar' }])
+      expect((await mapBarsyVenue(app, seedAuthority(tenantId), id, 7, there)).ok).toBe(true)
       floor = { integrationId: id, bid: 7 }
     })
 

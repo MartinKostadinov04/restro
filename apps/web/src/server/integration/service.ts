@@ -15,7 +15,7 @@
 //
 // Three scopes: `IntegrationScope` is the organisation (the Settings page), `VenueScope` adds the
 // venue whose Menu source card it is.
-import { connectorLabel, isId, newId, pauseCauseOf, syncTimeZone } from '@restro/core'
+import { type Can, connectorLabel, isId, newId, pauseCauseOf, syncTimeZone } from '@restro/core'
 import {
   type Authority,
   type ChangeTrace,
@@ -23,12 +23,16 @@ import {
   MAX_INTEGRATION_NAME_LENGTH,
   ProvisionError,
   readOrganizationSystems,
+  readOrganizationSystemsIn,
   removeIntegration,
+  requestConnectionCheck,
+  requestSyncOfAll,
+  requestVenueSync,
   setOrganizationSystems,
   updateIntegration,
 } from '@restro/core/apply'
 import { parseSealPublicKey, SealError } from '@restro/core/seal'
-import { diagnosisOf, failureView, pauseFailure } from '@restro/core/service'
+import { diagnosisOf, failureView, pauseFailure, type QueueExecutor } from '@restro/core/service'
 import {
   type DbPool,
   type Integration,
@@ -94,8 +98,11 @@ export interface VenueScope extends IntegrationScope {
 export interface IntegrationServices {
   /** `SEAL_PUBLIC_KEY`; undefined when the web has none. */
   readonly sealPublicKey: string | undefined
-  /** Puts a job in the queue (`enqueueJob`); resolves to null when an identical job is waiting. */
-  readonly enqueue: Enqueue
+  /**
+   * Puts a job in the queue inside the request's own transaction (`enqueueJobIn`), where core asked
+   * for the permission; resolves to null when an identical job is waiting.
+   */
+  readonly enqueueIn: (queue: QueueExecutor, ...job: Parameters<Enqueue>) => Promise<string | null>
 }
 
 /** How many runs a history shows. */
@@ -384,12 +391,31 @@ export function orderingPauseOf(
   }
 }
 
+/**
+ * What the lists of the organisation's connections ask for: whoever sets them up, and whoever sees
+ * the POS of one of its venues.
+ */
+export type ConnectionsProof = Can<'pos.edit'> | Can<'venue_pos.see'>
+
+/** Refuses a read whose proof is for another organisation, or another venue of it. */
+function requireProofOf(
+  scope: IntegrationScope,
+  can: ConnectionsProof,
+  venueId: string | null = can.venueId,
+): void {
+  if (can.tenantId !== scope.tenantId || can.venueId !== venueId) {
+    throw new Error('the proof is for another place')
+  }
+}
+
 /** Everything Settings -> Integrations shows, in one read. */
 export async function loadIntegrationsView(
   scope: IntegrationScope,
+  can: ConnectionsProof,
   services: Pick<IntegrationServices, 'sealPublicKey'>,
 ): Promise<IntegrationsView> {
-  const chosen = await readOrganizationSystems(scope.pool, scope.tenantId)
+  requireProofOf(scope, can)
+  const chosen = await readOrganizationSystems(scope.pool, can)
   const rows = await withTenant(scope.pool, scope.tenantId, (tx) =>
     tx
       .select()
@@ -419,7 +445,11 @@ export async function loadIntegrationsView(
 }
 
 /** Everything a venue's Menu source card shows, in one read: nothing for a venue made by hand. */
-export async function loadMenuSourceView(scope: VenueScope): Promise<MenuSourceView> {
+export async function loadMenuSourceView(
+  scope: VenueScope,
+  can: Can<'venue_pos.see'>,
+): Promise<MenuSourceView> {
+  requireProofOf(scope, can, scope.venue.id)
   const [link] = await withTenant(scope.pool, scope.tenantId, (tx) =>
     tx.select().from(tillVenueLinks).where(eq(tillVenueLinks.venueId, scope.venue.id)).limit(1),
   )
@@ -521,16 +551,40 @@ export interface ConnectionInput {
 
 async function queueConnect(
   scope: IntegrationScope,
+  authority: Authority<'edit'>,
   services: IntegrationServices,
   connector: ConnectorServer,
   integrationId: string,
 ): Promise<boolean> {
   try {
-    await connector.queueConnect(services.enqueue, { tenantId: scope.tenantId, integrationId })
+    await requestConnectionCheck(scope.pool, authority, integrationId, (queue) =>
+      connector.queueConnect(enqueueOn(services, queue), {
+        tenantId: scope.tenantId,
+        integrationId,
+      }),
+    )
     return true
   } catch (error) {
+    if (refusedPermission(error)) throw error
     logError('integration_connect_not_queued', error)
     return false
+  }
+}
+
+/** The queue as a connector takes it, on the transaction of the request. */
+function enqueueOn(services: IntegrationServices, queue: QueueExecutor): Enqueue {
+  return (...job) => services.enqueueIn(queue, ...job)
+}
+
+/** Runs a write, and answers `not_allowed` when core refuses whoever asks for it. */
+async function asked(
+  write: () => Promise<IntegrationActionResult>,
+): Promise<IntegrationActionResult> {
+  try {
+    return await write()
+  } catch (error) {
+    if (refusedPermission(error)) return fail('not_allowed')
+    throw error
   }
 }
 
@@ -625,15 +679,19 @@ export interface NewInstanceInput extends ConnectionInput {
  */
 export async function addInstance(
   scope: IntegrationScope,
+  authority: Authority<'edit'>,
   services: IntegrationServices,
   input: NewInstanceInput,
 ): Promise<IntegrationActionResult> {
   if (!scope.canManage) return fail('not_allowed')
   const connector = connectorServer(input.kind)
   if (connector === null) return fail('invalid')
-  if (!(await readOrganizationSystems(scope.pool, scope.tenantId)).includes(connector.kind)) {
-    return fail('system_not_chosen')
-  }
+  const chosen = await withTenant(scope.pool, scope.tenantId, async (tx) => {
+    const can = await authority.can(tx, 'pos.connect', { venueId: null })
+    return can === null ? null : readOrganizationSystemsIn(tx, can)
+  })
+  if (chosen === null) return fail('not_allowed')
+  if (!chosen.includes(connector.kind)) return fail('system_not_chosen')
   const parsed = connector.parseHost(input.host)
   if (!parsed.ok) return fail('invalid_host')
   const { host } = parsed
@@ -652,7 +710,7 @@ export async function addInstance(
   try {
     const created = await createIntegration(
       scope.pool,
-      scope.tenantId,
+      authority,
       {
         kind: connector.kind,
         host,
@@ -665,10 +723,15 @@ export async function addInstance(
     // The host exists already (another request got there first).
     if (!created.created) return fail('host_in_use')
   } catch (error) {
+    if (refusedPermission(error)) return fail('not_allowed')
     if (error instanceof ProvisionError && error.code === 'invalid_input') return fail('invalid')
     throw error
   }
-  return { ok: true, integrationId: id, queued: await queueConnect(scope, services, connector, id) }
+  return asked(async () => ({
+    ok: true,
+    integrationId: id,
+    queued: await queueConnect(scope, authority, services, connector, id),
+  }))
 }
 
 /**
@@ -683,6 +746,7 @@ export async function addInstance(
  */
 export async function saveConnection(
   scope: IntegrationScope,
+  authority: Authority<'edit'>,
   services: IntegrationServices,
   input: ConnectionInput & { readonly integrationId: string },
 ): Promise<IntegrationActionResult> {
@@ -708,31 +772,39 @@ export async function saveConnection(
   if ('error' in sealed) return fail(sealed.error)
   // A new host is a new installation: what was chosen and cached for the old one means nothing.
   // Forgotten first, so a failure half way never leaves old choices pointing at the new host.
-  if (hostChanged) await connector.forgetInstallation(scope.pool, scope.tenantId, instance.id)
-  const updated = await updateIntegration(
-    scope.pool,
-    scope.tenantId,
-    instance.id,
-    {
-      host,
-      credentialsSealed: sealed.sealed,
-      status: 'new',
-      statusDetail: null,
-      ...(hostChanged
-        ? {
-            config: Object.fromEntries(connector.installationConfigKeys.map((key) => [key, null])),
-          }
-        : {}),
-    },
-    scope.trace,
-  )
-  if (!updated) return fail('not_found')
-  return { ok: true, queued: await queueConnect(scope, services, connector, instance.id) }
+  return asked(async () => {
+    if (hostChanged) await connector.forgetInstallation(scope.pool, authority, instance.id)
+    const updated = await updateIntegration(
+      scope.pool,
+      authority,
+      instance.id,
+      {
+        host,
+        credentialsSealed: sealed.sealed,
+        status: 'new',
+        statusDetail: null,
+        ...(hostChanged
+          ? {
+              config: Object.fromEntries(
+                connector.installationConfigKeys.map((key) => [key, null]),
+              ),
+            }
+          : {}),
+      },
+      scope.trace,
+    )
+    if (!updated) return fail('not_found')
+    return {
+      ok: true,
+      queued: await queueConnect(scope, authority, services, connector, instance.id),
+    }
+  })
 }
 
 /** "Check again": queues the connection check of an instance. */
 export async function checkConnection(
   scope: IntegrationScope,
+  authority: Authority<'edit'>,
   services: IntegrationServices,
   integrationId: string,
 ): Promise<IntegrationActionResult> {
@@ -741,13 +813,16 @@ export async function checkConnection(
   const connector = instance === null ? null : connectorServer(instance.kind)
   if (instance === null || connector === null) return fail('not_found')
   if (connector.takesCredentials && instance.credentialsSealed === null) return fail('not_ready')
-  const queued = await queueConnect(scope, services, connector, instance.id)
-  return queued ? { ok: true, queued } : fail('queue_unavailable')
+  return asked(async () => {
+    const queued = await queueConnect(scope, authority, services, connector, instance.id)
+    return queued ? { ok: true, queued } : fail('queue_unavailable')
+  })
 }
 
 /** Renames an instance: what the owner calls the connection (1 to 80 characters). */
 export async function renameInstance(
   scope: IntegrationScope,
+  authority: Authority<'edit'>,
   input: { readonly integrationId: string; readonly name: string },
 ): Promise<IntegrationActionResult> {
   if (!scope.canManage) return fail('not_allowed')
@@ -755,14 +830,16 @@ export async function renameInstance(
   if (name === null) return fail('invalid')
   const instance = await loadInstance(scope, input.integrationId)
   if (instance === null) return fail('not_found')
-  const updated = await updateIntegration(
-    scope.pool,
-    scope.tenantId,
-    instance.id,
-    { name },
-    scope.trace,
-  )
-  return updated ? { ok: true } : fail('not_found')
+  return asked(async () => {
+    const updated = await updateIntegration(
+      scope.pool,
+      authority,
+      instance.id,
+      { name },
+      scope.trace,
+    )
+    return updated ? { ok: true } : fail('not_found')
+  })
 }
 
 /**
@@ -771,18 +848,16 @@ export async function renameInstance(
  */
 export async function removeInstance(
   scope: IntegrationScope,
+  authority: Authority<'edit'>,
   input: { readonly integrationId: string },
 ): Promise<IntegrationActionResult> {
   if (!scope.canManage) return fail('not_allowed')
   if (!isId('in', input.integrationId)) return fail('not_found')
-  const removed = await removeIntegration(
-    scope.pool,
-    scope.tenantId,
-    input.integrationId,
-    scope.trace,
-  )
-  if (removed.ok) return { ok: true }
-  return fail(removed.error === 'has_venues' ? 'has_venues' : 'not_found')
+  return asked(async () => {
+    const removed = await removeIntegration(scope.pool, authority, input.integrationId, scope.trace)
+    if (removed.ok) return { ok: true }
+    return fail(removed.error === 'has_venues' ? 'has_venues' : 'not_found')
+  })
 }
 
 // --- writing: a system's own settings ---------------------------------------------------------
@@ -790,17 +865,26 @@ export async function removeInstance(
 /** Saves the system settings of an instance; the connector validates what the card sent. */
 export async function saveInstanceSettings(
   scope: IntegrationScope,
+  authority: Authority<'edit'>,
   input: { readonly integrationId: string; readonly settings: unknown },
 ): Promise<IntegrationActionResult> {
   if (!scope.canManage) return fail('not_allowed')
   const instance = await loadInstance(scope, input.integrationId)
   const connector = instance === null ? null : connectorServer(instance.kind)
   if (instance === null || connector === null) return fail('not_found')
-  const saved = await connector.saveInstanceSettings(
-    { pool: scope.pool, tenantId: scope.tenantId, integration: instance, trace: scope.trace },
-    input.settings,
-  )
-  return saved === 'saved' ? { ok: true } : fail(saved === 'invalid' ? 'invalid' : 'not_found')
+  return asked(async () => {
+    const saved = await connector.saveInstanceSettings(
+      {
+        pool: scope.pool,
+        tenantId: scope.tenantId,
+        authority,
+        integration: instance,
+        trace: scope.trace,
+      },
+      input.settings,
+    )
+    return saved === 'saved' ? { ok: true } : fail(saved === 'invalid' ? 'invalid' : 'not_found')
+  })
 }
 
 /** The instance and the link a venue's card is about, if the venue serves a venue of a system. */
@@ -817,32 +901,37 @@ async function loadVenueSource(scope: VenueScope) {
 /** Saves the connector's part of this venue's Menu source (barsy: the price it shows). */
 export async function saveVenueSource(
   scope: VenueScope,
+  authority: Authority<'edit'>,
   input: { readonly settings: unknown },
 ): Promise<IntegrationActionResult> {
   if (!scope.canManage) return fail('not_allowed')
   const source = await loadVenueSource(scope)
   if (source === null) return fail('not_ready')
-  const saved = await source.connector.saveVenueSource(
-    {
-      pool: scope.pool,
-      tenantId: scope.tenantId,
-      integration: source.integration,
-      link: source.link,
-      trace: scope.trace,
-    },
-    input.settings,
-  )
-  return saved === 'saved' ? { ok: true } : fail(saved === 'invalid' ? 'invalid' : 'not_found')
+  return asked(async () => {
+    const saved = await source.connector.saveVenueSource(
+      {
+        pool: scope.pool,
+        tenantId: scope.tenantId,
+        authority,
+        integration: source.integration,
+        link: source.link,
+        trace: scope.trace,
+      },
+      input.settings,
+    )
+    return saved === 'saved' ? { ok: true } : fail(saved === 'invalid' ? 'invalid' : 'not_found')
+  })
 }
 
 // --- writing: the syncs -----------------------------------------------------------------------
 
 /**
  * "Sync everything now": queues a full pull of every live venue that uses the instance and that
- * its system can read, if the gate is open.
+ * its system can read, if the gate is open. They are queued together or not at all.
  */
 export async function syncAll(
   scope: IntegrationScope,
+  authority: Authority<'edit'>,
   services: IntegrationServices,
   integrationId: string,
 ): Promise<IntegrationActionResult> {
@@ -868,18 +957,24 @@ export async function syncAll(
     activeJob,
   })
   if (!gate.enabled) return fail(gate.reason === 'busy' ? 'already_running' : 'not_ready')
-  let queued = 0
+  let queued: number
   try {
-    // The worker runs them one after the other (one pull at a time per installation, CF-16).
-    for (const link of pullable) {
-      const id = await connector.queuePull(services.enqueue, {
-        tenantId: scope.tenantId,
-        integrationId: instance.id,
-        venueId: idOf(link),
-      })
-      if (id !== null) queued += 1
-    }
+    queued = await requestSyncOfAll(scope.pool, authority, instance.id, async (queue) => {
+      const enqueue = enqueueOn(services, queue)
+      let taken = 0
+      // The worker runs them one after the other (one pull at a time per installation, CF-16).
+      for (const link of pullable) {
+        const id = await connector.queuePull(enqueue, {
+          tenantId: scope.tenantId,
+          integrationId: instance.id,
+          venueId: idOf(link),
+        })
+        if (id !== null) taken += 1
+      }
+      return taken
+    })
   } catch (error) {
+    if (refusedPermission(error)) return fail('not_allowed')
     logError('integration_sync_not_queued', error)
     return fail('queue_unavailable')
   }
@@ -889,6 +984,7 @@ export async function syncAll(
 /** "Sync this venue": queues a full pull of this venue, if the gate is open. */
 export async function syncNow(
   scope: VenueScope,
+  authority: Authority<'edit'>,
   services: IntegrationServices,
 ): Promise<IntegrationActionResult> {
   if (!scope.canManage) return fail('not_allowed')
@@ -909,13 +1005,13 @@ export async function syncNow(
   })
   if (!gate.enabled) return fail(gate.reason === 'busy' ? 'already_running' : 'not_ready')
   try {
-    const id = await connector.queuePull(services.enqueue, {
-      tenantId: scope.tenantId,
-      integrationId: integration.id,
-      venueId: scope.venue.id,
-    })
+    const ids = { integrationId: integration.id, venueId: scope.venue.id }
+    const id = await requestVenueSync(scope.pool, authority, ids, (queue) =>
+      connector.queuePull(enqueueOn(services, queue), { tenantId: scope.tenantId, ...ids }),
+    )
     return id === null ? fail('already_running') : { ok: true }
   } catch (error) {
+    if (refusedPermission(error)) return fail('not_allowed')
     logError('integration_sync_not_queued', error)
     return fail('queue_unavailable')
   }

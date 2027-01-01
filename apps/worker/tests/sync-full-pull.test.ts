@@ -496,7 +496,7 @@ describe.skipIf(!hasDatabase)('barsy-full-pull', () => {
       })
       const [first] = fake.venues
       fake.venues = [...fake.venues, { ...first, barsy_id: 11, name: 'Second', menu_id: 1 }]
-      await upsertBarsyVenues(world.pool, world.tenantId, world.integrationId, [
+      await upsertBarsyVenues(world.pool, seedAuthority(world.tenantId), world.integrationId, [
         { bid: 11, name: 'Second' },
       ])
       await world.query(
