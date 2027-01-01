@@ -185,7 +185,7 @@ describe('Unpublish', () => {
 
   it('says what went wrong, and keeps the dialog open', async () => {
     for (const [error, text] of [
-      ['not_allowed', 'Only an owner or admin can unpublish a venue.'],
+      ['not_allowed', "Your role doesn't include this. Ask someone whose role does."],
       ['invalid', 'This venue could not be found.'],
       ['venue_archived', 'This venue was deleted.'],
       ['failed', "Restro couldn't unpublish the venue. Nothing changed; try again."],

@@ -1,0 +1,16 @@
+addDeviceAction | devices.add | src/server/settings/staff-actions.ts
+addPersonAction | people.edit | src/server/settings/staff-actions.ts
+archiveRoleAction | roles.edit | src/server/settings/staff-actions.ts
+assignRoleAction | people.give_role | src/server/settings/staff-actions.ts
+cancelDeviceCodeAction | devices.add | src/server/settings/staff-actions.ts
+copyRoleAction | roles.edit | src/server/settings/staff-actions.ts
+linkAccountAction | people.phone | src/server/settings/staff-actions.ts
+newPinAction | people.pin | src/server/settings/staff-actions.ts
+removeForGoodAction | people.remove | src/server/settings/staff-actions.ts
+removeFromVenueAction | people.remove | src/server/settings/staff-actions.ts
+renamePersonAction | people.edit | src/server/settings/staff-actions.ts
+resetRoleAction | roles.edit | src/server/settings/staff-actions.ts
+revealPinAction | people.pin | src/server/settings/staff-actions.ts
+revokeSharedDeviceAction | devices.remove | src/server/settings/staff-actions.ts
+setDeviceRoleAction | devices.add | src/server/settings/staff-actions.ts
+updateRoleAction | roles.edit | src/server/settings/staff-actions.ts

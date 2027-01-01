@@ -158,7 +158,7 @@ describe('ModulesCard', () => {
     card({ opened: ON, canSwitch: false })
     expect(['ordering', 'reservations', 'song_requests'].map(disabled)).toEqual([true, true, true])
     expect(screen.getByTestId('modules-read-only').textContent).toBe(
-      "Only the organisation's owner or Restro's team switches modules.",
+      "Your role doesn't include switching modules on and off. Ask someone whose role does.",
     )
     expect(reasonOf('ordering')).toBeNull()
     expect(reasonOf('song_requests')).toBe(NO_ACCESS)

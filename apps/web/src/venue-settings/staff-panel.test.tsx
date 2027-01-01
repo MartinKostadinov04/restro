@@ -42,6 +42,7 @@ vi.mock('@/server/settings/staff-actions', () => ({
   setPinFallAction: vi.fn(),
   addDeviceAction: vi.fn(),
   cancelDeviceCodeAction: vi.fn(),
+  setDeviceRoleAction: vi.fn(),
 }))
 vi.mock('@/lib/auth-client', () => ({
   authClient: {
@@ -80,6 +81,25 @@ const ALL_PERMISSIONS = [
   'settings.roles',
 ] as const
 
+const TEAM_KEYS: StaffView['may'] = [
+  'people.see',
+  'people.edit',
+  'people.give_role',
+  'people.remove',
+  'people.pin',
+  'people.phone',
+  'roles.see',
+  'roles.edit',
+  'devices.see',
+  'devices.add',
+  'devices.remove',
+]
+
+const TABLET_ROLES = [
+  { ref: 'shared_tablet', name: 'Shared tablet', kind: 'shared_tablet' },
+  { ref: 'staff', name: 'Staff', kind: 'staff' },
+] as const
+
 function view(overrides: Partial<StaffView> = {}): StaffView {
   return {
     venueId: VENUE,
@@ -95,6 +115,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         newPermissions: [],
         shipped: STAFF_PERMISSIONS,
         people: 1,
+        givable: true,
       },
       {
         ref: 'manager',
@@ -106,6 +127,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         newPermissions: [],
         shipped: [...STAFF_PERMISSIONS, 'ordering.lift', 'log.view'],
         people: 0,
+        givable: true,
       },
       {
         ref: 'owner',
@@ -117,6 +139,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         newPermissions: [],
         shipped: ALL_PERMISSIONS,
         people: 1,
+        givable: true,
       },
       {
         ref: 'rl_0000000000000000000009',
@@ -128,6 +151,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         newPermissions: [],
         shipped: [],
         people: 0,
+        givable: true,
       },
     ],
     people: [
@@ -140,7 +164,6 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         everywhere: false,
         telegramGroup: false,
         manageable: true,
-        neededRole: null,
       },
       {
         id: OWNER_ISH,
@@ -151,7 +174,6 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         everywhere: true,
         telegramGroup: false,
         manageable: false,
-        neededRole: 'Owner',
       },
     ],
     withoutRole: [],
@@ -159,7 +181,8 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
     accounts: [],
     devices: [],
     pendingDevices: [],
-    canPairDevices: false,
+    may: TEAM_KEYS.filter((key) => key !== 'devices.add'),
+    tabletRoles: TABLET_ROLES,
     held: ['tables.open_close', 'settings.roles', 'settings.reservations'],
     operator: false,
     pinFall: { falls: DEFAULT_FALLS, settingsExist: true },
@@ -262,7 +285,9 @@ describe('Settings › Staff and roles', () => {
   it('draws a person the actor may not manage with a name, a role and one line, no controls', () => {
     renderWithIntl(<StaffPanel view={view()} />)
     const row = screen.getByText('Boris').closest('li') as HTMLElement
-    expect(within(row).getByText('Only Owner can change this person.')).toBeTruthy()
+    expect(
+      within(row).getByText("You can't change this person: they have permissions you don't."),
+    ).toBeTruthy()
     expect(within(row).queryByRole('combobox')).toBeNull()
     expect(within(row).queryByRole('button')).toBeNull()
   })
@@ -429,7 +454,10 @@ describe('Settings › Staff and roles', () => {
           roleId: 'manager',
         }),
       )
-      await user.click(within(group).getByRole('button', { name: 'Remove for good: Mila' }))
+      const remove = within(group).getByRole('button', { name: 'Remove for good: Mila' })
+      await waitFor(() => expect((remove as HTMLButtonElement).disabled).toBe(false))
+      await waitUntilClickable(remove)
+      await user.click(remove)
       const dialog = await screen.findByRole('dialog')
       expect(dialog.textContent).toContain('If Mila is in the Telegram group')
       await user.click(within(dialog).getByRole('button', { name: 'Remove Mila' }))
@@ -490,6 +518,7 @@ describe('Settings › Staff and roles', () => {
                 since: '2026-12-01T10:00:00.000Z',
                 isThisSession: false,
                 paired: false,
+                role: null,
               },
             ],
           })}
@@ -744,22 +773,11 @@ describe('Settings › Staff and roles', () => {
     )
   })
 
-  it('makes no shared device here: it says the bar tablet signs in with a staff account (RR-O35)', () => {
-    renderWithIntl(<StaffPanel view={view()} />)
-    expect(screen.queryByRole('button', { name: /shared device|bar tablet/i })).toBeNull()
-    expect(screen.getByTestId('staff-devices-how').textContent).toContain('staff account')
-  })
-
-  it('says it in Bulgarian', () => {
-    renderWithIntl(<StaffPanel view={view()} />, { locale: 'bg' })
-    expect(screen.getByTestId('staff-devices-how').textContent).toContain('служебен акаунт')
-  })
-
   it('lets the owner add a tablet with a code; a paired one is marked, a waiting code can be cancelled (#311)', () => {
     renderWithIntl(
       <StaffPanel
         view={view({
-          canPairDevices: true,
+          may: TEAM_KEYS,
           devices: [
             {
               id: 'dv_0000000000000000000001',
@@ -767,6 +785,7 @@ describe('Settings › Staff and roles', () => {
               since: '2026-12-01T20:00:00.000Z',
               isThisSession: false,
               paired: true,
+              role: TABLET_ROLES[0],
             },
           ],
           pendingDevices: [
@@ -788,9 +807,108 @@ describe('Settings › Staff and roles', () => {
     expect(screen.getByRole('button', { name: 'Cancel the code' })).toBeTruthy()
   })
 
-  it('offers no code to anyone but the owner', () => {
-    renderWithIntl(<StaffPanel view={view({ canPairDevices: false })} />)
+  it('lets a paired tablet with no role be given one', () => {
+    renderWithIntl(
+      <StaffPanel
+        view={view({
+          may: TEAM_KEYS,
+          devices: [
+            {
+              id: 'dv_0000000000000000000001',
+              name: 'Bar tablet',
+              since: '2026-12-01T20:00:00.000Z',
+              isThisSession: false,
+              paired: true,
+              role: null,
+            },
+          ],
+        })}
+      />,
+    )
+    expect(screen.getByRole('combobox', { name: 'Role: Bar tablet' })).toBeTruthy()
+  })
+
+  it('offers no code without the permission to add tablets', () => {
+    renderWithIntl(<StaffPanel view={view()} />)
     expect(screen.queryByRole('button', { name: 'Add a device' })).toBeNull()
+  })
+})
+
+describe('Settings › Staff and roles with one permission at a time (D212)', () => {
+  const SEES = { people: 'people.see', roles: 'roles.see', devices: 'devices.see' } as const
+  const tablet = {
+    id: 'dv_0000000000000000000001',
+    name: 'Bar tablet',
+    since: '2026-12-01T20:00:00.000Z',
+    isThisSession: false,
+    paired: true,
+    role: TABLET_ROLES[0],
+  }
+  const shown = (may: StaffView['may'][number][]) => {
+    const { people } = view()
+    renderWithIntl(
+      <StaffPanel
+        view={view({ may, devices: [tablet], people: people.filter((one) => one.id === ANA) })}
+      />,
+    )
+  }
+  const button = (name: string | RegExp) => screen.queryByRole('button', { name })
+  const combo = (name: string | RegExp) => screen.queryByRole('combobox', { name })
+
+  it('draws only the parts the person may see', () => {
+    shown([SEES.devices])
+    expect(screen.queryByTestId('staff-people')).toBeNull()
+    expect(screen.queryByTestId('staff-roles')).toBeNull()
+    expect(screen.getByTestId('staff-devices')).toBeTruthy()
+    expect(button('Add a device')).toBeNull()
+    expect(button('Remove')).toBeNull()
+    expect(combo('Role: Bar tablet')).toBeNull()
+  })
+
+  it.each([
+    ['people.edit', 'Add person'],
+    ['people.give_role', 'Role: Ana'],
+    ['people.pin', 'Show PIN: Ana'],
+  ] as const)('with %s alone offers its own control and no other', (key, own) => {
+    shown([SEES.people, key])
+    expect(button(own) ?? combo(own)).toBeTruthy()
+    for (const other of ['Add person', 'Role: Ana', 'Show PIN: Ana']) {
+      if (other !== own) expect(button(other) ?? combo(other)).toBeNull()
+    }
+    expect(button('Ana') === null).toBe(key === 'people.give_role')
+  })
+
+  it.each([
+    ['people.edit', ['Rename']],
+    ['people.pin', ['New PIN']],
+    ['people.phone', ['Link to an account']],
+    ['people.remove', ['Remove from Club Nova', 'Remove for good']],
+  ] as const)('with %s alone, the menu of a person holds its own items', async (key, items) => {
+    shown([SEES.people, key])
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ana' }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(items)
+  })
+
+  it('lets nobody change a role without roles.edit', async () => {
+    shown([SEES.roles])
+    expect(button(/^Copy/)).toBeNull()
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Bar lead/ }))
+    for (const box of screen.getAllByRole('checkbox')) {
+      expect((box as HTMLButtonElement).disabled).toBe(true)
+    }
+    expect(screen.queryByLabelText('Name')).toBeNull()
+  })
+
+  it('offers a tablet its role and the code with devices.add, and no removal', () => {
+    shown([SEES.devices, 'devices.add'])
+    expect(button('Add a device')).toBeTruthy()
+    expect(combo('Role: Bar tablet')).toBeTruthy()
+    expect(button('Remove')).toBeNull()
+  })
+
+  it('removes a paired tablet only with devices.add beside devices.remove', () => {
+    shown([SEES.devices, 'devices.remove'])
+    expect(button('Remove')).toBeNull()
   })
 })
 
