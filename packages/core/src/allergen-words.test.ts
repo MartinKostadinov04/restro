@@ -155,6 +155,7 @@ describe('a cell of allergens', () => {
     ['xyzzy: eggs, milk', [['xyzzy: eggs, milk', ['eggs', 'milk']]]],
     ['w.o. nuts, milk', [['w.o. nuts, milk', ['milk', 'nuts']]]],
     ['б.о. глутен', [['б.о. глутен', ['gluten']]]],
+    ['б.о.глутен, мляко', [['б.о.глутен, мляко', ['gluten', 'milk']]]],
     ['xyz. мляко', [['xyz. мляко', ['milk']]]],
     ['xyzzy:\nглутен\nмляко', [['xyzzy: глутен мляко', ['gluten', 'milk']]]],
     ['глутен, мляко: xyzzy', [['глутен, мляко: xyzzy', ['gluten', 'milk']]]],

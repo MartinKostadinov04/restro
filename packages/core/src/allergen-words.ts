@@ -463,12 +463,20 @@ function signOf(tokens: readonly string[]): Segment['sign'] {
     : undefined
 }
 
+/** "б.о.глутен", without a space: an unknown word beside an allergen too. */
+function apart(token: string): readonly string[] {
+  const parts = token.split('.').filter((part) => part !== '')
+  const { found, unknown } = readTokens(parts)
+  return found.length > 0 && unknown.length > 0 ? parts : [token]
+}
+
 /** The segments with a word in them, cut where `parseAllergenText` cuts, but for abbreviations. */
 function segmentsOf(cell: string): Segment[] {
   const segments: Segment[] = []
   let before = ''
   const add = (from: number, to: number) => {
-    const tokens = words(cell.slice(from, to).toLowerCase().replace(/∅+/g, ' ∅ '))
+    const own = words(cell.slice(from, to).toLowerCase().replace(/∅+/g, ' ∅ '))
+    const tokens = own.flatMap(apart)
     if (tokens.length === 0) return
     segments.push({ from, to, before, tokens, sign: signOf(tokens) })
     before = ''
