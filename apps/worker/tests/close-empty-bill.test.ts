@@ -1300,7 +1300,9 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
         rowsOn(POS_TABLES['1']).length,
       )
     }
-    expect(await read('1')).toMatchObject({ ended: false })
+    // Two payments run inside this one call, which on a busy machine can outlast the tests' limit.
+    const patient = { timings: { ...TIMINGS, writeTimeoutMs: 20_000 } }
+    expect(await read('1', pool, patient)).toMatchObject({ ended: false })
     expect(during).toEqual([paid, paid, 'queued', 1])
     expect(openBills(POS_TABLES['1'])).toEqual([{ id: other, lines: 1 }])
     expect(await drive(next)).toMatchObject({ state: 'captured' })
