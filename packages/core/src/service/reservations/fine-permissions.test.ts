@@ -194,7 +194,11 @@ describe.skipIf(!hasDatabase)('one fine permission at a time', () => {
     await world?.close()
   })
 
-  const run = async (command: Record<string, unknown>, userId: string) =>
+  const run = async (
+    command: Record<string, unknown>,
+    userId: string,
+    sessionId = `sess-${randomUUID()}`,
+  ) =>
     (
       await applyService(
         world.app,
@@ -203,7 +207,7 @@ describe.skipIf(!hasDatabase)('one fine permission at a time', () => {
           tenantId: world.tenantId,
           venueId: world.venueId,
           origin: 'staff',
-          actor: { kind: 'user', userId, sessionId: `sess-${randomUUID()}` },
+          actor: { kind: 'user', userId, sessionId },
           jobId: `req-${randomUUID()}`,
           signedInAt: new Date(),
         },
@@ -251,6 +255,10 @@ describe.skipIf(!hasDatabase)('one fine permission at a time', () => {
     }
     const result = await run(booking, people.get('bookings.take') ?? '')
     expect(result).toMatchObject({ code: 'permission_denied' })
+    const sessionId = `sess-${randomUUID()}`
+    await world.addSharedDevice(sessionId)
+    const tablet = await world.addUser('member')
+    expect(await run(booking, tablet, sessionId)).toMatchObject({ code: 'pin_required' })
   })
 
   it('shows the guest from the list in the booking form, and the list, with guests.see', async () => {

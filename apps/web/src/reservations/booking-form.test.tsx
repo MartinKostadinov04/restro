@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The booking form's "Save to the regulars" tick: it writes the venue's guest list, so it is drawn
-// for a person who may edit it, and never on a shared tablet with nobody named (D212).
+// for whoever may edit it, and on a shared tablet too, where a PIN names who saves (D141, D212).
 import { screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -50,8 +50,8 @@ describe('“Save to the regulars”', () => {
     expect(screen.queryByTestId('rv-f-regular')).toBeNull()
   })
 
-  it('is not drawn on a shared tablet with nobody named', () => {
+  it('is drawn on a shared tablet, where saving asks for a PIN', () => {
     draw({ device: true })
-    expect(screen.queryByTestId('rv-f-regular')).toBeNull()
+    expect(screen.queryByTestId('rv-f-regular')).not.toBeNull()
   })
 })
