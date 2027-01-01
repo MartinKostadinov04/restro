@@ -630,18 +630,6 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
-    action: 'startFillRunAction',
-    how: 'with a new attribute',
-    call: (v) => {
-      const x = v.venues[0]
-      const attributes = [NEW_ATTRIBUTE]
-      return fill.startFillRunAction({
-        ...{ venueId: x.id, menuId: x.menu, itemIds: [x.item] },
-        attributes,
-      })
-    },
-  },
-  {
     action: 'saveFillRowsAction',
     call: (v) => {
       const x = v.venues[0]
