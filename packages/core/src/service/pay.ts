@@ -67,6 +67,7 @@ import { movePayFirstSentOrder } from './pay-first-sent-order'
 import { payingPaused } from './paying-pause'
 import { loadPayingConnection } from './payment-connection'
 import { foundByTable, type TablePayment, tablePaymentOf, tablePaymentOnly } from './payment-kind'
+import { sameQuantity } from './quantity'
 import {
   groupHasUnreadTable,
   linkedGroupOfTable,
@@ -83,6 +84,7 @@ import { type Advance, advanceOf, deductionOn } from './reservations/prepayment-
 import { accepted, refused, type ServiceResult } from './results'
 import { whyEnded } from './stop-cause'
 import { readTableCapabilities } from './table-capabilities'
+import { closeTried, linesPaidOnBill } from './whole-bill-route'
 
 export {
   billClosedUntaken,
@@ -221,18 +223,7 @@ export const TipSchema = z.discriminatedUnion('kind', [
 // ---------------------------------------------------------------------------------------------
 // Pure helpers
 
-/** A decimal quantity as a scaled integer (6 places), so "2", "2.0" and "2.000000" compare equal. */
-export function quantityKey(quantity: string): bigint {
-  const negative = quantity.startsWith('-')
-  const [whole = '0', fraction = ''] = (negative ? quantity.slice(1) : quantity).split('.')
-  const scaled = BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, '0').slice(0, 6) || '0')
-  return negative ? -scaled : scaled
-}
-
-/** True when two decimal quantities are the same number. */
-export function sameQuantity(a: string, b: string): boolean {
-  return quantityKey(a) === quantityKey(b)
-}
+export { quantityKey, sameQuantity } from './quantity'
 
 /**
  * The sum of signed POS amounts (a discount line is negative), through the money module. Null
@@ -864,6 +855,9 @@ async function startPayment(
       ),
     )
   if (greyed.length > 0) return refuse('being_paid')
+  // And one a payment took on this very bill, until the bill is gone (D221).
+  const paidHere = await linesPaidOnBill(stx.tx, stx.venueId)
+  if (refs.some((ref) => paidHere.has(ref))) return refuse('being_paid')
   // At most three payments that aren't final on each table the payment covers: one over
   // several tables counts once on each of them (#542).
   const covered = [...new Set([command.tableId, ...lines.map((entry) => entry.tableId)])]
@@ -1510,7 +1504,10 @@ export const PAYMENT_STEP_NAMES = [
 /** The steps whose `attempting` row may name, as its answer, the POS bill the call is about. */
 const BILL_NAMING_STEPS: readonly string[] = ['payAndClose', 'undoIsolate', 'closePaymentBill']
 
-/** The POS writes a payment makes once: a second `attempting` is refused (#113). */
+/**
+ * The POS writes a payment makes once: a second `attempting` is refused (#113). A payment that left
+ * the guests' own table closes once more, on its payment table (D221, `closeTried`).
+ */
 const ONCE_STEPS: readonly string[] = ['payAndClose', 'addLines', 'issueReceipt']
 
 /**
@@ -1729,7 +1726,13 @@ export function paymentStep() {
           .where(and(eq(paymentSteps.paymentId, payment.id), eq(paymentSteps.step, command.step)))
           .orderBy(desc(paymentSteps.seq))
           .limit(1)
-        if (latest !== undefined && (command.step !== 'addLines' || latest.outcome !== 'refused')) {
+        const over =
+          command.step === 'addLines'
+            ? latest?.outcome === 'refused'
+            : // The POS refused the close on the guests' own table, as the bill had changed, and the
+              // payment left it: the close on its payment table is another one (D221).
+              command.step === 'payAndClose' && !(await closeTried(stx, payment.id))
+        if (latest !== undefined && !over) {
           return refused(null, 'step_attempted', { step: command.step })
         }
       }

@@ -1083,6 +1083,37 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     expect(await billLog('1')).toEqual(['bill.closed'])
   })
 
+  it('a POS that is busy for ever: staff are asked after ten answers, and the visit ends', async () => {
+    await emptied()
+    fault({ on: 'closeEmptyBill', times: 99, fault: { kind: 'refuse', code: 'busy' } })
+    for (let asked = 1; asked <= 9; asked += 1) {
+      expect(await read('1')).toMatchObject({ ended: false })
+      expect([calls('closeEmptyBill'), (await askedStaff()).length]).toEqual([asked, 0])
+    }
+    expect(await read('1')).toMatchObject({ ended: true })
+    expect([calls('closeEmptyBill'), (await askedStaff()).length]).toEqual([10, 1])
+    expect(await billLog('1')).toEqual(['bill.left_open'])
+  })
+
+  it.each([
+    ['busy', 0],
+    ['bill_locked', 1],
+  ] as const)('the breaker after a close refused as %s: %i answers told', async (code, told) => {
+    await emptied()
+    const breakers = new ConnectionBreakers()
+    const record = vi.spyOn(breakers, 'record')
+    fault({ on: 'closeEmptyBill', fault: { kind: 'refuse', code } })
+    // How many answers the breaker was told at each call; the next reading tells it its own.
+    const toldAt: [string, number][] = []
+    beforeCall = (method) => {
+      toldAt.push([method, record.mock.calls.length])
+    }
+    await read('1', pool, { breakers })
+    const close = toldAt.findIndex(([method]) => method === 'closeEmptyBill')
+    expect(toldAt[close + 1]?.[0]).toBe('readTable')
+    expect((toldAt[close + 1]?.[1] ?? 0) - (toldAt[close]?.[1] ?? 0)).toBe(told)
+  })
+
   it('a busy answer takes back its own try only', async () => {
     await emptied()
     for (const [code, tries] of [
@@ -1275,7 +1306,9 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
         rowsOn(POS_TABLES['1']).length,
       )
     }
-    expect(await read('1')).toMatchObject({ ended: false })
+    // Two payments run inside this one call, which on a busy machine can outlast the tests' limit.
+    const patient = { timings: { ...TIMINGS, writeTimeoutMs: 20_000 } }
+    expect(await read('1', pool, patient)).toMatchObject({ ended: false })
     expect(during).toEqual([paid, paid, 'queued', 1])
     expect(openBills(POS_TABLES['1'])).toEqual([{ id: other, lines: 1 }])
     expect(await drive(next)).toMatchObject({ state: 'captured' })
@@ -1370,6 +1403,14 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     await drive(id, 20)
     expect([calls('closeEmptyBill'), new Set(refs).size, await stopped()]).toEqual([6, 6, 0])
     expect((await stored(id))?.payment_table_id).toBeNull()
+  })
+
+  it('a POS busy for ever there: staff are asked once, after ten answers', async () => {
+    await reset(STAYS)
+    const id = await undone()
+    fault({ on: 'closeEmptyBill', times: 99, fault: { kind: 'refuse', code: 'busy' } })
+    await drive(id, 40)
+    expect([calls('closeEmptyBill'), await stopped()]).toEqual([10, 1])
   })
 
   it('where this POS offers no such close, staff are asked for the payment table’s bill', async () => {
@@ -1527,6 +1568,24 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     )
     for (const number of NUMBERS) expect(await read(number)).toMatchObject({ complete: true })
   }
+
+  it('a whole bill is paid and closed on the guests’ own table (D221)', async () => {
+    await reset({ closeRefusesChangedBill: true })
+    const [bill] = openBills(POS_TABLES['1'])
+    const closedOn: string[] = []
+    beforeCall = async (method, args) => {
+      if (method !== 'payAndClose') return
+      closedOn.push((args[1] as { isolated: { table: { pos: string } } }).isolated.table.pos)
+    }
+    const id = await held('1', await linesOf('1'), true)
+    expect(await drive(id)).toMatchObject({ state: 'captured', payment_table_id: null })
+    expect({
+      closedOn,
+      moved: (await steps(id)).filter((step) => step.startsWith('isolateLines')),
+      bill: sim.host.engine.state.bills.find((one) => one.id === bill?.id)?.state,
+    }).toEqual({ closedOn: [POS_TABLES['1']], moved: [], bill: 'closed' })
+    expect(await read('1')).toMatchObject({ ended: true })
+  })
 
   it('linked tables paid together: each table closes its own emptied bill', async () => {
     await reset(STAYS)

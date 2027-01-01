@@ -128,7 +128,7 @@ interface Words {
   readonly guest: string
   readonly none: string
   /** Every payment state, so a new one fails the type check instead of reading "-". */
-  readonly states: Readonly<Record<PaymentState, string>>
+  readonly states: Readonly<Record<PaymentState | 'own_table', string>>
   readonly answerWords: Readonly<Record<string, string>>
   readonly threeDsWords: Readonly<Record<string, string>>
   readonly disputeWords: Readonly<Record<string, string>>
@@ -176,6 +176,7 @@ const BG: Words = {
     held: 'сумата е задържана',
     queued: 'чака маса за плащане',
     isolated: 'преместено на маса за плащане',
+    own_table: 'плаща се на масата на гостите',
     entered: 'въведено в касата',
     checked: 'проверено',
     closed: 'сметката е приключена',
@@ -248,6 +249,7 @@ const EN: Words = {
     held: 'amount held',
     queued: 'waiting for a payment table',
     isolated: 'moved to a payment table',
+    own_table: "being paid on the guests' own table",
     entered: 'entered on the till',
     checked: 'checked',
     closed: 'bill closed',

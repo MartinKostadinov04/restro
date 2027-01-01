@@ -6,7 +6,7 @@
 // short code; no POS id, no guest data.
 import type { CsvRow } from '@restro/core/service'
 
-import { PAYMENT_STATE_WORDS, releaseReasonWord } from '@/service/payment-state-words'
+import { paymentStateKey, releaseReasonWord } from '@/service/payment-state-words'
 import { refundStateText } from '@/service/refund-state'
 
 import type { NightView, SentRowView, WhoView } from './night-view'
@@ -60,7 +60,7 @@ export function sentCsvRow(
 
 /** One payment as a row of the CSV (#115): our `py_` id as its reference, never a provider's. */
 export function paymentCsvRow(row: PaymentRowView, say: Say, source: string): CsvRow {
-  const stateKey = PAYMENT_STATE_WORDS[row.state]
+  const stateKey = paymentStateKey(row)
   const reason = releaseReasonWord(say, row, source)
   return {
     section: say('nt_pay'),
