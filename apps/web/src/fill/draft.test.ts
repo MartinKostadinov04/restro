@@ -12,16 +12,18 @@ import {
   type FillRowView,
   filledRows,
   isTicked,
+  nothingAllowed,
   orderedColumns,
   orderedRows,
   pictureViews,
+  refusedColumns,
   rowViews,
   rowWaits,
   sentRows,
   withTicks,
 } from './draft'
-import type { FillTable } from './read'
-import type { FillList, FillListItem } from './rows'
+import type { FillTable } from './file'
+import { FILL_KEYS, type FillList, type FillListItem } from './rows'
 
 const item = (code: string, name: string, extra: Partial<FillListItem> = {}): FillListItem => ({
   code,
@@ -35,6 +37,10 @@ const item = (code: string, name: string, extra: Partial<FillListItem> = {}): Fi
 const LIST: FillList = {
   languages: ['bg_BG', 'en_US'],
   items: [item('nd_a', 'Lemonade'), item('nd_b', 'Soup'), item('nd_c', 'Cake')],
+  sections: [
+    { code: 'nd_x', section: 'Drinks', names: ['Drinks', 'Напитки'] },
+    { code: 'nd_y', section: 'Kitchen', names: ['Kitchen'] },
+  ],
 }
 
 const table = (headings: string[], ...rows: string[][]): FillTable => ({ headings, rows })
@@ -42,12 +48,12 @@ const table = (headings: string[], ...rows: string[][]): FillTable => ({ heading
 const viewsOf = (draft: FillDraft) => rowViews(filledRows(draft), draft.candidates, draft.choices)
 
 const draftWith = (...rows: string[][]) =>
-  draftOf('list.csv', table(['Name', 'Portion'], ...rows), LIST)
+  draftOf('list.csv', { items: table(['Name', 'Portion'], ...rows) }, LIST)
 
 describe('the columns', () => {
   const draft = draftOf(
     'list.csv',
-    table(['Name', 'Notes', 'Description EN', 'About'], ['Lemonade', 'x', 'Fresh', 'y']),
+    { items: table(['Name', 'Notes', 'Description EN', 'About'], ['Lemonade', 'x', 'Fresh', 'y']) },
     LIST,
   )
 
@@ -209,7 +215,11 @@ describe('the pictures', () => {
   })
 
   it('go to the item of the row that names them, and follow that row', () => {
-    const draft = draftOf('list.csv', table(['Name', 'Photo'], ['Lemonade', 'DSC_001.PNG']), LIST)
+    const draft = draftOf(
+      'list.csv',
+      { items: table(['Name', 'Photo'], ['Lemonade', 'DSC_001.PNG']) },
+      LIST,
+    )
     const [first] = viewsFor(['dsc_001.png'], draft)
     expect(first).toMatchObject({ itemId: 'nd_a', tag: 'suggested' })
     const moved = chooseRow(draft, viewsOf(draft), 0, 'nd_b').draft
@@ -289,15 +299,29 @@ describe('the example', () => {
       names,
     )
     expect(shown).toMatchObject({
-      name: 'Lemonade',
+      name: { text: 'Lemonade', fromFile: false },
       price: '5,00 €',
       portion: { text: '330 ml', fromFile: true },
       description: { text: 'New', fromFile: true },
     })
     expect(exampleOf(lemonade, undefined, 'bg_BG', names)).toMatchObject({
-      name: 'Лимонада',
+      name: { text: 'Лимонада', fromFile: false },
       portion: { text: '250 ml', fromFile: false },
       description: { text: undefined, fromFile: false },
+    })
+  })
+
+  it('shows the name and the alcohol % of the file, as the list prints them', () => {
+    const row = { 'menu_name.en_US': ' Fresh\nlemonade ', abv: '4.8 %' }
+    expect(exampleOf(lemonade, row, 'en_US', names, new Set(), 'bg_BG')).toMatchObject({
+      name: { text: 'Fresh lemonade', fromFile: true },
+      abv: { text: '4,8', fromFile: true },
+    })
+    expect(
+      exampleOf(lemonade, { ...row, abv: 'a lot' }, 'bg_BG', names, new Set(), 'bg_BG'),
+    ).toMatchObject({
+      name: { text: 'Лимонада', fromFile: false },
+      abv: { text: undefined, fromFile: false },
     })
   })
 
@@ -312,5 +336,83 @@ describe('the example', () => {
     expect(
       exampleOf(lemonade, { 'description.en_US': 'x'.repeat(5001) }, 'en_US', names).description,
     ).toEqual({ text: 'Old', fromFile: false })
+  })
+})
+
+describe('what the person may not change', () => {
+  const refusedFor = (...held: string[]) =>
+    refusedColumns(FILL_KEYS, ['menu.fill_from_file', ...held], 'bg_BG')
+  const read = {
+    items: table(
+      ['Name', 'Name BG', 'Name EN', 'ABV'],
+      ['Lemonade', 'Лимонада', 'Fresh lemonade', '0'],
+    ),
+  }
+
+  it('is a column each, and never one that only finds the item', () => {
+    const refused = refusedFor('menu.item_translate')
+    expect(['menu_name.bg_BG', 'abv', 'picture'].every((key) => refused.has(key as never))).toBe(
+      true,
+    )
+    expect(
+      ['code', 'name', 'menu_name.en_US', 'description.en_US'].some((key) =>
+        refused.has(key as never),
+      ),
+    ).toBe(false)
+  })
+
+  it('keeps what the column means, and leaves it out of every row', () => {
+    const draft = draftOf('list.csv', read, LIST, refusedFor('menu.item_translate'))
+    expect(draft.columns.map((column) => column.meaning)).toEqual([
+      'name',
+      'menu_name.bg_BG',
+      'menu_name.en_US',
+      'abv',
+    ])
+    expect(filledRows(draft, draft.refused)).toEqual([
+      { name: 'Lemonade', 'menu_name.en_US': 'Fresh lemonade' },
+    ])
+    expect(nothingAllowed(draft)).toBe(false)
+  })
+
+  it('is everything when nothing of the file is allowed, and nothing of a file with nothing in it', () => {
+    expect(nothingAllowed(draftOf('list.csv', read, LIST, refusedFor()))).toBe(true)
+    const empty = { items: table(['Name', 'Notes'], ['Lemonade', 'x']) }
+    expect(nothingAllowed(draftOf('list.csv', empty, LIST, refusedFor()))).toBe(false)
+  })
+})
+
+describe('the sections of a file', () => {
+  const draft = draftOf(
+    'list.xlsx',
+    {
+      items: table(['Name', 'Portion'], ['Soup', '300 g']),
+      sections: table(['Section', 'Section BG'], ['Drinks', 'Напитки'], ['Sweets', 'Сладко']),
+    },
+    LIST,
+  )
+  const sectionsOf = ({ sections, refused }: FillDraft) =>
+    sections === undefined
+      ? []
+      : rowViews(filledRows(sections, refused), sections.candidates, sections.choices, 'sections')
+
+  it('are matched with the menu’s sections, and sent like the items', () => {
+    expect(sectionsOf(draft)).toMatchObject([
+      { itemId: 'nd_x', tag: 'suggested' },
+      { itemId: null, tag: 'unknown' },
+    ])
+    expect(sentRows(sectionsOf(draft))).toEqual([
+      { itemId: 'nd_x', cells: { 'section_name.bg_BG': 'Напитки' }, replace: true },
+    ])
+  })
+
+  it('have choices of their own, and never become the example', () => {
+    const { draft: chosen } = chooseRow(draft, sectionsOf(draft), 1, 'nd_y', 'sections')
+    expect(sectionsOf(chosen)[1]).toMatchObject({ itemId: 'nd_y', tag: 'chosen' })
+    expect(chosen.choices).toBe(draft.choices)
+    expect(chosen.shown).toBe(draft.shown)
+    const other = chooseColumn(chosen, 1, 'section_name.en_US', 'sections').draft
+    expect(other.sections?.columns[1]).toEqual({ meaning: 'section_name.en_US', chosen: true })
+    expect(other.columns).toBe(draft.columns)
   })
 })

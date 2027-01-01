@@ -130,15 +130,23 @@ export function useReservationRun({ device }: { device: boolean }): {
   const failureText = useRvFailureText()
   const [asking, setAsking] = useState<RvRunSpec | null>(null)
   const [busy, setBusy] = useState(false)
+  // The sheet opened because whoever the device remembered may not do this one.
+  const [another, setAnother] = useState(false)
 
   const refuse = useCallback(
     async (spec: RvRunSpec, refused: RvRefused) => {
       const text =
         (await spec.refusal?.(refused.error, refused.details)) ??
-        failureText(refused.error, refused.retryAfterSeconds)
+        failureText(
+          // A shared tablet with nobody named: its own role is what lacks it.
+          device && refused.error === 'permission_denied'
+            ? 'permission_denied_tablet'
+            : refused.error,
+          refused.retryAfterSeconds,
+        )
       toast.error(text, { id: spec.id, duration: Number.POSITIVE_INFINITY, closeButton: true })
     },
-    [failureText],
+    [device, failureText],
   )
 
   const accept = useCallback(
@@ -210,6 +218,7 @@ export function useReservationRun({ device }: { device: boolean }): {
     (spec: RvRunSpec) => {
       // On a shared device the sheet comes first: the write is signed by name (D141).
       if (spec.pin !== undefined && device) {
+        setAnother(false)
         setAsking(spec)
         return
       }
@@ -218,6 +227,7 @@ export function useReservationRun({ device }: { device: boolean }): {
         // The person the device remembered may not do this one: the sheet opens so whoever may
         // types theirs (#324).
         if (result.error === 'pin_required' && spec.pin !== undefined) {
+          setAnother(true)
           setAsking(spec)
           return
         }
@@ -232,12 +242,16 @@ export function useReservationRun({ device }: { device: boolean }): {
       <PinSheet
         title={asking.pin.title}
         body={asking.pin.body}
-        level="own"
+        level={another ? 'includes' : 'own'}
         wording={(error, retryAfterSeconds, details) => {
           // A sentence that needs a read of its own comes later, as the toast; the sheet says the
           // general one for it.
           const own = asking.refusal?.(error, details)
-          return (typeof own === 'string' ? own : null) ?? failureText(error, retryAfterSeconds)
+          if (typeof own === 'string') return own
+          return failureText(
+            error === 'permission_denied' ? 'permission_denied_pin' : error,
+            retryAfterSeconds,
+          )
         }}
         onLeave={() => setAsking(null)}
         onSubmit={async (pin) => {

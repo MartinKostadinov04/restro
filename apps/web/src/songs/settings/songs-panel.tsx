@@ -3,10 +3,11 @@
 // Settings › Song requests (#529; D171, D162, D169): the venue's own song-request settings, in the
 // rows every settings list uses (`SettingRow`). Every control saves at once with Undo ("a single
 // reversible write"): nothing here is a form saved as a whole. Writes go through the song commands,
-// which need `settings.songs` and the person's own sign-in; a role without it sees the same values
-// as text. The price is typed as an amount and sent in minor units through the money module (rule
-// 8). Each save also rewrites the published queue file (`server/settings/songs-file.ts`): names and
-// the switch decide its contents.
+// which each ask their own permission (`songs.settings`, `songs.prices`, `songs.waiting_size`), the
+// first two with the person's own sign-in too; a role without one sees those values as text.
+// The price is typed as an amount and sent in minor units through the money module (rule 8). Each save
+// also rewrites the published queue file (`server/settings/songs-file.ts`): names and the switch
+// decide its contents.
 import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
@@ -302,7 +303,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
   const { pending, run } = runner
   const money = useMoney()
   const { settings, venueId } = view
-  const can = view.canChange
+  const may = view.may
   const prices = settings.prices
   /**
    * The venue has set no price, so every request it takes is free (D196). The rows that only mean
@@ -440,14 +441,14 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
   return (
     <div className="grid grid-cols-1 gap-4" data-testid="songs-panel" aria-busy={pending}>
       <h2 className="text-xl font-semibold tracking-tight">{t('sg_title')}</h2>
-      {can ? null : <ReadOnlyLine />}
+      {Object.values(may).some(Boolean) ? null : <ReadOnlyLine />}
       <div className="grid grid-cols-1 divide-y rounded-lg border bg-card">
         <SwitchRow
           id="sg-on"
           label={t('sg_on')}
           description={t('sg_on_d')}
           saved={settings.requestsOn}
-          can={can}
+          can={may.settings}
           pending={pending}
           onChange={(next, revert) => setSwitch('requestsOn', next, revert)}
         />
@@ -463,7 +464,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           optional
           emptyLabel={t('sg_price_free')}
           currency={view.currency}
-          can={can}
+          can={may.prices}
           pending={pending}
           onSave={(minor) =>
             minor === null
@@ -480,7 +481,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
             label={t('sg_free')}
             description={t('sg_free_d')}
             saved={settings.freeRequestsOn}
-            can={can}
+            can={may.settings}
             pending={pending}
             onChange={(next, revert) => setSwitch('freeRequestsOn', next, revert)}
           />
@@ -495,7 +496,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           description={noPrice ? t('sg_free_cap_unset_d') : t('sg_free_cap_d')}
           saved={settings.freeRequestsPerGuest}
           bounds={BOUNDS.freeRequestsPerGuest}
-          can={can}
+          can={may.settings}
           pending={pending}
           onSave={(value) => setNumber('freeRequestsPerGuest', value)}
         />
@@ -505,7 +506,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           description={t('sg_set_d')}
           saved={settings.awaitingSetSize}
           bounds={BOUNDS.awaitingSetSize}
-          can={can}
+          can={may.waitingSize}
           pending={pending}
           onSave={setSize}
         />
@@ -515,7 +516,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           description={t('sg_same_d')}
           saved={settings.sameSongMinutes}
           bounds={BOUNDS.sameSongMinutes}
-          can={can}
+          can={may.settings}
           pending={pending}
           onSave={(value) => setNumber('sameSongMinutes', value)}
         />
@@ -525,7 +526,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           description={t('sg_stop_d')}
           saved={settings.autoStopMinutes}
           bounds={BOUNDS.autoStopMinutes}
-          can={can}
+          can={may.settings}
           pending={pending}
           onSave={(value) => setNumber('autoStopMinutes', value)}
         />
@@ -535,7 +536,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           description={t('sg_release_d')}
           saved={settings.releaseMinutes}
           bounds={BOUNDS.releaseMinutes}
-          can={can}
+          can={may.settings}
           pending={pending}
           onSave={(value) => setNumber('releaseMinutes', value)}
         />
@@ -544,7 +545,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
           label={t('sg_names')}
           description={t('sg_names_d')}
           saved={settings.showGuestNames}
-          can={can}
+          can={may.settings}
           pending={pending}
           onChange={(next, revert) => setSwitch('showGuestNames', next, revert)}
         />
@@ -564,7 +565,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
             noGreetingPrice && greetingsOn ? t('sg_greet_on_unset_d') : t('sg_greet_on_d')
           }
           saved={greetingsOn}
-          can={can}
+          can={may.settings}
           pending={pending}
           onChange={(next, revert) => setSwitch('greetingsOn', next, revert)}
         />
@@ -578,7 +579,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
             savedMinor={greetingMinor}
             optional
             currency={view.currency}
-            can={can}
+            can={may.prices}
             pending={pending}
             onSave={(minor) =>
               setPrices({ greetingMinor: minor }, t('sg_greet_price'), amount(minor))
@@ -595,7 +596,7 @@ export function SongsPanel({ view }: { view: SongsSettingsView }) {
             label={t('sg_greet_free')}
             description={t('sg_greet_free_d')}
             saved={settings.freeGreetingsOn}
-            can={can}
+            can={may.settings}
             pending={pending}
             onChange={(next, revert) => setSwitch('freeGreetingsOn', next, revert)}
           />

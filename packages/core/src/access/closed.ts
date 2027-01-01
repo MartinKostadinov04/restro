@@ -331,6 +331,11 @@ interface AccessPlace {
 }
 
 export interface AccessInput extends AccessPlace {
+  /**
+   * A shared tablet only: what the venue has put on one tap for the action being asked (D141), which
+   * the tablet may therefore do with nobody named.
+   */
+  readonly onOneTap?: ReadonlySet<PermissionKey> | undefined
   readonly roles: readonly HeldRole[]
   readonly wayIn: PersonWayIn
   readonly who: Extract<Who, { kind: 'person' }>
@@ -363,7 +368,7 @@ export function makeAccess(input: AccessInput): Access {
     (level === 'not_asked' ||
       (level !== undefined && level !== null && signInReaches(level, asked)))
   const byTablet = (key: PermissionKey, asked: SignInLevel) =>
-    onTablet.has(key) && signInReaches('tap', asked)
+    (onTablet.has(key) && signInReaches('tap', asked)) || (input.onOneTap?.has(key) ?? false)
   // A tablet belongs to one venue and answers only there.
   const atTablet = (venueId: string | null) => 'venueId' in wayIn && venueId === wayIn.venueId
 

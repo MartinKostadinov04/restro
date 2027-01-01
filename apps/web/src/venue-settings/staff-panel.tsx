@@ -3,7 +3,7 @@
 // Settings › Staff and roles (#87, plan `2026-10-27-settings-staff-roles-plan.md`): People, Roles and
 // Shared devices on one page, each part for whoever may see it and each control for whoever holds
 // its own permission, and after the devices the one
-// list those devices follow: where the PIN falls (D141, #324), which `settings.reservations` moves.
+// list those devices follow: where the PIN falls (D141, #324), which `booking_settings.pin` moves.
 // Every control saves through a server action; the service write path checks the rights again and
 // logs the change.
 import { useTranslations } from 'next-intl'
@@ -18,8 +18,7 @@ export function StaffPanel({ view }: { view: StaffView }) {
   const t = useTranslations('ownerSettings')
   const runner = useSettingsRun(view.email)
   // Said only when nothing on the page can be changed, where the PIN falls included.
-  const movesPin =
-    (view.operator || view.held.includes('settings.reservations')) && view.pinFall.settingsExist
+  const movesPin = view.mayMovePinFall && view.pinFall.settingsExist
   const looksOnly = !movesPin && view.may.every((key) => key.endsWith('.see'))
   return (
     <div className="grid grid-cols-1 gap-8" data-testid="staff-panel" aria-busy={runner.pending}>

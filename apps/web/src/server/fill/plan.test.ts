@@ -2,6 +2,7 @@ import {
   combineField,
   FIELD_TYPES,
   type FieldDefinition,
+  filledFields,
   findField,
   type Layer,
   LOCALES,
@@ -17,14 +18,7 @@ import { describe, expect, it } from 'vitest'
 import type { FillRow } from '@/fill/rows'
 import { type LayerEntry, type LayerView, layerMap } from '../item-sheet/layers'
 import type { PlannedWrite } from '../item-sheet/plan'
-import {
-  FILL_FIELDS,
-  type FillField,
-  type FillItem,
-  type FillOptions,
-  type FillPlan,
-  planFill,
-} from './plan'
+import { type FillItem, type FillNodeType, type FillOptions, type FillPlan, planFill } from './plan'
 
 const AT = '2026-12-01T10:00:00.000Z'
 const entry = (value: unknown, basis: unknown | null = null): LayerEntry => ({
@@ -43,12 +37,10 @@ const picture = (alt: LocalizedText = {}, focal: unknown = null, asset_id = ASSE
 })
 
 const item = (
-  layers: Partial<Record<FillField, LayerView>> = {},
+  layers: Readonly<Record<string, LayerView>> = {},
   linkedToTill = true,
-): FillItem => ({
-  linkedToTill,
-  layers: { description: {}, portion: {}, image: {}, ...layers },
-})
+  nodeType: FillNodeType = 'item',
+): FillItem => ({ nodeType, linkedToTill, layers })
 const OPTIONS: FillOptions = { languages: ['bg_BG', 'en_US'], replace: false, asset: null }
 const plan = (on: FillItem, row: FillRow, options: Partial<FillOptions> = {}) =>
   planFill(on, row, { ...OPTIONS, ...options })
@@ -173,6 +165,84 @@ describe('descriptions, one language at a time', () => {
       fields: [],
     })
     expect(plan(item(), { 'description.en_US': 'a'.repeat(5000) }).fields).toHaveLength(1)
+  })
+})
+
+describe('a name on the menu', () => {
+  const POS = { name: { till: entry({ bg_BG: 'КОЛА 0.33' }) } }
+
+  it('goes in as our own, over the POS’s name or beside it, which stays as it is', () => {
+    const row = { 'menu_name.bg_BG': ' Кола \n кутия ', 'menu_name.en_US': 'Coke can' }
+    expect(plan(item(POS), row, { replace: true })).toEqual({
+      cells: [
+        { cell: 'menu_name.bg_BG', answer: 'replaces', now: 'КОЛА 0.33', after: 'Кола кутия' },
+        { cell: 'menu_name.en_US', answer: 'new', now: null, after: 'Coke can' },
+      ],
+      fields: [
+        {
+          fieldKey: 'name',
+          writes: [
+            over({ bg_BG: 'КОЛА 0.33' }, { bg_BG: 'Кола кутия' }),
+            manual({ en_US: 'Coke can' }),
+          ],
+        },
+      ],
+    })
+  })
+
+  it('is not changed by an empty cell, nor by the POS’s name beside it', () => {
+    const row = { 'menu_name.bg_BG': '  ', name: 'Нещо друго', section: 'Друга', price: '1,00' }
+    expect(plan(item(POS), row, { replace: true })).toEqual({ cells: [], fields: [] })
+  })
+
+  it('cannot be used over 120 characters, as by hand', () => {
+    const row = { 'menu_name.en_US': 'a'.repeat(121), 'menu_name.bg_BG': 'а'.repeat(120) }
+    expect(plan(item(), row).cells).toEqual([
+      { cell: 'menu_name.bg_BG', answer: 'new', now: null, after: 'а'.repeat(120) },
+      { cell: 'menu_name.en_US', answer: 'unusable', reason: 'too_long' },
+    ])
+  })
+
+  it('of a section goes on the section only, and an item’s on an item only', () => {
+    const row = { 'menu_name.en_US': 'Coke', abv: '5', 'section_name.en_US': 'Drinks' }
+    const on = item({ title: { till: entry({ bg_BG: 'НАПИТКИ' }) } }, true, 'section')
+    expect(plan(on, row)).toEqual({
+      cells: [{ cell: 'section_name.en_US', answer: 'new', now: null, after: 'Drinks' }],
+      fields: [{ fieldKey: 'title', writes: [manual({ en_US: 'Drinks' })] }],
+    })
+    expect(plan(item(), row).fields.map((field) => field.fieldKey)).toEqual(['name', 'abv'])
+  })
+})
+
+describe('the alcohol %', () => {
+  const abv = (text: string, now?: number) =>
+    plan(
+      item(now === undefined ? {} : { abv: { manual: entry(now) } }),
+      { abv: text },
+      { replace: true },
+    )
+
+  it('is one number however it is written', () => {
+    for (const text of ['4,8', '4.8', ' 4,80 % ', '4.8%']) {
+      expect(abv(text), text).toEqual({
+        cells: [{ cell: 'abv', answer: 'new', now: null, after: '4,8' }],
+        fields: [{ fieldKey: 'abv', writes: [manual(4.8)] }],
+      })
+      expect(abv(text, 4.8).fields, text).toEqual([])
+    }
+    expect([abv('0'), abv('100')].map(({ fields }) => fields[0]?.writes)).toEqual([
+      [manual(0)],
+      [manual(100)],
+    ])
+  })
+
+  it('cannot be used when it is not a number from 0 to 100, and takes nothing away', () => {
+    for (const text of ['101', '100,1', '-4', 'силно', '4,8,1', '1e1', '4 8', '0x10']) {
+      expect(abv(text, 40), text).toEqual({
+        cells: [{ cell: 'abv', answer: 'unusable', reason: 'not_a_percent' }],
+        fields: [],
+      })
+    }
   })
 })
 
@@ -407,6 +477,15 @@ describe('whatever the item and the row hold', () => {
   const items: fc.Arbitrary<FillItem> = fc
     .record({
       linkedToTill: fc.boolean(),
+      name: fc.record({
+        till: layer(localized),
+        manual: layer(localized),
+        override: fc.option(
+          fc.tuple(localized, localized).map(([value, basis]) => entry(value, basis)),
+          { nil: undefined },
+        ),
+      }),
+      abv: fc.record({ manual: layer(fc.constantFrom(0, 4.8, 40)) }),
       description: fc.record({
         till: layer(localized),
         manual: layer(localized),
@@ -427,6 +506,7 @@ describe('whatever the item and the row hold', () => {
     })
     // An item without a POS link holds no POS value; an override may be left over from before.
     .map(({ linkedToTill, ...layers }) => ({
+      nodeType: 'item' as const,
       linkedToTill,
       layers: Object.fromEntries(
         Object.entries(layers).map(([key, view]) => [
@@ -439,7 +519,7 @@ describe('whatever the item and the row hold', () => {
         ]),
       ) as unknown as FillItem['layers'],
     }))
-  const textCells = (prefix: 'description' | 'alt') =>
+  const textCells = (prefix: 'menu_name' | 'description' | 'alt') =>
     Object.fromEntries(LOCALES.slice(0, 4).map((locale) => [`${prefix}.${locale}`, text]))
   const rows: fc.Arbitrary<FillRow> = fc.record(
     {
@@ -447,6 +527,8 @@ describe('whatever the item and the row hold', () => {
       section: text,
       name: text,
       price: text,
+      ...textCells('menu_name'),
+      abv: fc.oneof(fc.constantFrom('4,8', '4.8 %', '40', '0', '101', '-1'), text),
       ...textCells('description'),
       portion: fc.oneof(fc.constantFrom('330 ml', '500 мл', '0,5 г', '0.5 kg', '0 g'), text),
       picture: text,
@@ -467,9 +549,9 @@ describe('whatever the item and the row hold', () => {
   }
 
   /** What the item shows in a field: core's own resolution, not the planner's. */
-  const shows = (on: FillItem, key: FillField): ResolvedField => {
+  const shows = (on: FillItem, key: string): ResolvedField => {
     const definition = definitionOf(key)
-    const layers = [...layerMap(on.layers[key])].filter(([name]) =>
+    const layers = [...layerMap(on.layers[key] ?? {})].filter(([name]) =>
       readsLayer(definition, on.linkedToTill, name as Layer),
     )
     return combineField({
@@ -480,10 +562,10 @@ describe('whatever the item and the row hold', () => {
     }).field
   }
   const apply = (on: FillItem, planned: FillPlan): FillItem => {
-    const layers: Record<FillField, LayerView> = { ...on.layers }
+    const layers: Record<string, LayerView> = { ...on.layers }
     for (const { fieldKey, writes } of planned.fields) {
       for (const write of writes) {
-        const { [write.layer]: _, ...others } = layers[fieldKey]
+        const { [write.layer]: _, ...others } = layers[fieldKey] ?? {}
         layers[fieldKey] =
           write.kind === 'clear'
             ? others
@@ -501,12 +583,12 @@ describe('whatever the item and the row hold', () => {
       .map(([locale]) => locale)
   const altOf = (value: unknown) => (value as { alt?: LocalizedText } | null)?.alt
 
-  it('a plan writes only the three fields, only our two layers, and only valid values', () => {
+  it('a plan writes only the fields of the kinds, only our two layers, and only valid values', () => {
     fc.assert(
       fc.property(items, rows, optionsOf(fc.boolean()), (on, row, options) => {
         for (const { fieldKey, writes } of planFill(on, row, options).fields) {
-          expect(FILL_FIELDS).toContain(fieldKey)
-          expect(['description', 'portion', 'image']).toContain(fieldKey)
+          expect(filledFields('item')).toContain(fieldKey)
+          expect(['name', 'abv', 'description', 'portion', 'image']).toContain(fieldKey)
           expect(writes.length).toBeGreaterThan(0)
           const definition = definitionOf(fieldKey)
           for (const write of writes) {
@@ -516,17 +598,17 @@ describe('whatever the item and the row hold', () => {
               // an override left over from before the POS link ended moves beside it.
               if (fieldKey === 'portion') {
                 expect(write.layer).toBe('override')
-                expect(on.layers.portion.till).toBeDefined()
+                expect(on.layers.portion?.till).toBeDefined()
               } else {
-                expect(fieldKey).toBe('description')
-                expect(on.layers.description[write.layer]).toBeDefined()
+                expect(['name', 'description']).toContain(fieldKey)
+                expect(on.layers[fieldKey]?.[write.layer]).toBeDefined()
               }
             } else {
               expect(FIELD_TYPES[definition.type].validate(write.value, definition).ok).toBe(true)
               if (write.layer === 'override') {
-                expect(['description', 'portion']).toContain(fieldKey)
+                expect(['name', 'description', 'portion']).toContain(fieldKey)
                 expect(on.linkedToTill).toBe(true)
-                const { till, override } = on.layers[fieldKey]
+                const { till, override } = on.layers[fieldKey] ?? {}
                 // Without a value of the POS there is nothing new to compare with.
                 expect(write.basis).toEqual(till === undefined ? override?.basis : till.value)
                 if (till === undefined) expect(write.basisLocales).toEqual([])
@@ -543,9 +625,10 @@ describe('whatever the item and the row hold', () => {
     fc.assert(
       fc.property(items, rows, optionsOf(fc.boolean()), (on, row, options) => {
         const after = apply(on, planFill(on, row, options))
-        const description = languagesOf(shows(after, 'description').value)
-        for (const locale of languagesOf(shows(on, 'description').value))
-          expect(description).toContain(locale)
+        for (const key of ['name', 'description']) {
+          const texts = languagesOf(shows(after, key).value)
+          for (const locale of languagesOf(shows(on, key).value)) expect(texts).toContain(locale)
+        }
         const alt = languagesOf(altOf(shows(after, 'image').value))
         for (const locale of languagesOf(altOf(shows(on, 'image').value)))
           expect(alt).toContain(locale)
@@ -560,12 +643,16 @@ describe('whatever the item and the row hold', () => {
         const planned = planFill(on, row, options)
         expect(planned.cells.filter((cell) => cell.answer === 'replaces')).toEqual([])
         const after = apply(on, planned)
-        const before = shows(on, 'description').value as LocalizedText | null
-        const now = shows(after, 'description').value as LocalizedText | null
-        for (const [locale, shown] of Object.entries(before ?? {}))
-          expect(now?.[locale as keyof LocalizedText]).toBe(shown)
-        const portion = shows(on, 'portion').value
-        if (portion !== null) expect(shows(after, 'portion').value).toEqual(portion)
+        for (const key of ['name', 'description']) {
+          const before = shows(on, key).value as LocalizedText | null
+          const now = shows(after, key).value as LocalizedText | null
+          for (const [locale, shown] of Object.entries(before ?? {}))
+            expect(now?.[locale as keyof LocalizedText]).toBe(shown)
+        }
+        for (const key of ['portion', 'abv']) {
+          const value = shows(on, key).value
+          if (value !== null) expect(shows(after, key).value).toEqual(value)
+        }
         const photo = shows(on, 'image').value as ReturnType<typeof picture> | null
         if (photo !== null) {
           const next = shows(after, 'image').value as ReturnType<typeof picture>
@@ -585,7 +672,11 @@ describe('whatever the item and the row hold', () => {
         const again = planFill(apply(on, planned), row, options)
         for (const cell of planned.cells) {
           if (cell.answer !== 'new' && cell.answer !== 'replaces') continue
-          if (options.asset === 'pending' && !/^(description|portion)/.test(cell.cell)) continue
+          if (
+            options.asset === 'pending' &&
+            !/^(menu_name|abv|description|portion)/.test(cell.cell)
+          )
+            continue
           expect(again.cells).toContainEqual({
             cell: cell.cell,
             answer: 'same',

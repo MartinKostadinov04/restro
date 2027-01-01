@@ -8,7 +8,11 @@ import ts from 'typescript'
 import { type Door, textOf } from '../access-record/doors'
 
 export type Says =
-  | { readonly permission: PermissionKey; readonly act?: ActionName }
+  | {
+      readonly permission: PermissionKey
+      readonly act?: ActionName
+      readonly alternative?: PermissionKey
+    }
   | { readonly public: string }
 
 const WRAPPER = 'src/server/action'
@@ -57,6 +61,10 @@ function saysIn(spec: ts.Expression | undefined): Says | null {
   if (said.has('permission') === said.has('public')) return null
   const permission = said.get('permission')
   if (permission && isPermissionKey(permission)) {
+    if (said.has('alternative')) {
+      const alternative = said.get('alternative')
+      return alternative && isPermissionKey(alternative) ? { permission, alternative } : null
+    }
     if (!said.has('act')) return { permission }
     // A named action is one of core's, and of this very permission.
     const act = said.get('act')

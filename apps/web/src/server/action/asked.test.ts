@@ -48,7 +48,15 @@ vi.mock('@restro/core/service', async (original) => {
 const doors = [...serverActions(), ...routes()].flatMap((door) => {
   const says = saysOf(door)
   return says !== undefined && 'permission' in says
-    ? [{ ...door, door, permission: says.permission, act: says.act }]
+    ? [
+        {
+          ...door,
+          door,
+          permission: says.permission,
+          act: says.act,
+          alternative: says.alternative,
+        },
+      ]
     : []
 })
 
@@ -78,7 +86,9 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
     expect(new Set(doors.map(({ file }) => file.split('/')[0]))).toEqual(new Set(['src', 'app']))
   })
 
-  describe.each(doors)('$name ($permission)', ({ name, door, permission, act }) => {
+  // A check that does not apply to a door is not declared for it, so a skipped test in this file
+  // always means one that should have run.
+  describe.each(doors)('$name ($permission)', ({ name, door, permission, act, alternative }) => {
     const { place } = PERMISSION_LIST[permission]
     // An action of the permission with a sign-in level of its own asks that one.
     const { signIn } = act === undefined ? PERMISSION_LIST[permission] : ACTION_SIGN_IN[act]
@@ -154,7 +164,7 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
     }
 
     it('refuses somebody with every permission but its own', async () => {
-      const others = GIVEN.filter((key) => key !== permission)
+      const others = GIVEN.filter((key) => key !== permission && key !== alternative)
       await allRefused(await answers(member(others)), 'not_allowed')
     })
 
@@ -166,11 +176,21 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
       expect((await answers(only)).map(({ said }) => said)).toEqual(owners)
     })
 
-    it.skipIf(place !== 'venue')('refuses somebody who has it at another venue', async () => {
-      const [, other] = insider().world.venues
-      const elsewhere = member([...withNeeds(permission)], { at: other.id })
-      await allRefused(await answers(elsewhere), 'not_allowed')
-    })
+    if (alternative !== undefined) {
+      it('lets in somebody with only the other one', async () => {
+        const only = member([...withNeeds(alternative as PermissionKey)])
+        const owners = (await answers(null)).map(({ said }) => said)
+        expect((await answers(only)).map(({ said }) => said)).toEqual(owners)
+      })
+    }
+
+    if (place === 'venue') {
+      it('refuses somebody who has it at another venue', async () => {
+        const [, other] = insider().world.venues
+        const elsewhere = member([...withNeeds(permission)], { at: other.id })
+        await allRefused(await answers(elsewhere), 'not_allowed')
+      })
+    }
 
     it('refuses the owner of another organisation', async () => {
       const { world: theirs, drawnIn } = insider()
@@ -184,22 +204,24 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
       await allRefused(await answers(null, stranger), ...why[place])
     })
 
-    it.skipIf(signIn === 'tap')('refuses a weaker sign-in', async () => {
-      const [{ id: venueId }] = insider().world.venues
-      const keys = [...withNeeds(permission)]
-      if (signIn === 'fresh') {
-        const earlier =
-          place === 'restro'
-            ? team(false)
-            : member(keys, { wayIn: { way: 'session', fresh: false } })
-        await allRefused(await answers(earlier), 'sign_in_again')
-      }
-      const tablet = member(keys, { wayIn: { way: 'tablet', venueId, keys } })
-      if (signIn === 'pin') return allRefused(await answers(tablet), 'pin_required')
-      await allRefused(await answers(tablet), 'own_sign_in_required')
-      if (place === 'restro') return
-      const byPin = member(keys, { wayIn: { way: 'tablet_pin', venueId, keys } })
-      await allRefused(await answers(byPin), 'own_sign_in_required')
-    })
+    if (signIn !== 'tap') {
+      it('refuses a weaker sign-in', async () => {
+        const [{ id: venueId }] = insider().world.venues
+        const keys = [...withNeeds(permission)]
+        if (signIn === 'fresh') {
+          const earlier =
+            place === 'restro'
+              ? team(false)
+              : member(keys, { wayIn: { way: 'session', fresh: false } })
+          await allRefused(await answers(earlier), 'sign_in_again')
+        }
+        const tablet = member(keys, { wayIn: { way: 'tablet', venueId, keys } })
+        if (signIn === 'pin') return allRefused(await answers(tablet), 'pin_required')
+        await allRefused(await answers(tablet), 'own_sign_in_required')
+        if (place === 'restro') return
+        const byPin = member(keys, { wayIn: { way: 'tablet_pin', venueId, keys } })
+        await allRefused(await answers(byPin), 'own_sign_in_required')
+      })
+    }
   })
 })

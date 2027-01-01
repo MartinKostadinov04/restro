@@ -1,5 +1,6 @@
 addInstanceAction | pos.connect | src/server/integration/actions.ts
 checkConnectionAction | pos.edit | src/server/integration/actions.ts
+finishSimPayFormAction | account.connect | src/connectors/sim-pay/onboarding-actions.ts
 removeInstanceAction | pos.remove | src/server/integration/actions.ts
 renameInstanceAction | pos.edit | src/server/integration/actions.ts
 saveConnectionAction | pos.connect | src/server/integration/actions.ts

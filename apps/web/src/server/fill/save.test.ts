@@ -13,9 +13,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { FillRow } from '@/fill/rows'
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
 import { type FillSaveRow, saveFillRows, startFillRun } from './save'
-import { type FillMenu, type FillScope, previewRows, readFillMenu } from './service'
+import { type FillMenu, type FillScope, type MayFill, previewRows, readFillMenu } from './service'
 
 const ml = (value: number) => ({ value, unit: 'ml' })
+/** Somebody who may change everything a file can fill in. */
+const may: MayFill = () => true
 
 describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () => {
   const tenant = newId('tn')
@@ -91,13 +93,13 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     rows: readonly Omit<FillSaveRow, 'loaded'>[],
     menu?: FillMenu,
   ): Promise<FillSaveRow[]> => {
-    const shown = previewRows(menu ?? (await menuOf()), rows)
+    const shown = previewRows(menu ?? (await menuOf()), rows, may)
     const nothing = { manual: null, override: null, till: null }
     return rows.map((row, place) => {
       const preview = shown[place]
       const loaded =
         preview === undefined || preview.kind === 'left_out'
-          ? { description: nothing, portion: nothing, image: nothing }
+          ? { name: nothing, abv: nothing, description: nothing, portion: nothing, image: nothing }
           : preview.loaded
       return { ...row, loaded }
     })
@@ -118,11 +120,11 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     if (!run.ok) throw new Error(run.error)
     return run.runId
   }
-  const save = async (runId: string, rows: readonly FillSaveRow[]) => {
+  const save = async (runId: string, rows: readonly FillSaveRow[], allowed = may) => {
     const answer = await saveFillRows(
       scope,
       await menuOf(),
-      { runId, actor, rows },
+      { runId, actor, rows, may: allowed },
       seedAuthority(scope.tenantId, 'fill', { venueId: scope.venueId }),
     )
     if (!answer.ok) throw new Error(answer.error)
@@ -285,7 +287,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
   it('refuses a chosen item of another menu, and one the run was not opened for', async () => {
     const [here, unnamed] = [await newItem('Е1'), await newItem('Е2')]
     const there = await newItem('Е3', {}, otherVenue)
-    expect(previewRows(await menuOf(), [row(there, en('A'))])).toEqual([
+    expect(previewRows(await menuOf(), [row(there, en('A'))], may)).toEqual([
       { kind: 'left_out', reason: 'not_on_menu' },
     ])
     // A run opened with the other venue's item in its list does not take it in either.
@@ -337,6 +339,102 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     expect((await stored(kept, 'description'))?.value).toEqual({ bg_BG: 'Има', en_US: 'There' })
   })
 
+  const undo = (runId: string, over: object = {}) =>
+    undoEnrichmentRun(
+      app,
+      tenant,
+      { venueId: scope.venueId, menuId: scope.menuId, runId, actor },
+      seedAuthority(tenant, 'fill_undo', { venueId: scope.venueId, ...over }),
+    )
+
+  it('writes names, the alcohol % and a section’s name, and one Undo takes all of it back', async () => {
+    const item = await newItem('К1')
+    const section = sections.get(scope.menuId) as string
+    const places = async () => {
+      const { rows } = await owner.query(
+        `select n.id, n.parent_id, n.status, p.section_id, p.sort_key from restro.nodes n
+         left join restro.placements p on p.item_id = n.id where n.tenant_id = $1 order by 1, 4`,
+        [tenant],
+      )
+      return rows
+    }
+    const before = await places()
+    const rows = [
+      row(
+        item,
+        { 'menu_name.bg_BG': 'Кола', 'menu_name.en_US': 'Coke', abv: '4,8' },
+        { replace: true },
+      ),
+      row(undefined, { code: section, section: 'Раздел', 'section_name.en_US': 'Drinks' }),
+    ]
+    const runId = await start([item, section])
+    expect(await save(runId, await rowsFor(rows))).toEqual([
+      { kind: 'saved', itemId: item, written: ['menu_name.bg_BG', 'menu_name.en_US', 'abv'] },
+      { kind: 'saved', itemId: section, written: ['section_name.en_US'] },
+    ])
+    // The POS's own name stays as it is, under ours.
+    expect((await stored(item, 'name', 'till'))?.value).toEqual({ bg_BG: 'К1' })
+    expect(await stored(item, 'name', 'override')).toEqual({
+      value: { bg_BG: 'Кола' },
+      basis: { bg_BG: 'К1' },
+    })
+    expect((await stored(item, 'name'))?.value).toEqual({ en_US: 'Coke' })
+    expect((await stored(item, 'abv'))?.value).toBe(4.8)
+    expect((await stored(section, 'title'))?.value).toEqual({ bg_BG: 'Раздел', en_US: 'Drinks' })
+    // No item and no section was made, moved, hidden or removed.
+    expect(await places()).toEqual(before)
+
+    expect(await undo(runId)).toMatchObject({ restored: 1, restoredSections: 1, left: [] })
+    expect(await stored(item, 'name', 'override')).toBeUndefined()
+    expect(await stored(item, 'name')).toBeUndefined()
+    expect(await stored(item, 'abv')).toBeUndefined()
+    expect((await stored(section, 'title'))?.value).toEqual({ bg_BG: 'Раздел' })
+    expect(await places()).toEqual(before)
+  })
+
+  it('takes out what the person may not fill in, and writes the rest of the item', async () => {
+    const [both, none] = [await newItem('К2'), await newItem('К3')]
+    const translator: MayFill = (column) => column !== 'abv'
+    const loaded = await rowsFor([
+      row(both, { 'menu_name.en_US': 'Gin', abv: '40' }),
+      row(none, { abv: '40' }),
+    ])
+    expect(await save(await start([both, none]), loaded, translator)).toEqual([
+      { kind: 'saved', itemId: both, written: ['menu_name.en_US'], notAllowed: true },
+      { kind: 'unchanged', itemId: none, notAllowed: true },
+    ])
+    expect(await stored(both, 'abv')).toBeUndefined()
+    expect(await stored(none, 'abv')).toBeUndefined()
+  })
+
+  it('writes nothing for a field the preview did not show', async () => {
+    const item = await newItem('К4')
+    const [seen] = await rowsFor([row(item, { abv: '40' })])
+    const { abv: _, ...loaded } = (seen as FillSaveRow).loaded
+    expect(await save(await start([item]), [{ ...(seen as FillSaveRow), loaded }])).toEqual([
+      { kind: 'left_out', itemId: item, reason: 'changed_since' },
+    ])
+  })
+
+  it('a changed price, section or POS name in the file changes nothing of the item (rule 5)', async () => {
+    const item = await newItem('К5')
+    const cells = {
+      code: item,
+      name: 'Друго име',
+      section: 'Друга',
+      price: '0,01',
+      ...en('Only this'),
+    }
+    expect(await fill([row(item, cells)], [item])).toEqual([
+      { kind: 'saved', itemId: item, written: ['description.en_US'] },
+    ])
+    const { rows } = await owner.query(
+      "select field_key from restro.events where node_id = $1 and source = 'manual'",
+      [item],
+    )
+    expect(rows).toEqual([{ field_key: 'description' }])
+  })
+
   it('a portion goes over the POS’s with its value as the basis, and comes back off', async () => {
     const item = await newItem('И1', { portion: ml(330) })
     const runId = await start([item])
@@ -357,7 +455,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     })
     expect(await stored(item, 'portion', 'override')).toBeUndefined()
     // The menu is the one the preview began with, so the same row would do the same again.
-    expect(previewRows(await menuOf(), [row(item, { portion: '0.5 l' })])).toMatchObject([
+    expect(previewRows(await menuOf(), [row(item, { portion: '0.5 l' })], may)).toMatchObject([
       { cells: [{ answer: 'kept', now: '330 ml' }] },
     ])
   })
@@ -396,7 +494,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     await fill([row(item, en('Ours'))], [item])
     await byPos([fromPos(item, 'description', { en_US: 'From the POS' })])
 
-    const shown = previewRows(await menuOf(), [row(item, en('Crisp'))])
+    const shown = previewRows(await menuOf(), [row(item, en('Crisp'))], may)
     expect(shown).toMatchObject([{ cells: [{ answer: 'kept', now: 'Ours' }] }])
 
     const runId = await start([item])
@@ -416,7 +514,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       { venueId, menuId, runId, actor },
       seedAuthority(tenant, 'fill_undo', { venueId: venueId }),
     )
-    expect(previewRows(await menuOf(), [row(item, en('Crisp'))])).toMatchObject([
+    expect(previewRows(await menuOf(), [row(item, en('Crisp'))], may)).toMatchObject([
       { cells: [{ answer: 'kept', now: 'Ours' }] },
     ])
   })

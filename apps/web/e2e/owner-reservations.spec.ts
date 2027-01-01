@@ -129,9 +129,10 @@ test('a switch saves at once and Undo puts it back', async ({ browser }) => {
   const past = page.getByRole('switch', { name: 'Разреши редакция на минала вечер' })
   await expect(past).toHaveAttribute('aria-checked', 'false')
   // The private guest list is on by default.
-  await expect(
-    page.getByRole('switch', { name: 'Управителят води личен списък с гости' }),
-  ).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('switch', { name: 'Води личен списък с гости' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  )
   // The hold time is changed in place and kept after a reload.
   await page.getByLabel('Мястото се пази').fill('90')
   await page.getByLabel('Мястото се пази').press('Enter')
@@ -216,7 +217,7 @@ test('fits a phone: the longest Bulgarian text, no sideways scroll', async ({ br
   const { context, page } = await open(browser, OWNER, 390, 844)
   await page.goto(reservations())
   await expect(page.getByText('Разреши редакция на минала вечер')).toBeVisible()
-  await expect(page.getByText('Управителят води личен списък с гости')).toBeVisible()
+  await expect(page.getByText('Води личен списък с гости')).toBeVisible()
   await expect(
     page.getByText('Гостите могат да заявят маса на страницата ви за резервации'),
   ).toBeVisible()

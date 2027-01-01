@@ -462,11 +462,10 @@ export function PrepaymentSection({
           : prepayment.life === 'pending'
             ? 'pp_pending'
             : STATE_WORDS[prepayment.state]
-  // On a shared device the controls are drawn and the PIN sheet names the person (D141). The
-  // amount is the pay rule's; the payment link and "Paid in cash" are the booking book's (#322).
-  const mayPay = frame.can.payRule || frame.device
-  const mayPending = frame.can.manage || frame.device
-  const may = mayPay && onAmount !== undefined
+  // The amount is the pay rule's; the link and "Paid in cash" are each their own (D212).
+  const may = (frame.can.payRule || frame.device) && onAmount !== undefined
+  const showLink = offersLink && (frame.can.link || frame.device)
+  const showCash = offersCash && (frame.can.cash || frame.device)
   const party: PartyName = detail.row.name ?? t('no_name')
   const pending = offersLink || offersCash
 
@@ -519,9 +518,9 @@ export function PrepaymentSection({
           {t('pp_unknown_do')}
         </p>
       ) : null}
-      {pending && mayPending ? (
+      {showLink || showCash ? (
         <div className="flex min-w-0 flex-wrap gap-2">
-          {offersLink ? (
+          {showLink ? (
             <Button
               type="button"
               className={WRAPS}
@@ -532,10 +531,10 @@ export function PrepaymentSection({
               {t('pp_link')}
             </Button>
           ) : null}
-          {offersCash ? (
+          {showCash ? (
             <Button
               type="button"
-              variant={offersLink ? 'outline' : 'default'}
+              variant={showLink ? 'outline' : 'default'}
               className={WRAPS}
               disabled={busy}
               data-testid="rv-prepay-cash"
@@ -546,7 +545,7 @@ export function PrepaymentSection({
           ) : null}
         </div>
       ) : null}
-      {pending && !mayPending ? (
+      {pending && !frame.can.link && !frame.can.cash && !frame.device ? (
         <p className="text-muted-foreground" data-testid="rv-prepay-pending-cant">
           {t('pp_cant_pending')}
         </p>
@@ -646,7 +645,10 @@ export function PrepaymentSection({
           <FieldError id={`rv-prepay-problem-${detail.row.id}`}>{problem}</FieldError>
         </div>
       ) : null}
-      {open && onAmount !== undefined && !may && !(pending && !mayPending) ? (
+      {open &&
+      onAmount !== undefined &&
+      !may &&
+      !(pending && !frame.can.link && !frame.can.cash && !frame.device) ? (
         <p className="text-muted-foreground" data-testid="rv-prepay-cant">
           {t('pp_cant')}
         </p>

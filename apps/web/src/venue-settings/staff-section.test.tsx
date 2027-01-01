@@ -3,6 +3,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
 const chosen = vi.hoisted(() => ({ tabletRoles: [] as object[] }))
+vi.mock('@/server/composer/access', () => ({
+  standingToShow: async () => ({ whyNot: () => [] }),
+}))
 vi.mock('@/server/settings/staff-view', () => ({
   loadStaffView: async () => ({ roles: [], devices: [], tabletRoles: chosen.tabletRoles }),
 }))

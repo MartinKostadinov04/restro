@@ -41,6 +41,11 @@ vi.mock('@/server/tonight/night-load', () => ({
   loadNight: read('night', { ok: true, night: { day: '2026-12-01' }, frame: {} }),
 }))
 vi.mock('@/server/reservations/load', () => ({
+  // Which views are listed, asked before the view is read: no data of the screen.
+  loadReservationAccess: async () => ({
+    ok: true,
+    frame: { can: { bookingsSee: true, guestsSee: true } },
+  }),
   loadReservationNight: read('list', { ok: true, night: { day: '2026-12-01' }, frame: {} }),
   loadFloorPlan: read('plan', { ok: true, plan: { day: '2026-12-01' }, frame: {} }),
   loadGuestList: read('guests', { ok: true, guests: {}, frame: {} }),

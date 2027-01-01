@@ -567,4 +567,56 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
     )
     expect(given).toMatchObject({ is_free: true, amount: 0, from_ask: true, payments: 0 })
   })
+
+  it('marks a greeting with songs.greeting alone, and a song with songs.play or songs.refuse', async () => {
+    const holding = async (key: string) => {
+      const userId = await world.addUser('member')
+      const staffMemberId = await world.addStaff([], userId)
+      await world.owner.query(
+        `update restro.roles set permissions = $3
+          where tenant_id = $1 and id in (select role_id from restro.role_assignments
+                                           where tenant_id = $1 and staff_member_id = $2)`,
+        [world.tenantId, staffMemberId, [key]],
+      )
+      return person(userId)
+    }
+    const play = await holding('songs.play')
+    const refuse = await holding('songs.refuse')
+    const greeter = await holding('songs.greeting')
+    const echo = newId('sg')
+    await world.owner.query(
+      `insert into restro.songs
+         (id, provider_kind, provider_ref, title, artist, source, actor, job_id)
+       values ($1, 'sim-music', $2, 'Echo', 'A Band', 'restro', 'system', 'test-seed')`,
+      [echo, `ref-${echo}`],
+    )
+    songs.set('Echo', echo)
+    const song = await askSong('marks-song', 'Echo')
+    const greeting = await orderGreeting('marks-greeting', WORDS)
+    const mark = (type: string, songRequestId: string, reason?: string) => ({
+      type,
+      songRequestId,
+      ...(reason === undefined ? {} : { reason }),
+    })
+    const denied = async (command: Record<string, unknown>, context: ServiceContext) =>
+      expect(await run(command, context), String(command.type)).toMatchObject({
+        code: 'permission_denied',
+      })
+
+    await denied(mark('songs.mark_played', greeting), play)
+    await denied(mark('songs.mark_not_played', greeting, 'not_in_library'), refuse)
+    await denied(mark('songs.mark_played', song), greeter)
+    await denied(mark('songs.mark_not_played', song, 'not_in_library'), greeter)
+    await denied(mark('songs.mark_played', song), refuse)
+    await denied(mark('songs.mark_not_played', song, 'not_in_library'), play)
+
+    await accepted(mark('songs.mark_played', greeting), greeter)
+    await denied(mark('songs.undo_mark', greeting), play)
+    await accepted(mark('songs.undo_mark', greeting), greeter)
+    await accepted(mark('songs.mark_played', song), play)
+    await denied(mark('songs.undo_mark', song), greeter)
+    await accepted(mark('songs.undo_mark', song), play)
+    await accepted(mark('songs.mark_not_played', song, 'not_in_library'), refuse)
+    await accepted(mark('songs.mark_not_played', greeting, 'not_in_library'), greeter)
+  })
 })

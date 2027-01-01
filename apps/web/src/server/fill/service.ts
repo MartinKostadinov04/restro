@@ -8,6 +8,10 @@ import {
   type AssetId,
   assetVariantFile,
   type Can,
+  type FillListName,
+  fillColumnNeeds,
+  filledFields,
+  fillKindOf,
   formatMoney,
   isLocale,
   LOCALES,
@@ -19,7 +23,6 @@ import {
   mergeDocumentParts,
   type NodeId,
   parseAssetVariants,
-  type ResolvedField,
   type ResolvedItem,
   type ResolvedSection,
   resolve,
@@ -37,14 +40,24 @@ import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import { pickLocalized } from '@/fields/localized'
 import { type FillCandidate, type FillMatch, matchRow } from '@/fill/match'
-import type { FillList, FillListItem, FillRow, FillStoredPicture } from '@/fill/rows'
+import type {
+  FillCell,
+  FillKey,
+  FillList,
+  FillListItem,
+  FillListSection,
+  FillRow,
+  FillStoredPicture,
+  FillTextKey,
+} from '@/fill/rows'
 import { CDN_BASE } from '@/guest/cdn'
 import { menuInUse } from '../composer/menu'
-import { loadedValues } from '../item-sheet/layers'
+import { type LayerView, layerView, loadedValues } from '../item-sheet/layers'
+import { ourText } from '../item-sheet/plan'
 import type { SheetLoadedValues } from '../item-sheet/types'
 import { logError } from '../log'
-import { FILL_FIELDS, type FillAnswer, type FillField, fillItemOf, planFill } from './plan'
-import { portionText } from './portion'
+import { type FillAnswer, type FillNodeType, fillItemOf, planFill } from './plan'
+import { percentText, portionText } from './portion'
 
 /** Which menu of which venue, for which tenant. */
 export interface FillScope {
@@ -63,6 +76,18 @@ export interface FillMenuItem extends FillCandidate {
   /** The section the list shows it under: the first one it is in; undefined = none. */
   readonly section: string | undefined
   readonly fields: ResolvedItem['fields']
+  /** The name the POS gave it, in the venue's main language, else in one it has. */
+  readonly posName: string | undefined
+  /** Restro's own name, per language: empty where the POS's shows. */
+  readonly ownName: LocalizedText
+}
+
+/** A section of the open menu, at any depth. */
+export interface FillMenuSection extends FillCandidate {
+  readonly name: string | undefined
+  readonly ownName: LocalizedText
+  /** What the section it is in is called; undefined = in none. */
+  readonly inside: string | undefined
 }
 
 /** The open menu, read once for a whole list or a whole batch of rows. */
@@ -73,10 +98,14 @@ export interface FillMenu {
   readonly languages: readonly Locale[]
   /** Every item once: section by section in the menu's order, then those in no section by name. */
   readonly items: readonly FillMenuItem[]
+  /** Every section once, in the menu's order, each before those inside it. */
+  readonly menuSections: readonly FillMenuSection[]
+  /** The stored values of each item and section. */
+  readonly valuesOf: ReadonlyMap<string, MenuDocument['values']>
 }
 
-/** The texts of a localized field that hold something, in every language. */
-function textsOf(field: ResolvedField | undefined): LocalizedText {
+/** The texts of a localized value that hold something, in every language. */
+function textsOf(field: { readonly value: unknown } | undefined): LocalizedText {
   const value = (field?.value ?? {}) as LocalizedText
   return Object.fromEntries(
     LOCALES.flatMap((locale) => (value[locale]?.trim() ? [[locale, value[locale]]] : [])),
@@ -110,22 +139,52 @@ export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
     now: new Date().toISOString(),
   })
 
-  const sectionsOf = new Map<NodeId, LocalizedText[]>()
-  const visit = (section: ResolvedSection) => {
-    const title = textsOf(section.fields.title)
-    for (const id of section.itemIds) sectionsOf.set(id, [...(sectionsOf.get(id) ?? []), title])
-    section.children.forEach(visit)
+  const valuesOf = new Map<string, MenuDocument['values'][number][]>()
+  for (const row of doc.values) {
+    const rows = valuesOf.get(row.nodeId)
+    if (rows === undefined) valuesOf.set(row.nodeId, [row])
+    else rows.push(row)
   }
-  resolved.sections.forEach(visit)
+  /** What a node is called: as it shows, as the POS says and as we say. */
+  const namesOf = (id: string, fieldKey: string, shown: LocalizedText) => {
+    const layers: LayerView = layerView(
+      { values: valuesOf.get(id) ?? [] },
+      id,
+      fieldKey,
+      venueScope,
+    )
+    const pos = textsOf(layers.till)
+    return {
+      names: [...new Set([...Object.values(shown), ...Object.values(pos)])],
+      pos,
+      ownName: ourText(layers),
+    }
+  }
+
+  const menuSections: FillMenuSection[] = []
+  const sectionsOf = new Map<NodeId, LocalizedText[]>()
+  const visit = (section: ResolvedSection, inside?: string) => {
+    const title = textsOf(section.fields.title)
+    const { names, ownName } = namesOf(section.id, 'title', title)
+    const name = pickLocalized(title, main)
+    const found = { id: section.id, names, sections: [], price: undefined }
+    menuSections.push({ ...found, name, ownName, inside })
+    for (const id of section.itemIds) sectionsOf.set(id, [...(sectionsOf.get(id) ?? []), title])
+    for (const child of section.children) visit(child, name)
+  }
+  for (const section of resolved.sections) visit(section)
 
   const itemOf = (item: ResolvedItem): FillMenuItem => {
-    const names = textsOf(item.fields.name)
+    const shown = textsOf(item.fields.name)
+    const { names, pos, ownName } = namesOf(item.id, 'name', shown)
     const titles = sectionsOf.get(item.id) ?? []
     const price = item.fields.price?.value as Money | null | undefined
     return {
       id: item.id,
-      names: Object.values(names),
-      name: pickLocalized(names, main),
+      names,
+      name: pickLocalized(shown, main),
+      posName: pickLocalized(pos, main),
+      ownName,
       sections: titles.flatMap((title) => Object.values(title)),
       section: titles[0] && pickLocalized(titles[0], main),
       // In the venue's main language, so a list reads the same whoever downloads it.
@@ -138,18 +197,23 @@ export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
     .filter((item) => !sectionsOf.has(item.id))
     .map(itemOf)
     .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', localeToBcp47(main)))
-  return { doc, venueScope, languages, items: [...shown, ...loose] }
+  return { doc, venueScope, languages, items: [...shown, ...loose], menuSections, valuesOf }
 }
+
+const fillTextKey = <P extends 'menu_name' | 'description' | 'alt' | 'section_name'>(
+  prefix: P,
+  locale: Locale,
+): FillTextKey<P> => `${prefix}.${locale}`
 
 /** A text per language as the list's cells, in the languages on the venue's list. */
 function textCells(
-  prefix: 'description' | 'alt',
+  prefix: Parameters<typeof fillTextKey>[0],
   text: LocalizedText,
   languages: readonly Locale[],
 ): FillRow {
   return Object.fromEntries(
     Object.entries(text).flatMap(([locale, one]) =>
-      isLocale(locale) && languages.includes(locale) ? [[`${prefix}.${locale}`, one]] : [],
+      isLocale(locale) && languages.includes(locale) ? [[fillTextKey(prefix, locale), one]] : [],
     ),
   )
 }
@@ -157,17 +221,22 @@ function textCells(
 /** The list of the menu, as the file prints it; `withPictures` adds the pictures' addresses. */
 export function fillListOf(menu: FillMenu): FillList {
   const { languages } = menu
+  const [main = 'bg_BG'] = languages
   return {
     languages,
     items: menu.items.map((item): FillListItem => {
-      const { id, name, names, section, sections, price, fields } = item
+      const { id, name, names, posName, ownName, section, sections, price, fields } = item
+      const abv = fields.abv?.value as number | null | undefined
       const portion = fields.portion?.value as Parameters<typeof portionText>[0] | null | undefined
       const picture = fields.image?.value as { alt: LocalizedText } | null | undefined
       return {
         code: id,
         ...(section === undefined ? {} : { section }),
         ...(name === undefined ? {} : { name }),
+        ...(posName === undefined ? {} : { pos_name: posName }),
         ...(price === undefined ? {} : { price }),
+        ...textCells('menu_name', ownName, languages),
+        ...(typeof abv === 'number' ? { abv: percentText(abv, main) } : {}),
         ...textCells('description', textsOf(fields.description), languages),
         ...(portion ? { portion: portionText(portion) } : {}),
         ...textCells('alt', picture?.alt ?? {}, languages),
@@ -176,6 +245,15 @@ export function fillListOf(menu: FillMenu): FillList {
         sections,
       }
     }),
+    sections: menu.menuSections.map(
+      ({ id, name, names, ownName, inside }): FillListSection => ({
+        code: id,
+        ...(name === undefined ? {} : { section: name }),
+        ...(inside === undefined ? {} : { inside }),
+        ...textCells('section_name', ownName, languages),
+        names,
+      }),
+    ),
   }
 }
 
@@ -259,15 +337,35 @@ export type FillChoice =
   /** The item the person chose is not on this menu (any more). */
   | { readonly kind: 'left_out'; readonly reason: 'not_on_menu' }
 
-/** The item a row is about: the one the person chose for it, else the one its cells name. */
+/** Whether a row's cells name a section or fill in an item. */
+const listOfRow = (cells: FillRow): FillListName =>
+  Object.keys(cells).some((key) => fillKindOf(key)?.kind.of === 'section' && key !== 'section')
+    ? 'sections'
+    : 'items'
+
+/** What a node on the menu is; undefined = it is not on it. */
+export const typeOnMenu = (menu: FillMenu, id: string): FillNodeType | undefined =>
+  menu.items.some((item) => item.id === id)
+    ? 'item'
+    : menu.menuSections.some((section) => section.id === id)
+      ? 'section'
+      : undefined
+
+/**
+ * The item or the section a row is about: the one the person chose for it, else the one its cells
+ * name.
+ */
 export function itemOfRow(
   menu: FillMenu,
   { cells, itemId }: { readonly cells: FillRow; readonly itemId?: string | undefined },
 ): FillChoice {
-  if (itemId === undefined) return matchRow(cells, menu.items)
-  return menu.items.some((item) => item.id === itemId)
-    ? { kind: 'chosen', itemId }
-    : { kind: 'left_out', reason: 'not_on_menu' }
+  if (itemId === undefined) {
+    const list = listOfRow(cells)
+    return matchRow(cells, list === 'items' ? menu.items : menu.menuSections, list)
+  }
+  return typeOnMenu(menu, itemId) === undefined
+    ? { kind: 'left_out', reason: 'not_on_menu' }
+    : { kind: 'chosen', itemId }
 }
 
 /** A row given back, with its picture when that is up (`pending` = on its way). */
@@ -280,6 +378,27 @@ export interface FillRowInput {
   readonly replace: boolean
 }
 
+/** Whether the person may fill in this column of a file at the venue (D220). */
+export type MayFill = (column: FillKey) => boolean
+
+/** As core asks it of the write itself: filling in, and what the same change asks by hand. */
+export const mayFillOf =
+  (holds: (key: ReturnType<typeof fillColumnNeeds>[number]) => boolean, menu: FillMenu): MayFill =>
+  (column) =>
+    fillColumnNeeds(column, menu.languages[0] ?? 'bg_BG').every(holds)
+
+/** A row without the cells the person may not fill in, and which those were. */
+export function allowedCells(
+  cells: FillRow,
+  may: MayFill,
+): { readonly cells: FillRow; readonly refused: readonly FillCell[] } {
+  const entries = Object.entries(cells) as [FillKey, string][]
+  return {
+    cells: Object.fromEntries(entries.filter(([column]) => may(column))),
+    refused: entries.flatMap(([column]) => (may(column) ? [] : [column as FillCell])),
+  }
+}
+
 /** What one row would do. */
 export type FillRowPreview =
   | Extract<FillChoice, { kind: 'left_out' }>
@@ -289,27 +408,40 @@ export type FillRowPreview =
       /** For a suggestion: what the row does once a person ticks it. */
       readonly cells: readonly FillAnswer[]
       /** What each field held: what Apply is based on. */
-      readonly loaded: Readonly<Record<FillField, SheetLoadedValues>>
+      readonly loaded: Readonly<Record<string, SheetLoadedValues>>
     })
 
-/** What `rows` would do to the menu, row by row in their order. */
-export function previewRows(menu: FillMenu, rows: readonly FillRowInput[]): FillRowPreview[] {
-  return rows.map(({ cells, itemId: chosen, asset = null, replace }) => {
-    const match = itemOfRow(menu, { cells, itemId: chosen })
+/**
+ * What `rows` would do to the menu, row by row in their order. A cell the person may not fill in is
+ * answered as such, and the rest of its row as if it were not there.
+ */
+export function previewRows(
+  menu: FillMenu,
+  rows: readonly FillRowInput[],
+  may: MayFill,
+): FillRowPreview[] {
+  return rows.map(({ cells: given, itemId: chosen, asset = null, replace }) => {
+    const match = itemOfRow(menu, { cells: given, itemId: chosen })
     if (match.kind === 'left_out') return match
     const { itemId } = match
+    const { cells, refused } = allowedCells(given, may)
+    const nodeType = typeOnMenu(menu, itemId) ?? 'item'
     // Only this item's values: the layers are looked up field by field, for up to 100 rows.
-    const doc = { ...menu.doc, values: menu.doc.values.filter((row) => row.nodeId === itemId) }
+    const doc = { ...menu.doc, values: menu.valuesOf.get(itemId) ?? [] }
     const item = menu.items.find((candidate) => candidate.id === itemId)
+    const section = menu.menuSections.find((candidate) => candidate.id === itemId)
     const { languages, venueScope } = menu
+    const options = { languages, replace, asset }
     return {
       ...match,
-      item: { name: item?.name, section: item?.section },
-      cells: planFill(fillItemOf(doc, itemId, venueScope), cells, { languages, replace, asset })
-        .cells,
+      item: { name: item?.name ?? section?.name, section: item?.section },
+      cells: [
+        ...planFill(fillItemOf(doc, nodeType, itemId, venueScope), cells, options).cells,
+        ...refused.map((cell): FillAnswer => ({ cell, answer: 'unusable', reason: 'not_allowed' })),
+      ],
       loaded: Object.fromEntries(
-        FILL_FIELDS.map((fieldKey) => [fieldKey, loadedValues(doc, itemId, fieldKey)]),
-      ) as Record<FillField, SheetLoadedValues>,
+        filledFields(nodeType).map((fieldKey) => [fieldKey, loadedValues(doc, itemId, fieldKey)]),
+      ),
     }
   })
 }

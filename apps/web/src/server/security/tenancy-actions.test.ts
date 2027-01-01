@@ -3,8 +3,7 @@
 // come from the action, not from an error RLS caused; A's rows must not move; A's names must not
 // come back; no job or outside call may name A. A completeness check fails when a new action is
 // not in the table, so a template or a branch that adds one has to add its attack.
-import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import path from 'node:path'
+import { appendFileSync } from 'node:fs'
 
 import { DEFAULT_DESIGN, styleValuesOf } from '@restro/core'
 import type { DbPool } from '@restro/db'
@@ -17,6 +16,7 @@ import * as integration from '@/server/integration/actions'
 import * as organization from '@/server/organization-actions'
 import * as venues from '@/server/venues-actions'
 
+import { serverActions } from '../access-record/doors'
 import { getPool } from '../db'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { asked, refusingFetch, seen } from './attack-session'
@@ -68,6 +68,9 @@ function isRefusal(answer: unknown): boolean {
   if (Array.isArray(page.entries) && page.entries.length === 0) return true
   return (answer as { ok?: unknown }).ok === false
 }
+
+/** Just under how many actions there are (241), so that a way of finding them that loses some is seen. */
+const FLOOR = 235
 
 describe.skipIf(!hasDatabase)('organisation B against organisation A (as restro_app)', () => {
   let owner: pg.Pool
@@ -299,26 +302,9 @@ describe.skipIf(!hasDatabase)('organisation B against organisation A (as restro_
   })
 
   it('has an attack for every exported server action', () => {
-    const root = path.resolve(__dirname, '../..')
-    const files: string[] = []
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const full = path.join(dir, name)
-        if (statSync(full).isDirectory()) walk(full)
-        else if (/\.tsx?$/.test(name) && !name.includes('.test.')) files.push(full)
-      }
-    }
-    walk(root)
-    const exported: string[] = []
-    for (const file of files) {
-      const text = readFileSync(file, 'utf8')
-      if (!/^\s*(\/\/.*\n\s*)*['"]use server['"]/.test(text)) continue
-      for (const match of text.matchAll(/^export async function (\w+)/gm)) {
-        if (match[1] !== undefined) exported.push(match[1])
-      }
-    }
+    const exported = serverActions().map(({ name }) => name)
     const attacked = new Set(ATTACKS.map((entry) => entry.action))
     expect(exported.filter((name) => !attacked.has(name))).toEqual([])
-    expect(exported.length).toBeGreaterThan(100)
+    expect(exported.length).toBeGreaterThan(FLOOR)
   })
 })

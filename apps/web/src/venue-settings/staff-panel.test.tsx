@@ -185,6 +185,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
     tabletRoles: TABLET_ROLES,
     held: ['tables.open_close', 'settings.roles', 'settings.reservations'],
     operator: false,
+    mayMovePinFall: true,
     pinFall: { falls: DEFAULT_FALLS, settingsExist: true },
     email: 'owner@example.com',
     ...overrides,
@@ -859,7 +860,9 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
 
   it('says so at the top when the person can change nothing on the page', () => {
     renderWithIntl(
-      <StaffPanel view={view({ may: [SEES.people, SEES.roles, SEES.devices], held: [] })} />,
+      <StaffPanel
+        view={view({ may: [SEES.people, SEES.roles, SEES.devices], mayMovePinFall: false })}
+      />,
     )
     expect(screen.getByTestId('staff-read-only').textContent).toBe(LOOK)
   })
@@ -874,15 +877,22 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
     'devices.add',
     'devices.remove',
   ] as const)('does not say so to somebody who holds %s', (key) => {
-    renderWithIntl(<StaffPanel view={view({ may: [SEES.people, key], held: [] })} />)
+    renderWithIntl(<StaffPanel view={view({ may: [SEES.people, key], mayMovePinFall: false })} />)
     expect(screen.queryByTestId('staff-read-only')).toBeNull()
   })
 
   it('does not say so to somebody who may move where the PIN falls', () => {
-    renderWithIntl(
-      <StaffPanel view={view({ may: [SEES.people], held: ['settings.reservations'] })} />,
-    )
+    renderWithIntl(<StaffPanel view={view({ may: [SEES.people], mayMovePinFall: true })} />)
     expect(screen.queryByTestId('staff-read-only')).toBeNull()
+  })
+
+  it('says so when the page may not let them move where the PIN falls', () => {
+    renderWithIntl(
+      <StaffPanel
+        view={view({ may: [SEES.people], held: ['settings.reservations'], mayMovePinFall: false })}
+      />,
+    )
+    expect(screen.getByTestId('staff-read-only')).toBeTruthy()
   })
 
   it('draws only the parts the person may see', () => {
@@ -997,7 +1007,7 @@ describe('Settings › Staff and roles › Where the PIN falls (D141, #324)', ()
   })
 
   it('shows the list read-only to someone who may not change the reservation settings', () => {
-    renderWithIntl(<StaffPanel view={view({ held: ['settings.roles'] })} />)
+    renderWithIntl(<StaffPanel view={view({ mayMovePinFall: false })} />)
     expect(screen.getByTestId('staff-panel').textContent).toContain(
       'Only someone who may change the reservation settings can move these.',
     )

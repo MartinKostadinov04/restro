@@ -13,6 +13,7 @@
 // area moves (§7).
 import type { Access, ActionName, Can, OrgKey, PermissionKey, Where } from '@restro/core'
 import {
+  type PinFallAction,
   type PinIdentity,
   readStanding,
   type ServiceActor,
@@ -81,6 +82,16 @@ interface Named<K extends PermissionKey, Schema extends z.ZodType, Refused> {
    * proof: the work has no `can`.
    */
   readonly act?: ActionName | undefined
+  /**
+   * Another permission that lets them in too, where which of the two is needed depends on the row:
+   * the work asks for the right one with it in hand. Then `can` proves the one they hold.
+   */
+  readonly alternative?: PermissionKey | undefined
+  /**
+   * A reservation action the venue may move between a tap and a PIN (D141): where it is on one
+   * tap, a shared tablet may do it with nobody named.
+   */
+  readonly movable?: ((input: z.output<Schema>) => PinFallAction) | undefined
   readonly input: Schema
   /** What the caller gets instead, from every reason that stands in the way. */
   readonly refused: (
@@ -185,10 +196,29 @@ async function check<K extends PermissionKey, Schema extends z.ZodType, Refused,
     named === null
       ? await signedInActor({ tenantId, userId: person.user.id, sessionId })
       : { kind: 'staff', staffMemberId: named.staffMemberId, sessionId }
-  const { access, whyNot } = await readStanding(getPool(), { tenantId, actor, signedInAt })
+  const movable =
+    spec.movable === undefined || venueId === null
+      ? undefined
+      : {
+          venueId,
+          action: spec.movable(input),
+          keys: [spec.permission, ...(spec.alternative === undefined ? [] : [spec.alternative])],
+        }
+  const { access, whyNot } = await readStanding(getPool(), {
+    tenantId,
+    actor,
+    signedInAt,
+    ...(movable === undefined ? {} : { movable }),
+  })
   const where = { venueId } as Where<K>
   const act = spec.act
-  const can = act === undefined ? access.check(spec.permission, where) : null
+  const can =
+    act !== undefined
+      ? null
+      : (access.check(spec.permission, where) ??
+        (spec.alternative === undefined
+          ? null
+          : (access.check(spec.alternative as K, where) as Can<K> | null)))
   if (act === undefined ? can === null : !access.mayDo(act, where)) {
     const asked = whyNot(spec.permission, where)
     // A named action asks its own sign-in, never the permission's password again.

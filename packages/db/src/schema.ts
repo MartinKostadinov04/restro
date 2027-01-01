@@ -1130,9 +1130,12 @@ export interface JobRunDetails {
   /**
    * Set on the runs of "Fill in from a file" (D208). An upload (kind `enrichment`) names the menu
    * and the items it means to change, our ids only: `events` has no index on the job, so Undo finds
-   * what the run wrote through them. An Undo (kind `enrichment_undo`) names the run it takes back.
+   * what the run wrote through them. An Undo (kind `enrichment_undo`) names the run it takes back,
+   * and in `not_allowed` the items that still hold a value its person may not change.
    */
-  enrichment?: { menu_id: string; item_ids: string[] } | { menu_id: string; undoes: string }
+  enrichment?:
+    | { menu_id: string; item_ids: string[] }
+    | { menu_id: string; undoes: string; not_allowed?: string[] }
 }
 
 /** One coded note of a run (`job_runs.details.note_codes`): a fixed code, and a count if it has one. */

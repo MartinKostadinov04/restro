@@ -14,12 +14,24 @@ export const JSON_VERSION = 1
 /** The start of a cell a spreadsheet would run, behind any number of `'` marks. */
 export const FORMULA = /^'*[=+\-@\t\r]/
 
+const Rows = z.array(z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])))
+
+/** A list as it was given: cells of text, before any column means something. */
+export interface FillTable {
+  readonly headings: readonly string[]
+  /** The rows under the headings that hold text, each as long as `headings`. */
+  readonly rows: readonly (readonly string[])[]
+}
+
 /** A JSON list as it is read back; `guide` and `languages` are there for whoever fills it in. */
-export const JsonList = z.object({
-  format: z.literal(JSON_FORMAT),
-  version: z.literal(JSON_VERSION),
-  items: z.array(z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))),
-})
+export const JsonList = z
+  .object({
+    format: z.literal(JSON_FORMAT),
+    version: z.literal(JSON_VERSION),
+    items: Rows.optional(),
+    sections: Rows.optional(),
+  })
+  .refine(({ items, sections }) => items !== undefined || sections !== undefined)
 
 /** `restro-menu-{venue}-{date}.csv` or `.json`; `day` is the venue's own day, `YYYY-MM-DD`. */
 export function fillFileName(venueSlug: string, day: string, format: 'csv' | 'json'): string {

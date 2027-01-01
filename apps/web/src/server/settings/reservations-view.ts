@@ -32,6 +32,15 @@ import { getPool } from '../db'
 import { defaultQrBaseUrl } from '../env'
 import { type PrepaymentTerms, prepaymentTermsOf } from '../prepayment-terms'
 
+/** The parts of the section, each changed with its own permission. */
+export interface ReservationSettingsMay {
+  readonly rules: boolean
+  readonly closed: boolean
+  readonly online: boolean
+  readonly prepay: boolean
+  readonly plan: boolean
+}
+
 /** Everything the section draws. */
 export interface ReservationsView {
   readonly venueId: string
@@ -57,8 +66,8 @@ export interface ReservationsView {
   readonly hoursScreen: SettingsVenueScreen | null
   /** The query that opens Hours there: `?section=hours` while Ordering's Settings opens on Ordering (#1137). */
   readonly hoursQuery: VenuePathQuery
-  /** True when the person holds `settings.reservations`: otherwise the section is read-only. */
-  readonly canChange: boolean
+  /** Which parts the person may change, each by its own permission (D212). */
+  readonly may: ReservationSettingsMay
   /** The signed-in person's email, for the password again. */
   readonly email: string
 }
@@ -99,7 +108,7 @@ export async function loadReservationsView(input: {
   readonly can: Can<'venue.see'>
   readonly tenantId: string
   readonly venue: Venue
-  readonly canChange: boolean
+  readonly may: ReservationSettingsMay
   readonly email: string
 }): Promise<ReservationsView> {
   const today = serviceDate(new Date(), input.venue.timezone, input.venue.serviceDayEndsAt)
@@ -124,7 +133,7 @@ export async function loadReservationsView(input: {
       readModules(input.venue.settings),
       hoursConfigured(readOrderingSettings(input.venue.settings).serviceHours),
     ),
-    canChange: input.canChange,
+    may: input.may,
     email: input.email,
   }
 }

@@ -940,7 +940,7 @@ export const ATTACKS: readonly Attack[] = [
       const before = process.env.PAYMENTS_ENV
       process.env.PAYMENTS_ENV = 'test'
       try {
-        return await simPay.finishSimPayFormAction(null, form)
+        return await simPay.finishSimPayFormAction(form)
       } finally {
         if (before === undefined) delete process.env.PAYMENTS_ENV
         else process.env.PAYMENTS_ENV = before

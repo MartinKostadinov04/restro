@@ -153,11 +153,7 @@ export async function readBookingChecks(
     const night =
       settings === undefined
         ? ('settings_missing' as const)
-        : nightWritable(
-            { serviceDate: reader.today, permissions: reader.held },
-            input.day,
-            settings,
-          )
+        : nightWritable({ serviceDate: reader.today, may: reader.may }, input.day, settings)
     // The night's end has come for that night (D138): a booking added now is for a closed night.
     // A warning, never a refusal — the night stays writable until it has passed.
     const [record] = await tx
@@ -220,7 +216,7 @@ export async function readBookingChecks(
 
     // A phone already on the venue's list: the booking will join that guest's record.
     let listed: BookingChecks['listed'] = null
-    if (phoneKey !== null && input.reservationId === undefined) {
+    if (phoneKey !== null && input.reservationId === undefined && reader.may('guests.see')) {
       const [known] = await tx
         .select({ id: guests.id, name: guests.name })
         .from(guests)

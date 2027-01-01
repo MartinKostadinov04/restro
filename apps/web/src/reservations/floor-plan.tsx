@@ -85,7 +85,7 @@ function PlanBanner({ plan, frame }: { plan: RvPlanView; frame: RvFrame }) {
       : !plan.passed
         ? null
         : frame.editPastNights
-          ? frame.can.editPast
+          ? frame.can.pastNight
             ? 'open'
             : 'denied'
           : 'passed'
@@ -289,11 +289,12 @@ export function FloorPlan({
   const blocked = blocking === null ? null : (plan.spots.find((one) => one.id === blocking) ?? null)
 
   /** Whether this night may be written at all (D135, D141), and whether this person blocks. */
-  const writable = !plan.passed || (frame.editPastNights && frame.can.editPast)
+  const writable = !plan.passed || (frame.editPastNights && frame.can.pastNight)
   const mayBlock = writable && (frame.can.block || frame.device)
-  const mayBook = writable && frame.can.tonight && !plan.tooOld && plan.planId !== null
-  /** The door is open on the night being worked, for a role that works tonight's reservations. */
-  const maySeat = writable && frame.can.tonight && !plan.tooOld
+  const mayBook = writable && frame.can.take && !plan.tooOld && plan.planId !== null
+  /** The door is open on the night being worked, for whoever may seat a party. */
+  const maySeat = writable && frame.can.arrive && !plan.tooOld
+  const mayMove = writable && frame.can.tables && !plan.tooOld
   /** A walk-in is here now (D137 3.21): only tonight's plan seats one (#497). */
   const mayWalkIn = maySeat && plan.day === frame.today
 
@@ -651,7 +652,7 @@ export function FloorPlan({
               : null
           }
           onFree={
-            maySeat
+            mayMove
               ? (reservationId, name) =>
                   door.free({
                     reservationId,
@@ -663,7 +664,7 @@ export function FloorPlan({
               : null
           }
           onChangeTables={
-            writable && frame.can.tonight
+            writable && frame.can.tables
               ? (reservationId, name) => {
                   setOpenSpot(null)
                   setMoving({ reservationId, name, day: plan.day })

@@ -5,6 +5,9 @@
 
 import {
   type Actor,
+  FILL_KINDS,
+  type FillKind,
+  fillKindOf,
   findField,
   LOCALES,
   type LocalizedText,
@@ -27,14 +30,25 @@ import { loadedValues } from '../item-sheet/layers'
 import { sameFieldValue } from '../item-sheet/plan'
 import { opsFor } from '../item-sheet/service'
 import type { SheetLoadedValues } from '../item-sheet/types'
-import { FILL_FIELDS, type FillField, fillItemOf, planFill } from './plan'
-import { type FillMenu, type FillRowInput, type FillScope, itemOfRow } from './service'
+import { type FillNodeType, fillItemOf, planFill } from './plan'
+import {
+  allowedCells,
+  type FillMenu,
+  type FillRowInput,
+  type FillScope,
+  itemOfRow,
+  type MayFill,
+  typeOnMenu,
+} from './service'
 
 /** A row as Save takes it: with what the preview showed of its item, and a picture that is up. */
 export interface FillSaveRow extends Omit<FillRowInput, 'asset'> {
   readonly asset?: Exclude<FillRowInput['asset'], 'pending'>
-  /** What each field held in the preview: a row that no longer finds it writes nothing. */
-  readonly loaded: Readonly<Record<FillField, SheetLoadedValues>>
+  /**
+   * What each field held in the preview, by its key: a row that no longer finds it, or doesn't say,
+   * writes nothing.
+   */
+  readonly loaded: Readonly<Partial<Record<string, SheetLoadedValues>>>
 }
 
 /** Why a row wrote nothing. */
@@ -50,9 +64,15 @@ export type FillLeftOut =
 /** What was really written for a row. */
 export type FillRowResult =
   /** `written`: the cells that changed the item, now or by an earlier send of the same batch. */
-  | { readonly kind: 'saved'; readonly itemId: string; readonly written: readonly FillCell[] }
+  | {
+      readonly kind: 'saved'
+      readonly itemId: string
+      readonly written: readonly FillCell[]
+      /** Something of the row was left out, because the person may not change it. */
+      readonly notAllowed?: true
+    }
   /** The item holds all of it already, or none of it can be used. */
-  | { readonly kind: 'unchanged'; readonly itemId: string }
+  | { readonly kind: 'unchanged'; readonly itemId: string; readonly notAllowed?: true }
   | { readonly kind: 'left_out'; readonly itemId: string | null; readonly reason: FillLeftOut }
 
 type Refused = { readonly ok: false; readonly error: EnrichmentError }
@@ -64,16 +84,24 @@ export async function startFillRun(
   { itemIds, actor }: { readonly itemIds: readonly string[]; readonly actor: Actor },
   authority: Authority<'fill'>,
 ): Promise<{ readonly ok: true; readonly runId: string } | Refused> {
-  const onMenu = new Set<string>(menu.items.map((item) => item.id))
+  const onMenu = new Set<string>([...menu.items, ...menu.menuSections].map(({ id }) => id))
   const ours = itemIds.filter((id) => onMenu.has(id))
   return startEnrichmentRun(pool, tenantId, { venueId, menuId, itemIds: ours, actor }, authority)
 }
 
-/** Saves a batch of rows, item by item in their order: one left out does not stop the others. */
+/**
+ * Saves a batch of rows, item by item in their order: one left out does not stop the others. What the
+ * person may not fill in is taken out here, before core is asked, so the rest of its row goes in.
+ */
 export async function saveFillRows(
   { pool, tenantId, venueId, menuId }: FillScope,
   menu: FillMenu,
-  { runId, actor, rows }: { runId: string; actor: Actor; rows: readonly FillSaveRow[] },
+  {
+    runId,
+    actor,
+    rows,
+    may,
+  }: { runId: string; actor: Actor; rows: readonly FillSaveRow[]; may: MayFill },
   authority: Authority<'fill'>,
 ): Promise<{ readonly ok: true; readonly rows: readonly FillRowResult[] } | Refused> {
   const choices = rows.map((row) => itemOfRow(menu, row))
@@ -96,31 +124,35 @@ export async function saveFillRows(
       leftOut('two_rows')
       continue
     }
+    const { cells, refused } = allowedCells(row.cells, may)
+    const nodeType = typeOnMenu(menu, itemId) ?? 'item'
     const answer = await writeEnrichment(
       pool,
       tenantId,
       { venueId, menuId, runId, itemId: itemId as NodeId, actor },
       authority,
-      (held) => planRow(menu, itemId, row, held),
+      (held) => planRow(menu, { itemId, nodeType }, { ...row, cells }, held),
     )
     if (!answer.ok) return { ok: false, error: answer.error }
     const { outcome } = answer
-    if (outcome.kind === 'left_out') leftOut(outcome.reason)
-    else if (outcome.kind === 'unchanged') results.push({ kind: 'unchanged', itemId })
-    else {
-      // One text may have left two layers of ours at once: its cell is named once.
-      const written = [...new Set(outcome.changes.flatMap(cellsOf))]
-      results.push({ kind: 'saved', itemId, written })
+    if (outcome.kind === 'left_out') {
+      leftOut(outcome.reason)
+      continue
     }
+    // Core takes out what it refuses too: an item can be on the menus of two venues.
+    const note =
+      refused.length > 0 || ('notAllowed' in outcome && outcome.notAllowed)
+        ? ({ notAllowed: true } as const)
+        : {}
+    if (outcome.kind === 'unchanged') {
+      results.push({ kind: 'unchanged', itemId, ...note })
+      continue
+    }
+    // One text may have left two layers of ours at once: its cell is named once.
+    const written = [...new Set(outcome.changes.flatMap((one) => cellsOf(nodeType, one)))]
+    results.push({ kind: 'saved', itemId, written, ...note })
   }
   return { ok: true, rows: results }
-}
-
-/** The field a cell of a row fills in; null for the cells that only find the item. */
-function fieldOf(cell: string): FillField | null {
-  if (cell.startsWith('description.')) return 'description'
-  if (cell === 'portion') return 'portion'
-  return cell === 'picture' || cell.startsWith('alt.') ? 'image' : null
 }
 
 /**
@@ -128,14 +160,25 @@ function fieldOf(cell: string): FillField | null {
  * cell for holds something else than the preview showed, in any layer: the POS's value counts, for
  * a text it sent since is one the person never saw.
  */
-function planRow(menu: FillMenu, itemId: string, row: FillSaveRow, held: EnrichmentHeld) {
+function planRow(
+  menu: FillMenu,
+  { itemId, nodeType }: { readonly itemId: string; readonly nodeType: FillNodeType },
+  row: FillSaveRow,
+  held: EnrichmentHeld,
+) {
   const { cells, loaded, replace, asset = null } = row
   const { venueScope, languages } = menu
-  const filled = new Set(Object.keys(cells).map(fieldOf))
-  for (const fieldKey of FILL_FIELDS) {
-    if (filled.has(fieldKey) && !sameLoaded(held, itemId, fieldKey, loaded[fieldKey])) return null
+  const filled = new Set(
+    Object.keys(cells).flatMap((cell) => {
+      const kind = fillKindOf(cell)?.kind
+      return kind?.of === nodeType ? kind.fields : []
+    }),
+  )
+  for (const fieldKey of filled) {
+    const seen = loaded[fieldKey]
+    if (seen === undefined || !sameLoaded(held, { itemId, nodeType }, fieldKey, seen)) return null
   }
-  const { fields } = planFill(fillItemOf(held, itemId, venueScope), cells, {
+  const { fields } = planFill(fillItemOf(held, nodeType, itemId, venueScope), cells, {
     languages,
     replace,
     asset,
@@ -147,11 +190,11 @@ function planRow(menu: FillMenu, itemId: string, row: FillSaveRow, held: Enrichm
 
 function sameLoaded(
   held: EnrichmentHeld,
-  itemId: string,
-  fieldKey: FillField,
+  { itemId, nodeType }: { readonly itemId: string; readonly nodeType: FillNodeType },
+  fieldKey: string,
   loaded: SheetLoadedValues,
 ): boolean {
-  const definition = findField(VENUE_MENU_TEMPLATE, 'item', fieldKey)
+  const definition = findField(VENUE_MENU_TEMPLATE, nodeType, fieldKey)
   if (definition === undefined) return false
   const now = loadedValues(held, itemId, fieldKey)
   return (['manual', 'override', 'till'] as const).every((layer) =>
@@ -160,18 +203,24 @@ function sameLoaded(
 }
 
 /** The cells one change of the changelog stands for. */
-function cellsOf({ fieldKey, oldValue, newValue }: EnrichmentChange): FillCell[] {
-  const changed = (prefix: 'description' | 'alt', before: unknown, after: unknown): FillCell[] => {
-    const [was, is] = [(before ?? {}) as LocalizedText, (after ?? {}) as LocalizedText]
-    return LOCALES.filter((locale) => was[locale] !== is[locale]).map(
-      (locale) => `${prefix}.${locale}` as const,
-    )
-  }
-  if (fieldKey === 'description') return changed('description', oldValue, newValue)
-  if (fieldKey === 'portion') return ['portion']
+function cellsOf(
+  nodeType: FillNodeType,
+  { fieldKey, oldValue, newValue }: EnrichmentChange,
+): FillCell[] {
+  const kinds = FILL_KINDS.filter(
+    (kind: FillKind) => kind.of === nodeType && kind.fields.includes(fieldKey),
+  )
   const [was, is] = [oldValue, newValue] as ({ asset_id: string; alt: LocalizedText } | null)[]
-  return [
-    ...(was?.asset_id === is?.asset_id ? [] : (['picture'] as const)),
-    ...changed('alt', was?.alt, is?.alt),
-  ]
+  return kinds.flatMap((kind): FillCell[] => {
+    if (!kind.languages) {
+      const samePicture = kind.key === 'picture' && was?.asset_id === is?.asset_id
+      return samePicture ? [] : [kind.key as FillCell]
+    }
+    const [before, after] = (
+      kind.key === 'alt' ? [was?.alt ?? {}, is?.alt ?? {}] : [oldValue ?? {}, newValue ?? {}]
+    ) as [LocalizedText, LocalizedText]
+    return LOCALES.filter((locale) => before[locale] !== after[locale]).map(
+      (locale) => `${kind.key}.${locale}` as const,
+    )
+  })
 }

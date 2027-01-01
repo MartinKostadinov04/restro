@@ -2528,6 +2528,7 @@
     "pin": {
       "label": "PIN, 4 digits",
       "own": "Enter your PIN",
+      "includes": "Enter the PIN of someone whose role includes this",
       "manager": "Enter a manager's PIN",
       "wrong": "Wrong PIN. Try again.",
       "staff": "This PIN belongs to staff. A manager's PIN is needed.",
@@ -3161,7 +3162,7 @@
     "lg_rv_set_turn_time": "Time a spot is held changed",
     "lg_rv_set_phone": "Phone requirement for bookings changed",
     "lg_rv_set_past": "Editing nights that have passed changed",
-    "lg_rv_set_private": "Manager's private guest list changed",
+    "lg_rv_set_private": "Private guest list setting changed",
     "lg_rv_set_closed_added": "Closed date added",
     "lg_rv_set_closed_removed": "Closed date removed",
     "lg_rv_set_booking_on": "Online booking switched on",
@@ -3370,7 +3371,7 @@
     "sh_history": "History",
     "sh_fail_t": "Couldn't load this",
     "sh_none_t": "This can't be opened",
-    "sh_none": "It's no longer here, or this account has no access to it. Ask a manager.",
+    "sh_none": "It's no longer here, or this account has no access to it. Ask someone who can see it.",
     "stale": "{name} changed this reservation. Showing the current version.",
     "tab_plan": "Plan",
     "tab_guests": "Guests",
@@ -3406,13 +3407,13 @@
     "np_t": "No floor plan yet",
     "np_spots_t": "The plan has no spots yet",
     "np_owner": "Draw it in Settings › Reservations to give spots from the plan. A booking can still be taken without a spot.",
-    "np_staff": "The owner draws it in Settings › Reservations. Until then, a booking is taken without a spot.",
+    "np_staff": "Someone whose role includes the floor plan draws it in Settings › Reservations. Until then, a booking is taken without a spot.",
     "np_go": "Draw the plan",
     "ct_lead_none": "There are no spots to choose from.",
     "p_fail": "The plan didn't load. Check the connection; it tries again by itself.",
     "p_too_old": "This night is more than a month back. What happened on it is in the Log.",
     "p_unreadable": "{k, plural, one {# spot is not drawn: its shape could not be read.} other {# spots are not drawn: their shapes could not be read.}}",
-    "p_no_block": "Only a manager keeps a spot back from booking.",
+    "p_no_block": "Your role doesn't include blocking a spot. Ask someone whose role does.",
     "p_block": "Block…",
     "p_unblock": "Unblock",
     "p_reason": "Reason",
@@ -3492,7 +3493,7 @@
     "bk_restore": "Restore",
     "bk_reopen": "Open it again",
     "bk_someone": "Someone",
-    "bk_only_managers": "Only a manager deletes someone else's booking or brings one back.",
+    "bk_only_managers": "Your role doesn't include deleting someone else's booking or bringing one back. Ask someone whose role does.",
     "bk_bin": "Deleted · {k}",
     "bk_e_name": "Write the guest’s name.",
     "bk_past_denied": "The night of {date} has passed, and your role does not change one that has.",
@@ -3545,7 +3546,7 @@
     "pb_done": "{party} is back on the night.",
     "pb_undone": "Closed again, as the night’s end left it.",
     "pb_pin": "Put {party} back on the night",
-    "pb_who": "Only a manager or an owner can put back a party the night’s end closed.",
+    "pb_who": "Your role doesn't include putting back a party the night's end closed. Ask someone whose role does.",
     "bk_pin_new": "Take a reservation",
     "bk_pin_edit": "Change a reservation",
     "bk_pin_cancel": "Cancel {party}’s reservation",
@@ -3615,7 +3616,9 @@
     "errors": {
       "failed": "Not saved. Check the connection and press it again.",
       "invalid": "Not saved. Reload the page and try again.",
-      "permission_denied": "This account can't do that. Ask a manager.",
+      "permission_denied": "Your role doesn't include this. Ask someone whose role does.",
+      "permission_denied_tablet": "This tablet's role doesn't include this. Someone whose role does can use their PIN or their own sign-in.",
+      "permission_denied_pin": "The role behind this PIN doesn't include this. Enter the PIN of someone whose role does.",
       "pin_required": "Enter your PIN to do that.",
       "pin_wrong": "Wrong PIN. Try again.",
       "money_unanswered": "This reservation has money on it: say what happens to it.",
@@ -3656,7 +3659,7 @@
       "guest_exists": "This phone is already on the list.",
       "own_sign_in_required": "Sign in as yourself to do this.",
       "sign_in_again": "Enter your password again to do this.",
-      "private_notes_off": "The owner has switched private lists off.",
+      "private_notes_off": "Private lists are switched off at this venue.",
       "not_a_staff_member": "Your account is not on this venue's staff, so it keeps no private list."
     },
     "g_regulars": "Regulars",
@@ -4337,7 +4340,7 @@
     "rs_past_d": "Whoever holds the right can then add, change or delete bookings of nights that are over.",
     "rs_done_past_on": "Past nights can now be edited.",
     "rs_done_past_off": "Past nights can no longer be edited.",
-    "rs_private": "The manager keeps a private guest list",
+    "rs_private": "Keep a private guest list",
     "rs_private_d": "Beside the club's shared list, which everyone who works reservations sees.",
     "rs_done_private_on": "The private guest list is on.",
     "rs_done_private_off": "The private guest list is off.",
@@ -4548,12 +4551,12 @@
   "songs": {
     "title": "Song requests",
     "loading": "Loading the requests…",
-    "noAccess": "This account doesn't work the song requests. Ask the owner for the right.",
+    "noAccess": "Your role doesn't include song requests. Ask someone who can change roles.",
     "refreshFailed": "The requests could not be refreshed. Check the connection; the screen tries again by itself.",
     "sourceMarkAlt": "developed with YouTube",
     "moduleOff": {
       "title": "Song requests are off at this venue",
-      "description": "Ask the organisation's owner. If the venue has access to song requests, the owner can switch them on.",
+      "description": "If the venue has access to song requests, someone whose role includes switching modules can switch them on in Venue settings › General › Modules.",
       "checkAgain": "Check again"
     },
     "door": {
@@ -4568,7 +4571,7 @@
       "autoStopped": "Closed automatically before the end of the night.",
       "off": "Song requests are switched off. Nobody can open them until you switch on “Take song requests”.",
       "offLink": "Song request settings",
-      "offAsk": "Song requests are switched off. An owner or admin can switch on “Take song requests” in Song request settings."
+      "offAsk": "Song requests are switched off. Someone whose role includes the song settings can switch on “Take song requests” in Song request settings."
     },
     "set": {
       "title": "Your set",
@@ -4624,7 +4627,7 @@
     },
     "errors": {
       "failed": "That did not go through. Check the connection and tap again.",
-      "permission_denied": "This account can't do that. Ask the owner for the right.",
+      "permission_denied": "Your role doesn't include this. Ask someone whose role does.",
       "request_settled": "This request is already done.",
       "request_missing": "This request is no longer here. The screen refreshes.",
       "undo_window_closed": "The minute to undo has passed.",
@@ -4638,7 +4641,7 @@
   "fill": {
     "button": "Fill in from a file",
     "title": "Fill in from a file",
-    "intro": "Add descriptions, translations, portions and pictures to many items at once. Names, prices and sections stay as they are.",
+    "intro": "Add names, descriptions, translations, alcohol %, portions and pictures to many items at once, and name your sections. Prices stay as they are, and nothing is moved.",
     "stepFiles": "1. Files",
     "stepMatch": "2. What is what",
     "stepChoose": "3. Which items",
@@ -4654,6 +4657,7 @@
     "reading": "Reading the files…",
     "noHeadings": "Restro can't find the headings. Put them in the first row and add the list again.",
     "tooBig": "The list is too big. The most is 2,000 rows and 5 MB.",
+    "tooManyColumns": "The list has more than 100 columns. Remove the ones you don't need and add the list again.",
     "unreadable": "The list can't be read. Save it as an Excel file (.xlsx) without a password and add it again.",
     "back": "Back to the Studio",
     "columnsTitle": "The columns in the file",
@@ -4679,7 +4683,11 @@
       "description": "Description, {language}",
       "portion": "Portion",
       "picture": "Picture file",
-      "alt": "Alternative text, {language}"
+      "alt": "Alternative text, {language}",
+      "menu_name": "Name on the menu, {language}",
+      "abv": "Alcohol, %",
+      "section_name": "Section name, {language}",
+      "sectionFinds": "Section (finds the section)"
     },
     "swapped": "The two swapped places.",
     "showAll": "Show all {count}",
@@ -4759,6 +4767,11 @@
     "readyHint": "The save finishes when every picture is ready. Until then the menu stays as it was.",
     "notReady": "These pictures aren't ready: {files}.",
     "saveWithout": "Save without these items",
-    "leftForPicture": "{item} was left out because its picture wasn't ready."
+    "leftForPicture": "{item} was left out because its picture wasn't ready.",
+    "fromSource": "From {source}. Only helps to find the item.",
+    "notAllowed": "You don't have permission to change this, so it is left out.",
+    "nothingAllowed": "Nothing in this file is something you may change. Ask the person who manages permissions.",
+    "percentHint": "A number from 0 to 100",
+    "sections": "{count, plural, one {# section} other {# sections}}"
   }
 }

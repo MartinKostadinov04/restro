@@ -276,7 +276,7 @@ No adapter writes to tiers 2–4. Each adapter produces a change set and hands i
 
 - **What is asked** follows from the old and the new value, not from the operation's name, in one file (`core/apply/needs.ts`). A field or node type it doesn't know is refused.
 - **Where.** The caller names the venue, and the item must be there. An item on the menus of several venues needs the permission at every one of them; an item on no menu, at the named venue only; an item that is only on a deleted venue's menu can't be changed; sold out is enough at one. An item brought from another venue's menu must be one the person can see there. The organisation's own Styles are asked of the organisation.
-- **Bulk writers** carry their own permission and core limits what they write: fill in from a file and its undo write a description, a portion and a picture; copying a menu writes only what it makes, and asks to see the menu it copies.
+- **Bulk writers** carry their own permission and core limits what they write: fill in from a file and its undo write only the fields of the kinds of information a file may hold (the one list, `packages/core/src/fill-kinds.ts`: an item's name, alcohol %, description, portion and picture, a section's name), and each value also asks what the same change asks by hand (D220); copying a menu writes only what it makes, and asks to see the menu it copies.
 - `core/apply` never reads the staff tables: the authority brings the reader. It locks no staff row, so a write that began a moment before somebody lost a right may finish; their next one is refused.
 
 **Who may change the tables (D212).** The writers of tables, areas, table codes, menu routes and the floor need one fixed permission each, so they ask for that one, at the venue of the row they loaded and before the first write; a no throws `not_allowed` and nothing is written. Who asks comes in three forms:
@@ -291,7 +291,7 @@ The reads of the Tables page take a proof too: the tables, areas and routes, the
 
 - **The menu list, tags and languages:** `placeAuthority`, one fixed permission per writer. Choosing the live menu needs two, `menu.menu_live` and `publish.now`, because the chosen menu goes to guests.
 - **A stored picture** belongs to the organisation and to no venue. Storing one asks for a permission that uses pictures (`menu.item_photo`, `menu.section_layout` or `design.edit`) at any one venue (`pictureAuthority`, `requirePictures`). Putting a stored one to use asks at the venue being worked on; filling in from a file asks for `menu.fill_from_file` there.
-- **A fill run:** `fillAuthority`, and `fillUndoAuthority` for its Undo.
+- **A fill run:** `fillAuthority`, and `fillUndoAuthority` for its Undo. An Undo that left values its person may not change is not the last: somebody who may undoes the rest.
 - **The worker:** the reason `sync` stores the pictures from the POS and records which languages the POS fills; `upkeep` records a picture's phone-sized copies.
 
 Their reads take a proof too: the menu list needs `menu.see` (or `tables.see`, for the Tables page), the tags `menu.see`, the languages `venue.features`, the uploads `menu.fill_from_file`. Two reads take none, because each runs inside a transaction its caller owns: `venueLanguagesIn`, which only `readVenueLanguages` calls, after its own proof, and `loadTagVocabulary`, which only building a menu's snapshot calls, for a draft or a publish.

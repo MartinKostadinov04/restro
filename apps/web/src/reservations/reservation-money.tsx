@@ -196,9 +196,8 @@ export function MoneyQuestion({
   )
 }
 
-/** On a shared device the button is drawn and the PIN sheet names the person (D141). */
 function mayRecordMoney(frame: RvFrame): boolean {
-  return frame.can.payRule || frame.device
+  return frame.can.record || frame.device
 }
 
 /** Whether the sheet offers this person "Record money…": the booking allows it, and so may they. */
