@@ -21,6 +21,7 @@ import type { ServiceActor, ServiceContext } from '../context'
 import type { ServiceCommand } from '../index'
 import { readTableState, readTonight } from '../read'
 import type { SendMenu } from '../send-menu'
+import { shownAt } from '../testing'
 import {
   PayRuleSchema,
   payRuleCode,
@@ -307,7 +308,7 @@ describe.skipIf(!hasDatabase)('the pay rule a party carries (as the restro_app r
           tableId: tableOf('D1'),
           actionId: randomUUID(),
           ageMs: 50,
-          lines: [{ itemId: gin, optionIds: [], qty: 1, note: '' }],
+          lines: shownAt(MENU, [{ itemId: gin, optionIds: [], qty: 1, note: '' }]),
         } as ServiceCommand,
         await phone(),
         { sendMenu: MENU },

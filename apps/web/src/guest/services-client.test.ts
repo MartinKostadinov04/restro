@@ -422,6 +422,39 @@ describe('the services client', () => {
     expect(await sent).toMatchObject({ status: 'rejected', code: 'order_empty' })
   })
 
+  it('sends the price the phone showed, and hands the face the newer ones a refusal names (D222)', async () => {
+    const change = { itemId: ITEM, optionIds: [], oldMinor: 1_200, newMinor: 1_250 }
+    const actionId = crypto.randomUUID()
+    const h = harness((url) =>
+      url.endsWith('/actions')
+        ? json(200, {
+            result: {
+              actionId,
+              status: 'rejected',
+              code: 'price_changed',
+              subjectId: null,
+              ref: null,
+              priceChanges: [change],
+            },
+            state: null,
+            pass: null,
+            handle: null,
+          })
+        : json(200, tableState(1, [])),
+    )
+    h.client.start()
+    await h.tick()
+    const line = { itemId: ITEM, optionIds: [], qty: 1, note: '', seenUnitMinor: 1_200 }
+    const result = await h.client.dispatch({ kind: 'order.send', actionId, lines: [line] })
+    expect(result).toMatchObject({
+      status: 'rejected',
+      code: 'price_changed',
+      priceChanges: [change],
+    })
+    const post = h.calls.find((call) => call.url.endsWith('/actions'))
+    expect(JSON.parse(String(post?.init.body)).command.lines).toEqual([line])
+  })
+
   it('shows "Sending…" only on the phone whose Send made the sent order (#77)', async () => {
     const sentId = newId('so')
     const sent = (state: 'sending' | 'added') => ({
@@ -459,7 +492,7 @@ describe('the services client', () => {
     const result = await mine.client.dispatch({
       kind: 'order.send',
       actionId: crypto.randomUUID(),
-      lines: [{ itemId: ITEM, optionIds: [], qty: 2, note: '' }],
+      lines: [{ itemId: ITEM, optionIds: [], qty: 2, note: '', seenUnitMinor: 1_200 }],
     })
     expect(result).toMatchObject({ status: 'accepted', ref: 'K7Q', subjectId: sentId })
     expect(mine.client.getState().sentOrders).toEqual([
@@ -1283,7 +1316,7 @@ describe('paying (#110, #114, D127)', () => {
   })
 
   describe('a Send with pay-first lines (#258, D113)', () => {
-    const line = { itemId: newId('nd'), optionIds: [], qty: 1, note: '' }
+    const line = { itemId: newId('nd'), optionIds: [], qty: 1, note: '', seenUnitMinor: 900 }
     const send = (payFirst?: {
       tipMinor: number | null
       tipPercent: number | null
@@ -1698,7 +1731,7 @@ describe('a stalled connection (RR-51, D121)', () => {
   const send = (actionId = crypto.randomUUID()): GuestCommand => ({
     kind: 'order.send',
     actionId,
-    lines: [{ itemId: ITEM, optionIds: [], qty: 1, note: '' }],
+    lines: [{ itemId: ITEM, optionIds: [], qty: 1, note: '', seenUnitMinor: 1_200 }],
   })
   const pay = (): GuestCommand => ({
     kind: 'pay.start',
@@ -1824,7 +1857,7 @@ describe('a Send whose answer was lost (RR-50, D120)', () => {
   const sendCommand = (): GuestCommand => ({
     kind: 'order.send',
     actionId: crypto.randomUUID(),
-    lines: [{ itemId: ITEM, optionIds: [], qty: 1, note: '' }],
+    lines: [{ itemId: ITEM, optionIds: [], qty: 1, note: '', seenUnitMinor: 900 }],
   })
   const sentOrder = (id: string) => ({
     id,

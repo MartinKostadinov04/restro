@@ -194,6 +194,11 @@ const SendLineSchema = z.strictObject({
   optionIds: z.array(idSchema('nd')).max(ORDER_LIMITS.options),
   qty: z.int().min(1).max(ORDER_LIMITS.quantity),
   note: z.string().max(ORDER_LIMITS.note),
+  /**
+   * The price of one the phone showed, options included (D222): only ever compared, never charged
+   * or stored. Optional here so that a page from before it is refused by name (`page_outdated`).
+   */
+  seenUnitMinor: z.int().nonnegative().optional(),
 })
 
 /** A guest edit of the table's order (the guest API's, #75): remembered in the ring, 30 s old at most. */

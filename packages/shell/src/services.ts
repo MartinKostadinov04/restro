@@ -33,8 +33,10 @@
 // `captured`.
 //
 // The shapes fit the Stage 4 design (docs/reviews/connector-architecture/A5-guest-outbound.md
-// 5.1): commands carry our own ids (`nd_` for items and options) and never a price, a barsy id or
-// a table token, and the guest's view of an order is "received / sent / problem".
+// 5.1): commands carry our own ids (`nd_` for items and options) and never a barsy id or a table
+// token, and the guest's view of an order is "received / sent / problem". The one price a command
+// carries is the unit price a Send's line showed the guest (D222): the host compares it with its
+// own and charges its own.
 
 import {
   type Currency,
@@ -95,12 +97,27 @@ export const SERVICE_LIMITS = {
  * Commands (face → host)
  * ------------------------------------------------------------------------------------------- */
 
-/** One order line of an `order.send` command: our ids, a quantity and a note, never a price. */
+/** One order line of an `order.send` command: our ids, a quantity, a note and the price shown. */
 export interface OrderLine {
   readonly itemId: NodeId
   readonly optionIds: readonly NodeId[]
   readonly qty: number
   readonly note: string
+  /**
+   * The price of one the guest saw, options included, in minor units (D222). The host only
+   * compares it with its own newest price, and refuses the Send (`price_changed`) when they differ.
+   */
+  readonly seenUnitMinor: number
+}
+
+/** One item of a refused Send whose price is no longer the one the guest saw (D222). */
+export interface PriceChangeView {
+  readonly itemId: NodeId
+  readonly optionIds: readonly NodeId[]
+  /** The price of one with these options that the phone showed. */
+  readonly oldMinor: number
+  /** The price of one with these options now. */
+  readonly newMinor: number
 }
 
 /**
@@ -235,6 +252,9 @@ const OrderLineSchema = z.strictObject({
   optionIds: z.array(idSchema('nd')).max(SERVICE_LIMITS.options),
   qty: z.int().min(1).max(SERVICE_LIMITS.quantity),
   note: z.string().max(SERVICE_LIMITS.note),
+  // Optional on the wire only: a page opened before D222 sends none, and is refused by name
+  // (`page_outdated`) rather than as a malformed request.
+  seenUnitMinor: z.int().nonnegative().optional(),
 })
 
 const BillLineIdSchema = idSchema('bn')
@@ -477,6 +497,11 @@ export interface CommandResult {
    * for every other answer.
    */
   readonly leftMinor?: number | null
+  /**
+   * A Send refused because prices changed (`price_changed`, D222): every item whose price is no
+   * longer the one the guest saw, for the face to ask about at once. Absent for every other answer.
+   */
+  readonly priceChanges?: readonly PriceChangeView[] | null
 }
 
 /* ---------------------------------------------------------------------------------------------

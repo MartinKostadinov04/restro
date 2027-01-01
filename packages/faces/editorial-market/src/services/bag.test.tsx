@@ -16,6 +16,7 @@ import { itemsOf, viewOf } from '../test-views'
 import { SERVICE_TIMEOUT_MS } from './command'
 import {
   drawFace,
+  type FakeHost,
   fakeHost,
   itemNamed,
   orderHost,
@@ -733,8 +734,8 @@ describe('Send: no local success (test 3)', () => {
     const call = await send(host, sheet, 1)
     expect(call?.command.actionId).toMatch(UUID)
     expect(call?.command.lines).toEqual([
-      { itemId: hummus.id, optionIds: [], qty: 1, note: '' },
-      { itemId: mojito.id, optionIds: [], qty: 1, note: '' },
+      { itemId: hummus.id, optionIds: [], qty: 1, note: '', seenUnitMinor: 700 },
+      { itemId: mojito.id, optionIds: [], qty: 1, note: '', seenUnitMinor: 1000 },
     ])
     expect(call?.command.confirmDuplicateOf).toBeUndefined()
     // The uuid is random hex and can hold "1700": check everything but it.
@@ -1193,6 +1194,238 @@ describe('the duplicate check (D117)', () => {
     )
     expect(sheet.querySelector('[data-duplicate-check]')?.textContent).toContain(
       W.refusals.duplicate_order,
+    )
+  })
+})
+
+describe('the price popup (D222)', () => {
+  const popupOf = (sheet: HTMLElement) => sheet.querySelector<HTMLElement>('[data-price-check]')
+  const popup = (sheet: HTMLElement): HTMLElement => {
+    const found = popupOf(sheet)
+    if (found === null) throw new Error('the price popup is not there')
+    return found
+  }
+  const changed = (item: typeof hummus, oldMinor: number, newMinor: number, optionIds = []) => ({
+    itemId: item.id,
+    optionIds,
+    oldMinor,
+    newMinor,
+  })
+  const refuse = async (
+    host: FakeHost,
+    index: number,
+    priceChanges: NonNullable<CommandResult['priceChanges']>,
+  ) => {
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(index))
+    await act(async () =>
+      host
+        .of('order.send')
+        [index - 1]?.answer({ status: 'rejected', code: 'price_changed', priceChanges }),
+    )
+  }
+  const button = (within_: HTMLElement, name: string) =>
+    within(within_).getByRole('button', { name })
+
+  it('lists every changed item at once, up and down, and sends at the new prices', async () => {
+    const host = orderHost({ order: orderOf([orderLine(hummus, 2), orderLine(mojito)]) })
+    drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await refuse(host, 1, [changed(hummus, 700, 850), changed(mojito, 1000, 900)])
+
+    const asked = popup(sheet)
+    expect(asked.getAttribute('role')).toBe('alertdialog')
+    expect(within(asked).getByText('Prices have changed')).toBeTruthy()
+    const rows = [...asked.querySelectorAll('[data-price-changed]')]
+    expect(rows.map((row) => row.querySelector('[aria-hidden]')?.textContent)).toEqual([
+      'Hummus: €7.00 → €8.50',
+      'Mojito: €10.00 → €9.00',
+    ])
+    expect(rows.map((row) => row.querySelector('.rm-sr')?.textContent)).toEqual([
+      'Hummus: was €7.00, now €8.50',
+      'Mojito: was €10.00, now €9.00',
+    ])
+    expect(document.activeElement).toBe(asked)
+    // The question is no refusal notice, Send is not offered beside it, and nothing was sent.
+    expect(within(sheet).queryByRole('alert')).toBeNull()
+    expect(maybeSendButton(sheet)).toBeNull()
+    expect(host.of('order.send')).toHaveLength(1)
+    // The order itself reads the new prices: 2 × 8.50 and 9.00.
+    expect(sheet.textContent).toContain('€26.00')
+
+    fireEvent.click(button(asked, 'Send at the new prices'))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(2))
+    const [first, second] = host.of('order.send')
+    expect(second?.command.actionId).not.toBe(first?.command.actionId)
+    expect(second?.command.lines.map((line) => line.seenUnitMinor)).toEqual([850, 900])
+    // A confirmed price is not asked about again.
+    expect(popupOf(sheet)).toBeNull()
+    await act(async () => second?.answer())
+    expect(popupOf(sheet)).toBeNull()
+  })
+
+  it('names one item in the singular', async () => {
+    const host = orderHost({ order: orderOf([orderLine(hummus)]) })
+    drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await refuse(host, 1, [changed(hummus, 700, 650)])
+    expect(within(popup(sheet)).getByText('A price has changed')).toBeTruthy()
+    expect(button(popup(sheet), 'Send at the new price')).toBeTruthy()
+  })
+
+  it('asks again when the price changes once more', async () => {
+    const host = orderHost({ order: orderOf([orderLine(hummus)]) })
+    drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await refuse(host, 1, [changed(hummus, 700, 850)])
+    fireEvent.click(button(popup(sheet), 'Send at the new price'))
+    await refuse(host, 2, [changed(hummus, 850, 950)])
+    expect(popup(sheet).textContent).toContain('Hummus: €8.50 → €9.50')
+    fireEvent.click(button(popup(sheet), 'Send at the new price'))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(3))
+    expect(host.of('order.send')[2]?.command.lines[0]?.seenUnitMinor).toBe(950)
+  })
+
+  it('Remove takes the item off the order and keeps the rest of the popup', async () => {
+    const lines = [orderLine(hummus), orderLine(mojito)]
+    const host = orderHost({ order: orderOf(lines) })
+    const face = drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await refuse(host, 1, [changed(hummus, 700, 850), changed(mojito, 1000, 900)])
+    fireEvent.click(button(popup(sheet), 'Remove: Hummus'))
+    await waitFor(() => expect(host.of('order.remove')).toHaveLength(1))
+    expect(host.of('order.remove')[0]?.command.lineId).toBe(lines[0]?.id)
+    expect(host.of('order.send')).toHaveLength(1)
+    await act(async () => host.of('order.remove')[0]?.answer())
+    face.update({ order: orderOf(lines.slice(1)) })
+    expect(popup(sheet).querySelectorAll('[data-price-changed]')).toHaveLength(1)
+    expect(button(popup(sheet), 'Send at the new price')).toBeTruthy()
+
+    // The last one goes: the popup goes with it, and does not come back with the item.
+    face.update({ order: orderOf([]) })
+    expect(popupOf(sheet)).toBeNull()
+    face.update({ order: orderOf([orderLine(mojito)]) })
+    expect(popupOf(sheet)).toBeNull()
+  })
+
+  it('Back changes nothing, and the next Send goes at the price the order now shows', async () => {
+    const host = orderHost({ order: orderOf([orderLine(hummus)]) })
+    drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await refuse(host, 1, [changed(hummus, 700, 850)])
+    fireEvent.click(button(popup(sheet), 'Back'))
+    expect(popupOf(sheet)).toBeNull()
+    expect(document.activeElement).toBe(sendButton(sheet))
+    expect(host.calls).toHaveLength(1)
+    fireEvent.click(sendButton(sheet))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(2))
+    expect(host.of('order.send')[1]?.command.lines[0]?.seenUnitMinor).toBe(850)
+  })
+
+  it('Escape closes the popup first, and the sheet only after it', async () => {
+    const host = orderHost({ order: orderOf([orderLine(hummus)]) })
+    drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await refuse(host, 1, [changed(hummus, 700, 850)])
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(popupOf(sheet)).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Your bag' })).not.toBeNull()
+    expect(document.activeElement).toBe(sendButton(sheet))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Your bag' })).toBeNull())
+  })
+
+  it('the last Remove gives the focus to Send, or to the order when it is empty', async () => {
+    const kept = orderLine(mojito)
+    const host = orderHost({ order: orderOf([orderLine(hummus), kept]) })
+    const face = drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await refuse(host, 1, [changed(hummus, 700, 850)])
+    button(popup(sheet), 'Remove: Hummus').focus()
+    face.update({ order: orderOf([kept]) })
+    expect(popupOf(sheet)).toBeNull()
+    expect(document.activeElement).toBe(sendButton(sheet))
+
+    fireEvent.click(sendButton(sheet))
+    await refuse(host, 2, [changed(mojito, 1000, 900)])
+    button(popup(sheet), 'Remove: Mojito').focus()
+    face.update({ order: orderOf([]) })
+    expect(popupOf(sheet)).toBeNull()
+    expect(document.activeElement).toBe(sheet.querySelector('[data-slot="order.sheet"]'))
+  })
+
+  it('says why nothing was sent when the changed item left the order before the answer', async () => {
+    const kept = orderLine(mojito)
+    const host = orderHost({ order: orderOf([orderLine(hummus), kept]) })
+    const face = drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
+    // Another phone takes it off while the Send is on its way.
+    face.update({ order: orderOf([kept]) })
+    await refuse(host, 1, [changed(hummus, 700, 850)])
+    expect(popupOf(sheet)).toBeNull()
+    expect(within(sheet).getByRole('alert').textContent).toBe(W.refusals.price_changed)
+
+    // The rest can be sent, and the sentence goes with the next Send.
+    fireEvent.click(sendButton(sheet))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(2))
+    expect(within(sheet).queryByRole('alert')).toBeNull()
+  })
+
+  it('still says "Send another" was the answer after the price is confirmed', async () => {
+    const host = orderHost({
+      order: orderOf([orderLine(hummus)]),
+      sentOrders: [sentOrderOf('so_1', 'added', [{ item: hummus, qty: 1 }], { minutesAgo: 4 })],
+    })
+    drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
+    await act(async () =>
+      host
+        .of('order.send')[0]
+        ?.answer({ status: 'rejected', code: 'duplicate_order', subjectId: 'so_1' }),
+    )
+    fireEvent.click(button(sheet, W.sendAnother))
+    await refuse(host, 2, [changed(hummus, 700, 850)])
+    fireEvent.click(button(popup(sheet), 'Send at the new price'))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(3))
+    expect(host.of('order.send')[2]?.command.confirmDuplicateOf).toBe('so_1')
+  })
+
+  it('is Bulgarian on a Bulgarian page', async () => {
+    const host = orderHost({ order: orderOf([orderLine(hummus)]) })
+    drawFace(host, orderingView('bg_BG'))
+    fireEvent.click(screen.getByRole('button', { name: /поръчка/i }))
+    const sheet = screen.getByRole('dialog')
+    fireEvent.click(sheet.querySelector('[data-send]') as HTMLElement)
+    await refuse(host, 1, [changed(hummus, 700, 850)])
+    const asked = popup(sheet)
+    expect(within(asked).getByText('Променена цена')).toBeTruthy()
+    expect(asked.querySelector('.rm-sr')?.textContent).toMatch(/^Хумус: беше .*, сега /)
+    expect(button(asked, 'Изпрати с новата цена')).toBeTruthy()
+    expect(button(asked, 'Назад')).toBeTruthy()
+  })
+
+  it('tells a page that sent no price to reload, and asks nothing', async () => {
+    const host = orderHost({ order: orderOf([orderLine(hummus)]) })
+    drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sendButton(sheet))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
+    await act(async () =>
+      host.of('order.send')[0]?.answer({ status: 'rejected', code: 'page_outdated' }),
+    )
+    expect(popupOf(sheet)).toBeNull()
+    expect(document.body.textContent).toContain(
+      'This page is out of date. Reload it and send again.',
     )
   })
 })

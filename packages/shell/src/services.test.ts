@@ -13,8 +13,17 @@ import {
 import { stringsFor } from './strings'
 
 // Compile-time check: what the schema parses is a `GuestCommand`, so the hand-written type and the
-// schema cannot drift apart without `pnpm typecheck` failing.
-const _parsedIsACommand = (parsed: z.output<typeof GuestCommandSchema>): GuestCommand => parsed
+// schema cannot drift apart without `pnpm typecheck` failing. One field differs on purpose (D222): a
+// face must give the price it showed, while the wire may lack it (a page opened before D222).
+type Priced<T> = T extends readonly (infer L)[]
+  ? Priced<L>[]
+  : T extends object
+    ? 'seenUnitMinor' extends keyof T
+      ? Omit<T, 'seenUnitMinor'> & { seenUnitMinor: number }
+      : { [K in keyof T]: Priced<T[K]> }
+    : T
+const _parsedIsACommand = (parsed: Priced<z.output<typeof GuestCommandSchema>>): GuestCommand =>
+  parsed
 void _parsedIsACommand
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -24,10 +33,12 @@ const ol = (n: number): `ol_${string}` => `ol_${String(n).padStart(22, '0')}`
 const bn = (n: number): `bn_${string}` => `bn_${String(n).padStart(22, '0')}`
 
 const line = { itemId: nd(1), optionIds: [nd(2), nd(3)], qty: 2, note: 'no onion' }
+/** A line of a Send: the same, with the price the guest saw (D222). */
+const sendLine = { ...line, seenUnitMinor: 1200 }
 
 /** One valid command of every kind. */
 const VALID: readonly GuestCommand[] = [
-  { kind: 'order.send', actionId: uuid(1), lines: [line] },
+  { kind: 'order.send', actionId: uuid(1), lines: [sendLine] },
   { kind: 'service.request', actionId: uuid(2), request: 'waiter', note: '' },
   { kind: 'service.cancel', actionId: uuid(3), requestId: 'rq-1' },
   {
@@ -79,6 +90,17 @@ describe('GuestCommandSchema', () => {
     expect(ok(order({ confirmDuplicateOf: '' }))).toBe(false)
   })
 
+  it('takes the price a line showed, in whole minor units, and a page that sends none (D222)', () => {
+    for (const seenUnitMinor of [0, 1, 700, undefined]) {
+      expect(ok(order({ lines: [{ ...line, seenUnitMinor }] })), `${seenUnitMinor}`).toBe(true)
+    }
+    for (const seenUnitMinor of [-1, 7.5, '700', null, Number.NaN]) {
+      expect(ok(order({ lines: [{ ...line, seenUnitMinor }] })), `${seenUnitMinor}`).toBe(false)
+    }
+    // Only a Send carries it: the shared order has no price of its own (D117).
+    expect(ok({ kind: 'order.add', actionId: uuid(1), ...sendLine })).toBe(false)
+  })
+
   it('accepts a valid command of every kind', () => {
     for (const command of VALID) {
       const result = GuestCommandSchema.safeParse(command)
@@ -100,7 +122,7 @@ describe('GuestCommandSchema', () => {
     expect(ok({ actionId: uuid(1) })).toBe(false)
     expect(ok(null)).toBe(false)
     for (const command of VALID) expect(ok({ ...command, extra: 1 }), command.kind).toBe(false)
-    // A face never sends a price, a table token or a barsy id.
+    // A face never sends a price under another name, a table token or a barsy id.
     expect(ok(order({ price: 100 }))).toBe(false)
     expect(ok(order({ lines: [{ ...line, price: 100 }] }))).toBe(false)
     expect(ok(order({ lines: [{ ...line, unitMinor: 100 }] }))).toBe(false)

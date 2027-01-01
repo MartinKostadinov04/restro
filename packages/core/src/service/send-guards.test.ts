@@ -22,6 +22,7 @@ import { guestResult } from './guest'
 import { refused } from './results'
 import { GUARD_TRIPPED_CAUSE, ORDER_PACE_ALERT, sentOrderKey } from './send-guards'
 import type { SendMenu } from './send-menu'
+import { shownAt } from './testing'
 
 describe('sentOrderKey', () => {
   const gin = newId('nd')
@@ -180,7 +181,7 @@ describe.skipIf(!hasDatabase)("Send's guards (as the restro_app role)", () => {
         tableId,
         actionId: randomUUID(),
         ageMs: 50,
-        lines,
+        lines: shownAt(menu, lines),
         ...(options.confirmDuplicateOf === undefined
           ? {}
           : { confirmDuplicateOf: options.confirmDuplicateOf }),

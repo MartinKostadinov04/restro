@@ -25,6 +25,7 @@ import {
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
 import type { SendMenu } from './send-menu'
+import { shownAt } from './testing'
 
 // Sofia is UTC+2 in December, and the venue's service day ends at 07:00.
 const FRIDAY_NIGHT = new Date('2026-12-04T21:00:00Z') // 23:00 on Friday
@@ -181,7 +182,7 @@ describe.skipIf(!hasDatabase)("the team's alerts, once per service day (#1333)",
             tableId,
             actionId: randomUUID(),
             ageMs: 50,
-            lines: [{ itemId: beer, optionIds: [], qty: 1, note: '' }],
+            lines: shownAt(menu, [{ itemId: beer, optionIds: [], qty: 1, note: '' }]),
           },
           guest(now),
         ),

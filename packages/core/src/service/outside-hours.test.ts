@@ -22,6 +22,7 @@ import type { ServiceContext } from './context'
 import { guestState } from './guest'
 import type { ServiceCommand } from './index'
 import type { SendMenu } from './send-menu'
+import { shownAt } from './testing'
 
 // Friday and Saturday nights: open 22:00, last orders 04:30, closes 05:30 (Sofia, summer time,
 // service day 07:00).
@@ -233,7 +234,13 @@ describe.skipIf(!hasDatabase)('outside opening hours (as the restro_app role)', 
     expect(added.result.status).toBe('accepted')
     const { result } = await applyService(
       world.app,
-      { type: 'order.send', tableId, actionId: randomUUID(), ageMs: 50, lines: [line] },
+      {
+        type: 'order.send',
+        tableId,
+        actionId: randomUUID(),
+        ageMs: 50,
+        lines: shownAt(menu, [line]),
+      },
       guest(),
       { sendMenu: menu },
     )

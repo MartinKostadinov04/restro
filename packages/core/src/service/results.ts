@@ -7,6 +7,8 @@
 
 import { z } from 'zod'
 
+import { idSchema } from '../ids'
+
 /**
  * Why a command was refused. The machinery's codes are here; the tickets that build a command add
  * its own (the shared order's are `ORDER_EDIT_REFUSALS`: `order_changed`, `line_held`, …).
@@ -95,6 +97,22 @@ export const ResultDetailsSchema = z.record(
 /** An answer's details. */
 export type ResultDetails = z.infer<typeof ResultDetailsSchema>
 
+/**
+ * One item whose price is no longer the one the guest saw (D222): our own ids and two unit prices in
+ * minor units, options included.
+ */
+export const PriceChangeSchema = z.strictObject({
+  itemId: idSchema('nd'),
+  optionIds: z.array(idSchema('nd')),
+  /** The price the phone showed. */
+  oldMinor: z.int(),
+  /** The newest price Restro has read from the POS, or published on a hand-made menu. */
+  newMinor: z.int(),
+})
+
+/** One item whose price is no longer the one the guest saw. */
+export type PriceChange = z.infer<typeof PriceChangeSchema>
+
 /** The answer to one command. `actionId` echoes the command's, when it has one. */
 export const ServiceResultSchema = z.discriminatedUnion('status', [
   z.strictObject({
@@ -109,6 +127,8 @@ export const ServiceResultSchema = z.discriminatedUnion('status', [
     actionId: z.uuid().nullable(),
     code: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
     details: ResultDetailsSchema,
+    /** Only with `price_changed`: every changed item, which the flat details can't hold. */
+    priceChanges: z.array(PriceChangeSchema).optional(),
   }),
 ])
 

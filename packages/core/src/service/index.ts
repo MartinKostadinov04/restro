@@ -606,6 +606,7 @@ export {
   PermissionSchema,
 } from './permissions'
 export { checkPinPepper, MIN_PIN_PEPPER_LENGTH } from './pins'
+export { changedPrices, type SeenPriceLine } from './price-check'
 export {
   type AccountVenue,
   markProviderNoticeHandled,
@@ -932,6 +933,8 @@ export {
 } from './reservations/waiting-read'
 export { recordTeamEntry, restroTrace } from './restro-trace'
 export {
+  type PriceChange,
+  PriceChangeSchema,
   REFUSAL_CODES,
   type RefusalCode,
   type ServiceResult,
@@ -961,6 +964,7 @@ export {
   priceSentLines,
   type SendMenu,
   type SendMenuItem,
+  unitPriceMinor,
 } from './send-menu'
 export {
   ADD_TRIES,

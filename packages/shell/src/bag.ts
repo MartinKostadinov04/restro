@@ -3,7 +3,9 @@
 //
 // A bag line keeps no name and no price, only what the guest chose: the item, the options, how
 // many and a note. Names and prices are looked up in the current view model whenever the bag is
-// drawn, so a price change or a sold-out item shows at once. A line whose item or option has left
+// drawn, so a price change or a sold-out item shows at once. The host may know a newer price than
+// the view has (D222): `learnPrices` keeps what it said, and the bag shows that price until the
+// view's own changes. A line whose item or option has left
 // the view, or whose item no longer has ordering controls (R11), is flagged unavailable, and
 // sending stays blocked until the guest removes it.
 //
@@ -19,7 +21,7 @@
 import { addMinor, MoneyError, multiplyMinor, type NodeId, subtractMinor } from '@restro/core'
 
 import { viewMinor } from './money'
-import { type OrderLine, SERVICE_LIMITS } from './services'
+import { type OrderLine, type PriceChangeView, SERVICE_LIMITS } from './services'
 import type {
   HiddenItem,
   ViewItem,
@@ -118,14 +120,24 @@ export function bagReducer(bag: readonly BagLine[], action: BagAction): readonly
   }
 }
 
-/** The bag as the lines of an `order.send` command: our ids, quantities and notes, no price. */
-export function orderLines(bag: readonly BagLine[]): OrderLine[] {
-  return bag.map((line) => ({
-    itemId: line.itemId,
-    optionIds: [...line.optionIds],
-    qty: line.qty,
-    note: line.note,
-  }))
+/**
+ * Resolved bag lines as the lines of an `order.send` command: our ids, quantities, notes and the
+ * price of one the guest sees (D222). A line with no price to show cannot be sent, so it is left out.
+ */
+export function orderLines(lines: readonly ResolvedBagLine[]): OrderLine[] {
+  return lines.flatMap(({ line, unit }) =>
+    unit === null
+      ? []
+      : [
+          {
+            itemId: line.itemId,
+            optionIds: [...line.optionIds],
+            qty: line.qty,
+            note: line.note,
+            seenUnitMinor: unit.minor,
+          },
+        ],
+  )
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -293,10 +305,57 @@ export function draftPrice(
   }
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * Prices newer than the view's (D222)
+ * ------------------------------------------------------------------------------------------- */
+
+/** A newer price of one item with its options, and the view's own price when the host said it. */
+interface NewerPrice {
+  readonly viewMinor: number
+  readonly unitMinor: number
+}
+
+/** The newer prices the host named in refused Sends, by item and options. */
+export type NewerPrices = ReadonlyMap<string, NewerPrice>
+
+/** No newer price known: the view's prices are the ones shown. */
+export const NO_NEWER_PRICES: NewerPrices = new Map()
+
+/** What a price belongs to: the item with these options, whatever their order. */
+export function priceKey(line: {
+  readonly itemId: string
+  readonly optionIds: readonly string[]
+}): string {
+  return `${line.itemId}|${[...line.optionIds].sort().join(',')}`
+}
+
+/**
+ * The newer prices after the host refused a Send for these changes. Each counts only while the view
+ * keeps the price it has now: once the menu publishes another one, the menu's price shows again.
+ */
+export function learnPrices(
+  view: ViewModel,
+  known: NewerPrices,
+  changes: readonly PriceChangeView[],
+): NewerPrices {
+  const items = itemIndex(view.sections)
+  const next = new Map(known)
+  for (const change of changes) {
+    const item = items.get(change.itemId)
+    if (item === undefined) continue
+    const own = unitMinor(item, offeredOptions(item, change.optionIds))
+    if (own !== null) {
+      next.set(priceKey(change), { viewMinor: own, unitMinor: change.newMinor })
+    }
+  }
+  return next
+}
+
 function resolveLine(
   view: ViewModel,
   items: ReadonlyMap<string, ViewItem>,
   line: BagLine,
+  newer: NewerPrices,
 ): ResolvedBagLine {
   const gone: ResolvedBagLine = {
     line,
@@ -316,8 +375,10 @@ function resolveLine(
     return flagged
   }
   try {
-    const unit = unitMinor(item, options)
-    if (unit === null) return flagged
+    const own = unitMinor(item, options)
+    if (own === null) return flagged
+    const told = newer.get(priceKey(line))
+    const unit = told !== undefined && told.viewMinor === own ? told.unitMinor : own
     return {
       line,
       item,
@@ -333,10 +394,17 @@ function resolveLine(
   }
 }
 
-/** Looks every line of the bag up in the view and adds the estimate up. */
-export function resolveBag(view: ViewModel, bag: readonly BagLine[]): ResolvedBag {
+/**
+ * Looks every line of the bag up in the view and adds the estimate up, at the newer price where
+ * the host named one (`learnPrices`).
+ */
+export function resolveBag(
+  view: ViewModel,
+  bag: readonly BagLine[],
+  newer: NewerPrices = NO_NEWER_PRICES,
+): ResolvedBag {
   const items = itemIndex(view.sections)
-  const lines = bag.map((line) => resolveLine(view, items, line))
+  const lines = bag.map((line) => resolveLine(view, items, line, newer))
   let count = 0
   let total = 0
   for (const resolved of lines) {
