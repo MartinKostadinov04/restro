@@ -71,7 +71,8 @@ export const COMMAND_MODULES = {
   'tables.undo_open_all': 'ordering',
   'tables.close_all': 'ordering',
   'table.mark_payment': 'ordering',
-  // The Table manager's tags (D194): every venue's tables, whatever its modules.
+  // The Table manager's tags (D194): every venue's tables, whatever its modules. Payment is refused
+  // by the command itself while Ordering is off, as `table.mark_payment` is here.
   'table.set_tag': null,
   'tables.remove_gone': null,
   'table.link': null,

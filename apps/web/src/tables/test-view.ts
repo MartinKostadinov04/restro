@@ -3,7 +3,14 @@
 // area and table shows; every table is tagged Guest unless a test says otherwise. Not part of the
 // app.
 import { SAMPLE_TILL_LABEL } from '@/fields/samples'
-import type { HallView, MenuShown, TableRowView, TablesView } from '@/server/tables/view'
+import {
+  type HallView,
+  type MenuShown,
+  TABLES_KEYS,
+  type TableRowView,
+  type TablesKey,
+  type TablesView,
+} from '@/server/tables/view'
 
 export const VENUE_ID = 'vn_0123456789ABCDEFGHIJKL'
 export const TOKEN_A = 'fake_table_code_000001'
@@ -53,6 +60,10 @@ export function hall(overrides: Partial<HallView> & { id: string; name: string }
   }
 }
 
+/** Everything the tab asks about except these. */
+export const allBut = (...keys: TablesKey[]): readonly TablesKey[] =>
+  TABLES_KEYS.filter((key) => !keys.includes(key))
+
 /** Table 2 has a code, 10 has none, VIP is hidden, and one table has neither number nor name. */
 export function view(overrides: Partial<TablesView> = {}): TablesView {
   const fromTill = overrides.fromTill ?? true
@@ -67,7 +78,7 @@ export function view(overrides: Partial<TablesView> = {}): TablesView {
   return {
     venueId: VENUE_ID,
     venueName: 'Demo Club',
-    canManage: true,
+    held: TABLES_KEYS,
     fromTill,
     sourceLabel: SAMPLE_TILL_LABEL,
     baseUrl: 'http://localhost:3000',
@@ -75,7 +86,7 @@ export function view(overrides: Partial<TablesView> = {}): TablesView {
     paying: null,
     payFirst: null,
     // A POS venue has tags; one made by hand has none (D194).
-    tags: fromTill ? { canTag: true, email: 'owner@example.com', goneIds: [] } : null,
+    tags: fromTill ? { email: 'owner@example.com', goneIds: [] } : null,
     halls: [
       hall({
         id: 'ar_0000000000000000000001',

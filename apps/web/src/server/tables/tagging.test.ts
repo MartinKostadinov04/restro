@@ -20,7 +20,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { SettingsScope } from '../settings/command'
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
-import type { TablesScope, TablesServices } from './service'
+import type { TablesReadScope, TablesServices } from './service'
 import { loadTablesView } from './service'
 import { linkTable, removeGone, type TagContext, tagTable } from './tagging'
 
@@ -72,7 +72,7 @@ describe.skipIf(!hasDatabase)(
         signedInAt: new Date(),
         operator: false,
       }
-      return { scope, ...proofs(), canManage: true, trace: undefined }
+      return { scope, ...proofs(), mayShow: true, trace: undefined }
     }
     const id = (number: string) => {
       const found = ids.get(number)
@@ -97,13 +97,12 @@ describe.skipIf(!hasDatabase)(
       owner.query(`update restro.places set state = 'missing' where table_id = any($1)`, [
         numbers.map(id),
       ])
-    const scope = (): TablesScope => ({
+    const scope = (): TablesReadScope => ({
       pool: app,
       tenantId: tenant,
-      ...proofs(),
+      see: proofs().see,
       venue: { id: venue.id, name: venue.name },
-      canManage: true,
-      trace: undefined,
+      held: ['tables.table_edit'],
     })
 
     beforeAll(async () => {
@@ -207,6 +206,15 @@ describe.skipIf(!hasDatabase)(
       expect(await row('4')).toMatchObject({ tag: 'guest', hidden: false })
     })
 
+    it('leaves a hidden table hidden for somebody who may tag but not show it', async () => {
+      await tagTable(context(), services, { tableId: id('4'), tag: 'not_assigned' })
+      await owner.query('update restro.tables set hidden = true where id = $1', [id('4')])
+      const tagger = { ...context(), mayShow: false }
+      expect((await tagTable(tagger, services, { tableId: id('4'), tag: 'guest' })).ok).toBe(true)
+      expect(await row('4')).toMatchObject({ tag: 'guest', hidden: true })
+      await owner.query('update restro.tables set hidden = false where id = $1', [id('4')])
+    })
+
     it('tagging a table Payment leaves its hidden flag alone and never gives it a code', async () => {
       await tagTable(context(), services, { tableId: id('5'), tag: 'payment' })
       expect(await row('5')).toMatchObject({ tag: 'payment', hidden: true, code: null })
@@ -271,7 +279,7 @@ describe.skipIf(!hasDatabase)(
       expect(read.guestTotal).toBe(
         read.halls.flatMap((hall) => hall.tables).filter((table) => table.tag === 'guest').length,
       )
-      expect(read.tags?.canTag).toBe(false)
+      expect(read.held).toEqual(['tables.table_edit'])
     })
 
     it('Remove now archives the gone tables it is sent, and no other', async () => {

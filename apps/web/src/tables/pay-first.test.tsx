@@ -9,7 +9,7 @@ import type { PayFirstShown, TablesView } from '@/server/tables/view'
 import { renderOpen as renderWithIntl } from './open-folds'
 
 import { TablesPanel } from './tables-panel'
-import { VENUE_ID, view } from './test-view'
+import { allBut, VENUE_ID, view } from './test-view'
 
 // Pay first in the Table manager (#217; plan: #201 comment, part B; #1138): one row under the menu
 // picker of each area header, and the same Select on each Guest table's card. The Select saves at
@@ -67,7 +67,8 @@ function payFirstView(
   const base = view()
   return {
     ...base,
-    payFirst: { canSet: options.canSet ?? true, email: 'owner@club.test' },
+    held: options.canSet === false ? allBut('tables.pay_first') : base.held,
+    payFirst: { email: 'owner@club.test' },
     halls: base.halls.map((hall) =>
       hall.id !== TERRACE
         ? hall

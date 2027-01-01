@@ -1,7 +1,7 @@
 'use client'
 
 // One table in the Table manager (briefs S3-07, S5; D194): a card with its code as a picture (click to
-// enlarge; owners and admins only), the name guests see (editable by owners and admins; "from
+// enlarge; only for somebody who may see the codes), the name guests see ("from
 // {source}: <number>" beside it when a till gave the table and the name is another one, a number
 // field of its own when the owner made it), whether its code is active, and the menu its code
 // opens sits behind the card's menu, in a small dialog; the card shows a line only when the table has its own choice. Pay first is a Select on the card under that line, as an area header has it. The card's menu holds every action: create a
@@ -50,7 +50,7 @@ import {
   setTableNumberAction,
   turnOffCodeAction,
 } from '@/server/tables/actions'
-import type { MenuChoice, PayFirstTabView, TableRowView } from '@/server/tables/view'
+import type { MenuChoice, PayFirstTabView, TableRowView, TablesKey } from '@/server/tables/view'
 import { PaymentLooks } from '@/service/payment-look'
 
 import { ConfirmDialog } from './confirm-dialog'
@@ -64,8 +64,6 @@ import { useRun } from './use-run'
 
 /** What the tab knows about marking payment tables, where a connector takes payments. */
 export interface PaymentTableAccess {
-  /** The person may mark and unmark (`settings.payment_tables`, on their own sign-in). */
-  readonly canMark: boolean
   /** The signed-in person's email, for the password again. */
   readonly email: string
 }
@@ -85,7 +83,7 @@ export interface ManagedCard {
 export function TableCard({
   row,
   venueId,
-  canManage,
+  can,
   fromTill,
   areaPublic,
   payment,
@@ -98,7 +96,8 @@ export function TableCard({
 }: {
   row: TableRowView
   venueId: string
-  canManage: boolean
+  /** Each control here asks for its own permission (D212). */
+  can: (key: TablesKey) => boolean
   /** A till gave the venue its tables: no new, deleted or renumbered ones, no move to another area. */
   fromTill: boolean
   /** False when the table's area is hidden. */
@@ -138,8 +137,8 @@ export function TableCard({
   const pending = running || paymentTable.pending
   // A payment table never gets a code, Show or a menu back, even if the connector stops offering paying.
   const isPaymentTable = row.isPaymentTable
-  // The mark is the venue role's right; the rest of the menu is the organisation's owners and admins.
-  const canMark = payment?.canMark === true
+  const canMark = payment !== null && can('tables.payment_table')
+  const canEdit = can('tables.table_edit')
   const barName = row.bar?.name ?? tp('pt_no_bar_group')
 
   // After a change the page brings the saved values back; show them.
@@ -161,12 +160,13 @@ export function TableCard({
   const targetName = t('route.table', { table: shown })
   // The menu picker sits behind the "…" and the card shows a line only when the table has its own; pay
   // first is a Select on the card itself.
-  const canPickMenu = canManage && !isPaymentTable
+  const canPickMenu = can('menu.menu_route') && !isPaymentTable
+  const canSetPayFirst = can('tables.pay_first')
   const canPickPayFirst =
-    payFirst !== null && row.payFirst !== null && !isPaymentTable && payFirst.canSet
+    payFirst !== null && row.payFirst !== null && !isPaymentTable && canSetPayFirst
   // A person without the right keeps the line that says the table has its own choice.
   const ownPayFirst =
-    payFirst !== null && row.payFirst !== null && !isPaymentTable && !payFirst.canSet
+    payFirst !== null && row.payFirst !== null && !isPaymentTable && !canSetPayFirst
       ? row.payFirst.own
       : null
   const ownMenu = isPaymentTable
@@ -175,12 +175,22 @@ export function TableCard({
       ? undefined
       : menus.find((menu) => menu.id === row.routeMenuId)
 
+  // What the "…" holds, and the "…" itself only where it holds something. At a POS venue the tag
+  // gives and takes the code, and the order is the POS's (`ManagedCard`).
+  const canRenewCode = can('codes.replace') && !isPaymentTable && hasCode
+  const canCreateCode = can('codes.create') && !isPaymentTable && !hasCode && managed === undefined
+  const codeItems = canRenewCode || canCreateCode || canMark
+  const canHide = canEdit && !isPaymentTable
+  const canMove = canEdit && managed === undefined
+  const canDelete = can('tables.table_delete') && managed === undefined && !fromTill
+  const hasMenu = codeItems || canPickMenu || canHide || canMove || canDelete
+
   function saveName(typed: string) {
     setRenaming(false)
     const next = typed.replace(/\s+/g, ' ')
     if (next === (row.label ?? '')) return
     run(
-      () => renameTableAction({ tableId: row.id, label: next === '' ? null : next }),
+      () => renameTableAction({ venueId, tableId: row.id, label: next === '' ? null : next }),
       t('row.nameSaved'),
     )
   }
@@ -217,8 +227,8 @@ export function TableCard({
     >
       {passwordAgain}
       <div className="flex items-start gap-3">
-        {/* Only owners and admins are given the codes (#70): no empty picture for anyone else. */}
-        {canManage ? (
+        {/* No empty picture for somebody who may not see the codes (#70). */}
+        {can('codes.see') ? (
           <div className="size-16 shrink-0">
             {row.qrSvg !== null ? (
               <button
@@ -263,7 +273,7 @@ export function TableCard({
               <p className="min-w-0 font-medium break-words" data-testid="table-name-text">
                 {shown}
               </p>
-              {canManage ? (
+              {canEdit ? (
                 <RenamePencil
                   name={shown}
                   editing={renaming}
@@ -280,7 +290,7 @@ export function TableCard({
                 {t('row.fromSource', { source, number: row.number ?? t('row.noNumber') })}
               </span>
             ) : null
-          ) : canManage ? (
+          ) : canEdit ? (
             <div className="flex items-center gap-2">
               <Label htmlFor={numberId} className="text-xs text-muted-foreground">
                 {t('row.numberLabel')}
@@ -308,7 +318,7 @@ export function TableCard({
           ) : null}
         </div>
 
-        {canManage || canMark ? (
+        {hasMenu ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -325,32 +335,27 @@ export function TableCard({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
-              {!canManage || isPaymentTable ? null : managed !== undefined ? (
-                hasCode ? (
-                  <DropdownMenuItem onSelect={() => setConfirm('new')} data-testid="new-code">
-                    {t('row.newCode')}
-                  </DropdownMenuItem>
-                ) : null
-              ) : hasCode ? (
-                <>
-                  <DropdownMenuItem onSelect={() => setConfirm('new')} data-testid="new-code">
-                    {t('row.newCode')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setConfirm('off')} data-testid="turn-off-code">
-                    {t('row.turnOff')}
-                  </DropdownMenuItem>
-                </>
-              ) : (
+              {canRenewCode ? (
+                <DropdownMenuItem onSelect={() => setConfirm('new')} data-testid="new-code">
+                  {t('row.newCode')}
+                </DropdownMenuItem>
+              ) : null}
+              {canRenewCode && managed === undefined ? (
+                <DropdownMenuItem onSelect={() => setConfirm('off')} data-testid="turn-off-code">
+                  {t('row.turnOff')}
+                </DropdownMenuItem>
+              ) : null}
+              {canCreateCode ? (
                 <DropdownMenuItem
                   disabled={!active}
                   onSelect={() =>
-                    run(() => issueCodeAction({ tableId: row.id }), t('row.codeCreated'))
+                    run(() => issueCodeAction({ venueId, tableId: row.id }), t('row.codeCreated'))
                   }
                   data-testid="create-code"
                 >
                   {t('row.createCode')}
                 </DropdownMenuItem>
-              )}
+              ) : null}
               {canMark ? (
                 <DropdownMenuItem
                   onSelect={() => (isPaymentTable ? paymentTable.unmark() : setConfirm('payment'))}
@@ -362,15 +367,15 @@ export function TableCard({
               ) : null}
               {canPickMenu ? (
                 <>
-                  <DropdownMenuSeparator />
+                  {codeItems ? <DropdownMenuSeparator /> : null}
                   <DropdownMenuItem onSelect={() => setPicking('menu')} data-testid="pick-menu">
                     {t('route.label', { target: targetName })}
                   </DropdownMenuItem>
                 </>
               ) : null}
-              {!canManage || isPaymentTable ? null : (
+              {canHide ? (
                 <>
-                  <DropdownMenuSeparator />
+                  {codeItems || canPickMenu ? <DropdownMenuSeparator /> : null}
                   <DropdownMenuItem
                     onSelect={() =>
                       run(
@@ -385,8 +390,8 @@ export function TableCard({
                     {row.isPublic ? t('row.hide') : t('row.show')}
                   </DropdownMenuItem>
                 </>
-              )}
-              {canManage && managed === undefined ? (
+              ) : null}
+              {canMove ? (
                 <>
                   <DropdownMenuItem
                     disabled={index === 0}
@@ -423,19 +428,21 @@ export function TableCard({
                       </DropdownMenuSubContent>
                     </DropdownMenuSub>
                   )}
-                  {fromTill ? null : (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onSelect={() => setConfirm('delete')}
-                        data-testid="delete-table"
-                      >
-                        <Trash2Icon aria-hidden />
-                        {t('row.delete')}
-                      </DropdownMenuItem>
-                    </>
-                  )}
+                </>
+              ) : null}
+              {canDelete ? (
+                <>
+                  {codeItems || canPickMenu || canHide || canMove ? (
+                    <DropdownMenuSeparator />
+                  ) : null}
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onSelect={() => setConfirm('delete')}
+                    data-testid="delete-table"
+                  >
+                    <Trash2Icon aria-hidden />
+                    {t('row.delete')}
+                  </DropdownMenuItem>
                 </>
               ) : null}
             </DropdownMenuContent>
@@ -489,7 +496,7 @@ export function TableCard({
           target={{ tableId: row.id }}
           targetName={targetName}
           payFirst={row.payFirst}
-          canSet={payFirst.canSet}
+          canSet
           email={payFirst.email}
         />
       ) : null}
@@ -522,7 +529,7 @@ export function TableCard({
               menus={menus}
               value={row.routeMenuId}
               effective={row.menu}
-              canManage={canManage}
+              canManage={canPickMenu}
               onSaved={() => setPicking(null)}
             />
           ) : null}
@@ -555,7 +562,7 @@ export function TableCard({
         testId="confirm-new-code"
         onConfirm={() =>
           run(
-            () => issueCodeAction({ tableId: row.id }),
+            () => issueCodeAction({ venueId, tableId: row.id }),
             t('row.codeRenewed'),
             () => setConfirm(null),
           )
@@ -572,7 +579,7 @@ export function TableCard({
         testId="confirm-turn-off-code"
         onConfirm={() =>
           run(
-            () => turnOffCodeAction({ tableId: row.id }),
+            () => turnOffCodeAction({ venueId, tableId: row.id }),
             t('row.codeOff'),
             () => setConfirm(null),
           )

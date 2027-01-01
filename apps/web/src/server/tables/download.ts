@@ -1,14 +1,13 @@
 // "Download PNG" and "Download SVG" of a table's code (briefs S3-07, S5): the file for one table of
 // the signed-in person's organisation, made from this installation's address (address.ts, D94).
-// A route handler (app/api/tables/[tableId]/qr/route.ts) calls this with the tenant it found; the
-// tenant is never taken from the request. The code itself is stored only as its hash and a sealed
+// A route handler (app/api/tables/[tableId]/qr/route.ts) calls this with the proof that the person may
+// open the tables of its venue; nothing about who asks is taken from the request. The code itself is stored only as its hash and a sealed
 // copy (#70): the worker reveals it for the signed-in person (one `record` Log entry each).
 import type { Can } from '@restro/core'
-import { findVenueTable, tableLabel, venueOfTable } from '@restro/core/apply'
+import { findVenueTable, tableLabel } from '@restro/core/apply'
 import type { DbPool } from '@restro/db'
 
 import type { RevealCodes } from '../reveal'
-import type { TablesReads } from './access'
 import { codeAddress, codeBaseUrl } from './address'
 import { qrPng, qrSvgFile } from './qr-image'
 
@@ -43,29 +42,23 @@ export function fileNamePart(shownAs: string | null): string {
 
 /**
  * The file of one table's code, or `{ ok: false }` when the table is not usable, has no code or
- * the code was not revealed. `reads` asks what the person may read at the table's venue; without
- * Tables or its codes there is no file. `reveal` is made from that answer (`revealFor`).
+ * the code was not revealed. `see` is for the table's own venue.
  */
 export async function buildQrDownload(
   deps: {
     readonly pool: DbPool
     readonly defaultBaseUrl: string | null
-    readonly reads: (venueId: string) => Promise<TablesReads>
-    readonly reveal: (codes: Can<'codes.see'>) => RevealCodes
+    readonly see: Can<'tables.see'>
+    readonly reveal: RevealCodes
   },
-  tenantId: string,
   tableId: string,
   format: QrFileFormat,
 ): Promise<QrDownload> {
-  const venueId = await venueOfTable(deps.pool, tenantId, tableId)
-  if (venueId === null) return { ok: false }
-  const { see, codes } = await deps.reads(venueId)
-  if (see === null || codes === null) return { ok: false }
-  const table = await findVenueTable(deps.pool, see, tableId)
+  const table = await findVenueTable(deps.pool, deps.see, tableId)
   if (table === null || table.codeHash === null) return { ok: false }
   const baseUrl = codeBaseUrl(deps.defaultBaseUrl)
   if (baseUrl === null) return { ok: false }
-  const code = (await deps.reveal(codes)([table.id])).get(table.id)
+  const code = (await deps.reveal([table.id])).get(table.id)
   if (code === undefined) return { ok: false }
   const address = codeAddress(baseUrl, code)
   if (address === null) return { ok: false }

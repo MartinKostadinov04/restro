@@ -209,7 +209,7 @@ test('a member with the venue’s Owner role can tag a table; their menu holds n
   await page.goto(tables())
   await openTableFolds(page)
   await expect(page.getByTestId('tables-tab')).toBeVisible()
-  // Not an owner or admin of the organisation: no card menu (codes, Hide, Delete) at all.
+  // Their role holds none of what the card menu offers (codes, Hide, Delete), so there is no menu.
   await expect(page.getByTestId('table-menu')).toHaveCount(0)
   await tagPayment(page, 1)
   await expect(page.getByText('Маса 2 е отбелязана като „За плащане“.')).toBeVisible()

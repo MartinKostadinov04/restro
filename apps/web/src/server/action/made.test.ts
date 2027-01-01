@@ -47,7 +47,8 @@ describe('every action goes through the wrapper', () => {
       const area = door.file.startsWith('app/') ? 'routes' : areaOf(door.file)
       const needs =
         'permission' in says
-          ? [says.permission, says.alternative].filter(Boolean).join(' or ')
+          ? [says.permission, says.alternative].filter(Boolean).join(' or ') +
+            (says.act === undefined ? '' : `, as ${says.act}`)
           : `anybody: ${says.public}`
       byArea.set(area, [...(byArea.get(area) ?? []), `${door.name} | ${needs} | ${door.file}`])
     }
@@ -69,6 +70,11 @@ describe('what a door says of itself', () => {
     expect(says("export const save = action({ permission: 'songs.play' }, work)")).toEqual({
       permission: 'songs.play',
     })
+    expect(
+      says(
+        "export const save = action({ permission: 'owner.venue_delete', act: 'venue.restore' }, work)",
+      ),
+    ).toEqual({ permission: 'owner.venue_delete', act: 'venue.restore' })
     expect(says("export const save = handler({ public: 'A guide.' }, work)", '../action')).toEqual({
       public: 'A guide.',
     })
@@ -78,6 +84,10 @@ describe('what a door says of itself', () => {
     [
       'a second permission that is not written there',
       "export const save = action({ permission: 'songs.play', alternative }, work)",
+    ],
+    [
+      'an act and a second permission, of which only one would be asked',
+      "export const save = action({ permission: 'owner.venue_delete', act: 'venue.restore', alternative: 'songs.play' }, work)",
     ],
     ['no permission and no reason', 'export const save = action({ input }, work)'],
     ['a blank reason', "export const save = action({ public: ' ' }, work)"],

@@ -1,8 +1,7 @@
 'use client'
 
-// One area of the venue in the Table manager (brief S5, D95): its name (editable by owners and
-// admins), whether it is hidden, the menu its tables show unless they choose their own, and its
-// tables as a grid of cards. On a venue made by hand the owner also adds tables here, and hides,
+// One area of the venue in the Table manager (brief S5, D95): its name, whether it is hidden,
+// the menu its tables show unless they choose their own, and its tables as a grid of cards. On a venue made by hand the owner also adds tables here, and hides,
 // moves and deletes the area; on a venue with a till the area is the till's hall: renamed,
 // reordered and hidden, never created or deleted.
 import {
@@ -45,7 +44,7 @@ import {
   renameAreaAction,
   setAreaHiddenAction,
 } from '@/server/tables/actions'
-import type { HallView, MenuChoice, PayFirstTabView } from '@/server/tables/view'
+import type { HallView, MenuChoice, PayFirstTabView, TablesKey } from '@/server/tables/view'
 
 import { ConfirmDialog } from './confirm-dialog'
 import { FoldedList } from './folded-list'
@@ -63,7 +62,7 @@ export function AreaSection({
   index,
   count,
   venueId,
-  canManage,
+  can,
   fromTill,
   menus,
   areas,
@@ -76,7 +75,8 @@ export function AreaSection({
   index: number
   count: number
   venueId: string
-  canManage: boolean
+  /** Each control here asks for its own permission (D212). */
+  can: (key: TablesKey) => boolean
   fromTill: boolean
   menus: readonly MenuChoice[]
   /** Every area of the venue, in order: "Move to …" on a table lists the others. */
@@ -135,6 +135,9 @@ export function AreaSection({
     }
   }
 
+  const canAddTables = can('tables.table_edit') && !fromTill
+  const canEdit = can('tables.area_edit')
+  const canDelete = can('tables.area_delete') && !fromTill
   const otherAreas = areas.filter((area) => area.id !== hall.id)
 
   return (
@@ -166,7 +169,7 @@ export function AreaSection({
                 <h3 className="text-sm font-semibold" data-testid="hall-name">
                   {hall.name}
                 </h3>
-                {canManage ? (
+                {canEdit ? (
                   <RenamePencil
                     name={hall.name}
                     editing={renaming}
@@ -186,9 +189,9 @@ export function AreaSection({
               {t('halls.count', { count: hall.tables.length })}
             </span>
           </div>
-          {canManage ? (
+          {canAddTables || canEdit || canDelete ? (
             <div className="flex items-center gap-1">
-              {fromTill ? null : (
+              {canAddTables ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -200,68 +203,74 @@ export function AreaSection({
                   <PlusIcon aria-hidden />
                   {t('area.addTable')}
                 </Button>
-              )}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-8"
-                    aria-label={t('area.actions', { name: hall.name })}
-                    disabled={pending}
-                    data-testid="hall-menu"
-                  >
-                    <MoreHorizontalIcon aria-hidden />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-48">
-                  <DropdownMenuItem
-                    onSelect={() =>
-                      run(
-                        () =>
-                          setAreaHiddenAction({
-                            venueId,
-                            areaId: hall.id,
-                            hidden: hall.isPublic,
-                          }),
-                        hall.isPublic ? t('area.hiddenDone') : t('area.shownDone'),
-                      )
-                    }
-                    data-testid="toggle-hall-hidden"
-                  >
-                    {hall.isPublic ? <EyeOffIcon aria-hidden /> : <EyeIcon aria-hidden />}
-                    {hall.isPublic ? t('area.hide') : t('area.show')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={index === 0}
-                    onSelect={() =>
-                      run(
-                        () => moveAreaAction({ venueId, areaId: hall.id, position: index - 1 }),
-                        t('area.moved'),
-                      )
-                    }
-                    data-testid="move-hall-up"
-                  >
-                    <ArrowUpIcon aria-hidden />
-                    {t('area.moveUp')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={index >= count - 1}
-                    onSelect={() =>
-                      run(
-                        () => moveAreaAction({ venueId, areaId: hall.id, position: index + 1 }),
-                        t('area.moved'),
-                      )
-                    }
-                    data-testid="move-hall-down"
-                  >
-                    <ArrowDownIcon aria-hidden />
-                    {t('area.moveDown')}
-                  </DropdownMenuItem>
-                  {fromTill ? null : (
-                    <>
-                      <DropdownMenuSeparator />
+              ) : null}
+              {canEdit || canDelete ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-8"
+                      aria-label={t('area.actions', { name: hall.name })}
+                      disabled={pending}
+                      data-testid="hall-menu"
+                    >
+                      <MoreHorizontalIcon aria-hidden />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="min-w-48">
+                    {canEdit ? (
+                      <>
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            run(
+                              () =>
+                                setAreaHiddenAction({
+                                  venueId,
+                                  areaId: hall.id,
+                                  hidden: hall.isPublic,
+                                }),
+                              hall.isPublic ? t('area.hiddenDone') : t('area.shownDone'),
+                            )
+                          }
+                          data-testid="toggle-hall-hidden"
+                        >
+                          {hall.isPublic ? <EyeOffIcon aria-hidden /> : <EyeIcon aria-hidden />}
+                          {hall.isPublic ? t('area.hide') : t('area.show')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          disabled={index === 0}
+                          onSelect={() =>
+                            run(
+                              () =>
+                                moveAreaAction({ venueId, areaId: hall.id, position: index - 1 }),
+                              t('area.moved'),
+                            )
+                          }
+                          data-testid="move-hall-up"
+                        >
+                          <ArrowUpIcon aria-hidden />
+                          {t('area.moveUp')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          disabled={index >= count - 1}
+                          onSelect={() =>
+                            run(
+                              () =>
+                                moveAreaAction({ venueId, areaId: hall.id, position: index + 1 }),
+                              t('area.moved'),
+                            )
+                          }
+                          data-testid="move-hall-down"
+                        >
+                          <ArrowDownIcon aria-hidden />
+                          {t('area.moveDown')}
+                        </DropdownMenuItem>
+                      </>
+                    ) : null}
+                    {canEdit && canDelete ? <DropdownMenuSeparator /> : null}
+                    {canDelete ? (
                       <DropdownMenuItem
                         variant="destructive"
                         onSelect={() => setConfirmDelete(true)}
@@ -270,10 +279,10 @@ export function AreaSection({
                         <Trash2Icon aria-hidden />
                         {t('area.delete')}
                       </DropdownMenuItem>
-                    </>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
+                    ) : null}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -284,7 +293,7 @@ export function AreaSection({
           menus={menus}
           value={hall.routeMenuId}
           effective={hall.menu}
-          canManage={canManage}
+          canManage={can('menu.menu_route')}
         />
         {payFirst !== null && hall.payFirst !== null ? (
           <PayFirstPicker
@@ -292,13 +301,13 @@ export function AreaSection({
             target={{ areaId: hall.id }}
             targetName={t('route.area', { name: hall.name })}
             payFirst={hall.payFirst}
-            canSet={payFirst.canSet}
+            canSet={can('tables.pay_first')}
             email={payFirst.email}
           />
         ) : null}
       </div>
 
-      {canManage && !fromTill ? (
+      {canAddTables ? (
         <Dialog open={adding} onOpenChange={closeAdding}>
           <DialogContent aria-describedby={undefined} data-testid="add-table-dialog">
             <form
@@ -357,7 +366,7 @@ export function AreaSection({
             </EmptyMedia>
             <EmptyTitle>{t('area.noTables')}</EmptyTitle>
           </EmptyHeader>
-          {canManage && !fromTill ? (
+          {canAddTables ? (
             <EmptyContent>
               <Button
                 type="button"
@@ -380,7 +389,7 @@ export function AreaSection({
                 key={row.id}
                 row={row}
                 venueId={venueId}
-                canManage={canManage}
+                can={can}
                 fromTill={fromTill}
                 areaPublic={hall.isPublic}
                 payment={payment}

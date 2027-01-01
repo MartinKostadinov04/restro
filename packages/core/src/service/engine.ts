@@ -8,8 +8,7 @@
 //    code must still be the table's and the table must still have a guest page (`code_retired`);
 //    for a located guest command, the sitting its location pass names must still be the table's
 //    open sitting (`location_needed`, #76);
-// 4. the permission, read in the same transaction, and for a command whose proof is `asked`, the
-//    permission that proof names;
+// 4. the permission, read in the same transaction;
 // 5. `not_built` for a command whose ticket hasn't built it;
 // 6. the repeat check: the order row's ring of action ids, or the sent order made by the same
 //    action id; a repeat gets the first answer. Then the tap's age (`stale_action`) and, for an
@@ -47,7 +46,7 @@ import { readModules, type VenueModule } from '../modules'
 import { serviceDate } from '../service-day'
 import { ORDER_CHANGES_PER_MINUTE } from '../table-order'
 import { standingIn } from './access'
-import { askForProof, proofOfCommand } from './access/passed'
+import { proofOfCommand } from './access/passed'
 import { actionsSince, findInRing, pushToRing } from './action-ring'
 import {
   isFreshSignIn,
@@ -204,9 +203,11 @@ export async function executeCommand(
   const provenance = provenanceOf(context)
   const via = viaOf(context)
   const now = context.now ?? new Date()
-  if (definition.freshSignIn === true && !isFreshSignIn(context.signedInAt, now)) {
-    return refused(actionId, 'sign_in_again')
-  }
+  const signInTooOld = definition.freshSignIn === true && !isFreshSignIn(context.signedInAt, now)
+  // A command that names its permission of the new list asks that first, further down: entering a
+  // password again opens nothing for somebody whose roles don't have it.
+  const namesItsOwn = definition.asks !== undefined || definition.asksOf !== undefined
+  if (signInTooOld && !namesItsOwn) return refused(actionId, 'sign_in_again')
 
   try {
     return await withTenantWrite(pool, context.tenantId, async (tx) => {
@@ -295,6 +296,8 @@ export async function executeCommand(
       const keys = every ?? any
       let may: ServiceTx['may'] = () => false
       let permitted: boolean
+      /** Their roles have it, and only the sign-in is too old: the one thing they can put right. */
+      let signInAgain = false
       if (keys === undefined && action === undefined) {
         permitted =
           (needed === null ||
@@ -302,7 +305,7 @@ export async function executeCommand(
             (definition.alsoPermittedBy ?? []).some((wider) => grants.permissions.has(wider))) &&
           (definition.alsoNeeds ?? []).every((other) => grants.permissions.has(other))
       } else {
-        const { access } = await standingIn(tx, {
+        const { access, whyNot } = await standingIn(tx, {
           tenantId: context.tenantId,
           actor: context.actor,
           signedInAt: context.signedInAt,
@@ -321,6 +324,15 @@ export async function executeCommand(
             : every === undefined
               ? (keys ?? []).some(holds)
               : every.every(holds)
+        const waits = (key: PermissionKey) => {
+          const why = whyNot(key, { venueId: venue.id } as Where<PermissionKey>)
+          return why.length === 1 && why[0] === 'sign_in_again'
+        }
+        signInAgain =
+          !permitted &&
+          (every === undefined
+            ? (keys ?? []).some(waits)
+            : every.every((key) => holds(key) || waits(key)))
       }
       if (!permitted) {
         // A reservation action the venue put on one tap, from a device with nobody on it: the
@@ -331,22 +343,14 @@ export async function executeCommand(
         const code =
           reservationAction !== null && grants.device === true
             ? 'pin_required'
-            : 'permission_denied'
+            : signInAgain
+              ? 'sign_in_again'
+              : 'permission_denied'
         throw new Refusal(refused(actionId, code))
       }
+      if (signInTooOld) throw new Refusal(refused(actionId, 'sign_in_again'))
 
       const proves = definition.provesOf?.(parsed.data) ?? definition.proves
-      const asked =
-        proves?.asked === true
-          ? await askForProof(tx, proves.key, venue.id, {
-              tenantId: context.tenantId,
-              actor: context.actor,
-              signedInAt: context.signedInAt,
-              now,
-            })
-          : null
-      if (asked?.ok === false) throw new Refusal(refused(actionId, asked.code))
-
       if (definition.handle === null) throw new Refusal(refused(actionId, 'not_built'))
 
       // The person's own session on a shared device keeps going while they work (D141 12.11,
@@ -398,7 +402,6 @@ export async function executeCommand(
             key,
             { tenantId: context.tenantId, venueId: venue.id },
             context.actor,
-            asked?.can,
           ),
         sealPublicKey: options.sealPublicKey ?? null,
         pinPepper: options.pinPepper ?? null,

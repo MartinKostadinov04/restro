@@ -199,7 +199,12 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       'as $kind when the sign-in is Restro’s team: $restroTeam',
       async ({ restroTeam, kind }) => {
         asOwnerOf(victim)
-        if (asked.person !== null) asked.person = { ...asked.person, restroTeam }
+        if (restroTeam) {
+          await owner.query(
+            "insert into restro.operators (user_id, granted_by) values ($1, 'test')",
+            [victim.ownerId],
+          )
+        }
         const { table, tableCode } = victim.venues[0]
         const bodies: string[] = []
         vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
@@ -211,6 +216,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
           expect(answer.status).toBe(200)
         } finally {
           vi.stubGlobal('fetch', refusingFetch)
+          await owner.query('delete from restro.operators where user_id = $1', [victim.ownerId])
         }
         expect(bodies.map((body) => JSON.parse(body).actor)).toEqual([
           { kind, userId: victim.ownerId, sessionId: `s-${victim.ownerId}` },

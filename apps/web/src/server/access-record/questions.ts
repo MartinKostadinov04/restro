@@ -320,22 +320,35 @@ export function questions(anybody: Person): Question[] {
   ]
 }
 
+/** What a command that names its permission of the new list asks, or null where it names none. */
+function askedOf(d: Record<string, unknown>): string | null {
+  if (typeof d.asksOf === 'function') return 'by what it changes'
+  if (typeof d.asks === 'string') return d.asks
+  if (typeof d.asks !== 'object' || d.asks === null) return null
+  const { any, action } = d.asks as { any?: readonly string[]; action?: string }
+  return action === undefined ? (any ?? []).join(' or ') : `the right to do ${action}`
+}
+
 /** One line for each command of the service engine: what it asks before it runs, as it is set. */
 export function commandLines(): string[] {
   return Object.entries(SERVICE_COMMANDS)
     .map(([type, definition]) => {
       const d = definition as unknown as Record<string, unknown> & { origins: readonly string[] }
+      const asked = askedOf(d)
       const asks =
-        d.permission === null
-          ? 'no permission'
-          : typeof d.permissionOf === 'function'
-            ? `${String(d.permission)}, or another by its content`
-            : String(d.permission)
+        asked !== null
+          ? asked
+          : d.permission === null
+            ? 'no permission'
+            : typeof d.permissionOf === 'function'
+              ? `${String(d.permission)}, or another by its content`
+              : String(d.permission)
       const extra = [
-        Array.isArray(d.alsoPermittedBy) || typeof d.alsoPermittedBy === 'string'
+        asked === null &&
+        (Array.isArray(d.alsoPermittedBy) || typeof d.alsoPermittedBy === 'string')
           ? `or ${[d.alsoPermittedBy].flat().join(', ')}`
           : null,
-        Array.isArray(d.alsoNeeds) ? `and ${d.alsoNeeds.join(', ')}` : null,
+        asked === null && Array.isArray(d.alsoNeeds) ? `and ${d.alsoNeeds.join(', ')}` : null,
         d.freshSignIn ? 'a fresh sign-in' : null,
         d.quickOnSharedDevice ? 'no PIN on a tablet' : null,
       ].filter((part) => part !== null)
