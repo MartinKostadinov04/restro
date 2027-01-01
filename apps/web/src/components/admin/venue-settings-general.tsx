@@ -2,7 +2,7 @@
 // settings (name, address), the languages of its menus (D218), its menus with their bin (D88, D91),
 // the Menu source card (S1), the venue's Modules (D155, #461) and, for an owner, the danger zone at
 // the end. Nothing here writes; the cards' actions do.
-import { MENU_BIN_DAYS } from '@restro/core'
+import { MENU_BIN_DAYS, type PermissionKey } from '@restro/core'
 import { listMenus, readModulesView } from '@restro/core/apply'
 import type { Venue } from '@restro/db'
 import { Suspense } from 'react'
@@ -12,7 +12,7 @@ import { MenuSourceTab } from '@/integration/menu-source-tab'
 import { menuToShow, venueToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { readLanguagesCard } from '@/server/languages'
-import { canDeleteVenue, canManageIntegration, canSwitchModules } from '@/server/roles'
+import { canManageIntegration } from '@/server/roles'
 import { tillLabelOfVenue } from '@/server/tables/service'
 import { readUntranslated } from '@/server/untranslated'
 
@@ -25,6 +25,7 @@ import { VenueSettings } from './venue-settings'
 export async function VenueSettingsGeneral({
   tenantId,
   role,
+  shown,
   email,
   venue,
   hasTill,
@@ -32,6 +33,8 @@ export async function VenueSettingsGeneral({
 }: {
   tenantId: string
   role: string
+  /** The keys whose controls are drawn for this person. */
+  shown: ReadonlySet<PermissionKey>
   /** The signed-in person's email: the Modules card asks for the password again with it. */
   email: string
   venue: Venue
@@ -61,7 +64,7 @@ export async function VenueSettingsGeneral({
 
   return (
     <div className="grid grid-cols-1 gap-8" data-testid="settings-general">
-      <VenueSettings venue={venue} role={role} />
+      <VenueSettings venue={venue} canRename={shown.has('venue.name')} />
       <LanguagesCard
         venueId={venue.id}
         rows={languages.rows}
@@ -81,7 +84,12 @@ export async function VenueSettingsGeneral({
         timeZone={venue.timezone}
       />
       <Suspense fallback={<MenuSourceSkeleton />}>
-        <MenuSourceTab tenantId={tenantId} role={role} venue={venue} />
+        <MenuSourceTab
+          tenantId={tenantId}
+          canRules={shown.has('venue_pos.rules')}
+          canSync={shown.has('venue_pos.now')}
+          venue={venue}
+        />
       </Suspense>
       {modules === null ? null : (
         <ModulesCard
@@ -90,12 +98,12 @@ export async function VenueSettingsGeneral({
           modules={modules.modules}
           opened={modules.opened}
           takesOrders={modules.takesOrders}
-          canSwitch={canSwitchModules(role)}
+          canSwitch={shown.has('venue.modules')}
           restroTeam={restroTeam}
         />
       )}
-      {/* The end of the tab (D76): only an owner deletes a venue; the action checks again. */}
-      {canDeleteVenue(role) ? (
+      {/* The end of the tab (D76): deleting the venue; the action checks again. */}
+      {shown.has('owner.venue_delete') ? (
         <VenueDangerZone venueId={venue.id} venueName={venue.name} hasTill={hasTill} />
       ) : null}
     </div>

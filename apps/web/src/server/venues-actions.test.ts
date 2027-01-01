@@ -639,7 +639,7 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
   })
 
   it('lists the connected instances by name with their venues, and the venue each serves already', async () => {
-    expect(await loadNewVenueSourcesAction()).toEqual({
+    expect(await loadNewVenueSourcesAction({ organizationId: asked.tenantId })).toEqual({
       ok: true,
       sources: {
         organizationSlug,
@@ -660,15 +660,25 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
 
   it('lets admins ask, and refuses a plain member', async () => {
     asked.role = 'admin'
-    expect((await loadNewVenueSourcesAction()).ok).toBe(true)
+    expect((await loadNewVenueSourcesAction({ organizationId: asked.tenantId })).ok).toBe(true)
     asked.role = 'member'
-    expect(await loadNewVenueSourcesAction()).toEqual({ ok: false, error: 'not_allowed' })
+    expect(await loadNewVenueSourcesAction({ organizationId: asked.tenantId })).toEqual({
+      ok: false,
+      error: 'not_allowed',
+    })
+  })
+
+  it('answers a dialog opened in another organisation with nothing of this one', async () => {
+    expect(await loadNewVenueSourcesAction({ organizationId: otherTenant })).toEqual({
+      ok: false,
+      error: 'other_organization',
+    })
   })
 
   it('shows another organisation only its own instances', async () => {
     asked.tenantId = otherTenant
     asked.people = otherPeople
-    const answer = await loadNewVenueSourcesAction()
+    const answer = await loadNewVenueSourcesAction({ organizationId: asked.tenantId })
     expect(answer.ok).toBe(true)
     if (!answer.ok) return
     expect(answer.sources.instances.map((instance) => instance.name)).toEqual(['Till Z'])

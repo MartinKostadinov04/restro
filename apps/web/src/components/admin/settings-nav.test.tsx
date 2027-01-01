@@ -29,13 +29,11 @@ describe('the Settings sections', () => {
     ])
   })
 
-  it('keep Deleted venues for owners: everyone else is not offered it', () => {
-    expect(visibleSettingsSections(true).map((section) => section.value)).toEqual([
-      'general',
-      'integrations',
-      'deleted-venues',
-    ])
-    expect(visibleSettingsSections(false).map((section) => section.value)).toEqual([
+  it('keep Deleted venues for whoever may delete a venue: nobody else is offered it', () => {
+    expect(visibleSettingsSections(['owner.venue_delete']).map((section) => section.value)).toEqual(
+      ['general', 'integrations', 'deleted-venues'],
+    )
+    expect(visibleSettingsSections([]).map((section) => section.value)).toEqual([
       'general',
       'integrations',
     ])
@@ -43,7 +41,7 @@ describe('the Settings sections', () => {
 
   it('send someone a section is kept from to General, the first section they do see (S26)', () => {
     // /settings/deleted-venues redirects a non-owner here instead of a 404.
-    const first = visibleSettingsSections(false)[0]
+    const first = visibleSettingsSections([])[0]
     expect(first?.value).toBe('general')
     expect(settingsSectionPath(SETTINGS_SECTIONS[0])).toBe('/settings/general')
     expect(first === undefined ? null : settingsSectionPath(first)).toBe(
@@ -75,7 +73,7 @@ describe('SettingsNav', () => {
 
   it('draws Deleted venues for an owner only', () => {
     navigation.pathname = '/settings/deleted-venues'
-    const { unmount } = renderWithIntl(<SettingsNav isOwner />)
+    const { unmount } = renderWithIntl(<SettingsNav held={['owner.venue_delete']} />)
     const nav = screen.getByRole('navigation', { name: 'Settings sections' })
     const links = within(nav).getAllByRole('link')
     expect(links.map((link) => link.textContent)).toEqual([
@@ -93,7 +91,7 @@ describe('SettingsNav', () => {
 
   it('is in Bulgarian for the owner too', () => {
     navigation.pathname = '/settings/integrations'
-    renderWithIntl(<SettingsNav isOwner />, { locale: 'bg' })
+    renderWithIntl(<SettingsNav held={['owner.venue_delete']} />, { locale: 'bg' })
     expect(screen.getByRole('link', { name: 'Изтрити заведения' })).toBeTruthy()
   })
 

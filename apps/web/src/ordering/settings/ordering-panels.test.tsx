@@ -6,16 +6,19 @@ import { createTranslator } from 'next-intl'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { saveOrderingAction } from '@/server/settings/ordering-actions'
+import { saveHoursAction, saveOrderingAction } from '@/server/settings/ordering-actions'
 import type { OrderingView } from '@/server/settings/ordering-view'
-import { savePayingAction } from '@/server/settings/paying-actions'
+import { saveLegalDetailsAction } from '@/server/settings/paying-actions'
 import { hoursProblemOf, isNextMorning, nearestOpenDay, noNightOpen } from '@/service/hours'
 import { MESSAGES, renderWithIntl } from '@/test-utils'
 import { HoursPanel } from './hours-panel'
 import { OrderingPanel } from './ordering-panel'
 
-vi.mock('@/server/settings/ordering-actions', () => ({ saveOrderingAction: vi.fn() }))
-vi.mock('@/server/settings/paying-actions', () => ({ savePayingAction: vi.fn() }))
+vi.mock('@/server/settings/ordering-actions', () => ({
+  saveHoursAction: vi.fn(),
+  saveOrderingAction: vi.fn(),
+}))
+vi.mock('@/server/settings/paying-actions', () => ({ saveLegalDetailsAction: vi.fn() }))
 vi.mock('@/lib/auth-client', () => ({ authClient: { signIn: { email: vi.fn() } } }))
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), message: vi.fn() },
@@ -54,6 +57,8 @@ const OK = { ok: true, details: {} } as const
 beforeEach(() => {
   vi.mocked(saveOrderingAction).mockReset()
   vi.mocked(saveOrderingAction).mockResolvedValue(OK)
+  vi.mocked(saveHoursAction).mockReset()
+  vi.mocked(saveHoursAction).mockResolvedValue(OK)
   vi.mocked(toast.success).mockReset()
   vi.mocked(toast.error).mockReset()
 })
@@ -107,8 +112,8 @@ describe('Settings › Hours', () => {
     await user.type(screen.getByLabelText('Closes'), '05:00')
     await user.click(screen.getByRole('checkbox', { name: 'Fri' }))
     await user.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(saveOrderingAction).toHaveBeenCalledTimes(1))
-    const sent = vi.mocked(saveOrderingAction).mock.calls[0]?.[0] as {
+    await waitFor(() => expect(saveHoursAction).toHaveBeenCalledTimes(1))
+    const sent = vi.mocked(saveHoursAction).mock.calls[0]?.[0] as {
       changes: { serviceHours: Record<string, unknown> }
     }
     expect(sent.changes.serviceHours.thu).toEqual(THU)
@@ -127,7 +132,7 @@ describe('Settings › Hours', () => {
     expect((await screen.findAllByRole('alert'))[0]?.textContent).toBe(
       'Last orders must be at least 15 minutes before the night ends (07:00).',
     )
-    expect(saveOrderingAction).not.toHaveBeenCalled()
+    expect(saveHoursAction).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
   })
 
@@ -140,7 +145,7 @@ describe('Settings › Hours', () => {
     ).toBeTruthy()
     await user.click(screen.getByRole('switch', { name: 'Friday' }))
     await waitFor(() =>
-      expect(saveOrderingAction).toHaveBeenCalledWith({
+      expect(saveHoursAction).toHaveBeenCalledWith({
         venueId: VENUE,
         changes: {
           serviceHours: { ...settings.serviceHours, fri: null },
@@ -154,7 +159,7 @@ describe('Settings › Hours', () => {
     }
     options.action.onClick()
     await waitFor(() =>
-      expect(saveOrderingAction).toHaveBeenLastCalledWith({
+      expect(saveHoursAction).toHaveBeenLastCalledWith({
         venueId: VENUE,
         changes: { serviceHours: settings.serviceHours },
       }),
@@ -166,7 +171,7 @@ describe('Settings › Hours', () => {
     renderWithIntl(<HoursPanel view={view({ closedDayHours: { fri: THU } })} />)
     await user.click(screen.getByRole('switch', { name: 'Friday' }))
     await waitFor(() =>
-      expect(saveOrderingAction).toHaveBeenCalledWith({
+      expect(saveHoursAction).toHaveBeenCalledWith({
         venueId: VENUE,
         changes: { serviceHours: { ...DEFAULT_ORDERING_SETTINGS.serviceHours, fri: THU } },
       }),
@@ -181,12 +186,12 @@ describe('Settings › Hours', () => {
     )
     await user.click(screen.getByRole('switch', { name: 'Friday' }))
     await screen.findByRole('dialog')
-    expect(saveOrderingAction).not.toHaveBeenCalled()
+    expect(saveHoursAction).not.toHaveBeenCalled()
   })
 
   it('keeps the dialog and what was typed when the connection is down (RR-76)', async () => {
     const user = userEvent.setup()
-    vi.mocked(saveOrderingAction).mockRejectedValue(new TypeError('Failed to fetch'))
+    vi.mocked(saveHoursAction).mockRejectedValue(new TypeError('Failed to fetch'))
     const settings = { serviceHours: { ...DEFAULT_ORDERING_SETTINGS.serviceHours, thu: THU } }
     renderWithIntl(<HoursPanel view={view(settings)} />)
     await user.click(screen.getByRole('button', { name: 'Thursday: Change' }))
@@ -205,7 +210,7 @@ describe('Settings › Hours', () => {
 
   it('gives a refused save’s toast a close button (RR-58)', async () => {
     const user = userEvent.setup()
-    vi.mocked(saveOrderingAction).mockResolvedValue({ ok: false, error: 'permission_denied' })
+    vi.mocked(saveHoursAction).mockResolvedValue({ ok: false, error: 'permission_denied' })
     renderWithIntl(<HoursPanel view={view({ closedDayHours: { fri: THU } })} />)
     await user.click(screen.getByRole('switch', { name: 'Friday' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
@@ -492,7 +497,7 @@ describe('Settings › Ordering', () => {
     })
 
     it('has the form for the legal details with the link, saved as Settings › Paying saves it (#288)', async () => {
-      vi.mocked(savePayingAction).mockReset().mockResolvedValue(OK)
+      vi.mocked(saveLegalDetailsAction).mockReset().mockResolvedValue(OK)
       const user = userEvent.setup()
       renderWithIntl(<OrderingPanel view={view({}, { privacyNotice: false })} />)
       const form = screen.getByTestId('ord-legal')
@@ -501,15 +506,15 @@ describe('Settings › Ordering', () => {
       await user.type(within(form).getByLabelText('Legal name'), LEGAL.name)
       await user.click(within(form).getByRole('button', { name: 'Save' }))
       expect(form.textContent).toContain('Fill this in to turn ordering from the phone on.')
-      expect(savePayingAction).not.toHaveBeenCalled()
+      expect(saveLegalDetailsAction).not.toHaveBeenCalled()
       await user.type(within(form).getByLabelText('ЕИК (company number)'), LEGAL.eik)
       await user.type(within(form).getByLabelText('Registered address'), LEGAL.address)
       await user.type(within(form).getByLabelText('Privacy notice link'), LEGAL.privacyUrl)
       await user.click(within(form).getByRole('button', { name: 'Save' }))
       await waitFor(() =>
-        expect(savePayingAction).toHaveBeenCalledWith({
+        expect(saveLegalDetailsAction).toHaveBeenCalledWith({
           venueId: VENUE,
-          changes: { legalDetails: LEGAL },
+          legalDetails: LEGAL,
         }),
       )
     })
@@ -547,9 +552,18 @@ describe('Settings › Ordering', () => {
   })
 
   it('has no controls for a role without the right', () => {
-    renderWithIntl(<OrderingPanel view={view({}, { canChange: false })} />)
+    renderWithIntl(<OrderingPanel view={view({}, { canChange: false, canEditLegal: false })} />)
     expect(screen.getByTestId('settings-readonly')).toBeTruthy()
     expect(screen.queryByRole('switch')).toBeNull()
+    expect(screen.queryByRole('button', { name: /use this spot/ })).toBeNull()
+  })
+
+  it.each([
+    ['account.legal', { canChange: false, canEditLegal: true }, false],
+    ['venue.features', { canChange: false, canEditLegal: false }, true],
+  ])('with only %s says nothing about being read-only', (_, over, guestsEditable) => {
+    renderWithIntl(<OrderingPanel view={view({}, over)} guestsEditable={guestsEditable} />)
+    expect(screen.queryByTestId('settings-readonly')).toBeNull()
     expect(screen.queryByRole('button', { name: /use this spot/ })).toBeNull()
   })
 })
@@ -638,8 +652,8 @@ describe('the "All days" tick (#1182)', () => {
     await user.type(screen.getByLabelText('Closes'), '05:00')
     await user.click(all)
     await user.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(saveOrderingAction).toHaveBeenCalledTimes(1))
-    const sent = vi.mocked(saveOrderingAction).mock.calls[0]?.[0] as {
+    await waitFor(() => expect(saveHoursAction).toHaveBeenCalledTimes(1))
+    const sent = vi.mocked(saveHoursAction).mock.calls[0]?.[0] as {
       changes: { serviceHours: Record<string, unknown> }
     }
     expect(Object.values(sent.changes.serviceHours)).toEqual(Array(7).fill(THU))

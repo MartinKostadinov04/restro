@@ -25,7 +25,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { WRAPS_FORM } from '@/lib/wrapping'
-import { savePayingAction } from '@/server/settings/paying-actions'
+import { saveLegalDetailsAction } from '@/server/settings/paying-actions'
 
 import type { useSettingsRun } from '@/service/use-settings-run'
 
@@ -99,14 +99,14 @@ export function LegalDetailsCard({
     setTried(true)
     if (Object.keys(legalProblems(draft)).length > 0) return
     const previous = legal
-    run(() => savePayingAction({ venueId, changes: { legalDetails: trimmed } }), {
+    run(() => saveLegalDetailsAction({ venueId, legalDetails: trimmed }), {
       done: t('st_saved'),
       // The first save has nothing to go back to: clearing the details is not offered (a connected
       // account's paying would go off with no signal, #198).
       ...(previous === null
         ? {}
         : {
-            undo: () => savePayingAction({ venueId, changes: { legalDetails: previous } }),
+            undo: () => saveLegalDetailsAction({ venueId, legalDetails: previous }),
           }),
     })
   }

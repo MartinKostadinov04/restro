@@ -195,14 +195,32 @@ describe('the Menu source card of a POS venue: the common part', () => {
   })
 
   it('is read-only for someone who cannot manage: what is set, nothing to press', () => {
-    card(linkedMenuSource({ canManage: false, gate: { enabled: false, reason: 'not_manager' } }))
+    card(
+      linkedMenuSource({
+        canManage: false,
+        canSync: false,
+        gate: { enabled: false, reason: 'not_manager' },
+      }),
+    )
     expect(screen.getByTestId('read-only').textContent).toContain("Your role doesn't include")
     expect(screen.getByTestId('menu-source-venue').textContent).toBe('Main bar')
     expect(screen.queryByRole('button', { name: 'Save price' })).toBeNull()
     expect(screen.getByRole('radio', { name: /Base price/ }).matches(':disabled')).toBe(true)
-    expect(
-      (screen.getByRole('button', { name: 'Sync this venue' }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Sync this venue' })).toBeNull()
+  })
+
+  it('gives someone who may only sync that one button', () => {
+    card(linkedMenuSource({ canManage: false }))
+    expect(screen.queryByTestId('read-only')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save price' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Sync this venue' })).toBeDefined()
+  })
+
+  it('gives someone who may only set the rules no sync button', () => {
+    card(linkedMenuSource({ canSync: false }))
+    expect(screen.queryByTestId('read-only')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Save price' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Sync this venue' })).toBeNull()
   })
 
   it('speaks Bulgarian', () => {

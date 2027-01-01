@@ -5,8 +5,8 @@ import type { ReactNode } from 'react'
 
 import { SettingsHeader } from '@/components/admin/settings-header'
 import { SettingsNav } from '@/components/admin/settings-nav'
-import { canDeleteVenue } from '@/server/roles'
 import { requireTenant } from '@/server/session'
+import { organizationKeysShown } from '@/server/settings/rights'
 import { tabletOfSignIn } from '@/server/staff/facts'
 import { venuePersonOf } from '@/server/venue-viewer'
 
@@ -18,7 +18,7 @@ import { venuePersonOf } from '@/server/venue-viewer'
 // a slot for the open section. Not a staff-only or a DJ-only sign-in's (D157, D171): each page asks
 // `organizationSettingsGuard`; who may change what is decided per section, inside the section's
 // own page. As in every admin layout, the pages check the session themselves. The layout only reads
-// the role to draw the sections that are for owners only (Deleted venues, D76); their pages check it
+// what the sections with a permission of their own ask (Deleted venues, D76); their pages ask it
 // again.
 export default async function SettingsLayout({ children }: { children: ReactNode }) {
   const t = await getTranslations('settings')
@@ -39,7 +39,7 @@ export default async function SettingsLayout({ children }: { children: ReactNode
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">{t('description')}</p>
         </div>
-        <SettingsNav isOwner={canDeleteVenue(tenant.organization.role)} />
+        <SettingsNav held={await organizationKeysShown(['owner.venue_delete'])} />
         <div data-testid="settings-content">{children}</div>
       </div>
     </>

@@ -9,7 +9,7 @@ import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import type { InstanceView, SystemOption } from '@/server/integration/view'
+import type { InstanceView, IntegrationRights, SystemOption } from '@/server/integration/view'
 
 import { AddInstanceCard } from './add-instance-card'
 import { InstancePanel } from './instance-panel'
@@ -17,13 +17,13 @@ import { InstancePanel } from './instance-panel'
 export function SystemTab({
   system,
   instances,
-  canManage,
+  may,
   sealReady,
   testCatalogue = false,
 }: {
   system: SystemOption
   instances: readonly InstanceView[]
-  canManage: boolean
+  may: IntegrationRights
   sealReady: boolean
   /** The person may load a test catalogue (#895): an operator, outside production. */
   testCatalogue?: boolean
@@ -35,7 +35,7 @@ export function SystemTab({
 
   return (
     <div className="grid gap-10" data-testid="system-tab" data-kind={system.kind}>
-      {none && !canManage ? (
+      {none && !may.connect ? (
         <Empty className="min-h-40" data-testid="system-empty">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -47,7 +47,7 @@ export function SystemTab({
         </Empty>
       ) : null}
 
-      {canManage && !none && !adding ? (
+      {may.connect && !none && !adding ? (
         <div className="flex justify-end">
           <Button type="button" variant="outline" onClick={() => setAdding(true)}>
             <PlusIcon aria-hidden />
@@ -55,7 +55,7 @@ export function SystemTab({
           </Button>
         </div>
       ) : null}
-      {canManage && (none || adding) ? (
+      {may.connect && (none || adding) ? (
         <AddInstanceCard
           system={system}
           sealReady={sealReady}
@@ -67,7 +67,7 @@ export function SystemTab({
         <InstancePanel
           key={instance.id}
           instance={instance}
-          canManage={canManage}
+          may={may}
           sealReady={sealReady}
           testCatalogue={testCatalogue}
         />

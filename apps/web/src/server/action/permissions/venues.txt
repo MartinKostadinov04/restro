@@ -1,7 +1,15 @@
 changeLanguagesAction | venue.features | src/server/languages-actions.ts
+createVenueAction | venues.create | src/server/venues-actions.ts
+deleteVenueAction | owner.venue_delete | src/server/venues-actions.ts
 enterOrganization | anybody: It asks for Restro’s team itself, before they are in any organisation. | src/server/actions.ts
 leaveOrganization | anybody: It asks for Restro’s team itself, and only ends what they entered. | src/server/actions.ts
+loadNewVenueSourcesAction | venues.create | src/server/venues-actions.ts
+purgeVenueAction | owner.venue_delete | src/server/venues-actions.ts
+renameVenueAction | venue.name | src/server/venues-actions.ts
+renameVenueSlugAction | venue.name | src/server/venues-actions.ts
+restoreVenueAction | owner.venue_delete | src/server/venues-actions.ts
 returnToOrganization | anybody: It asks who belongs to the other organisation, where no permission is held yet. | src/server/actions.ts
 setAdminLocale | anybody: The language is one browser’s own choice, and the sign-in screen offers it too. | src/i18n/actions.ts
 switchOrganization | anybody: It asks who belongs to the other organisation, where no permission is held yet. | src/server/actions.ts
+unpublishVenueAction | venue.offline | src/server/venues-actions.ts
 updateOrganizationAction | owner.rename | src/server/organization-actions.ts

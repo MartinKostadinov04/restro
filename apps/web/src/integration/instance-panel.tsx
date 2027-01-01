@@ -23,7 +23,11 @@ import {
 import { FormSection } from '@/components/ui/form-section'
 import { connectorUi } from '@/connectors/ui'
 import { removeInstanceAction } from '@/server/integration/actions'
-import type { InstanceView, IntegrationErrorCode } from '@/server/integration/view'
+import type {
+  InstanceView,
+  IntegrationErrorCode,
+  IntegrationRights,
+} from '@/server/integration/view'
 import { useSignInAgain } from '@/service/use-settings-run'
 
 import { ConnectCard } from './connect-card'
@@ -94,12 +98,12 @@ function RemoveButton({ instance }: { instance: InstanceView }) {
 
 export function InstancePanel({
   instance,
-  canManage,
+  may,
   sealReady,
   testCatalogue = false,
 }: {
   instance: InstanceView
-  canManage: boolean
+  may: IntegrationRights
   sealReady: boolean
   /** The person is an operator, outside production, where uploads are taken (#895). */
   testCatalogue?: boolean
@@ -143,17 +147,22 @@ export function InstancePanel({
                 })}
           </p>
         </div>
-        {canManage ? <RemoveButton instance={instance} /> : null}
+        {may.remove ? <RemoveButton instance={instance} /> : null}
       </header>
 
       {instance.takesCredentials ? (
-        <ConnectCard instance={instance} canManage={canManage} sealReady={sealReady} />
+        <ConnectCard
+          instance={instance}
+          canRename={may.edit}
+          canConnect={may.connect}
+          sealReady={sealReady}
+        />
       ) : null}
-      <StatusCard instance={instance} canManage={canManage} />
+      <StatusCard instance={instance} canManage={may.edit} />
       {SettingsCard ? (
-        <SettingsCard integrationId={instance.id} canManage={canManage} data={instance.settings} />
+        <SettingsCard integrationId={instance.id} canManage={may.edit} data={instance.settings} />
       ) : null}
-      <SyncCard instance={instance} />
+      <SyncCard instance={instance} canSync={may.syncAll} />
       {TestCatalogueCard ? <TestCatalogueCard instance={instance} /> : null}
       <FormSection
         title={t('history.title')}

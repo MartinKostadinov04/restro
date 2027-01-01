@@ -1,17 +1,19 @@
 'use server'
 
-// The Alerts section's server actions (#87): who gets alerts on their phone and the Telegram group,
-// through `settings.alerts_set` (a `record` Log entry, `settings.alerts` and a sign-in of the last
-// 15 minutes); a person's Telegram id is unlinked through `staff.link_telegram`; a link to open and
-// the test message come from the worker (it holds the bot), which checks the same right.
+// The Alerts section's server actions (#87): who gets alerts on their phone (`venue.alerts`) and the
+// Telegram group (`venue.telegram`), through `settings.alerts_set` (a `record` Log entry and a
+// sign-in of the last 15 minutes); a person's Telegram id is unlinked through `staff.link_telegram`
+// (`people.edit`); a link to open and the test message come from the worker (it holds the bot),
+// which asks `venue.telegram` too.
 import { idSchema } from '@restro/core'
 import { z } from 'zod'
+import { action, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { revealConfig } from '../reveal'
 import { qrSvg } from '../tables/qr-image'
 import { askTelegram, type TelegramAsk } from '../telegram-link'
-import { INVALID, inSettingsScope, runSettingsCommand, type SettingsResult } from './scope'
+import { inSettingsScope, refusedSettings, runSettingsCommand, type SettingsResult } from './scope'
 
 const venueId = idSchema('vn')
 const staffMemberId = idSchema('sm')
@@ -34,48 +36,72 @@ export type LinkResult =
     }
   | { readonly ok: false; readonly error: string }
 
-/** Chooses whose installed devices get the venue's alerts. */
-export async function setRecipientsAction(input: unknown): Promise<SettingsResult> {
-  const parsed = SetRecipients.safeParse(input)
-  if (!parsed.success) return INVALID
-  return inSettingsScope(parsed.data.venueId, async (scope) => {
-    const result = await runSettingsCommand(scope, {
-      type: 'settings.alerts_set',
-      changes: { alertRecipientUserIds: parsed.data.userIds },
-    })
-    if (result.ok) revalidateVenueScreens(scope.venueId)
-    return result
-  })
+/** A link that may not be made, as the screen reads it. */
+const refusedLink = (why: readonly Refusal[]): LinkResult => {
+  const said = refusedSettings(why)
+  return { ok: false, error: said.ok ? 'failed' : said.error }
 }
+
+/** Chooses whose installed devices get the venue's alerts. */
+export const setRecipientsAction = action(
+  {
+    permission: 'venue.alerts',
+    input: SetRecipients,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> =>
+    inSettingsScope(input.venueId, async (scope) => {
+      const result = await runSettingsCommand(scope, {
+        type: 'settings.alerts_set',
+        changes: { alertRecipientUserIds: input.userIds },
+      })
+      if (result.ok) revalidateVenueScreens(scope.venueId)
+      return result
+    }),
+)
 
 /** The venue forgets its Telegram group (the bot stays in it until someone removes it there). */
-export async function unlinkGroupAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnVenue.safeParse(input)
-  if (!parsed.success) return INVALID
-  return inSettingsScope(parsed.data.venueId, async (scope) => {
-    const result = await runSettingsCommand(scope, {
-      type: 'settings.alerts_set',
-      changes: { telegramChatId: null },
-    })
-    if (result.ok) revalidateVenueScreens(scope.venueId)
-    return result
-  })
-}
+export const unlinkGroupAction = action(
+  {
+    permission: 'venue.telegram',
+    input: OnVenue,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> =>
+    inSettingsScope(input.venueId, async (scope) => {
+      const result = await runSettingsCommand(scope, {
+        type: 'settings.alerts_set',
+        changes: { telegramChatId: null },
+      })
+      if (result.ok) revalidateVenueScreens(scope.venueId)
+      return result
+    }),
+)
 
 /** A person's Telegram is unlinked: they can no longer press Done in the group. */
-export async function unlinkPersonAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnPerson.safeParse(input)
-  if (!parsed.success) return INVALID
-  return inSettingsScope(parsed.data.venueId, async (scope) => {
-    const result = await runSettingsCommand(scope, {
-      type: 'staff.link_telegram',
-      staffMemberId: parsed.data.staffMemberId,
-      telegramUserId: null,
-    })
-    if (result.ok) revalidateVenueScreens(scope.venueId)
-    return result
-  })
-}
+export const unlinkPersonAction = action(
+  {
+    permission: 'people.edit',
+    input: OnPerson,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> =>
+    inSettingsScope(input.venueId, async (scope) => {
+      const result = await runSettingsCommand(scope, {
+        type: 'staff.link_telegram',
+        staffMemberId: input.staffMemberId,
+        telegramUserId: null,
+      })
+      if (result.ok) revalidateVenueScreens(scope.venueId)
+      return result
+    }),
+)
 
 /** Asks the worker for something Telegram: a link to open, or the test message. */
 async function ask(
@@ -109,30 +135,45 @@ async function ask(
 }
 
 /** The link that adds the bot to the venue's Telegram group (`t.me/<bot>?startgroup=…`). */
-export async function linkGroupAction(input: unknown): Promise<LinkResult> {
-  const parsed = OnVenue.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const result = await ask(parsed.data.venueId, { action: 'link_group' })
-  return linkOf(result, false)
-}
+export const linkGroupAction = action(
+  {
+    permission: 'venue.telegram',
+    input: OnVenue,
+    venue: (input) => input.venueId,
+    refused: refusedLink,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<LinkResult> =>
+    linkOf(await ask(input.venueId, { action: 'link_group' }), false),
+)
 
 /** The link a person opens on their phone to link their Telegram (`t.me/<bot>?start=…`). */
-export async function linkPersonAction(input: unknown): Promise<LinkResult> {
-  const parsed = OnPerson.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const result = await ask(parsed.data.venueId, {
-    action: 'link_person',
-    staffMemberId: parsed.data.staffMemberId,
-  })
-  return linkOf(result, true)
-}
+export const linkPersonAction = action(
+  {
+    permission: 'venue.telegram',
+    input: OnPerson,
+    venue: (input) => input.venueId,
+    refused: refusedLink,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<LinkResult> =>
+    linkOf(
+      await ask(input.venueId, { action: 'link_person', staffMemberId: input.staffMemberId }),
+      true,
+    ),
+)
 
 /** Sends the test message to the linked group. */
-export async function testTelegramAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnVenue.safeParse(input)
-  if (!parsed.success) return INVALID
-  return ask(parsed.data.venueId, { action: 'test' })
-}
+export const testTelegramAction = action(
+  {
+    permission: 'venue.telegram',
+    input: OnVenue,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => ask(input.venueId, { action: 'test' }),
+)
 
 async function linkOf(
   result: SettingsResult<{ url?: string; expiresAt?: string }>,

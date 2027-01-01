@@ -2,9 +2,9 @@
 
 // Adding a venue to the organisation (CF-01, D64; two steps since D85): the first production path
 // that creates one. A server action in the shape of the composer's (../composer/actions.ts): Zod
-// first, then `requireTenant()` (the tenant is the person's organisation, never the request's),
-// then the role (owners and admins), then whether this sign-in is a shared tablet, which never
-// runs these (RR-84), then core's writers (rule 1: no SQL here). The source is fixed here for good
+// Every action here is made with `action()`: Zod first, then the person's organisation (never the
+// request's), then the one permission the action names, which a shared tablet never holds for
+// these (RR-84), then core's writers (rule 1: no SQL here). The source is fixed here for good
 // (D87): a connected POS instance and one of its venues, or by hand.
 //   - From a POS nothing is typed: the name is the POS venue's, the address is made from it
 //     (`addVenueFromTillVenue` makes the venue, its menu and the link in one transaction), the
@@ -45,6 +45,7 @@ import { withTenant } from '@restro/db'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { suggestSlug } from '@/lib/slug'
+import { action, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from './db'
@@ -53,15 +54,11 @@ import {
   OTHER_ORGANIZATION,
   type OtherOrganization,
 } from './drawn-organization'
-import { signInTooOld } from './fresh-sign-in'
 import { enqueueJob } from './jobs'
 import { logError, logInfo } from './log'
 import { organizationAuthorityOf, placeAuthorityOf, refusedPermission } from './menu-authority'
 import { menuOfVenue } from './publish/load'
 import { personRecord } from './restro-record'
-import { canDeleteVenue, canManageIntegration } from './roles'
-import { requireTenant } from './session'
-import { onSharedDevice } from './staff/shared-device'
 import { getVenueInAnyState, listNewVenueSources, loadTillVenueToAdd } from './venues'
 import {
   type CreateVenueResult,
@@ -114,6 +111,24 @@ const CreateVenueInput = z
   )
 
 type CreateVenueData = z.output<typeof CreateVenueInput>
+
+/** What stands between a person and a change here, as the dialogs word it. */
+const refusedFor = (why: readonly Refusal[]) => {
+  if (why.includes('failed')) return { ok: false, error: 'failed' } as const
+  if (why.includes('invalid') || why.includes('other_organization')) {
+    return { ok: false, error: 'invalid' } as const
+  }
+  const permitted = !why.includes('not_allowed') && !why.includes('own_sign_in_required')
+  if (permitted && why.includes('sign_in_again')) {
+    return { ok: false, error: 'sign_in_again' } as const
+  }
+  // A venue that is not this organisation's looks like one that does not exist.
+  if (permitted && why.includes('venue_missing')) return { ok: false, error: 'invalid' } as const
+  return { ok: false, error: 'not_allowed' } as const
+}
+
+/** The dialog's list is the person's organisation's; it says which one it was opened in. */
+const NewVenueSourcesInput = z.strictObject({ organizationId: DrawnOrganizationId })
 
 /** Another address name to try when the one made from a POS venue's name is taken (-2, -3, …). */
 const MAX_ADDRESS_ATTEMPTS = 20
@@ -215,65 +230,81 @@ async function createFromTillVenue(
 /**
  * Creates a venue and its (empty) menu for the signed-in person's organisation, from a connected
  * POS instance's venue or by hand (D85), and answers with the venue's id; the dialog then opens
- * it. Only owners and admins. A venue made from a POS takes no name, address name or languages:
+ * it. Asks `venues.create`. A venue made from a POS takes no name, address name or languages:
  * sending them is refused.
  */
-export async function createVenueAction(
-  input: unknown,
-): Promise<CreateVenueResult | OtherOrganization> {
-  const parsed = CreateVenueInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    if (parsed.data.organizationId !== organization.id) return OTHER_ORGANIZATION
-    if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
+export const createVenueAction = action(
+  {
+    permission: 'venues.create',
+    input: CreateVenueInput,
+    organization: (input) => input.organizationId,
+    refused: (why) =>
+      why.includes('other_organization')
+        ? OTHER_ORGANIZATION
+        : (refusedFor(why) as CreateVenueResult),
+    event: 'venue_create_failed',
+  },
+  async ({
+    input: data,
+    person: { organization, user, sessionId, signedInAt },
+  }): Promise<CreateVenueResult | OtherOrganization> => {
+    try {
+      const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+      const { trace } = await personRecord(signIn)
+      const authority = await organizationAuthorityOf({ ...signIn, signedInAt })
+      const { source } = data
+      const created =
+        source.kind === 'instance'
+          ? await createFromTillVenue(authority, source, trace)
+          : await createByHand(authority, data, trace)
+      if (created.ok) revalidatePath('/venues')
+      return created
+    } catch (error) {
+      // redirect() and notFound() are control flow, not failures.
+      if (error instanceof Error && 'digest' in error) throw error
+      if (error instanceof ProvisionError) {
+        if (error.code === 'invalid_input') return { ok: false, error: 'invalid' }
+        if (error.code === 'slug_taken') return { ok: false, error: 'taken' }
+      }
+      if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
+      logError('venue_create_failed', error)
+      return { ok: false, error: 'failed' }
     }
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
-    const { trace } = await personRecord(signIn)
-    const authority = await organizationAuthorityOf({ ...signIn, signedInAt })
-    const { source } = parsed.data
-    const created =
-      source.kind === 'instance'
-        ? await createFromTillVenue(authority, source, trace)
-        : await createByHand(authority, parsed.data, trace)
-    if (created.ok) revalidatePath('/venues')
-    return created
-  } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
-    if (error instanceof ProvisionError) {
-      if (error.code === 'invalid_input') return { ok: false, error: 'invalid' }
-      if (error.code === 'slug_taken') return { ok: false, error: 'taken' }
-    }
-    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
-    logError('venue_create_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)
 
 /**
  * What the New venue dialog lists when it opens (D85): the organisation's active POS instances
- * with their venues, and the organisation's address name for the preview. Only owners and
- * admins, who are the ones who can create a venue.
+ * with their venues, and the organisation's address name for the preview. Asks
+ * `venues.create`, as creating one does.
  */
-export async function loadNewVenueSourcesAction(): Promise<NewVenueSourcesResult> {
-  try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId, signedInAt }
-    if (await onSharedDevice(signIn)) return { ok: false, error: 'not_allowed' }
-    const can = await toAddVenues(await organizationAuthorityOf(signIn))
-    if (can === null) return { ok: false, error: 'not_allowed' }
-    return { ok: true, sources: await listNewVenueSources(getPool(), can) }
-  } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('venue_sources_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+export const loadNewVenueSourcesAction = action(
+  {
+    permission: 'venues.create',
+    input: NewVenueSourcesInput,
+    organization: (input) => input.organizationId,
+    refused: (why) =>
+      why.includes('other_organization')
+        ? OTHER_ORGANIZATION
+        : (refusedFor(why) as NewVenueSourcesResult),
+    event: 'venue_sources_failed',
+  },
+  async ({
+    person: { organization, user, sessionId, signedInAt },
+  }): Promise<NewVenueSourcesResult> => {
+    try {
+      const signIn = { tenantId: organization.id, userId: user.id, sessionId, signedInAt }
+      const can = await toAddVenues(await organizationAuthorityOf(signIn))
+      if (can === null) return { ok: false, error: 'not_allowed' }
+      return { ok: true, sources: await listNewVenueSources(getPool(), can) }
+    } catch (error) {
+      // redirect() and notFound() are control flow, not failures.
+      if (error instanceof Error && 'digest' in error) throw error
+      logError('venue_sources_failed', error)
+      return { ok: false, error: 'failed' }
+    }
+  },
+)
 
 const RenameVenueSlugInput = z.strictObject({
   venueId: idSchema('vn'),
@@ -281,7 +312,7 @@ const RenameVenueSlugInput = z.strictObject({
 })
 
 /**
- * Changes the readable part of a venue's public address (D68). Owners and admins only. The public
+ * Changes the readable part of a venue's public address (D68). Asks `venue.name`. The public
  * code stays, so old links, printed codes and shared addresses keep opening the menu; the guest
  * page shows the new slug once the published files carry it. The files are brought up to date by
  * the worker: the venue index `v/<code>.json` (`publish-files`, only if something is published)
@@ -289,73 +320,76 @@ const RenameVenueSlugInput = z.strictObject({
  * failed rename: it is saved, the answer says `filesQueued: false`, and the next publish repairs
  * the index.
  */
-export async function renameVenueSlugAction(input: unknown): Promise<RenameVenueSlugResult> {
-  const parsed = RenameVenueSlugInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId, slug } = parsed.data
-  try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
-    }
-    if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
-    const pool = getPool()
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
-    const { trace } = await personRecord(signIn)
-    const renamed = await renameVenueSlug(
-      pool,
-      await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
-      venueId,
-      slug,
-      trace,
-    )
-
-    let filesQueued = true
+export const renameVenueSlugAction = action(
+  {
+    permission: 'venue.name',
+    input: RenameVenueSlugInput,
+    venue: (input) => input.venueId,
+    refused: (why) => refusedFor(why) as RenameVenueSlugResult,
+    event: 'venue_slug_rename_failed',
+  },
+  async ({
+    input: { venueId, slug },
+    person: { organization, user, sessionId, signedInAt },
+  }): Promise<RenameVenueSlugResult> => {
     try {
-      const tenantId = organization.id as TenantId
-      const menuId = await menuOfVenue(pool, organization.id, venueId)
-      if (menuId !== null) {
-        await enqueueJob(JOB_NAMES.publishFiles, { tenantId, menuId, venueId })
-      }
-      await enqueueJob(JOB_NAMES.publishTableTokens, {
-        tenantId,
-        venueId: venueId as VenueId,
-        retired: [],
-      })
-    } catch (error) {
-      logError('venue_slug_files_not_queued', error)
-      filesQueued = false
-    }
+      const pool = getPool()
+      const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+      const { trace } = await personRecord(signIn)
+      const renamed = await renameVenueSlug(
+        pool,
+        await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
+        venueId,
+        slug,
+        trace,
+      )
 
-    revalidatePath('/venues')
-    revalidateVenueScreens(venueId)
-    return {
-      ok: true,
-      slug: renamed.slug,
-      path: menuPath({ slug: renamed.slug, publicId: renamed.publicId }),
-      filesQueued,
-    }
-  } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
-    if (error instanceof ProvisionError) {
-      // Not one of this organisation's venues looks the same as one that does not exist.
-      if (error.code === 'invalid_input' || error.code === 'venue_missing') {
-        return { ok: false, error: 'invalid' }
+      let filesQueued = true
+      try {
+        const tenantId = organization.id as TenantId
+        const menuId = await menuOfVenue(pool, organization.id, venueId)
+        if (menuId !== null) {
+          await enqueueJob(JOB_NAMES.publishFiles, { tenantId, menuId, venueId })
+        }
+        await enqueueJob(JOB_NAMES.publishTableTokens, {
+          tenantId,
+          venueId: venueId as VenueId,
+          retired: [],
+        })
+      } catch (error) {
+        logError('venue_slug_files_not_queued', error)
+        filesQueued = false
       }
-      if (error.code === 'slug_taken') return { ok: false, error: 'taken' }
+
+      revalidatePath('/venues')
+      revalidateVenueScreens(venueId)
+      return {
+        ok: true,
+        slug: renamed.slug,
+        path: menuPath({ slug: renamed.slug, publicId: renamed.publicId }),
+        filesQueued,
+      }
+    } catch (error) {
+      // redirect() and notFound() are control flow, not failures.
+      if (error instanceof Error && 'digest' in error) throw error
+      if (error instanceof ProvisionError) {
+        // Not one of this organisation's venues looks the same as one that does not exist.
+        if (error.code === 'invalid_input' || error.code === 'venue_missing') {
+          return { ok: false, error: 'invalid' }
+        }
+        if (error.code === 'slug_taken') return { ok: false, error: 'taken' }
+      }
+      if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
+      logError('venue_slug_rename_failed', error)
+      return { ok: false, error: 'failed' }
     }
-    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
-    logError('venue_slug_rename_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)
 
 // --- rename, delete, restore (CF-18, D76) ----------------------------------------------------
 //
-// The same shape as the actions above: Zod first, then `requireTenant()` (the tenant is the
-// person's organisation, never the request's), then the role, then core's writer. The venue checks
+// Made as the actions above are: Zod first, then the person's organisation, never the request's.
+// then the action's permission, then core's writer. The venue checks
 // live in core (`lockLiveVenue`) and in the worker's jobs; the sign-in gate (`proxy.ts`) stays a
 // cookie check. All three revalidate the layout, so the sidebar follows at once.
 
@@ -365,46 +399,49 @@ const RenameVenueInput = z.strictObject({
 })
 
 /**
- * Changes a venue's name. Owners and admins. The name reaches guests with the next publish, so
+ * Changes a venue's name (`venue.name`). The name reaches guests with the next publish, so
  * nothing is queued here.
  */
-export async function renameVenueAction(input: unknown): Promise<RenameVenueResult> {
-  const parsed = RenameVenueInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId, name } = parsed.data
-  try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
-    }
-    if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
-    const { trace } = await personRecord(signIn)
-    const renamed = await renameVenue(
-      getPool(),
-      await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
-      venueId,
-      name,
-      trace,
-    )
-    revalidatePath('/', 'layout')
-    return { ok: true, name: renamed.name, changed: renamed.changed }
-  } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
-    if (error instanceof ProvisionError) {
-      if (error.code === 'venue_archived') return { ok: false, error: 'venue_archived' }
-      // Not one of this organisation's venues looks the same as one that does not exist.
-      if (error.code === 'invalid_input' || error.code === 'venue_missing') {
-        return { ok: false, error: 'invalid' }
+export const renameVenueAction = action(
+  {
+    permission: 'venue.name',
+    input: RenameVenueInput,
+    venue: (input) => input.venueId,
+    refused: (why) => refusedFor(why) as RenameVenueResult,
+    event: 'venue_rename_failed',
+  },
+  async ({
+    input: { venueId, name },
+    person: { organization, user, sessionId, signedInAt },
+  }): Promise<RenameVenueResult> => {
+    try {
+      const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+      const { trace } = await personRecord(signIn)
+      const renamed = await renameVenue(
+        getPool(),
+        await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
+        venueId,
+        name,
+        trace,
+      )
+      revalidatePath('/', 'layout')
+      return { ok: true, name: renamed.name, changed: renamed.changed }
+    } catch (error) {
+      // redirect() and notFound() are control flow, not failures.
+      if (error instanceof Error && 'digest' in error) throw error
+      if (error instanceof ProvisionError) {
+        if (error.code === 'venue_archived') return { ok: false, error: 'venue_archived' }
+        // Not one of this organisation's venues looks the same as one that does not exist.
+        if (error.code === 'invalid_input' || error.code === 'venue_missing') {
+          return { ok: false, error: 'invalid' }
+        }
       }
+      if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
+      logError('venue_rename_failed', error)
+      return { ok: false, error: 'failed' }
     }
-    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
-    logError('venue_rename_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)
 
 const DeleteVenueInput = z.strictObject({
   venueId: idSchema('vn'),
@@ -413,7 +450,7 @@ const DeleteVenueInput = z.strictObject({
 })
 
 /**
- * Deletes a venue: it is archived, nothing is erased (D76). Owners only, and the server itself
+ * Deletes a venue: it is archived, nothing is erased (D76). Asks `owner.venue_delete`, and the server itself
  * checks that `confirmName` (trimmed) is the venue's name, whatever the dialog did. After the
  * commit the worker is asked to take the venue's guest files out: the venue index (publish-files),
  * the table files (publish-table-tokens, with the codes the deletion reported, since the till
@@ -422,193 +459,211 @@ const DeleteVenueInput = z.strictObject({
  * venue is deleted all the same, and the worker's withdraw run (publish-withdraw-tick, at its
  * start and every hour) takes the files out instead (#819).
  */
-export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResult> {
-  const parsed = DeleteVenueInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId, confirmName } = parsed.data
-  try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    if (!canDeleteVenue(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
-    }
-    if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
-    const pool = getPool()
-    const venue = await getVenueInAnyState(organization.id, venueId)
-    if (venue === null) return { ok: false, error: 'invalid' }
-    if (venue.archivedAt !== null) return { ok: false, error: 'venue_archived' }
-    if (confirmName.trim() !== venue.name) return { ok: false, error: 'name_mismatch' }
-
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
-    const { actor, trace } = await personRecord(signIn)
-    const archived = await archiveVenue(
-      pool,
-      await organizationAuthorityOf({ ...signIn, signedInAt }),
-      venueId,
-      { openCardPayment },
-      trace,
-    )
-    // A deleted venue's Log can no longer be opened, so the server's log says who did it too.
-    if (actor.startsWith('operator:')) {
-      logInfo('venue_delete_by_restro_team', { actor, tenantId: organization.id, venueId })
-    }
-
-    let filesQueued = true
+export const deleteVenueAction = action(
+  {
+    permission: 'owner.venue_delete',
+    input: DeleteVenueInput,
+    refused: (why) => refusedFor(why) as DeleteVenueResult,
+    event: 'venue_delete_failed',
+  },
+  async ({
+    input: { venueId, confirmName },
+    person: { organization, user, sessionId, signedInAt },
+  }): Promise<DeleteVenueResult> => {
     try {
-      const tenantId = organization.id as TenantId
-      const menuId = await menuOfVenue(pool, organization.id, venueId)
-      if (menuId !== null) {
-        await enqueueJob(JOB_NAMES.publishFiles, { tenantId, menuId, venueId: venueId as VenueId })
-      }
-      // The codes go in batches the job accepts; at least one job, so the venue's own state is
-      // looked at even when it had no table codes.
-      const tokens = [...archived.tableTokens]
-      do {
-        await enqueueJob(JOB_NAMES.publishTableTokens, {
-          tenantId,
-          venueId: venueId as VenueId,
-          retired: tokens.splice(0, MAX_RETIRED_TOKENS),
-        })
-      } while (tokens.length > 0)
-      await enqueueJob(JOB_NAMES.publishSongQueue, { tenantId, venueId: venueId as VenueId })
-    } catch (error) {
-      logError('venue_delete_files_not_queued', error)
-      filesQueued = false
-    }
+      const pool = getPool()
+      const venue = await getVenueInAnyState(organization.id, venueId)
+      if (venue === null) return { ok: false, error: 'invalid' }
+      if (venue.archivedAt !== null) return { ok: false, error: 'venue_archived' }
+      if (confirmName.trim() !== venue.name) return { ok: false, error: 'name_mismatch' }
 
-    revalidatePath('/', 'layout')
-    return { ok: true, filesQueued }
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    if (error instanceof CardPaymentOpenError) {
-      return { ok: false, error: 'card_payment_open', open: error.open }
-    }
-    if (error instanceof ProvisionError) {
-      if (error.code === 'venue_archived') return { ok: false, error: 'venue_archived' }
-      if (error.code === 'invalid_input' || error.code === 'venue_missing') {
-        return { ok: false, error: 'invalid' }
+      const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+      const { actor, trace } = await personRecord(signIn)
+      const archived = await archiveVenue(
+        pool,
+        await organizationAuthorityOf({ ...signIn, signedInAt }),
+        venueId,
+        { openCardPayment },
+        trace,
+      )
+      // A deleted venue's Log can no longer be opened, so the server's log says who did it too.
+      if (actor.startsWith('operator:')) {
+        logInfo('venue_delete_by_restro_team', { actor, tenantId: organization.id, venueId })
       }
+
+      let filesQueued = true
+      try {
+        const tenantId = organization.id as TenantId
+        const menuId = await menuOfVenue(pool, organization.id, venueId)
+        if (menuId !== null) {
+          await enqueueJob(JOB_NAMES.publishFiles, {
+            tenantId,
+            menuId,
+            venueId: venueId as VenueId,
+          })
+        }
+        // The codes go in batches the job accepts; at least one job, so the venue's own state is
+        // looked at even when it had no table codes.
+        const tokens = [...archived.tableTokens]
+        do {
+          await enqueueJob(JOB_NAMES.publishTableTokens, {
+            tenantId,
+            venueId: venueId as VenueId,
+            retired: tokens.splice(0, MAX_RETIRED_TOKENS),
+          })
+        } while (tokens.length > 0)
+        await enqueueJob(JOB_NAMES.publishSongQueue, { tenantId, venueId: venueId as VenueId })
+      } catch (error) {
+        logError('venue_delete_files_not_queued', error)
+        filesQueued = false
+      }
+
+      revalidatePath('/', 'layout')
+      return { ok: true, filesQueued }
+    } catch (error) {
+      if (error instanceof Error && 'digest' in error) throw error
+      if (error instanceof CardPaymentOpenError) {
+        return { ok: false, error: 'card_payment_open', open: error.open }
+      }
+      if (error instanceof ProvisionError) {
+        if (error.code === 'venue_archived') return { ok: false, error: 'venue_archived' }
+        if (error.code === 'invalid_input' || error.code === 'venue_missing') {
+          return { ok: false, error: 'invalid' }
+        }
+      }
+      if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
+      logError('venue_delete_failed', error)
+      return { ok: false, error: 'failed' }
     }
-    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
-    logError('venue_delete_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)
 
 const RestoreVenueInput = z.strictObject({ venueId: idSchema('vn') })
 
 /**
- * Brings a deleted venue back. Owners only. It comes back unpublished (D86), with the till venue
+ * Brings a deleted venue back (`owner.venue_delete`). It comes back unpublished (D86), with the till venue
  * it served linked again when that is still free (adjustments V1; `till_taken` names the venue
  * that holds it now, and nothing changes); its public code and table codes are the ones it had,
  * and the publish brings them back to guests, so no file job is queued here.
  */
-export async function restoreVenueAction(input: unknown): Promise<RestoreVenueResult> {
-  const parsed = RestoreVenueInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId } = parsed.data
-  try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    if (!canDeleteVenue(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
-    }
-    const venue = await getVenueInAnyState(organization.id, venueId)
-    if (venue === null) return { ok: false, error: 'invalid' }
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
-    const { trace } = await personRecord(signIn)
-    const restored = await restoreVenue(
-      getPool(),
-      await organizationAuthorityOf({ ...signIn, signedInAt }),
-      venueId,
-      trace,
-    )
+export const restoreVenueAction = action(
+  {
+    permission: 'owner.venue_delete',
+    // Asks less than deleting: nothing is lost by it.
+    act: 'venue.restore',
+    input: RestoreVenueInput,
+    refused: (why) => refusedFor(why) as RestoreVenueResult,
+    event: 'venue_restore_failed',
+  },
+  async ({
+    input: { venueId },
+    person: { organization, user, sessionId, signedInAt },
+  }): Promise<RestoreVenueResult> => {
+    try {
+      const venue = await getVenueInAnyState(organization.id, venueId)
+      if (venue === null) return { ok: false, error: 'invalid' }
+      const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+      const { trace } = await personRecord(signIn)
+      const restored = await restoreVenue(
+        getPool(),
+        await organizationAuthorityOf({ ...signIn, signedInAt }),
+        venueId,
+        trace,
+      )
 
-    revalidatePath('/', 'layout')
-    return { ok: true, name: venue.name, relinked: restored.relinked }
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    if (error instanceof ProvisionError) {
-      if (error.code === 'invalid_input' || error.code === 'venue_missing') {
-        return { ok: false, error: 'invalid' }
+      revalidatePath('/', 'layout')
+      return { ok: true, name: venue.name, relinked: restored.relinked }
+    } catch (error) {
+      if (error instanceof Error && 'digest' in error) throw error
+      if (error instanceof ProvisionError) {
+        if (error.code === 'invalid_input' || error.code === 'venue_missing') {
+          return { ok: false, error: 'invalid' }
+        }
+        if (error.code === 'till_taken') {
+          return { ok: false, error: 'till_taken', holder: error.details.holder ?? '' }
+        }
       }
-      if (error.code === 'till_taken') {
-        return { ok: false, error: 'till_taken', holder: error.details.holder ?? '' }
-      }
+      if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
+      logError('venue_restore_failed', error)
+      return { ok: false, error: 'failed' }
     }
-    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
-    logError('venue_restore_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)
 
 const UnpublishVenueInput = z.strictObject({ venueId: idSchema('vn') })
 
 /**
- * Takes a venue off guests' phones (D86: back to Draft). Owners and admins only. Nothing is
+ * Takes a venue off guests' phones (D86: back to Draft). Asks `venue.offline`. Nothing is
  * deleted: the next publish of any of its menus brings it back. The worker withdraws its guest
  * files: the venue index and its place in the organisation's index (`publish-files`, for its
  * live menu) and the table files (`publish-table-tokens`).
  */
-export async function unpublishVenueAction(input: unknown): Promise<UnpublishVenueResult> {
-  const parsed = UnpublishVenueInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId } = parsed.data
-  try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
-    }
-    if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
-    const pool = getPool()
-    const venue = await getVenueInAnyState(organization.id, venueId)
-    if (venue === null) return { ok: false, error: 'invalid' }
-    if (venue.archivedAt !== null) return { ok: false, error: 'venue_archived' }
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
-    const { trace } = await personRecord(signIn)
-    const unpublished = await unpublishVenue(
-      pool,
-      await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
-      venueId,
-      trace,
-    )
-
-    let filesQueued = true
+export const unpublishVenueAction = action(
+  {
+    permission: 'venue.offline',
+    input: UnpublishVenueInput,
+    venue: (input) => input.venueId,
+    refused: (why) => refusedFor(why) as UnpublishVenueResult,
+    event: 'venue_unpublish_failed',
+  },
+  async ({
+    input: { venueId },
+    person: { organization, user, sessionId, signedInAt },
+  }): Promise<UnpublishVenueResult> => {
     try {
-      const tenantId = organization.id as TenantId
-      const menuId = await menuOfVenue(pool, organization.id, venueId)
-      if (menuId !== null) {
-        await enqueueJob(JOB_NAMES.publishFiles, { tenantId, menuId, venueId: venueId as VenueId })
-      } else {
-        await enqueueJob(JOB_NAMES.publishOrganizationIndex, { tenantId })
-      }
-      // The table files go too (D86): the job withdraws the codes the writer reported.
-      await enqueueJob(JOB_NAMES.publishTableTokens, {
-        tenantId,
-        venueId: venueId as VenueId,
-        retired: [...unpublished.tableTokens],
-      })
-    } catch (error) {
-      logError('venue_unpublish_files_not_queued', error)
-      filesQueued = false
-    }
+      const pool = getPool()
+      const venue = await getVenueInAnyState(organization.id, venueId)
+      if (venue === null) return { ok: false, error: 'invalid' }
+      if (venue.archivedAt !== null) return { ok: false, error: 'venue_archived' }
+      const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+      const { trace } = await personRecord(signIn)
+      const unpublished = await unpublishVenue(
+        pool,
+        await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
+        venueId,
+        trace,
+      )
 
-    revalidatePath('/', 'layout')
-    return { ok: true, name: venue.name, filesQueued }
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    if (error instanceof ProvisionError) {
-      if (error.code === 'venue_archived') return { ok: false, error: 'venue_archived' }
-      if (error.code === 'invalid_input' || error.code === 'venue_missing') {
-        return { ok: false, error: 'invalid' }
+      let filesQueued = true
+      try {
+        const tenantId = organization.id as TenantId
+        const menuId = await menuOfVenue(pool, organization.id, venueId)
+        if (menuId !== null) {
+          await enqueueJob(JOB_NAMES.publishFiles, {
+            tenantId,
+            menuId,
+            venueId: venueId as VenueId,
+          })
+        } else {
+          await enqueueJob(JOB_NAMES.publishOrganizationIndex, { tenantId })
+        }
+        // The table files go too (D86): the job withdraws the codes the writer reported.
+        await enqueueJob(JOB_NAMES.publishTableTokens, {
+          tenantId,
+          venueId: venueId as VenueId,
+          retired: [...unpublished.tableTokens],
+        })
+      } catch (error) {
+        logError('venue_unpublish_files_not_queued', error)
+        filesQueued = false
       }
+
+      revalidatePath('/', 'layout')
+      return { ok: true, name: venue.name, filesQueued }
+    } catch (error) {
+      if (error instanceof Error && 'digest' in error) throw error
+      if (error instanceof ProvisionError) {
+        if (error.code === 'venue_archived') return { ok: false, error: 'venue_archived' }
+        if (error.code === 'invalid_input' || error.code === 'venue_missing') {
+          return { ok: false, error: 'invalid' }
+        }
+      }
+      if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
+      logError('venue_unpublish_failed', error)
+      return { ok: false, error: 'failed' }
     }
-    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
-    logError('venue_unpublish_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)
 
 const PurgeVenueInput = z.strictObject({
   venueId: idSchema('vn'),
@@ -616,48 +671,54 @@ const PurgeVenueInput = z.strictObject({
 })
 
 /**
- * "Delete permanently" (D83): queues the purge of a venue that is in the bin, for an owner who
- * typed its name. The web app erases nothing itself (the app role cannot delete venue data);
+ * "Delete permanently" (D83): queues the purge of a venue that is in the bin, for somebody who
+ * holds `owner.venue_delete` and typed its name. The web app erases nothing itself (the app role cannot delete venue data);
  * the worker's purge job does, through its own role, and tombstones the public code and the
  * table tokens. Without this, the daily purge erases the venue 30 days after its deletion.
  *
  * A purge takes the venue's Log with it, so a line there would say nothing. When Restro's team asks
  * for one (D211), the server's own log keeps who, which organisation and which venue, as ids.
  */
-export async function purgeVenueAction(input: unknown): Promise<PurgeVenueResult> {
-  const parsed = PurgeVenueInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId, confirmName } = parsed.data
-  try {
-    const { organization, sessionId, signedInAt, user } = await requireTenant()
-    if (!canDeleteVenue(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
-    }
-    if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
-    const venue = await getVenueInAnyState(organization.id, venueId)
-    if (venue === null) return { ok: false, error: 'invalid' }
-    if (venue.archivedAt === null) return { ok: false, error: 'not_deleted' }
-    if (confirmName.trim() !== venue.name) return { ok: false, error: 'name_mismatch' }
-    const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
-    let queued = true
+export const purgeVenueAction = action(
+  {
+    permission: 'owner.venue_delete',
+    input: PurgeVenueInput,
+    refused: (why) => refusedFor(why) as PurgeVenueResult,
+    event: 'venue_purge_failed',
+  },
+  async ({
+    input: { venueId, confirmName },
+    person: { organization, user, sessionId },
+  }): Promise<PurgeVenueResult> => {
     try {
-      await enqueueJob(JOB_NAMES.purgeVenue, {
-        tenantId: organization.id as TenantId,
-        venueId: venueId as VenueId,
+      const venue = await getVenueInAnyState(organization.id, venueId)
+      if (venue === null) return { ok: false, error: 'invalid' }
+      if (venue.archivedAt === null) return { ok: false, error: 'not_deleted' }
+      if (confirmName.trim() !== venue.name) return { ok: false, error: 'name_mismatch' }
+      const { actor } = await personRecord({
+        tenantId: organization.id,
+        userId: user.id,
+        sessionId,
       })
-      if (actor.startsWith('operator:')) {
-        logInfo('venue_purge_by_restro_team', { actor, tenantId: organization.id, venueId })
+      let queued = true
+      try {
+        await enqueueJob(JOB_NAMES.purgeVenue, {
+          tenantId: organization.id as TenantId,
+          venueId: venueId as VenueId,
+        })
+        if (actor.startsWith('operator:')) {
+          logInfo('venue_purge_by_restro_team', { actor, tenantId: organization.id, venueId })
+        }
+      } catch (error) {
+        logError('venue_purge_not_queued', error)
+        queued = false
       }
+      revalidatePath('/', 'layout')
+      return { ok: true, name: venue.name, queued }
     } catch (error) {
-      logError('venue_purge_not_queued', error)
-      queued = false
+      if (error instanceof Error && 'digest' in error) throw error
+      logError('venue_purge_failed', error)
+      return { ok: false, error: 'failed' }
     }
-    revalidatePath('/', 'layout')
-    return { ok: true, name: venue.name, queued }
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('venue_purge_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)

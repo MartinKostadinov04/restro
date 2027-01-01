@@ -122,6 +122,8 @@ describe('the mark on a staff page', () => {
       venue,
       email: 'a@b.test',
       canUnlinkPerson: false,
+      canRecipients: false,
+      canTelegram: false,
       viewer,
     })) as ReactElement<{ mark: string | null }>
     expect(askedBefore('alerts')).toEqual({ tenantId: 'tn_1', venue, screen: 'alerts', viewer })

@@ -15,7 +15,7 @@ vi.mock('@/server/tables/actions', () => ({
   revealCodesAction: vi.fn().mockResolvedValue({ ok: true, codes: [] }),
 }))
 vi.mock('@/server/tables/tag-actions', () => ({}))
-vi.mock('@/server/settings/paying-actions', () => ({ savePayFirstAction: vi.fn() }))
+vi.mock('@/server/settings/paying-actions', () => ({ saveTablePayFirstAction: vi.fn() }))
 vi.mock('@/lib/auth-client', () => ({ authClient: { signIn: { email: vi.fn() } } }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('sonner', () => ({

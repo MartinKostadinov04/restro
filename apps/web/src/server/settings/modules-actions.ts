@@ -1,14 +1,13 @@
 'use server'
 
 // Venue › Settings › Modules (D155, #461; D210, #1026). Two actions, and who may ask each:
-//   - `switchModuleAction` switches one module on or off: the organisation's owner, and Restro's
-//     team, which carries the owner's role in the organisation it entered (`canSwitchModules`).
+//   - `switchModuleAction` switches one module on or off. It asks `venue.modules`.
 //   - `openModuleAction` gives the venue access to one module, or removes it: Restro's team only.
 //     It names `restro.module_open`, which no role of an organisation holds: it is read from the
 //     team's grant, never on a shared device.
-// Both check their input with Zod, take the organisation from the session and never from the
-// request (`requireTenant`), refuse a shared device, and want a sign-in made in the last 15 minutes
-// (D122 §7: `sign_in_again` otherwise). They write through core/apply (rule 1), whose writers merge
+// Both are made with `action()`: the input is checked with Zod, the organisation comes from the
+// session and never from the request, a shared device is refused, and the sign-in has to be of the
+// last 15 minutes (D122 §7: `sign_in_again` otherwise). They write through core/apply (rule 1), whose writers merge
 // the one module under the venue's lock and answer in the codes the card words.
 import { idSchema, VENUE_MODULES, type VenueModules } from '@restro/core'
 import { ModulesError, setModules, setOpenedModules } from '@restro/core/apply'
@@ -16,13 +15,9 @@ import { z } from 'zod'
 
 import { action, type Refusal } from '@/server/action'
 import { getPool } from '@/server/db'
-import { signInTooOld } from '@/server/fresh-sign-in'
 import { logError } from '@/server/log'
 import { placeAuthorityOf, refusedPermission } from '@/server/menu-authority'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
-import { canSwitchModules } from '@/server/roles'
-import { requireTenant } from '@/server/session'
-import { onSharedDevice } from '@/server/staff/shared-device'
 import { personRecord } from '../restro-record'
 
 import { queueIndexForModules } from './modules-index'
@@ -66,42 +61,7 @@ export type SwitchModuleResult = { readonly ok: true; readonly modules: VenueMod
 /** What the card's access button answers: the access now, or why nothing changed. */
 export type OpenModuleResult = { readonly ok: true; readonly opened: VenueModules } | Refused
 
-/** Switches one module of the venue on or off, leaving the others as they are. */
-export async function switchModuleAction(input: unknown): Promise<SwitchModuleResult> {
-  const parsed = SwitchInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId, module, on } = parsed.data
-  try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    if (!canSwitchModules(organization.role)) return { ok: false, error: 'forbidden' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'forbidden' }
-    }
-    if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
-    // Only the one module: the writer merges it with the row it locks, so two people switching
-    // different modules at once both keep their change.
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
-    const { trace } = await personRecord(signIn)
-    const submitted = { [module]: on }
-    const modules = await setModules(
-      getPool(),
-      await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
-      { venueId, modules: submitted },
-      trace,
-      songQueueFileOwed({ tenantId: organization.id, venueId }, submitted),
-    )
-    // Two files guests read follow song_requests, and no other module. The venue's song queue may
-    // hold guests' names, so its job was saved with the switch or neither was. The organisation
-    // index (#728) is only late when it cannot be queued: the answer does not change.
-    await queueIndexForModules(organization.id, submitted)
-    revalidateVenueScreens(venueId)
-    return { ok: true, modules }
-  } catch (error) {
-    return refusalOf(error)
-  }
-}
-
-function openRefused(why: readonly Refusal[]): Refused {
+function moduleRefused(why: readonly Refusal[]): Refused {
   if (why.includes('failed')) return { ok: false, error: 'failed' }
   if (why.includes('invalid')) return { ok: false, error: 'invalid' }
   // Whoever is not of the team hears only that, whatever else stands in the way.
@@ -113,6 +73,44 @@ function openRefused(why: readonly Refusal[]): Refused {
   return { ok: false, error: 'forbidden' }
 }
 
+/** Switches one module of the venue on or off, leaving the others as they are. */
+export const switchModuleAction = action(
+  {
+    permission: 'venue.modules',
+    input: SwitchInput,
+    venue: (input) => input.venueId,
+    refused: moduleRefused,
+    event: 'modules_action_failed',
+  },
+  async ({
+    input: { venueId, module, on },
+    person: { organization, user, sessionId, signedInAt },
+  }): Promise<SwitchModuleResult> => {
+    try {
+      // Only the one module: the writer merges it with the row it locks, so two people switching
+      // different modules at once both keep their change.
+      const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+      const { trace } = await personRecord(signIn)
+      const submitted = { [module]: on }
+      const modules = await setModules(
+        getPool(),
+        await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
+        { venueId, modules: submitted },
+        trace,
+        songQueueFileOwed({ tenantId: organization.id, venueId }, submitted),
+      )
+      // Two files guests read follow song_requests, and no other module. The venue's song queue may
+      // hold guests' names, so its job was saved with the switch or neither was. The organisation
+      // index (#728) is only late when it cannot be queued: the answer does not change.
+      await queueIndexForModules(organization.id, submitted)
+      revalidateVenueScreens(venueId)
+      return { ok: true, modules }
+    } catch (error) {
+      return refusalOf(error)
+    }
+  },
+)
+
 /**
  * Gives the venue access to one module, or removes it, leaving the others and every switch as they
  * are. Nothing a guest reads carries the access, so no file is written again.
@@ -122,7 +120,7 @@ export const openModuleAction = action(
     permission: 'restro.module_open',
     input: OpenInput,
     venue: (input) => input.venueId,
-    refused: openRefused,
+    refused: moduleRefused,
     event: 'modules_action_failed',
   },
   async ({

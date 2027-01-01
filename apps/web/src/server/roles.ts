@@ -16,37 +16,6 @@ export function canManageIntegration(role: string | null | undefined): boolean {
 }
 
 /**
- * True for an owner of the organisation: the only role that may delete a venue or restore a
- * deleted one (D76). An admin renames and manages, but deleting is the owner's decision.
- */
-export function canDeleteVenue(role: string | null | undefined): boolean {
-  if (typeof role !== 'string') return false
-  return role
-    .split(',')
-    .map((part) => part.trim().toLowerCase())
-    .some((part) => part === 'owner')
-}
-
-/**
- * True for an owner of the organisation: the only role that may change the organisation's name
- * and its address name (Settings › General, D91). Both reach every guest address, so it is the
- * owner's decision, like deleting a venue; admins and members see the values.
- */
-export function canManageOrganization(role: string | null | undefined): boolean {
-  return canDeleteVenue(role)
-}
-
-/**
- * True for an owner of the organisation: the only role that switches a venue's modules on and off
- * (D155, #461; D210), those the venue has access to. Restro's team works with this role in the
- * organisation it entered (D211), so it switches too; that it alone gives access is asked of the
- * session, never of a role. Admins and members read the switch.
- */
-export function canSwitchModules(role: string | null | undefined): boolean {
-  return canDeleteVenue(role)
-}
-
-/**
  * True for the roles that may edit the menu (Martin 11-06, RR-70): an owner or admin. Every write of
  * the composer, its tags and payment modes, the item sheet and a photo upload asks here first; a
  * plain member, whatever their role at a venue, reads the menu but changes nothing in it. The guest

@@ -64,8 +64,14 @@ export interface PayingView {
   readonly payingOn: boolean
   /** Why paying is paused on a lost account: "Reconnect" is offered. */
   readonly lostReason: 'access_removed' | 'account_closed' | 'account_restricted' | null
-  /** True when the signed-in person holds `settings.connect_payments`: otherwise read-only. */
+  /** Connect, disconnect and the owner's ticks (`account.connect`). */
   readonly canConnect: boolean
+  /** The smallest card payment (`account.minimum`). */
+  readonly canMinimum: boolean
+  /** The venue's legal details (`account.legal`). */
+  readonly canLegal: boolean
+  /** "Pay first" for the venue (`account.pay_first`). */
+  readonly canPayFirst: boolean
   /** The smallest card payment the owner chose (#104), minor units, or null for the provider's. */
   readonly minCardMinor: number | null
   /** The provider's smallest card payment in the venue's currency, minor units. */
@@ -130,6 +136,9 @@ export async function loadPayingView(input: {
   readonly can: Can<'account.see'>
   readonly venue: Venue
   readonly canConnect: boolean
+  readonly canMinimum: boolean
+  readonly canLegal: boolean
+  readonly canPayFirst: boolean
   readonly email: string
 }): Promise<PayingView> {
   const here = { tenantId: input.tenantId, venueId: input.venue.id }
@@ -160,6 +169,9 @@ export async function loadPayingView(input: {
     payingOn: readiness.on,
     lostReason: connection.state === 'lost_access' ? connection.checks.lostReason : null,
     canConnect: input.canConnect,
+    canMinimum: input.canMinimum,
+    canLegal: input.canLegal,
+    canPayFirst: input.canPayFirst,
     minCardMinor: readPayingSettings(input.venue.settings).minCardMinor,
     providerMinimumMinor: provider?.minimumMinor(currency) ?? 0,
     currency: input.venue.currency,

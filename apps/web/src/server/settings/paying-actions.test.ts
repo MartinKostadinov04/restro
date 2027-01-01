@@ -14,8 +14,14 @@ const mocks = vi.hoisted(() => ({
   enqueueJobIn: vi.fn(),
 }))
 
+// Who may ask is asked.test.ts's; here every call is let through to the scope.
+vi.mock('@/server/action', () => ({
+  action: (_spec: unknown, work: (allowed: { input: unknown }) => unknown) => (input: unknown) =>
+    work({ input }),
+}))
 vi.mock('./scope', () => ({
   INVALID: { ok: false, error: 'invalid' },
+  refusedSettings: () => ({ ok: false, error: 'not_allowed' }),
   inSettingsScope: async (_venueId: string, work: (scope: unknown) => Promise<unknown>) =>
     work({ tenantId: TENANT, venueId: VENUE, pool: {} }),
   runSettingsCommand: mocks.runSettingsCommand,
@@ -39,7 +45,7 @@ vi.mock('./paying-addresses', () => ({
   payingReturnAddress: vi.fn(),
 }))
 
-const { savePayingAction } = await import('./paying-actions')
+const { saveLegalDetailsAction, savePayingAction } = await import('./paying-actions')
 
 const LEGAL = {
   name: 'Нощен клуб ООД',
@@ -61,13 +67,13 @@ function optionsOfTheSave() {
   }
 }
 
-describe('savePayingAction (#1136)', () => {
+describe('the booking file after a save (#1136)', () => {
   for (const [what, legalDetails] of [
     ['saving', LEGAL],
     ['clearing', null],
   ] as const) {
     it(`queues the booking file when ${what} the legal details`, async () => {
-      const result = await savePayingAction({ venueId: VENUE, changes: { legalDetails } })
+      const result = await saveLegalDetailsAction({ venueId: VENUE, legalDetails })
       expect(result).toEqual({ ok: true })
       const queueJobs = optionsOfTheSave().service?.queueJobs
       expect(queueJobs).toBeTypeOf('function')
@@ -82,6 +88,6 @@ describe('savePayingAction (#1136)', () => {
 
   it('queues nothing for the smallest card payment alone', async () => {
     await savePayingAction({ venueId: VENUE, changes: { minCardMinor: 200 } })
-    expect(optionsOfTheSave().service).toBeUndefined()
+    expect(optionsOfTheSave()?.service).toBeUndefined()
   })
 })

@@ -744,6 +744,14 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) =>
       ordering.saveOrderingAction({ venueId: v.venues[0].id, changes: { locationCheck: false } }),
   },
+  {
+    action: 'saveHoursAction',
+    call: (v) =>
+      ordering.saveHoursAction({
+        venueId: v.venues[0].id,
+        changes: { closedDayHours: { mon: null } },
+      }),
+  },
   // Reservation settings (#325): B may not change a rule, a closed date or a spot's seats at A's
   // venue, and A's settings and spot must read exactly as they did.
   {
@@ -940,8 +948,20 @@ export const ATTACKS: readonly Attack[] = [
       paying.savePayingAction({ venueId: v.venues[0].id, changes: { minCardMinor: 100 } }),
   },
   {
+    action: 'saveLegalDetailsAction',
+    call: (v) => paying.saveLegalDetailsAction({ venueId: v.venues[0].id, legalDetails: null }),
+  },
+  {
     action: 'savePayFirstAction',
     call: (v) => paying.savePayFirstAction({ venueId: v.venues[0].id, change: { applies: true } }),
+  },
+  {
+    action: 'saveTablePayFirstAction',
+    call: (v) =>
+      paying.saveTablePayFirstAction({
+        venueId: v.venues[0].id,
+        change: { group: v.venues[0].area, value: true },
+      }),
   },
 
   // People, roles, devices.
@@ -1915,7 +1935,7 @@ export const ATTACKS: readonly Attack[] = [
   {
     action: 'loadNewVenueSourcesAction',
     ownOrganisation: true,
-    call: () => venues.loadNewVenueSourcesAction(),
+    call: () => venues.loadNewVenueSourcesAction({ organizationId: attackersOwn() }),
   },
   {
     action: 'renameVenueSlugAction',
@@ -2944,19 +2964,19 @@ export const MIXED: readonly Attack[] = [
     },
   },
   {
-    action: 'savePayFirstAction',
+    action: 'saveTablePayFirstAction',
     how: "the victim's table",
     call: (v, a) =>
-      paying.savePayFirstAction({
+      paying.saveTablePayFirstAction({
         venueId: a.venues[0].id,
         change: { table: v.venues[0].table, value: true },
       }),
   },
   {
-    action: 'savePayFirstAction',
+    action: 'saveTablePayFirstAction',
     how: "the victim's area",
     call: (v, a) =>
-      paying.savePayFirstAction({
+      paying.saveTablePayFirstAction({
         venueId: a.venues[0].id,
         change: { group: v.venues[0].area, value: true },
       }),

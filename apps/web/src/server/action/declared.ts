@@ -2,12 +2,14 @@
 // anybody may call it. Read, not run, so `made.test.ts` finds a door that says nothing without
 // loading the app. For tests only.
 import { posix } from 'node:path'
-import { isPermissionKey, type PermissionKey } from '@restro/core'
+import { ACTION_SIGN_IN, type ActionName, isPermissionKey, type PermissionKey } from '@restro/core'
 import ts from 'typescript'
 
 import { type Door, textOf } from '../access-record/doors'
 
-export type Says = { readonly permission: PermissionKey } | { readonly public: string }
+export type Says =
+  | { readonly permission: PermissionKey; readonly act?: ActionName }
+  | { readonly public: string }
 
 const WRAPPER = 'src/server/action'
 const MAKERS = ['action', 'route']
@@ -54,7 +56,16 @@ function saysIn(spec: ts.Expression | undefined): Says | null {
   }
   if (said.has('permission') === said.has('public')) return null
   const permission = said.get('permission')
-  if (permission && isPermissionKey(permission)) return { permission }
+  if (permission && isPermissionKey(permission)) {
+    if (!said.has('act')) return { permission }
+    // A named action is one of core's, and of this very permission.
+    const act = said.get('act')
+    return act &&
+      Object.hasOwn(ACTION_SIGN_IN, act) &&
+      ACTION_SIGN_IN[act as ActionName].key === permission
+      ? { permission, act: act as ActionName }
+      : null
+  }
   const reason = said.get('public')
   return reason?.trim() ? { public: reason } : null
 }

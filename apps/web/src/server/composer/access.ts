@@ -11,6 +11,7 @@ import { notFound } from 'next/navigation'
 import { cache } from 'react'
 
 import { getPool } from '../db'
+import type { ConnectionsProof } from '../integration/service'
 import type { SignInAt } from '../menu-authority'
 import { requireTenant } from '../session'
 import { type SignIn, signedInActor } from '../staff/acting'
@@ -96,16 +97,17 @@ export const organizationToShow = cache(
 )
 
 /** As `menuToShow`, for the organisation's POS connections. */
-export const connectionsToShow = cache(
-  async (): Promise<Can<'pos.edit'> | Can<'venue_pos.see'>> => {
-    const access = await accessToShow()
-    return (
-      access.check('pos.edit', { venueId: null }) ??
-      (await atSomeVenue(access, 'venue_pos.see')) ??
-      notFound()
-    )
-  },
-)
+export const connectionsToShow = cache(async (): Promise<ConnectionsProof> => {
+  const access = await accessToShow()
+  return (
+    access.check('pos.edit', { venueId: null }) ??
+    access.check('pos.connect', { venueId: null }) ??
+    access.check('pos.remove', { venueId: null }) ??
+    access.check('pos.sync_all', { venueId: null }) ??
+    (await atSomeVenue(access, 'venue_pos.see')) ??
+    notFound()
+  )
+})
 
 /** As `menuToShow`, for the POS a venue's menu comes from. */
 export const venuePosToShow = cache(

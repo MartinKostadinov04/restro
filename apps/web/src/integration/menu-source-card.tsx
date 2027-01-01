@@ -80,23 +80,25 @@ function SyncBlock({ venueId, view }: { venueId: string; view: LinkedMenuSource 
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className="flex flex-wrap items-center gap-3">
-        {/* Wider than a 320 px phone's column in Bulgarian: the label wraps, the page never scrolls. */}
-        <Button
-          type="button"
-          className="h-auto min-h-9 max-w-full shrink whitespace-normal phone:h-auto phone:min-h-11"
-          onClick={press}
-          disabled={!gate.enabled || pending}
-        >
-          <RefreshCwIcon aria-hidden className={pending ? 'animate-spin' : undefined} />
-          {pending ? t('starting') : t('button')}
-        </Button>
-        {!gate.enabled ? (
-          <p className="text-sm text-muted-foreground" data-testid="sync-blocked">
-            {t.rich(`blocked.${gate.reason}`, { source, link: integrationsLink })}
-          </p>
-        ) : null}
-      </div>
+      {view.canSync ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Wider than a 320 px phone's column in Bulgarian: the label wraps, the page never scrolls. */}
+          <Button
+            type="button"
+            className="h-auto min-h-9 max-w-full shrink whitespace-normal phone:h-auto phone:min-h-11"
+            onClick={press}
+            disabled={!gate.enabled || pending}
+          >
+            <RefreshCwIcon aria-hidden className={pending ? 'animate-spin' : undefined} />
+            {pending ? t('starting') : t('button')}
+          </Button>
+          {!gate.enabled ? (
+            <p className="text-sm text-muted-foreground" data-testid="sync-blocked">
+              {t.rich(`blocked.${gate.reason}`, { source, link: integrationsLink })}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       <p className="text-sm text-muted-foreground" data-testid="sync-last">
         {lastSynced ? t('lastSynced', { when: lastSynced }) : t('neverSynced')}
       </p>
@@ -154,7 +156,8 @@ function Source({ venueId, view }: { venueId: string; view: LinkedMenuSource }) 
   return (
     <div id="menu-source" data-testid="menu-source">
       <FormSection title={t('title')} description={t('description', { source: view.source })}>
-        {view.canManage ? null : (
+        {/* Only where the person can change nothing on this card. */}
+        {view.canManage || view.canSync ? null : (
           <p
             className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground"
             data-testid="read-only"

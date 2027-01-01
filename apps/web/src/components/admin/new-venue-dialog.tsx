@@ -92,15 +92,18 @@ function NewVenueForm({ onOpenChange, onCreated }: NewVenueDialogProps) {
   const [choice, setChoice] = useState<string | null>(null)
   const [step, setStep] = useState<'source' | 'details'>('source')
 
+  const drawn = useDrawnOrganization()
+
   // What step 1 lists is read from the server each time the dialog opens, so a connection made a
   // moment ago is there.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` re-runs the load on "Try again".
   useEffect(() => {
     let current = true
-    loadNewVenueSourcesAction()
+    loadNewVenueSourcesAction({ organizationId: drawn.id })
       .then((result) => {
         if (!current) return
-        if (result.ok) {
+        if (drawn.refused(result)) setState({ status: 'failed' })
+        else if (result.ok) {
           setState({ status: 'ready', sources: result.sources })
           // Without a POS instance that can take a new venue there is one way to make a venue: it
           // is already the choice (S7).

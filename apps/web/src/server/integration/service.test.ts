@@ -224,10 +224,17 @@ describe.skipIf(!hasDatabase)(
     })
 
     describe('before anything is chosen or connected', () => {
+      it.each(['pos.connect', 'pos.remove', 'pos.sync_all'] as const)(
+        'opens for somebody whose only POS permission is %s',
+        async (key) => {
+          const can = seedOrganizationCan(key, tenant)
+          expect((await loadIntegrationsView(orgScope(), can, services())).instances).toEqual([])
+        },
+      )
       it('shows the systems we support, none chosen, no instance, and whether the sync keys are set up', async () => {
         const view = await viewOf()
         expect(view).toEqual({
-          canManage: true,
+          may: { connect: true, edit: true, remove: true, syncAll: true },
           sealReady: true,
           systems: [{ kind: 'barsy', label: 'barsy', instances: 0 }],
           chosen: [],
@@ -252,8 +259,8 @@ describe.skipIf(!hasDatabase)(
               seedOrganizationCan('pos.edit', tenant),
               services(),
             )
-          ).canManage,
-        ).toBe(false)
+          ).may,
+        ).toEqual({ connect: false, edit: false, remove: false, syncAll: false })
       })
 
       it('a venue made by hand has no Menu source, and nothing to sync', async () => {
@@ -1097,6 +1104,7 @@ describe.skipIf(!hasDatabase)(
         expect(Object.keys(card).sort()).toEqual([
           'activeJob',
           'canManage',
+          'canSync',
           'connector',
           'gate',
           'heldSync',

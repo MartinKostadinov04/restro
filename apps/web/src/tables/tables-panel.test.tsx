@@ -48,7 +48,7 @@ vi.mock('@/server/tables/actions', () => ({
   setMenuRouteAction: vi.fn(),
   revealCodesAction: vi.fn(),
 }))
-vi.mock('@/server/settings/paying-actions', () => ({ savePayFirstAction: vi.fn() }))
+vi.mock('@/server/settings/paying-actions', () => ({ saveTablePayFirstAction: vi.fn() }))
 vi.mock('@/lib/auth-client', () => ({ authClient: { signIn: { email: vi.fn() } } }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('sonner', () => ({

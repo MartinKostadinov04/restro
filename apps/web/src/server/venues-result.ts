@@ -9,7 +9,7 @@ export const NEW_VENUE_TIMEZONE = 'Europe/Sofia'
 export const NEW_VENUE_CURRENCY = 'EUR'
 
 /**
- * - `not_allowed`: the person's role may not add a venue (owners and admins may);
+ * - `not_allowed`: the person's role doesn't include `venues.create`;
  * - `invalid`: the request is malformed or asks for something the rules forbid (also a POS
  *   instance, or a venue of it, that is not this organisation's or is not connected);
  * - `taken`: another venue of the organisation holds this address name (D84: one name per
@@ -57,7 +57,7 @@ export interface NewVenueSources {
 
 /**
  * The answer of `loadNewVenueSourcesAction`: `not_allowed` for a person who may not add a venue
- * (owners and admins may), `failed` when something broke on the server (logged there).
+ * (`venues.create`), `failed` when something broke on the server (logged there).
  */
 export type NewVenueSourcesResult =
   | { readonly ok: true; readonly sources: NewVenueSources }
@@ -79,7 +79,7 @@ export interface VenueCard {
 
 /**
  * What `renameVenueSlugAction` can refuse:
- * - `not_allowed`: only owners and admins change a venue's address;
+ * - `not_allowed`: the person's role doesn't include `venue.name`;
  * - `invalid`: the slug is not lower-case Latin letters, digits and single hyphens, or the venue
  *   is not one of this organisation's;
  * - `taken`: another venue of the organisation holds this address name (D84);
@@ -103,7 +103,7 @@ export type RenameVenueSlugResult =
 
 /**
  * What `renameVenueAction` can refuse:
- * - `not_allowed`: only owners and admins rename a venue;
+ * - `not_allowed`: the person's role doesn't include `venue.name`;
  * - `invalid`: the name is empty or over 120 characters, or the venue is not one of this
  *   organisation's;
  * - `venue_archived`: the venue was deleted (in another tab, say);
@@ -123,7 +123,7 @@ export type RenameVenueResult =
 
 /**
  * What `deleteVenueAction` can refuse:
- * - `not_allowed`: only owners delete a venue;
+ * - `not_allowed`: the person's role doesn't include `owner.venue_delete`;
  * - `invalid`: the request is malformed, or the venue is not one of this organisation's;
  * - `name_mismatch`: the name typed to confirm is not the venue's name (checked here as well as
  *   in the dialog);
@@ -158,7 +158,7 @@ export type DeleteVenueResult =
 
 /**
  * What `restoreVenueAction` can refuse:
- * - `not_allowed`: only owners restore a venue;
+ * - `not_allowed`: the person's role doesn't include `owner.venue_delete`;
  * - `invalid`: the request is malformed, or the venue is not one of this organisation's;
  * - `till_taken`: another venue serves the till venue this one had (adjustments V1); `holder`
  *   is that venue's name, and nothing changed;
@@ -177,7 +177,7 @@ export type RestoreVenueResult =
 
 /**
  * What `unpublishVenueAction` can refuse:
- * - `not_allowed`: only owners and admins unpublish a venue;
+ * - `not_allowed`: the person's role doesn't include `venue.offline`;
  * - `invalid`: the request is malformed, or the venue is not one of this organisation's;
  * - `venue_archived`: the venue is in the bin;
  * - `failed`: something broke on the server (logged there).
@@ -200,7 +200,7 @@ export type UnpublishVenueResult =
 
 /**
  * What `purgeVenueAction` ("Delete permanently", D83) can refuse:
- * - `not_allowed`: only owners erase a venue;
+ * - `not_allowed`: the person's role doesn't include `owner.venue_delete`;
  * - `invalid`: the request is malformed, or the venue is not one of this organisation's;
  * - `not_deleted`: the venue is not in the bin (delete it first);
  * - `name_mismatch`: the typed name is not the venue's;

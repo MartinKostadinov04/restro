@@ -53,6 +53,7 @@ export async function OrderingSection({
   return (
     <OrderingPanel
       view={view}
+      guestsEditable={canEditGuests}
       guests={
         <GuestFeaturesCard
           venueId={venue.id}
