@@ -19,7 +19,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: v
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
 const heading = (words: string, label: HeadingRow['label'] = {}): HeadingRow => ({
   ...{ words, posText: { bg_BG: words }, label },
-  ...{ open: ['en_US'], lacking: ['en_US'] },
+  ...{ open: ['en_US'], lacking: ['en_US'], guestsRead: { bg_BG: words, en_US: words } },
 })
 const BREAD = heading('Избери си хляб')
 const SAUCE = heading('Сос по избор', { en_US: 'Choose a sauce' })
@@ -89,7 +89,9 @@ describe('the headings', () => {
       <HeadingsSection
         venueId={VENUE}
         source="Sim POS"
-        headings={[{ ...row, open: ['bg_BG'], lacking: ['bg_BG'] }]}
+        headings={[
+          { ...row, open: ['bg_BG'], lacking: ['bg_BG'], guestsRead: { bg_BG: row.words } },
+        ]}
         locales={['bg_BG']}
         shownLocales={['bg_BG']}
         canMain
@@ -99,6 +101,13 @@ describe('the headings', () => {
     )
     await userEvent.setup().click(screen.getByTestId('heading-names'))
     expect((await screen.findByTestId('names-panel')).querySelector('input[lang=bg]')).toBeTruthy()
+  })
+
+  it('show in an empty field what guests see now, a name given by hand included', async () => {
+    const { user } = setup([{ ...BREAD, guestsRead: { bg_BG: 'Хляб', en_US: 'Хляб' } }])
+    await user.click(within(row(BREAD.words)).getByTestId('heading-names'))
+    const panel = await screen.findByTestId('names-panel')
+    expect(panel.querySelector('input[lang=en]')?.getAttribute('placeholder')).toBe('Хляб')
   })
 
   it('are not there at all while the POS sends none', () => {

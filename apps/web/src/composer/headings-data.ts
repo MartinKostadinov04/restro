@@ -11,6 +11,8 @@ import {
   type ResolvedMenu,
 } from '@restro/core'
 
+import { namedForGuests } from './name-hint'
+
 export interface HeadingRow {
   /** The heading as the POS writes it: what the translation is kept by. */
   readonly words: string
@@ -22,6 +24,11 @@ export interface HeadingRow {
   readonly open: readonly Locale[]
   /** Of those, the ones in which some group has no name of its own either. */
   readonly lacking: readonly Locale[]
+  /**
+   * What guests reading a language see while it has no translation. Where the groups differ, the
+   * POS's words while one of them still shows those.
+   */
+  readonly guestsRead: LocalizedText
 }
 
 /**
@@ -39,6 +46,7 @@ export function buildHeadingRows(
 ): HeadingRow[] {
   const labels = new Map(translations.map(({ words, label }) => [words, label]))
   const rows = new Map<string, HeadingRow>()
+  const [main] = locales
   for (const { doc, resolved } of menus) {
     const itemOf = new Map(doc.nodes.map(({ id, parentId }) => [id, parentId]))
     for (const [groupId, { words, text }] of posHeadings(doc)) {
@@ -46,14 +54,27 @@ export function buildHeadingRows(
       if (itemId == null || !listed.has(itemId)) continue
       const name = resolved.modifierGroups[groupId]?.fields.name?.value
       const row = rows.get(words)
+      const label = labels.get(words) ?? {}
+      const guestsRead = (locale: Locale): string => {
+        const before = row?.guestsRead[locale]
+        // A group with a name of its own in this language is not the one a translation is for.
+        if (before !== undefined && hasTextIn(name, locale)) return before
+        const others = { ...label, [locale]: '' }
+        const own = (name ?? {}) as LocalizedText
+        const read = namedForGuests(locale, main ?? locale, locales, own, others) ?? words
+        return before !== undefined && row?.lacking.includes(locale) && read !== words
+          ? before
+          : read
+      }
       const among = (before: readonly Locale[] | undefined, lacks: (locale: Locale) => boolean) =>
         locales.filter((locale) => before?.includes(locale) || lacks(locale))
       rows.set(words, {
         words,
         posText: { ...text, ...row?.posText },
-        label: labels.get(words) ?? {},
+        label,
         open: among(row?.open, (locale) => !hasTextIn(text, locale)),
         lacking: among(row?.lacking, (locale) => !hasTextIn(name, locale)),
+        guestsRead: Object.fromEntries(locales.map((locale) => [locale, guestsRead(locale)])),
       })
     }
   }

@@ -156,7 +156,7 @@ export function HeadingsSection({
           main={main}
           values={open.label}
           // What guests read where a field is empty.
-          posNames={Object.fromEntries(mine(open).map((language) => [language, open.words]))}
+          posNames={open.guestsRead}
           maxLength={MAX_HEADING_LENGTH}
           onClose={() => {
             setNaming(null)

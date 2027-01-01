@@ -65,6 +65,7 @@ describe('buildHeadingRows', () => {
         label: { en_US: 'Choose your bread' },
         open: ['en_US', 'de_DE'],
         lacking: ['en_US', 'de_DE'],
+        guestsRead: { bg_BG: BREAD.bg_BG, en_US: BREAD.bg_BG, de_DE: BREAD.bg_BG },
       },
     ])
   })
@@ -97,6 +98,20 @@ describe('buildHeadingRows', () => {
       LOCALES,
     )
     expect(both?.lacking).toEqual(['en_US', 'de_DE'])
+  })
+
+  it('says what guests read without a translation: a name given by hand, before the POS’s words', () => {
+    const byHand = { group: id('a'), item: id('1'), pos: BREAD, own: { bg_BG: 'Хляб' } }
+    const asSent = { group: id('b'), item: id('2'), pos: BREAD }
+    const listed = new Set([id('1'), id('2')])
+    const read = (...groups: (typeof byHand | typeof asSent)[]) =>
+      buildHeadingRows([menu(...groups)], [], listed, LOCALES)[0]?.guestsRead.en_US
+    expect(read(byHand)).toBe('Хляб')
+    expect([read(byHand, asSent), read(asSent, byHand)]).toEqual([BREAD.bg_BG, BREAD.bg_BG])
+    // One with an English name of its own reads that, whatever is translated here.
+    const inEnglish = { ...asSent, own: { en_US: 'Your bread' } }
+    expect(read(inEnglish)).toBe('Your bread')
+    expect([read(inEnglish, byHand), read(byHand, inEnglish)]).toEqual(['Хляб', 'Хляб'])
   })
 })
 
