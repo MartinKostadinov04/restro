@@ -13,8 +13,9 @@ import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
 import { newId } from '../ids'
 import { diffSnapshots } from '../snapshot/diff'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import { loadCurrentSnapshot, loadDraft, publishMenu } from './publish'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
@@ -84,11 +85,11 @@ describe.skipIf(!hasDatabase)('the draft of a menu (as the restro_app role)', ()
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-draft-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Draft test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Draft test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
       .id as `vn_${string}`
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`
         insert into restro.integrations (id, tenant_id, kind, host)
@@ -275,8 +276,8 @@ describe.skipIf(!hasDatabase)('the draft of a menu (as the restro_app role)', ()
   })
 
   it('refuses the way a publish does: no visible item, an unknown menu, another tenant', async () => {
-    const empty = await provisionVenue(app, tenant, { name: 'Empty', slug: testSlug('empty') })
-    const emptyMenu = await provisionMenu(app, tenant, empty.id)
+    const empty = await prepareVenue(app, tenant, { name: 'Empty', slug: testSlug('empty') })
+    const emptyMenu = await prepareMenu(app, tenant, empty.id)
     await expect(
       loadDraft(app, seedCan('publish.see', tenant, empty.id), emptyMenu.id),
     ).rejects.toMatchObject({ name: 'PublishError', code: 'no_visible_items' })

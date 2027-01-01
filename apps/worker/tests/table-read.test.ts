@@ -10,11 +10,10 @@ import { type IntegrationId, newId, type VenueId } from '@restro/core'
 import {
   createIntegration,
   mapBarsyVenue,
-  provisionTenant,
-  provisionVenue,
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { createSimServer, ManualClock, type SimServer } from '@restro/sim-pos'
@@ -70,7 +69,7 @@ describe.skipIf(!hasDatabase)('the table reading job', () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-table-read-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Reading club' })
+    await prepareTenant(pool, { tenantId, name: 'Reading club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Reading club', $2)`,
       [tenantId, `reading-${newId('tn').slice(3, 11)}`],
@@ -80,7 +79,7 @@ describe.skipIf(!hasDatabase)('the table reading job', () => {
     host = `127.0.0.1:${await sim.listen(0)}`
 
     const integrationId = (await createIntegration(pool, tenantId, { kind: 'sim', host })).id
-    const venue = await provisionVenue(pool, tenantId, { name: 'Demo Bar', slug: testSlug('read') })
+    const venue = await prepareVenue(pool, tenantId, { name: 'Demo Bar', slug: testSlug('read') })
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }

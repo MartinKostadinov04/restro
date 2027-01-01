@@ -10,10 +10,10 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { provisionVenue } from '../apply/provision'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS, readOrderingSettings } from '../ordering-settings'
+import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { readFacts } from './access/facts'
 import type { ServiceActor } from './context'
@@ -48,7 +48,7 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
     other = await openServiceWorld('leaving-other')
     ownerId = await world.addUser('owner')
     secondVenue = (
-      await provisionVenue(world.app, world.tenantId, { name: 'Second', slug: testSlug('second') })
+      await prepareVenue(world.app, world.tenantId, { name: 'Second', slug: testSlug('second') })
     ).id
   })
 
@@ -368,7 +368,7 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
     // first one until both wait for it makes them hold one venue each and want the other's: Postgres
     // must break it, so without the deadlock handling this test fails.
     const gate = (
-      await provisionVenue(world.app, world.tenantId, { name: 'Gate', slug: testSlug('gate') })
+      await prepareVenue(world.app, world.tenantId, { name: 'Gate', slug: testSlug('gate') })
     ).id
     const first = `vn_${'0'.repeat(22)}`
     await world.owner.query('update restro.venues set id = $2 where id = $1', [gate, first])
@@ -699,7 +699,7 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
 
     it('covers a last venue that was deleted: an owner removes them from a venue that is left', async () => {
       const gone = (
-        await provisionVenue(world.app, world.tenantId, { name: 'Gone', slug: testSlug('gone') })
+        await prepareVenue(world.app, world.tenantId, { name: 'Gone', slug: testSlug('gone') })
       ).id
       const { staffMemberId } = await accepted(
         { type: 'staff.add', displayName: 'From the old place', roleId: 'staff' },

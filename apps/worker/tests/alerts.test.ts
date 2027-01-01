@@ -18,9 +18,8 @@ import {
   createArea,
   createIntegration,
   createTable,
-  provisionTenant,
-  provisionVenue,
 } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, type ServiceContext } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
@@ -277,12 +276,12 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-alerts-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Alerts club' })
+    await prepareTenant(pool, { tenantId, name: 'Alerts club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Alerts club', $2)`,
       [tenantId, `alerts-${newId('tn').slice(3, 11)}`],
     )
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Club Nova',
       slug: testSlug('alerts'),
     })
@@ -1004,7 +1003,7 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
 
     beforeAll(async () => {
       otherId = (
-        await provisionVenue(pool, tenantId, { name: 'Second Bar', slug: testSlug('alerts-two') })
+        await prepareVenue(pool, tenantId, { name: 'Second Bar', slug: testSlug('alerts-two') })
       ).id
       integrationId = (
         await createIntegration(pool, tenantId, { kind: 'sim', host: '127.0.0.1:9433' })

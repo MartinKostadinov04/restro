@@ -5,7 +5,8 @@
 // like the other database tests.
 
 import { newId } from '@restro/core'
-import { loadDraft, provisionTenant } from '@restro/core/apply'
+import { loadDraft } from '@restro/core/apply'
+import { prepareTenant } from '@restro/core/prepare-venue'
 import { seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -49,7 +50,7 @@ describe.skipIf(!hasDatabase)('Demo Lounge against Postgres (as the restro_app r
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-demo-till-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Demo Lounge test club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Demo Lounge test club' })
   })
 
   afterAll(async () => {

@@ -10,7 +10,8 @@
 import { randomUUID } from 'node:crypto'
 
 import { DEFAULT_ORDERING_SETTINGS, newId, type VenueId } from '@restro/core'
-import { provisionTenant, provisionVenue, setModules, setOpenedModules } from '@restro/core/apply'
+import { setModules, setOpenedModules } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { applyService, type ServiceCommand, type ServiceContext } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -70,7 +71,7 @@ describe.skipIf(!hasDatabase)('the song door’s automatic stop (#709)', () => {
     openedAt: Date,
     autoStopMinutes?: number,
   ): Promise<string> {
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name,
       slug: testSlug('door'),
       timezone,
@@ -134,7 +135,7 @@ describe.skipIf(!hasDatabase)('the song door’s automatic stop (#709)', () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-song-door-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Door club' })
+    await prepareTenant(pool, { tenantId, name: 'Door club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Door club', $2)`,
       [tenantId, `door-${newId('tn').slice(3, 11)}`],

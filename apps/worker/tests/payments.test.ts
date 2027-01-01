@@ -27,11 +27,10 @@ import {
 import {
   createIntegration,
   mapBarsyVenue,
-  provisionTenant,
-  provisionVenue,
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
@@ -134,7 +133,7 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-payment-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Paying club' })
+    await prepareTenant(pool, { tenantId, name: 'Paying club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Paying club', $2)`,
       [tenantId, `paying-${newId('tn').slice(3, 11)}`],
@@ -144,7 +143,7 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
     host = `127.0.0.1:${await sim.listen(0)}`
 
     const integrationId = (await createIntegration(pool, tenantId, { kind: 'sim', host })).id
-    const venue = await provisionVenue(pool, tenantId, { name: 'Demo Bar', slug: testSlug('pay') })
+    const venue = await prepareVenue(pool, tenantId, { name: 'Demo Bar', slug: testSlug('pay') })
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
     demo = { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
@@ -942,7 +941,7 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
     it('pauses paying in the app after a minute of failed calls, never ordering, then lifts', async () => {
       const breakers = new PaymentBreakers(() => 0.5)
       // Another venue with its own account at the same provider.
-      const other = await provisionVenue(pool, tenantId, { name: 'Other', slug: testSlug('other') })
+      const other = await prepareVenue(pool, tenantId, { name: 'Other', slug: testSlug('other') })
       const otherAccount = engine.addAccount()
       engine.finishConnecting(otherAccount)
       await query(

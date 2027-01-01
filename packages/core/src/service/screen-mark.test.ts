@@ -10,11 +10,11 @@ import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
 
-import { provisionVenue } from '../apply/provision'
 import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { type Id, newId } from '../ids'
 import { serviceDate as serviceDateOf } from '../service-day'
+import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceActor, ServiceContext } from './context'
@@ -219,7 +219,7 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
 
   const provisionNeighbour = async (name: string) =>
     (
-      await provisionVenue(world.app, world.tenantId, {
+      await prepareVenue(world.app, world.tenantId, {
         name,
         slug: testSlug('mark-next'),
       })
@@ -259,7 +259,7 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     operatorId = await world.addUser()
     await world.addOperator(operatorId)
     neighbourId = (
-      await provisionVenue(world.app, world.tenantId, {
+      await prepareVenue(world.app, world.tenantId, {
         name: 'Next door',
         slug: testSlug('mark-next'),
       })

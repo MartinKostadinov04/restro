@@ -11,10 +11,10 @@ import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { type AreaId, newId, type TableId } from '../ids'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import { listMenuRoutes, resolveRoutes, setMenuRoute } from './menu-routes'
 import { createMenu, deleteMenu, setLiveMenu } from './menus'
-import { provisionMenu, provisionTenant, provisionVenue } from './provision'
 import { publishMenu } from './publish'
 import {
   createArea,
@@ -102,12 +102,12 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-routes-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Routes club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Other routes club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Routes', slug: testSlug('routes') })).id
+    await prepareTenant(app, { tenantId: tenant, name: 'Routes club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Other routes club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Routes', slug: testSlug('routes') })).id
     // A hand-made venue with three menus: the first is live and published, the second published
     // as a draft, the third never published.
-    live = (await provisionMenu(app, tenant, venueId)).id
+    live = (await prepareMenu(app, tenant, venueId)).id
     second = ok(await createMenu(app, seedAuthority(tenant), { venueId, name: 'Late night' })).menu
       .id
     third = ok(await createMenu(app, seedAuthority(tenant), { venueId, name: 'Brunch' })).menu.id
@@ -274,7 +274,7 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
 
   it('refuses a target the venue does not have, a menu it does not have, bad ids and another tenant', async () => {
     const stranger = (
-      await provisionVenue(app, otherTenant, { name: 'Stranger', slug: testSlug('stranger') })
+      await prepareVenue(app, otherTenant, { name: 'Stranger', slug: testSlug('stranger') })
     ).id
     const [strangerArea] = await listVenueAreas(app, seedCan('tables.see', otherTenant, stranger))
     expect(

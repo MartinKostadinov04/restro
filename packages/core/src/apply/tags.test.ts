@@ -15,9 +15,10 @@ import * as core from '../index'
 import type { LanguageChange } from '../languages'
 import type { LocalizedText } from '../locales'
 import { TAG_COLORS } from '../tags'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { ApplyError, apply } from './apply'
 import * as applyEntry from './index'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import { loadCurrentSnapshot, publishMenu } from './publish'
 import { listTags, setItemTags, setTagItems } from './tags'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
@@ -155,18 +156,17 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-tags-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Tags test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Tags test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
       .id as `vn_${string}`
-    secondVenueId = (
-      await provisionVenue(app, tenant, { name: 'Second', slug: testSlug('second') })
-    ).id as `vn_${string}`
+    secondVenueId = (await prepareVenue(app, tenant, { name: 'Second', slug: testSlug('second') }))
+      .id as `vn_${string}`
     otherTenantVenueId = (
-      await provisionVenue(app, otherTenant, { name: 'Other', slug: testSlug('other') })
+      await prepareVenue(app, otherTenant, { name: 'Other', slug: testSlug('other') })
     ).id as `vn_${string}`
-    menu = await provisionMenu(app, tenant, venueId)
-    secondMenu = await provisionMenu(app, tenant, secondVenueId)
+    menu = await prepareMenu(app, tenant, venueId)
+    secondMenu = await prepareMenu(app, tenant, secondVenueId)
     const result = await apply(
       app,
       tenant,

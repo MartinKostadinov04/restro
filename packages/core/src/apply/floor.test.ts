@@ -14,9 +14,9 @@ import { seedAuthority } from '../access/seed-authority'
 import { type Floor, NO_SERVICE_CAPABILITIES, posRef, type Reading } from '../connectors/service'
 import { newId } from '../ids'
 import { readServiceCapabilities } from '../service-capabilities-config'
+import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { mapBarsyVenue, upsertBarsyVenues } from './barsy-venues'
 import { applyFloor, setFloorSource } from './floor'
-import { provisionTenant, provisionVenue } from './provision'
 import { createIntegration } from './sources'
 import { readSyncState, updateSyncState } from './sync-config'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
@@ -70,7 +70,7 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-floor-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Floor club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Floor club' })
   })
 
   afterAll(async () => {
@@ -89,7 +89,7 @@ describe.skipIf(!hasDatabase)('the floor reading (as the restro_app role)', () =
   /** A venue served by a fresh till venue of an instance (a new one unless given). */
   async function venue(name: string, integrationId?: string) {
     const instanceId = integrationId ?? (await instance())
-    const created = await provisionVenue(app, tenant, { name, slug: testSlug('floor') })
+    const created = await prepareVenue(app, tenant, { name, slug: testSlug('floor') })
     const bid = nextBid++
     await upsertBarsyVenues(app, tenant, instanceId, [{ bid, name }])
     const mapped = await mapBarsyVenue(app, tenant, instanceId, bid, created.id)

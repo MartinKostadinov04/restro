@@ -66,15 +66,13 @@ import {
   apply,
   createIntegration,
   mapBarsyVenue,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
   publishMenu,
   setFloorSource,
   setGuestFeatures,
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, type ServiceCommand } from '@restro/core/service'
@@ -176,7 +174,7 @@ async function main(): Promise<void> {
 
   // 1. The organisation, its venue on the POS, the floor, table 1 and the account.
   const tenantId = newId('tn')
-  await provisionTenant(pool, { tenantId, name: 'Pay Club' })
+  await prepareTenant(pool, { tenantId, name: 'Pay Club' })
   const organizationSlug = `pay-club-${tenantId.slice(3, 13).toLowerCase()}`
   await query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
     tenantId,
@@ -189,7 +187,7 @@ async function main(): Promise<void> {
   if (PAY_FIRST || SHARE) {
     await updateIntegration(pool, tenantId, integrationId, { config: { sim_scenario: SCENARIO } })
   }
-  const venue = await provisionVenue(pool, tenantId, {
+  const venue = await prepareVenue(pool, tenantId, {
     name: 'Pay Bar',
     slug: `pay-bar-${tenantId.slice(3, 13).toLowerCase()}`,
   })
@@ -437,7 +435,7 @@ async function publishPayFirstMenu(
   target: { tenantId: string; venueId: VenueId; integrationId: IntegrationId },
 ): Promise<string> {
   const { tenantId, venueId, integrationId } = target
-  const menu = await provisionMenu(pool, tenantId, venueId)
+  const menu = await prepareMenu(pool, tenantId, venueId)
   const article = PAY_FIRST_ARTICLE
   const [record] = await appendSourceRecords(pool, tenantId, integrationId, [
     {

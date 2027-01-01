@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { newId } from '../ids'
 import { autoPublishPaused, parseSyncSettings, SYNC_DEFAULTS } from '../sync-settings'
 import { startedBehind } from '../testing/lock-waits'
-import { provisionTenant } from './provision'
+import { prepareTenant } from '../testing/prepare-venue'
 import { createIntegration, updateIntegration } from './sources'
 import { saveSyncSettingsConfig, setAutoPublishPaused } from './sync-config'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool } from './test-database'
@@ -44,8 +44,8 @@ describe.skipIf(!hasDatabase)('saving the sync settings (as the restro_app role)
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-save-settings-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Save settings club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Save settings club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
     integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 's.test' })).id
   })
 

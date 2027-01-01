@@ -13,12 +13,11 @@ import {
   apply,
   createIntegration,
   mapBarsyVenue,
-  provisionMenu,
-  provisionVenue,
   setFloorSource,
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { type DbPool, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
@@ -50,8 +49,8 @@ export async function seedDemoBar(pool: DbPool, tenantId: string): Promise<Seede
   const [found] = await withTenant(pool, tenantId, (tx) =>
     tx.select({ id: venues.id }).from(venues).where(eq(venues.slug, DEMO_BAR_VENUE.slug)).limit(1),
   )
-  const venueId = found?.id ?? (await provisionVenue(pool, tenantId, DEMO_BAR_VENUE)).id
-  const menu = await provisionMenu(pool, tenantId, venueId)
+  const venueId = found?.id ?? (await prepareVenue(pool, tenantId, DEMO_BAR_VENUE)).id
+  const menu = await prepareMenu(pool, tenantId, venueId)
 
   // The instance: a simulated POS on this machine. The worker reads its switches from the scenario
   // the instance names, and refuses the kind in production.

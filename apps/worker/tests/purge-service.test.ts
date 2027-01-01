@@ -33,10 +33,10 @@ import {
   archiveVenue,
   createArea,
   createTable,
-  provisionTenant,
   provisionVenue,
   restoreVenue,
 } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
   PAYMENT_LINES_NOT_BACK_KIND,
@@ -108,7 +108,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     (await query(`select 1 from restro.${table} where ${column} = $1`, [id])).length === 1
 
   async function venueWithTable(name: string) {
-    const venue = await provisionVenue(pool, tenantId, { name, slug: testSlug('service-purge') })
+    const venue = await prepareVenue(pool, tenantId, { name, slug: testSlug('service-purge') })
     const area = await createArea(pool, seedAuthority(tenantId), venue.id, 'Hall')
     if (!area.ok) throw new Error(area.reason)
     const table = await createTable(pool, seedAuthority(tenantId), {
@@ -464,7 +464,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-service-purge-tests', max: 4 })
     purgePool = createPool(db.purgeUrl ?? '', { applicationName: 'restro-worker-service-purge' })
-    await provisionTenant(pool, { tenantId, name: 'Retention club' })
+    await prepareTenant(pool, { tenantId, name: 'Retention club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Retention club', $2)`,
       [tenantId, `retention-${newId('tn').slice(3, 11).toLowerCase()}`],

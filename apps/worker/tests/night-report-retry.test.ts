@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 
 import { DEFAULT_ORDERING_SETTINGS, newId } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -39,7 +39,7 @@ describe.skipIf(!hasDatabase)('the end-of-night message retry (as the restro_app
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(text, values)).rows as T[])
 
   async function venue(name: string, chatId: string | null): Promise<string> {
-    const made = await provisionVenue(pool, tenantId, { name, slug: testSlug('night-retry') })
+    const made = await prepareVenue(pool, tenantId, { name, slug: testSlug('night-retry') })
     const settings = { ordering: { ...DEFAULT_ORDERING_SETTINGS, telegramChatId: chatId } }
     await query('update restro.venues set settings = $1::jsonb where id = $2', [
       JSON.stringify(settings),
@@ -78,7 +78,7 @@ describe.skipIf(!hasDatabase)('the end-of-night message retry (as the restro_app
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-night-retry-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Night club' })
+    await prepareTenant(pool, { tenantId, name: 'Night club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Night club', $2)`,
       [tenantId, `night-${newId('tn').slice(3, 11).toLowerCase()}`],

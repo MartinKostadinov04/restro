@@ -11,10 +11,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
 
 import { newId } from '../ids'
+import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import type { ApplyRejection } from './apply'
 import { mapBarsyVenue, upsertBarsyVenues, upsertPlaces } from './barsy-venues'
 import { describeRefused, finishJobRun, scrubSummary, startJobRun } from './job-runs'
-import { provisionTenant, provisionVenue } from './provision'
 import { createIntegration, updateIntegration } from './sources'
 import { readCachedTree, readSyncState, storeCachedTree, updateSyncState } from './sync-config'
 import { issueAllTableTokens } from './tables'
@@ -33,8 +33,8 @@ describe.skipIf(!hasDatabase)('sync writers (as the restro_app role)', () => {
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-sync-writer-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Sync writers club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Sync writers club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
     integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 'w.test' })).id
   })
 
@@ -264,7 +264,7 @@ describe.skipIf(!hasDatabase)('sync writers (as the restro_app role)', () => {
         expect(created).toMatchObject({ created: 10, held: null })
         // The till venue serves a venue, so the places have tables; give each a code.
         const heldVenue = (
-          await provisionVenue(app, tenant, { name: 'Held', slug: testSlug('held-venue') })
+          await prepareVenue(app, tenant, { name: 'Held', slug: testSlug('held-venue') })
         ).id
         expect(await mapBarsyVenue(app, tenant, integrationId, BID, heldVenue)).toMatchObject({
           ok: true,

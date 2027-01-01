@@ -15,8 +15,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import { newId } from '../ids'
+import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { mapBarsyVenue, type PlaceInput, upsertBarsyVenues, upsertPlaces } from './barsy-venues'
-import { provisionTenant, provisionVenue } from './provision'
 import { createIntegration } from './sources'
 import {
   createArea,
@@ -58,11 +58,11 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-tables-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Tables club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Other tables club' })
-    await provisionVenue(app, tenant, { name: 'Tables Club', slug: testSlug('tables-club') })
+    await prepareTenant(app, { tenantId: tenant, name: 'Tables club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Other tables club' })
+    await prepareVenue(app, tenant, { name: 'Tables Club', slug: testSlug('tables-club') })
     otherVenueId = (
-      await provisionVenue(app, otherTenant, { name: 'Other', slug: testSlug('other-club') })
+      await prepareVenue(app, otherTenant, { name: 'Other', slug: testSlug('other-club') })
     ).id
     integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 't.test' })).id
   })
@@ -94,7 +94,7 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
   ): Promise<{ venue: string; bid: number }> {
     bid += 1
     const venue = (
-      await provisionVenue(app, tenant, {
+      await prepareVenue(app, tenant, {
         name: `Venue ${bid}`,
         slug: testSlug(`tables-venue-${bid}`),
       })
@@ -210,7 +210,7 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       await upsertBarsyVenues(app, tenant, integrationId, [{ bid, name: `Barsy ${bid}` }])
       await pull(bid, [place('1', '1'), place('2', '2')])
       const venue = (
-        await provisionVenue(app, tenant, { name: 'Late', slug: testSlug(`late-${bid}`) })
+        await prepareVenue(app, tenant, { name: 'Late', slug: testSlug(`late-${bid}`) })
       ).id
       expect(await tablesOf(venue)).toEqual([])
       ok(await mapBarsyVenue(app, tenant, integrationId, bid, venue))
@@ -611,7 +611,7 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
   describe('a venue without a till: the owner’s own areas and tables', () => {
     it('creates, renumbers, names and deletes areas and tables; codes are retired with them', async () => {
       const venue = (
-        await provisionVenue(app, tenant, { name: 'By hand', slug: testSlug('by-hand') })
+        await prepareVenue(app, tenant, { name: 'By hand', slug: testSlug('by-hand') })
       ).id
       const garden = ok(await createArea(app, seedAuthority(tenant), venue, '  Garden  '))
       expect(garden.area).toMatchObject({ name: 'Garden', fromTill: false, hidden: false })

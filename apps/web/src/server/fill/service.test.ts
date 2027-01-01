@@ -4,15 +4,8 @@
 
 import type { AssetStore } from '@restro/assets'
 import { type ChangeSet, newId } from '@restro/core'
-import {
-  apply,
-  createAsset,
-  createMenu,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
-  recordLanguageReport,
-} from '@restro/core/apply'
+import { apply, createAsset, createMenu, recordLanguageReport } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -57,11 +50,11 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-fill-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Fill test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Fill test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
     const venueAt = async (tenantId: string, name: string): Promise<FillScope> => {
-      const venue = await provisionVenue(app, tenantId, { name, slug: testSlug('fill') })
-      const menu = await provisionMenu(app, tenantId, venue.id)
+      const venue = await prepareVenue(app, tenantId, { name, slug: testSlug('fill') })
+      const menu = await prepareMenu(app, tenantId, venue.id)
       return {
         pool: app,
         tenantId,

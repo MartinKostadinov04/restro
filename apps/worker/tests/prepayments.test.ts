@@ -18,7 +18,8 @@ import {
   serviceDate,
   type VenueId,
 } from '@restro/core'
-import { archiveVenue, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { archiveVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import {
   applyService,
   cancelGuestBooking,
@@ -252,7 +253,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-prepayment-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Prepaid club' })
+    await prepareTenant(pool, { tenantId, name: 'Prepaid club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Prepaid club', $2)`,
       [tenantId, `prepaid-${newId('tn').slice(3, 11)}`],
@@ -268,7 +269,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     )
     await roleRowsBy(query, tenantId).holdEverywhere(ownerId, 'owner')
     log = await createLogger({ level: 'debug', pretty: false, destination: { write: () => {} } })
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Club Нощ',
       slug: testSlug('prepay'),
     })

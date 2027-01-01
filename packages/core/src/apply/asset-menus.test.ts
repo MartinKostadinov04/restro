@@ -8,10 +8,11 @@ import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { type NodeId, newId } from '../ids'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import { loadMenusUsingAsset } from './asset-menus'
 import { HELD_NEW_ACTOR, heldNewItemOps, loadHeldNewItemIds } from './held-items'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 const unusedPool = {} as DbPool
@@ -104,14 +105,14 @@ describe.skipIf(!hasDatabase)('the readers against Postgres (as the restro_app r
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-asset-menus-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Asset menus club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Asset menus club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
     for (const [name, slug] of [
       ['One', 'one'],
       ['Two', 'two'],
     ] as const) {
-      const venue = await provisionVenue(app, tenant, { name, slug: testSlug(slug) })
-      venues.push({ id: venue.id, menu: await provisionMenu(app, tenant, venue.id) })
+      const venue = await prepareVenue(app, tenant, { name, slug: testSlug(slug) })
+      venues.push({ id: venue.id, menu: await prepareMenu(app, tenant, venue.id) })
     }
   })
 

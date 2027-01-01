@@ -23,10 +23,9 @@ import {
   createIntegration,
   createTable,
   mapBarsyVenue,
-  provisionTenant,
-  provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { BREAKER, BREAKER_CAUSES, IDLE_CHECK } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
@@ -147,7 +146,7 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-idle-check-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Idle club' })
+    await prepareTenant(pool, { tenantId, name: 'Idle club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Idle club', $2)`,
       [tenantId, `idle-${newId('tn').slice(3, 11)}`],
@@ -166,7 +165,7 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
     const integrationId = (
       await createIntegration(pool, tenantId, { kind: 'sim', host: `127.0.0.1:${9700 + host}` })
     ).id
-    const venue = await provisionVenue(pool, tenantId, { name: 'Idle Bar', slug: testSlug('idle') })
+    const venue = await prepareVenue(pool, tenantId, { name: 'Idle Bar', slug: testSlug('idle') })
     await query(
       `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
       [venue.id, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, serviceHours: HOURS })],
@@ -584,7 +583,7 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
     const other = (
       await createIntegration(pool, tenantId, { kind: 'sim', host: `127.0.0.1:${9600 + host}` })
     ).id
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Other Bar',
       slug: testSlug('idle'),
     })

@@ -10,7 +10,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
 
 import { apply } from '../apply/apply'
-import { provisionMenu } from '../apply/provision'
 import { publishMenu } from '../apply/publish'
 import { setSoldOutTonight } from '../apply/sold-out'
 import { hasDatabase } from '../apply/test-database'
@@ -20,6 +19,7 @@ import { type NodeId, newId } from '../ids'
 import { LOCATION_CONSENT_VERSION } from '../location-check'
 import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { hashTableCode } from '../qr'
+import { prepareMenu } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import { forgetGuestCodes, type GuestActInput, guestAct, guestState } from './guest'
@@ -158,7 +158,7 @@ describe.skipIf(!hasDatabase)('the Send limits count Sends that go out (RR-26)',
   beforeAll(async () => {
     world = await openServiceWorld('guest-send-limits')
     tableId = world.tables[0] as string
-    const menu = await provisionMenu(world.app, world.tenantId, world.venueId)
+    const menu = await prepareMenu(world.app, world.tenantId, world.venueId)
     const section = newId('nd')
     const integration = newId('in')
     await world.owner.query(

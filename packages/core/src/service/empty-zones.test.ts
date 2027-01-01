@@ -14,7 +14,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority, seedCan } from '../access/seed-authority'
 import { mapBarsyVenue, upsertBarsyVenues, upsertPlaces } from '../apply/barsy-venues'
 import { applyFloor } from '../apply/floor'
-import { provisionTenant, provisionVenue } from '../apply/provision'
 import { createIntegration } from '../apply/sources'
 import {
   createArea,
@@ -33,6 +32,7 @@ import {
 import { archiveEmptyZonesIn } from '../apply/till-tables'
 import { type Floor, posRef, type Reading } from '../connectors/service'
 import { newId } from '../ids'
+import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import type { ServiceContext } from './context'
 import { applyOrganization, applyService, type ServiceCommand } from './index'
 
@@ -77,7 +77,7 @@ describe.skipIf(!hasDatabase)(
     beforeAll(async () => {
       owner = openOwnerPool()
       app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-empty-zones-tests' })
-      await provisionTenant(app, { tenantId: tenant, name: 'Zones club' })
+      await prepareTenant(app, { tenantId: tenant, name: 'Zones club' })
       // Remove now is the owner's (the tenant is the Better Auth organisation).
       await owner.query(
         'insert into restro.auth_organization (id, name, slug) values ($1, $2, $1)',
@@ -116,7 +116,7 @@ describe.skipIf(!hasDatabase)(
       const integrationId = (
         await createIntegration(app, tenant, { kind: 'sim', host: `zones-${nextHost++}.test` })
       ).id
-      const venue = await provisionVenue(app, tenant, { name: 'Zones', slug: testSlug('zones') })
+      const venue = await prepareVenue(app, tenant, { name: 'Zones', slug: testSlug('zones') })
       const bid = nextBid++
       await upsertBarsyVenues(app, tenant, integrationId, [{ bid, name: 'Zones' }])
       expect((await mapBarsyVenue(app, tenant, integrationId, bid, venue.id)).ok).toBe(true)
@@ -308,7 +308,7 @@ describe.skipIf(!hasDatabase)(
       const integrationId = (
         await createIntegration(app, tenant, { kind: 'barsy', host: `zones-${nextHost++}.test` })
       ).id
-      const venue = await provisionVenue(app, tenant, { name: 'Deleted', slug: testSlug('zones') })
+      const venue = await prepareVenue(app, tenant, { name: 'Deleted', slug: testSlug('zones') })
       const bid = nextBid++
       await upsertBarsyVenues(app, tenant, integrationId, [{ bid, name: 'Deleted' }])
       expect((await mapBarsyVenue(app, tenant, integrationId, bid, venue.id)).ok).toBe(true)
@@ -345,7 +345,7 @@ describe.skipIf(!hasDatabase)(
     })
 
     it('never touches a hand-made venue’s zones', async () => {
-      const venue = await provisionVenue(app, tenant, { name: 'By hand', slug: testSlug('zones') })
+      const venue = await prepareVenue(app, tenant, { name: 'By hand', slug: testSlug('zones') })
       const made = await createArea(app, seedAuthority(tenant), venue.id, 'Empty room')
       expect(made.ok).toBe(true)
       const archived = await withTenantWrite(app, tenant, (tx) =>

@@ -7,13 +7,11 @@ import { JOB_NAMES, menuPath, newId } from '@restro/core'
 import {
   createIntegration,
   mapBarsyVenue,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
   renameVenueSlug,
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -91,8 +89,8 @@ describe.skipIf(!hasDatabase)('createVenueAction (as the restro_app role)', () =
   beforeAll(async () => {
     useTestServerEnvironment()
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId: tenant, name: 'CF-01 club' })
-    await provisionTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(getPool(), { tenantId: tenant, name: 'CF-01 club' })
+    await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     asked.tenantId = tenant
   })
 
@@ -184,7 +182,7 @@ describe.skipIf(!hasDatabase)('createVenueAction (as the restro_app role)', () =
       error: 'taken',
     })
     // The other organisation's venue may carry the same slug.
-    await provisionVenue(getPool(), otherTenant, { name: 'Elsewhere', slug })
+    await prepareVenue(getPool(), otherTenant, { name: 'Elsewhere', slug })
     const rows = await venueRows(slug)
     expect(rows).toHaveLength(2)
     const codes = rows.map((row) => row.public_id)
@@ -311,8 +309,8 @@ describe.skipIf(!hasDatabase)('createVenueAction from a POS venue (as the restro
   beforeAll(async () => {
     useTestServerEnvironment()
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId: tenant, name: 'S2 club' })
-    await provisionTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(getPool(), { tenantId: tenant, name: 'S2 club' })
+    await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     const connect = async (tenantId: string, host: string, config: Record<string, unknown>) => {
       const created = await createIntegration(getPool(), tenantId, { kind: 'barsy', host })
       await updateIntegration(getPool(), tenantId, created.id, { status: 'connected', config })
@@ -390,7 +388,7 @@ describe.skipIf(!hasDatabase)('createVenueAction from a POS venue (as the restro
     const name = testSlug('Twin Bar')
     const slug = name.toLowerCase().replaceAll(' ', '-')
     // A hand-made venue holds the plain name.
-    await provisionVenue(getPool(), tenant, { name: 'Taken', slug })
+    await prepareVenue(getPool(), tenant, { name: 'Taken', slug })
     const slugs: string[] = []
     for (let n = 0; n < 2; n += 1) {
       const result = await createVenueAction(instanceSource(english, await tillVenue(name)))
@@ -403,7 +401,7 @@ describe.skipIf(!hasDatabase)('createVenueAction from a POS venue (as the restro
   it('does not take an address name a venue of the organisation was called before (D84)', async () => {
     const name = testSlug('Old Name')
     const slug = name.toLowerCase().replaceAll(' ', '-')
-    const venue = await provisionVenue(getPool(), tenant, { name: 'Renamed', slug })
+    const venue = await prepareVenue(getPool(), tenant, { name: 'Renamed', slug })
     await renameVenueSlug(getPool(), tenant, venue.id, testSlug('new-name'))
     const result = await createVenueAction(instanceSource(english, await tillVenue(name)))
     expect(result.ok).toBe(true)
@@ -547,8 +545,8 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
   beforeAll(async () => {
     useTestServerEnvironment()
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId: tenant, name: 'S2 sources' })
-    await provisionTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(getPool(), { tenantId: tenant, name: 'S2 sources' })
+    await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     // The organisation rows are Better Auth's; the test makes the one the address preview reads.
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
       tenant,
@@ -569,7 +567,7 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
       name: 'Till C',
     })
     const foreign = await connect(otherTenant, 's2-sources-foreign.test', 'Till Z')
-    const venue = await provisionVenue(getPool(), tenant, {
+    const venue = await prepareVenue(getPool(), tenant, {
       name: 'Linked Venue',
       slug: testSlug('linked'),
     })
@@ -653,16 +651,16 @@ describe.skipIf(!hasDatabase)('renameVenueSlugAction (as the restro_app role)', 
     ).rows[0]
   /** A venue of `tenantId` with its menu, made the way the app makes it. */
   const makeVenue = async (tenantId: string, slug = testSlug('before')) => {
-    const venue = await provisionVenue(getPool(), tenantId, { name: 'Renamed Club', slug })
-    const menu = await provisionMenu(getPool(), tenantId, venue.id)
+    const venue = await prepareVenue(getPool(), tenantId, { name: 'Renamed Club', slug })
+    const menu = await prepareMenu(getPool(), tenantId, venue.id)
     return { venue, menu }
   }
 
   beforeAll(async () => {
     useTestServerEnvironment()
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId: tenant, name: 'CF-14 club' })
-    await provisionTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(getPool(), { tenantId: tenant, name: 'CF-14 club' })
+    await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     asked.tenantId = tenant
   })
 
@@ -739,7 +737,7 @@ describe.skipIf(!hasDatabase)('renameVenueSlugAction (as the restro_app role)', 
     const theirs = await makeVenue(otherTenant)
     const slug = testSlug('twin')
     expect((await renameVenueSlugAction({ venueId: mine.venue.id, slug })).ok).toBe(true)
-    await provisionVenue(getPool(), otherTenant, { name: 'Twin', slug })
+    await prepareVenue(getPool(), otherTenant, { name: 'Twin', slug })
     expect((await rowOf(mine.venue.id))?.slug).toBe(slug)
     expect((await rowOf(theirs.venue.id))?.slug).not.toBe(slug)
     const other = await makeVenue(tenant)
@@ -751,7 +749,7 @@ describe.skipIf(!hasDatabase)('renameVenueSlugAction (as the restro_app role)', 
   })
 
   it('queues only the table files for a venue that has no menu yet', async () => {
-    const venue = await provisionVenue(getPool(), tenant, {
+    const venue = await prepareVenue(getPool(), tenant, {
       name: 'No menu',
       slug: testSlug('nomenu'),
     })

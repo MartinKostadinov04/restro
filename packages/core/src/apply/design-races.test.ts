@@ -21,8 +21,9 @@ import {
 import { type SavedStyleContent, styleValuesOf } from '../design/saved-style'
 import { type NodeId, newId } from '../ids'
 import { MenuSnapshotSchema } from '../snapshot/schema'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import { loadCurrentSnapshot, publishMenu } from './publish'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
@@ -138,11 +139,11 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-design-races-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Races club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Other club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('races') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Races club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Other club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('races') }))
       .id as `vn_${string}`
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     const section = newId('nd') as NodeId
     const item = newId('nd') as NodeId
     const manual = (node: string, fieldKey: string, value: unknown) => ({

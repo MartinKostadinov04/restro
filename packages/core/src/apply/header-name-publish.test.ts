@@ -12,9 +12,10 @@ import type { ChangeSet } from '../change-set'
 import { newId } from '../ids'
 import { diffSnapshots } from '../snapshot/diff'
 import type { MenuSnapshot } from '../snapshot/schema'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import { renameMenu } from './menus'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import { loadDraft, publishMenu } from './publish'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
@@ -45,10 +46,10 @@ describe.skipIf(!hasDatabase)('the menu’s header name in a publish', () => {
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-header-name-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Header name test club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Demo Club', slug: testSlug('hdr') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Header name test club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Demo Club', slug: testSlug('hdr') }))
       .id as `vn_${string}`
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     const section = newId('nd')
     const item = newId('nd')
     const manual = (node: string, fieldKey: string, value: unknown) => ({

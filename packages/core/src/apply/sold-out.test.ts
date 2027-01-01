@@ -15,8 +15,9 @@ import type { ChangeSet } from '../change-set'
 import { tillVenueLinks } from '../connectors/till-venues'
 import { sha256Hex } from '../hash'
 import { type NodeId, newId } from '../ids'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import {
   listPublishedScopes,
   loadCurrentSnapshot,
@@ -141,11 +142,11 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-sold-out-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Sold out test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Sold out test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
       .id as `vn_${string}`
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`
         insert into restro.integrations (id, tenant_id, kind, host)
@@ -508,7 +509,7 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
 
     it('marks on a POS venue too, where no POS reports stock (D147)', async () => {
       const posVenue = (
-        await provisionVenue(app, tenant, { name: 'Till bar', slug: testSlug('till-bar') })
+        await prepareVenue(app, tenant, { name: 'Till bar', slug: testSlug('till-bar') })
       ).id
       await withTenantWrite(app, tenant, (tx) =>
         tx.insert(tillVenueLinks).values({

@@ -15,13 +15,11 @@ import {
   deleteMenu,
   loadTokenFiles,
   mapBarsyVenue,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
   publishMenu,
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool, type Venue, venues, withTenant } from '@restro/db'
@@ -212,8 +210,8 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
     })
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-tables-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Tables tab club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Tables tab club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
     // The organisation and its owner are Better Auth's rows: a re-issue checks the person is a
     // member (the service write path, #70).
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
@@ -232,7 +230,7 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
       [`mb-${actor.userId}`, tenant, actor.userId],
     )
     await roleRows(owner, tenant).holdEverywhere(actor.userId, 'owner')
-    venue = await provisionVenue(app, tenant, {
+    venue = await prepareVenue(app, tenant, {
       name: 'Tables tab venue',
       slug: testSlug('tables-tab'),
     })
@@ -261,8 +259,8 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
       { pagesOk: [true] },
     )
 
-    hand = await provisionVenue(app, tenant, { name: 'Hand venue', slug: testSlug('tables-hand') })
-    liveMenu = (await provisionMenu(app, tenant, hand.id)).id
+    hand = await prepareVenue(app, tenant, { name: 'Hand venue', slug: testSlug('tables-hand') })
+    liveMenu = (await prepareMenu(app, tenant, hand.id)).id
     cocktails = ok(
       await createMenu(app, seedAuthority(tenant), { venueId: hand.id, name: 'Cocktails' }),
     ).menu.id

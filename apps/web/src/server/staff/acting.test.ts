@@ -6,7 +6,7 @@ import { globSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { newId } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -78,9 +78,9 @@ describe.skipIf(!hasDatabase)('who acts for a signed-in account (as the app role
   beforeAll(async () => {
     useTestServerEnvironment()
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId, name: 'Acting club' })
+    await prepareTenant(getPool(), { tenantId, name: 'Acting club' })
     const venue = { name: 'By hand', slug: testSlug('acting') }
-    venueId = (await provisionVenue(getPool(), tenantId, venue)).id
+    venueId = (await prepareVenue(getPool(), tenantId, venue)).id
   })
 
   afterAll(async () => {

@@ -4,13 +4,8 @@
 // Each role is a real member, since what somebody may do is read from the database.
 
 import { type ChangeSet, newId } from '@restro/core'
-import {
-  apply,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
-  recordLanguageReport,
-} from '@restro/core/apply'
+import { apply, recordLanguageReport } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
@@ -63,7 +58,7 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
 
   /** A menu of one item, both sections and item named in Bulgarian, the item not in English. */
   const itemWithoutEnglishName = async () => {
-    const menu = await provisionMenu(getPool(), tenant, venueId)
+    const menu = await prepareMenu(getPool(), tenant, venueId)
     const [section, item] = [newId('nd'), newId('nd')]
     const manual = (id: string, fieldKey: string, value: unknown) => ({
       op: 'setField',
@@ -106,8 +101,8 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
     useTestServerEnvironment()
     owner = openOwnerPool()
     const pool = getPool()
-    await provisionTenant(pool, { tenantId: tenant, name: 'Club' })
-    await provisionTenant(pool, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(pool, { tenantId: tenant, name: 'Club' })
+    await prepareTenant(pool, { tenantId: otherTenant, name: 'Another club' })
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
       tenant,
       'Club',
@@ -128,7 +123,7 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
       if (role !== 'member') await roleRows(owner, tenant).holdEverywhere(userId, role)
     }
     foreignVenueId = (
-      await provisionVenue(pool, otherTenant, { name: 'Else', slug: testSlug('else') })
+      await prepareVenue(pool, otherTenant, { name: 'Else', slug: testSlug('else') })
     ).id
   })
 
@@ -136,7 +131,7 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
     asked.role = 'owner'
     asked.tenantId = tenant
     // A new venue reads Bulgarian and English, Bulgarian the main one.
-    venueId = (await provisionVenue(getPool(), tenant, { name: 'Main', slug: testSlug('lang') })).id
+    venueId = (await prepareVenue(getPool(), tenant, { name: 'Main', slug: testSlug('lang') })).id
     revalidated.length = 0
   })
 

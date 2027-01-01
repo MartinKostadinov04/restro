@@ -10,8 +10,9 @@ import { seedAuthority } from '../access/seed-authority'
 import type { ChangeSet } from '../change-set'
 import { BASIC_DESIGN_VALUES, DEFAULT_DESIGN } from '../design/record'
 import { type NodeId, newId } from '../ids'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import { publishMenu } from './publish'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
@@ -72,10 +73,10 @@ describe.skipIf(!hasDatabase)('the menu and section layouts in a publish', () =>
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-layout-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Layout test club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Layout test club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
       .id as `vn_${string}`
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     const ops: unknown[] = []
     for (const [index, section] of [picks, drinks].entries()) {
       ops.push(

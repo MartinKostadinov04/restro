@@ -6,13 +6,8 @@
 // database whatever the session claims, and the queue records the jobs.
 
 import { JOB_NAMES } from '@restro/core'
-import {
-  archiveVenue,
-  organizationAddress,
-  provisionMenu,
-  provisionVenue,
-  recordOrganizationSlug,
-} from '@restro/core/apply'
+import { archiveVenue, organizationAddress, recordOrganizationSlug } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { openCardPayment } from '@restro/core/service'
 import type pg from 'pg'
@@ -155,12 +150,12 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     memberId = member.id
 
     // Venue 1 has its live menu, venue 2 has none, venue 3 is deleted.
-    const live = await provisionVenue(getPool(), orgA, { name: 'Live bar', slug: testSlug('s3') })
-    liveMenuId = (await provisionMenu(getPool(), orgA, live.id)).id
+    const live = await prepareVenue(getPool(), orgA, { name: 'Live bar', slug: testSlug('s3') })
+    liveMenuId = (await prepareMenu(getPool(), orgA, live.id)).id
     liveVenueId = live.id
-    const bare = await provisionVenue(getPool(), orgA, { name: 'Bare bar', slug: testSlug('s3') })
+    const bare = await prepareVenue(getPool(), orgA, { name: 'Bare bar', slug: testSlug('s3') })
     bareVenueId = bare.id
-    const gone = await provisionVenue(getPool(), orgA, { name: 'Gone bar', slug: testSlug('s3') })
+    const gone = await prepareVenue(getPool(), orgA, { name: 'Gone bar', slug: testSlug('s3') })
     await archiveVenue(getPool(), orgA, gone.id, archiveChecks)
   })
 

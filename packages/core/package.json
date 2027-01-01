@@ -10,6 +10,7 @@
     "./connectors/purge-keys": "./src/connectors/purge-keys.ts",
     "./connectors/testing": "./src/connectors/service/testing/index.ts",
     "./events": "./src/events/index.ts",
+    "./prepare-venue": "./src/testing/prepare-venue.ts",
     "./seal": "./src/seal/index.ts",
     "./seed-authority": "./src/access/seed-authority.ts",
     "./service": "./src/service/index.ts",

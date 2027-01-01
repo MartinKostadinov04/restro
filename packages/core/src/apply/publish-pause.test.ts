@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { newId } from '../ids'
 import { autoPublishPaused } from '../sync-settings'
-import { provisionTenant } from './provision'
+import { prepareTenant } from '../testing/prepare-venue'
 import { createIntegration, updateIntegration } from './sources'
 import { setAutoPublishPaused } from './sync-config'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool } from './test-database'
@@ -29,8 +29,8 @@ describe.skipIf(!hasDatabase)('the automatic-publish pause (as the restro_app ro
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-pause-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Pause test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Pause test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
     integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 'p.test' })).id
   })
 

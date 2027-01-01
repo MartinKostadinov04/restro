@@ -6,14 +6,8 @@
 
 import { randomBytes, randomUUID } from 'node:crypto'
 import { hashTableCode, newId, serviceDate } from '@restro/core'
-import {
-  createArea,
-  createTable,
-  provisionTenant,
-  provisionVenue,
-  setModules,
-  setOpenedModules,
-} from '@restro/core/apply'
+import { createArea, createTable, setModules, setOpenedModules } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
@@ -98,8 +92,8 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { max: 4 })
     const slug = testSlug('refunded-in-full')
-    await provisionTenant(app, { tenantId, name: slug })
-    const venue = await provisionVenue(app, tenantId, { name: slug, slug })
+    await prepareTenant(app, { tenantId, name: slug })
+    const venue = await prepareVenue(app, tenantId, { name: slug, slug })
     venueId = venue.id
     night = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
     const area = await createArea(app, seedAuthority(tenantId), venueId, 'Hall')

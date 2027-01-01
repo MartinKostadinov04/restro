@@ -12,7 +12,8 @@
 // Beside the hand-made Demo Club Sofia it seeds two till venues: Demo Bar on the simulated POS
 // (#71, lib/demo-bar.ts) and Demo Lounge on the made-up barsy instance (#26, lib/demo-till.ts).
 import { CALL_WAITER_KINDS, menuPath, type VenueId } from '@restro/core'
-import { provisionTenant, provisionVenue, setGuestFeatures } from '@restro/core/apply'
+import { setGuestFeatures } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { authOrganization, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 
@@ -74,7 +75,7 @@ async function main(): Promise<void> {
   if (found) {
     organizationId = found.id
     // Safe to repeat: this is a no-op when the tenant row exists.
-    await provisionTenant(pool, { tenantId: organizationId, name: ORGANIZATION.name })
+    await prepareTenant(pool, { tenantId: organizationId, name: ORGANIZATION.name })
   } else {
     const created = await auth.api.createOrganization({
       body: { name: ORGANIZATION.name, slug: ORGANIZATION.slug, userId },
@@ -94,7 +95,7 @@ async function main(): Promise<void> {
       .limit(1),
   )
   const venue =
-    venueRow ?? (await provisionVenue(pool, organizationId, { name: VENUE.name, slug: VENUE.slug }))
+    venueRow ?? (await prepareVenue(pool, organizationId, { name: VENUE.name, slug: VENUE.slug }))
   const venueId = venue.id
 
   // 5. The demo menu (made-up items), unless SEED_DEMO_MENU=0: then the venue starts empty and

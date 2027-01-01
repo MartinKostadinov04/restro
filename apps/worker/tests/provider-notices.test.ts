@@ -15,7 +15,8 @@ import {
   type ProviderRefund,
   providerRef,
 } from '@restro/core'
-import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { createArea, createTable } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { recordProviderNotice } from '@restro/core/service/notices'
 import { createPool, type DbPool } from '@restro/db'
@@ -93,12 +94,12 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-notice-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Notice club' })
+    await prepareTenant(pool, { tenantId, name: 'Notice club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Notice club', $2)`,
       [tenantId, `notice-${newId('tn').slice(3, 11)}`],
     )
-    const venue = await provisionVenue(pool, tenantId, { name: 'Club', slug: testSlug('notice') })
+    const venue = await prepareVenue(pool, tenantId, { name: 'Club', slug: testSlug('notice') })
     venueId = venue.id
     const area = await createArea(pool, seedAuthority(tenantId), venueId, 'Hall')
     if (!area.ok) throw new Error('no area')
@@ -549,7 +550,7 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
 
     /** A venue connected at an account of its own, `acct_<name>`. */
     async function connectedVenue(name: string): Promise<string> {
-      const venue = await provisionVenue(pool, tenantId, { name, slug: testSlug(name) })
+      const venue = await prepareVenue(pool, tenantId, { name, slug: testSlug(name) })
       await query(
         `insert into restro.payment_accounts
            (tenant_id, venue_id, provider_kind, account_ref, state, source, actor, job_id)
