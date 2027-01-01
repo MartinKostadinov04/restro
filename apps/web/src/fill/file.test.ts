@@ -87,6 +87,7 @@ describe('a list written and read back', () => {
           languages: LANGUAGES,
           items: rows.map((row) => item(row)),
           sections: [],
+          tags: [],
         }
         const expected = rows.map(
           (cells): FillRow => ({ ...cells, section: cells.section ?? WORDS.unsorted }),
@@ -102,6 +103,7 @@ describe('a list written and read back', () => {
     languages: LANGUAGES,
     items: [item({ name: '=1+1', 'description.bg_BG': '\'-не; "да"\r\nред', picture_now: true })],
     sections: [{ code: 'nd_s', section: 'Напитки', 'section_name.en_US': 'Drinks', names: [] }],
+    tags: [],
   }
 
   it('writes the CSV as the spec says, and guards what Excel would run', () => {
@@ -113,8 +115,8 @@ describe('a list written and read back', () => {
     expect(new TextDecoder().decode(bytes)).toBe(
       'H [code];H [section];H [name];H [price];H [menu_name.bg_BG];H [menu_name.en_US];H [abv];' +
         'H [description.bg_BG];H [description.en_US];' +
-        'H [portion];H [picture_now];H [picture];H [alt.bg_BG];H [alt.en_US]\r\n' +
-        'nd_one;Несортирани;\'=1+1;;;;;"\'\'-не; ""да""\r\nред";;;да;;;\r\n',
+        'H [portion];H [allergens];H [labels];H [picture_now];H [picture];H [alt.bg_BG];H [alt.en_US]\r\n' +
+        'nd_one;Несортирани;\'=1+1;;;;;"\'\'-не; ""да""\r\nред";;;;;да;;;\r\n',
     )
   })
 
@@ -130,6 +132,8 @@ describe('a list written and read back', () => {
       'description.bg_BG',
       'description.en_US',
       'portion',
+      'allergens',
+      'labels',
       'picture_now',
       'picture',
       'alt.bg_BG',

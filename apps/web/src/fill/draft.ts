@@ -4,7 +4,7 @@
 // Only what a person chose is stored. What Restro suggests is worked out again from it after every
 // choice (`rowViews`), so a choice never leaves a stale suggestion behind. One item takes one row
 // and one field one column, over the whole list: choosing something taken swaps the two.
-import { type FillListName, fillColumnNeeds, fillKindOf, fillsIn, type Locale } from '@restro/core'
+import { type Allergen, type FillListName, fillKindOf, fillsIn, type Locale } from '@restro/core'
 
 import type { FillAnswer } from '@/server/fill/plan'
 import { parsePercent, parsePortion, percentText, portionText } from '@/server/fill/portion'
@@ -15,13 +15,16 @@ import { type FillCandidate, matchRow, rowsOnOneItem } from './match'
 import { sameFile, suggestPictures } from './pictures'
 import type { FillRead } from './read'
 import {
+  FILL_KEYS,
   FILL_LIMITS,
   type FillCell,
   type FillKey,
   type FillList,
   type FillListItem,
   type FillRow,
+  type FillSettled,
 } from './rows'
+import { answersFor, type FillWordsFound, type MayFill } from './words'
 
 export interface FillColumnState {
   /** null = not used; `ask` = it waits for a choice. */
@@ -55,8 +58,15 @@ export interface FillDraft extends FillPart {
   readonly sections: FillPart | undefined
   /** The menu as it was when the list was read. */
   readonly list: FillList
-  /** The columns this person may not fill in: shown, never used. */
+  /** What this person may fill in at the venue (D220). */
+  readonly may: MayFill
+  /** The columns they may not fill in: shown, never used. */
   readonly refused: ReadonlySet<FillKey>
+  /**
+   * What the person said the unknown words of allergens mean, by the words: an answer holds for
+   * them in whichever column they stand. No allergens = the words are left out.
+   */
+  readonly answers: ReadonlyMap<string, readonly Allergen[]>
   /** The picture files, only ever added to: a picture is known by its place here. */
   readonly pictures: readonly File[]
   readonly pictureChoices: ReadonlyMap<number, FillRowChoice>
@@ -73,17 +83,6 @@ const textLanguage = (meaning: FillColumnSuggestion): Locale | undefined => {
 }
 
 const NO_TABLE: FillTable = { headings: [], rows: [] }
-
-/** The columns of a list somebody who holds `held` at the venue may not fill in (D220). */
-export function refusedColumns(
-  columns: readonly FillKey[],
-  held: readonly string[],
-  main: Locale,
-): Set<FillKey> {
-  return new Set(
-    columns.filter((column) => fillColumnNeeds(column, main).some((key) => !held.includes(key))),
-  )
-}
 
 function partOf(
   list: FillListName,
@@ -111,7 +110,7 @@ export function draftOf(
   fileName: string | undefined,
   read: Pick<Extract<FillRead, { ok: true }>, 'items' | 'sections'>,
   list: FillList,
-  refused: ReadonlySet<FillKey> = new Set(),
+  may: MayFill = () => true,
 ): FillDraft {
   const { languages } = list
   const [main = 'bg_BG'] = languages
@@ -136,7 +135,9 @@ export function draftOf(
     fileName,
     sections: read.sections && partOf('sections', read.sections, sections, languages),
     list,
-    refused,
+    may,
+    refused: new Set(FILL_KEYS.filter((key) => !may(key))),
+    answers: new Map(),
     pictures: [],
     pictureChoices: new Map(),
     ticks: new Map(),
@@ -387,7 +388,34 @@ export function choosePicture(
   }
 }
 
-// --- step 3 --------------------------------------------------------------------------------------
+// --- the words -----------------------------------------------------------------------------------
+
+/** The person says what unknown words of allergens mean. */
+export const settleWords = (
+  draft: FillDraft,
+  key: string,
+  allergens: readonly Allergen[],
+): FillDraft => ({ ...draft, answers: new Map(draft.answers).set(key, allergens) })
+
+/** How many words still wait for the person: until none does, there is no way on. */
+export const wordsLeft = ({ questions }: FillWordsFound, answers: FillDraft['answers']): number =>
+  questions.filter(({ key }) => !answers.has(key)).length
+
+/** The file would add more tags than one may: most likely another column is taken for the tags. */
+export const tooManyTags = ({ made }: FillWordsFound, may: MayFill): boolean =>
+  made.length > FILL_LIMITS.newTags && may('new_tags')
+
+/** The rows with the person's answers to the words each of them has. */
+export const withAnswers = (
+  rows: readonly FillSentRow[],
+  answers: FillDraft['answers'],
+): FillSentRow[] =>
+  rows.map((row) => {
+    const settled = answersFor(row.cells, answers)
+    return settled.length === 0 ? row : { ...row, settled }
+  })
+
+// --- the last step -------------------------------------------------------------------------------
 
 /** What is sent about one item or section: its id and the cells that fill it in. */
 export interface FillSentRow {
@@ -395,6 +423,8 @@ export interface FillSentRow {
   readonly cells: FillRow
   /** "Also replace what is already there": the preview says what would be, the tick decides. */
   readonly replace: true
+  /** What the person said its unknown words of allergens mean. */
+  readonly settled?: readonly FillSettled[]
 }
 
 /**
@@ -412,7 +442,9 @@ function cut(key: string, text: string): string {
           ? 100
           : kind?.cell === 'picture'
             ? 300
-            : FILL_LIMITS.descriptionLength
+            : kind?.cell === 'allergens' || kind?.cell === 'labels'
+              ? FILL_LIMITS.wordsLength
+              : FILL_LIMITS.descriptionLength
   const tidy = text.trim()
   return tidy.length > max ? `${tidy.slice(0, max)}…` : text
 }

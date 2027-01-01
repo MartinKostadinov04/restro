@@ -37,6 +37,7 @@ import {
   type TagColor,
   TagColorSchema,
   tagLanguagesOf,
+  tagsNamed,
 } from '../tags'
 import { type ApplyResult, applyInTransaction, requireVenue } from './apply'
 import type { ChangeTrace } from './change-trace'
@@ -69,7 +70,9 @@ export type TagPosition = 'end' | { readonly before: TagId }
 
 const TagPositionSchema = z.union([z.literal('end'), z.strictObject({ before: idSchema('tg') })])
 
-function failure(error: TagWriteError, reason: string): TagWriteResult {
+type Refusal = Extract<TagWriteResult, { ok: false }>
+
+function failure(error: TagWriteError, reason: string): Refusal {
   return { ok: false, error, reason }
 }
 
@@ -138,12 +141,12 @@ interface VenueLanguages {
  * Runs one writer for a venue of the authority's organisation, under the document lock, once
  * `menu.tags_edit` is held there.
  */
-async function inVenue(
+async function inVenue<R = TagWriteResult>(
   pool: DbPool,
   authority: Authority<'edit'>,
   venueId: string,
-  run: (tx: WriteTx, languages: VenueLanguages) => Promise<TagWriteResult>,
-): Promise<TagWriteResult> {
+  run: (tx: WriteTx, languages: VenueLanguages) => Promise<R>,
+): Promise<R | Refusal> {
   if (!idSchema('vn').safeParse(venueId).success) {
     return failure('invalid_input', 'venueId must be a vn_ id')
   }
@@ -262,6 +265,72 @@ export async function createTag(
       .returning()
     if (row) await trace?.(tx, { venueId: input.venueId, what: 'menus' })
     return row ? { ok: true, tag: toTag(row) } : failure('invalid_input', 'that tag id is taken')
+  })
+}
+
+/** What `findOrCreateTags` answers: a tag for each name, in their order; one may be archived. */
+export type TagsMadeResult = { readonly ok: true; readonly tags: readonly Tag[] } | Refusal
+
+/**
+ * The venue's tag by each of these names, in any language, or a new one at the end of the list, named
+ * in the venue's main language. One it finds stays as it is, an archived one too: it is neither
+ * restored nor made a second time. All of them or none; reading and making are one step under the
+ * document lock, so the same upload sent twice at once makes each tag once.
+ */
+export async function findOrCreateTags(
+  pool: DbPool,
+  authority: Authority<'edit'>,
+  input: { readonly venueId: string; readonly names: readonly string[] },
+  trace?: ChangeTrace,
+): Promise<TagsMadeResult> {
+  return inVenue<TagsMadeResult>(pool, authority, input.venueId, async (tx, languages) => {
+    const stored = await readTags(tx, input.venueId, true)
+    const known = stored.map((tag) => ({
+      tag,
+      names: Object.values(tag.label),
+      archived: tag.archived,
+    }))
+    const found: Tag[] = []
+    const made: (typeof tags.$inferInsert)[] = []
+    // Every name is checked before the first tag is written: a refusal leaves none behind.
+    for (const name of input.names) {
+      const label = { [languages.defaultLocale]: name.replace(/\s+/gu, ' ') }
+      const checked = checkTagLabel(label, languages)
+      if (!checked.ok) {
+        return failure(
+          checked.problem === 'invalid' ? 'invalid_input' : checked.problem,
+          checked.reason,
+        )
+      }
+      const names = Object.values(checked.label)
+      let tag = tagsNamed(known, names[0] ?? '')[0]?.tag
+      if (tag === undefined) {
+        tag = {
+          id: newId('tg'),
+          venueId: input.venueId as VenueId,
+          label: checked.label,
+          color: DEFAULT_TAG_COLOR,
+          sortKey: sortKeyBetween(known.at(-1)?.tag.sortKey ?? null, null),
+          archived: false,
+        }
+        known.push({ tag, names, archived: false })
+        const { id, label, color, sortKey } = tag
+        made.push({
+          id,
+          tenantId: authority.tenantId,
+          venueId: input.venueId,
+          label,
+          color,
+          sortKey,
+        })
+      }
+      found.push(tag)
+    }
+    if (made.length > 0) {
+      await tx.insert(tags).values(made)
+      await trace?.(tx, { venueId: input.venueId, what: 'menus' })
+    }
+    return { ok: true, tags: found }
   })
 }
 

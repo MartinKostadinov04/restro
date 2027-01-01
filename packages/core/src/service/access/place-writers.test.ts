@@ -66,6 +66,7 @@ import {
 import {
   archiveTag,
   createTag,
+  findOrCreateTags,
   moveTag,
   restoreTag,
   setItemTags,
@@ -231,6 +232,10 @@ const MENU_LIST: Readonly<Record<string, Asking<Authority<'edit'>, MenuRows>>> =
     'menu.tags_edit',
     (by, { venueId }) => createTag(world.app, by, { venueId, label: { bg_BG: 'Ново' } }),
   ],
+  findOrCreateTags: [
+    'menu.tags_edit',
+    (by, { venueId }) => findOrCreateTags(world.app, by, { venueId, names: ['От файл'] }),
+  ],
   updateTag: [
     'menu.tags_edit',
     (by, { venueId, tagId: id }) =>
@@ -370,7 +375,8 @@ const HEADINGS: Readonly<Record<string, Asking<Authority<'edit'>, HeadingRows>>>
 /** They make something new at the venue they name, or change the venue itself. */
 const NAMES_NO_ROW = [
   ...['createArea', 'issueAllTableTokens', 'setFloorSource'],
-  ...['createMenu', 'createTag', 'findOrCreateAttribute', 'changeVenueLanguages'],
+  ...['createMenu', 'createTag', 'findOrCreateTags', 'findOrCreateAttribute'],
+  'changeVenueLanguages',
 ]
 
 /** A picture belongs to no venue: any one of these, at any venue, is enough. */

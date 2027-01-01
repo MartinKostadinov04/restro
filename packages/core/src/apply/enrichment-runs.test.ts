@@ -582,6 +582,34 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       expect((await stored(item, 'name'))?.value).toEqual({ en_US: 'Gin' })
     })
 
+    it('allergens that left the override go back beside it when the POS has none today', async () => {
+      const ours = ['milk', 'nuts']
+      /** Ours over the POS's, which then sends none: the upload puts its own in their place. */
+      const replaced = async () => {
+        const item = await newPosItem()
+        await byPos([fromPos(item, 'allergens', ['milk'])])
+        await edit([set(item, 'allergens', ours, over(['milk']))])
+        await byPos([clear(item, 'allergens', 'till')])
+        const runId = await start([item])
+        await write(runId, item, [
+          clear(item, 'allergens', 'override'),
+          set(item, 'allergens', ['gluten']),
+        ])
+        return { item, runId }
+      }
+      const { item, runId } = await replaced()
+      expect(await undoAll(runId)).toEqual({ restored: 1, left: [] })
+      // No upload taken back may leave an item without the allergens it showed.
+      expect((await stored(item, 'allergens'))?.value).toEqual(ours)
+
+      const edited = await replaced()
+      await edit([set(edited.item, 'allergens', ['fish'])])
+      expect((await undoAll(edited.runId)).left).toEqual([
+        { itemId: edited.item, fieldKey: 'allergens', reason: 'changed_since' },
+      ])
+      expect((await stored(edited.item, 'allergens'))?.value).toEqual(['fish'])
+    })
+
     it('keeps what somebody wrote since in a text the upload only uncovered', async () => {
       const pos = { bg_BG: 'ДЖИН 50', en_US: 'GIN 50' }
       /** The upload takes ours off; the text beneath it is already what the file says. */
@@ -608,6 +636,48 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       const untouched = await uncovered()
       expect(await undoAll(untouched.runId)).toEqual({ restored: 1, left: [] })
       expect((await stored(untouched.item, 'name'))?.value).toEqual({ en_US: 'Gin' })
+    })
+
+    it('keeps what somebody wrote since in a section’s name the upload only uncovered', async () => {
+      const uncovered = async () => {
+        const section = newId('nd')
+        const link = { integration, externalType: 'category', externalId: `pos-${section}` }
+        const parent = { id: scope.menuId }
+        const node = {
+          op: 'createNode',
+          id: section,
+          nodeType: 'section',
+          parent,
+          status: 'active',
+        }
+        const pos = { bg_BG: 'ВИНА', en_US: 'WINES' }
+        await byPos([
+          node,
+          { op: 'linkSource', node: { id: section }, link },
+          fromPos(section, 'title', pos),
+        ])
+        await edit([
+          set(section, 'title', { en_US: 'Our wines' }),
+          set(section, 'title', { en_US: 'Wine' }, over(pos)),
+        ])
+        await byPos([clear(section, 'title', 'till')])
+        const runId = await start([section])
+        expect(await write(runId, section, [clear(section, 'title', 'override')])).toMatchObject({
+          kind: 'saved',
+        })
+        return { section, runId }
+      }
+      const edited = await uncovered()
+      await edit([set(edited.section, 'title', { en_US: 'Theirs' })])
+      expect(await undo(edited.runId)).toMatchObject({
+        restoredSections: 0,
+        left: [{ itemId: edited.section, fieldKey: 'title', reason: 'changed_since' }],
+      })
+      expect((await stored(edited.section, 'title'))?.value).toEqual({ en_US: 'Theirs' })
+
+      const untouched = await uncovered()
+      expect(await undo(untouched.runId)).toMatchObject({ restoredSections: 1, left: [] })
+      expect((await stored(untouched.section, 'title'))?.value).toEqual({ en_US: 'Wine' })
     })
 
     it('hides no POS change nobody has looked at: ours goes back over the value it was made over (#1378)', async () => {

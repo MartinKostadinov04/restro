@@ -2,7 +2,7 @@
 // The states of "Fill in from a file" (D208, #1223), with the server's actions stood in: what the
 // page shows, what it sends and what it never sends.
 import { PERMISSION_KEYS } from '@restro/core'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -61,6 +61,7 @@ const list = (items = [LEMONADE, SOUP, CAKE]): FillList => ({
     { code: 'nd_drinks', section: 'Drinks', names: ['Drinks', 'Напитки'] },
     { code: 'nd_kitchen', section: 'Kitchen', names: ['Kitchen'] },
   ],
+  tags: [],
 })
 
 /** Everything a file can fill in. */
@@ -495,7 +496,7 @@ describe('step 3', () => {
       ok: true,
       rows: [
         { kind: 'left_out', itemId: 'nd_lemonade', reason: 'changed_since' },
-        { kind: 'saved', itemId: 'nd_cake', written: [] },
+        { kind: 'saved', itemId: 'nd_cake', written: [], archivedTags: ['Smoky'] },
       ],
     }))
     actions.undoFillRunAction.mockResolvedValue({
@@ -510,6 +511,9 @@ describe('step 3', () => {
     await user.click(button('Choose all'))
     await user.click(button('Save'))
     expect(await screen.findByText(/Someone changed Lemonade in the meantime/)).toBeTruthy()
+    // A tag archived since the preview.
+    const archived = 'Smoky: This tag is archived. Restore it in the Studio to use it.'
+    expect(screen.getByText(archived)).toBeTruthy()
     await user.click(button('Undo'))
     expect(await screen.findByText('Changed since, so left alone: Cake.')).toBeTruthy()
   })
@@ -798,7 +802,9 @@ describe('without a permission', () => {
     await user.click(button('Save'))
     expect(await screen.findByText(`Cake: ${REFUSED}`)).toBeTruthy()
     await user.click(button('Undo'))
-    await screen.findByText('1 item is back as it was.')
+    // Part of the item stayed, so no number says it is back as it was.
+    await screen.findByText('Partly undone')
+    expect(screen.queryByText(/is back as it was/)).toBeNull()
     expect(screen.getAllByText(`Cake: ${REFUSED}`)).toHaveLength(2)
     expect(screen.queryByText(/Changed since/)).toBeNull()
   })
@@ -988,5 +994,284 @@ describe('pictures', () => {
     renderWithIntl(<FillPage {...PROPS} />)
     await give(user, [new File(['x'], 'menu.gif', { type: 'image/gif' })])
     expect((await screen.findByRole('alert')).textContent).toMatch(/^menu\.gif: /)
+  })
+})
+
+describe('the step "Words"', () => {
+  const words = () =>
+    within(document.getElementById('fill-words')?.closest('section') as HTMLElement)
+  const steps = () =>
+    screen
+      .getAllByRole('button')
+      .map((one) => one.textContent ?? '')
+      .filter((name) => /^\d\. /.test(name))
+  const FILE = [
+    'Name,Allergens,Labels and tags',
+    'Cake,"milk, plate",Vegan',
+    'Soup,"Plate, may contain nuts",Smoky',
+    'Lemonade,,Old one',
+  ]
+  const TAGS: FillList['tags'] = [
+    { id: 'tg_old', name: 'Old one', names: ['Old one'], archived: true },
+  ]
+  /** The list with these tags, and a file given. */
+  async function openWords(file = FILE, props: Partial<FillPageProps> = {}) {
+    const withTags = { ...list(), tags: TAGS }
+    actions.loadFillListAction.mockResolvedValue({ ok: true, list: withTags })
+    return open(file, props)
+  }
+
+  it('is not there when every word is known', async () => {
+    const user = await openWords(['Name,Allergens,Labels and tags', 'Cake,milk; eggs,Vegan'])
+    expect(steps()).toEqual(['1. Files', '2. What is what', '3. Which items'])
+    await toStep3(user)
+    expect(actions.previewFillAction.mock.calls[0]?.[0].rows).toEqual([
+      expect.objectContaining({ cells: { allergens: 'milk; eggs', labels: 'Vegan' } }),
+    ])
+  })
+
+  it('asks about each word once, and keeps the way on closed until all are settled', async () => {
+    const user = await openWords()
+    expect(steps()).toEqual(['1. Files', '2. What is what', '3. Words', '4. Which items'])
+    expect(button('4. Which items')).toHaveProperty('disabled', true)
+    await user.click(button('Words'))
+
+    expect(words().getByText('plate')).toBeTruthy()
+    expect(words().getByText('On 2 items')).toBeTruthy()
+    expect(words().queryByText('milk')).toBeNull()
+    expect(bar().getByText('2 words left to settle')).toBeTruthy()
+    expect(bar().getByRole('button', { name: 'Choose the items' })).toHaveProperty('disabled', true)
+
+    // Traces have a suggestion, and it is taken by nobody but the person.
+    expect(words().getByText('Did you mean Nuts?')).toBeTruthy()
+    const yes = words().getByRole('button', { name: 'Yes, Nuts' })
+    expect(yes.getAttribute('aria-pressed')).toBe('false')
+    await user.click(yes)
+    expect(yes.getAttribute('aria-pressed')).toBe('true')
+    expect(bar().getByText('1 word left to settle')).toBeTruthy()
+    await user.click(words().getAllByRole('button', { name: 'Leave it out' })[0] as HTMLElement)
+    expect(words().getByText('Left out')).toBeTruthy()
+    expect(bar().queryByText(/left to settle/)).toBeNull()
+
+    await toStep3(user)
+    const plate = { words: 'plate', allergens: [] }
+    expect(actions.previewFillAction.mock.calls[0]?.[0].rows).toEqual([
+      expect.objectContaining({ itemId: 'nd_cake', settled: [plate] }),
+      expect.objectContaining({
+        itemId: 'nd_soup',
+        settled: [
+          { words: 'Plate', allergens: [] },
+          { words: 'may contain nuts', allergens: ['nuts'] },
+        ],
+      }),
+      expect.not.objectContaining({ settled: expect.anything() }),
+    ])
+  })
+
+  it('a word may be another allergen, chosen from the 14', async () => {
+    const user = await openWords(['Name,Allergens', 'Cake,plate'])
+    await user.click(button('Words'))
+    await user.click(words().getByRole('combobox', { name: /plate/ }))
+    expect(await screen.findAllByRole('option')).toHaveLength(14)
+    await user.click(screen.getByRole('option', { name: 'Gluten' }))
+    expect(words().getByText('Chosen by you')).toBeTruthy()
+    await toStep3(user)
+    expect(actions.previewFillAction.mock.calls[0]?.[0].rows[0].settled).toEqual([
+      { words: 'plate', allergens: ['gluten'] },
+    ])
+  })
+
+  it('words of absence come without a suggestion', async () => {
+    const user = await openWords(['Name,Allergens', 'Cake,gluten-free'])
+    await user.click(button('Words'))
+    expect(words().getByText('gluten-free')).toBeTruthy()
+    expect(words().queryByText(/Did you mean/)).toBeNull()
+  })
+
+  it('lists the new tags, and says of an archived one how to have it back', async () => {
+    const user = await openWords()
+    await user.click(button('Words'))
+    const made = within(document.getElementById('fill-new-tags')?.closest('section') as HTMLElement)
+    expect(made.getByText('These will be added to your list of tags.')).toBeTruthy()
+    expect(made.getAllByRole('listitem').map((one) => one.textContent)).toEqual(['SmokyOn 1 item'])
+    expect(
+      screen.getByText('This tag is archived. Restore it in the Studio to use it.'),
+    ).toBeTruthy()
+  })
+
+  it('more than 100 new tags close the way on, for whoever may add them', async () => {
+    const many = (count: number) => [
+      'Name,Labels and tags',
+      `Cake,${Array.from({ length: count }, (_, at) => `Tag ${at}`).join('; ')}`,
+    ]
+    const said =
+      'The file would add 101 new tags. The most is 100 at a time. Check which column is “Labels and tags”.'
+    const wayOn = () => bar().getByRole('button', { name: 'Choose the items' })
+    const user = await openWords(many(101))
+    expect(button('4. Which items')).toHaveProperty('disabled', true)
+    await user.click(button('Words'))
+    const made = within(document.getElementById('fill-new-tags')?.closest('section') as HTMLElement)
+    expect(made.getByText(said)).toBeTruthy()
+    expect(bar().getByText(said)).toBeTruthy()
+    expect(wayOn()).toHaveProperty('disabled', true)
+    cleanup()
+
+    await (await openWords(many(100))).click(button('Words'))
+    expect(wayOn()).toHaveProperty('disabled', false)
+    cleanup()
+
+    const held = HELD.filter((key) => key !== 'menu.tags_edit')
+    await (await openWords(many(101), { held })).click(button('Words'))
+    expect(wayOn()).toHaveProperty('disabled', false)
+  })
+
+  it('somebody who may not add tags sees the new ones as left out', async () => {
+    const held = HELD.filter((key) => key !== 'menu.tags_edit')
+    const user = await openWords(['Name,Labels and tags', 'Cake,Smoky'], { held })
+    await user.click(button('Words'))
+    expect(
+      screen.getByText("You don't have permission to add tags, so these are left out."),
+    ).toBeTruthy()
+    expect(bar().getByRole('button', { name: 'Choose the items' })).toHaveProperty(
+      'disabled',
+      false,
+    )
+  })
+
+  it('whoever may change one kind of "Labels and tags" chooses the column, and is told of the other', async () => {
+    const file = ['Name,Labels and tags', 'Cake,Vegan; Smoky']
+    await openWords(file, { held: ['menu.fill_from_file', 'menu.item_diet'] })
+    const columns = within(screen.getByTestId('fill-columns'))
+    expect(
+      columns.getByText(
+        "You don't have permission to change an item's tags, so these are left out.",
+      ),
+    ).toBeTruthy()
+    // Nothing of a tag is theirs to settle.
+    expect(steps()).toHaveLength(3)
+  })
+
+  it('a column nobody here may fill in asks nothing', async () => {
+    await openWords(FILE, { held: ['menu.fill_from_file', 'menu.item_name'] })
+    const columns = within(screen.getByTestId('fill-columns'))
+    expect(
+      columns.getAllByText("You don't have permission to change this, so it is left out."),
+    ).toHaveLength(2)
+    expect(steps()).toHaveLength(3)
+  })
+
+  it('going back to change a column keeps the answers that still apply', async () => {
+    const user = await openWords()
+    await user.click(button('Words'))
+    await user.click(words().getByRole('button', { name: 'Yes, Nuts' }))
+    await user.click(button('2. What is what'))
+    await choose(user, /^Allergens/, 'Not used')
+    expect(button('4. Which items')).toHaveProperty('disabled', false)
+    await choose(user, /^Allergens/, 'Allergens')
+    await user.click(button('3. Words'))
+    expect(bar().getByText('1 word left to settle')).toBeTruthy()
+    expect(words().getByRole('button', { name: 'Yes, Nuts' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    )
+  })
+
+  it('shows many words and tags in part, and all of them when asked', async () => {
+    const many = Array.from({ length: 60 }, (_, at) => `plate${at}`)
+    const tags = Array.from({ length: 100 }, (_, at) => `Smoky ${at}`)
+    const user = await openWords([
+      'Name,Allergens,Labels and tags',
+      `Cake,${many.join(';')},${tags.join(';')}`,
+    ])
+    await user.click(button('Words'))
+    expect(bar().getByText('60 words left to settle')).toBeTruthy()
+    expect(words().getAllByRole('button', { name: 'Leave it out' })).toHaveLength(20)
+    await user.click(words().getByRole('button', { name: 'Show all 60' }))
+    expect(words().getAllByRole('button', { name: 'Leave it out' })).toHaveLength(60)
+    expect(screen.getByRole('button', { name: 'Show all 100' })).toBeTruthy()
+  })
+
+  it('an item that had none names what it gets before Save', async () => {
+    actions.previewFillAction.mockImplementation(async (input) => {
+      const answer = await previewOf(current)(input)
+      const after = ['milk', 'nuts'].map((word) => ({ of: 'allergens' as const, word }))
+      const list = { now: [], after, goes: [] }
+      const cells: FillAnswer[] = [
+        { cell: 'allergens', answer: 'new', now: null, after: null, list },
+        { cell: 'description.en_US', answer: 'new', now: null, after: 'Rich' },
+      ]
+      return { ...answer, rows: answer.rows.map((row) => ({ ...row, cells })) }
+    })
+    const user = await open(['Name,Allergens', 'Cake,"milk, nuts"'])
+    await toStep3(user)
+    expect(screen.getByText(/^Allergens: Milk, Nuts · /)).toBeTruthy()
+  })
+
+  it('an item that would lose some names them, and starts unticked', async () => {
+    actions.previewFillAction.mockImplementation(async (input) => {
+      const answer = await previewOf(current)(input)
+      const tag = (word: string) => ({ of: 'tags' as const, word })
+      const label = { of: 'dietary' as const, word: 'vegan' }
+      const cells: FillAnswer[] = [
+        {
+          cell: 'labels',
+          answer: 'replaces',
+          now: null,
+          after: null,
+          list: { now: [label, tag('Hot')], after: [tag('Mild')], goes: [label, tag('Hot')] },
+        },
+        {
+          cell: 'labels',
+          answer: 'unusable',
+          reason: 'new_tags_not_allowed',
+          words: [tag('Smoky')],
+        },
+      ]
+      return { ...answer, rows: answer.rows.map((row) => ({ ...row, cells })) }
+    })
+    const user = await open(['Name,Labels and tags', 'Cake,Vegan'])
+    await toStep3(user)
+    expect(screen.getByRole('checkbox', { name: 'Cake' }).getAttribute('aria-checked')).toBe(
+      'false',
+    )
+    expect(screen.getByText('Goes away: Vegan, Hot')).toBeTruthy()
+    expect(
+      screen.getByText(/Smoky.*You don't have permission to add tags, so these are left out\./),
+    ).toBeTruthy()
+  })
+})
+
+describe('what an Undo says', () => {
+  const undone = async (result: object) => {
+    actions.undoFillRunAction.mockResolvedValue({ ok: true, next: null, left: [], ...result })
+    const user = await open()
+    await toStep3(user)
+    await user.click(button('Save'))
+    await user.click(await screen.findByRole('button', { name: 'Undo' }))
+  }
+  const left = [{ itemId: 'nd_cake', fieldKey: 'name', reason: 'changed_since', name: 'Cake' }]
+
+  it('"Partly undone" when sections came back and something stayed', async () => {
+    await undone({ restored: 0, restoredSections: 2, left })
+    expect(await screen.findByText('Partly undone')).toBeTruthy()
+    expect(screen.queryByText(/2 sections/)).toBeNull()
+  })
+
+  it('not that when nothing came back', async () => {
+    await undone({ restored: 0, restoredSections: 0, left })
+    await screen.findByText(/Changed since/)
+    expect(screen.queryByText('Partly undone')).toBeNull()
+  })
+})
+
+describe('a list about sections', () => {
+  it('has words of its own above the rows and for a search that finds none', async () => {
+    const user = userEvent.setup()
+    renderWithIntl(<FillPage {...PROPS} />)
+    await give(user, [csv(['Section,Section BG', 'Nowhere,Никъде'])])
+    const rows = within(await screen.findByTestId('fill-section-rows'))
+    expect(rows.getByText('Which section of the menu each row is about.')).toBeTruthy()
+    await user.click(rows.getByRole('button', { name: /^Nowhere/ }))
+    await user.type(await screen.findByRole('combobox', { name: /Search/ }), 'zzz')
+    expect(await screen.findByText('No section is called that.')).toBeTruthy()
   })
 })

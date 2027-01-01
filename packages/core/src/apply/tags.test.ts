@@ -20,7 +20,7 @@ import { ApplyError, apply } from './apply'
 import * as applyEntry from './index'
 import type { ProvisionedMenu } from './provision'
 import { loadCurrentSnapshot, publishMenu } from './publish'
-import { listTags, setItemTags, setTagItems } from './tags'
+import { findOrCreateTags, listTags, setItemTags, setTagItems } from './tags'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 /** A pool that is never used: the input checks run before any query. */
@@ -31,6 +31,7 @@ describe('module boundary', () => {
     expect(Object.keys(applyEntry)).toEqual(
       expect.arrayContaining([
         'createTag',
+        'findOrCreateTags',
         'updateTag',
         'moveTag',
         'archiveTag',
@@ -211,6 +212,74 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     if (owner) await cleanUp(owner, [tenant, otherTenant])
     await owner?.end()
     await app?.end()
+  })
+
+  describe('found by name or made', () => {
+    // A venue of its own: the other tests count the tags of theirs.
+    let venueId: `vn_${string}`
+    const make = (...wanted: string[]) =>
+      findOrCreateTags(app, seedAuthority(tenant), { venueId, names: wanted })
+    const all = () => listTags(app, seedCan('menu.see', tenant, venueId), { includeArchived: true })
+
+    beforeAll(async () => {
+      const venue = { name: 'Words', slug: testSlug('words') }
+      venueId = (await prepareVenue(app, tenant, venue)).id as `vn_${string}`
+      for (const [bg_BG, en_US] of [
+        ['Люто', 'Spicy'],
+        ['Старо', 'Old'],
+      ] as const) {
+        const tag = await applyEntry.createTag(app, seedAuthority(tenant), {
+          venueId,
+          label: { bg_BG, en_US },
+        })
+        if (!tag.ok) throw new Error(tag.reason)
+        if (bg_BG === 'Старо') {
+          await applyEntry.archiveTag(app, seedAuthority(tenant), { venueId, id: tag.tag.id })
+        }
+      }
+    })
+
+    it('finds a tag by its name in any language, whatever its capitals and spaces', async () => {
+      const [spicy] = await all()
+      const made = await make(' люто ', 'SPICY')
+      expect(made).toMatchObject({ ok: true, tags: [{ id: spicy?.id }, { id: spicy?.id }] })
+      expect(await all()).toHaveLength(2)
+    })
+
+    it('neither restores an archived tag nor makes it again', async () => {
+      expect(await make('old')).toMatchObject({ ok: true, tags: [{ archived: true }] })
+      expect((await all()).map(({ archived }) => archived)).toEqual([false, true])
+    })
+
+    it('makes the others at the end, in the main language, each once', async () => {
+      const made = await make('От  морето', 'от морето', 'Сезонно')
+      if (!made.ok) throw new Error(made.reason)
+      expect(made.tags[0]?.id).toBe(made.tags[1]?.id)
+      const listed = await all()
+      expect(listed.map(({ label }) => label).slice(2)).toEqual([
+        { bg_BG: 'От морето' },
+        { bg_BG: 'Сезонно' },
+      ])
+    })
+
+    it('makes one tag when two uploads send the name at the same moment, or one sends it twice', async () => {
+      const ids = (await Promise.all([make('Ново'), make('НОВО'), make('ново')])).map((made) =>
+        made.ok ? made.tags[0]?.id : undefined,
+      )
+      expect(new Set(ids).size).toBe(1)
+      expect(ids[0]).toBeDefined()
+      const named = (await all()).filter(({ label }) => label.bg_BG?.toLowerCase() === 'ново')
+      expect(named).toHaveLength(1)
+    })
+
+    it('makes none of them when one is no name of a tag', async () => {
+      const before = await all()
+      expect(await make('Добро', 'x'.repeat(41))).toMatchObject({
+        ok: false,
+        error: 'invalid_input',
+      })
+      expect(await all()).toEqual(before)
+    })
   })
 
   describe('the writers', () => {
