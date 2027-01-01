@@ -1,21 +1,29 @@
 // What each column of a given list means, and the rows it then holds (D208; spec "Step 2"). Runs
-// in the browser. In this order: Restro's own key, the words of the heading, a guess from the cells,
-// else the column is not used. The keys and the words are core's one list of kinds.
+// in the browser. In this order: Restro's own key, the words of the heading and the names of the
+// venue's attributes, a guess from the cells, else the column is not used. The keys and the words are
+// core's one list of kinds.
 import {
+  attributeColumn,
+  decimalToMinor,
   FILL_KINDS,
   type FillKind,
   type FillListName,
   fillColumns,
   fillKindOf,
   fillsIn,
+  findAttributeByName,
+  isAttributeKey,
+  isPriceText,
+  LOCALES,
   type Locale,
+  namesPrice,
 } from '@restro/core'
 
 import { parsePortion } from '@/server/fill/portion'
 
-import { FILL_COLUMNS, type FillTable, FORMULA } from './file'
+import { type FillTable, FORMULA, ourColumn } from './file'
 import { type FillCandidate, fold } from './match'
-import { type FillKey, type FillRow, FillRowSchema } from './rows'
+import { type FillAttribute, type FillKey, type FillRow, FillRowSchema } from './rows'
 
 /** A column's suggested meaning; null = not used; `ask` = it waits for the person's choice. */
 export type FillColumnSuggestion = FillKey | null | 'ask'
@@ -44,9 +52,42 @@ function bracketed(heading: string): string | undefined {
   return /\[([^\]]+)\]\s*$/.exec(heading)?.[1]
 }
 
-/** The column of ours a key names, whatever its capital letters. */
-const ourColumn = (key: string) =>
-  FILL_COLUMNS.find((column) => column.toLowerCase() === key.toLowerCase())
+const LANGUAGE = `(?:${[...LANGUAGE_WORDS.keys()].join('|')})`
+/** A language after the name of a column: "Region (EN)", „Регион, на английски“. */
+const LANGUAGE_AFTER = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:(?:in|на)\\s+)?${LANGUAGE}[\\p{P}\\s]*$`,
+  'iu',
+)
+/** And before it: "EN: Region". */
+const LANGUAGE_BEFORE = new RegExp(`^[\\p{P}\\s]*${LANGUAGE}(?![\\p{L}\\p{N}])`, 'iu')
+const EDGES = /^[\s,;:/|_([–—-]+|[\s,;:/|_([–—-]+$/gu
+
+/** A heading without the key Restro wrote after it. */
+const withoutKey = (heading: string): string => {
+  const key = bracketed(heading)
+  const own = key !== undefined && ourColumn(key) !== undefined
+  const text = own ? heading.slice(0, heading.lastIndexOf('[')) : heading
+  return text.normalize('NFC').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * What a heading calls its column, without the language it names; the whole heading when it names
+ * nothing else.
+ */
+export function nameInHeading(heading: string): string {
+  const text = withoutKey(heading)
+  const after = text.replace(LANGUAGE_AFTER, '')
+  const name = (after === text ? text.replace(LANGUAGE_BEFORE, '') : after).replace(EDGES, '')
+  return name || text
+}
+
+/** The heading of a column as a person reads it: of a JSON list, with the name of an attribute. */
+export function headingAt({ headings, named }: FillTable, at: number): string {
+  const heading = headings[at] ?? ''
+  const { kind, locale } = fillKindOf(ourColumn(heading) ?? '') ?? {}
+  const name = isAttributeKey(kind?.key) ? named?.[kind.key]?.trim() : undefined
+  return name ? `${name}, ${(locale ?? '').slice(0, 2).toUpperCase()}` : heading
+}
 
 type Heading =
   | { readonly column: string }
@@ -70,6 +111,142 @@ function readHeading(heading: string): Heading {
     kinds: FILL_KINDS.filter(({ words: { bg, en } }: FillKind) => [...bg, ...en].includes(meant)),
     language: words.map((word) => LANGUAGE_WORDS.get(word)).find(Boolean),
   }
+}
+
+/** The language a heading names. */
+export function languageIn(heading: string): Locale | undefined {
+  const own = fillKindOf(ourColumn(bracketed(heading) ?? '') ?? '')?.locale
+  const read = readHeading(withoutKey(heading))
+  return own ?? ('kinds' in read ? read.language : undefined)
+}
+
+/**
+ * The attribute of the venue a heading names, in any of its languages, and the language of the
+ * column: the one the heading names, else the one it is called that in.
+ */
+function attributeIn(
+  heading: string,
+  attributes: readonly FillAttribute[],
+  languages: readonly Locale[],
+): FillKey | undefined {
+  for (const name of [withoutKey(heading), nameInHeading(heading)]) {
+    const found = findAttributeByName(attributes, name)
+    if (found === undefined) continue
+    const called = languages.find(
+      (locale) =>
+        found.label[locale] !== undefined &&
+        findAttributeByName([{ label: { [locale]: found.label[locale] } }], name) !== undefined,
+    )
+    const language = languageIn(heading) ?? called ?? languages[0]
+    return language && attributeColumn(found.key, language)
+  }
+  return undefined
+}
+
+/** The kinds a new attribute is never made of: what finds an item, and its price (D220). */
+const GREY: ReadonlySet<string> = new Set(['code', 'name', 'price'])
+
+const wordsOf = (...words: readonly string[]): ReadonlySet<string> => new Set(words)
+/** A word that makes a heading one of a code, which guests have no use for, wherever it stands. */
+const CODE_WORDS = wordsOf(
+  ...['код', 'кода', 'кодът', 'кодове', 'баркод', 'скю', 'kod', 'barkod'],
+  ...['code', 'codes', 'barcode', 'sku', 'plu', 'ean', 'gtin', 'id'],
+)
+const POS_WORDS = wordsOf('каса', 'касата', 'касов', 'касово', 'пос', 'pos', 'till')
+const NAME_WORDS = wordsOf('име', 'името', 'наименование', 'название', 'артикул', 'name', 'item')
+/** What says that a number is a code: "Артикулен номер", "Item no." */
+const ITEM_WORDS = wordsOf('артикулен', 'артикул', 'каталожен', 'item', 'article', 'product')
+const NUMBER_WORDS = wordsOf('номер', '№', 'no', 'nr', 'number')
+
+/** Whether a heading says that its column is a code, or what the POS calls the item. */
+function namesCodeOrPosName(heading: string): boolean {
+  const words =
+    withoutKey(heading)
+      .toLowerCase()
+      .match(/[\p{L}\p{M}]+|№/gu) ?? []
+  const some = (known: ReadonlySet<string>) => words.some((word) => known.has(word))
+  return (
+    some(CODE_WORDS) ||
+    (some(POS_WORDS) && some(NAME_WORDS)) ||
+    (some(ITEM_WORDS) && some(NUMBER_WORDS))
+  )
+}
+
+/** The kinds the words of a heading may mean, whatever key stands after them. */
+const kindsSaid = (heading: string): readonly string[] => {
+  const read = readHeading(withoutKey(heading))
+  return 'kinds' in read ? read.kinds.map(({ key }) => key) : [read.column]
+}
+
+/** Whether a heading says nothing Restro knows, so its cells may. */
+export const isUnknown = (heading: string): boolean => kindsSaid(heading).length === 0
+
+/** A number with nothing beside it, in hundredths; `whole`: it has no fraction. */
+function numberIn(text: string): { readonly amount: number; readonly whole: boolean } | null {
+  const [, digits = '', fraction] =
+    /^(\d{1,3}(?:[\s.,'’]\d{3})+|\d{1,12})(?:[.,](\d{1,2}))?$/u.exec(text.trim()) ?? []
+  if (digits === '') return null
+  const decimal = `${digits.replace(/\D/g, '')}.${fraction ?? '0'}`
+  return { amount: decimalToMinor(decimal), whole: fraction === undefined }
+}
+
+const half = (count: number, of: number) => count > 0 && count * 2 >= of
+
+/** Whether a column says it holds prices: by its heading, or by half of its cells being money. */
+export function holdsPrices(heading: string, cells: readonly string[]): boolean {
+  if (namesPrice(withoutKey(heading)) || kindsSaid(heading).includes('price')) return true
+  const filled = cells.filter((cell) => cell.trim() !== '')
+  return half(filled.filter(isPriceText).length, filled.length)
+}
+
+/**
+ * Whether half of the cells are the price of the very item their row is about. A few whole numbers
+ * may be that by chance, so those count from three on. `priceOf`: what the item of a row costs, as
+ * the list prints it.
+ */
+export function holdsOwnPrices(
+  cells: readonly string[],
+  priceOf: (row: number) => string | undefined,
+): boolean {
+  const priced = cells.flatMap((cell, row) => {
+    if (cell.trim() === '') return []
+    // Of "12,50 €" the number alone.
+    const price = numberIn(/\d(?:[\d\s.,]*\d)?/u.exec(priceOf(row) ?? '')?.[0] ?? '')
+    return price === null ? [] : [{ is: numberIn(cell), price }]
+  })
+  const same = priced.filter(({ is, price }) => is?.amount === price.amount)
+  return half(same.length, priced.length) && (same.length >= 3 || same.some(({ is }) => !is?.whole))
+}
+
+/**
+ * What a column offers of attributes: a new one too; only those the venue has; none, because it holds
+ * prices; none, because it finds the item.
+ */
+export type FillColumnOffer = 'new' | 'existing' | 'price' | 'none'
+
+/**
+ * Only a column whose heading says nothing Restro knows, and whose cells are no codes and no names of
+ * items (`guess`), can be a new one. `prices`: its cells are prices, or its heading says so. A column
+ * of Restro's own list says by its key what it is; "Price" alone is a person's word as well.
+ */
+export function offerOf(
+  heading: string,
+  guess: FillKey | undefined,
+  prices: boolean,
+  attributes: readonly FillAttribute[],
+): FillColumnOffer {
+  const written = readHeading(heading)
+  if ('column' in written) {
+    const key = fillKindOf(written.column)?.kind.key
+    if (key === 'price' && bracketed(heading) === undefined) return 'price'
+    if (!isAttributeKey(key)) return GREY.has(key ?? '') ? 'none' : 'existing'
+    if (attributes.some((one) => one.key === key)) return 'existing'
+  }
+  if (prices) return 'price'
+  const said = kindsSaid(heading)
+  if (said.length > 0) return said.some((key) => GREY.has(key)) ? 'none' : 'existing'
+  if (attributeIn(heading, attributes, LOCALES) !== undefined) return 'new'
+  return GREY.has(guess ?? '') || namesCodeOrPosName(heading) ? 'none' : 'new'
 }
 
 /** Whether a table is about items or about sections, by its headings; undefined = they don't say. */
@@ -112,15 +289,22 @@ export function guessColumn(
 /**
  * A suggestion per heading, in their order. One field takes one column: a second one waits.
  * `guess`: what the cells of the column at a place look like, asked only when its heading says
- * nothing.
+ * nothing. A column of prices (`isPrice`) is never one of the venue's `attributes`.
  */
 export function suggestColumns(
   headings: readonly string[],
   languages: readonly Locale[],
   list: FillListName = 'items',
   guess: (at: number) => FillKey | undefined = () => undefined,
+  attributes: readonly FillAttribute[] = [],
+  isPrice: (at: number) => boolean = () => false,
 ): FillColumnSuggestion[] {
-  const offered = fillColumns(list, languages)
+  const offered = fillColumns(
+    list,
+    languages,
+    attributes.map(({ key }) => key),
+  )
+  const own = new Set<string>(attributes.map(({ key }) => key))
   const suggestions: FillColumnSuggestion[] = headings.map(() => null)
   const taken = new Set<FillKey>()
   const suggest = (at: number, key: string | undefined) => {
@@ -134,9 +318,20 @@ export function suggestColumns(
   const plain: { at: number; key: string }[] = []
   const unknown: number[] = []
   for (const [at, heading] of headings.entries()) {
-    const read = readHeading(heading)
+    const written = readHeading(heading)
+    const key = 'column' in written ? fillKindOf(written.column)?.kind.key : undefined
+    // The key of an attribute of another venue says nothing here; its name still may.
+    const read = isAttributeKey(key) && !own.has(key) ? readHeading(withoutKey(heading)) : written
     if ('column' in read) {
       suggest(at, read.column)
+      continue
+    }
+    const named =
+      list === 'items' && !isPrice(at) && !read.kinds.some((kind) => GREY.has(kind.key))
+        ? attributeIn(heading, attributes, languages)
+        : undefined
+    if (named !== undefined) {
+      suggest(at, named)
       continue
     }
     const kinds = read.kinds.filter((kind) => kind.lists.includes(list))

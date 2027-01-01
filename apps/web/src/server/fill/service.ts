@@ -8,13 +8,17 @@ import {
   ALLERGENS,
   type AssetId,
   assetVariantFile,
+  attributeColumn,
   type Can,
+  checkAttributeLabel,
   DIETARY_LABELS,
   type FillListName,
   filledFields,
   fillKindOf,
+  findAttributeByName,
   formatMoney,
   type ItemOption,
+  isAttributeKey,
   isLocale,
   itemOptions,
   LOCALES,
@@ -25,17 +29,19 @@ import {
   type Money,
   mergeDocumentParts,
   type NodeId,
+  namesPrice,
   parseAssetVariants,
   type ResolvedItem,
   type ResolvedSection,
   resolve,
-  VENUE_MENU_TEMPLATE,
   type VenueKey,
   venueLanguages,
+  venueTemplate,
 } from '@restro/core'
 import {
   type Authority,
   claimStoredAssets,
+  listAttributes,
   listTags,
   loadMenuDocument,
   loadUnplacedItems,
@@ -47,7 +53,9 @@ import { pickLocalized } from '@/fields/localized'
 import { type FillCandidate, type FillMatch, matchRow } from '@/fill/match'
 import { namesOptions, optionsCell } from '@/fill/options'
 import {
+  attributesIn,
   FILL_LIMITS,
+  type FillAttribute,
   type FillCell,
   type FillKey,
   type FillList,
@@ -121,6 +129,8 @@ export interface FillMenu {
   readonly menuSections: readonly FillMenuSection[]
   /** The venue's tags in their order, the archived ones too. */
   readonly tags: readonly FillTag[]
+  /** Its own attributes in their order, those only staff see too. */
+  readonly attributes: readonly FillAttribute[]
   /** The stored values of each item, section, group of options and option. */
   readonly valuesOf: ReadonlyMap<string, MenuDocument['values']>
   /** Which source each of them comes from. */
@@ -149,17 +159,18 @@ export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
   if (!venue) return null
   const menuId = await menuInUse(see, scope.menuId, pool)
   if (menuId === null) return null
-  const [placed, unplaced, tags] = await Promise.all([
+  const [placed, unplaced, tags, attributes] = await Promise.all([
     loadMenuDocument(pool, tenantId, menuId),
     loadUnplacedItems(pool, tenantId, menuId),
     listTags(pool, see, { includeArchived: true }),
+    listAttributes(pool, see),
   ])
   const doc = mergeDocumentParts(placed, unplaced)
   const venueScope = `venue:${venueId}` as const
   // Every language on the venue's list (D218): a translation is filled in before guests see it.
   const { main, listed } = venueLanguages(venue)
   const languages = [...listed]
-  const resolved = resolve(VENUE_MENU_TEMPLATE, doc, {
+  const resolved = resolve(venueTemplate(attributes), doc, {
     venueScope,
     locales: languages,
     now: new Date().toISOString(),
@@ -239,21 +250,71 @@ export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
       names: Object.values(textsOf({ value: label })),
       archived,
     })),
+    attributes: attributes.map(({ key, label, guestsSee }) => ({ key, label, guestsSee })),
     valuesOf,
     linksOf,
     optionsOf: itemOptions(doc),
   }
 }
 
-/** One item or section of the menu, as the planner and the list read it: its own values alone. */
-function partOfMenu(menu: FillMenu, id: string, nodeType: FillNodeType) {
+/** Why the attributes an upload asks for can't be made. */
+export type FillAttributesRefusal = 'invalid_input' | 'not_allowed' | 'name_taken'
+
+/**
+ * The menu with the attributes an upload asks for beside the venue's own, as if they were made. All
+ * of it is checked again here, however the upload was sent: that the person may make them, and that
+ * no name is a price, is missing in the venue's main language, or names two of them.
+ *
+ * A name the venue has by now is refused while the upload is being looked at (`name_taken`). Once it
+ * is saved that is the same upload sent again, or somebody else's: `startFillRun` takes the one there.
+ */
+export function withNewAttributes(
+  menu: FillMenu,
+  asked: readonly FillAttribute[],
+  may: MayFill,
+):
+  | { readonly ok: true; readonly menu: FillMenu }
+  | { readonly ok: false; readonly error: FillAttributesRefusal } {
+  if (asked.length === 0) return { ok: true, menu }
+  if (!may('new_attributes')) return { ok: false, error: 'not_allowed' }
+  const [main = 'bg_BG'] = menu.languages
+  const made: FillAttribute[] = []
+  for (const { key, label, guestsSee } of asked) {
+    const checked = checkAttributeLabel(label, { main, listed: menu.languages })
+    if (
+      !checked.ok ||
+      Object.values(checked.label).some(namesPrice) ||
+      [...menu.attributes, ...made].some((one) => one.key === key) ||
+      findAttributeByName(made, checked.label) !== undefined
+    ) {
+      return { ok: false, error: 'invalid_input' }
+    }
+    made.push({ key, label: checked.label, guestsSee })
+  }
+  if (made.some(({ label }) => findAttributeByName(menu.attributes, label) !== undefined)) {
+    return { ok: false, error: 'name_taken' }
+  }
+  return { ok: true, menu: { ...menu, attributes: [...menu.attributes, ...made] } }
+}
+
+/** What the Studio calls an attribute: its name in the venue's main language, else one it has. */
+export const attributeName = ({ languages }: FillMenu, { label }: FillAttribute): string =>
+  pickLocalized(textsOf({ value: label }), languages[0] ?? 'bg_BG') ?? ''
+
+/**
+ * One item or section of the menu, as the planner and the list read it: its own values alone, and
+ * those under the attributes `cells` name.
+ */
+function partOfMenu(menu: FillMenu, id: string, nodeType: FillNodeType, cells: FillRow = {}) {
   const options = menu.optionsOf.get(id) ?? []
   const ids = new Set<string>([id, ...options.flatMap((one) => [one.id, one.groupId])])
   const doc = {
     values: [...ids].flatMap((one) => menu.valuesOf.get(one) ?? []),
     links: [...ids].flatMap((one) => menu.linksOf.get(one) ?? []),
   }
-  return { doc, options, part: fillItemOf(doc, nodeType, id, menu.venueScope, options) }
+  const attributes = attributesIn(cells)
+  const part = fillItemOf(doc, nodeType, id, menu.venueScope, options, attributes)
+  return { doc, options, part }
 }
 
 const fillTextKey = <P extends 'menu_name' | 'description' | 'alt' | 'section_name'>(
@@ -273,6 +334,17 @@ function textCells(
     ),
   )
 }
+
+/** An item's texts under the venue's own attributes. */
+const attributeCells = ({ attributes, languages }: FillMenu, fields: ResolvedItem['fields']) =>
+  Object.fromEntries(
+    attributes.flatMap(({ key }) => {
+      const text = textsOf(fields[key])
+      return languages.flatMap((locale) =>
+        text[locale] === undefined ? [] : [[attributeColumn(key, locale), text[locale]]],
+      )
+    }),
+  ) as FillRow
 
 /** The allergens, and the labels with the tags, of an item, as the upload reads them back. */
 function wordCells(menu: FillMenu, fields: ResolvedItem['fields']): FillRow {
@@ -347,6 +419,7 @@ export function fillListOf(menu: FillMenu): FillList {
         ...optionCells(menu, id),
         ...wordCells(menu, fields),
         ...textCells('alt', picture?.alt ?? {}, languages),
+        ...attributeCells(menu, fields),
         picture_now: Boolean(picture),
         names,
         sections,
@@ -362,6 +435,7 @@ export function fillListOf(menu: FillMenu): FillList {
       }),
     ),
     tags: menu.tags,
+    attributes: menu.attributes,
   }
 }
 
@@ -498,15 +572,24 @@ export type { MayFill } from '@/fill/words'
 export const mayFillOf = (holds: (key: VenueKey) => boolean, menu: FillMenu): MayFill =>
   mayFill(holds, menu.languages[0] ?? 'bg_BG')
 
-/** A row without the cells the person may not fill in, and which those were. */
+/**
+ * A row without the cells the person may not fill in, and which those were. One under an attribute
+ * the venue doesn't have is among them, whoever asks.
+ */
 export function allowedCells(
   cells: FillRow,
   may: MayFill,
+  { attributes }: Pick<FillMenu, 'attributes'>,
 ): { readonly cells: FillRow; readonly refused: readonly FillCell[] } {
   const entries = Object.entries(cells) as [FillKey, string][]
+  const known = new Set<string>(attributes.map(({ key }) => key))
+  const allowed = (column: FillKey) => {
+    const named = fillKindOf(column)?.kind.key
+    return may(column) && (!isAttributeKey(named) || known.has(named))
+  }
   return {
-    cells: Object.fromEntries(entries.filter(([column]) => may(column))),
-    refused: entries.flatMap(([column]) => (may(column) ? [] : [column as FillCell])),
+    cells: Object.fromEntries(entries.filter(([column]) => allowed(column))),
+    refused: entries.flatMap(([column]) => (allowed(column) ? [] : [column as FillCell])),
   }
 }
 
@@ -563,14 +646,17 @@ export function previewRows(
     const match = itemOfRow(menu, { cells: given, itemId: chosen })
     if (match.kind === 'left_out') return match
     const { itemId } = match
-    const { cells, refused } = allowedCells(given, may)
+    const { cells, refused } = allowedCells(given, may, menu)
     const nodeType = typeOnMenu(menu, itemId) ?? 'item'
     // Only this item's values: the layers are looked up field by field, for up to 100 rows.
-    const { doc, options: itsOptions, part } = partOfMenu(menu, itemId, nodeType)
+    const { doc, options: itsOptions, part } = partOfMenu(menu, itemId, nodeType, cells)
     const item = menu.items.find((candidate) => candidate.id === itemId)
     const section = menu.menuSections.find((candidate) => candidate.id === itemId)
-    const { languages, tags } = menu
-    const options = { languages, replace, asset, settled, matched, optionsNow, tags, may }
+    const { languages, tags, attributes } = menu
+    const options = {
+      ...{ languages, replace, asset, settled, matched, optionsNow },
+      ...{ tags, attributes, may },
+    }
     return {
       ...match,
       item: { name: item?.name ?? section?.name, section: item?.section },
@@ -579,7 +665,10 @@ export function previewRows(
         ...refused.map((cell): FillAnswer => ({ cell, answer: 'unusable', reason: 'not_allowed' })),
       ],
       loaded: Object.fromEntries(
-        filledFields(nodeType).map((fieldKey) => [fieldKey, loadedValues(doc, itemId, fieldKey)]),
+        filledFields(nodeType, attributesIn(cells)).map((fieldKey) => [
+          fieldKey,
+          loadedValues(doc, itemId, fieldKey),
+        ]),
       ),
       ...(namesOptions(cells) && itsOptions.length <= FILL_LIMITS.options
         ? { options: loadedOptions(doc, itsOptions) }

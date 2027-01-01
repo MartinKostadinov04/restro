@@ -3,9 +3,18 @@
 // Step 2, "What is what" (D208): what each column means, which item each picture shows and which
 // item or section each row is about, with what Restro suggests and what the person changes. What
 // waits for a choice comes first.
-import { type FillListName, fillColumns, fillsIn } from '@restro/core'
-import { useTranslations } from 'next-intl'
+import {
+  attributeColumn,
+  type FillListName,
+  fillColumns,
+  fillsIn,
+  type Locale,
+  MAX_ATTRIBUTE_NAME_LENGTH,
+} from '@restro/core'
+import { useLocale, useTranslations } from 'next-intl'
 import { type ReactNode, useMemo, useState } from 'react'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -13,10 +22,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import type { UploadFailure } from '@/composer/item-sheet-support'
+import { languageName, type UploadFailure } from '@/composer/item-sheet-support'
+import { Segmented } from '@/design/segmented'
 import { cn } from '@/lib/utils'
 
+import { type FillColumnOffer, headingAt } from './columns'
 import {
+  attributeOf,
   type FillDraft,
   type FillPart,
   type FillPictureView,
@@ -25,15 +37,27 @@ import {
   orderedRows,
   rowWaits,
 } from './draft'
-import { useFieldName } from './field-name'
+import type { FieldName } from './field-name'
 import { ItemPicker, type PickerItem } from './item-picker'
 import { ChoiceTag, ShowAll, useShowAll } from './list-parts'
+import {
+  type AttributeProblem,
+  type AttributeProblems,
+  type NewAttribute,
+  nameAt,
+} from './new-attributes'
 import type { FillKey } from './rows'
 import { Thumbnail } from './thumbnail'
 import type { PictureStates } from './upload-queue'
 
 /** The value of "Not used" in a Select, which takes no empty one. */
 const NOT_USED = 'none'
+/** And that of "New attribute". */
+const NEW = 'new'
+
+/** A section has no attributes. */
+const NO_OFFERS: readonly never[] = []
+const NO_PROBLEMS: AttributeProblems['of'] = new Map()
 
 const columnId = (list: FillListName, at: number) =>
   list === 'items' ? `fill-column-${at}` : `fill-section-column-${at}`
@@ -89,6 +113,7 @@ export function Line({
   problem,
   id,
   children,
+  below,
 }: {
   from: string
   sample?: string | undefined
@@ -99,6 +124,8 @@ export function Line({
   problem?: string | undefined
   id: string
   children?: ReactNode
+  /** What the choice opens, over the width of the line. */
+  below?: ReactNode
 }) {
   return (
     <li className="grid gap-2 p-3 sm:grid-cols-[minmax(0,1fr)_1.25rem_minmax(0,15rem)] sm:items-center sm:gap-3">
@@ -129,6 +156,7 @@ export function Line({
         →
       </span>
       {children === undefined ? null : <div className="min-w-0">{children}</div>}
+      {below ? <div className="min-w-0 sm:col-span-3">{below}</div> : null}
     </li>
   )
 }
@@ -139,45 +167,161 @@ function useTitle(list: FillListName) {
   return (title: string) => (list === 'items' ? title : `${title} · ${tComposer('sections')}`)
 }
 
+/** What the person does with the attributes the upload would make. */
+export interface AttributeChanges {
+  readonly onNew: (at: number) => void
+  readonly onName: (at: number, name: string) => void
+  readonly onSees: (attribute: NewAttribute, guestsSee: boolean) => void
+}
+
+/** A new attribute, under the line of its column: what it is called, in which language, for whom. */
+function AttributeFields({
+  id,
+  attribute,
+  first,
+  name,
+  language,
+  languages,
+  problem,
+  onName,
+  onLanguage,
+  onSees,
+}: {
+  id: string
+  attribute: NewAttribute
+  /** Who sees it is asked once, under the first of its columns. */
+  first: boolean
+  name: string
+  language: Locale
+  languages: readonly Locale[]
+  problem: AttributeProblem | undefined
+  onName: (name: string) => void
+  onLanguage: (language: Locale) => void
+  onSees: (guestsSee: boolean) => void
+}) {
+  const t = useTranslations('fill')
+  const tAttributes = useTranslations('composer.attributes')
+  const tVenue = useTranslations('venues.new')
+  const locale = useLocale()
+  const said =
+    problem === 'no_name'
+      ? tVenue('nameRequired')
+      : problem === 'price_name'
+        ? t('priceNoAttribute')
+        : problem === 'name_taken'
+          ? t('attributeTaken')
+          : undefined
+  return (
+    <div
+      className="grid gap-4 rounded-md bg-muted/50 p-3 sm:grid-cols-2"
+      data-testid={`${id}-attribute`}
+    >
+      <div className="min-w-0 space-y-2">
+        <Label htmlFor={`${id}-name`}>{t('attributeName')}</Label>
+        <Input
+          id={`${id}-name`}
+          className="bg-background"
+          value={name}
+          maxLength={MAX_ATTRIBUTE_NAME_LENGTH}
+          aria-invalid={said !== undefined || undefined}
+          aria-describedby={said === undefined ? undefined : `${id}-name-problem`}
+          onChange={(event) => onName(event.target.value)}
+        />
+        {said === undefined ? null : (
+          <p id={`${id}-name-problem`} className="text-sm text-destructive">
+            {said}
+          </p>
+        )}
+      </div>
+      <div className="min-w-0 space-y-2">
+        <Label htmlFor={`${id}-language`}>{t('columnLanguage')}</Label>
+        <Select value={language} onValueChange={(value) => onLanguage(value as Locale)}>
+          <SelectTrigger id={`${id}-language`} className="w-full bg-background">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {languages.map((one) => (
+              <SelectItem key={one} value={one}>
+                {languageName(one, locale)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {!first ? null : (
+        <div className="min-w-0 space-y-2 sm:col-span-2">
+          <p aria-hidden className="text-sm font-medium">
+            {tAttributes('whoSees')}
+          </p>
+          <Segmented
+            label={tAttributes('whoSees')}
+            value={attribute.guestsSee ? 'guests' : 'staff'}
+            options={[
+              { value: 'guests', label: tAttributes('guestsSee') },
+              { value: 'staff', label: tAttributes('staffSee') },
+            ]}
+            onChange={(value) => onSees(value === 'guests')}
+          />
+          <p role="status" className="text-sm text-muted-foreground">
+            {t(attribute.guestsSee ? 'guestsWillSee' : 'staffWillSee')}
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** What each column of one table means. */
 function Columns({
   list,
-  part: { table, columns },
-  languages,
-  refused,
-  may,
+  part,
+  draft,
+  offers,
+  problems,
+  made,
+  fieldName,
   source,
   onColumn,
+  onNew,
+  onName,
+  onSees,
 }: {
   list: FillListName
   part: FillPart
-  languages: FillDraft['list']['languages']
-  refused: FillDraft['refused']
-  may: FillDraft['may']
+  draft: FillDraft
+  /** What each column offers of attributes, by its place. */
+  offers: readonly FillColumnOffer[]
+  problems: AttributeProblems['of']
+  made: readonly NewAttribute[]
+  fieldName: FieldName
   source: string
   onColumn: (at: number, meaning: FillKey | null) => void
-}) {
+} & AttributeChanges) {
   const t = useTranslations('fill')
   const title = useTitle(list)
-  const fieldName = useFieldName()
   const [last, setLast] = useState<number>()
+  const { table, columns } = part
+  const { refused, may } = draft
+  const { languages, attributes } = draft.list
   const meanings = fillColumns(list, languages)
   // The order of the ticket: what finds the item, then what fills it in.
   const offered = [
     ...FINDS.filter((key) => meanings.includes(key)),
     ...meanings.filter((key) => !FINDS.includes(key)),
   ]
+  const columnsOf = (some: readonly Pick<NewAttribute, 'key'>[]) =>
+    some.flatMap(({ key }) => languages.map((language) => attributeColumn(key, language)))
   const ordered = useShowAll(
     orderedColumns(columns),
     (at) => columnId(list, at),
-    (at) => at === last,
+    (at) => at === last || problems.has(at),
   )
   return (
     <Group
       id={list === 'items' ? 'fill-columns' : 'fill-section-columns'}
       title={title(t('columnsTitle'))}
       hint={t('columnsHint')}
-      waiting={columns.filter((column) => column.meaning === 'ask').length}
+      waiting={columns.filter((column) => column.meaning === 'ask').length + problems.size}
     >
       <ul className="mt-3 divide-y rounded-lg border bg-card">
         {ordered.shown.map((at) => {
@@ -197,20 +341,61 @@ function Columns({
                   ? t('tagsNotAllowed')
                   : undefined
           const fromSource = list === 'items' && source !== '' && FROM_SOURCE.has(meaning)
+          const offer = offers[at] ?? 'none'
+          const problem = problems.get(at)
+          const ofAttribute = attributeOf(meaning)
+          const attribute = made.find(({ key }) => key === ofAttribute)
+          const first = attribute?.columns[0] === at
+          const there = attributes.find(({ key }) => key === ofAttribute)
+          // Every attribute the column may be of: the venue's, and the others this upload makes.
+          const choices = [
+            ...offered,
+            ...(offer === 'new' || offer === 'existing' || there ? columnsOf(attributes) : []),
+            ...(offer === 'new'
+              ? columnsOf(made.filter((one) => one !== attribute || !first))
+              : []),
+          ]
+          const mayMake = may('new_attributes')
+          const notes = [
+            fromSource ? t('fromSource', { source }) : undefined,
+            offer === 'price' && problem !== 'prices' ? t('priceNoAttribute') : undefined,
+            there && problem === undefined
+              ? t(there.guestsSee ? 'guestsWillSee' : 'staffWillSee')
+              : undefined,
+          ].filter((note) => note !== undefined)
           return (
             <Line
               key={at}
               id={id}
-              from={table.headings[at] ?? ''}
+              from={headingAt(table, at)}
               sample={sample}
-              note={fromSource ? t('fromSource', { source }) : undefined}
-              problem={notAllowed ? t('notAllowed') : other}
+              note={notAllowed || notes.length === 0 ? undefined : notes.join(' ')}
+              problem={
+                notAllowed ? t('notAllowed') : problem === 'prices' ? t('priceNoAttribute') : other
+              }
+              below={
+                attribute === undefined || ofAttribute === undefined ? null : (
+                  <AttributeFields
+                    id={id}
+                    attribute={attribute}
+                    first={first}
+                    name={nameAt(draft, at)}
+                    language={(meaning ?? '').split('.')[1] as Locale}
+                    languages={languages}
+                    problem={problem}
+                    onName={(name) => onName(at, name)}
+                    onLanguage={(language) => onColumn(at, attributeColumn(ofAttribute, language))}
+                    onSees={(guestsSee) => onSees(attribute, guestsSee)}
+                  />
+                )
+              }
             >
               <Select
-                value={meaning === 'ask' ? '' : (meaning ?? NOT_USED)}
+                value={meaning === 'ask' ? '' : first ? NEW : (meaning ?? NOT_USED)}
                 onValueChange={(value) => {
                   setLast(at)
-                  onColumn(at, value === NOT_USED ? null : (value as FillKey))
+                  if (value === NEW) onNew(at)
+                  else onColumn(at, value === NOT_USED ? null : (value as FillKey))
                 }}
               >
                 <SelectTrigger
@@ -224,12 +409,22 @@ function Columns({
                       ? undefined
                       : meaning === null
                         ? t('notUsed')
-                        : fieldName(meaning, false, list)}
+                        : first
+                          ? t('newAttribute')
+                          : fieldName(meaning, false, list)}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NOT_USED}>{t('notUsed')}</SelectItem>
-                  {offered.map((key) => (
+                  {offer !== 'new' ? null : (
+                    <SelectItem value={NEW} disabled={!mayMake}>
+                      {t('newAttribute')}
+                      {mayMake ? null : (
+                        <span className="text-muted-foreground">{t('attributesNotAllowed')}</span>
+                      )}
+                    </SelectItem>
+                  )}
+                  {choices.map((key) => (
                     <SelectItem key={key} value={key} disabled={refused.has(key)}>
                       {fieldName(key, false, list)}
                     </SelectItem>
@@ -334,6 +529,13 @@ export function MatchStep({
   pictures,
   uploads,
   source,
+  offers,
+  problems,
+  made,
+  fieldName,
+  onNew,
+  onName,
+  onSees,
   onColumn,
   onPicture,
   onRow,
@@ -345,10 +547,16 @@ export function MatchStep({
   uploads: PictureStates
   /** The POS by its name; '' for a venue without one. */
   source: string
+  /** What each column of the items offers of attributes. */
+  offers: readonly FillColumnOffer[]
+  problems: AttributeProblems['of']
+  /** The attributes the upload would make. */
+  made: readonly NewAttribute[]
+  fieldName: FieldName
   onColumn: (list: FillListName, at: number, meaning: FillKey | null) => void
   onPicture: (index: number, itemId: string | null) => void
   onRow: (list: FillListName, index: number, itemId: string | null) => void
-}) {
+} & AttributeChanges) {
   const t = useTranslations('fill')
   const tUpload = useTranslations('itemSheet.media.errors')
   const [lastPicture, setLastPicture] = useState<number>()
@@ -363,7 +571,7 @@ export function MatchStep({
       ? t('pictureFailed', { file, reason: tUpload(state.reason as UploadFailure) })
       : undefined
   }
-  const { list, refused, may, sections } = draft
+  const { list, sections } = draft
   // A file of sections alone has no table of items.
   const items = draft.table.headings.length > 0
   const tComposer = useTranslations('composer')
@@ -380,7 +588,7 @@ export function MatchStep({
       }),
     [list, tComposer],
   )
-  const common = { languages: list.languages, refused, may, source }
+  const common = { draft, fieldName, source, onNew, onName, onSees }
 
   return (
     <div className="space-y-8">
@@ -388,6 +596,9 @@ export function MatchStep({
         <Columns
           list="items"
           part={draft}
+          offers={offers}
+          problems={problems}
+          made={made}
           {...common}
           onColumn={(at, meaning) => onColumn('items', at, meaning)}
         />
@@ -396,6 +607,9 @@ export function MatchStep({
         <Columns
           list="sections"
           part={sections}
+          offers={NO_OFFERS}
+          problems={NO_PROBLEMS}
+          made={NO_OFFERS}
           {...common}
           onColumn={(at, meaning) => onColumn('sections', at, meaning)}
         />

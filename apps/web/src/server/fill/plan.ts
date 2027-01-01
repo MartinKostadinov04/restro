@@ -10,6 +10,9 @@
 import {
   type Allergen,
   type AssetId,
+  type AttributeKey,
+  attributeField,
+  attributeKind,
   combineField,
   type DietaryLabel,
   FIELD_TYPES,
@@ -21,12 +24,18 @@ import {
   filledFields,
   findField,
   type ItemOption,
+  isAttributeKey,
+  isBareAmount,
+  isPriceText,
   isTillSource,
   LOCALES,
   type Locale,
   type LocalizedText,
+  MAX_ATTRIBUTE_VALUE_LENGTH,
   type MenuDocument,
+  type Money,
   type NodeType,
+  namesPrice,
   type ResolvedField,
   readsLayer,
   type Scope,
@@ -43,7 +52,9 @@ import {
   writeNames,
 } from '@/fill/options'
 import {
+  attributesIn,
   FILL_LIMITS,
+  type FillAttribute,
   type FillCell,
   type FillKey,
   type FillMatched,
@@ -73,6 +84,8 @@ export interface FillItem {
   readonly linkedToTill: boolean
   /** By the key of each field a file can fill in on it. */
   readonly layers: Readonly<Record<string, LayerView>>
+  /** What it costs: only to know a price that stands under an attribute. Null = no price. */
+  readonly price: Money | null
   /** Its options, group by group in the POS's order; undefined = it has none. */
   readonly options?: readonly FillItemOption[]
 }
@@ -107,6 +120,8 @@ export interface FillOptions {
   readonly matched?: 'leave' | FillMatched | undefined
   /** The options the item had when the file was made, as the file says; undefined = it doesn't. */
   readonly optionsNow?: string | undefined
+  /** The venue's own attributes, and those the upload would make. */
+  readonly attributes: readonly FillAttribute[]
   /** Of "Labels and tags", which the person may fill in. */
   readonly may: MayFill
 }
@@ -139,6 +154,8 @@ export type FillRefusal =
   | 'options_changed'
   /** The item has more options than `FILL_LIMITS.options`. */
   | 'too_many_options'
+  /** A price under an attribute, or a text under one that is called a price. */
+  | 'is_a_price'
 
 /** Why some words of a cell are left out, while the rest of it goes in. */
 export type FillWordsRefusal = 'dietary_not_allowed' | 'tags_not_allowed' | 'new_tags_not_allowed'
@@ -203,15 +220,19 @@ export interface FillPlan {
 
 type ImageValue = FieldValueOf<'image'>
 
-function definitionOf(nodeType: NodeType, fieldKey: string): FieldDefinition {
-  const definition = findField(VENUE_MENU_TEMPLATE, nodeType, fieldKey)
+/** What a field is. Of an attribute: what each one is, whatever it is called and whoever sees it. */
+export function definitionOf(nodeType: NodeType, fieldKey: string): FieldDefinition {
+  const definition =
+    nodeType === 'item' && isAttributeKey(fieldKey)
+      ? attributeField({ key: fieldKey, label: {}, guestsSee: false })
+      : findField(VENUE_MENU_TEMPLATE, nodeType, fieldKey)
   if (definition === undefined) throw new Error(`the template has no ${nodeType} field ${fieldKey}`)
   return definition
 }
 
 /**
  * What the planner reads of an item or section, from a loaded menu or it alone, for `venueScope`.
- * `options`: those the item has (`itemOptions`).
+ * `options`: those the item has (`itemOptions`); `attributes`: those a row names.
  */
 export function fillItemOf(
   doc: Pick<MenuDocument, 'values' | 'links'>,
@@ -219,13 +240,24 @@ export function fillItemOf(
   itemId: string,
   venueScope: Scope,
   options: readonly ItemOption[] = [],
+  attributes: readonly AttributeKey[] = [],
 ): FillItem {
   const linked = (id: string) =>
     doc.links.some((link) => link.nodeId === id && isTillSource(link.source))
   const nameOf = (id: string) => layerView(doc, id, 'name', venueScope)
+  const linkedToTill = linked(itemId)
+  const price =
+    nodeType === 'item'
+      ? shownOf({
+          definition: definitionOf('item', 'price'),
+          linkedToTill,
+          layers: layerView(doc, itemId, 'price', venueScope),
+        }).value
+      : null
   return {
     nodeType,
-    linkedToTill: linked(itemId),
+    linkedToTill,
+    price: price as Money | null,
     ...(options.length === 0
       ? {}
       : {
@@ -238,7 +270,7 @@ export function fillItemOf(
           })),
         }),
     layers: Object.fromEntries(
-      filledFields(nodeType).map((fieldKey) => [
+      filledFields(nodeType, attributes).map((fieldKey) => [
         fieldKey,
         layerView(doc, itemId, fieldKey, venueScope),
       ]),
@@ -297,28 +329,35 @@ function writesOf(plan: Plan): readonly PlannedWrite[] {
 }
 
 /** The texts of the item or the section itself. */
-type FillItemTextKind = Exclude<FillTextKind, 'options'>
+type FillItemTextKind = Exclude<FillTextKind, 'options'> | AttributeKey
+
+/** The most characters of a text, by what it is. */
+const textLimit = ({ key, cell }: FillKind): number =>
+  cell === 'attribute'
+    ? MAX_ATTRIBUTE_VALUE_LENGTH
+    : key === 'alt'
+      ? FILL_LIMITS.altLength
+      : cell === 'line'
+        ? FILL_LIMITS.nameLength
+        : FILL_LIMITS.descriptionLength
 
 /**
  * The cells of a text per language, judged one language at a time, and the texts to use.
- * `refusal`: why no text that differs from what is there can be used.
+ * `refusal`: why a text that differs from what is there can't be used.
  */
 function planTexts(
   row: FillRow,
-  { key, cell: read }: FillKind & { readonly key: FillItemTextKind },
+  kind: FillKind & { readonly key: FillItemTextKind },
   shown: LocalizedText,
   options: FillOptions,
-  refusal?: FillRefusal,
+  refusal: (text: string) => FillRefusal | undefined = () => undefined,
 ): { answers: FillAnswer[]; used: [Locale, string][] } {
-  const max =
-    key === 'alt'
-      ? FILL_LIMITS.altLength
-      : read === 'line'
-        ? FILL_LIMITS.nameLength
-        : FILL_LIMITS.descriptionLength
-  // A name is one line, as the field it is typed in.
+  const { key, cell: read } = kind
+  const max = textLimit(kind)
+  // A name and an attribute's text are one line, as the field it is typed in.
+  const oneLine = read === 'line' || read === 'attribute'
   const own = (text: string | undefined) =>
-    (read === 'line' ? text?.replace(/\s+/g, ' ') : text) || undefined
+    (oneLine ? text?.replace(/\s+/g, ' ') : text) || undefined
   const answers: FillAnswer[] = []
   const used: [Locale, string][] = []
   for (const locale of LOCALES) {
@@ -330,8 +369,12 @@ function planTexts(
     if (!options.languages.includes(locale)) refuse('language_off')
     else if (after === now) answers.push({ cell, answer: 'same', now, after })
     else if (after.length > max) refuse('too_long')
-    else if (refusal !== undefined) refuse(refusal)
     else {
+      const reason = refusal(after)
+      if (reason !== undefined) {
+        refuse(reason)
+        continue
+      }
       const answer = judged(cell, now, after, options.replace)
       answers.push(answer)
       if (isUsed(answer)) used.push([locale, after])
@@ -345,6 +388,23 @@ interface FieldPlan {
   readonly writes: readonly PlannedWrite[]
 }
 
+/**
+ * Why a text can't stand under an attribute: guests would see a second price (D220). Whatever the
+ * attribute is called, a price is none; and nothing goes under one that is called a price.
+ */
+function attributeRefusal(
+  { price }: FillItem,
+  key: AttributeKey,
+  { attributes }: FillOptions,
+): (text: string) => FillRefusal | undefined {
+  const { label = {} } = attributes.find((one) => one.key === key) ?? {}
+  const called = Object.values(label).some(namesPrice)
+  return (text) =>
+    called || isPriceText(text) || (price !== null && isBareAmount(text, price))
+      ? 'is_a_price'
+      : undefined
+}
+
 /** A field that is a text per language. */
 function planText(
   item: FillItem,
@@ -354,7 +414,13 @@ function planText(
   options: FillOptions,
 ): FieldPlan {
   const shown = (shownIn(item, fieldKey).value ?? {}) as LocalizedText
-  const { answers, used } = planTexts(row, kind, shown, options)
+  const { answers, used } = planTexts(
+    row,
+    kind,
+    shown,
+    options,
+    isAttributeKey(kind.key) ? attributeRefusal(item, kind.key, options) : undefined,
+  )
   if (used.length === 0) return { answers, writes: [] }
   // The whole text as it will show: the planner writes only the languages that differ, each where
   // it belongs, over the POS's text or beside it (#1381).
@@ -464,7 +530,7 @@ function planImage(item: FillItem, row: FillRow, options: FillOptions): FieldPla
       refusal = 'picture_not_used'
     }
   }
-  const texts = planTexts(row, ALT, shown?.alt ?? {}, options, refusal)
+  const texts = planTexts(row, ALT, shown?.alt ?? {}, options, () => refusal)
   answers.push(...texts.answers)
   if (value === null || (!brings && texts.used.length === 0)) return { answers, writes: [] }
   const next = { ...value, alt: { ...value.alt, ...Object.fromEntries(texts.used) } }
@@ -752,6 +818,9 @@ function planField(
   row: FillRow,
   options: FillOptions,
 ): FieldPlan {
+  if (isAttributeKey(fieldKey)) {
+    return planText(item, attributeKind(fieldKey), fieldKey, row, options)
+  }
   const kind = FILL_KINDS.find(
     (one: FillKind) => one.of === item.nodeType && one.fields.includes(fieldKey),
   )
@@ -773,22 +842,24 @@ function planField(
 
 /**
  * The answer to every filled cell of `row` on `item`, and the writes that carry it out. A cell of
- * another kind of thing, a section's name on an item, is not read.
+ * another kind of thing, a section's name on an item, is not read; nor is one under an attribute
+ * the venue doesn't have.
  */
 export function planFill(item: FillItem, row: FillRow, options: FillOptions): FillPlan {
-  const planned = filledFields(item.nodeType).map((fieldKey) => ({
+  const named = attributesIn(row).filter((key) => options.attributes.some((one) => one.key === key))
+  const planned = filledFields(item.nodeType, named).map((fieldKey) => ({
     fieldKey,
     ...planField(item, fieldKey, row, options),
   }))
-  const named =
+  const ofOptions =
     item.nodeType === 'item' ? planOptions(item, row, options) : { answers: [], fields: [] }
   return {
-    cells: [...planned.flatMap(({ answers }) => answers), ...named.answers],
+    cells: [...planned.flatMap(({ answers }) => answers), ...ofOptions.answers],
     fields: [
       ...planned.flatMap(({ fieldKey, writes }) =>
         writes.length > 0 ? [{ fieldKey, writes }] : [],
       ),
-      ...named.fields,
+      ...ofOptions.fields,
     ],
   }
 }

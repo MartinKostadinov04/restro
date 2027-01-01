@@ -77,6 +77,11 @@ export function Result({
           {word}: {t('tagArchived')}
         </p>
       ))}
+      {summary.emptied.map((name) => (
+        <p key={name} className="text-sm text-warning">
+          {t('attributeStays', { name })}
+        </p>
+      ))}
       {some ? <Undo state={undo} total={total} onUndo={onUndo} /> : null}
       <div className="flex flex-wrap gap-2 pt-2">
         <Button type="button" variant="outline" onClick={onAnother}>

@@ -4,20 +4,30 @@
 import {
   ALLERGENS,
   type Allergen,
+  type Attribute,
+  type AttributeKey,
+  AttributeKeySchema,
   type FillColumnKey,
   type FillFinderKey,
   type FillTextKind,
   fillColumns,
+  fillKindOf,
   idSchema,
+  isAttributeKey,
   LOCALES,
   type Locale,
+  LocaleSchema,
+  MAX_ATTRIBUTE_NAME_LENGTH,
 } from '@restro/core'
 import { z } from 'zod'
 
 /** What one upload may hold, the rows of both its lists together. A preview and a Save take rows in batches: an action's body is 1 MB. */
 export const FILL_LIMITS = {
   rows: 2000,
-  /** The most columns of a list: Restro's own, in every language, has little more than half of them. `fill.tooManyColumns` says the number. */
+  /**
+   * The most columns of a list beside those of the venue's own attributes: Restro's others, in every
+   * language, are little more than half of them. `fill.tooManyColumns` says the number.
+   */
   columns: 100,
   listBytes: 5 * 1024 * 1024,
   pictures: 500,
@@ -49,17 +59,36 @@ export type FillKey = FillColumnKey
 /** The cells of a row that change something; the others say what the row is about. */
 export type FillCell = Exclude<FillKey, FillFinderKey>
 
-/** The keys of a row about an item or a section, each once, in the order of the lists' columns. */
+/**
+ * The keys every row may have, about an item or a section, each once, in the order of the lists'
+ * columns. A row about an item may also name the venue's own attributes: `isFillKey`.
+ */
 export const FILL_KEYS: readonly FillKey[] = [
   ...new Set([...fillColumns('items'), ...fillColumns('sections')]),
+]
+
+const KEYS: ReadonlySet<string> = new Set(FILL_KEYS)
+
+/** Whether a key is one of a row: which attributes a venue has, only its list says. */
+export const isFillKey = (key: string): key is FillKey =>
+  KEYS.has(key) || isAttributeKey(fillKindOf(key)?.kind.key)
+
+/** The attributes a row's cells are about. */
+export const attributesIn = (cells: FillRow): AttributeKey[] => [
+  ...new Set(
+    Object.keys(cells).flatMap((key) => {
+      const named = fillKindOf(key)?.kind.key
+      return isAttributeKey(named) ? [named] : []
+    }),
+  ),
 ]
 
 /** A row's filled cells. An empty cell is never here: it changes nothing, like a missing one. */
 export type FillRow = { readonly [K in FillKey]?: string }
 
-const Cells = z.strictObject(
-  Object.fromEntries(FILL_KEYS.map((key) => [key, z.string().optional()])),
-)
+const Cells = z
+  .record(z.string(), z.string().optional())
+  .refine((cells) => Object.keys(cells).every(isFillKey))
 
 /**
  * A row as it comes from the browser, to its filled cells. A text over its limit passes: it is
@@ -119,6 +148,23 @@ export const FillMatchedSchema = z.union([
 
 /** What `options_now` of a row said; one over the limit is cut, and says other options then. */
 export const FillOptionsNowSchema = z.string().max(FILL_LIMITS.optionsLength + 1)
+
+/** One of the venue's own attributes (#1448), or one an upload would make. */
+export type FillAttribute = Pick<Attribute, 'key' | 'label' | 'guestsSee'>
+
+/**
+ * The attributes an upload asks for that the venue doesn't have. Each goes by a key the browser made
+ * up: the real one is made with the attribute, when the upload is saved.
+ */
+export const NewAttributesSchema = z
+  .array(
+    z.strictObject({
+      key: AttributeKeySchema,
+      label: z.partialRecord(LocaleSchema, z.string().trim().min(1).max(MAX_ATTRIBUTE_NAME_LENGTH)),
+      guestsSee: z.boolean(),
+    }),
+  )
+  .max(FILL_LIMITS.columns)
 
 /** A tag of the venue, with its names in every language. */
 export interface FillTag {
@@ -186,4 +232,6 @@ export interface FillList {
   readonly sections: readonly FillListSection[]
   /** The venue's tags, the archived ones too: what the words of a file are compared with. */
   readonly tags: readonly FillTag[]
+  /** Its own attributes, those only staff see too, in its order. */
+  readonly attributes: readonly FillAttribute[]
 }

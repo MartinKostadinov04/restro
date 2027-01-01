@@ -36,6 +36,7 @@ export function Undo({
   const names = named(state?.left).map(([, name]) => name)
   const notAllowed = named(state?.notAllowed)
   const { restored = 0, restoredSections = 0 } = state ?? {}
+  const emptied = status === 'done' ? (state?.emptied ?? []) : []
   const stays = (state?.left.size ?? 0) + (state?.notAllowed.size ?? 0) > 0
   // The sections after the items, or alone when no item came back.
   const all = [
@@ -82,6 +83,11 @@ export function Undo({
               {name}: {t('notAllowed')}
             </p>
           ))}
+      {emptied.map((name) => (
+        <p key={name} className="text-sm [overflow-wrap:anywhere]">
+          {t('attributeStays', { name })}
+        </p>
+      ))}
       {status === 'failed' ? (
         <p role="alert" className="text-sm text-destructive">
           {t('undoFailed')}

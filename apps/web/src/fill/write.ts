@@ -1,6 +1,8 @@
 // The list of a menu as the two files Restro writes (D208; spec "The file"). Runs in the browser.
 import { type FillListName, fillColumns, fillKindOf } from '@restro/core'
 
+import { pickLocalized } from '@/fields/localized'
+
 import { type FillColumn, FORMULA, JSON_FORMAT, JSON_VERSION } from './file'
 import { printOptions } from './options'
 import type { FillKey, FillList, FillListItem, FillListSection } from './rows'
@@ -19,10 +21,17 @@ export interface FillWords {
 
 /**
  * The columns of a written list: those of the kinds, "Has a picture" before the picture, and the
- * options of the POS before their names.
+ * options of the POS before their names. Those of the venue's own attributes come last.
  */
-export function writtenColumns({ languages }: FillList, list: FillListName): FillColumn[] {
-  const columns = fillColumns(list, languages)
+export function writtenColumns(
+  { languages, attributes }: FillList,
+  list: FillListName,
+): FillColumn[] {
+  const columns = fillColumns(
+    list,
+    languages,
+    attributes.map(({ key }) => key),
+  )
   const firstOptions = columns.find((column) => fillKindOf(column)?.kind.key === 'options')
   return columns.flatMap((column): FillColumn[] => {
     if (column === 'picture') return ['picture_now', column]
@@ -67,6 +76,12 @@ export function writeFillJson(list: FillList, words: FillWords): Uint8Array<Arra
     version: JSON_VERSION,
     guide: words.guide,
     languages: list.languages,
+    attributes: Object.fromEntries(
+      list.attributes.map(({ key, label }) => [
+        key,
+        pickLocalized(label, list.languages[0] ?? 'bg_BG') ?? '',
+      ]),
+    ),
     items: list.items.map((item) =>
       Object.fromEntries(columns.map((column) => [column, textOf(item, column, words)])),
     ),

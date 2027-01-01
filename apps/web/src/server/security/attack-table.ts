@@ -85,6 +85,19 @@ const FILL_ROW = (item: string) => ({
   replace: true,
   loaded: { description: NOTHING, portion: NOTHING, image: NOTHING },
 })
+/** A row with a text under an attribute. */
+const FILL_ATTRIBUTE_ROW = (item: string, key: string) => ({
+  cells: { [`${key}.bg_BG`]: 'attack' },
+  itemId: item,
+  replace: true,
+  loaded: { [key]: NOTHING },
+})
+/** An attribute an upload asks for, by the key its browser made up. */
+const NEW_ATTRIBUTE = {
+  key: `attr_${'z'.repeat(24)}`,
+  label: { bg_BG: 'attack' },
+  guestsSee: true,
+}
 /** The upload of a venue's menu, as the actions of "Fill in from a file" name it. */
 const FILL_RUN = (x: SeededOrg['venues'][0]) => ({
   venueId: x.id,
@@ -2709,6 +2722,34 @@ export const MIXED: readonly Attack[] = [
         ...FILL_RUN(m),
         rows: [{ ...row, cells, asset: v.readyAsset }],
       })
+    },
+  },
+  {
+    action: 'previewFillAction',
+    how: "my menu and item, victim's attribute",
+    call: (v, a) => {
+      const m = a.venues[0]
+      const { loaded: _, ...row } = FILL_ATTRIBUTE_ROW(m.item, v.venues[0].attribute)
+      return fill.previewFillAction({ venueId: m.id, menuId: m.menu, rows: [row] })
+    },
+  },
+  {
+    action: 'startFillRunAction',
+    how: "my venue, victim's menu, with a new attribute",
+    call: (v, a) =>
+      fill.startFillRunAction({
+        ...{ venueId: a.venues[0].id, menuId: v.venues[0].menu, itemIds: [v.venues[0].item] },
+        attributes: [NEW_ATTRIBUTE],
+      }),
+    refusal: 'not_found',
+  },
+  {
+    action: 'saveFillRowsAction',
+    how: "my upload, menu and item, victim's attribute",
+    call: (v, a) => {
+      const m = a.venues[0]
+      const rows = [FILL_ATTRIBUTE_ROW(m.item, v.venues[0].attribute)]
+      return fill.saveFillRowsAction({ ...FILL_RUN(m), rows })
     },
   },
   {

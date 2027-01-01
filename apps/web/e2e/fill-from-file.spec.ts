@@ -11,8 +11,8 @@ import { signInAs } from './sign-in'
 // "Fill in from a file" (D208, #1223, #1224), end to end on a made-up menu, in Bulgarian: a list
 // with its own headings and three pictures, one column, one row and one picture put right, the item
 // that would lose a text left as it was, Save, the texts and pictures in the item sheet, Undo;
-// pictures with no list; the list of the menu; a phone's width and the keyboard alone. The taps
-// The whole way at the end (#1443): the list downloaded, filled in under the person's own headings,
+// pictures with no list; the list of the menu; a phone's width and the keyboard alone; a column nobody
+// knows as a new attribute (#1448). The whole way at the end (#1443): the list downloaded, filled in under the person's own headings,
 // saved, published, read by a guest in two languages, and taken back. The taps
 // counted are the tickets' targets (choosing a file in the computer's own window is not one).
 test.describe.configure({ mode: 'serial' })
@@ -309,7 +309,7 @@ test('makes every choice with the keyboard alone, the focus staying', async ({ p
   // The menu moves its focus just after a key press: the next press waits for it.
   const finders = [/^Име \(/, /^Код/, /^Секция/, /^Цена/]
   const names = [/^Име в менюто, български/, /^Име в менюто, английски/, /^Алкохол/]
-  for (const next of [...finders, ...names]) {
+  for (const next of [/^Нов атрибут/, ...finders, ...names]) {
     await page.keyboard.press('ArrowDown')
     await expect(page.getByRole('option', { name: next })).toBeFocused()
   }
@@ -337,18 +337,66 @@ test('makes every choice with the keyboard alone, the focus staying', async ({ p
   await expect(lemonade).toBeFocused()
 })
 
+test('makes an attribute of a column nobody knows, in two more taps, on a narrow phone', async ({
+  page,
+}) => {
+  await signInAs(page, OWNER_EMAIL)
+  await page.goto(studio())
+  taps = 0
+  await openFill(page, tap)
+  await page.setViewportSize({ width: 320, height: 640 })
+  // A heading of 60 letters: more than a name may have, so the name ends at a word.
+  const heading = 'Температура на сервиране според производителя и според сезона'
+  await addFiles(page, () => tap(chooseFiles(page)), [
+    `Напитка;${heading};Ед. цена`,
+    'Торта;Добре охладена;7,00 лв.',
+  ])
+  const column = page.getByRole('combobox', { name: /^Температура/ })
+  await expect(column).toContainText('Не се използва')
+  await expect(
+    page.getByText('Цена не може да бъде атрибут, защото гостите биха виждали две цени.'),
+  ).toBeVisible()
+  await tap(column)
+  await tap(page.getByRole('option', { name: 'Нов атрибут' }))
+  const fields = page.getByTestId('fill-column-1-attribute')
+  const name = 'Температура на сервиране според'
+  await expect(fields.getByRole('textbox', { name: 'Име на атрибута' })).toHaveValue(name)
+  await expect(fields.getByRole('combobox', { name: 'Език на колоната' })).toContainText(
+    /български/i,
+  )
+  await expect(
+    fields.getByText('Гостите ще го виждат, след като публикувате менюто.'),
+  ).toBeVisible()
+  await expectNoSidewaysScroll(page)
+  await tap(page.getByRole('button', { name: 'Избери артикулите' }))
+  await expect(page.getByRole('checkbox', { name: 'Торта' })).toBeChecked()
+  await expectNoSidewaysScroll(page)
+  await tap(page.getByRole('button', { name: 'Запази' }))
+  await expect(page.getByText('Записано. Попълнени артикули: 1')).toBeVisible()
+  expect(taps).toBe(7)
+
+  await page.getByRole('button', { name: 'Върни' }).click()
+  await expect(
+    page.getByText(`Атрибутът „${name}“ остава в списъка ви, без стойности.`),
+  ).toBeVisible()
+  await expectNoSidewaysScroll(page)
+})
+
 /** The menu as the JSON list prints it, every item and section with every column. */
 async function listOfMenu(page: Page) {
   await page.goto(`/venues/${venueId}/studio/fill?menu=${menuId}`)
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Изтегли за AI (JSON)' }).click()
   const list = await readFile(await (await download).path(), 'utf8')
-  return JSON.parse(list) as Record<'items' | 'sections', Record<string, string>[]>
+  return JSON.parse(list) as Record<'items' | 'sections', Record<string, string>[]> & {
+    /** The venue's attributes, by key. */
+    attributes: Record<string, string>
+  }
 }
 
 // Allergens, labels and tags with one unknown allergen and one new tag (#1444), and the names of
-// options with one more than the item has options (#1446). The next kinds of information add their
-// columns here.
+// options with one more than the item has options (#1446), and a column nobody knows, in two
+// languages, as one new attribute (#1448). The next kinds of information add their columns here.
 test('the whole way: a list is filled in, saved, published, read by a guest and taken back', async ({
   page,
   browser,
@@ -370,6 +418,7 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
       [
         ...['Напитка', 'Ново име', 'Име EN', 'Алкохол %', 'Цена'],
         ...['Алергени', 'Диети и тагове', 'Опции EN', 'options_now'],
+        ...['Производител', 'Maker EN'],
       ].map(text),
       [
         nameOf(before.items, 'name', 'Сайдер'),
@@ -381,6 +430,9 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
         text('сулфити, ядкки'),
         text('Веган; Домашно'),
         text(''),
+        text(''),
+        text('Изба Измислена'),
+        text('Made Up Cellar'),
       ],
       [
         nameOf(before.items, 'name', 'Айрян'),
@@ -408,6 +460,14 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
   await expect(page.getByRole('combobox', { name: /^Име EN/ })).toContainText(
     'Име в менюто, английски',
   )
+  // Two columns nobody knows are one attribute, in two languages.
+  await page.getByRole('combobox', { name: /^Производител/ }).click()
+  await page.getByRole('option', { name: 'Нов атрибут' }).click()
+  const other = page.getByRole('combobox', { name: /^Maker EN/ })
+  await other.click()
+  await page.getByRole('option', { name: 'Производител, английски' }).click()
+  await expect(other).toContainText('Производител, английски')
+  await expect(page.getByRole('textbox', { name: 'Име на атрибута' })).toHaveCount(2)
   await expect(page.getByTestId('fill-section-columns')).toContainText('Име на секцията, английски')
   await expect(page.getByTestId('fill-section-rows')).toContainText('Кухня')
 
@@ -479,9 +539,12 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
       card('Ябълков сайдер').getByRole('button', { name: 'Алергени: Ядки, Сулфити' }),
     ).toBeVisible()
     await expect(section('Кухня')).toBeVisible()
+    await expect(card('Ябълков сайдер')).toContainText(/Производител\s*Изба Измислена/)
 
     await guest.goto(`${path}?lang=en`)
     await expect(card('Apple cider')).toContainText('4.8')
+    await expect(card('Apple cider')).toContainText(/Maker\s*Made Up Cellar/)
+    await expect(card('Apple cider')).not.toContainText('Измислена')
     await expect(card('Ayran')).toHaveCount(1)
     await card('Ayran')
       .getByRole('button', { name: /^Ayran/ })
@@ -500,5 +563,17 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
 
   await page.getByRole('button', { name: 'Върни' }).click()
   await expect(page.getByText('2 артикула са върнати както бяха. Върнато · 1 секция')).toBeVisible()
-  expect(await listOfMenu(page)).toEqual(before)
+  await expect(
+    page.getByText('Атрибутът „Производител“ остава в списъка ви, без стойности.'),
+  ).toBeVisible()
+
+  // The list is as it was, with the columns of the new attribute, which hold nothing.
+  const after = await listOfMenu(page)
+  const [made] = Object.keys(after.attributes).filter((key) => !(key in before.attributes))
+  const added = { [`${made}.bg_BG`]: '', [`${made}.en_US`]: '' }
+  expect(after).toEqual({
+    ...before,
+    attributes: { ...before.attributes, [String(made)]: 'Производител' },
+    items: before.items.map((one) => ({ ...one, ...added })),
+  })
 })

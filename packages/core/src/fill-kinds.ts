@@ -6,7 +6,11 @@
 // Which permission a kind asks is not repeated here: it follows from the field it fills in, by the
 // same table a change made by hand is asked with (`fillKeys` in `apply/needs.ts`). A field that no
 // kind fills in is refused, whoever sends it.
+//
+// A venue's own attributes (#1448) are kinds too, one for each: `attributeKind`. They are not in the
+// list, which is the same for every venue: whoever needs them says which the venue has.
 
+import { type AttributeKey, isAttributeKey } from './attributes'
 import { LOCALES, type Locale } from './locales'
 import type { NodeType } from './node-types'
 
@@ -25,7 +29,8 @@ export interface FillKind {
   readonly languages: boolean
   /**
    * How a cell is read: a name on one line, a text, a number, a portion, a picture's file name, a list
-   * of allergens, one of dietary labels and tags together, or the names of an item's options.
+   * of allergens, one of dietary labels and tags together, the names of an item's options, or a text
+   * on one line under one of the venue's attributes.
    */
   readonly cell:
     | 'line'
@@ -36,6 +41,7 @@ export interface FillKind {
     | 'allergens'
     | 'labels'
     | 'options'
+    | 'attribute'
   /**
    * The words of a person's own heading, in small letters and without the language. One word may
    * stand in two kinds: a heading that names a language means the one with languages.
@@ -214,32 +220,65 @@ export const FILL_KINDS = [
 type Kind = (typeof FILL_KINDS)[number]
 type ColumnOf<K extends Kind> = K extends { languages: true } ? `${K['key']}.${Locale}` : K['key']
 
+/** The kinds every venue has. */
 export type FillKindKey = Kind['key']
+/** The column of one of the venue's attributes, in one language. */
+export type FillAttributeColumn = `${AttributeKey}.${Locale}`
 /** Every column a file may have, by Restro's own key. */
-export type FillColumnKey = ColumnOf<Kind>
+export type FillColumnKey = ColumnOf<Kind> | FillAttributeColumn
 /** The columns that only help to find what a row is about. */
 export type FillFinderKey = ColumnOf<Extract<Kind, { fields: readonly [] }>>
 /** The kinds that have a text for each language. */
 export type FillTextKind = Extract<Kind, { languages: true }>['key']
 
-/** The columns of a list, in its order, with one for each of `languages` where a kind has them. */
+/** The kind one of the venue's attributes is: a text for each language, on an item (#1448). */
+export function attributeKind(key: AttributeKey): FillKind & { readonly key: AttributeKey } {
+  return {
+    key,
+    lists: ['items'],
+    of: 'item',
+    fields: [key],
+    languages: true,
+    cell: 'attribute',
+    // A heading names it by the names the venue gave it, which only the venue's list has.
+    words: { bg: [], en: [] },
+  }
+}
+
+/** The column of an attribute in a language. */
+export const attributeColumn = (key: AttributeKey, locale: Locale): FillAttributeColumn =>
+  `${key}.${locale}`
+
+/**
+ * The columns of a list, in its order, with one for each of `languages` where a kind has them; those
+ * of the venue's `attributes` come last.
+ */
 export function fillColumns(
   list: FillListName,
   languages: readonly Locale[] = LOCALES,
+  attributes: readonly AttributeKey[] = [],
 ): FillColumnKey[] {
-  return FILL_KINDS.filter((kind: FillKind) => kind.lists.includes(list)).flatMap((kind) =>
-    kind.languages ? languages.map((locale) => `${kind.key}.${locale}` as const) : [kind.key],
-  )
+  const own = list === 'items' ? attributes : []
+  return [
+    ...FILL_KINDS.filter((kind: FillKind) => kind.lists.includes(list)).flatMap((kind) =>
+      kind.languages ? languages.map((locale) => `${kind.key}.${locale}` as const) : [kind.key],
+    ),
+    ...own.flatMap((key) => languages.map((locale) => attributeColumn(key, locale))),
+  ]
 }
 
-/** The kind of a column, and its language when the kind has them; undefined = no column of ours. */
-export function fillKindOf(
-  column: string,
-):
-  | { readonly kind: FillKind & { readonly key: FillKindKey }; readonly locale?: Locale }
+/**
+ * The kind of a column, and its language when the kind has them; undefined = no column of ours. An
+ * attribute's column is one whoever's the attribute is: which venue has it, only its list says.
+ */
+export function fillKindOf(column: string):
+  | {
+      readonly kind: FillKind & { readonly key: FillKindKey | AttributeKey }
+      readonly locale?: Locale
+    }
   | undefined {
   const [key, language, ...rest] = column.split('.')
-  const kind = FILL_KINDS.find((one) => one.key === key)
+  const kind = isAttributeKey(key) ? attributeKind(key) : FILL_KINDS.find((one) => one.key === key)
   if (kind === undefined || rest.length > 0) return undefined
   if (!kind.languages) return language === undefined ? { kind } : undefined
   const locale = LOCALES.find((one) => one === language)
@@ -253,16 +292,21 @@ export function fillsIn(column: string): boolean {
 
 /** True for a field some kind fills in: no other is ever written from a file. */
 export function isFilled(nodeType: NodeType, fieldKey: string): boolean {
+  if (isAttributeKey(fieldKey)) return nodeType === 'item'
   return FILL_KINDS.some((kind: FillKind) => kind.of === nodeType && kind.fields.includes(fieldKey))
 }
 
 /** The fields a file fills in on a kind of node, each once, in the order of the columns. */
-export function filledFields(nodeType: NodeType): string[] {
+export function filledFields(
+  nodeType: NodeType,
+  attributes: readonly AttributeKey[] = [],
+): string[] {
   return [
     ...new Set(
       FILL_KINDS.filter((kind) => kind.of === nodeType).flatMap(
         (kind): readonly string[] => kind.fields,
       ),
     ),
+    ...(nodeType === 'item' ? attributes : []),
   ]
 }
