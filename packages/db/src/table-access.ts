@@ -141,6 +141,10 @@ export const TABLE_ACCESS = {
   // A venue's tag list (brief S3-06; migration 0010). Renamed, recoloured, reordered and archived
   // (`archived_at`), never deleted by the app: items and old snapshots still name a tag by its id.
   tags: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  // A venue's attributes and its translations of the POS's option headings (migration 0103; #1447):
+  // renamed, translated and reordered, never deleted by the app; erased with the venue.
+  attributes: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  option_headings: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
 
   // The organisation's saved Styles (migration 0053; D129, My styles): written only by `apply()`,
   // removed by setting `removed_at` (the toast's Undo clears it), never deleted by the app. They

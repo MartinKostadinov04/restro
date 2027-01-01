@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { PERMISSION_LIST, type VenueKey } from '../access'
+import { newAttributeKey } from '../attributes'
 import { NODE_STATUSES, NODE_TYPES, type NodeType } from '../node-types'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
 import { itemFieldKeys, type MenuChange, needsOf, styleNeeds } from './needs'
@@ -226,6 +227,25 @@ describe('a new item or section', () => {
     expect(edit(field('item', 'price', { isNew: true }))).toEqual(['menu.item_price'])
     const after = { bg_BG: 'Мохито', en_US: 'Mojito' }
     expect(edit(field('item', 'name', { isNew: true, after }))).toEqual(['menu.item_translate'])
+  })
+})
+
+describe('a venue’s own attribute (#1447)', () => {
+  const key = newAttributeKey()
+
+  it('asks on an item what its description asks, and is nobody’s anywhere else', () => {
+    expect(edit(field('item', key))).toEqual(['menu.item_text'])
+    for (const nodeType of ['menu', 'section', 'modifier_group', 'option'] as const) {
+      expect(edit(field(nodeType, key))).toBeNull()
+    }
+    expect(itemFieldKeys(key, MAIN)).toEqual(['menu.item_text'])
+    expect(itemFieldKeys(key, MAIN, 'en_US')).toEqual(['menu.item_translate'])
+  })
+
+  it('is left out of a copy, and no file fills it yet', () => {
+    for (const purpose of ['copy', 'fill', 'fill_undo'] as const) {
+      expect(needsOf(purpose, field('item', key, { isNew: purpose === 'copy' }), MAIN)).toBeNull()
+    }
   })
 })
 

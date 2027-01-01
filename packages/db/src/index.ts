@@ -9,6 +9,7 @@ import { type DbPool, runForTenant, runScoped, type Transaction } from './intern
 import type {
   areas,
   assets,
+  attributes,
   barsyVenues,
   events,
   fieldValues,
@@ -174,6 +175,8 @@ export type PublishPointer = typeof publishPointers.$inferSelect
 export type ItemFirstPublishedRow = typeof itemFirstPublished.$inferSelect
 /** A row of restro.tags. */
 export type TagRow = typeof tags.$inferSelect
+/** A row of restro.attributes. */
+export type AttributeRow = typeof attributes.$inferSelect
 /** A row of restro.areas. */
 export type AreaRow = typeof areas.$inferSelect
 /** A row of restro.tables (a venue's table; the Drizzle object is `venueTables`). */

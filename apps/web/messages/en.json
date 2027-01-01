@@ -941,8 +941,18 @@
       "diet": "Diet",
       "dietAll": "an item must match all you pick",
       "noMatches": "Nothing on the menu matches these filters.",
-      "noneOffered": "No item guests can see has a tag or a diet.",
+      "noneOffered": "No item guests can see has a tag or a diet to filter by in this language.",
       "clear": "Clear filters"
+    },
+    "attributes": {
+      "title": "Attributes",
+      "empty": "To make an attribute, fill in the menu from a file and choose “New attribute” for a column.",
+      "whoSees": "Who sees it",
+      "guestsSee": "Guests see it",
+      "staffSee": "Only staff see it",
+      "afterPublish": "Guests will see the change after you publish.",
+      "onItems": "{count, plural, one {On # item} other {On # items}}",
+      "notSeen": "Guests who read in {languages} don't see this attribute."
     },
     "menuFilters": {
       "allergensAlways": "Allergen information is always shown",

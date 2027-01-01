@@ -127,6 +127,9 @@ describe.skipIf(!hasDatabase)('row-level security guard', () => {
         'item_first_published',
         // The venue's tag list (brief S3-06).
         'tags',
+        // A venue's attributes and its translated option headings (0103).
+        'attributes',
+        'option_headings',
         // Adjustments 01 (T79): areas, tables and routing (0020, 0021), address histories (0022),
         // the purge's records (0023).
         'areas',

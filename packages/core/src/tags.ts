@@ -10,6 +10,7 @@
 import { z } from 'zod'
 
 import type { TagId, VenueId } from './ids'
+import type { VenueLanguages } from './languages'
 import { type Locale, LocaleSchema, type LocalizedText } from './locales'
 
 /**
@@ -58,6 +59,11 @@ export interface Tag {
 export interface TagLanguages {
   readonly defaultLocale: Locale
   readonly enabledLocales: readonly Locale[]
+}
+
+/** The same languages as `venueLanguages` gives them. */
+export function tagLanguagesOf(languages: Pick<VenueLanguages, 'main' | 'listed'>): TagLanguages {
+  return { defaultLocale: languages.main, enabledLocales: languages.listed }
 }
 
 /** Why a tag's name was refused. */

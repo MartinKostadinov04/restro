@@ -11,6 +11,7 @@ import {
   createMenu,
   createTag,
   deleteMenu,
+  findOrCreateAttribute,
   type ProvisionedMenu,
 } from '@restro/core/apply'
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
@@ -222,6 +223,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         'source_links',
         'menus',
         'nodes',
+        'attributes',
         'source_records',
         'assets',
         'integrations',
@@ -1450,6 +1452,75 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         canRemove: false,
       })
       expect(await storedRow(linked, 'image', 'till')).toBeDefined()
+    })
+  })
+
+  describe('the venue’s attributes (#1447)', () => {
+    const attribute = async (
+      label: Record<string, string>,
+      { guestsSee = true, of = tenant as `tn_${string}`, at = venueId } = {},
+    ) => {
+      const made = await findOrCreateAttribute(app, seedAuthority(of), {
+        venueId: at,
+        label,
+        guestsSee,
+      })
+      if (!made.ok) throw new Error(made.reason)
+      return made.attribute.key
+    }
+    const text = (fieldKey: string, locale: 'bg_BG' | 'en_US', value: string | null) =>
+      ({ kind: 'text', fieldKey, locale, text: value }) as const
+    /** Like the app's: what a person may write is always of one venue. */
+    const here = () => ({ ...actor, authority: seedAuthority(tenant, 'edit', { venueId }) })
+    const save = (edits: SaveItemInput['edits']) =>
+      saveItem(scopeOf(handMade), services, here(), { edits, loaded: {} })
+
+    it('are fields of every item, a text in each is saved by hand, and Undo takes it back', async () => {
+      const country = await attribute({ bg_BG: 'Държава', en_US: 'Country' })
+      const data = await sheet(handMade)
+      expect(data.attributes.map(({ key }) => key)).toContain(country)
+      expect(field(data, country)).toMatchObject({ value: null, access: { kind: 'edit' } })
+
+      const result = await save([text(country, 'bg_BG', 'Италия')])
+      expect(field(okData(result), country)).toMatchObject({
+        value: { bg_BG: 'Италия' },
+        provenance: 'owned',
+      })
+      expect((await storedRow(handMade, country, 'manual'))?.value).toEqual({ bg_BG: 'Италия' })
+      // Missing in another language is said under the attribute, not among the item's own issues.
+      expect(okData(result).issues.filter((issue) => issue.fieldKey === country)).toEqual([])
+
+      const history = await loadHistory(scopeOf(handMade), services)
+      expect(history?.entries[0]).toMatchObject({ fieldKey: country })
+
+      if (!result.ok || !result.undo) throw new Error('nothing to undo')
+      okData(await undoItemSave(scopeOf(handMade), services, here(), result.undo))
+      expect(await storedRow(handMade, country, 'manual')).toBeUndefined()
+    })
+
+    it('lack no language while only staff see them', async () => {
+      const supplier = await attribute({ bg_BG: 'Доставчик' }, { guestsSee: false })
+      const data = okData(await save([text(supplier, 'bg_BG', 'Пример')]))
+      expect(data.attributes.find(({ key }) => key === supplier)).toEqual({
+        key: supplier,
+        guestsSee: false,
+        unnamedIn: [],
+      })
+      const row = data.translations.find(({ fieldKey }) => fieldKey === supplier)
+      expect(Object.values(row?.cells ?? {}).map((cell) => cell?.missing)).not.toContain(true)
+    })
+
+    it('of another venue or organisation take no text here', async () => {
+      const second = (await prepareVenue(app, tenant, { name: 'Two', slug: testSlug('two') })).id
+      const theirs = [
+        await attribute({ bg_BG: 'Държава' }, { at: second }),
+        await attribute({ bg_BG: 'Държава' }, { of: otherTenant, at: otherVenueId }),
+      ]
+      for (const key of theirs) {
+        expect(await save([text(key, 'bg_BG', 'Италия')])).toMatchObject({ ok: false })
+        expect(await storedRow(handMade, key, 'manual')).toBeUndefined()
+        expect((await sheet(handMade)).attributes.map((one) => one.key)).not.toContain(key)
+      }
     })
   })
 

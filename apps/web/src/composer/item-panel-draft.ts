@@ -10,6 +10,7 @@ import type {
   ItemEdit,
   ItemSheetData,
   SaveItemInput,
+  SheetAttribute,
   SheetField,
   SheetLoadedValues,
   SheetPicture,
@@ -501,6 +502,21 @@ export function changesOf(data: ItemSheetData, draft: Draft): Changes {
     ]),
   )
   return { edits, invalid, input: { edits, loaded } }
+}
+
+/**
+ * The languages guests don't see one of the venue's attributes in on this item, because its text
+ * is written in another and not there (#1447). One the item says nothing under lacks nothing.
+ */
+export function unwrittenIn(
+  data: ItemSheetData,
+  draft: Draft,
+  { key, guestsSee }: SheetAttribute,
+): readonly Locale[] {
+  const written = (locale: Locale) => shownText(data, draft, key, locale).trim() !== ''
+  return guestsSee && LOCALES.some(written)
+    ? data.shownLocales.filter((locale) => !written(locale))
+    : []
 }
 
 // --- the language switch's dot --------------------------------------------------------------

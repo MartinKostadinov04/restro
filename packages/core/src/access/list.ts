@@ -12,7 +12,7 @@ import type { PermissionListWithout, RetiredPermission } from './entry'
  * A whole number, one higher each time a permission is added or ended. Never a date: writing and
  * deploying are days apart.
  */
-export const PERMISSION_LIST_VERSION = 1
+export const PERMISSION_LIST_VERSION = 2
 
 /** The permissions that ended. A key here does not compile on the list below. */
 export const RETIRED_PERMISSIONS = {} as const satisfies Record<string, RetiredPermission>
@@ -288,6 +288,18 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'The list of tags', bg: 'Списъкът с тагове' },
+    today: 'owner_or_admin',
+  },
+  'menu.attributes_edit': {
+    place: 'venue',
+    area: 'menu',
+    group: 'menus',
+    module: null,
+    signIn: 'own',
+    needs: ['menu.see'],
+    roles: ['owner', 'admin'],
+    since: 2,
+    label: { en: 'The list of attributes', bg: 'Списъкът с атрибути' },
     today: 'owner_or_admin',
   },
   'menu.menu_edit': {

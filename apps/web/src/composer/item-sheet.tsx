@@ -70,7 +70,7 @@ import {
   forgetUpload,
   keepUpload,
 } from './item-panel-draft'
-import { FOLD_OF, type Fold, ItemPanelFields } from './item-panel-fields'
+import { type Fold, foldOf, ItemPanelFields } from './item-panel-fields'
 import { ItemPanelFinish } from './item-panel-finish'
 import { ItemPanelPhoto } from './item-panel-photo'
 import { ItemSheetHistoryTab } from './item-sheet-history-tab'
@@ -180,7 +180,7 @@ export function ItemSheet({
   const [asking, setAsking] = useState(false)
   const [view, setView] = useState<'page' | 'history'>('page')
   const [chosenLanguage, setLanguage] = useState<Locale | null>(null)
-  const [folds, setFolds] = useState<ReadonlySet<Fold>>(new Set())
+  const [folds, setFolds] = useState<ReadonlySet<Fold>>(new Set<Fold>(['attributes']))
   const [focus, setFocus] = useState<string | null>(null)
   /** 0 to 1 while Save sends the chosen photo. */
   const [progress, setProgress] = useState<number | null>(null)
@@ -400,7 +400,7 @@ export function ItemSheet({
   // The field a refusal or a bad value is about gets the focus, its fold opened first.
   useEffect(() => {
     if (focus === null || busy) return
-    const fold = FOLD_OF[focus]
+    const fold = foldOf(focus)
     if (fold && !folds.has(fold)) {
       setFolds(new Set([...folds, fold]))
       return

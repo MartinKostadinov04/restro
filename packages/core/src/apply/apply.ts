@@ -64,6 +64,7 @@ import { and, asc, eq, isNull, type SQL, sql } from 'drizzle-orm'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 
 import type { Authority, Signed } from '../access'
+import { isAttributeKey } from '../attributes'
 import {
   type ChangeSet,
   type ChangeSetOp,
@@ -117,10 +118,10 @@ import { indexRows, pickLayers } from '../resolve/layers'
 import type { RejectionCode } from '../result'
 import { sortKeyBetween } from '../sort-keys'
 import { findField, type Template } from '../template'
-import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
 import { type PairIssue, validateRoles } from '../theme/roles'
 import { themeRolesOf } from '../theme/settings'
 import { validateWrite } from '../validate-write'
+import { templateForOps } from './attribute-rows'
 import { checkChange, writesNothing } from './check'
 import { lockTenantDocument } from './lock'
 import { unlinkCopy } from './unlink'
@@ -263,7 +264,10 @@ export interface ApplyResult {
 
 /** Options of `apply`. */
 export interface ApplyOptions {
-  /** The template field writes are validated against. Default: `VENUE_MENU_TEMPLATE`. */
+  /**
+   * The template field writes are validated against. Default: the fields every venue has and the
+   * attributes of the authority's venue (`templateForOps`).
+   */
   readonly template?: Template
   /**
    * The link types each connector kind declares, which every `linkSource` is checked against.
@@ -1560,6 +1564,10 @@ class Run {
       const problem = this.tillLinkProblem(node)
       if (problem) return problem
     }
+    // Another venue's attribute is refused as a write to it is; any other key may still be cleared.
+    if (isAttributeKey(clear.fieldKey) && !findField(this.template, node.type, clear.fieldKey)) {
+      return refused('unknown_field', `${node.type} has no field ${clear.fieldKey}`)
+    }
     const key = slotKey(node.id, clear.fieldKey, clear.layer, clear.scope)
     const current = this.state.values.get(key)
     const stale = this.staleValue(node, clear.fieldKey, current, clear.expected)
@@ -2646,8 +2654,8 @@ export async function applyInTransaction(
   const set = parsed.value
   const stated = { tenantId, source: set.source, actor: set.actor }
   if (!authority.signs(stated)) throw notAllowed('it states an author its authority is not')
-  const template = options.template ?? VENUE_MENU_TEMPLATE
   await lockTenantDocument(tx, tenantId)
+  const template = options.template ?? (await templateForOps(tx, set.ops, authority.venueId))
   const state = await loadState(tx, set, template)
   const tillIntegration = tillIntegrationOf(set.source)
   if (tillIntegration !== null && !state.isTill(tillIntegration)) {
