@@ -381,7 +381,7 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
     })
 
     it('opens no run over nothing, too much, or what is no item id', async () => {
-      const ids = Array.from({ length: 2001 }, () => newId('nd'))
+      const ids = Array.from({ length: 4001 }, () => newId('nd'))
       for (const itemIds of [[], ids, [newId('as')]]) {
         expect(
           await startEnrichmentRun(

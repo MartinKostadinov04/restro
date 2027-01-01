@@ -70,8 +70,9 @@ import {
 } from './draft'
 import { EarlierUploads } from './earlier-uploads'
 import { Example } from './example'
+import { excelFile } from './excel-file'
 import { useFieldName } from './field-name'
-import { fillFileName } from './file'
+import { type FillColumn, fillFileName } from './file'
 import { FilesStep, type FillFileError } from './files-step'
 import { MatchStep } from './match-step'
 import {
@@ -196,6 +197,8 @@ export function FillPage(props: FillPageProps) {
   const scope = useMemo(() => ({ venueId, menuId }), [venueId, menuId])
   const t = useTranslations('fill')
   const tComposer = useTranslations('composer')
+  const tAttributes = useTranslations('composer.attributes')
+  const tWorkspace = useTranslations('workspace')
   const tUpload = useTranslations('itemSheet.media.errors')
   const tOwner = useTranslations('ownerSettings')
   const { queue, states, reset: dropUploads } = usePictures(venueId)
@@ -204,7 +207,8 @@ export function FillPage(props: FillPageProps) {
   const [step, setStep] = useState<Step>('files')
   const [reading, setReading] = useState(false)
   const [fileError, setFileError] = useState<FillFileError | null>(null)
-  const [downloadFailed, setDownloadFailed] = useState(false)
+  const [downloadFailed, setDownloadFailed] = useState<'excel' | 'other' | null>(null)
+  const [preparing, setPreparing] = useState(false)
   const [saving, setSaving] = useState<Saving | null>(null)
   const [runs, setRuns] = useState<readonly FillRunView[]>([])
   const [undos, setUndos] = useState<ReadonlyMap<string, UndoState>>(new Map())
@@ -493,48 +497,79 @@ export function FillPage(props: FillPageProps) {
     await loadList(file.name, read, added)
   }
 
-  async function download(format: 'csv' | 'json') {
-    setDownloadFailed(false)
+  /** The list of the menu as it is now, and what a written file calls its columns. */
+  async function listToWrite() {
+    const answer = await loadFillListAction(scope)
+    if (!answer.ok) throw new Error('refused')
+    const { list } = answer
+    const headingOf = (key: FillColumn, of: FillListName) =>
+      key === 'code' ||
+      key === 'section' ||
+      key === 'name' ||
+      key === 'price' ||
+      key === 'picture_now' ||
+      key === 'options_now'
+        ? t(`file.${key}`)
+        : fieldName(key, false, of, {
+            attributes: list.attributes,
+            main: list.languages[0] ?? 'bg_BG',
+          })
+    // The sections' columns first: a column both lists have is called as the items call it.
+    const headings = Object.fromEntries(
+      (['sections', 'items'] as const).flatMap((of) =>
+        writtenColumns(list, of).map((key) => [key, headingOf(key, of)]),
+      ),
+    )
+    const words = {
+      headings: headings as Parameters<typeof writeFillCsv>[1]['headings'],
+      unsorted: tComposer('unsorted'),
+      yes: t('file.yes'),
+      no: t('file.no'),
+      guide: t('file.guide'),
+      staffOnly: tAttributes('staffSee'),
+    }
+    return { list, words }
+  }
+
+  function give(blob: Blob, format: 'xlsx' | 'csv' | 'json') {
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    const day = serviceDate(new Date(), props.timeZone, props.serviceDayEndsAt)
+    link.download = fillFileName(props.venueSlug, day, format)
+    link.click()
+    // After the click has taken the address.
+    setTimeout(() => URL.revokeObjectURL(link.href), 0)
+  }
+
+  async function downloadExcel() {
+    const { list, words } = await listToWrite()
+    const blob = await excelFile(list, {
+      ...words,
+      sheets: {
+        items: t('file.sheetItems'),
+        sections: t('file.sheetSections'),
+        help: t('file.sheetHelp'),
+      },
+      help: [t('file.helpGrey'), t('file.helpEmpty'), t('file.helpSemicolon')],
+    })
+    give(blob, 'xlsx')
+  }
+
+  async function download(format: 'xlsx' | 'csv' | 'json') {
+    setDownloadFailed(null)
+    if (format === 'xlsx') setPreparing(true)
     try {
-      const answer = await loadFillListAction(scope)
-      if (!answer.ok) throw new Error('refused')
-      const { list } = answer
-      const headings = Object.fromEntries(
-        writtenColumns(list, 'items').map((key) => [
-          key,
-          key === 'code' ||
-          key === 'section' ||
-          key === 'name' ||
-          key === 'price' ||
-          key === 'picture_now' ||
-          key === 'options_now'
-            ? t(`file.${key}`)
-            : fieldName(key, false, 'items', {
-                attributes: list.attributes,
-                main: list.languages[0] ?? 'bg_BG',
-              }),
-        ]),
-      )
-      const words = {
-        headings: headings as Parameters<typeof writeFillCsv>[1]['headings'],
-        unsorted: tComposer('unsorted'),
-        yes: t('file.yes'),
-        no: t('file.no'),
-        guide: t('file.guide'),
+      if (format === 'xlsx') await downloadExcel()
+      else {
+        const { list, words } = await listToWrite()
+        const write = format === 'csv' ? writeFillCsv : writeFillJson
+        const type = format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json'
+        give(new Blob([write(list, words)], { type }), format)
       }
-      const write = format === 'csv' ? writeFillCsv : writeFillJson
-      const blob = new Blob([write(list, words)], {
-        type: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json',
-      })
-      const link = document.createElement('a')
-      link.href = URL.createObjectURL(blob)
-      const day = serviceDate(new Date(), props.timeZone, props.serviceDayEndsAt)
-      link.download = fillFileName(props.venueSlug, day, format)
-      link.click()
-      // After the click has taken the address.
-      setTimeout(() => URL.revokeObjectURL(link.href), 0)
     } catch {
-      setDownloadFailed(true)
+      setDownloadFailed(format === 'xlsx' ? 'excel' : 'other')
+    } finally {
+      if (format === 'xlsx') setPreparing(false)
     }
   }
 
@@ -545,6 +580,8 @@ export function FillPage(props: FillPageProps) {
 
   /** The names of the attributes sent to be made without an answer that says what became of them. */
   const tried = useRef<readonly LocalizedText[]>([])
+  /** The venue's attributes before the first of them was sent: this upload made none of these. */
+  const hadBefore = useRef<ReadonlySet<string>>(new Set())
 
   async function send(run: SaveRun<SaveRow>) {
     // Every ticked item was left out for its picture: there is no upload to open.
@@ -561,6 +598,8 @@ export function FillPage(props: FillPageProps) {
           const itemIds = rows.map(({ itemId }) => itemId)
           // Until an answer says so, each of these may have been made or not.
           const earlier = tried.current
+          if (earlier.length === 0)
+            hadBefore.current = new Set(list.attributes.map(({ key }) => key))
           tried.current = [...earlier, ...attributes.map(({ label }) => label)]
           const answer = await startFillRunAction({ ...scope, itemIds, attributes })
           if (!answer.ok) {
@@ -569,7 +608,13 @@ export function FillPage(props: FillPageProps) {
           }
           tried.current = []
           const own = new Map(answer.attributes.map((one) => [one.asked, one.key]))
-          // An earlier try of this Save may have made one: it is there by now, or was found.
+          // An earlier try of this Save may have made one: it is there by now, or was found. Only
+          // the venue's list says whether it has values, so somebody else's could be among them.
+          const now =
+            earlier.length === 0 ? null : await loadFillListAction(scope).catch(() => null)
+          // As on Cancel: without the list, nothing is known of what the lost try made.
+          if (earlier.length > 0 && now?.ok !== true) sayUnchecked()
+          const ours = (key: string) => now?.ok === true && madeAndEmpty(key, now.list)
           const byEarlier = (label: LocalizedText) =>
             findAttributeByName(
               earlier.map((one) => ({ label: one })),
@@ -580,10 +625,11 @@ export function FillPage(props: FillPageProps) {
             runId: answer.runId,
             rows: rows.map((row) => keyed(row, (key) => own.get(key) ?? key)),
             made: [
-              ...goingBy(earlier),
+              ...goingBy(earlier).filter(({ key }) => ours(key)),
               ...answer.attributes.flatMap(({ asked, key, made: isNew }) => {
                 const label = made.find((one) => one.key === asked)?.label ?? {}
-                return isNew || byEarlier(label) ? [{ key, name: nameIn(label) }] : []
+                const stays = isNew || (byEarlier(label) && ours(key))
+                return stays ? [{ key, name: nameIn(label) }] : []
               }),
             ],
           }
@@ -599,6 +645,12 @@ export function FillPage(props: FillPageProps) {
     refreshRuns()
   }
 
+  /** Whether an attribute was made is not known: where to look. */
+  function sayUnchecked() {
+    const place = `${tWorkspace('tabs.studio')} › ${tComposer('subtabs.tags')}`
+    toast(t('startUnchecked', { place }))
+  }
+
   function nameIn(label: LocalizedText, languages = list.languages): string {
     return pickLocalized(label, languages[0] ?? 'bg_BG') ?? ''
   }
@@ -612,6 +664,14 @@ export function FillPage(props: FillPageProps) {
       const named = labels.some((one) => findAttributeByName([{ label }], one) !== undefined)
       return named ? [{ key, name: nameIn(label, from.languages) }] : []
     })
+  }
+
+  /** One this upload may have made, with no value on anything the list holds. */
+  function madeAndEmpty(key: string, { items }: FillList): boolean {
+    return (
+      !hadBefore.current.has(key) &&
+      !items.some((item) => Object.keys(item).some((cell) => cell.startsWith(`${key}.`)))
+    )
   }
 
   async function undo(runId: string) {
@@ -666,12 +726,14 @@ export function FillPage(props: FillPageProps) {
 
   /**
    * After a Save that never opened: "Nothing was changed" is not known, so the venue is asked which
-   * of its attributes are there by now. No answer, or none of them: nothing is said.
+   * of its attributes are there by now. None of them: nothing is said. No answer: that is said.
    */
   async function sayMade(labels: readonly LocalizedText[]) {
     const answer = await loadFillListAction(scope).catch(() => null)
-    if (!answer?.ok) return
-    for (const { name } of goingBy(labels, answer.list)) toast(t('attributeStays', { name }))
+    if (!answer?.ok) return sayUnchecked()
+    for (const { key, name } of goingBy(labels, answer.list)) {
+      if (madeAndEmpty(key, answer.list)) toast(t('attributeStays', { name }))
+    }
   }
 
   const sectionNames = useMemo(
@@ -905,6 +967,7 @@ export function FillPage(props: FillPageProps) {
             reading={reading}
             error={fileError}
             downloadFailed={downloadFailed}
+            preparing={preparing}
             onFiles={takeFiles}
             onRetry={() => again.current?.()}
             onDownload={download}

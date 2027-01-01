@@ -34,6 +34,10 @@ export function ourColumn(key: string): string | undefined {
 export const isAttributeHeading = (heading: string): boolean =>
   ATTRIBUTE_COLUMN.test(/\[([^\]]+)\]\s*$/.exec(heading)?.[1] ?? heading.trim())
 
+const MARKED = new RegExp(`^(.*\\[${ATTRIBUTE}\\])\\s+·\\s+[^\\[\\]]*$`, 'i')
+/** A heading without the words Restro writes after the key of an attribute only staff see. */
+export const unmarked = (heading: string): string => heading.replace(MARKED, '$1')
+
 export const JSON_FORMAT = 'restro-fill'
 export const JSON_VERSION = 1
 
@@ -60,10 +64,16 @@ export const JsonList = z
     sections: Rows.optional(),
     /** The names of the venue's attributes, by their keys. */
     attributes: z.record(z.string(), z.string()).optional().catch(undefined),
+    /** Those only staff see: their names end with the words that say so. */
+    staff_only: z.array(z.string()).optional().catch(undefined),
   })
   .refine(({ items, sections }) => items !== undefined || sections !== undefined)
 
-/** `restro-menu-{venue}-{date}.csv` or `.json`; `day` is the venue's own day, `YYYY-MM-DD`. */
-export function fillFileName(venueSlug: string, day: string, format: 'csv' | 'json'): string {
+/** `restro-menu-{venue}-{date}.xlsx`, `.csv` or `.json`; `day` is the venue's own day, `YYYY-MM-DD`. */
+export function fillFileName(
+  venueSlug: string,
+  day: string,
+  format: 'xlsx' | 'csv' | 'json',
+): string {
   return `restro-menu-${venueSlug.replace(/[^A-Za-z0-9_-]/g, '-')}-${day}.${format}`
 }

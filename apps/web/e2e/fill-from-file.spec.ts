@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { makePng } from '../../../packages/assets/src/test-images'
-import { ML, num, OWN_PERCENT, text, workbook } from '../src/fill/excel-test-data'
+import { excelGrids } from '../src/fill/excel'
+import { ML, num, text, workbook } from '../src/fill/excel-test-data'
 import { runScript } from './global-setup'
 import { addressOfVenue } from './menu-path'
 import { signInAs } from './sign-in'
@@ -243,7 +244,7 @@ test('gives the list of the menu', async ({ page }) => {
   taps = 0
   await openFill(page, tap)
   const download = page.waitForEvent('download')
-  await tap(page.getByRole('button', { name: 'Изтегли за Excel (CSV)' }))
+  await tap(page.getByRole('button', { name: 'Изтегли като CSV' }))
   const file = await download
   expect(file.suggestedFilename()).toMatch(/^restro-menu-fill-club-\d{4}-\d{2}-\d{2}\.csv$/)
   const text = await readFile(await file.path(), 'utf8')
@@ -382,6 +383,25 @@ test('makes an attribute of a column nobody knows, in two more taps, on a narrow
   await expectNoSidewaysScroll(page)
 })
 
+/** The two sheets of the menu's Excel file that hold it: items, then sections, headings first. */
+async function excelOfMenu(page: Page) {
+  await page.goto(`/venues/${venueId}/studio/fill?menu=${menuId}`)
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Изтегли за Excel', exact: true }).click()
+  const file = await download
+  expect(file.suggestedFilename()).toMatch(/^restro-menu-fill-club-\d{4}-\d{2}-\d{2}\.xlsx$/)
+  const [items, sections] = await excelGrids(await readFile(await file.path()), 2)
+  if (items === undefined || sections === undefined) throw new Error('a sheet is missing')
+  return { items, sections }
+}
+
+/** Where the column with this key of Restro's stands. */
+function columnOf([headings = []]: string[][], key: string): number {
+  const at = headings.findIndex((heading) => heading.endsWith(`[${key}]`))
+  if (at < 0) throw new Error(`no column ${key}`)
+  return at
+}
+
 /** The menu as the JSON list prints it, every item and section with every column. */
 async function listOfMenu(page: Page) {
   await page.goto(`/venues/${venueId}/studio/fill?menu=${menuId}`)
@@ -406,60 +426,53 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
   test.setTimeout(150_000)
   await signInAs(page, OWNER_EMAIL)
   const before = await listOfMenu(page)
-  const nameOf = (rows: Record<string, string>[], column: string, name: string) => {
-    const row = rows.find((one) => one[column] === name)
-    if (row === undefined) throw new Error(`${name} is not in the list`)
-    return text(row[column] ?? '')
+  // Filled in on the person's own computer, in the Excel file Restro gave them: every other item
+  // goes back untouched, and changes nothing.
+  const sheets = await excelOfMenu(page)
+  const rowOf = (grid: string[][], key: string, value: string) => {
+    const at = columnOf(grid, key)
+    const row = grid.find((one) => one[at] === value)
+    if (row === undefined) throw new Error(`${value} is not in the file`)
+    return row
   }
-
-  // Filled in on the person's own computer, under their own headings; the sections on a second sheet.
+  const write = (grid: string[][], row: string[], cells: Record<string, string>) => {
+    for (const [key, value] of Object.entries(cells)) row[columnOf(grid, key)] = value
+  }
+  write(sheets.items, rowOf(sheets.items, 'name', 'Сайдер'), {
+    'menu_name.bg_BG': 'Ябълков сайдер',
+    'menu_name.en_US': 'Apple cider',
+    abv: '4,8',
+    // Somebody's own price: it changes nothing.
+    price: '0,01',
+    allergens: 'сулфити, ядкки',
+    labels: 'Веган; Домашно',
+  })
+  // Its options_now says what its options were then.
+  write(sheets.items, rowOf(sheets.items, 'name', 'Айрян'), {
+    'menu_name.en_US': 'Ayran',
+    abv: '0',
+    'options.en_US': 'Small; Medium; Large',
+  })
+  write(sheets.sections, rowOf(sheets.sections, 'section', 'Кухня'), {
+    'section_name.en_US': 'Food',
+  })
+  // Two columns of their own beside Restro's.
+  const ciderRow = rowOf(sheets.items, 'name', 'Сайдер')
+  const itemRows = sheets.items.map((row) => [
+    ...row,
+    ...(row === sheets.items[0]
+      ? ['Производител', 'Maker EN']
+      : row === ciderRow
+        ? ['Изба Измислена', 'Made Up Cellar']
+        : ['', '']),
+  ])
   const filledIn = workbook(
-    [
-      [
-        ...['Напитка', 'Ново име', 'Име EN', 'Алкохол %', 'Цена'],
-        ...['Алергени', 'Диети и тагове', 'Опции EN', 'options_now'],
-        ...['Производител', 'Maker EN'],
-      ].map(text),
-      [
-        nameOf(before.items, 'name', 'Сайдер'),
-        text('Ябълков сайдер'),
-        text('Apple cider'),
-        num('0.048', OWN_PERCENT),
-        // Somebody's own price: it changes nothing.
-        text('0,01'),
-        text('сулфити, ядкки'),
-        text('Веган; Домашно'),
-        text(''),
-        text(''),
-        text('Изба Измислена'),
-        text('Made Up Cellar'),
-      ],
-      [
-        nameOf(before.items, 'name', 'Айрян'),
-        text(''),
-        text('Ayran'),
-        text('0'),
-        text(''),
-        text(''),
-        text(''),
-        text('Small; Medium; Large'),
-        // As the download says it: what its options were then.
-        nameOf(before.items, 'options_now', 'Малка; Голяма'),
-      ],
-    ],
-    [
-      ['Секция', 'Секция EN'].map(text),
-      [nameOf(before.sections, 'section', 'Кухня'), text('Food')],
-    ],
+    itemRows.map((row) => row.map(text)),
+    sheets.sections.map((row) => row.map(text)),
   )
   await addFiles(page, () => chooseFiles(page).click(), filledIn)
-  const column = page.getByRole('combobox', { name: /^Ново име/ })
-  await expect(column).toContainText('Не се използва')
-  await column.click()
-  await page.getByRole('option', { name: 'Име в менюто, български' }).click()
-  await expect(page.getByRole('combobox', { name: /^Име EN/ })).toContainText(
-    'Име в менюто, английски',
-  )
+  // The downloaded file has many columns: the ones Restro knows itself are folded.
+  await page.getByRole('button', { name: /^Покажи всички/ }).click()
   // Two columns nobody knows are one attribute, in two languages.
   await page.getByRole('combobox', { name: /^Производител/ }).click()
   await page.getByRole('option', { name: 'Нов атрибут' }).click()

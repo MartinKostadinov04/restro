@@ -12,6 +12,7 @@ import {
   type FillMatched,
   type FillRow,
 } from './rows'
+import { xmlText } from './xml-text'
 
 /** The cell of a row that names the options in a language. */
 export const optionsCell = (language: Locale) => `options.${language}` as const
@@ -25,7 +26,9 @@ const BETWEEN = ';'
 
 /** A name on one line, without what nobody sees; '' when there is nothing else in it. */
 export function tidyName(name: string): string {
-  const shown = name.normalize('NFC').replace(/[\u200B\u2060\uFEFF\u00AD]/gu, '')
+  const shown = xmlText(name)
+    .normalize('NFC')
+    .replace(/[\u200B\u2060\uFEFF\u00AD]/gu, '')
   return /^[\s\p{C}]*$/u.test(shown) ? '' : shown.replace(/\s+/gu, ' ').trim()
 }
 

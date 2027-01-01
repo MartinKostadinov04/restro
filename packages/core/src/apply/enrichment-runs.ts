@@ -81,7 +81,10 @@ const FILLED_TYPES: readonly NodeType[] = [
 const RUN_KIND = 'enrichment'
 const UNDO_KIND = 'enrichment_undo'
 
-/** The most items and sections one upload may mean to change: as many as a list has rows. */
+/**
+ * The most items one upload may mean to change, as many as a list has rows; and as many sections
+ * beside them.
+ */
 export const MAX_ENRICHMENT_ITEMS = 2000
 /** How many items one call of `undoEnrichmentRun` takes. */
 export const ENRICHMENT_UNDO_BATCH = 25
@@ -214,8 +217,11 @@ export async function startEnrichmentRun(
 ): Promise<{ readonly ok: true; readonly runId: string } | Refused> {
   requireVenue(authority, input.venueId)
   const itemIds = [...new Set(input.itemIds)]
-  if (itemIds.length === 0 || itemIds.length > MAX_ENRICHMENT_ITEMS) {
-    return refuse('invalid_input', `an upload changes 1 to ${MAX_ENRICHMENT_ITEMS} items`)
+  if (itemIds.length === 0 || itemIds.length > 2 * MAX_ENRICHMENT_ITEMS) {
+    return refuse(
+      'invalid_input',
+      `an upload changes 1 to ${2 * MAX_ENRICHMENT_ITEMS} items and sections`,
+    )
   }
   if (!itemIds.every((id) => isId('nd', id))) {
     return refuse('invalid_input', 'an item id is an nd_ id')
