@@ -136,6 +136,8 @@ export interface StaffSettings {
    * remove.
    */
   readonly coveredRoles: ReadonlySet<string>
+  /** The roles the actor may change: `roles.edit` at the role's venue, or for the organisation. */
+  readonly changeableRoles: ReadonlySet<string>
   /** Of `staff` and `withoutRole`. */
   readonly coveredPeople: ReadonlySet<string>
   readonly roles: readonly RoleView[]
@@ -363,7 +365,10 @@ export async function readStaffSettings(
         holdsAll: (keys) => standing.holdsAllOf([{ venueId: venue.id, keys }]),
         everywhere,
       })
-      if (answer === 'yes') withoutRole.push({ ...shown, organizationRole: null, removable: true })
+      // A role at a deleted venue counts for the removal as for everything else.
+      const changes = mayChangePerson(standing, has) && (everywhere || has.length === 0)
+      if (answer === 'yes' && changes)
+        withoutRole.push({ ...shown, organizationRole: null, removable: true })
     }
 
     const sessionId = 'sessionId' in input.actor ? input.actor.sessionId : null
@@ -393,6 +398,14 @@ export async function readStaffSettings(
         .filter((role) => covers(storedKeys(role)))
         .map((role) => role.id ?? role.defaultKind ?? ''),
     )
+    const changeableRoles = new Set(
+      listed
+        .filter(({ id, readOnly }) => {
+          const venueId = stored.find((one) => one.id === id)?.venueId ?? null
+          return !readOnly && standing.holdsAllOf([{ venueId, keys: ['roles.edit'] }])
+        })
+        .map((role) => role.id ?? role.defaultKind ?? ''),
+    )
     const seesPeople = sees.has('people.see')
     const tabletRoles = sees.has('devices.add') ? await rolesForTablet(tx, venue.id, covers) : []
 
@@ -401,6 +414,7 @@ export async function readStaffSettings(
       settings: {
         may,
         coveredRoles,
+        changeableRoles,
         coveredPeople: new Set(
           [...staff, ...withoutRole].flatMap(({ id }) =>
             mayChangePerson(standing, held.get(id) ?? []) ? [id] : [],

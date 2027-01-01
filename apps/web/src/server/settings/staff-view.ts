@@ -42,6 +42,8 @@ export interface StaffRoleView {
   readonly people: number
   /** True when the actor holds all it does, so may give or copy it. */
   readonly givable: boolean
+  /** False for a role of the whole organisation that the actor may not change from this venue. */
+  readonly changeable: boolean
 }
 
 /** What leaving would end for a person, for the words that say so (#1252). */
@@ -197,6 +199,7 @@ export async function buildStaffView(input: {
           ? 0
           : (count.get(role.id) ?? 0),
     givable: input.operator || settings.coveredRoles.has(role.id ?? role.defaultKind ?? ''),
+    changeable: input.operator || settings.changeableRoles.has(role.id ?? role.defaultKind ?? ''),
   }))
   const leaving = (
     person: StaffSettings['staff'][number] | StaffSettings['withoutRole'][number],

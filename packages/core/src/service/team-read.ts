@@ -1,8 +1,8 @@
 // The reads of the roles page (the permissions plan, §5 and §7 step 8): the organisation's roles,
 // with where each is used and what the viewer may do with it, and what one person holds with the
 // role and the place each permission comes from. A viewer learns of people only at venues where they
-// hold `people.see`; of the rest, only that it exists. A role at a deleted venue counts for nobody
-// (`power.ts`), and is shown to whoever sees people everywhere, who may end it. The answers come from the same functions the
+// hold `people.see`; of the rest, only that it exists. A role at a deleted venue is shown to whoever
+// sees people everywhere. The answers come from the same functions the
 // commands refuse with (`power.ts`), as if the viewer had just signed in: a button asks for that
 // itself when it is pressed.
 
@@ -29,6 +29,7 @@ import type { ReadOnly } from './grants'
 import { mayRemoveWithoutRole, peopleWithoutRole, removesEverywhere } from './leaving'
 import { shownToLess } from './pin-marks'
 import { givenByRole, mayAt, mayChangePerson, mayGive, type Place } from './power'
+import { editedAt } from './role-use'
 import type { HeldAssignment } from './roles-held'
 import { SHIPPED_KIND } from './shipped-roles'
 import { fitsAPerson } from './staff'
@@ -95,7 +96,10 @@ export interface TeamRole {
   readonly tablets: number
   /** What the viewer may do with it. */
   readonly viewer: {
-    /** The places it is used where they lack `roles.edit`; null when they may edit it. */
+    /**
+     * Where they lack the `roles.edit` it takes: at the role's own venue, or for the whole
+     * organisation when the role is the organisation's. Null when they may edit it.
+     */
     readonly cantEditAt: PlacesShown | null
     /** Somebody who has it holds more than they do, so they may add to it and take nothing out. */
     readonly holderHoldsMore: boolean
@@ -138,7 +142,7 @@ export interface PersonPermissions {
     readonly mayEnd: boolean
   }[]
   readonly permissions: readonly PermissionFrom[]
-  /** They have roles at venues the viewer doesn't see. */
+  /** They have roles at venues the viewer doesn't see, or that were deleted. */
   readonly rolesElsewhere: boolean
   /** They hold nothing the viewer doesn't, anywhere: the viewer may change them. */
   readonly mayChange: boolean
@@ -222,16 +226,15 @@ export async function readTeamRoles(
     const view = (role: RoleShown): TeamRole => {
       const given = [...people.values()].flat().filter(({ roleId }) => roleId === role.id)
       const holders = [...people.values()].filter((held) =>
-        held.some(({ roleId, deleted }) => roleId === role.id && !deleted),
+        held.some(({ roleId }) => roleId === role.id),
       )
       // A tablet with no role at all is on none, also not on a default one nobody has made yet.
       const onIt = tablets.filter(({ roleId }) => roleId !== null && roleId === role.id)
       const used = new Set<Place>([...given, ...onIt].map(({ venueId }) => venueId))
       if (role.venueId !== null) used.add(role.venueId)
-      // As `roleUseOf`: at a deleted venue it counts for nobody.
-      const counts = [...used].filter(isLive)
-      const at = new Set<Place>(counts.length === 0 ? [here] : counts)
-      const cantEdit = [...at].filter((place) => !mayAt(standing, 'roles.edit', place))
+      const at = used.size === 0 ? new Set<Place>([here]) : used
+      // A default role nobody has made yet is the organisation's too, but for the Owner's.
+      const cantEdit = [editedAt(role)].filter((place) => !mayAt(standing, 'roles.edit', place))
       const mayEdit = role.kind !== 'owner' && cantEdit.length === 0
       const cantAdd = new Map<PermissionKey, PlacesShown>()
       for (const key of TICKABLE_PERMISSIONS) {
@@ -373,18 +376,20 @@ export async function readPersonPermissions(
     const visible = held.filter(
       ({ venueId }) => venueId === null || sees.some(({ id }) => id === venueId),
     )
+    const mayChange = mayChangePerson(standing, all)
     // Somebody who works only at venues the viewer doesn't see is nobody they may be told of; nor is
     // somebody who works nowhere, but to those whose Staff page lists them.
     const told =
       held.length === 0
-        ? await listedWithoutRole(tx, standing, input.venueId, input.staffMemberId)
+        ? mayChange &&
+          (all.length === 0 || removesEverywhere(standing)) &&
+          (await listedWithoutRole(tx, standing, input.venueId, input.staffMemberId))
         : visible.length > 0
     if (member === undefined || !told) return { ok: false, code: 'staff_missing' } as const
     const gone = standing.holdsAllOf([{ venueId: null, keys: ['people.see'] }])
       ? all.filter(({ deleted }) => deleted)
       : []
     const names = new Map((await tx.select().from(venues)).map(({ id, name }) => [id, name]))
-    const mayChange = mayChangePerson(standing, held)
     const counts = (key: PermissionKey, role: EverybodysRole) =>
       PERMISSION_LIST[key].place !== 'restro' &&
       (role.kind === 'owner' || role.permissions.includes(key)) &&
@@ -398,7 +403,6 @@ export async function readPersonPermissions(
       return (
         mayChange &&
         role.kind !== 'owner' &&
-        mayChangePerson(standing, [{ ...role, deleted: false }]) &&
         mayAt(
           standing,
           role.venueId === null ? 'org_people.give' : 'people.give_role',
@@ -434,7 +438,7 @@ export async function readPersonPermissions(
             ? []
             : [{ key, from: from.map(({ roleId, venueId }) => ({ roleId, venueId })) }]
         }),
-        rolesElsewhere: visible.length < held.length,
+        rolesElsewhere: visible.length + gone.length < all.length,
         mayChange,
       },
     } as const
@@ -473,8 +477,7 @@ export async function readSeenPins(
       .filter(({ held }) =>
         held.some(({ venueId }) => venueId === null || venueId === input.venueId),
       )
-    const club = { tenantId: input.tenantId, venueIds: live.map(({ id }) => id) }
-    const seen = await shownToLess(tx, club, people)
+    const seen = await shownToLess(tx, input.tenantId, people)
     return {
       ok: true,
       people: people.flatMap(({ id, name, held }) =>
@@ -485,9 +488,7 @@ export async function readSeenPins(
                 name,
                 mayReset:
                   mayChangePerson(standing, held) &&
-                  held.every(
-                    ({ venueId, deleted }) => deleted || mayAt(standing, 'people.pin', venueId),
-                  ),
+                  held.every(({ venueId }) => mayAt(standing, 'people.pin', venueId)),
               },
             ]
           : [],

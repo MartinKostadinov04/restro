@@ -19,7 +19,7 @@ import { idSchema, newId } from '../ids'
 import type { ServiceTx } from './definition'
 import { accountOfStaff, markedDevicesOf } from './leaving'
 import { listDetails } from './log'
-import { givenByRole, OWNERS_PERMISSION, type Place, powerRefusal, refusedBy } from './power'
+import { givenByRole, mayAt, OWNERS_PERMISSION, type Place, powerRefusal, refusedBy } from './power'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import {
   heldBeforeAndAfter,
@@ -153,9 +153,10 @@ export async function saveRole(
 }
 
 /**
- * `role.duplicate`: a new role of the organisation that holds exactly what another one does, which
- * whoever copies it has to hold themselves at this venue. The owners' own permission stays behind, and
- * so does one this version doesn't know.
+ * `role.duplicate`: a new role that holds exactly what another one does, which whoever copies it has
+ * to hold themselves at this venue. It is the organisation's when they may change those, else this
+ * venue's own, so that whoever made it can change it. The owners' own permission stays behind, and so
+ * does one this version doesn't know.
  */
 export async function duplicateRole(
   stx: ServiceTx,
@@ -169,16 +170,21 @@ export async function duplicateRole(
     (key) => key !== OWNERS_PERMISSION && isPermissionKey(key),
   )
   const here = [stx.venueId]
-  const refusal = powerRefusal(await standingOf(stx), {
+  const standing = await standingOf(stx)
+  const venueId = mayAt(standing, 'roles.edit', null) ? null : stx.venueId
+  const refusal = powerRefusal(standing, {
     asks: [{ key: 'roles.edit', at: here }],
     gives: givenByRole(permissions, here),
   })
   if (refusal !== null) return refusedBy(refusal)
-  if (await roleNameTaken(stx, command.name, null)) return refused(null, 'role_name_taken')
   const id = newId('rl')
+  if (await roleNameTaken(stx, command.name, { id, venueId })) {
+    return refused(null, 'role_name_taken')
+  }
   await stx.tx.insert(roles).values({
     id,
     tenantId: stx.tenantId,
+    venueId,
     name: command.name,
     permissions,
     catalogueSeen: PERMISSION_LIST_VERSION,
@@ -262,8 +268,7 @@ const reaches = (held: readonly HeldAssignment[], venueId: string): boolean =>
  * `staff.end_role`: ends one role of a person and leaves the others. Where it was the last one that
  * reached a venue they no longer work there, so that also asks `people.remove`, and takes them off
  * its alerts and its shared browsers as `staff.unassign` does. One at a deleted venue ends too, by
- * somebody who may everywhere and holds everywhere what it contains: it would count again once the
- * venue is brought back. An owner's role ends with `owner.remove`.
+ * somebody who may for the whole organisation. An owner's role ends with `owner.remove`.
  */
 export async function endRole(
   stx: ServiceTx,
@@ -292,7 +297,7 @@ export async function endRole(
       // Here too: the proof the alert lists ask for is this venue's.
       { key: 'people.remove', at: left.length === 0 ? [] : [stx.venueId, ...left] },
     ],
-    people: [held.map((role) => (ending.includes(role) ? { ...role, deleted: false } : role))],
+    people: [held],
   })
   if (refusal !== null) return refusedBy(refusal)
   // Ended before, by this person or another: nothing is left to do.

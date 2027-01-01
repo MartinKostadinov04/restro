@@ -2,7 +2,7 @@
 // belongs to the organisation, so a change to it reaches every venue where a person has it or a
 // tablet runs on it, and everybody who has it. Ask once the role's row is locked.
 
-import { roleAssignments, type roles, sharedDevices, venues } from '@restro/db'
+import { roleAssignments, type roles, sharedDevices } from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
 import { serviceDate } from '../service-day'
 import { standingIn } from './access'
@@ -12,13 +12,14 @@ import { appendLogEntry, appendOrganizationLogEntry, type LogEntryInput, listDet
 import { givenByRole, type Place, type PowerRefusal, powerRefusal } from './power'
 import { type HeldAssignment, type RoleLogs, rolesHeldBy } from './roles-held'
 
-/** Where a role counts now, and who has it. At a deleted venue it gives nobody anything. */
+/** Where a role is used, and who has it. */
 export interface RoleUse {
-  /** Every live venue somebody has it at or a tablet runs on it, and null where it is held for all. */
+  /**
+   * Every venue somebody has it at or a tablet runs on it, a deleted one too, which may be brought
+   * back; and null where it is held for all.
+   */
   readonly at: ReadonlySet<Place>
   readonly holders: readonly string[]
-  /** Somebody has it, or a tablet runs on it, at a deleted venue, which may be brought back. */
-  readonly atDeleted: boolean
 }
 
 export async function roleUseOf(
@@ -26,29 +27,17 @@ export async function roleUseOf(
   role: Pick<typeof roles.$inferSelect, 'id' | 'venueId'>,
 ): Promise<RoleUse> {
   const held = await tx
-    .select({
-      staffMemberId: roleAssignments.staffMemberId,
-      venueId: roleAssignments.venueId,
-      deletedAt: venues.archivedAt,
-    })
+    .select({ staffMemberId: roleAssignments.staffMemberId, venueId: roleAssignments.venueId })
     .from(roleAssignments)
-    .leftJoin(venues, eq(venues.id, roleAssignments.venueId))
     .where(and(eq(roleAssignments.roleId, role.id), isNull(roleAssignments.endedAt)))
   const tablets = await tx
-    .select({ venueId: sharedDevices.venueId, deletedAt: venues.archivedAt })
+    .select({ venueId: sharedDevices.venueId })
     .from(sharedDevices)
-    .innerJoin(venues, eq(venues.id, sharedDevices.venueId))
     .where(and(eq(sharedDevices.roleId, role.id), isNull(sharedDevices.revokedAt)))
-  const uses = [...held, ...tablets]
-  const counts = ({ deletedAt }: { readonly deletedAt: Date | null }) => deletedAt === null
-  const at = new Set<Place>(uses.filter(counts).map(({ venueId }) => venueId))
+  const at = new Set<Place>([...held, ...tablets].map(({ venueId }) => venueId))
   // A venue's own role is that venue's, used or not.
   if (role.venueId !== null) at.add(role.venueId)
-  return {
-    at,
-    holders: [...new Set(held.filter(counts).map(({ staffMemberId }) => staffMemberId))],
-    atDeleted: !uses.every(counts),
-  }
+  return { at, holders: [...new Set(held.map(({ staffMemberId }) => staffMemberId))] }
 }
 
 /** The actor as they stand now, inside this transaction. */
@@ -58,8 +47,15 @@ export function standingOf(stx: ServiceTx) {
 }
 
 /**
- * Whether the actor may write this role so that it holds `keys` (`roles.edit` wherever it is used,
- * what is added held there, and nobody who has it holding more when something is taken out), and
+ * Where somebody has to hold `roles.edit` to change a role: at its venue, or for the whole
+ * organisation when it is the organisation's, also while only one venue uses it. Any other venue may
+ * give it later, and would give what somebody of this one made of it.
+ */
+export const editedAt = ({ venueId }: Pick<typeof roles.$inferSelect, 'venueId'>): Place => venueId
+
+/**
+ * Whether the actor may write this role so that it holds `keys` (`editedAt`; what is added held
+ * wherever the role is used, and nobody who has it holding more when something is taken out), and
  * where the change reaches.
  */
 export async function roleWriteRefusal(
@@ -76,7 +72,7 @@ export async function roleWriteRefusal(
     ? [...(await rolesHeldBy(stx.tx, use.holders)).values()]
     : []
   const refusal = powerRefusal(await standingOf(stx), {
-    asks: [{ key: 'roles.edit', at }],
+    asks: [{ key: 'roles.edit', at: [editedAt(role)] }],
     gives: givenByRole(added, at),
     people,
   })

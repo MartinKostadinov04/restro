@@ -18,7 +18,7 @@ import {
   deviceCodeSelector,
   generateDeviceCode,
 } from './device-pairing'
-import { applyService, readTonight } from './index'
+import { applyService, readStaffSettings, readTonight } from './index'
 import { ORGANIZATION_COMMANDS } from './organization/commands'
 import { withCommands } from './team-testing'
 
@@ -196,6 +196,34 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
       await world.accepted(of(same, small), actor.as)
     })
 
+    it.each(commands)(
+      '%s: a role at a deleted venue counts, and is theirs again once it is back',
+      async (type, of) => {
+        const gone = await world.thirdVenue()
+        const more = await world.role(['tonight.see', 'menu.item_price'])
+        const target = await world.person([small, first], [more, gone.id])
+        const before = (await world.holdings()).get(target.id)
+        const wide = await world.person([managing, null])
+        const here = await world.person([managing, first], [more, first])
+        const code = type === 'staff.give_role' ? 'permission_not_held' : 'permission_denied'
+        const refusedToBoth = async () => {
+          await refusedAndUnchanged(of(target, small), wide.as, 'permission_denied')
+          await refusedAndUnchanged(of(target, small), here.as, code)
+        }
+        await refusedToBoth()
+        await gone.remove()
+        await refusedToBoth()
+        await gone.bringBack()
+        await refusedToBoth()
+        expect((await world.holdings()).get(target.id)).toEqual(before)
+        expect(before).toContain(`${gone.id}|menu.item_price`)
+        await gone.remove()
+        // Whoever holds it all for the whole organisation manages them meanwhile.
+        const all = await world.person([managing, null], [more, null])
+        await world.accepted(of(target, small), all.as)
+      },
+    )
+
     it.each(commands)('%s: on an owner only by an owner', async (_type, of) => {
       const admin = await world.everywhere('admin')
       const boss = await world.everywhere('owner')
@@ -349,12 +377,88 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
       const wide = await world.role(['tonight.see', 'calls.see'])
       await world.person([wide, null])
       const both = await world.person([managing, first], [managing, second])
-      await refusedAndUnchanged(
-        save(wide, 1, { remove: ['calls.see'] }),
-        both.as,
-        'permission_denied',
+      for (const roleId of [wide, used]) {
+        await refusedAndUnchanged(
+          save(roleId, 1, { remove: ['calls.see'] }),
+          both.as,
+          'permission_denied',
+        )
+        await world.accepted(
+          save(roleId, 1, { remove: ['calls.see'] }),
+          (await world.person([managing, null])).as,
+        )
+      }
+    })
+
+    it('of the organisation is changed only by somebody who may for all of it', async () => {
+      const here = await world.person([managing, first])
+      const wide = await world.person([managing, null])
+      const staff = await world.role(['tonight.see'])
+      const unused = await world.role(['tonight.see'])
+      await world.person([staff, first])
+      const changes = (roleId: `rl_${string}`): ServiceCommand[] => [
+        save(roleId, 1, { add: ['calls.see'] }),
+        { type: 'role.update', roleId, name: 'Renamed' },
+        { type: 'role.archive', roleId },
+      ]
+      for (const command of [...changes(staff), ...changes(unused)]) {
+        await refusedAndUnchanged(command, here.as, 'permission_denied')
+      }
+      // What the Staff page locks is what the commands refuse.
+      for (const [actor, may] of [
+        [here, false],
+        [wide, true],
+      ] as const) {
+        const page = await readStaffSettings(world.app, {
+          tenantId: world.tenantId,
+          venueId: first,
+          actor: actor.as,
+        })
+        if (!page.ok) throw new Error(page.code)
+        expect(page.settings.roles.map(({ id }) => id)).toContain(staff)
+        expect(page.settings.changeableRoles.has(staff)).toBe(may)
+      }
+      const shipped = await world.role(['tonight.see'], { kind: 'manager' })
+      const reset = { type: 'role.reset', roleId: shipped } as const
+      const all = await world.person([(await world.rows.organizationRole('admin')) ?? '', first])
+      await refusedAndUnchanged(reset, all.as, 'permission_denied')
+      await world.accepted(reset, owner.as)
+      // The organisation has one Manager role, and a test further on makes its own.
+      await world.owner.query('update restro.roles set kind = null where id = $1', [shipped])
+      await world.accepted(save(staff, 1, { add: ['calls.see'] }), wide.as)
+      await world.accepted({ type: 'role.archive', roleId: unused }, wide.as)
+    })
+
+    it('is copied by somebody of one venue as that venue’s own, which they then change', async () => {
+      const answering = newPermissionsOfRole(['alerts.answer'])
+      const shared = await world.role(answering)
+      const here = await world.person([managing, first], [shared, first])
+      const wide = await world.person([managing, null])
+      for (const type of ['role.copy', 'role.duplicate'] as const) {
+        const { roleId } = await world.accepted(
+          { type, fromRoleId: shared, name: `Ours ${type}` },
+          here.as,
+        )
+        const { rows } = await world.owner.query(
+          'select venue_id, permissions from restro.roles where id = $1',
+          [roleId],
+        )
+        expect(rows).toEqual([{ venue_id: first, permissions: answering }])
+        await world.accepted(save(String(roleId), 1, { add: ['people.see'] }), here.as)
+        await refusedAndUnchanged(
+          save(String(roleId), 2, { add: ['menu.item_price'] }),
+          here.as,
+          'permission_not_held',
+        )
+      }
+      const { roleId } = await world.accepted(
+        { type: 'role.duplicate', fromRoleId: small, name: 'Everybody’s' },
+        wide.as,
       )
-      await world.accepted(save(used, 1, { remove: ['calls.see'] }), both.as)
+      const { rows } = await world.owner.query('select venue_id from restro.roles where id = $1', [
+        roleId,
+      ])
+      expect(rows).toEqual([{ venue_id: null }])
     })
 
     it('gets only what the editor holds everywhere it is used, tablets counted', async () => {

@@ -14,10 +14,7 @@ export interface HeldAssignment {
   readonly kind: string | null
   /** Null: for the whole organisation. */
   readonly venueId: string | null
-  /**
-   * At a venue that was deleted: it gives nothing there, and counts for nobody, until the venue is
-   * brought back.
-   */
+  /** At a venue that was deleted: it gives its person nothing until the venue is brought back. */
   readonly deleted: boolean
   /** What the role contains. */
   readonly permissions: readonly string[]

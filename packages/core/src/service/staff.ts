@@ -86,6 +86,7 @@ import { generatePin, pinHmac } from './pins'
 import { mayGive, type Place, powerRefusal, refusedBy } from './power'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import {
+  editedAt,
   heldBeforeAndAfter,
   logRoleChange,
   roleLogsOf,
@@ -253,20 +254,24 @@ export async function manageableMember(
     if (refusal !== null) return { ok: false, result: refusal }
   }
   const refusal = powerRefusal(await standingOf(stx), {
-    // Ending a role here leaves what they have for the whole organisation, so that place isn't asked.
-    asks: ofThisVenue ? [{ key, at: hereOnly ? venuesOf(held) : at }] : [],
+    // Ending a role here leaves what they have for the whole organisation, so that place isn't asked;
+    // for somebody without a role here `removableWithoutRole` has asked it.
+    asks: [{ key, at: ofThisVenue && !hereOnly ? at : venuesOf(held) }],
     people: [held],
   })
   return refusal === null ? { ok: true, member, held } : { ok: false, result: refusedBy(refusal) }
 }
 
-/** The places a person's roles count at, the whole organisation as null: no deleted venue. */
-const placesOf = (held: readonly HeldAssignment[]): ReadonlySet<Place> =>
-  new Set(held.flatMap(({ venueId, deleted }) => (deleted ? [] : [venueId])))
-
-/** The live venues a person has a role at. One for the whole organisation is at none of them. */
+/**
+ * The venues a person has a role at, a deleted one too, where a command's permission has to be held
+ * for the whole organisation (`mayAt`). One for the whole organisation is at none of them.
+ */
 const venuesOf = (held: readonly HeldAssignment[]): ReadonlySet<string> =>
-  new Set([...placesOf(held)].flatMap((place) => place ?? []))
+  new Set(held.flatMap(({ venueId }) => venueId ?? []))
+
+/** The places a person's roles count at, the whole organisation as null. */
+const placesOf = (held: readonly HeldAssignment[]): ReadonlySet<Place> =>
+  new Set(held.map(({ venueId }) => venueId))
 
 /** Whether a role somebody has is this one at this place. */
 export const isThat =
@@ -598,8 +603,12 @@ export async function archiveRole(
   const role = liveRoleHere(stx, found.get(command.roleId))
   if (role === null) return refused(null, 'role_missing')
   if (role.kind !== null) return refused(null, 'role_read_only')
+  const refusal = powerRefusal(await standingOf(stx), {
+    asks: [{ key: 'roles.edit', at: [editedAt(role)] }],
+  })
+  if (refusal !== null) return refusedBy(refusal)
   const use = await roleUseOf(stx.tx, { id: role.id, venueId: null })
-  if (use.at.size > 0 || use.atDeleted) return refused(null, 'role_in_use')
+  if (use.at.size > 0) return refused(null, 'role_in_use')
   await stx.tx
     .update(roles)
     .set({
@@ -1044,10 +1053,10 @@ export async function givenMore(
   after: readonly HeldAssignment[],
 ): Promise<ServiceResult> {
   const details = { staffMemberId: member.id }
-  const club = { tenantId: stx.tenantId, venueIds: stx.liveVenues.map(({ id }) => id) }
-  if (member.pinHmac === null || !holdsMore(club, before, after)) return accepted(null, { details })
+  if (member.pinHmac === null || !holdsMore(stx.tenantId, before, after))
+    return accepted(null, { details })
   const { id, pinSeenBy } = member
-  const seen = (await shownToLess(stx.tx, club, [{ id, pinSeenBy, held: after }])).get(id)
+  const seen = (await shownToLess(stx.tx, stx.tenantId, [{ id, pinSeenBy, held: after }])).get(id)
   if (seen === undefined) return accepted(null, { details })
   const drawn = await drawAnother(stx, member, {
     because: 'given_more',

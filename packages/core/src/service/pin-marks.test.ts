@@ -203,18 +203,32 @@ describe.skipIf(!hasDatabase)('who has been shown a PIN (as the restro_app role)
     expect(await pinOf(who)).toEqual(before)
   })
 
-  it('names them when a venue that was deleted is brought back, and with it a role of theirs', async () => {
+  it('names the same people while a venue is deleted and once it is back', async () => {
     const gone = await world.thirdVenue()
-    const who = await withPin([little, first], [bigger, gone.id])
-    const viewer = await world.person([seeing, first])
-    const names = async () => (await marked(owner)).map(({ id }) => id)
+    const viewer = await world.person([seeing, null], [bigger, gone.id])
+    const equal = await withPin([little, first], [bigger, gone.id])
+    await reveal(equal, viewer)
+    const more = await withPin([little, first], [bigger, gone.id])
+    await reveal(more, await world.person([seeing, null], [bigger, gone.id]))
+    const { seen } = await pinOf(more)
+    await world.accepted(
+      {
+        type: 'staff.end_role',
+        staffMemberId: seen[0] as `sm_${string}`,
+        roleId: bigger,
+        where: [gone.id],
+      },
+      owner.as,
+    )
+    const names = async () => {
+      const ids = (await marked(owner)).map(({ id }) => id)
+      return [equal, more].map(({ id }) => ids.includes(id))
+    }
+    expect(await names()).toEqual([false, true])
     await gone.remove()
-    await reveal(who, viewer)
-    expect(await names()).not.toContain(who.id)
+    expect(await names()).toEqual([false, true])
     await gone.bringBack()
-    expect(await names()).toContain(who.id)
-    await world.accepted({ type: 'pin.reset', staffMemberId: who.id }, owner.as)
-    expect(await names()).not.toContain(who.id)
+    expect(await names()).toEqual([false, true])
     await gone.remove()
   })
 

@@ -18,7 +18,7 @@ export const OWNERS_PERMISSION = 'owner.owners' satisfies PermissionKey
 export type Place = string | null
 
 /** A role somebody has, as far as power over them goes. */
-export type HeldThere = Pick<HeldAssignment, 'kind' | 'venueId' | 'deleted' | 'permissions'>
+export type HeldThere = Pick<HeldAssignment, 'kind' | 'venueId' | 'permissions'>
 
 /** One change, in what it asks of the person who makes it. */
 export interface Change {
@@ -43,16 +43,15 @@ export interface PowerRefusal {
 
 /**
  * Whether somebody of this standing may change a person who has these roles. One at a deleted venue
- * doesn't count: it gives its person nothing now.
+ * counts too, because the venue may be brought back: nobody holds anything there but what they hold
+ * for the whole organisation.
  */
 export function mayChangePerson(standing: Power, held: readonly HeldThere[]): boolean {
   if (held.some(({ kind }) => kind === 'owner')) {
     return standing.whyNot(OWNERS_PERMISSION, { venueId: null }).length === 0
   }
   return standing.holdsAllOf(
-    held
-      .filter(({ deleted }) => !deleted)
-      .map(({ venueId, permissions }) => ({ venueId, keys: permissions })),
+    held.map(({ venueId, permissions }) => ({ venueId, keys: permissions })),
   )
 }
 

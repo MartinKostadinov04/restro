@@ -9,7 +9,7 @@ import { newId } from '../ids'
 import { openTeamRows } from '../testing/team-world'
 import { newPermissionsOfRole } from './access'
 import type { ServiceCommand } from './commands'
-import { readPersonPermissions, readTeamRoles } from './index'
+import { readPersonPermissions, readStaffSettings, readTeamRoles } from './index'
 import { withCommands } from './team-testing'
 
 const openTeamWorld = async (name: string) => withCommands(await openTeamRows(name))
@@ -166,12 +166,13 @@ describe.skipIf(!hasDatabase)(
     })
 
     describe('a role at a venue that was deleted', () => {
-      it('stops nobody who holds all the rest, and counts again once the venue is back', async () => {
+      it('still counts for who may change that person', async () => {
         const gone = await world.thirdVenue()
         const giving = await world.role([
           'people.see',
           'people.give_role',
           'people.edit',
+          'people.remove',
           'calls.see',
         ])
         const actor = await world.person([giving, first])
@@ -179,63 +180,105 @@ describe.skipIf(!hasDatabase)(
         const more = await world.role(['menu.item_price'])
         const who = await world.person([calls, first], [more, gone.id])
         const rename = { type: 'staff.rename', staffMemberId: who.id, displayName: 'Ana' } as const
-        const mayChange = async () => {
+        const mayChange = async (viewer: Person) => {
           const answer = await readPersonPermissions(world.app, {
             tenantId: world.tenantId,
             venueId: first,
-            actor: actor.as,
+            actor: viewer.as,
             staffMemberId: who.id,
           })
-          return answer.ok && answer.person.mayChange
+          return answer.ok ? answer.person.mayChange : answer.code
         }
-        expect(await world.run(rename, actor.as)).toMatchObject({ code: 'permission_denied' })
-        expect(await mayChange()).toBe(false)
+        const refusedToActor = async () => {
+          expect(await world.run(rename, actor.as)).toMatchObject({ code: 'permission_denied' })
+          expect(await mayChange(actor)).toBe(false)
+        }
+        await refusedToActor()
         await gone.remove()
-        await world.accepted(rename, actor.as)
-        expect(await mayChange()).toBe(true)
+        await refusedToActor()
+        expect(await mayChange(owner)).toBe(true)
+        await world.accepted(rename, owner.as)
         await gone.bringBack()
-        expect(await world.run(rename, actor.as)).toMatchObject({ code: 'permission_denied' })
-        expect(await mayChange()).toBe(false)
+        await refusedToActor()
         await gone.remove()
       })
 
-      it('leaves a role used here too to whoever may edit it here, and deletes none that could return', async () => {
+      it('keeps somebody without a role here off the list of whoever may not remove them', async () => {
         const gone = await world.thirdVenue()
-        const editing = await world.role([
-          'roles.see',
-          'roles.edit',
-          'calls.see',
-          'menu.see',
-          'menu.item_price',
-        ])
-        const actor = await world.person([editing, first])
+        const removing = await world.role(['people.see', 'people.remove', 'calls.see'])
+        const here = await world.person([removing, first])
+        const everywhere = await world.person([removing, null])
+        const calls = await world.role(['calls.see'])
+        const who = await world.person([calls, first], [calls, gone.id])
+        await gone.remove()
+        await world.accepted({ type: 'staff.unassign', staffMemberId: who.id }, owner.as)
+        const listed = async (actor: Person) => {
+          const input = { tenantId: world.tenantId, venueId: first, actor: actor.as }
+          const page = await readStaffSettings(world.app, input)
+          const one = await readPersonPermissions(world.app, { ...input, staffMemberId: who.id })
+          if (!page.ok) throw new Error(page.code)
+          return [page.settings.withoutRole.some(({ id }) => id === who.id), one.ok]
+        }
+        expect(await listed(here)).toEqual([false, false])
+        expect(await listed(everywhere)).toEqual([true, true])
+        const remove = { type: 'staff.archive', staffMemberId: who.id } as const
+        expect(await world.run(remove, here.as)).toMatchObject({ code: 'permission_denied' })
+        await world.accepted(remove, everywhere.as)
+      })
+
+      it('counts for who may change that role, which is not deleted while it could return', async () => {
+        const gone = await world.thirdVenue()
+        const editing = await world.role(['roles.see', 'roles.edit', 'calls.see'])
+        const price = await world.role(['menu.see', 'menu.item_price'])
+        const actor = await world.person([editing, null], [price, first])
         const shared = await world.role(['calls.see'])
         await world.person([shared, first])
         const there = await world.person([shared, gone.id])
+        const before = (await world.holdings()).get(there.id)
         const raise = save(shared, 1, { add: ['menu.item_price'] })
-        expect(await world.run(raise, actor.as)).toMatchObject({ code: 'permission_not_held' })
-        await gone.remove()
-        const shownNow = async (roleId: string) => {
+        const shownTo = async (viewer: Person, roleId: string) => {
           const answer = await readTeamRoles(world.app, {
             tenantId: world.tenantId,
             venueId: first,
-            actor: owner.as,
+            actor: viewer.as,
           })
           return answer.ok ? answer.team.roles.find(({ ref }) => ref === roleId) : undefined
         }
-        expect(await shownNow(shared)).toMatchObject({ people: 1, viewer: { cantEditAt: null } })
-        await world.accepted(raise, actor.as)
+        const refusedToActor = async () => {
+          expect(await world.run(raise, actor.as)).toMatchObject({ code: 'permission_not_held' })
+          const shown = await shownTo(actor, shared)
+          expect(shown?.viewer.cantAdd.get('menu.item_price')).toMatchObject({ others: true })
+        }
+        await refusedToActor()
+        await gone.remove()
+        await refusedToActor()
+        // Nor is anything taken out of it while somebody there holds more.
+        await world.rows.holdAtVenue(there.id, gone.id, price)
+        const lower = save(shared, 1, { remove: ['calls.see'] })
+        expect(await world.run(lower, actor.as)).toMatchObject({ code: 'permission_denied' })
+        expect((await shownTo(actor, shared))?.viewer.holderHoldsMore).toBe(true)
+        await gone.bringBack()
+        await refusedToActor()
+        expect((await world.holdings()).get(there.id)).toEqual(
+          new Set([...(before ?? []), `${gone.id}|menu.see`, `${gone.id}|menu.item_price`]),
+        )
+        await gone.remove()
+        expect(await shownTo(owner, shared)).toMatchObject({
+          people: 1,
+          viewer: { cantEditAt: null, holderHoldsMore: false },
+        })
         // Nobody has it where they work, and it would be somebody's again.
         const only = await world.role(['calls.see'])
         await world.rows.holdAtVenue(there.id, gone.id, only)
         expect(await world.run({ type: 'role.archive', roleId: only }, owner.as)).toMatchObject({
           code: 'role_in_use',
         })
-        expect(await shownNow(only)).toMatchObject({
+        expect(await shownTo(owner, only)).toMatchObject({
           people: 0,
           usedAt: { venues: [], others: true },
           viewer: { mayDelete: false },
         })
+        await world.accepted(raise, owner.as)
       })
 
       it('is shown to whoever sees people everywhere, and ended by them', async () => {
@@ -274,7 +317,7 @@ describe.skipIf(!hasDatabase)(
           mayEnd,
         })
         const told = await read(here)
-        expect(told).toMatchObject({ roles: [{ roleId: calls }], rolesElsewhere: false })
+        expect(told).toMatchObject({ roles: [{ roleId: calls }], rolesElsewhere: true })
         expect(JSON.stringify(told)).not.toContain(gone.id)
         expect((await read(everywhere)).roles).toMatchObject([{ roleId: calls }, old(false)])
         const answer = await read(owner)
@@ -445,7 +488,7 @@ describe.skipIf(!hasDatabase)(
           people: 1,
           usedAt: { venues: [{ id: first, name: 'Club' }], others: true },
           viewer: {
-            cantEditAt: { organization: false, venues: [], others: true },
+            cantEditAt: { organization: true, venues: [], others: false },
             holderHoldsMore: true,
             mayGiveAt: [],
             mayDelete: false,
@@ -467,10 +510,10 @@ describe.skipIf(!hasDatabase)(
           'people.see',
           'people.give_role',
           'roles.see',
-          'roles.edit',
           'calls.see',
         ])
-        const viewer = await world.person([viewing, first])
+        const editing = await world.role(['roles.see', 'roles.edit'])
+        const viewer = await world.person([viewing, first], [editing, null])
         const roleOf = async () => {
           const one = (await rolesFor(viewer.as)).roles.find(({ ref }) => ref === used)
           if (one === undefined) throw new Error('not listed')

@@ -427,7 +427,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
         onOpenChange={setAdding}
         onAdded={(name, pin) => setFresh({ name, pin })}
       />
-      <PinResultDialog fresh={fresh} onClose={() => setFresh(null)} />
+      <PinResultDialog fresh={fresh} seesPins={may('people.pin')} onClose={() => setFresh(null)} />
       <RenameDialog
         person={ask?.kind === 'rename' ? ask.person : null}
         view={view}
@@ -583,9 +583,12 @@ function AddPersonDialog({
 /** "{name}'s PIN is 4821. They use it on the bar tablet." until Done; it is not kept. */
 function PinResultDialog({
   fresh,
+  seesPins,
   onClose,
 }: {
   fresh: { name: string; pin: string | null } | null
+  /** Whether the eye button is there for them. */
+  seesPins: boolean
   onClose: () => void
 }) {
   const t = useTranslations('ownerSettings')
@@ -597,9 +600,11 @@ function PinResultDialog({
             <DialogHeader>
               <DialogTitle>{fresh.name}</DialogTitle>
               <DialogDescription data-testid="pin-result">
-                {fresh.pin === null
-                  ? t('sf_pin_hidden')
-                  : t('sf_pin_new', { name: fresh.name, pin: fresh.pin })}
+                {fresh.pin !== null
+                  ? t('sf_pin_new', { name: fresh.name, pin: fresh.pin })
+                  : seesPins
+                    ? t('sf_pin_hidden')
+                    : t('sf_pin_not_yours', { name: fresh.name })}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>

@@ -14,19 +14,27 @@ import { type HeldAssignment, rolesHeldBy } from './roles-held'
 /** Stands for somebody who was no longer in the team when the marks began: they hold nothing. */
 const GONE = 'gone'
 
-interface Club {
-  readonly tenantId: string
-  /** The live venues: a role at a deleted one gives nobody anything. */
-  readonly venueIds: readonly string[]
+/**
+ * What these roles give, for comparing with those. A role at a deleted venue counts on both sides as
+ * it will once the venue is brought back, so that neither deleting nor restoring one changes who
+ * holds more.
+ */
+function powerNextTo(
+  tenantId: string,
+  roles: readonly HeldAssignment[],
+  others: readonly HeldAssignment[],
+) {
+  const venueIds = [...new Set([...roles, ...others].flatMap(({ venueId }) => venueId ?? []))]
+  return powerOfRoles({ tenantId, venueIds, roles })
 }
 
 /** Whether these roles give something, somewhere, that those did not. */
 export function holdsMore(
-  club: Club,
+  tenantId: string,
   before: readonly HeldAssignment[],
   after: readonly HeldAssignment[],
 ): boolean {
-  return !mayChangePerson(powerOfRoles({ ...club, roles: before }), after)
+  return !mayChangePerson(powerNextTo(tenantId, before, after), after)
 }
 
 /**
@@ -35,7 +43,7 @@ export function holdsMore(
  */
 export async function shownToLess(
   tx: ReadOnly,
-  club: Club,
+  tenantId: string,
   people: readonly {
     readonly id: string
     readonly pinSeenBy: readonly string[]
@@ -47,7 +55,7 @@ export async function shownToLess(
   const marked = new Map<string, string[]>()
   for (const { id, pinSeenBy, held } of people) {
     const less = pinSeenBy.filter(
-      (seer) => !mayChangePerson(powerOfRoles({ ...club, roles: roles.get(seer) ?? [] }), held),
+      (seer) => !mayChangePerson(powerNextTo(tenantId, roles.get(seer) ?? [], held), held),
     )
     if (less.length > 0) marked.set(id, less)
   }

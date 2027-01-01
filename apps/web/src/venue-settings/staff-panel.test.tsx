@@ -116,6 +116,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         shipped: STAFF_PERMISSIONS,
         people: 1,
         givable: true,
+        changeable: true,
       },
       {
         ref: 'manager',
@@ -128,6 +129,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         shipped: [...STAFF_PERMISSIONS, 'ordering.lift', 'log.view'],
         people: 0,
         givable: true,
+        changeable: true,
       },
       {
         ref: 'owner',
@@ -140,6 +142,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         shipped: ALL_PERMISSIONS,
         people: 1,
         givable: true,
+        changeable: true,
       },
       {
         ref: 'rl_0000000000000000000009',
@@ -152,6 +155,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         shipped: [],
         people: 0,
         givable: true,
+        changeable: true,
       },
     ],
     people: [
@@ -310,7 +314,9 @@ describe('Settings › Staff and roles', () => {
 
     vi.mocked(assignRoleAction).mockResolvedValue({ ...OK, pin: null })
     await pick()
-    expect((await screen.findByTestId('pin-result')).textContent).not.toContain('4821')
+    expect((await screen.findByTestId('pin-result')).textContent).toBe(
+      "The PIN was made but can't be shown right now. Show it with the eye button.",
+    )
     await user.click(screen.getByRole('button', { name: 'Done' }))
 
     vi.mocked(assignRoleAction).mockResolvedValue(OK)
@@ -318,6 +324,23 @@ describe('Settings › Staff and roles', () => {
     await pick()
     await waitFor(() => expect(toast.success).toHaveBeenCalled())
     expect(screen.queryByTestId('pin-result')).toBeNull()
+  })
+
+  it('tells somebody whose role shows no PINs who can, and not of an eye button', async () => {
+    const user = userEvent.setup()
+    vi.mocked(addPersonAction).mockResolvedValue({
+      ...OK,
+      staffMemberId: 'sm_0000000000000000000003',
+      pin: null,
+    })
+    const { may } = view()
+    renderWithIntl(<StaffPanel view={view({ may: may.filter((key) => key !== 'people.pin') })} />)
+    await user.click(screen.getByRole('button', { name: 'Add person' }))
+    await user.type(screen.getByLabelText('Name'), 'Mila')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect((await screen.findByTestId('pin-result')).textContent).toBe(
+      "Mila has a new PIN, but your role doesn't let you see it. Ask someone whose role does.",
+    )
   })
 
   it('puts a removed person back on Undo', async () => {
@@ -976,6 +999,33 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
     }
     expect(screen.queryByLabelText('Name')).toBeNull()
   })
+
+  it.each([
+    [
+      true,
+      "This role is for the whole organisation, so you can't change it here. Copy it and change the copy.",
+    ],
+    [false, "This role is for the whole organisation, so you can't change it here."],
+  ])(
+    'locks a role of the organisation, and advises a copy only where it can be made (%s)',
+    async (givable, words) => {
+      const roles = view().roles.map((role) =>
+        role.defaultKind === null ? { ...role, edited: true, changeable: false, givable } : role,
+      )
+      renderWithIntl(<StaffPanel view={view({ roles })} />)
+      const copy = screen.queryByRole('button', { name: 'Copy: Bar lead' })
+      expect(copy !== null).toBe(givable)
+      await userEvent.setup().click(screen.getByRole('button', { name: /^Bar lead/ }))
+      expect(screen.getByTestId('role-organisation').textContent).toBe(words)
+      for (const box of screen.getAllByRole('checkbox')) {
+        expect((box as HTMLButtonElement).disabled).toBe(true)
+      }
+      for (const name of ['Archive role', /^Reset/]) {
+        expect(screen.queryByRole('button', { name })).toBeNull()
+      }
+      expect(screen.queryByLabelText('Name')).toBeNull()
+    },
+  )
 
   it('offers a tablet its role and the code with devices.add, and no removal', () => {
     shown([SEES.devices, 'devices.add'])
