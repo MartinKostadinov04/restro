@@ -35,6 +35,8 @@ export function sentWords(sent: SentOrderView, strings: ServiceStrings): string 
     case 'not_sent':
       if (sent.reason === 'ordering_paused') return strings.sentNotSentPaused
       if (sent.reason === 'item_unavailable') return strings.sentNotSentOutOfStock
+      // D222: a changed price is no fault to call a waiter about; the guest looks and sends again.
+      if (sent.reason === 'price_changed') return strings.refusals.price_changed
       return sent.reason === 'needs_first_item' ? strings.sentNotSentFirstItem : strings.sentNotSent
     case 'unconfirmed':
       return strings.sentUnconfirmed(sent.ref)

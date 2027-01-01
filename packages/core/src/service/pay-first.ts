@@ -246,9 +246,10 @@ export interface PayFirstPrepared {
 /**
  * Checks and prices a Send's pay-first part (#113) inside the Send's transaction, after its
  * on-the-bill part took its lines. The lines must be some of the order's live, unheld pay-first
- * lines, all of them in a "Send and pay" (`order_changed`); they are priced from the published menu (rule 5); the POS must take a
- * pay-first sent order and paying be on (`paying_not_offered`, `paying_paused`). No cap, pace or repeat
- * guard: the guest pays before the sent order goes anywhere.
+ * lines, all of them in a "Send and pay" (`order_changed`); they are priced from the Send's menu
+ * (`loadSendMenu`: the newest price read from the POS, rule 5); the POS must take a pay-first sent
+ * order and paying be on (`paying_not_offered`, `paying_paused`). No cap, pace or repeat guard: the
+ * guest pays before the sent order goes anywhere.
  */
 export async function preparePayFirst(
   stx: ServiceTx,

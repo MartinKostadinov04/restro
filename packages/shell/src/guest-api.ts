@@ -4,8 +4,9 @@
 // it sends it, and the host's client parses every answer with them. Pure: no I/O.
 //
 // The table's code travels in the `Authorization: Table <code>` header, never in a body or an
-// address. Every id is ours (`ol_`, `nd_`, `tb_`…); nothing here can carry a POS id, an internal
-// name or a price of an order line (rule 3); a bill line's amount is the bill's own.
+// address. Every id is ours (`ol_`, `nd_`, `tb_`…); nothing here can carry a POS id or an internal
+// name (rule 3); a bill line's amount is the bill's own. A Send's line carries the unit price the
+// phone showed, and a Send refused for a changed price answers with the new one (D222).
 //
 // Paying (#110, D127): `pay.start`, `pay.returned` and `pay.cancel` go through the same POST. The
 // paying phone gets a payment handle in the answer to its `pay.start` and sends it back in
@@ -593,6 +594,14 @@ export const GuestEventsAnswerSchema = z.strictObject({ recorded: z.int().nonneg
 /** What `POST /api/guest/events` answers. */
 export type GuestEventsAnswer = z.output<typeof GuestEventsAnswerSchema>
 
+/** One item of a Send refused for a changed price (D222): public ids and the two prices of one. */
+const PriceChangeSchema = z.strictObject({
+  itemId: idSchema('nd'),
+  optionIds: z.array(idSchema('nd')).max(SERVICE_LIMITS.options),
+  oldMinor: z.int().nonnegative(),
+  newMinor: z.int().nonnegative(),
+})
+
 /** A command's answer. */
 export const GuestCommandResultSchema = z.strictObject({
   actionId: z.uuid().nullable(),
@@ -611,6 +620,11 @@ export const GuestCommandResultSchema = z.strictObject({
    * words the amount as it is now (#987 item 7). Absent on every other answer.
    */
   leftMinor: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  /**
+   * A Send refused because prices changed (`price_changed`, D222): every item whose price is no
+   * longer the one the phone showed, old and new, options included. Absent on every other answer.
+   */
+  priceChanges: z.array(PriceChangeSchema).optional(),
 })
 
 /** What `POST /api/guest/actions` answers with 200: the result and the table's fresh state. */

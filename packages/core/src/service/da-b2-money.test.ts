@@ -18,6 +18,7 @@ import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
 import type { SendMenu } from './send-menu'
+import { shownAt } from './testing'
 
 describe.skipIf(!hasDatabase)('DA-B2: a Send with pay-first lines (as the restro_app role)', () => {
   let world: ServiceWorld
@@ -107,10 +108,10 @@ describe.skipIf(!hasDatabase)('DA-B2: a Send with pay-first lines (as the restro
         tableId,
         actionId: randomUUID(),
         ageMs: 50,
-        lines,
+        lines: shownAt(menu, lines),
         ...(payFirst === null
           ? {}
-          : { payFirst: { lines: payFirst, tip, handleHash: handleHash() } }),
+          : { payFirst: { lines: shownAt(menu, payFirst), tip, handleHash: handleHash() } }),
       },
       guest(),
       { sendMenu: menu },

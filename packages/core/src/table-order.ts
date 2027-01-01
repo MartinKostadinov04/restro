@@ -376,6 +376,11 @@ export interface SendRequestLine {
   readonly optionIds: readonly string[]
   readonly qty: number
   readonly note: string
+  /**
+   * The price of one the phone showed, options included, in minor units: only the Send's own check
+   * reads it (D222). Missing from a page opened before that, which the Send refuses.
+   */
+  readonly seenUnitMinor?: number | undefined
 }
 
 /**

@@ -22,6 +22,7 @@ import { payFirstPossibleAt } from './pay-first'
 import { DEFAULT_ROLE_PERMISSIONS } from './permissions'
 import { readTableState } from './read'
 import type { SendMenu } from './send-menu'
+import { shownAt } from './testing'
 
 describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => {
   let world: ServiceWorld
@@ -134,10 +135,10 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
         tableId,
         actionId: randomUUID(),
         ageMs: 50,
-        lines,
+        lines: shownAt(menu, lines),
         ...(payFirst === null
           ? {}
-          : { payFirst: { lines: payFirst, tip, handleHash: handleHash() } }),
+          : { payFirst: { lines: shownAt(menu, payFirst), tip, handleHash: handleHash() } }),
       },
       guest(),
       { sendMenu: menu },
@@ -385,6 +386,56 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     expect(typeof result.details.paymentId).toBe('string')
   })
 
+  it('opens no payment for a changed price, and asks about both parts of the Send at once (D222)', async () => {
+    await add(beer, 1)
+    await add(gin, 2)
+    const at = (itemId: string, qty: number, seenUnitMinor: number) => ({
+      ...line(itemId, qty),
+      seenUnitMinor,
+    })
+    const sendAt = (beerMinor: number, ginMinor: number) =>
+      applyService(
+        world.app,
+        {
+          type: 'order.send',
+          tableId,
+          actionId: randomUUID(),
+          ageMs: 50,
+          lines: [at(beer, 1, beerMinor)],
+          payFirst: {
+            lines: [at(gin, 2, ginMinor)],
+            tip: { kind: 'none' },
+            handleHash: handleHash(),
+          },
+        },
+        guest(),
+        { sendMenu: menu },
+      )
+    expect((await sendAt(500, 650)).result).toMatchObject({
+      status: 'refused',
+      code: 'price_changed',
+      priceChanges: [
+        { itemId: beer, optionIds: [], oldMinor: 500, newMinor: 450 },
+        { itemId: gin, optionIds: [], oldMinor: 650, newMinor: 700 },
+      ],
+    })
+    for (const table of ['payments', 'sent_orders']) {
+      const { rows } = await world.owner.query(
+        `select id from restro.${table} where sitting_id = $1`,
+        [sittingId],
+      )
+      expect(rows).toEqual([])
+    }
+    expect(await orderLines()).toEqual([
+      ['beer', 1, null],
+      ['gin', 2, null],
+    ])
+    // Agreed to the new prices: both parts go.
+    const { result } = await sendAt(450, 700)
+    expect(result).toMatchObject({ status: 'accepted' })
+    expect(typeof result.details.paymentId).toBe('string')
+  })
+
   it("refuses a pay-first line whose options aren't the item's own: nothing sent or charged (#1341)", async () => {
     const option = newId('nd')
     await add(beer, 1)
@@ -462,7 +513,11 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
           actionId,
           ageMs: 50,
           lines: [],
-          payFirst: { lines: [line(gin, 1)], tip: { kind: 'none' }, handleHash: handleHash() },
+          payFirst: {
+            lines: shownAt(menu, [line(gin, 1)]),
+            tip: { kind: 'none' },
+            handleHash: handleHash(),
+          },
         },
         context,
         { sendMenu: menu },

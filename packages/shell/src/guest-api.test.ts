@@ -180,6 +180,30 @@ describe('the guest API wire shapes (#75)', () => {
     ).toBe('rate_limited')
   })
 
+  it('names every changed price of a refused Send, in whole minor units and nothing more (D222)', () => {
+    const change = { itemId: nd(1), optionIds: [nd(2)], oldMinor: 700, newMinor: 750 }
+    const answer = (priceChanges: unknown) => ({
+      result: {
+        actionId: uuid,
+        status: 'rejected',
+        code: 'price_changed',
+        subjectId: null,
+        ref: null,
+        payFirstRefused: null,
+        priceChanges,
+      },
+      state: null,
+      pass: null,
+      handle: null,
+    })
+    const reads = (priceChanges: unknown) =>
+      GuestActionAnswerSchema.safeParse(answer(priceChanges)).success
+    expect(GuestActionAnswerSchema.parse(answer([change])).result.priceChanges).toEqual([change])
+    expect(reads([{ ...change, name: 'Soup' }])).toBe(false)
+    expect(reads([{ ...change, itemId: '4711' }])).toBe(false)
+    expect(reads([{ ...change, newMinor: 7.5 }])).toBe(false)
+  })
+
   it('carries the sitting’s paid lines by name per language, with no payer and at most PAID_LINES_MAX (#197)', () => {
     const bill = {
       readAgoSeconds: 3,

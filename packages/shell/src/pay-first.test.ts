@@ -19,6 +19,8 @@ const line = (amountMinor: number, qty = 1): PayFirstLine => ({
   optionIds: [],
   qty,
   note: '',
+  // The unit price is the shell's own, never read back from the line's amount.
+  unitMinor: 1234,
   amountMinor,
 })
 
@@ -55,8 +57,20 @@ describe('the Send’s pay-first part', () => {
     const plan = planPayFirst([line(1000, 2), line(550)], NO_TIP, true)
     expect(plan?.part).toEqual({
       lines: [
-        { itemId: 'nd_00000000000000000000aa', optionIds: [], qty: 2, note: '' },
-        { itemId: 'nd_00000000000000000000aa', optionIds: [], qty: 1, note: '' },
+        {
+          itemId: 'nd_00000000000000000000aa',
+          optionIds: [],
+          qty: 2,
+          note: '',
+          seenUnitMinor: 1234,
+        },
+        {
+          itemId: 'nd_00000000000000000000aa',
+          optionIds: [],
+          qty: 1,
+          note: '',
+          seenUnitMinor: 1234,
+        },
       ],
       tipMinor: null,
       tipPercent: null,
