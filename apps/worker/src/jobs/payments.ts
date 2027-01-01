@@ -2807,11 +2807,35 @@ const settleStep: RouteStep = async (env, target, payment, deps) => {
     if (taken.route === 'own' && payment.sharedMinor !== null) {
       const bill = await betweenCards(env, target, payment, deps, taken)
       if (bill === 'changed') return closeNotSent(env, target, WHOLE_BILL_CHANGED)
-      return captureShare(env, target, payment, deps, { unansweredOnly: bill === 'unanswered' })
+      const done = await captureShare(env, target, payment, deps, {
+        unansweredOnly: bill === 'unanswered',
+      })
+      if (bill === 'unanswered' && (await nextCardDue(env, target))) await queuePrepare(env, target)
+      return done
     }
     return captureStep(env, target, payment, deps)
   }
   return checkAndCapture(env, target, payment, deps)
+}
+
+/** Whether a charge of one of the group payment's cards still has no answer. */
+async function chargeUnanswered(env: PaymentEnvironment, target: PaymentJob): Promise<boolean> {
+  for (const hold of await holdsOf(env, target)) {
+    if (hold.state !== 'held') continue
+    if (captureUnanswered(await holdSteps(env, target, hold.id, 'capture'))) return true
+  }
+  return false
+}
+
+/**
+ * Whether a run that only asked again for a charge with no answer leaves a card to charge: nothing
+ * in the payment's row changed, so that run ends and the next one is queued at once. Not while a
+ * charge still has no answer: that one keeps its own wait.
+ */
+async function nextCardDue(env: PaymentEnvironment, target: PaymentJob): Promise<boolean> {
+  const now = await paymentOf(env, target)
+  if (now?.state !== 'checked' || now.capturedMinor !== null) return false
+  return !(await chargeUnanswered(env, target))
 }
 
 /**
@@ -2826,10 +2850,7 @@ async function betweenCards(
   deps: PaymentJobDeps,
   taken: WholeBillRoute & { readonly route: 'own' },
 ): Promise<'same' | 'changed' | 'unanswered'> {
-  for (const hold of await holdsOf(env, target)) {
-    if (hold.state !== 'held') continue
-    if (captureUnanswered(await holdSteps(env, target, hold.id, 'capture'))) return 'unanswered'
-  }
+  if (await chargeUnanswered(env, target)) return 'unanswered'
   const pos = await posOf(env, target, payment, deps)
   if (pos === null) throw new PaymentStepRetry('the table has no POS any more')
   const now = wholeReadings(await readPos(pos, pos.table))
