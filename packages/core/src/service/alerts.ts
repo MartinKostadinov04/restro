@@ -15,11 +15,10 @@ import { z } from 'zod'
 import { newId } from '../ids'
 import { readModules } from '../modules'
 import { RECEIVERS, readDelivery, recordStep, STEPS, withDelivery } from './alert-delivery'
-import { PAUSED_KIND, ruleOf } from './alert-rules'
+import { alertPermission, PAUSED_KIND, ruleOf } from './alert-rules'
 import type { ServiceTx } from './definition'
 import { tableOfAlert } from './log'
 import { pausesOfVenue } from './pause-scope'
-import type { Permission } from './permissions'
 import { accepted, refused, type ServiceResult } from './results'
 
 /** A pause that returns within this long of lifting is the same pause (D120). */
@@ -102,7 +101,7 @@ export function endpointHashOf(endpoint: string): string {
 
 /**
  * `alert.done`: staff mark an alert Done, in Tonight or from the venue's Telegram group (`via`
- * says which). Needs `alerts.answer` and the alert's own permission; an alert for Restro's admin
+ * says which). Needs `calls.alert_done` and the permission of the alert's kind; an alert for Restro's admin
  * team only an operator answers; one that closes by itself (a pause) has no Done, nor has a card
  * payment's question, which only its answer closes (#112). A repeat finds it done and changes
  * nothing.
@@ -121,10 +120,10 @@ export async function alertDone(
   if (alert.audience === 'restro' && stx.actor.kind !== 'operator') {
     return refused(null, 'alert_missing')
   }
-  if (alert.permission !== null && !stx.permissions.has(alert.permission as Permission)) {
-    return refused(null, 'permission_denied')
-  }
-  const rule = ruleOf(alert.kind, alert.audience as 'venue' | 'restro')
+  const audience = alert.audience as 'venue' | 'restro'
+  const permission = alertPermission(alert.kind, audience)
+  if (permission !== null && !stx.inRole(permission)) return refused(null, 'permission_denied')
+  const rule = ruleOf(alert.kind, audience)
   if (rule.closesItself) return refused(null, 'alert_closes_itself')
   // A card payment's question closes only by its answer (#112), never by Done.
   if (rule.closesByAnswer) return refused(null, 'alert_needs_answer')

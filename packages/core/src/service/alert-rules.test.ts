@@ -4,6 +4,7 @@ import { DEFAULT_ORDERING_SETTINGS, type OrderingSettings } from '../ordering-se
 import { guestNight, phonesMaySend } from '../service-hours'
 import {
   ALERT_RULES,
+  alertPermission,
   BILL_TO_CLOSE_KIND,
   CONNECTION_UNREADABLE_KIND,
   CONNECTION_UNSTABLE_KIND,
@@ -14,6 +15,7 @@ import {
   ORDER_PACE_KIND,
   ORDER_RATE_KIND,
   ORDER_UNCONFIRMED_KIND,
+  OUT_OF_STOCK_KIND,
   PAUSED_KIND,
   PAYING_PAUSED_KIND,
   PAYING_UNSTABLE_KIND,
@@ -23,14 +25,25 @@ import {
   PAYMENT_ACCOUNT_LOST_KIND,
   PAYMENT_ALERT_KINDS,
   PAYMENT_CAPTURE_FAILED_KIND,
+  PAYMENT_CHECK_FAILED_KIND,
+  PAYMENT_DISPUTED_KIND,
+  PAYMENT_HOLD_EXPIRED_KIND,
   PAYMENT_KEY_REFUSED_KIND,
+  PAYMENT_LINES_NOT_BACK_KIND,
   PAYMENT_OUTCOME_UNKNOWN_KIND,
   PAYMENT_PERMISSION_MISSING_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
+  PAYMENT_REFUND_ALARM_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
   PAYMENT_RELEASE_REFUSED_KIND,
+  PAYMENT_STRANDED_KIND,
   PAYMENT_STUCK_KIND,
+  PAYMENT_UNCONFIRMED_KIND,
+  PRE_OPENING_KIND,
+  PREPAYMENT_DEDUCTION_UNPROVEN_KIND,
+  PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND,
+  PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
   quietReceivers,
   ruleOf,
   SONG_HOLD_EMAIL_REFUSED_KIND,
@@ -97,11 +110,79 @@ describe('the team’s own alerts (D122 §7)', () => {
   })
 })
 
+describe('the one permission of a kind (#1275)', () => {
+  it('is named by every kind somebody at the venue is told of or sees, and by none of the team’s', () => {
+    const unnamed = Object.entries(ALERT_RULES)
+      .filter(([, rule]) => rule.permission === null)
+      .map(([kind]) => kind)
+    expect(unnamed.sort()).toEqual([...TEAM_ALERT_KINDS].sort())
+  })
+
+  it('is as written here, kind by kind', () => {
+    const named: Record<string, string[]> = {}
+    for (const [kind, { permission }] of Object.entries(ALERT_RULES)) {
+      if (permission !== null) named[permission] = [...(named[permission] ?? []), kind].sort()
+    }
+    expect(named).toEqual(
+      Object.fromEntries(
+        Object.entries({
+          'calls.see': [
+            ORDER_UNCONFIRMED_KIND,
+            PAUSED_KIND,
+            PRE_OPENING_KIND,
+            MENU_CHANGED_A_LOT_KIND,
+            BILL_TO_CLOSE_KIND,
+            OUT_OF_STOCK_KIND,
+            PAYMENT_STRANDED_KIND,
+            PAYMENT_CHECK_FAILED_KIND,
+          ],
+          'payments.todo_see': [
+            PAYMENT_UNCONFIRMED_KIND,
+            PAYMENT_LINES_NOT_BACK_KIND,
+            PAYMENT_CAPTURE_FAILED_KIND,
+            PAYMENT_HOLD_EXPIRED_KIND,
+            PAYMENT_RELEASE_REFUSED_KIND,
+            PAYING_PAUSED_KIND,
+            PAYMENT_REFUNDED_KIND,
+            PAYMENT_REFUND_ALARM_KIND,
+            PAYMENT_REFUND_ROUTE_OFF_KIND,
+            PAYMENT_DISPUTED_KIND,
+            PREPAYMENT_DEDUCTION_UNPROVEN_KIND,
+            PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
+            PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND,
+            PAYMENT_ACCOUNT_LOST_KIND,
+            PAYMENT_ACCESS_REFUSED_KIND,
+          ],
+          'tables.payment_table': [FLOOR_TABLES_NEW_KIND],
+          'tables.pos_tables': [FLOOR_TABLES_GONE_KIND],
+          'songs.see': [SONG_REPORT_KIND],
+        }).map(([key, kinds]) => [key, kinds.sort()]),
+      ),
+    )
+  })
+
+  it('follows the audience for a kind without a rule, and never lets a venue read the team’s', () => {
+    expect(alertPermission('something_new', 'venue')).toBe('calls.see')
+    expect(alertPermission('something_new', 'restro')).toBeNull()
+    expect(alertPermission(PAUSED_KIND, 'restro')).toBeNull()
+  })
+
+  it('rings nobody for money without the one permission of that (the phones, not the list)', () => {
+    const rings = Object.entries(ALERT_RULES)
+      .filter(([, { push }]) => push?.asks !== undefined || push?.reminder?.asks !== undefined)
+      .map(([kind, { permission, push }]) => [permission, push?.asks ?? push?.reminder?.asks, kind])
+    expect(new Set(rings.map(([, asks]) => asks))).toEqual(new Set(['payments.alerts']))
+    expect(rings.filter(([permission]) => permission !== 'payments.todo_see')).toEqual([
+      ['calls.see', 'payments.alerts', PAUSED_KIND],
+    ])
+  })
+})
+
 describe('ruleOf (D120: who is told, how often)', () => {
   it('tells the ticked accounts, the venue group and the Restro team about an Unconfirmed order', () => {
     const rule = ruleOf(ORDER_UNCONFIRMED_KIND, 'venue')
     expect(rule.push).toMatchObject({ firstDelayMs: 10_000, minGapMs: 60_000 })
-    expect(rule.push?.reminder).toEqual({ afterMs: 10 * 60_000, max: 1, ownersOnly: false })
+    expect(rule.push?.reminder).toEqual({ afterMs: 10 * 60_000, max: 1 })
     expect(rule.venueTelegram).not.toBeNull()
     expect(rule.team?.minGapMs).toBe(10 * 60_000)
   })
@@ -110,9 +191,9 @@ describe('ruleOf (D120: who is told, how often)', () => {
     const rule = ruleOf(PAUSED_KIND, 'venue')
     expect(rule.back).toBe(true)
     expect(rule.closesItself).toBe(true)
-    expect(rule.push?.reminder).toEqual({ afterMs: 60 * 60_000, max: 1, ownersOnly: true })
+    expect(rule.push?.reminder).toEqual({ afterMs: 60 * 60_000, max: 1, asks: 'payments.alerts' })
     expect(rule.venueTelegram?.reminder).toBeNull()
-    expect(rule.team?.reminder).toEqual({ afterMs: 60 * 60_000, max: 3, ownersOnly: false })
+    expect(rule.team?.reminder).toEqual({ afterMs: 60 * 60_000, max: 3 })
   })
 
   it("sends the guards' trips to the Restro team only, grouped", () => {
@@ -273,7 +354,12 @@ describe('a menu that changed a lot (D191)', () => {
 describe('a refund outside Restro (#503)', () => {
   it('pushes once to the owners, at once, and tells the venue group once', () => {
     const rule = ruleOf(PAYMENT_REFUNDED_KIND, 'venue')
-    expect(rule.push).toEqual({ firstDelayMs: 0, minGapMs: 0, reminder: null, ownersOnly: true })
+    expect(rule.push).toEqual({
+      firstDelayMs: 0,
+      minGapMs: 0,
+      reminder: null,
+      asks: 'payments.alerts',
+    })
     expect(rule.venueTelegram).toEqual({ firstDelayMs: 0, minGapMs: 0, reminder: null })
     expect(rule.team).toBeNull()
   })

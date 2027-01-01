@@ -9,14 +9,11 @@ import { describe, expect, it, vi } from 'vitest'
 import type { TonightResult } from '@/server/tonight/tables'
 import { renderWithIntl } from '@/test-utils'
 
-import { PinSheet } from './pin-sheet'
+import { type PinLevel, PinSheet } from './pin-sheet'
 
 const ACCEPTED: TonightResult = { ok: true, details: {} }
 
-function sheet(
-  onSubmit: (pin: string) => Promise<TonightResult>,
-  level: 'own' | 'manager' = 'own',
-) {
+function sheet(onSubmit: (pin: string) => Promise<TonightResult>, level: PinLevel = 'own') {
   const onLeave = vi.fn()
   renderWithIntl(
     <PinSheet
@@ -32,10 +29,10 @@ function sheet(
 
 describe('PinSheet', () => {
   it('names the action and its consequence, and asks for the level of PIN', () => {
-    sheet(async () => ACCEPTED, 'manager')
+    sheet(async () => ACCEPTED, 'includes')
     expect(screen.getByText('Resume ordering')).toBeTruthy()
     expect(screen.getByText('Guests can order from their phones again.')).toBeTruthy()
-    expect(screen.getByText("Enter a manager's PIN")).toBeTruthy()
+    expect(screen.getByText('Enter the PIN of someone whose role includes this')).toBeTruthy()
   })
 
   it('submits on the fourth digit of the pad, with no confirm button', async () => {
@@ -78,14 +75,16 @@ describe('PinSheet', () => {
     expect(onSubmit).toHaveBeenLastCalledWith('1111')
   })
 
-  it("tells a staff PIN that a manager's is needed", async () => {
+  it("says that the role behind the PIN doesn't include it", async () => {
     const onSubmit = vi.fn(
       async (): Promise<TonightResult> => ({ ok: false, error: 'permission_denied' }),
     )
-    sheet(onSubmit, 'manager')
+    sheet(onSubmit, 'includes')
     await userEvent.keyboard('1234')
     expect(
-      await screen.findByText("This PIN belongs to staff. A manager's PIN is needed."),
+      await screen.findByText(
+        "The role behind this PIN doesn't include this. Enter the PIN of someone whose role does.",
+      ),
     ).toBeTruthy()
   })
 

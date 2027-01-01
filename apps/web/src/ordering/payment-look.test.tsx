@@ -2,6 +2,7 @@
 // "Card payment needs a look" on Tonight and End of night (#1290): the mark on a table's tile, the
 // line of what is true in its sheet, the flag at the top of End of night, and the mark on a refund
 // that waits because the provider refuses Restro.
+import { shippedRole } from '@restro/core'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -10,6 +11,7 @@ import type { Frame, NightView } from '@/server/tonight/night-view'
 import { loadNightPayments } from '@/server/tonight/payment-load'
 import type { TableTile, TonightView } from '@/server/tonight/view'
 import { PayingFlag } from '@/service/paying-flag'
+import { canOf } from '@/service/tonight-asks'
 import { renderWithIntl } from '@/test-utils'
 
 import { NightPage } from './night-page'
@@ -71,7 +73,7 @@ function tonight(tables: readonly TableTile[], openClose = true) {
           device: false,
           asks: false,
           operator: false,
-          can: { openClose, resume: true, pause: true, lift: true, answer: true },
+          can: { ...canOf(shippedRole('manager').permissions), openClose },
           nightEnd: null,
           phoneOrders: null,
           canOrderCount: 0,
@@ -158,7 +160,8 @@ const night = (slots: NightSlots) =>
           now: '2026-11-26T20:00:00.000Z',
           device: false,
           asks: false,
-          can: {},
+          can: canOf([]),
+          canDownload: false,
         } as unknown as Frame
       }
       view={

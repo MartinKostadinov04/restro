@@ -1,22 +1,27 @@
 'use server'
 
 // The reads of the payment parts of Tonight that the browser asks again (#115): the night's payments
-// ("Show all") and one payment's sheet. Read-only server actions, like night-actions.ts: each checks
-// its input with Zod, finds who is asking (`requireTenant`) and that the venue is theirs, then reads
-// as that signed-in account; the service read side checks the permission again. The answer to a
-// payment is `answerPaymentAction` (actions.ts), not here.
-import { idSchema, readModules } from '@restro/core'
+// ("Show all") and one payment's sheet. Read-only server actions, made with `action()` like
+// night-actions.ts: the wrapper checks the input, who is asking and the permission, and the service
+// read side checks again. The answer to a payment is `answerPaymentAction` (actions.ts), not here.
+import { idSchema } from '@restro/core'
 import { getTranslations } from 'next-intl/server'
 import { z } from 'zod'
 
-import { logError } from '../log'
-import { requireTenant } from '../session'
-import { identifyAtSharedDevice } from '../staff/service'
+import { READ_FAILED } from '@/service/read-attempt'
+
+import { action } from '../action'
 import { getVenue } from '../venues'
 import { loadNightPayments, loadPaymentDetail } from './payment-load'
 import type { PaymentDetailView, PaymentsView } from './payment-view'
 import { answer, REFUSED, type ReadAnswer, scopeOf } from './read-scope'
+import { refusedWrite } from './refused'
 import type { TonightResult } from './tables'
+
+/** The event a broken read of the night's payments is logged under. */
+const PAYMENTS_FAILED = 'tonight_payments_failed'
+/** The event a broken read of one payment is logged under. */
+const PAYMENT_FAILED = 'tonight_payment_failed'
 
 const venueId = idSchema('vn')
 const Payment = z.strictObject({ venueId, paymentId: idSchema('py') })
@@ -30,80 +35,81 @@ const Payments = z.strictObject({
 })
 
 /** The night's payments, every one of them (the end of the night's "Show all {n}"). */
-export async function nightPaymentsAction(
-  input: unknown,
-): Promise<ReadAnswer<{ payments: PaymentsView }>> {
-  const parsed = Payments.safeParse(input)
-  if (!parsed.success) return REFUSED
-  return answer('tonight_payments_failed', async () => {
-    const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return REFUSED
-    return loadNightPayments(scope, {
-      ...(parsed.data.day === undefined ? {} : { day: parsed.data.day }),
-      all: parsed.data.all,
-    })
-  })
-}
+export const nightPaymentsAction = action(
+  {
+    permission: 'records.night',
+    input: Payments,
+    venue: (input) => input.venueId,
+    refused: (why): ReadAnswer<{ payments: PaymentsView }> =>
+      why.includes('failed') ? READ_FAILED : REFUSED,
+    event: PAYMENTS_FAILED,
+  },
+  ({ input }) =>
+    answer<{ payments: PaymentsView }>(PAYMENTS_FAILED, async () => {
+      const scope = await scopeOf(input.venueId)
+      if (scope === null) return REFUSED
+      return loadNightPayments(scope, {
+        ...(input.day === undefined ? {} : { day: input.day }),
+        all: input.all,
+      })
+    }),
+)
 
-const Evidence = Payment.extend({ pin: z.string().regex(/^\d{4}$/) })
+const Evidence = Payment.extend({
+  pin: z
+    .string()
+    .regex(/^\d{4}$/)
+    .optional(),
+})
 
 /**
  * A dispute's evidence on a shared device (RR-58): the tablet's account can't read it, a PIN of
- * someone who may does. Any other PIN is told a manager's is needed.
+ * somebody who may does. At their own sign-in nobody types one, and they are asked as they are.
  */
-export async function paymentEvidenceAction(
-  input: unknown,
-): Promise<
-  { readonly ok: true; readonly detail: PaymentDetailView } | Extract<TonightResult, { ok: false }>
-> {
-  const parsed = Evidence.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  try {
-    const { organization, user, sessionId } = await requireTenant()
-    const venue = await getVenue(organization.id, parsed.data.venueId)
+export const paymentEvidenceAction = action(
+  {
+    permission: 'payments.dispute',
+    input: Evidence,
+    venue: (input) => input.venueId,
+    pin: (input) => input.pin,
     // An off Ordering (D155, #461) is refused like a missing venue: its screens are gone.
-    if (!venue || !readModules(venue.settings).ordering)
-      return { ok: false, error: 'venue_missing' }
-    const identity = await identifyAtSharedDevice({
-      tenantId: organization.id,
-      venueId: venue.id,
-      userId: user.id,
-      sessionId,
-      pin: parsed.data.pin,
-    })
-    if (!identity.ok) {
-      return identity.code === 'device_waiting'
-        ? { ok: false, error: identity.code, retryAfterSeconds: identity.retryAfterSeconds }
-        : { ok: false, error: identity.code }
-    }
-    const read = await loadPaymentDetail(
-      {
-        tenantId: organization.id,
-        venue,
-        actor: { kind: 'staff', staffMemberId: identity.staffMemberId, sessionId },
-        sourceNone: (await getTranslations('tonight'))('source_none'),
-      },
-      parsed.data.paymentId,
-    )
+    refused: (why, detail) =>
+      refusedWrite(why.includes('module_off') ? ['venue_missing'] : why, detail),
+    event: 'tonight_payment_evidence_failed',
+  },
+  async ({
+    input,
+    person,
+    actor,
+  }): Promise<
+    | { readonly ok: true; readonly detail: PaymentDetailView }
+    | Extract<TonightResult, { ok: false }>
+  > => {
+    const tenantId = person.organization.id
+    const venue = await getVenue(tenantId, input.venueId)
+    if (!venue) return { ok: false, error: 'venue_missing' }
+    const sourceNone = (await getTranslations('tonight'))('source_none')
+    const read = await loadPaymentDetail({ tenantId, venue, actor, sourceNone }, input.paymentId)
     if (!read.ok) return { ok: false, error: read.code }
     if (read.detail?.evidence == null) return { ok: false, error: 'permission_denied' }
     return { ok: true, detail: read.detail }
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('tonight_payment_evidence_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)
 
 /** One payment's sheet. */
-export async function paymentDetailAction(
-  input: unknown,
-): Promise<ReadAnswer<{ detail: PaymentDetailView | null }>> {
-  const parsed = Payment.safeParse(input)
-  if (!parsed.success) return REFUSED
-  return answer('tonight_payment_failed', async () => {
-    const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return REFUSED
-    return loadPaymentDetail(scope, parsed.data.paymentId)
-  })
-}
+export const paymentDetailAction = action(
+  {
+    permission: 'payments.see',
+    input: Payment,
+    venue: (input) => input.venueId,
+    refused: (why): ReadAnswer<{ detail: PaymentDetailView | null }> =>
+      why.includes('failed') ? READ_FAILED : REFUSED,
+    event: PAYMENT_FAILED,
+  },
+  ({ input }) =>
+    answer<{ detail: PaymentDetailView | null }>(PAYMENT_FAILED, async () => {
+      const scope = await scopeOf(input.venueId)
+      if (scope === null) return REFUSED
+      return loadPaymentDetail(scope, input.paymentId)
+    }),
+)

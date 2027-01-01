@@ -37,13 +37,18 @@ import type { PayRule } from '../../pay-first-settings'
 import { readPayFirstSettings } from '../../pay-first-settings'
 import { actorText } from '../context'
 import { endedMoneyOf } from '../ended-money'
-import { open, type Reader, type ReadInput, type Who, whoOf } from '../night-read'
+import {
+  open,
+  type Reader,
+  type ReadInput,
+  type TonightRefusal,
+  type Who,
+  whoOf,
+} from '../night-read'
 import { type CardsStopped, hasPaymentAccount, readPayingNow } from '../paying-problem'
 import { becauseOf, type PaymentBecause } from '../payment-because'
 import { type PaymentLookKind, paymentLook } from '../payment-look'
 import { NOT_ENDED_KIND, TEAM_TOLD_KIND } from '../payment-trace'
-import type { Permission } from '../permissions'
-import type { TonightRefusal } from '../read'
 import { type ReservationMoneyRead, readMoney } from './money'
 import { readOnlineSettings } from './online-settings'
 import { type PayRuleBeaten, payRuleBeatenAt, storedPayRule } from './pay-rule'
@@ -93,7 +98,6 @@ export const LISTED_NIGHTS = 120
 /** What the hostess's screens need of the actor, without reading a night. */
 export interface ReservationAccess {
   readonly venue: Reader['venue']
-  readonly permissions: readonly Permission[]
   /** What they hold of the reservations' own permissions (D212): what a screen offers. */
   readonly keys: readonly VenueKey[]
   /** A shared device's own account: a person's PIN names who writes (D141). */
@@ -465,7 +469,8 @@ export async function cardsStoppedNow(
 
 /** Every permission of the reservations area, as the list has them. */
 const RESERVATION_KEYS = PERMISSION_KEYS.filter(
-  (key): key is VenueKey => PERMISSION_LIST[key].area === 'reservations',
+  (key): key is VenueKey =>
+    PERMISSION_LIST[key].area === 'reservations' || key === 'account.connect',
 )
 
 /** The actor's access, as both night reads and the plan read (#327) hand it to a screen. */
@@ -475,7 +480,6 @@ export const accessOf = (
   phoneRequired = true,
 ): ReservationAccess => ({
   venue: reader.venue,
-  permissions: [...reader.held],
   keys: RESERVATION_KEYS.filter((key) => reader.may(key)),
   device: reader.device,
   today: reader.today,

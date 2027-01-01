@@ -353,7 +353,12 @@ export async function readTablesTonight(
   pool: DbPool,
   input: ReadInput & { readonly tableIds: readonly string[] },
 ): Promise<
-  | { readonly ok: true; readonly tables: readonly TableTonight[] }
+  | {
+      readonly ok: true
+      readonly tables: readonly TableTonight[]
+      /** The venue's own, for the hours the screen writes. */
+      readonly timezone: string
+    }
   | { readonly ok: false; readonly code: ReservationReadRefusal }
 > {
   return withTenant(pool, input.tenantId, async (tx) => {
@@ -364,7 +369,8 @@ export async function readTablesTonight(
       return { ok: false, code: 'permission_denied' } as const
     }
     const now = input.now ?? new Date()
-    if (input.tableIds.length === 0) return { ok: true, tables: [] } as const
+    const { timezone } = reader.venue
+    if (input.tableIds.length === 0) return { ok: true, tables: [], timezone } as const
     const onTables = await tx
       .select({ spotId: spots.id, tableId: spots.tableId })
       .from(spots)
@@ -407,6 +413,6 @@ export async function readTablesTonight(
         })
       }
     }
-    return { ok: true, tables: [...byTable.values()] } as const
+    return { ok: true, tables: [...byTable.values()], timezone } as const
   })
 }

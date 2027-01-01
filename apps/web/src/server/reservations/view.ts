@@ -151,7 +151,6 @@ export function rvFrameOf(
   venueId: string,
   source: string | null = null,
 ): RvFrame {
-  const held = new Set<string>(access.permissions)
   const keys = new Set<string>(access.keys)
   // The night's work: a shared device draws the control and the PIN names who may (D141). The
   // other flags say what is held, and the screens that offer them behind a PIN ask `device` too.
@@ -162,7 +161,7 @@ export function rvFrameOf(
       : {
           flag: payingFlagOf(access.cardsStopped, {
             source,
-            canReconnect: !access.device && held.has('settings.connect_payments'),
+            canReconnect: !access.device && keys.has('account.connect'),
           }),
         }),
     venueId,

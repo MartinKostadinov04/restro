@@ -202,10 +202,24 @@ describe.skipIf(!hasDatabase)('nothing to open (#1305)', () => {
     asTablet(org)
     await expectNothingPage(org, PLAIN_PAGE)
     expect(await guard(org.venues[1].id, 'tonight')).toBe('404')
-    // The tablet's landing is as it was.
-    expect(await landingOf()).toEqual({ venueId: org.venues[0].id, tab: null })
+    // The tablet lands on the venue's own address, which takes it to the first screen it opens.
+    const { id } = org.venues[0]
+    expect(await landingOf()).toEqual({ venueId: id, tab: null })
     await modules(org, ALL_ON)
-    expect(await landingOf()).toEqual({ venueId: org.venues[0].id, tab: 'tonight' })
+    expect(await landingOf()).toEqual({ venueId: id, tab: null })
+    expect(await venuesList()).toBe(`redirect ${venuePath(id)}`)
+    expect(await guard(id, 'studio')).toBe(`redirect ${venuePath(id, 'tonight')}`)
+  }, 120_000)
+
+  it('tells a shared tablet whose venue was deleted, and never sends it round', async () => {
+    const org = await orgWith(null)
+    await deleteVenues([org.venues[0].id])
+    asTablet(org)
+    expect(await guard(org.venues[0].id, 'studio')).toBe('404')
+    expect(await venuesList()).toEqual(listSays('venues.noAccess'))
+    // The same on an owner's account, whose own list has the other venues.
+    asked.person = { ...asked.person, userId: org.ownerId, role: 'owner' } as typeof asked.person
+    expect(await venuesList()).toEqual(listSays('venues.noAccess'))
   }, 120_000)
 
   it('keeps the DJ’s own words (#1265)', async () => {

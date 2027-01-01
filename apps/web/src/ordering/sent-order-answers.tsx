@@ -10,12 +10,13 @@ import { Button } from '@/components/ui/button'
 import { WRAPS_WIDE } from '@/lib/wrapping'
 import { answerSentOrderAction } from '@/server/tonight/actions'
 import type { TonightView } from '@/server/tonight/view'
+import { offered, pinFor } from '@/service/tonight-asks'
 
 import { useTonightRun } from './run'
 
 /** What the answers need to know of the screen. */
 export type AnswerFrame = Pick<TonightView, 'venueId' | 'device'> & {
-  readonly can: Pick<TonightView['can'], 'answer'>
+  readonly can: Pick<TonightView['can'], 'orderFound'>
 }
 
 export function SentOrderAnswers({
@@ -33,7 +34,7 @@ export function SentOrderAnswers({
 }) {
   const t = useTranslations('tonight')
   const { run, busy } = useTonightRun()
-  if (!frame.can.answer && !frame.device) return null
+  if (!offered(frame, 'orderFound')) return null
 
   const choose = (value: 'found' | 'not_found') =>
     run({
@@ -41,7 +42,7 @@ export function SentOrderAnswers({
       ...(frame.device
         ? {
             pin: {
-              level: 'own' as const,
+              level: pinFor('orderFound'),
               title: t(value === 'found' ? 's_ok' : 's_no'),
               body: t(value === 'found' ? 's_ok_b' : 's_no_b', { table }),
             },

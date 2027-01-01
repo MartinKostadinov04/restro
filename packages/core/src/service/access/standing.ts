@@ -72,6 +72,12 @@ export interface Standing {
   holdsAllOf(roles: readonly RoleThere[]): boolean
 }
 
+/** A live venue, as it was read under the organisation's own id. */
+interface LiveVenue {
+  readonly id: string
+  readonly settings: unknown
+}
+
 export interface StandingInput {
   readonly tenantId: string
   readonly actor: ServiceActor
@@ -80,6 +86,11 @@ export interface StandingInput {
   readonly now?: Date
   /** What the same request has already read of the actor. A write never passes it. */
   readonly facts?: ActorFacts | undefined
+  /**
+   * The one venue it is about, where the same request has already read it: null where the
+   * organisation has no such live venue. Left out, every venue is read. A write never passes it.
+   */
+  readonly venue?: LiveVenue | null | undefined
   /**
    * A reservation action the venue may move between a tap and a PIN (D141), and what it asks: where
    * the venue has it on one tap, a shared tablet may do it with nobody named.
@@ -129,12 +140,11 @@ async function onOneTapOf(
   return new Set(movable.keys.filter((key) => held.has(key) || (door && WITH_THE_DOOR.has(key))))
 }
 
-async function liveVenues(tx: ReadOnly): Promise<AccessVenue[]> {
-  const rows = await tx
-    .select({ venueId: venues.id, settings: venues.settings })
+async function liveVenues(tx: ReadOnly): Promise<LiveVenue[]> {
+  return tx
+    .select({ id: venues.id, settings: venues.settings })
     .from(venues)
     .where(isNull(venues.archivedAt))
-  return rows.map(({ venueId, settings }) => ({ venueId, modules: readModules(settings) }))
 }
 
 /** How strong a sign-in is, `null` where there is no person of the organisation or of Restro's team. */
@@ -262,7 +272,9 @@ export async function readStanding(pool: DbPool, input: StandingInput): Promise<
 /** The same inside a transaction the caller holds: what is true once its locks are taken. */
 export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<Standing> {
   const { tenantId, actor } = input
-  const places = await liveVenues(tx)
+  const live =
+    input.venue === undefined ? await liveVenues(tx) : input.venue === null ? [] : [input.venue]
+  const places = live.map(({ id, settings }) => ({ venueId: id, modules: readModules(settings) }))
   const fresh = isFreshSignIn(input.signedInAt, input.now ?? new Date())
   const nothing = (knownAt: About['knownAt']) =>
     standing(

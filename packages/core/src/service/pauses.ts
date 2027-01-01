@@ -8,8 +8,8 @@
 //   row names the venues it covers (`pause-scope.ts`). A venue orders through one instance, so it
 //   is the venue pause too. Its breaker state rides on the row's details, so a worker restart
 //   neither lifts nor doubles it.
-// - **Staff pause** (`ordering.pause`): all bars (scope `venue`) or one (scope `bar`); a manager
-//   lifts it (`ordering.lift`). A pause Restro started has no button: only Restro's admin team
+// - **Staff pause** (`tonight.pause`): all bars (scope `venue`) or one (scope `bar`); whoever holds
+//   `tonight.pause_lift` lifts it. A pause Restro started has no button: only Restro's admin team
 //   lifts one by hand.
 // - **Table pause**, three kinds besides the vanished table (`floor-pause.ts`):
 //   - a failed reading (D111, D120): lifts at the table's next good reading (`readings.ts`), a staff
@@ -185,7 +185,7 @@ async function insertStaffPause(
 }
 
 /**
- * `ordering.pause`: staff pause all bars (`barId` null) or one bar. With an `undo` token it is the
+ * `ordering.pause` (the command): staff pause all bars (`barId` null) or one bar. With an `undo` token it is the
  * Undo of a lift (#219): refused `undo_stale` when someone paused this scope again since.
  */
 export function pauseOrdering() {
@@ -197,6 +197,7 @@ export function pauseOrdering() {
     }),
     origins: ['staff'],
     permission: 'ordering.pause',
+    asks: 'tonight.pause',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     undoable: { kinds: ['pause.started'] },
@@ -250,7 +251,7 @@ export function pauseOrdering() {
 }
 
 /**
- * `ordering.lift`: a manager lifts a staff pause; a pause Restro started has no button at the
+ * `ordering.lift` (the command): `tonight.pause_lift` lifts a staff pause; a pause Restro started has no button at the
  * venue, and only Restro's admin team (an operator) lifts it by hand.
  */
 export function liftOrdering() {
@@ -258,6 +259,7 @@ export function liftOrdering() {
     schema: z.strictObject({ type: z.literal('ordering.lift'), pauseId: idSchema('pa') }),
     origins: ['staff'],
     permission: 'ordering.lift',
+    asks: 'tonight.pause_lift',
     idempotency: 'by_nature',
     undoable: { kinds: ['pause.lifted'] },
     handle: (stx, command) => liftPause(stx, command.pauseId),
@@ -278,6 +280,7 @@ export function undoPause() {
     }),
     origins: ['staff'],
     permission: 'ordering.pause',
+    asks: 'tonight.pause',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     // Stale when the pause was lifted since.

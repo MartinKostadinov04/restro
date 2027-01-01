@@ -7,6 +7,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PauseBanner, TonightView } from '@/server/tonight/view'
+import { canOf } from '@/service/tonight-asks'
 import { renderWithIntl } from '@/test-utils'
 
 import { PauseBanners } from './pause-banners'
@@ -50,7 +51,7 @@ function renderBanner(over: Partial<TonightView>, locale: 'en' | 'bg') {
     operator: false,
     paying: null,
     banners: [restro],
-    can: { lift: true },
+    can: canOf(['tonight.pause_lift']),
     ...over,
   } as unknown as TonightView
   return renderWithIntl(
@@ -189,18 +190,18 @@ describe('the words of a Restro pause, by cause (#921)', () => {
     ],
     [
       'credentials',
-      "Mistral refused Restro's login, so Restro paused ordering. The owner should check Restro's user in Mistral and its password under Settings → Integrations; ordering resumes by itself.",
-      'Mistral отказа влизането на Restro, затова Restro спря поръчките. Собственикът трябва да провери потребителя на Restro в Mistral и паролата му в Настройки → Интеграции. След това поръчките ще се пуснат сами.',
+      "Mistral refused Restro's login, so Restro paused ordering. Someone whose role includes connecting a POS should check Restro's user in Mistral and its password under Settings → Integrations; ordering resumes by itself.",
+      'Mistral отказа влизането на Restro, затова Restro спря поръчките. Човек, чиято роля включва свързване на POS система, трябва да провери потребителя на Restro в Mistral и паролата му в Настройки → Интеграции. След това поръчките ще се пуснат сами.',
     ],
     [
       'no_rights',
-      "Restro's user in Mistral lacks a right it needs, so Restro paused ordering. The owner should check its rights in Mistral; ordering resumes by itself.",
-      'Потребителят на Restro в Mistral няма нужните права, затова Restro спря поръчките. Собственикът трябва да провери правата му в Mistral. След това поръчките ще се пуснат сами.',
+      "Restro's user in Mistral lacks a right it needs, so Restro paused ordering. Whoever manages the users in Mistral should check its rights there; ordering resumes by itself.",
+      'Потребителят на Restro в Mistral няма нужните права, затова Restro спря поръчките. Който управлява потребителите в Mistral, трябва да провери правата му там. След това поръчките ще се пуснат сами.',
     ],
     [
       'cash_desk_missing',
-      "Restro's cash desk is missing in Mistral, so Restro paused ordering. The owner should set it up again in Mistral; ordering resumes by itself.",
-      'Работното място на Restro липсва в Mistral, затова Restro спря поръчките. Собственикът трябва да го настрои отново в Mistral. След това поръчките ще се пуснат сами.',
+      "Restro's cash desk is missing in Mistral, so Restro paused ordering. Whoever manages the settings of Mistral should set it up again there; ordering resumes by itself.",
+      'Работното място на Restro липсва в Mistral, затова Restro спря поръчките. Който управлява настройките на Mistral, трябва да го настрои отново там. След това поръчките ще се пуснат сами.',
     ],
     [
       'period_closed',

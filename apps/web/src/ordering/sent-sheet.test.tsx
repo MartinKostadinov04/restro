@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { Frame, SentDetailView } from '@/server/tonight/night-view'
+import { canOf } from '@/service/tonight-asks'
 import { renderWithIntl } from '@/test-utils'
 
 import { RunProvider } from './run'
@@ -29,7 +30,7 @@ const frame = {
   source: 'Mistral',
   currency: 'EUR',
   device: false,
-  can: { soldOut: true },
+  can: canOf(['menu.item_sold_out']),
 } as unknown as Frame
 
 const detail = (onBill: boolean): SentDetailView => ({
@@ -97,7 +98,7 @@ describe('a sheet the server answers and does not give (#1254)', () => {
     // The order number's font is for the number, not for words.
     expect(title.className).not.toContain('font-mono')
     expect(within(sheet).getByRole('alert').textContent).toBe(
-      "It's no longer here, or this account has no access to it. Ask a manager.",
+      "It's no longer here, or this account has no access to it. Ask someone who can see it.",
     )
     expect(sheet.getAttribute('aria-busy')).toBe('false')
     // Trying again would not help: Close is the way out.
@@ -259,7 +260,7 @@ describe('the sold-out tap on a line of the sheet', () => {
     renderWithIntl(
       <RunProvider>
         <SentOrderSheet
-          frame={{ ...frame, device: true, can: { soldOut: true } } as unknown as Frame}
+          frame={{ ...frame, device: true, can: canOf(['menu.item_sold_out']) } as unknown as Frame}
           sentOrderId="so_1"
           onClose={vi.fn()}
           onChanged={vi.fn()}

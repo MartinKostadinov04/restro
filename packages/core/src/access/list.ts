@@ -12,7 +12,7 @@ import type { PermissionListWithout, RetiredPermission } from './entry'
  * A whole number, one higher each time a permission is added or ended. Never a date: writing and
  * deploying are days apart.
  */
-export const PERMISSION_LIST_VERSION = 2
+export const PERMISSION_LIST_VERSION = 3
 
 /** The permissions that ended. A key here does not compile on the list below. */
 export const RETIRED_PERMISSIONS = {} as const satisfies Record<string, RetiredPermission>
@@ -839,7 +839,7 @@ export const PERMISSION_LIST = {
     area: 'money',
     group: 'payments',
     module: 'ordering',
-    signIn: 'pin',
+    signIn: 'tap',
     needs: ['tonight.see'],
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
@@ -900,11 +900,26 @@ export const PERMISSION_LIST = {
     group: 'payments',
     module: 'ordering',
     signIn: 'pin',
-    needs: ['payments.todo_see'],
+    needs: ['payments.todo_see', 'payments.see'],
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Evidence for a disputed payment', bg: 'Доказателства при оспорено плащане' },
     today: { allOf: ['money.follow_up', 'night.view_full'] },
+  },
+  'payments.alerts': {
+    place: 'venue',
+    area: 'money',
+    group: 'payments',
+    module: null,
+    signIn: 'tap',
+    needs: ['payments.todo_see'],
+    roles: ['owner', 'admin', 'venue_owner'],
+    since: 3,
+    label: {
+      en: 'Get money alerts on their own phone',
+      bg: 'Получава известия за пари на телефона си',
+    },
+    today: 'any_owner',
   },
 
   // Money and records: Log and night
@@ -925,7 +940,7 @@ export const PERMISSION_LIST = {
     area: 'money',
     group: 'records',
     module: 'ordering',
-    signIn: 'pin',
+    signIn: 'tap',
     needs: [],
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
@@ -937,7 +952,7 @@ export const PERMISSION_LIST = {
     area: 'money',
     group: 'records',
     module: 'ordering',
-    signIn: 'pin',
+    signIn: 'tap',
     needs: ['records.night'],
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,

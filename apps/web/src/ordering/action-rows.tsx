@@ -69,6 +69,7 @@ import { useMoney } from '@/service/money'
 import { PinSheet } from '@/service/pin-sheet'
 import { RecordMoneyDialog } from '@/service/reservation-money-dialog'
 import { CLOSE_44 } from '@/service/tab-parts'
+import { offered, pinFor } from '@/service/tonight-asks'
 import { useWho } from '@/service/who'
 import { MONEY_ICONS, type MoneyFrame, useMoneyRowParts } from './money-rows'
 import { PaymentSheet } from './payment-sheet'
@@ -180,7 +181,7 @@ export function ActionRowItem({
   } else if (row.kind === 'call') {
     title = t('c_t', { table: name, kinds: callKindsText(t, row.callKinds ?? ['waiter']) })
     // "Handled": no PIN even on a shared device; the Log names the device's account (Martin 10-26).
-    if (view.can.answer) {
+    if (view.can.answerCall) {
       answer = (
         <Button
           type="button"
@@ -242,7 +243,7 @@ export function ActionRowItem({
     // "Brought": one tap, no PIN even on a shared device; the Log names the device's account
     // (D122 §7, Martin 10-26). The Undo toast is offered only when this tap changed something: a
     // repeat finds it marked already and must not undo someone else's mark.
-    if (view.can.answer && forPayer) {
+    if (view.can.receipt && forPayer) {
       answer = (
         <Button
           type="button"
@@ -316,10 +317,10 @@ export function ActionRowItem({
         ) : null}
       </>
     )
-    // "Storno done": a manager's PIN on the shared tablet (its sheet says what is recorded), one
-    // tap on a manager's own session; nothing on a staff member's own phone. The Undo gets the
+    // "Storno done": a PIN on the shared tablet (its sheet says what is recorded), one tap on the
+    // own session of somebody whose role includes it; nothing on anybody else's phone. The Undo gets the
     // same PIN, so the same person takes it back.
-    if (view.can.followUp || view.device) {
+    if (offered(view, 'storno')) {
       answer = (
         <Button
           type="button"
@@ -332,9 +333,9 @@ export function ActionRowItem({
               ...(view.device
                 ? {
                     pin: {
-                      level: 'manager' as const,
+                      level: pinFor('storno'),
                       title: t('st_ok'),
-                      // The manager confirming is told the true amount, tip included, which the
+                      // Whoever confirms is told the true amount, tip included, which the
                       // row itself leaves out for a reader who sees no tips (Martin 10-29).
                       body: `${stornoText(storno.chargeMinor)} ${t('st_b', { source: view.source })}`,
                       // The money the storno names is confirmed on the sheet, remembered or not.
@@ -355,52 +356,52 @@ export function ActionRowItem({
           {t('st_ok')}
         </Button>
       )
-      // The other answer, only while nobody knows (#1290): none was printed, so no storno is owed.
-      // Should a receipt turn up, the storno is asked for again.
-      if (storno.receiptUnknown) {
-        answer = (
-          <>
-            {answer}
-            <Button
-              type="button"
-              variant="outline"
-              className={button}
-              disabled={busy}
-              onClick={() =>
-                run({
-                  id: `no_receipt:${storno.refundId}`,
-                  ...(view.device
-                    ? {
-                        pin: {
-                          level: 'manager' as const,
-                          title: t('nr_ok'),
-                          body: `${stornoText(storno.chargeMinor)} ${t('nr_t', { source: view.source })}`,
-                          confirm: true,
-                        },
-                      }
-                    : {}),
-                  act: (pin) =>
-                    noReceiptAction({ venueId: view.venueId, refundId: storno.refundId, pin }),
-                  done: t('lg_nr'),
-                  undo: (_, undo, pin) =>
-                    noReceiptUndoAction({
-                      venueId: view.venueId,
-                      refundId: storno.refundId,
-                      undo,
-                      pin,
-                    }),
-                  undoWhen: wroteSomething,
-                })
-              }
-            >
-              {t('nr_ok')}
-            </Button>
-          </>
-        )
-      }
+    }
+    // The other answer, only while nobody knows (#1290): none was printed, so no storno is owed.
+    // Should a receipt turn up, the storno is asked for again.
+    if (storno.receiptUnknown && offered(view, 'answerMoney')) {
+      answer = (
+        <>
+          {answer}
+          <Button
+            type="button"
+            variant="outline"
+            className={button}
+            disabled={busy}
+            onClick={() =>
+              run({
+                id: `no_receipt:${storno.refundId}`,
+                ...(view.device
+                  ? {
+                      pin: {
+                        level: pinFor('answerMoney'),
+                        title: t('nr_ok'),
+                        body: `${stornoText(storno.chargeMinor)} ${t('nr_t', { source: view.source })}`,
+                        confirm: true,
+                      },
+                    }
+                  : {}),
+                act: (pin) =>
+                  noReceiptAction({ venueId: view.venueId, refundId: storno.refundId, pin }),
+                done: t('lg_nr'),
+                undo: (_, undo, pin) =>
+                  noReceiptUndoAction({
+                    venueId: view.venueId,
+                    refundId: storno.refundId,
+                    undo,
+                    pin,
+                  }),
+                undoWhen: wroteSomething,
+              })
+            }
+          >
+            {t('nr_ok')}
+          </Button>
+        </>
+      )
     }
   } else if (row.kind === 'refund_unknown' && row.refundUnknown !== undefined) {
-    // Nobody knows whether this refund went through (#1290, D214): a manager looks at the provider
+    // Nobody knows whether this refund went through (#1290, D214): a person looks at the provider
     // and records what they saw. Two answers at equal weight, and nothing here sends it again.
     const asked = row.refundUnknown
     const unknownText = (amountMinor: number) =>
@@ -410,7 +411,7 @@ export function ActionRowItem({
       })
     title = unknownText(asked.amountMinor)
     body = refundPlace(asked)
-    if (view.can.followUp || view.device) {
+    if (offered(view, 'answerMoney')) {
       const answers = [
         { value: 'refunded', label: t('ru_yes'), said: 'lg_ref_said_yes' },
         { value: 'not_refunded', label: t('ru_no'), said: 'lg_ref_said_no' },
@@ -430,7 +431,7 @@ export function ActionRowItem({
                     // The sheet states the money and what to check, so it opens even when the
                     // device remembers the person.
                     pin: {
-                      level: 'manager' as const,
+                      level: pinFor('answerMoney'),
                       title: label,
                       body: unknownText(asked.chargeMinor),
                       confirm: true,
@@ -474,7 +475,7 @@ export function ActionRowItem({
       </p>
     )
     // The row is read only by whoever may record a booking's money, and by a shared device, where
-    // the manager's PIN names the person (D141). The dialog asks only what became of the money.
+    // a PIN names the person (D141). The dialog asks only what became of the money.
     answer = (
       <>
         <Button
@@ -511,7 +512,7 @@ export function ActionRowItem({
                 ...(view.device
                   ? {
                       pin: {
-                        level: 'manager' as const,
+                        level: pinFor('recordMoney'),
                         title: tr('mn_pin', { party }),
                         body: tr('bk_pin_b'),
                       },
@@ -567,17 +568,17 @@ export function ActionRowItem({
         )}
       </div>
     )
-    // The evidence is on the payment's page, for managers and owners: on the shared tablet, whose
-    // own account holds no such right, a manager's PIN opens it (RR-58). The row leaves by itself
+    // The evidence is on the payment's page: on the shared tablet, whose own account holds no such
+    // right, the PIN of somebody whose role includes it opens it (RR-58). The row leaves by itself
     // when the provider says won or lost. A prepayment's has no evidence page: no button.
-    if (dispute.booking === null && disputeSong === null && (view.can.followUp || view.device)) {
+    if (dispute.booking === null && disputeSong === null && offered(view, 'evidence')) {
       answer = (
         <>
           <Button
             type="button"
             variant={variant}
             className={button}
-            onClick={() => (view.can.followUp ? setEvidence(true) : setAskingPin(true))}
+            onClick={() => (view.can.evidence ? setEvidence(true) : setAskingPin(true))}
           >
             {t('d_ok')}
           </Button>
@@ -585,7 +586,7 @@ export function ActionRowItem({
             <PinSheet
               title={t('d_ok')}
               body={disputeText}
-              level="manager"
+              level={pinFor('evidence')}
               onLeave={() => setAskingPin(false)}
               onSubmit={async (pin) => {
                 const read = await paymentEvidenceAction({
@@ -611,8 +612,8 @@ export function ActionRowItem({
     }
   } else if (row.kind === 'refund_failed' && row.refundFailed !== undefined) {
     // A refund that did not go through and still asks for a person. "Got it" clears the row early
-    // (#234; it leaves by itself after three days): a manager's PIN on the shared tablet, one tap on a
-    // manager's own session; the Undo gets the same PIN. The PIN sheet's body is the title's words.
+    // (#234; it leaves by itself after three days): a PIN on the shared tablet, one tap on the own
+    // session of somebody whose role includes it; the Undo gets the same PIN. The PIN sheet's body is the title's words.
     const { refundFailed } = row
     title = t(refundFailedTitleKey(refundFailed), {
       amt: money(refundFailed.amountMinor, view.currency),
@@ -634,7 +635,7 @@ export function ActionRowItem({
         )}
       </>
     )
-    if (view.can.followUp || view.device) {
+    if (offered(view, 'storno')) {
       answer = (
         <Button
           type="button"
@@ -649,7 +650,7 @@ export function ActionRowItem({
                     // A refund that failed at the provider: the sheet states the money and the
                     // follow-up, so it opens even when the device remembers the person.
                     pin: {
-                      level: 'manager' as const,
+                      level: pinFor('storno'),
                       title: t('rf_ok'),
                       body: recorded === null ? title : `${title} ${recorded}`,
                       confirm: true,
@@ -693,7 +694,7 @@ export function ActionRowItem({
       </p>
     )
     // Resuming names a person: their own PIN on a shared device.
-    if (view.can.resume || view.device) {
+    if (offered(view, 'resume')) {
       answer = (
         <Button
           type="button"
@@ -706,7 +707,7 @@ export function ActionRowItem({
               ...(view.device
                 ? {
                     pin: {
-                      level: 'own' as const,
+                      level: pinFor('resume'),
                       title: t('g_ok'),
                       body: t('g_b', { table: name }),
                     },
@@ -734,7 +735,7 @@ export function ActionRowItem({
     // A prepayment's receipt the POS did not issue (#585): the till issues it, staff type its
     // number. Whoever may answer Needs you types it; nobody else gets a field.
     title = prepayReceiptTitle(row.prepayReceipt, view.source)
-    if (view.can.answer) {
+    if (view.can.receiptNumber) {
       answer = (
         <PrepayReceiptAnswer venueId={view.venueId} todo={row.prepayReceipt} primary={primary} />
       )
@@ -806,7 +807,7 @@ export function ActionRowItem({
     )
     // Two answers at equal weight, both outline: neither is a default (plan §4, Q9). A shared
     // device asks the person's own PIN, which is also the confirmation of what it will record.
-    if (check !== undefined && (view.can.answer || view.device)) {
+    if (check !== undefined && offered(view, 'orderFound')) {
       answer = <SentOrderAnswers frame={view} sentOrderId={check.sentOrderId} table={name} />
     }
   }

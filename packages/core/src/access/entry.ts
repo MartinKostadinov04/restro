@@ -150,6 +150,8 @@ export type TodayRule =
   /** The organisation's owner or admin. */
   | 'owner_or_admin'
   | 'owner_only'
+  /** The organisation's owner or admin, or a venue's Owner: by the role's kind, never by its ticks. */
+  | 'any_owner'
   /** Whoever holds something the shipped Staff role doesn't. */
   | 'beyond_staff'
   /** Whoever holds something, except a role that has the song queue and nothing past a DJ's rights. */

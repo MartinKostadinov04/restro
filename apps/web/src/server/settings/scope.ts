@@ -24,13 +24,17 @@ export {
 export const INVALID: SettingsResult = { ok: false, error: 'invalid' }
 const NOT_FOUND: SettingsResult = { ok: false, error: 'venue_missing' }
 
-/** What a change answers when it may not run: the first of these, as the service path says it. */
+/**
+ * What a change answers when it may not run: the first of these, as the service path says it.
+ * Only whoever holds the permission is asked to sign in again: for anybody else it would change
+ * nothing, and they read that their role doesn't include it.
+ */
 export function refusedSettings(why: readonly Refusal[]): SettingsResult {
   if (why.includes('failed')) return { ok: false, error: 'failed' }
   if (why.includes('invalid')) return INVALID
   if (why.includes('venue_missing')) return { ok: false, error: 'venue_missing' }
   const said = (error: string): SettingsResult => ({ ok: false, error, details: {} })
-  if (why.includes('sign_in_again')) return said('sign_in_again')
+  if (why.includes('sign_in_again') && !why.includes('not_allowed')) return said('sign_in_again')
   if (why.includes('module_off')) return said('module_off')
   if (why.includes('actor_unknown')) return said('actor_unknown')
   if (why.includes('own_sign_in_required')) return said('pin_required')

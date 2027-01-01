@@ -126,9 +126,13 @@ describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', (
   it('gives a shared tablet its own list, whoever’s account it is, and a PIN the person’s', async () => {
     const owner = await world.addUser('owner')
     const tablet = await standing(user(owner, tabletSession))
+    const staffs = roleKeys(DEFAULT_ROLE_PERMISSIONS.staff)
     expect(held(tablet)).toEqual(
-      roleKeys(DEFAULT_ROLE_PERMISSIONS.staff).filter(
-        (key) => PERMISSION_LIST[key].signIn === 'tap',
+      PERMISSION_KEYS.filter(
+        (key) =>
+          PERMISSION_LIST[key].signIn === 'tap' &&
+          // What waits about money: the tablet shows it, whoever stands at it (#1275).
+          (staffs.includes(key) || key === 'payments.todo_see'),
       ),
     )
     expect(tablet.whyNot('records.log', { venueId: world.venueId })).toEqual(['pin_required'])

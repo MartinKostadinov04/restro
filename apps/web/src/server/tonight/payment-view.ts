@@ -589,7 +589,7 @@ export interface PaymentDetailView {
     readonly due: { readonly date: string; readonly time: string } | null
   } | null
   /**
-   * The "Dispute evidence" text in both languages (#222), for `money.follow_up` only; the sheet
+   * The "Dispute evidence" text in both languages (#222), for `payments.dispute` only; the sheet
    * copies and prints the one for the screen's language, or the English one on request.
    */
   readonly evidence: { readonly bg: string; readonly en: string } | null

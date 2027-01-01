@@ -19,10 +19,11 @@ import {
   sharedDevices,
   staffMembers,
   tenants,
+  venues,
   withTenant,
 } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
-import { eq, type SQL, sql } from 'drizzle-orm'
+import { and, eq, isNull, or, type SQL, sql } from 'drizzle-orm'
 
 import type { HeldRole } from '../../access/closed'
 import type { ServiceActor } from '../context'
@@ -107,6 +108,64 @@ function heldRole({ kind, venueId, keys }: RoleRow): HeldRole[] {
     default:
       return [{ kind: null, venueId, keys }]
   }
+}
+
+/**
+ * The live roles everybody of the organisation has at a live venue, by account, those for the whole
+ * organisation included: for who may be told something, asked of many people at once
+ * (`rolesHold`). They are the roles each of them would act with after signing in, so nobody is
+ * told what they could not open.
+ */
+export async function rolesOfEverybodyAt(
+  tx: ReadOnly,
+  at: { readonly tenantId: string; readonly venueId: string },
+): Promise<ReadonlyMap<string, readonly HeldRole[]>> {
+  const rows = await tx
+    .select({
+      userId: authMember.userId,
+      kind: roles.kind,
+      venueId: roleAssignments.venueId,
+      keys: roles.permissions,
+    })
+    .from(staffMembers)
+    .innerJoin(
+      authMember,
+      and(
+        eq(authMember.organizationId, staffMembers.tenantId),
+        eq(authMember.userId, staffMembers.userId),
+      ),
+    )
+    .innerJoin(
+      roleAssignments,
+      and(
+        eq(roleAssignments.tenantId, staffMembers.tenantId),
+        eq(roleAssignments.staffMemberId, staffMembers.id),
+        isNull(roleAssignments.endedAt),
+        or(isNull(roleAssignments.venueId), eq(roleAssignments.venueId, at.venueId)),
+      ),
+    )
+    .innerJoin(
+      roles,
+      and(
+        eq(roles.tenantId, roleAssignments.tenantId),
+        eq(roles.id, roleAssignments.roleId),
+        isNull(roles.archivedAt),
+      ),
+    )
+    .innerJoin(
+      venues,
+      and(
+        eq(venues.tenantId, staffMembers.tenantId),
+        eq(venues.id, at.venueId),
+        isNull(venues.archivedAt),
+      ),
+    )
+    .where(and(eq(staffMembers.tenantId, at.tenantId), isNull(staffMembers.archivedAt)))
+  const held = new Map<string, HeldRole[]>()
+  for (const { userId, ...row } of rows) {
+    held.set(userId, [...(held.get(userId) ?? []), ...heldRole(row)])
+  }
+  return held
 }
 
 interface TabletRow {

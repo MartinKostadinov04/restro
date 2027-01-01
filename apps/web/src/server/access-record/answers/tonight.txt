@@ -161,26 +161,24 @@ every module off | owner, DJ, staff, marked | module_off
 ordering off | staff without reservations.tonight | module_off
 
 ## liftRestroPauseAction
-own sign-in | owner, admin, venue owner, manager | restro_pause
-own sign-in | member, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
+own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | restro_pause
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team, Restro's team as member | ok
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
-one old permission | ordering.lift | restro_pause
-tablet, nobody named | marked, paired | pin_required
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ, staff, marked | module_off
-ordering off | staff without reservations.tonight | module_off
+tablet, nobody named | marked, paired | restro_pause
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | restro_pause
+every module off | owner, DJ, staff, marked | restro_pause
+ordering off | staff without reservations.tonight | restro_pause
 
 ## logAction
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, staff, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, another organisation | refused
 own sign-in | manager | ok, but frame.canConnect false
-own sign-in | staff and log | ok, but frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false
+own sign-in | staff and log | ok, but frame.can.{answerMoney, endNight, evidence, lift, moneyTodo, recordMoney, storno}, frame.{canConnect, canDownload, canExport} false
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
-one old permission | log.view | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
+one old permission | log.view | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
 tablet, nobody named | marked, paired | refused
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | refused
 every module off | owner, DJ, staff, marked | refused
@@ -190,10 +188,10 @@ ordering off | staff without reservations.tonight | refused
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, staff, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, another organisation | refused
 own sign-in | manager | ok, but frame.canConnect false
-own sign-in | staff and log | ok, but frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false
+own sign-in | staff and log | ok, but frame.can.{answerMoney, endNight, evidence, lift, moneyTodo, recordMoney, storno}, frame.{canConnect, canDownload, canExport} false
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
-one old permission | log.view | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
+one old permission | log.view | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
 tablet, nobody named | marked, paired | refused
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | refused
 every module off | owner, DJ, staff, marked | refused
@@ -207,11 +205,12 @@ own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 one old permission | settings.payment_tables | table_open
 signed in earlier | owner, admin, venue owner | sign_in_again
-tablet, nobody named | marked, paired | pin_required
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | own_sign_in_required
-tablet with a PIN | left | pin_required
-every module off | owner, DJ, staff, marked | module_off
-ordering off | staff without reservations.tonight | module_off
+tablet, nobody named | marked, paired | own_sign_in_required
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | own_sign_in_required
+every module off | owner | module_off
+every module off | DJ, staff | permission_denied
+every module off | marked | own_sign_in_required
+ordering off | staff without reservations.tonight | permission_denied
 
 ## markSoldOutAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, Restro's team, Restro's team as member | ok
@@ -250,21 +249,21 @@ own sign-in | another organisation | venue_missing
 one old permission | reservations.end_night | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
-every module off | owner, DJ, staff, marked | venue_missing
-ordering off | staff without reservations.tonight | venue_missing
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | module_off
 
 ## nightPaymentsAction
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, another organisation | refused
 own sign-in | manager | ok, but frame.canConnect false
-own sign-in | staff, staff and log | ok, but frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport}, payments.full false; no payments.{money, stornoFix}, payments.rows[].tipMinor
+own sign-in | staff, staff and log | ok, but frame.can.{answerMoney, endNight, evidence, lift, moneyTodo, recordMoney, storno}, frame.{canConnect, canDownload, canExport}, payments.full false; no payments.{money, stornoFix}, payments.rows[].tipMinor
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
-one old permission | night.view | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport}, payments.full false; no payments.{money, stornoFix}, payments.rows[].tipMinor
-one old permission | night.view_full | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false; no payments.stornoFix
-tablet, nobody named | marked, paired | ok, but frame.{asks, device} true; frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport}, payments.full false; no payments.money, payments.rows[].tipMinor
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | ok, but frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport}, payments.full false; frame.device true; no payments.money, payments.rows[].tipMinor
-tablet with a PIN | left | ok, but frame.{asks, device} true; frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport}, payments.full false; no payments.money, payments.rows[].tipMinor
+one old permission | night.view | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport}, payments.full false; no payments.{money, stornoFix}, payments.rows[].tipMinor
+one old permission | night.view_full | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canExport} false; no payments.stornoFix
+tablet, nobody named | marked, paired | ok, but frame.{asks, device} true; frame.can.{alertDone, answerMoney, endNight, evidence, lift, orderFound, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport}, payments.full false; no payments.money, payments.rows[].tipMinor
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | ok, but frame.can.{alertDone, answerMoney, endNight, evidence, lift, orderFound, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport}, payments.full false; frame.device true; no payments.money, payments.rows[].tipMinor
+tablet with a PIN | left | ok, but frame.{asks, device} true; frame.can.{alertDone, answerMoney, endNight, evidence, lift, orderFound, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport}, payments.full false; no payments.money, payments.rows[].tipMinor
 every module off | owner, DJ, staff, marked | refused
 ordering off | staff without reservations.tonight | refused
 
@@ -356,19 +355,20 @@ ordering off | staff without reservations.tonight | module_off
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, another organisation | refused
 own sign-in | manager | ok, but frame.canConnect false
-own sign-in | staff, staff and log | ok, but no detail.{evidence, refunds}, detail.row.tipMinor; frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false
+own sign-in | staff, staff and log | ok, but no detail.{evidence, refunds}, detail.row.tipMinor; frame.can.{answerMoney, endNight, evidence, lift, moneyTodo, recordMoney, storno}, frame.{canConnect, canDownload, canExport} false
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
-one old permission | log.view, night.view | ok, but no detail.{evidence, refunds}, detail.row.tipMinor; frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | night.view_full | ok, but no detail.evidence; frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-tablet, nobody named | marked, paired | ok, but no detail.{evidence, refunds}, detail.row.tipMinor; frame.{asks, device} true; frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | ok, but no detail.{evidence, refunds}, detail.row.tipMinor; frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false; frame.device true
-tablet with a PIN | left | ok, but no detail.{evidence, refunds}, detail.row.tipMinor; frame.{asks, device} true; frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false
+one old permission | log.view, night.view | ok, but no detail.{evidence, refunds}, detail.row.tipMinor; frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | night.view_full | ok, but no detail.evidence; frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canExport} false
+tablet, nobody named | marked, paired | ok, but no detail.{evidence, refunds}, detail.row.tipMinor; frame.{asks, device} true; frame.can.{alertDone, answerMoney, endNight, evidence, lift, orderFound, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | ok, but no detail.{evidence, refunds}, detail.row.tipMinor; frame.can.{alertDone, answerMoney, endNight, evidence, lift, orderFound, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false; frame.device true
+tablet with a PIN | left | ok, but no detail.{evidence, refunds}, detail.row.tipMinor; frame.{asks, device} true; frame.can.{alertDone, answerMoney, endNight, evidence, lift, orderFound, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
 every module off | owner, DJ, staff, marked | refused
 ordering off | staff without reservations.tonight | refused
 
 ## paymentEvidenceAction
-own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team, Restro's team as member | not_shared_device
+own sign-in | owner, admin, venue owner, manager, Restro's team, Restro's team as member | ok
+own sign-in | member, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
@@ -482,24 +482,27 @@ ordering off | staff without reservations.tonight | ok
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, DJ, empty role, manager elsewhere, another organisation | refused
 own sign-in | manager | ok, but frame.canConnect false
-own sign-in | staff, staff and log | ok, but frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false
-own sign-in | reservations only | ok, but frame.can.{answer, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-own sign-in | reservations.manage only | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
+own sign-in | staff, staff and log | ok, but frame.can.{answerMoney, endNight, evidence, lift, moneyTodo, recordMoney, storno}, frame.{canConnect, canDownload, canExport} false
+own sign-in | reservations only | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+own sign-in | reservations.manage only | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
-one old permission | tables.open_close | ok, but frame.can.{answer, endNight, followUp, lift, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | tables.resume | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, soldOut}, frame.{canConnect, canExport} false
-one old permission | ordering.pause | ok, but frame.can.{answer, endNight, followUp, lift, openClose, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | ordering.lift | ok, but frame.can.{answer, endNight, followUp, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | alerts.answer | ok, but frame.can.{endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | sold_out | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume}, frame.{canConnect, canExport} false
-one old permission | log.view, night.view, night.view_full, reservations.tonight, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | money.follow_up | ok, but frame.can.{answer, endNight, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | reservations.end_night | ok, but frame.can.{answer, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | settings.connect_payments | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.canExport false
-tablet, nobody named | marked, paired | ok, but frame.{asks, device} true; frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | ok, but frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false; frame.device true
-tablet with a PIN | left | ok, but frame.{asks, device} true; frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false
+one old permission | tables.open_close | ok, but frame.can.{alertDone, answerCall, answerMoney, deducted, endNight, evidence, lift, moneyTodo, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno}, frame.{canConnect, canDownload, canExport} false
+one old permission | tables.resume | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | ordering.pause | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | ordering.lift | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | alerts.answer | ok, but frame.can.{answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, pause, recordMoney, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | sold_out | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | log.view, night.view, reservations.manage, reservations.block, reservations.edit_past, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | night.view_full | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canExport} false
+one old permission | money.follow_up | ok, but frame.can.{alertDone, answerCall, cancelShare, deducted, endNight, evidence, lift, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | reservations.tonight | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | reservations.pay_rule | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | reservations.end_night | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | settings.connect_payments | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canDownload, canExport} false
+tablet, nobody named | marked, paired | ok, but frame.{asks, device} true; frame.can.{alertDone, answerMoney, endNight, evidence, lift, orderFound, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | ok, but frame.can.{alertDone, answerMoney, endNight, evidence, lift, orderFound, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false; frame.device true
+tablet with a PIN | left | ok, but frame.{asks, device} true; frame.can.{alertDone, answerMoney, endNight, evidence, lift, orderFound, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
 every module off | owner, DJ, staff, marked | refused
 ordering off | staff without reservations.tonight | refused
 
@@ -507,24 +510,27 @@ ordering off | staff without reservations.tonight | refused
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, DJ, empty role, manager elsewhere, another organisation | refused
 own sign-in | manager | ok, but frame.canConnect false
-own sign-in | staff, staff and log | ok, but frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false
-own sign-in | reservations only | ok, but frame.can.{answer, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-own sign-in | reservations.manage only | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
+own sign-in | staff, staff and log | ok, but frame.can.{answerMoney, endNight, evidence, lift, moneyTodo, recordMoney, storno}, frame.{canConnect, canDownload, canExport} false
+own sign-in | reservations only | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+own sign-in | reservations.manage only | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
-one old permission | tables.open_close | ok, but frame.can.{answer, endNight, followUp, lift, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | tables.resume | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, soldOut}, frame.{canConnect, canExport} false
-one old permission | ordering.pause | ok, but frame.can.{answer, endNight, followUp, lift, openClose, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | ordering.lift | ok, but frame.can.{answer, endNight, followUp, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | alerts.answer | ok, but frame.can.{endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | sold_out | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume}, frame.{canConnect, canExport} false
-one old permission | log.view, night.view, night.view_full, reservations.tonight, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | money.follow_up | ok, but frame.can.{answer, endNight, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | reservations.end_night | ok, but frame.can.{answer, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
-one old permission | settings.connect_payments | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.canExport false
-tablet, nobody named | marked, paired | ok, but frame.{asks, device} true; frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | ok, but frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false; frame.device true
-tablet with a PIN | left | ok, but frame.{asks, device} true; frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false
+one old permission | tables.open_close | ok, but frame.can.{alertDone, answerCall, answerMoney, deducted, endNight, evidence, lift, moneyTodo, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno}, frame.{canConnect, canDownload, canExport} false
+one old permission | tables.resume | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | ordering.pause | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | ordering.lift | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | alerts.answer | ok, but frame.can.{answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, pause, recordMoney, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | sold_out | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | log.view, night.view, reservations.manage, reservations.block, reservations.edit_past, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | night.view_full | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canExport} false
+one old permission | money.follow_up | ok, but frame.can.{alertDone, answerCall, cancelShare, deducted, endNight, evidence, lift, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | reservations.tonight | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | reservations.pay_rule | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | reservations.end_night | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+one old permission | settings.connect_payments | ok, but frame.can.{alertDone, answerCall, answerMoney, cancelShare, deducted, endNight, evidence, lift, moneyTodo, newGuests, openClose, orderFound, pause, push, receipt, receiptNumber, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canDownload, canExport} false
+tablet, nobody named | marked, paired | ok, but frame.{asks, device} true; frame.can.{alertDone, answerMoney, endNight, evidence, lift, orderFound, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | ok, but frame.can.{alertDone, answerMoney, endNight, evidence, lift, orderFound, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false; frame.device true
+tablet with a PIN | left | ok, but frame.{asks, device} true; frame.can.{alertDone, answerMoney, endNight, evidence, lift, orderFound, recordMoney, refundLine, resume, soldOut, storno, tableAll}, frame.{canConnect, canDownload, canExport} false
 every module off | owner, DJ, staff, marked | refused
 ordering off | staff without reservations.tonight | refused
 
@@ -573,19 +579,15 @@ every module off | DJ | permission_denied
 ordering off | staff without reservations.tonight | ok
 
 ## switchRefundsOnAction
-own sign-in | owner, admin, venue owner | restro_only
-own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
+own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | restro_only
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team, Restro's team as member | ok
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
-one old permission | settings.connect_payments | restro_only
-tablet, nobody named | marked, paired | pin_required
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner | restro_only
-every module off | DJ, staff | permission_denied
-every module off | marked | pin_required
-ordering off | staff without reservations.tonight | permission_denied
+tablet, nobody named | marked, paired | restro_only
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | restro_only
+every module off | owner, DJ, staff, marked | restro_only
+ordering off | staff without reservations.tonight | restro_only
 
 ## tableBillAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, reservations.manage only, Restro's team, Restro's team as member | ok

@@ -47,6 +47,8 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
   let victim: SeededOrg
   let attacker: SeededOrg
 
+  /** What Next hands a route whose address has no parameters. */
+  const noParams = { params: Promise.resolve({}) }
   const venueParams = (id: string) => ({ params: Promise.resolve({ venueId: id }) })
   const asOwnerOf = (org: SeededOrg) => {
     asked.person = {
@@ -243,7 +245,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
         headers: { origin: 'http://localhost', host: 'localhost' },
         body,
       })
-      expect((await upload(post)).status).toBe(401)
+      expect((await upload(post, noParams)).status).toBe(401)
     }, 30_000)
   })
 
@@ -264,7 +266,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       )
       const png = new Blob([new Uint8Array(10)], { type: 'image/png' })
       try {
-        const answer = await upload(post(png, 'http://localhost'))
+        const answer = await upload(post(png, 'http://localhost'), noParams)
         expect(answer.status).toBe(403)
         expect(await answer.json()).toEqual({ error: 'own_sign_in' })
       } finally {
@@ -273,14 +275,14 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
         ])
       }
       // The same person on their own sign-in gets past that door (the file itself is refused).
-      expect((await upload(post(png, 'http://localhost'))).status).toBe(415)
+      expect((await upload(post(png, 'http://localhost'), noParams)).status).toBe(415)
     }, 30_000)
 
     it('refuses another origin and no origin', async () => {
       asOwnerOf(attacker)
       const png = new Blob([new Uint8Array(10)], { type: 'image/png' })
-      expect((await upload(post(png, 'https://evil.example'))).status).toBe(403)
-      expect((await upload(post(png, null))).status).toBe(403)
+      expect((await upload(post(png, 'https://evil.example'), noParams)).status).toBe(403)
+      expect((await upload(post(png, null), noParams)).status).toBe(403)
     }, 30_000)
 
     for (const [name, text] of [
@@ -293,7 +295,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       it(`refuses ${name}, whatever the type it claims`, async () => {
         asOwnerOf(attacker)
         const file = new Blob([text], { type: 'image/png' })
-        const answer = await upload(post(file, 'http://localhost'))
+        const answer = await upload(post(file, 'http://localhost'), noParams)
         expect(answer.status).toBe(415)
       }, 30_000)
     }

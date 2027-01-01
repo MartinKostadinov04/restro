@@ -2,11 +2,13 @@
 // Tonight's "Needs you" block when nothing waits (RR-O33): a venue with tables nobody has opened is
 // told to open them, with the button; a venue with no tables at all is told where to add them, in
 // its own line, with no button to a thing that cannot be done.
+import { shippedRole } from '@restro/core'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { TableTile, TonightView } from '@/server/tonight/view'
+import { canOf } from '@/service/tonight-asks'
 import { renderWithIntl } from '@/test-utils'
 
 import { TonightPanel } from './tonight-panel'
@@ -38,7 +40,7 @@ const viewOf = (over: Partial<TonightView>) =>
     provider: null,
     device: false,
     operator: false,
-    can: { openClose: true, resume: true, pause: true, lift: true },
+    can: canOf(shippedRole('manager').permissions),
     nightEnd: null,
     phoneOrders: null,
     canOrderCount: 0,

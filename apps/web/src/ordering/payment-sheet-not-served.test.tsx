@@ -60,7 +60,7 @@ const detail = (over: Partial<PaymentDetailView> = {}): PaymentDetailView => ({
   ...over,
 })
 
-const can = { answer: true } as never
+const can = { refundLine: true } as never
 const frame = { venueId: 'vn_0123456789ABCDEFGHIJKL', currency: 'EUR', can, device: false }
 
 async function open(view: PaymentDetailView, withFrame: object = frame) {
@@ -159,7 +159,7 @@ describe('a sheet the server answers and does not give (#1254)', () => {
     const sheet = screen.getByTestId('payment-sheet')
     expect(within(sheet).getByRole('heading', { name: "This can't be opened" })).toBeTruthy()
     expect(within(sheet).getByRole('alert').textContent).toBe(
-      "It's no longer here, or this account has no access to it. Ask a manager.",
+      "It's no longer here, or this account has no access to it. Ask someone who can see it.",
     )
     expect(sheet.getAttribute('aria-busy')).toBe('false')
     // Trying again would not help: Close is the way out.

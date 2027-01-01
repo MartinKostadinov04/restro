@@ -2,12 +2,14 @@
 // A payment nobody knows the end of (`outcome_unknown`, D213) where people read it: its line under
 // "To fix" at the end of the night, with no button, for a table, a song request and a group payment;
 // and its row in "Needs you" on Tonight, whose words never say that the items may be paid again.
+import { shippedRole } from '@restro/core'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { PaymentsView } from '@/server/tonight/payment-view'
 import type { ActionRow, MoneyRow } from '@/server/tonight/view'
+import { canOf } from '@/service/tonight-asks'
 import { renderWithIntl } from '@/test-utils'
 
 import { ActionRowItem } from './action-rows'
@@ -31,16 +33,7 @@ const frame = {
   source: 'Till',
   currency: 'EUR',
   device: false,
-  can: {
-    openClose: false,
-    resume: false,
-    pause: false,
-    lift: false,
-    answer: true,
-    soldOut: true,
-    followUp: true,
-    endNight: false,
-  },
+  can: canOf(shippedRole('manager').permissions),
 }
 
 const entry = (fields: Partial<Unknown>): Unknown => ({
@@ -152,7 +145,7 @@ describe('items left on a payment table, on Tonight', () => {
   it('says the card may have been charged, and its button only that the payment table is clear', () => {
     const { text, buttons } = draw(true)
     expect(text).toContain(
-      "Table 12: the card may already have been charged. Ask a manager before taking payment for these items again. If they're still on the payment table in Till, clear it.",
+      'Table 12: the card may already have been charged. Before taking payment again, ask someone whose role includes answering payment questions. Then clear the payment table in Till.',
     )
     expect(buttons).toContain('Payment table is clear')
     expect(draw(true, 'bg').buttons).toContain('Масата за плащане е свободна')

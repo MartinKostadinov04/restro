@@ -36,9 +36,10 @@ import {
 
 import { providerDisplayName } from '@/connectors/notices'
 import type { PayWhy } from '@/service/payment-why'
+import { type Can, canOf } from '@/service/tonight-asks'
 
 import { notEndedWord, type PayWhyOf, paymentWhy } from './payment-why'
-import type { ActionRow, Can } from './view'
+import type { ActionRow } from './view'
 import { type WhoView, whoView } from './who'
 
 export { type WhoView, whoView }
@@ -177,10 +178,12 @@ export interface Frame {
    */
   readonly asks: boolean
   readonly can: Can
-  /** `settings.connect_payments`: the end of night's "paying is still paused" row offers Reconnect. */
+  /** `account.connect`: the end of night's "paying is still paused" row offers Reconnect. */
   readonly canConnect: boolean
-  /** `log.view` and `night.view_full`: the Log's "Export" is drawn only then (#87). */
+  /** `records.export`: the Log's "Export" is drawn only then (#87). */
   readonly canExport: boolean
+  /** `records.download`: the end of the night as a file. */
+  readonly canDownload: boolean
   readonly timezone: string
   /** The venue's current service day (`YYYY-MM-DD`). */
   readonly today: string
@@ -199,25 +202,16 @@ export function frameOf(
     readonly remembered?: boolean
   },
 ): Frame {
-  const held = new Set<string>(access.permissions)
   return {
     venueId: input.venueId,
     source: input.source,
     currency: access.venue.currency,
     device: access.device,
     asks: access.device && input.remembered !== true,
-    can: {
-      openClose: held.has('tables.open_close'),
-      resume: held.has('tables.resume'),
-      pause: held.has('ordering.pause'),
-      lift: held.has('ordering.lift'),
-      answer: held.has('alerts.answer'),
-      soldOut: held.has('sold_out'),
-      followUp: held.has('money.follow_up'),
-      endNight: held.has('reservations.end_night'),
-    },
-    canConnect: held.has('settings.connect_payments'),
-    canExport: held.has('log.view') && held.has('night.view_full'),
+    can: canOf(access.keys),
+    canConnect: access.keys.includes('account.connect'),
+    canExport: access.keys.includes('records.export'),
+    canDownload: access.keys.includes('records.download'),
     timezone: access.venue.timezone,
     today: access.today,
     dayEndsAt: access.venue.dayEndsAt,
@@ -1137,7 +1131,7 @@ export interface NightView {
   readonly totals: NightRead['totals']
   /** The door's counts: null where the venue works no reservations (#408). */
   readonly reservations: NightRead['reservations']
-  /** Payments, captured, tips and the unconfirmed: `money.follow_up` only, else null. */
+  /** Payments, captured, tips and the unconfirmed: `records.money` only, else null. */
   readonly money: NightRead['money']
 }
 

@@ -9,7 +9,7 @@
 
 ## Commands of the service engine
 alert.delivered | from worker | no permission
-alert.done | from staff | alerts.answer
+alert.done | from staff | calls.alert_done
 alert.suppressed | from worker | no permission
 alerts.sync_pauses | from worker | no permission
 bill.close_ended | from worker | no permission
@@ -44,9 +44,9 @@ order.restore | from guest | no permission
 order.send | from guest | no permission
 order.tidy | from worker | no permission
 order.undo | from guest | no permission
-ordering.lift | from staff | ordering.lift
-ordering.pause | from staff | ordering.pause; no PIN on a tablet
-ordering.undo_pause | from staff | ordering.pause; no PIN on a tablet
+ordering.lift | from staff | tonight.pause_lift
+ordering.pause | from staff | tonight.pause; no PIN on a tablet
+ordering.undo_pause | from staff | tonight.pause; no PIN on a tablet
 pause.transition | from worker | no permission
 pay.cancel | from guest | no permission
 pay.returned | from guest | no permission
@@ -58,7 +58,7 @@ paying.permission_missing | from worker | no permission
 paying.refund_key | from worker | no permission
 payment.access_waiting | from worker | no permission
 payment.account_gone | from worker | no permission
-payment.answer | from staff | money.follow_up
+payment.answer | from staff | payments.answer
 payment.bill_left | from worker | no permission
 payment.captured | from worker | no permission
 payment.charge_refused | from worker | no permission
@@ -75,25 +75,25 @@ payment.hold_unknown | from worker | no permission
 payment.hold_unread | from worker | no permission
 payment.isolated | from worker | no permission
 payment.lines_back | from worker | no permission
-payment.no_receipt | from staff | money.follow_up
-payment.no_receipt_undo | from staff | money.follow_up
+payment.no_receipt | from staff | payments.answer
+payment.no_receipt_undo | from staff | payments.answer
 payment.observe | from worker | no permission
 payment.pay_first_checked | from worker | no permission
 payment.price | from worker | no permission
 payment.prices_changed | from worker | no permission
-payment.refund_answer | from staff | money.follow_up
-payment.refund_answer_undo | from staff | money.follow_up
-payment.refund_failed_seen | from staff | money.follow_up
-payment.refund_failed_seen_undo | from staff | money.follow_up
-payment.refund_line | from staff | alerts.answer
+payment.refund_answer | from staff | payments.answer
+payment.refund_answer_undo | from staff | payments.answer
+payment.refund_failed_seen | from staff | payments.storno
+payment.refund_failed_seen_undo | from staff | payments.storno
+payment.refund_line | from staff | payments.refund_line
 payment.refund_sent | from worker | no permission
 payment.refund_unread | from worker | no permission
 payment.release_refused | from worker | no permission
 payment.settle | from worker | no permission
 payment.step | from worker | no permission
 payment.stop_capture | from worker | no permission
-payment.storno_done | from staff | money.follow_up
-payment.storno_undo | from staff | money.follow_up
+payment.storno_done | from staff | payments.storno
+payment.storno_undo | from staff | payments.storno
 payment.stuck | from worker | no permission
 payment.table_freed | from worker | no permission
 payment.turn | from worker | no permission
@@ -105,7 +105,7 @@ payment_account.domain | from worker | no permission
 payment_account.lost | from worker | no permission
 payment_account.observed | from worker | no permission
 payment_account.platform | from worker | no permission
-payment_account.refund_route_on | from staff | settings.connect_payments
+payment_account.refund_route_on | from staff | restro.refunds_on
 payment_account.return | from staff | the right to do account.return
 payment_account.started | from worker | no permission
 payment_account.tick | from staff | account.connect; a fresh sign-in
@@ -123,16 +123,16 @@ prepayment.check | from worker | no permission
 prepayment.hold_created | from worker | no permission
 prepayment.hold_unknown | from worker | no permission
 prepayment.receipt | from worker | no permission
-prepayment.receipt_number | from staff | alerts.answer; no PIN on a tablet
+prepayment.receipt_number | from staff | calls.receipt_number; no PIN on a tablet
 prepayment.settle | from worker | no permission
 prepayment.stuck | from worker | no permission
 prepayment.warn | from worker | no permission
 push.expire | from worker | no permission
-push.revoke | from staff | alerts.answer
-push.subscribe | from staff | alerts.answer; no PIN on a tablet
+push.revoke | from staff | calls.push
+push.subscribe | from staff | calls.push; no PIN on a tablet
 reading.record | from worker | no permission
-receipt.brought | from staff | alerts.answer; no PIN on a tablet
-receipt.unbrought | from staff | alerts.answer; no PIN on a tablet
+receipt.brought | from staff | calls.receipt; no PIN on a tablet
+receipt.unbrought | from staff | calls.receipt; no PIN on a tablet
 reservation.arrive | from staff | bookings.arrive; no PIN on a tablet
 reservation.cancel | from staff | bookings.cancel
 reservation.change_tables | from staff | bookings.tables; no PIN on a tablet
@@ -176,7 +176,7 @@ role.archive | from staff | roles.edit; a fresh sign-in
 role.copy | from staff | roles.edit; a fresh sign-in
 role.reset | from staff | roles.edit; a fresh sign-in
 role.update | from staff | roles.edit; a fresh sign-in
-sent_order.answer | from staff | alerts.answer
+sent_order.answer | from staff | calls.order_found
 sent_order.expire | from worker | no permission
 sent_order.start | from worker | no permission
 sent_order.transition | from worker | no permission
@@ -186,7 +186,7 @@ settings.alerts_set | from staff | by what it changes; a fresh sign-in
 settings.ordering_set | from staff | by what it changes; a fresh sign-in
 settings.paying_set | from staff | by what it changes; a fresh sign-in
 share.bill_check | from worker | no permission
-share.cancel | from staff | tables.open_close; no PIN on a tablet
+share.cancel | from staff | tonight.share_cancel; no PIN on a tablet
 share.end_before_close | from worker | no permission
 share.expire | from worker | no permission
 share.hold | from guest | no permission
@@ -199,7 +199,7 @@ share.hold_unknown | from worker | no permission
 share.returned | from guest | no permission
 share.start | from guest | no permission
 share.withdraw | from guest | no permission
-sold_out.mark | from staff | sold_out
+sold_out.mark | from staff | menu.item_sold_out
 song_night.sweep | from worker | no permission
 song_prices.clear | from staff | songs.prices; a fresh sign-in
 song_prices.set | from staff | songs.prices; a fresh sign-in
@@ -240,24 +240,24 @@ staff.link_telegram | from staff | people.edit; a fresh sign-in
 staff.rename | from staff | people.edit; a fresh sign-in
 staff.unassign | from staff | people.remove; a fresh sign-in
 sweep | from worker | no permission
-table.close | from staff | tables.open_close; no PIN on a tablet
+table.close | from staff | tonight.table_open; no PIN on a tablet
 table.link | from staff | tables.pos_tables; a fresh sign-in
 table.mark_payment | from staff | tables.payment_table; a fresh sign-in
-table.new_guests | from staff | tables.open_close; no PIN on a tablet
-table.open | from staff | tables.open_close; no PIN on a tablet
-table.resume | from staff | tables.resume
+table.new_guests | from staff | tonight.new_guests; no PIN on a tablet
+table.open | from staff | tonight.table_open; no PIN on a tablet
+table.resume | from staff | tonight.table_resume
 table.set_tag | from staff | tables.payment_table; a fresh sign-in
 table_code.reissue | from staff | codes.replace; a fresh sign-in
 table_code.reveal | from staff | codes.see
-tables.close_all | from staff | tables.open_close
-tables.open_all | from staff | tables.open_close
+tables.close_all | from staff | tonight.table_all
+tables.open_all | from staff | tonight.table_all
 tables.remove_gone | from staff | tables.pos_tables; a fresh sign-in
-tables.undo_open_all | from staff | tables.open_close
+tables.undo_open_all | from staff | tonight.table_all
 telegram.link | from worker | no permission
 waiter.call | from guest | no permission
-waiter_call.done | from staff | alerts.answer; no PIN on a tablet
+waiter_call.done | from staff | calls.answer; no PIN on a tablet
 waiter_call.lapse | from worker | no permission
-waiter_call.undone | from staff | alerts.answer; no PIN on a tablet
+waiter_call.undone | from staff | calls.answer; no PIN on a tablet
 waiting.add | from staff | bookings.waiting; no PIN on a tablet
 waiting.reorder | from staff | bookings.waiting; no PIN on a tablet
 

@@ -21,6 +21,7 @@ import { DayPicker, useDateText } from '@/service/day-picker'
 import { useMoney } from '@/service/money'
 import { readAttempt } from '@/service/read-attempt'
 import { FailedBlock, NothingHere, TabHeading } from '@/service/tab-parts'
+import { offered } from '@/service/tonight-asks'
 import { useWho } from '@/service/who'
 import { ActionRowItem } from './action-rows'
 import { NightEndDialog } from './night-end'
@@ -161,9 +162,9 @@ function Content({ view, frame, slots, mark }: NightPageProps) {
       {slots.flag}
       <TabHeading name={t('tab_night')}>
         {/* The page's own action (S12, D122: the tab keeps its name, the menu item stays): whoever
-            may end the night, and a shared device, whose confirm asks a manager's PIN (D141).
+            may end the night, and a shared device, whose confirm asks a PIN (D141).
             Once the night has ended it is gone: nothing ends it twice (S13). */}
-        {view.today && !view.ended && (frame.can.endNight || frame.device) ? (
+        {view.today && !view.ended && offered(frame, 'endNight') ? (
           <Button
             type="button"
             variant="outline"
@@ -188,7 +189,7 @@ function Content({ view, frame, slots, mark }: NightPageProps) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <DayPicker day={view.day} today={frame.today} days={view.days} />
-          {view.full && view.hasService ? (
+          {frame.canDownload && view.hasService ? (
             <Button asChild variant="outline" className="h-11">
               <a
                 href={`/api/venues/${frame.venueId}/night?day=${view.day}`}
@@ -379,7 +380,7 @@ interface NightPageProps {
 /** The end of one night for a venue. */
 export function NightPage(props: NightPageProps) {
   return (
-    <RunProvider asks={props.frame.asks} source={props.frame.source}>
+    <RunProvider asks={props.frame.asks} device={props.frame.device} source={props.frame.source}>
       <Content {...props} />
     </RunProvider>
   )
