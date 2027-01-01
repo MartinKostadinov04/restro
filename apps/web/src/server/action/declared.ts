@@ -61,6 +61,8 @@ function saysIn(spec: ts.Expression | undefined): Says | null {
   if (said.has('permission') === said.has('public')) return null
   const permission = said.get('permission')
   if (permission && isPermissionKey(permission)) {
+    // The wrapper asks an act by its name and never the second permission: no door has both.
+    if (said.has('act') && said.has('alternative')) return null
     if (said.has('alternative')) {
       const alternative = said.get('alternative')
       return alternative && isPermissionKey(alternative) ? { permission, alternative } : null

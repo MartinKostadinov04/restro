@@ -26,7 +26,7 @@
 //   work what is on. A DJ's own sign-in is told that song requests are off; everybody else, that
 //   this account has nothing to open here (`nothingToOpenWords`).
 // - The Studio is for a role holding `menu.see`, which its reads ask too (D212); Design for one
-//   holding `design.see` as well.
+//   holding `design.see` as well; the Table manager and its print sheet for one holding `tables.see`.
 // - Everyone else opens every screen; what they may change on it is each screen's rights (every
 //   button of the Studio and Design asks its own permission, #1274; a Settings section is read-only
 //   without its key).
@@ -75,6 +75,8 @@ export interface VenueViewer {
    * menu, so it asks for both (D212).
    */
   readonly design: boolean
+  /** `tables.see` at this venue: the Table manager and its print sheet are theirs (D212). */
+  readonly tables: boolean
   /** `bookings.see` or `guests.see` at this venue (D212). */
   readonly reservations: boolean
   /** A song permission at this venue (D212): the DJ's screen is theirs. */
@@ -136,6 +138,7 @@ export function opensVenueScreen(screen: VenueScreen, viewer: VenueViewer): bool
   if (viewer.staffOnly) return SERVICE_SCREENS.has(screen)
   if (screen === 'studio' || screen === 'studio-fill') return viewer.menu
   if (screen === 'design') return viewer.design
+  if (screen === 'tables' || screen === 'tables-print') return viewer.tables
   return true
 }
 

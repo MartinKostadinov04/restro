@@ -4,6 +4,7 @@ GET /api/booking/payment | anybody: A guest books on the venue’s public page, 
 GET /api/health | anybody: The host asks whether the app is up, and the answer says nothing else. | app/api/health/route.ts
 GET /api/songs | anybody: A guest asks for songs from their phone, without an account. | app/api/songs/route.ts
 GET /api/songs/payment | anybody: A guest asks for songs from their phone, without an account. | app/api/songs/payment/route.ts
+GET /api/tables/[tableId]/qr | codes.see | app/api/tables/[tableId]/qr/route.ts
 GET /api/venues/[venueId]/export | records.export | app/api/venues/[venueId]/export/route.ts
 POST /api/booking | anybody: A guest books on the venue’s public page, without an account. | app/api/booking/route.ts
 POST /api/booking/link/[token] | anybody: A guest’s own link: the token in the address is what lets them in. | app/api/booking/link/[token]/route.ts

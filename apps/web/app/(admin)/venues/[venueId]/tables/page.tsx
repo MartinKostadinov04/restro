@@ -16,18 +16,11 @@ export default async function TablesPage({
 }: PageProps<'/venues/[venueId]/tables'>) {
   const context = await venuePageGuard((await params).venueId, 'tables')
   keepScreenAddress(context, 'tables', await searchParams)
-  const { organization, venue, user, sessionId } = context
+  const { organization, venue, user } = context
   return (
     <VenueScreenFrame context={context} screen="tables">
       <Suspense fallback={<TablesSkeleton />}>
-        <TablesTab
-          tenantId={organization.id}
-          role={organization.role}
-          venue={venue}
-          userId={user.id}
-          sessionId={sessionId}
-          email={user.email}
-        />
+        <TablesTab tenantId={organization.id} venue={venue} email={user.email} />
       </Suspense>
     </VenueScreenFrame>
   )

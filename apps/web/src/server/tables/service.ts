@@ -1,8 +1,8 @@
 // The Table manager's server side (briefs S3-07 and S5; D194): what the tab shows, and the actions
-// behind its buttons. The writes are core/apply's (`tables.ts`, `menu-routes.ts`); this file decides
-// who may ask (owners and admins, like the Integration tab), checks that what is named belongs to
-// the venue, shapes the answers, and queues the worker's `publish-table-tokens` job whenever a
-// public file must go or change. The web app never writes the publish store: the job is the one
+// behind its buttons. The writes are core/apply's (`tables.ts`, `menu-routes.ts`), which ask for the
+// permission of each change; this file checks that what is named belongs to the venue, shapes the
+// answers, and queues the worker's `publish-table-tokens` job whenever a public file must go or
+// change. The web app never writes the publish store: the job is the one
 // writer of the `t/<hash>.json` files.
 //
 // An Area or a Table change can change what the venue's booking page offers (#580 review): an
@@ -13,7 +13,7 @@
 // and the spots' edits do; the worker writes the file only when its bytes differ.
 //
 // A code is stored as its hash and a copy sealed for the worker (#70, D122 §9): the tab draws the
-// codes the worker reveals to the signed-in owner or admin (`revealCodes`: once per page load and
+// codes the worker reveals to whoever may see them (`revealCodes`: once per page load and
 // once per new code, never in the tab's own render, so an action's refresh waits on no worker),
 // and a new code for a table that has one is a re-issue through the service write path
 // (`table_code.reissue`, a `record` Log entry). Nothing here fetches an address: the codes lead to
@@ -101,44 +101,43 @@ import type {
   TableRowView,
   TablesActionResult,
   TablesErrorCode,
+  TablesKey,
   TablesView,
 } from './view'
 
-/** Who is asking about which venue. */
-export interface TablesScope {
+/** Whose tables, and the proof that the person may open them. */
+export interface TablesPlace {
   readonly pool: DbPool
   /** The person's organisation: never taken from the request. */
   readonly tenantId: string
   /** The person may open Tables at this venue: every read here needs it. */
   readonly see: Can<'tables.see'>
+  readonly venue: Pick<Venue, 'id'>
+}
+
+/** Who opens the tab. */
+export interface TablesReadScope extends TablesPlace {
+  readonly venue: Pick<Venue, 'id' | 'name'> & Partial<Pick<Venue, 'settings'>>
+  /** The permissions the person holds here, out of those the tab draws something for. */
+  readonly held: readonly TablesKey[]
+  /** Their email, for the password again. */
+  readonly email?: string | undefined
+}
+
+/** Who is changing what at which venue. */
+export interface TablesScope extends TablesPlace {
   /** Who writes, at this venue: core asks what each change needs, in the change's transaction. */
   readonly authority: Authority<'edit'>
-  readonly venue: Pick<Venue, 'id' | 'name'> & Partial<Pick<Venue, 'settings'>>
-  /** An owner or admin of the organisation. */
-  readonly canManage: boolean
   /** The signed-in person and their session, for a re-issue's Log entry; null when not known. */
   readonly actor?: RevealActor | null
   /** When they last entered their password: a re-issue needs it to be recent. */
   readonly signedInAt?: Date | undefined
-  /**
-   * The signed-in person, for payment tables: whether they hold `settings.payment_tables` (and are
-   * not on a shared device, the page decides) and their email for the password again.
-   */
-  readonly person?: {
-    readonly canMarkPaymentTables: boolean
-    /** Holds `settings.connect_payments` on their own sign-in: offered Reconnect (#1290). */
-    readonly canConnectPayments?: boolean
-    readonly email: string
-  }
   /**
    * Records in the Log what a change stores no actor for, for Restro's team only (`personRecord`).
    * Undefined for everybody else, and always said.
    */
   readonly trace: ChangeTrace | undefined
 }
-
-/** Who is reading: a read changes nothing, so it carries no `authority` and no `trace`. */
-export type TablesReadScope = Omit<TablesScope, 'authority' | 'trace'>
 
 /**
  * What the actions need besides the database: the queue (`enqueueJob`; a fake in tests) and the
@@ -163,7 +162,7 @@ export interface TablesServices {
 }
 
 /** The proof is for the venue the scope names; anything else is a mistake of ours, never an answer. */
-function requireHere(scope: Pick<TablesScope, 'see' | 'tenantId' | 'venue'>): void {
+function requireHere(scope: Omit<TablesPlace, 'pool'>): void {
   const here = { tenantId: scope.tenantId, venueId: scope.venue.id }
   if (!proves(scope.see, 'tables.see', here)) throw new Error('the proof is for another venue')
 }
@@ -208,7 +207,7 @@ export async function tillLabelOfVenue(
  * account at all (#1290). One that takes no card payments reads nothing more about them.
  */
 async function tillAndAccountOf(
-  scope: Pick<TablesReadScope, 'pool' | 'tenantId'> & { readonly venue: Pick<Venue, 'id'> },
+  scope: Omit<TablesPlace, 'see'>,
 ): Promise<{ readonly till: string | null; readonly account: boolean }> {
   const [row] = await withTenant(scope.pool, scope.tenantId, (tx) =>
     tx
@@ -304,14 +303,10 @@ async function toRow(
 }
 
 /** The payment-table part of the tab, only where a connector can take payments (never by hand). */
-function payingOf(
-  board: PaymentTableBoard | null,
-  person: TablesScope['person'],
-): TablesView['paying'] {
+function payingOf(board: PaymentTableBoard | null, email: string): TablesView['paying'] {
   if (board === null) return null
   return {
-    canMark: person?.canMarkPaymentTables === true,
-    email: person?.email ?? '',
+    email,
     missing: board.queuesMissing.map((queue) => ({ name: queue.barName })),
   }
 }
@@ -357,7 +352,7 @@ function payFirstOfArea(settings: PayFirstSettings, areaId: string): PayFirstSho
  * codes drawn and the menu each area and table shows, and the venue's menus. `defaultBaseUrl` is
  * the installation's address from the environment (D94); `render` makes the SVG of a code (tests
  * pass a plain function); `reveal` opens the codes of the shown tables that have one, in one
- * batch (the worker's reveal endpoint, asked only for an owner or admin; a code it does not give
+ * batch (the worker's reveal endpoint, asked only for somebody who may see the codes; one it does not give
  * is drawn as none). The print sheet passes one; the tab does not: its codes come from
  * `revealCodes` once the page is up, so its refresh after each action waits on no worker.
  */
@@ -393,6 +388,8 @@ export async function loadTablesView(
   // Whether card payments work, and the tables whose payment needs a look: read once when the tab
   // opens, for the whole venue, and only where it has a payment account (#1290).
   const cards = account ? await readTablesPaying(scope.pool, scope.see) : null
+  const seesCodes = scope.held.includes('codes.see')
+  const email = scope.email ?? ''
   const baseUrl = codeBaseUrl(defaultBaseUrl)
   const choices = menuChoices(summaries, scope.venue.name)
   const names = new Map(choices.map((menu) => [menu.id, menu.name] as const))
@@ -411,7 +408,7 @@ export async function loadTablesView(
   // Only the codes that lead somewhere are drawn, so only those are revealed.
   const revealable = tables.filter((table) => table.codeHash !== null && isActive(table))
   const codes =
-    scope.canManage && baseUrl !== null && revealable.length > 0
+    seesCodes && baseUrl !== null && revealable.length > 0
       ? await reveal(revealable.map((table) => table.id))
       : new Map<string, string>()
   const rows = await Promise.all(
@@ -440,7 +437,7 @@ export async function loadTablesView(
         render,
         shown(names, resolvedId, level),
         own,
-        scope.canManage,
+        seesCodes,
         bar,
         payFirst,
         cards?.looks.get(table.id) ?? [],
@@ -481,23 +478,20 @@ export async function loadTablesView(
   return {
     venueId: scope.venue.id,
     venueName: scope.venue.name,
-    canManage: scope.canManage,
+    held: scope.held,
     fromTill: till !== null,
     sourceLabel: till ?? '',
     baseUrl,
     menus: choices,
-    paying: payingOf(board, scope.person),
+    paying: payingOf(board, email),
     tags:
       facts === null
         ? null
         : {
-            canTag: scope.person?.canMarkPaymentTables === true,
-            email: scope.person?.email ?? '',
+            email,
             goneIds: allTables.filter((table) => facts.gone.has(table.id)).map((table) => table.id),
           },
-    payFirst: payFirstBoard?.possible
-      ? { canSet: scope.person?.canMarkPaymentTables === true, email: scope.person?.email ?? '' }
-      : null,
+    payFirst: payFirstBoard?.possible ? { email } : null,
     halls,
     total: rows.length,
     guestTotal: rows.filter((row) => row.tag === 'guest').length,
@@ -511,8 +505,7 @@ export async function loadTablesView(
       : {
           flag: payingFlagOf(cards.cardsStopped, {
             source: till === '' ? null : till,
-            held: scope.person?.canConnectPayments === true ? ['settings.connect_payments'] : [],
-            device: false,
+            canReconnect: scope.held.includes('account.connect'),
           }),
         }),
   }
@@ -520,18 +513,17 @@ export async function loadTablesView(
 
 /**
  * Opens the codes of the tab's tables (#70): the ones asked for that have a code leading
- * somewhere, in one call to the worker, each with its address and picture. Only an owner or admin
- * may; a code the worker does not give is left out. Writes nothing itself (the worker writes the
+ * somewhere, in one call to the worker, each with its address and picture. Only
+ * somebody who may see the codes asks; one the worker does not give is left out. Writes nothing itself (the worker writes the
  * reveal's Log entry) and refreshes nothing.
  */
 export async function revealCodes(
-  scope: TablesReadScope,
+  scope: TablesPlace,
   defaultBaseUrl: string | null,
   tableIds: readonly string[],
   reveal: RevealCodes,
   render: (text: string) => Promise<string> = qrSvg,
 ): Promise<RevealCodesResult> {
-  if (!scope.canManage) return { ok: false, error: 'forbidden' }
   requireHere(scope)
   const baseUrl = codeBaseUrl(defaultBaseUrl)
   if (baseUrl === null) return { ok: true, codes: [] }
@@ -698,7 +690,6 @@ export async function issueCode(
   services: TablesServices,
   tableId: string,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   const table = await tableOfVenue(scope, tableId)
   if (table === null) return NOT_FOUND
   const sealPublicKey = sealKeyOf(services)
@@ -749,7 +740,7 @@ export async function turnOffCode(
   services: TablesServices,
   tableId: string,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
+  if ((await tableOfVenue(scope, tableId)) === null) return NOT_FOUND
   const result = await retireTableToken(scope.pool, scope.authority, tableId, scope.trace)
   if (!result.ok) return refused(result)
   if (result.retired.length === 0) return DONE
@@ -766,7 +757,7 @@ export async function renameTable(
   tableId: string,
   label: string | null,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
+  if ((await tableOfVenue(scope, tableId)) === null) return NOT_FOUND
   const result = await setTableName(scope.pool, scope.authority, tableId, label, scope.trace)
   if (!result.ok) return refused(result)
   // Only a table with a code has a file that says its name.
@@ -778,7 +769,6 @@ export async function createAllCodes(
   scope: TablesScope,
   services: TablesServices,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   const sealPublicKey = sealKeyOf(services)
   if (sealPublicKey === null) return FAILED
   const result = await issueAllTableTokens(
@@ -798,7 +788,6 @@ export async function createAllCodes(
 
 /** Adds an area to a venue made by hand, last in order. */
 export async function addArea(scope: TablesScope, name: string): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   const result = await createArea(scope.pool, scope.authority, scope.venue.id, name, scope.trace)
   return result.ok ? DONE : refused(result)
 }
@@ -810,7 +799,6 @@ export async function renameAreaOf(
   name: string,
   services?: TablesServices,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   const areas = await listVenueAreas(scope.pool, scope.see)
   if (!areas.some((area) => area.id === areaId)) return NOT_FOUND
   const result = await renameArea(
@@ -831,7 +819,6 @@ export async function hideArea(
   areaId: string,
   hidden: boolean,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   const areas = await listVenueAreas(scope.pool, scope.see)
   if (!areas.some((area) => area.id === areaId)) return NOT_FOUND
   const result = await setAreaHidden(
@@ -853,7 +840,6 @@ export async function moveAreaOf(
   position: number,
   services?: TablesServices,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   const areas = await listVenueAreas(scope.pool, scope.see)
   if (!areas.some((area) => area.id === areaId)) return NOT_FOUND
   const siblings = areas.filter((area) => area.id !== areaId)
@@ -874,7 +860,6 @@ export async function removeArea(
   services: TablesServices,
   areaId: string,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   const areas = await listVenueAreas(scope.pool, scope.see)
   if (!areas.some((area) => area.id === areaId)) return NOT_FOUND
   const result = await deleteArea(
@@ -896,7 +881,6 @@ export async function addTable(
   areaId: string,
   input: { readonly number: string | null; readonly name: string | null },
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   const areas = await listVenueAreas(scope.pool, scope.see)
   if (!areas.some((area) => area.id === areaId)) return NOT_FOUND
   const result = await createTable(scope.pool, scope.authority, { areaId, ...input }, scope.trace)
@@ -910,7 +894,6 @@ export async function renumberTable(
   tableId: string,
   number: string | null,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   if ((await tableOfVenue(scope, tableId)) === null) return NOT_FOUND
   const result = await setTableNumber(scope.pool, scope.authority, tableId, number, scope.trace)
   if (!result.ok) return refused(result)
@@ -925,7 +908,6 @@ export async function hideTable(
   tableId: string,
   hidden: boolean,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   if ((await tableOfVenue(scope, tableId)) === null) return NOT_FOUND
   const result = await setTableHidden(
     scope.pool,
@@ -957,7 +939,6 @@ export async function moveTableOf(
   areaId: string | undefined,
   position: number,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   const table = await tableOfVenue(scope, tableId)
   if (table === null) return NOT_FOUND
   const target = areaId ?? table.areaId
@@ -998,7 +979,6 @@ export async function removeTable(
   services: TablesServices,
   tableId: string,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   if ((await tableOfVenue(scope, tableId)) === null) return NOT_FOUND
   const result = await deleteTable(
     scope.pool,
@@ -1018,12 +998,11 @@ export async function removeTable(
  * next level up again). The files of the tables are written again by the token job.
  */
 export async function chooseMenu(
-  scope: TablesScope,
+  scope: Omit<TablesScope, 'see'>,
   services: TablesServices,
   target: MenuRouteTarget,
   menuId: string | null,
 ): Promise<TablesActionResult> {
-  if (!scope.canManage) return FORBIDDEN
   const result = await setMenuRoute(
     scope.pool,
     scope.authority,

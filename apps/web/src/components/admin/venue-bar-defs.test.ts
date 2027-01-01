@@ -14,6 +14,7 @@ const OWNER: VenueViewer = {
   venueRole: true,
   menu: true,
   design: true,
+  tables: true,
   staffOnly: false,
   reservations: true,
   songs: false,

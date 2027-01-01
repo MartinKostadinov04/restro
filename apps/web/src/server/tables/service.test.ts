@@ -22,6 +22,7 @@ import {
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
+import { placeAuthority } from '@restro/core/service'
 import { createPool, type DbPool, type Venue, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
@@ -53,11 +54,12 @@ import {
   renameTable,
   renumberTable,
   revealCodes,
+  type TablesReadScope,
   type TablesScope,
   type TablesServices,
   turnOffCode,
 } from './service'
-import { withRevealed } from './view'
+import { TABLES_KEYS, type TablesActionResult, type TablesKey, withRevealed } from './view'
 
 const DEFAULT_BASE = 'http://localhost:3000'
 /** The worker's public seal key (base64url DER), as SEAL_PUBLIC_KEY carries it. */
@@ -67,6 +69,12 @@ const SEAL_PUBLIC_KEY = generateKeyPairSync('x25519')
 /** What the fake reveal gives for a table. */
 const fakeCode = (tableId: string) => `code${tableId.slice(3)}`
 const HASH = /^[0-9a-f]{64}$/
+
+/** One scope for both what the tab reads and what its actions change. */
+type TabScope = TablesScope & TablesReadScope
+
+/** What somebody who may open the tab and do nothing on it holds. */
+const NOTHING: readonly TablesKey[] = []
 
 describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role)', () => {
   const tenant = newId('tn')
@@ -120,32 +128,32 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
     see: seedCan('tables.see', tenantId, venueId),
     authority: seedAuthority(tenantId),
   })
-  const scope = async (overrides: Partial<TablesScope> = {}): Promise<TablesScope> => ({
+  const scope = async (overrides: Partial<TabScope> = {}): Promise<TabScope> => ({
     pool: app,
     ...proofs(tenant, venue.id),
     venue: await current(),
-    canManage: true,
+    held: TABLES_KEYS,
     signedInAt: new Date(),
     trace: undefined,
     ...overrides,
   })
-  const view = async (overrides: Partial<TablesScope> = {}) =>
+  const view = async (overrides: Partial<TabScope> = {}) =>
     loadTablesView(
       await scope(overrides),
       DEFAULT_BASE,
       async (text) => `<svg>${text}</svg>`,
       reveal,
     )
-  const handScope = (overrides: Partial<TablesScope> = {}): TablesScope => ({
+  const handScope = (overrides: Partial<TabScope> = {}): TabScope => ({
     pool: app,
     ...proofs(tenant, hand.id),
     venue: { id: hand.id, name: hand.name },
-    canManage: true,
+    held: TABLES_KEYS,
     signedInAt: new Date(),
     trace: undefined,
     ...overrides,
   })
-  const handView = (overrides: Partial<TablesScope> = {}) =>
+  const handView = (overrides: Partial<TabScope> = {}) =>
     loadTablesView(handScope(overrides), DEFAULT_BASE, async (text) => `<svg>${text}</svg>`, reveal)
   /** A table's stored code hash (what its file is named after), or null. */
   const hashOf = async (tableId: string): Promise<string | null> =>
@@ -351,7 +359,7 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
       expect(read.total).toBe(6)
       expect(read.coded).toBe(0)
       expect(read.sample).toBeNull()
-      expect(read.canManage).toBe(true)
+      expect(read.held).toEqual(TABLES_KEYS)
       // The venue is served by a till: its areas and tables are the till's, which {source} names.
       expect(read).toMatchObject({ fromTill: true, sourceLabel: 'barsy', baseUrl: DEFAULT_BASE })
       // It has no menu of its own yet, so nothing is shown for any table.
@@ -395,9 +403,8 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
         ],
       )
       // The till's tables start Not assigned (D194 §2): none needs a payment table yet.
-      const person = { canMarkPaymentTables: true, email: 'o@club.test' }
-      expect((await view({ person })).paying).toEqual({
-        canMark: true,
+      const person = { email: 'o@club.test' }
+      expect((await view(person)).paying).toEqual({
         email: 'o@club.test',
         missing: [],
       })
@@ -406,13 +413,12 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
       try {
         // No bar is known, so the tables with no bar are the one queue without a payment table:
         // it has a shown Guest table now.
-        const offered = await view({ person })
+        const offered = await view(person)
         expect(offered.paying).toEqual({
-          canMark: true,
           email: 'o@club.test',
           missing: [{ name: null }],
         })
-        expect((await view()).paying).toMatchObject({ canMark: false, email: '' })
+        expect((await view()).paying).toMatchObject({ email: '' })
         expect((await handView()).paying).toBeNull()
       } finally {
         await owner.query('update restro.integrations set config = $2 where id = $1', [
@@ -469,8 +475,8 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
           [tenant, venue.id],
         )
         // The venue's switch is on and nothing is set: every row follows the venue.
-        const follows = await view({ person: { canMarkPaymentTables: true, email: 'o@club.test' } })
-        expect(follows.payFirst).toEqual({ canSet: true, email: 'o@club.test' })
+        const follows = await view({ email: 'o@club.test' })
+        expect(follows.payFirst).toEqual({ email: 'o@club.test' })
         const terrace = follows.halls[1]
         expect(terrace?.payFirst).toEqual({
           own: null,
@@ -575,26 +581,26 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
       }
     })
 
-    it("another organisation's tab is empty, and a member who may not manage reads without acting", async () => {
+    it("another organisation's tab is empty, and somebody who holds nothing more is told so", async () => {
       const other = await loadTablesView(
         await scope(proofs(otherTenant, venue.id)),
         DEFAULT_BASE,
         async () => '',
       )
       expect(other.total).toBe(0)
-      expect((await view({ canManage: false })).canManage).toBe(false)
+      expect((await view({ held: NOTHING })).held).toEqual([])
     })
 
-    it('asks the worker for the drawn codes in one batch, and never for a member', async () => {
+    it('asks the worker for the drawn codes in one batch, and never for somebody who may not see them', async () => {
       await createAllCodes(await scope(), services)
       revealAsked.length = 0
       const read = await view()
       expect(revealAsked).toHaveLength(1)
       expect(revealAsked[0]).toHaveLength(read.coded)
       revealAsked.length = 0
-      const member = await view({ canManage: false })
+      const member = await view({ held: TABLES_KEYS.filter((key) => key !== 'codes.see') })
       expect(revealAsked).toEqual([])
-      // A member sees which tables have a code, but no code.
+      // They see which tables have a code, but no code.
       const rows = member.halls.flatMap((hall) => hall.tables)
       expect(rows.some((row) => row.hasCode)).toBe(true)
       expect(rows.every((row) => row.address === null && row.qrSvg === null)).toBe(true)
@@ -620,15 +626,12 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
         expect(row.codeKey).not.toContain(hash.slice(0, 16))
       }
       expect(rows.filter((row) => !row.isPublic).every((row) => row.codeKey === null)).toBe(true)
-      // A member gets no keys and may not ask.
-      const member = await loadTablesView(await scope({ canManage: false }), DEFAULT_BASE, render)
+      // Without the right to see the codes, the tab gets no keys to ask with.
+      const member = await loadTablesView(await scope({ held: NOTHING }), DEFAULT_BASE, render)
       expect(member.halls.flatMap((hall) => hall.tables).every((row) => row.codeKey === null)).toBe(
         true,
       )
       const ids = keyed.map((row) => row.id)
-      expect(
-        await revealCodes(await scope({ canManage: false }), DEFAULT_BASE, ids, reveal, render),
-      ).toEqual({ ok: false, error: 'forbidden' })
       expect(revealAsked).toEqual([])
 
       // One batch for what the tab asks; a hidden table or another venue's id is left out.
@@ -830,37 +833,53 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
       expect(errors.join('\n')).not.toContain(fakeCode(row.id))
     })
 
-    it('only owners and admins act: a member is refused and nothing changes or is queued', async () => {
+    it('somebody without the permission is refused by core, and nothing changes or is queued', async () => {
       const row = await rowByNumber('2')
       const areaId = (await view()).halls[1]?.id ?? ''
-      const member = await scope({ canManage: false })
+      // They hold no role here, so what core asks inside each change answers no. The screen's own
+      // proof (`see`) is given, to reach that question.
+      const stranger = { userId: 'us-nobody', sessionId: 'session-nobody', operator: false }
+      const member = await scope({
+        authority: placeAuthority({
+          tenantId: tenant,
+          venueId: venue.id,
+          actor: { kind: 'user', userId: stranger.userId, sessionId: stranger.sessionId },
+          signedInAt: new Date(),
+        }),
+        actor: stranger,
+      })
+      const before = await hashOf(row.id)
+      expect(before).not.toBeNull()
       sent.length = 0
-      for (const result of [
-        await createAllCodes(member, services),
-        await issueCode(member, services, row.id),
-        await turnOffCode(member, services, row.id),
-        await renameTable(member, services, row.id, 'Hacked'),
-        await addArea(member, 'Hacked'),
-        await renameAreaOf(member, areaId, 'Hacked'),
-        await hideArea(member, services, areaId, true),
-        await moveAreaOf(member, areaId, 0),
-        await removeArea(member, services, areaId),
-        await addTable(member, areaId, { number: '99', name: null }),
-        await renumberTable(member, services, row.id, '99'),
-        await hideTable(member, services, row.id, true),
-        await moveTableOf(member, services, row.id, undefined, 0),
-        await removeTable(member, services, row.id),
-        await chooseMenu(member, services, { tableId: row.id as never }, null),
-      ]) {
-        expect(result).toEqual({ ok: false, error: 'forbidden' })
+      const attempts: Record<string, () => Promise<TablesActionResult>> = {
+        createAllCodes: () => createAllCodes(member, services),
+        turnOffCode: () => turnOffCode(member, services, row.id),
+        renameTable: () => renameTable(member, services, row.id, 'Hacked'),
+        addArea: () => addArea(member, 'Hacked'),
+        renameAreaOf: () => renameAreaOf(member, areaId, 'Hacked'),
+        hideArea: () => hideArea(member, services, areaId, true),
+        moveAreaOf: () => moveAreaOf(member, areaId, 0),
+        removeArea: () => removeArea(member, services, areaId),
+        addTable: () => addTable(member, areaId, { number: '99', name: null }),
+        renumberTable: () => renumberTable(member, services, row.id, '99'),
+        hideTable: () => hideTable(member, services, row.id, true),
+        moveTableOf: () => moveTableOf(member, services, row.id, undefined, 0),
+        removeTable: () => removeTable(member, services, row.id),
+        chooseMenu: () => chooseMenu(member, services, { tableId: row.id as never }, null),
       }
+      for (const [name, attempt] of Object.entries(attempts)) {
+        await expect(attempt(), name).rejects.toMatchObject({ code: 'not_allowed' })
+      }
+      // A new code for a table that has one is a service command, which answers instead of throwing.
+      expect(await issueCode(member, services, row.id)).toEqual({ ok: false, error: 'forbidden' })
+      expect(await hashOf(row.id)).toBe(before)
       expect(sent).toEqual([])
       expect((await rowByNumber('2')).label).toBeNull()
     })
 
     it("another organisation cannot act on this one's tables", async () => {
       const row = await rowByNumber('2')
-      const foreign: TablesScope = await scope(proofs(otherTenant, venue.id))
+      const foreign = await scope(proofs(otherTenant, venue.id))
       expect(await issueCode(foreign, services, row.id)).toEqual({
         ok: false,
         error: 'not_found',
@@ -908,20 +927,17 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
   })
 
   describe('the downloads', () => {
-    const deps = (codes: RevealCodes = reveal, may = { see: true, codes: true }) => ({
+    const deps = (codes: RevealCodes = reveal, see = proofs(tenant, venue.id).see) => ({
       pool: app,
       defaultBaseUrl: DEFAULT_BASE,
-      reads: async (venueId: string) => ({
-        see: may.see ? seedCan('tables.see', tenant, venueId) : null,
-        codes: may.codes ? seedCan('codes.see', tenant, venueId) : null,
-      }),
-      reveal: () => codes,
+      see,
+      reveal: codes,
     })
 
     it('makes a PNG and an SVG of the address the setting gives, for the right table only', async () => {
       const row = await rowByNumber('2')
       expect(row.hasCode).toBe(true)
-      const png = await buildQrDownload(deps(), tenant, row.id, 'png')
+      const png = await buildQrDownload(deps(), row.id, 'png')
       if (!png.ok) throw new Error('no png')
       expect(png.contentType).toBe('image/png')
       expect(png.filename).toBe('restro-table-2.png')
@@ -929,38 +945,32 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
         0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
       ])
 
-      const svg = await buildQrDownload(deps(), tenant, row.id, 'svg')
+      const svg = await buildQrDownload(deps(), row.id, 'svg')
       if (!svg.ok) throw new Error('no svg')
       expect(svg.contentType).toContain('image/svg+xml')
       expect(svg.filename).toBe('restro-table-2.svg')
       expect(String(svg.body)).toMatch(/^<\?xml|^<svg/)
       expect(String(svg.body)).toContain('width="1024"')
 
-      // Another organisation, a made-up id and a table without a code are all just "no".
-      expect(await buildQrDownload(deps(), otherTenant, row.id, 'png')).toEqual({ ok: false })
-      expect(await buildQrDownload(deps(), tenant, 'tb_nope', 'png')).toEqual({ ok: false })
+      // Another organisation, another venue, a made-up id and a table without a code are all just "no".
+      expect(
+        await buildQrDownload(deps(reveal, proofs(otherTenant, venue.id).see), row.id, 'png'),
+      ).toEqual({ ok: false })
+      expect(
+        await buildQrDownload(deps(reveal, proofs(tenant, hand.id).see), row.id, 'png'),
+      ).toEqual({ ok: false })
+      expect(await buildQrDownload(deps(), 'tb_nope', 'png')).toEqual({ ok: false })
       // A code the worker does not reveal gives no file.
       expect(
         await buildQrDownload(
           deps(async () => new Map()),
-          tenant,
           row.id,
           'png',
         ),
       ).toEqual({ ok: false })
-      // Neither does a person who may not open Tables, or may not see its codes.
-      for (const may of [
-        { see: false, codes: true },
-        { see: true, codes: false },
-      ]) {
-        revealAsked.length = 0
-        const refused = await buildQrDownload(deps(reveal, may), tenant, row.id, 'png')
-        expect(refused).toEqual({ ok: false })
-        expect(revealAsked).toEqual([])
-      }
       const off = await rowByNumber('VIP')
       await turnOffCode(await scope(), services, off.id)
-      expect(await buildQrDownload(deps(), tenant, off.id, 'png')).toEqual({ ok: false })
+      expect(await buildQrDownload(deps(), off.id, 'png')).toEqual({ ok: false })
     })
 
     it('names the file from the table, in ASCII only; and reads the format', () => {
@@ -1285,8 +1295,11 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
         ok: false,
         error: 'not_found',
       })
-      // Nor is a table of another venue.
+      // Nor is a table of another venue, with a code or without.
       const tillTable = await rowByNumber('2')
+      const codeless = await rowByNumber('VIP')
+      expect([tillTable.hasCode, codeless.hasCode]).toEqual([true, false])
+      const before = [await hashOf(tillTable.id), await hashOf(codeless.id)]
       sent.length = 0
       for (const result of [
         await hideTable(handScope(), services, tillTable.id, true),
@@ -1295,12 +1308,17 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
         await removeTable(handScope(), services, tillTable.id),
         await renameAreaOf(handScope(), tillArea, 'Mine'),
         await hideArea(handScope(), services, tillArea, true),
+        await turnOffCode(handScope(), services, tillTable.id),
+        await renameTable(handScope(), services, tillTable.id, 'Mine'),
+        await issueCode(handScope(), services, tillTable.id),
+        await issueCode(handScope(), services, codeless.id),
         await moveAreaOf(handScope(), tillArea, 0),
         await removeArea(handScope(), services, tillArea),
       ]) {
         expect(result).toEqual({ ok: false, error: 'not_found' })
       }
-      expect((await rowByNumber('2')).isPublic).toBe(true)
+      expect(await rowByNumber('2')).toMatchObject({ isPublic: true, label: tillTable.label })
+      expect([await hashOf(tillTable.id), await hashOf(codeless.id)]).toEqual(before)
       expect(sent).toEqual([])
 
       // Areas: renamed and reordered without a job.
