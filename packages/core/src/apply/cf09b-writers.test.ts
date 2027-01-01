@@ -15,6 +15,7 @@ import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { makeAuthority } from '../access/closed'
 import { seedAuthority } from '../access/seed-authority'
 import { newId } from '../ids'
 import { venueHoldsNewItems, venueOwnPublishRules, venuePublishesAfterSync } from '../sync-settings'
@@ -346,6 +347,24 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
         venueId: venueA,
       })
       expect(finished?.details?.venue_id).toBe(venueA)
+    })
+
+    it('asks the job at the second venue too, when a finish names another one', async () => {
+      const ofVenueA = makeAuthority({
+        purpose: 'publish',
+        tenantId: tenant,
+        venueId: venueA,
+        signs: () => false,
+        asks: { reason: 'publish' },
+      })
+      const run = await startJobRun(app, ofVenueA, {
+        kind: 'publish_files',
+        integrationId,
+        venueId: venueA,
+      })
+      await expect(
+        finishJobRun(app, ofVenueA, run.id, { status: 'completed', venueId: venueB }),
+      ).rejects.toMatchObject({ code: 'not_allowed' })
     })
 
     it('a run with no venue has no details until it finishes, as before', async () => {

@@ -18,6 +18,11 @@ export const ACTION_SIGN_IN = {
     signIn: 'own',
     why: 'Nothing is lost by it, and the venue comes back unpublished: no password is asked again.',
   },
+  'account.return': {
+    key: 'account.connect',
+    signIn: 'own',
+    why: "The provider's own form can take longer than 15 minutes; the return only reads the account back.",
+  },
 } as const satisfies Record<string, ActionSignIn>
 
 /** An action with a sign-in level of its own. */

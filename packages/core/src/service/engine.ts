@@ -38,6 +38,7 @@ import {
 import { withTenantWrite } from '@restro/db/write'
 import { and, eq, isNull, ne, sql } from 'drizzle-orm'
 
+import type { PermissionKey, Where } from '../access'
 import { type QueueExecutor, queueExecutorOf } from '../apply/queue-executor'
 import { lockLiveVenue } from '../apply/venue-lock'
 import { recordEvents as recordGuestEvents } from '../events'
@@ -46,6 +47,7 @@ import { readModules, type VenueModule } from '../modules'
 import { serviceDate } from '../service-day'
 import { ORDER_CHANGES_PER_MINUTE } from '../table-order'
 import { askForProof, proofOfCommand } from './access/passed'
+import { standingIn } from './access/standing'
 import { actionsSince, findInRing, pushToRing } from './action-ring'
 import {
   isFreshSignIn,
@@ -279,11 +281,43 @@ export async function executeCommand(
           : definition.quickOnSharedDevice === true
       const grants = await resolveGrants(tx, context.tenantId, venue.id, context.actor, { quick })
       if (!grants.ok) throw new Refusal(refused(actionId, grants.code))
-      const permitted =
-        (needed === null ||
-          grants.permissions.has(needed) ||
-          (definition.alsoPermittedBy ?? []).some((wider) => grants.permissions.has(wider))) &&
-        (definition.alsoNeeds ?? []).every((other) => grants.permissions.has(other))
+      // A command that names its permission of the new list (D212) is asked that, here, under the
+      // same locks; the others are asked what they were.
+      const every = definition.asksOf?.(parsed.data)
+      const asks = definition.asks
+      const action = typeof asks === 'object' && 'action' in asks ? asks.action : undefined
+      const any =
+        typeof asks === 'string'
+          ? [asks]
+          : asks !== undefined && 'any' in asks
+            ? asks.any
+            : undefined
+      const keys = every ?? any
+      let may: ServiceTx['may'] = () => false
+      let permitted: boolean
+      if (keys === undefined && action === undefined) {
+        permitted =
+          (needed === null ||
+            grants.permissions.has(needed) ||
+            (definition.alsoPermittedBy ?? []).some((wider) => grants.permissions.has(wider))) &&
+          (definition.alsoNeeds ?? []).every((other) => grants.permissions.has(other))
+      } else {
+        const { access } = await standingIn(tx, {
+          tenantId: context.tenantId,
+          actor: context.actor,
+          signedInAt: context.signedInAt,
+          now,
+        })
+        may = (key) => access.holds(key, { venueId: venue.id })
+        const holds = (key: PermissionKey) =>
+          access.holds(key, { venueId: venue.id } as Where<PermissionKey>)
+        permitted =
+          action !== undefined
+            ? access.mayDo(action, { venueId: venue.id })
+            : every === undefined
+              ? (keys ?? []).some(holds)
+              : every.every(holds)
+      }
       if (!permitted) {
         // A reservation action the venue put on one tap, from a device with nobody on it: the
         // device's own account holds only what Staff hold, and two of D141's taps (seating a
@@ -353,6 +387,7 @@ export async function executeCommand(
         actor: context.actor,
         signedInAt: context.signedInAt,
         permissions: grants.permissions,
+        may,
         proof: (key) =>
           proofOfCommand(
             proves,

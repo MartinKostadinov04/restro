@@ -7,7 +7,7 @@ import type { KeyObject } from 'node:crypto'
 import type { Venue } from '@restro/db'
 import type { z } from 'zod'
 
-import type { Can, VenueKey } from '../access'
+import type { ActionName, Can, PermissionKey, VenueKey } from '../access'
 import type { VenueLockStrength } from '../apply/venue-lock'
 import type { GuestEventInput } from '../events'
 import type { GuestEmailKind } from '../jobs'
@@ -48,6 +48,11 @@ export interface ServiceTx extends LeaseTx {
   readonly signedInAt: Date | undefined
   /** What the actor holds at the venue (empty for guests and the worker). */
   readonly permissions: ReadonlySet<Permission>
+  /**
+   * Whether the actor holds this permission here, for a check that depends on the row. Only for a
+   * command that names what it asks (`asks`, `asksOf`); any other, and the worker, holds none.
+   */
+  may(key: VenueKey): boolean
   /**
    * The proof that the engine's check of this command passed, for a writer of `core/apply` that asks
    * for one. Only for a permission the definition names in `proves`; any other throws.
@@ -149,6 +154,18 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
    * command's usual one). Left out: `permission`.
    */
   permissionOf?(command: z.infer<S>): Permission
+  /**
+   * The permission of the new list (D212) this command checks, in place of `permission`,
+   * `alsoPermittedBy` and `alsoNeeds`: those stay as what it asked before, until #1281. One key, or
+   * any one of several, where which of them is needed depends on the row (the handler asks,
+   * `stx.may`), or an action whose sign-in level is its own (`access/action-sign-in.ts`).
+   */
+  readonly asks?:
+    | PermissionKey
+    | { readonly any: readonly PermissionKey[] }
+    | { readonly action: ActionName }
+  /** Where its parts need different rights, every key this command needs. */
+  asksOf?(command: z.infer<S>): readonly PermissionKey[]
   /**
    * Wider rights that let a staff actor run the command too: any one of them is enough in place of
    * the needed permission (`reservation.edit` and `.cancel` are tonight's work, and the booking

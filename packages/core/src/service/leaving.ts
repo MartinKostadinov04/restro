@@ -20,14 +20,11 @@ import {
 import type { WriteTx } from '@restro/db/write'
 import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 
-import type { ShippedRole } from '../access'
 import { newId } from '../ids'
-import { oldPermissionsOfRoles } from './access/convert'
 import { type ActorFacts, factsOf } from './access/facts'
 import type { ServiceActor } from './context'
 import type { ServiceTx } from './definition'
 import { endedAccounts } from './grants'
-import type { Permission } from './permissions'
 
 /** The account a staff member signs in with, and what it is in the organisation. */
 export interface StaffAccount {
@@ -141,7 +138,8 @@ export async function keepAccountEnded(
 export interface LastRole {
   /** Null: for the whole organisation. */
   readonly venueId: string | null
-  readonly holds: readonly Permission[]
+  /** What that role held, as permissions of the new list. */
+  readonly keys: readonly string[]
 }
 
 /**
@@ -184,10 +182,8 @@ export async function peopleWithoutRole(
     if (over === null) {
       people.set(row.id, 'working')
     } else if (known === null || over.getTime() > known.over) {
-      const holds = oldPermissionsOfRoles([
-        { kind: row.kind as ShippedRole | null, keys: row.permissions },
-      ])
-      people.set(row.id, { over: over.getTime(), last: { venueId: row.venueId, holds } })
+      const last = { venueId: row.venueId, keys: row.permissions }
+      people.set(row.id, { over: over.getTime(), last })
     } else {
       people.set(row.id, known)
     }
@@ -214,7 +210,7 @@ export async function runsOrganisation(
 }
 
 /**
- * Whether the actor may remove a person who has no role left: `settings.roles` here always; then
+ * Whether the actor may remove a person who has no role left: `people.remove` here always; then
  * whoever runs the organisation, at any venue, and at the venue of the person's last role somebody
  * who holds everything that role held. `staff_missing`: this venue is not where to ask.
  */
@@ -222,16 +218,17 @@ export function mayRemoveWithoutRole(
   last: LastRole | null,
   actor: {
     readonly venueId: string
-    readonly permissions: ReadonlySet<string>
+    /** Whether they hold `people.remove` here. */
+    readonly may: boolean
+    /** Whether what they hold here covers these permissions. */
+    readonly holdsAll: (keys: readonly string[]) => boolean
     readonly runsOrganisation: boolean
   },
 ): 'yes' | 'staff_missing' | 'permission_denied' {
-  if (!actor.permissions.has('settings.roles')) return 'permission_denied'
+  if (!actor.may) return 'permission_denied'
   if (actor.runsOrganisation) return 'yes'
   if (last === null || last.venueId !== actor.venueId) return 'staff_missing'
-  return last.holds.every((permission) => actor.permissions.has(permission))
-    ? 'yes'
-    : 'permission_denied'
+  return actor.holdsAll(last.keys) ? 'yes' : 'permission_denied'
 }
 
 /** What a person's sign-in is worth in one organisation. */

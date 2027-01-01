@@ -20,7 +20,7 @@ import {
 } from '@restro/db'
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 
-import { PERMISSION_LIST, type PermissionKey, shippedRole } from '../access'
+import { PERMISSION_LIST, type PermissionKey, shippedRole, type VenueKey } from '../access'
 import { readOrderingSettings } from '../ordering-settings'
 import { newPermissionsOfRole, standingIn } from './access'
 import { oldPermissionsOfRoles } from './access/convert'
@@ -85,6 +85,23 @@ export interface WithoutRoleView extends Omit<StaffView, 'roleId'> {
   readonly removable: boolean
 }
 
+/** What the team's screen asks, by permission (D212). */
+export const TEAM_KEYS = [
+  'people.see',
+  'people.edit',
+  'people.give_role',
+  'people.remove',
+  'people.pin',
+  'people.phone',
+  'roles.see',
+  'roles.edit',
+  'devices.see',
+  'devices.add',
+  'devices.remove',
+] as const satisfies readonly VenueKey[]
+
+export type TeamKey = (typeof TEAM_KEYS)[number]
+
 /** A live shared device of the venue. */
 export interface DeviceView {
   readonly id: string
@@ -96,6 +113,14 @@ export interface DeviceView {
 
 /** The people settings of one venue. */
 export interface StaffSettings {
+  /** What the actor holds here of the team's permissions. */
+  readonly may: readonly TeamKey[]
+  /**
+   * The roles (by id, or kind for one not made yet) and the people whose permissions the actor
+   * holds here: the only ones they may give, change or remove.
+   */
+  readonly coveredRoles: ReadonlySet<string>
+  readonly coveredPeople: ReadonlySet<string>
   readonly roles: readonly RoleView[]
   readonly staff: readonly StaffView[]
   /**
@@ -196,7 +221,10 @@ async function organizationHolders(tx: ReadOnly): Promise<Map<string, Organizati
   return new Map([...people].filter(([, { names }]) => names.length > 0))
 }
 
-/** The venue's roles, staff and shared devices, for an actor holding `settings.roles` there. */
+/**
+ * The venue's roles, staff and shared devices: for an actor who may see any of them, and only those
+ * they may see.
+ */
 export async function readStaffSettings(
   pool: DbPool,
   input: { readonly tenantId: string; readonly venueId: string; readonly actor: ServiceActor },
@@ -213,9 +241,15 @@ export async function readStaffSettings(
     if (venue.archivedAt !== null) return { ok: false, code: 'venue_archived' } as const
     const grants = await resolveGrants(tx, input.tenantId, venue.id, input.actor)
     if (!grants.ok) return { ok: false, code: grants.code } as const
-    if (!grants.permissions.has('settings.roles')) {
+    // As if they had just signed in: a button asks for that itself when it is pressed.
+    const now = new Date()
+    const standing = await standingIn(tx, { ...input, signedInAt: now, now })
+    const may = TEAM_KEYS.filter((key) => standing.access.holds(key, { venueId: venue.id }))
+    const sees = new Set<TeamKey>(may)
+    if (!sees.has('people.see') && !sees.has('roles.see') && !sees.has('devices.see')) {
       return { ok: false, code: 'permission_denied' } as const
     }
+    const covers = (keys: readonly string[]) => standing.holdsAllOf([{ venueId: venue.id, keys }])
 
     const stored: StoredRole[] = await tx
       .select()
@@ -298,11 +332,8 @@ export async function readStaffSettings(
     const nowhere = [...holders.values()].some(({ atVenue }) => !atVenue)
     const runs =
       (without.size > 0 || nowhere) && (await runsOrganisation(tx, input.tenantId, input.actor))
-    // As if they had just signed in: a button asks for that itself when it is pressed.
-    const now = new Date()
-    const standing =
-      runs && nowhere ? await standingIn(tx, { ...input, signedInAt: now, now }) : null
-    const ableOwners = standing === null ? [] : await ownersWhoCanSignIn(tx, input.tenantId)
+    const ends = runs && nowhere
+    const ableOwners = ends ? await ownersWhoCanSignIn(tx, input.tenantId) : []
     const staff: StaffView[] = []
     const withoutRole: WithoutRoleView[] = []
     for (const person of people) {
@@ -325,7 +356,7 @@ export async function readStaffSettings(
           ...shown,
           organizationRole: holder.names.join(', '),
           removable:
-            standing !== null &&
+            ends &&
             mayEndRoles(standing, holder.held) &&
             (!holder.owner || ableOwners.some((userId) => userId !== person.userId)),
         })
@@ -335,7 +366,8 @@ export async function readStaffSettings(
       if (last === undefined) continue
       const answer = mayRemoveWithoutRole(last, {
         venueId: venue.id,
-        permissions: grants.permissions,
+        may: sees.has('people.remove'),
+        holdsAll: covers,
         runsOrganisation: runs,
       })
       if (answer === 'yes') withoutRole.push({ ...shown, organizationRole: null, removable: true })
@@ -353,12 +385,30 @@ export async function readStaffSettings(
       .where(and(eq(sharedDevices.venueId, venue.id), isNull(sharedDevices.revokedAt)))
       .orderBy(asc(sharedDevices.createdAt), asc(sharedDevices.id))
 
+    const storedKeys = (role: RoleView): readonly string[] => {
+      const row = stored.find((one) => one.id === role.id)
+      if (row !== undefined) return row.permissions
+      return shippedRole(SHIPPED_KIND[role.defaultKind as DefaultRoleKind]).permissions
+    }
+    const listed = [...defaults, ...own]
+    const coveredRoles = new Set(
+      listed
+        .filter((role) => covers(storedKeys(role)))
+        .map((role) => role.id ?? role.defaultKind ?? ''),
+    )
+    const seesPeople = sees.has('people.see')
+
     return {
       ok: true,
       settings: {
-        roles: [...defaults, ...own],
-        staff,
-        withoutRole,
+        may,
+        coveredRoles,
+        coveredPeople: new Set(
+          staff.filter((person) => coveredRoles.has(person.roleId)).map((person) => person.id),
+        ),
+        roles: seesPeople || sees.has('roles.see') ? listed : [],
+        staff: seesPeople ? staff : [],
+        withoutRole: seesPeople ? withoutRole : [],
         owners: [...holders.values()].filter(({ owner }) => owner).length,
         everywhere: new Set(holders.keys()),
         accountHolders: new Map(
@@ -367,7 +417,7 @@ export async function readStaffSettings(
           ),
         ),
         telegramGroup: groups.includes(venue.id),
-        devices: devices.map((device) => ({
+        devices: (sees.has('devices.see') ? devices : []).map((device) => ({
           id: device.id,
           name: device.name,
           createdAt: device.createdAt,
