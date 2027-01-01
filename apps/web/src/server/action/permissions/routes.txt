@@ -2,9 +2,17 @@ GET /api/booking/link/[token] | anybody: A guest’s own link: the token in the 
 GET /api/booking/night | anybody: A guest books on the venue’s public page, without an account. | app/api/booking/night/route.ts
 GET /api/booking/payment | anybody: A guest books on the venue’s public page, without an account. | app/api/booking/payment/route.ts
 GET /api/health | anybody: The host asks whether the app is up, and the answer says nothing else. | app/api/health/route.ts
+GET /api/songs | anybody: A guest asks for songs from their phone, without an account. | app/api/songs/route.ts
+GET /api/songs/payment | anybody: A guest asks for songs from their phone, without an account. | app/api/songs/payment/route.ts
 GET /api/venues/[venueId]/export | records.export | app/api/venues/[venueId]/export/route.ts
 POST /api/booking | anybody: A guest books on the venue’s public page, without an account. | app/api/booking/route.ts
 POST /api/booking/link/[token] | anybody: A guest’s own link: the token in the address is what lets them in. | app/api/booking/link/[token]/route.ts
 POST /api/booking/link/[token]/pay | anybody: A guest’s own link: the token in the address is what lets them in. | app/api/booking/link/[token]/pay/route.ts
 POST /api/booking/payment | anybody: A guest books on the venue’s public page, without an account. | app/api/booking/payment/route.ts
 POST /api/integrations/test-catalogue | restro.test_catalogue | app/api/integrations/test-catalogue/route.ts
+POST /api/songs/ask | anybody: A guest asks for songs from their phone, without an account. | app/api/songs/ask/route.ts
+POST /api/songs/order-greeting | anybody: A guest asks for songs from their phone, without an account. | app/api/songs/order-greeting/route.ts
+POST /api/songs/payment | anybody: A guest asks for songs from their phone, without an account. | app/api/songs/payment/route.ts
+POST /api/songs/report | anybody: A guest asks for songs from their phone, without an account. | app/api/songs/report/route.ts
+POST /api/songs/support | anybody: A guest asks for songs from their phone, without an account. | app/api/songs/support/route.ts
+POST /api/songs/withdraw | anybody: A guest asks for songs from their phone, without an account. | app/api/songs/withdraw/route.ts

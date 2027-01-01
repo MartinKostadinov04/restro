@@ -3,6 +3,7 @@
 // server/settings/songs-actions.ts, which the service write path checks again.
 import type { Venue } from '@restro/db'
 
+import { offeredOn } from '@/server/composer/access'
 import { loadSongsSettingsView } from '@/server/settings/songs-view'
 import { SectionFailed } from '@/service/section-notices'
 import { SongsPanel } from './songs-panel'
@@ -10,16 +11,19 @@ import { SongsPanel } from './songs-panel'
 export async function SongsSection({
   tenantId,
   venue,
-  canChange,
   email,
 }: {
   tenantId: string
   venue: Venue
-  /** Holds `settings.songs`: otherwise the section is read-only. */
-  canChange: boolean
   email: string
 }) {
-  const view = await loadSongsSettingsView({ tenantId, venue, canChange, email }).catch(() => null)
+  const held = await offeredOn(venue.id, ['songs.settings', 'songs.prices', 'songs.waiting_size'])
+  const may = {
+    settings: held.has('songs.settings'),
+    prices: held.has('songs.prices'),
+    waitingSize: held.has('songs.waiting_size'),
+  }
+  const view = await loadSongsSettingsView({ tenantId, venue, may, email }).catch(() => null)
   if (view === null) return <SectionFailed what="settings" />
   return <SongsPanel view={view} />
 }

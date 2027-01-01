@@ -4550,12 +4550,12 @@
   "songs": {
     "title": "Song requests",
     "loading": "Loading the requests…",
-    "noAccess": "This account doesn't work the song requests. Ask the owner for the right.",
+    "noAccess": "Your role doesn't include song requests. Ask someone who can change roles.",
     "refreshFailed": "The requests could not be refreshed. Check the connection; the screen tries again by itself.",
     "sourceMarkAlt": "developed with YouTube",
     "moduleOff": {
       "title": "Song requests are off at this venue",
-      "description": "Ask the organisation's owner. If the venue has access to song requests, the owner can switch them on.",
+      "description": "If the venue has access to song requests, someone whose role includes switching modules can switch them on in Venue settings › General › Modules.",
       "checkAgain": "Check again"
     },
     "door": {
@@ -4570,7 +4570,7 @@
       "autoStopped": "Closed automatically before the end of the night.",
       "off": "Song requests are switched off. Nobody can open them until you switch on “Take song requests”.",
       "offLink": "Song request settings",
-      "offAsk": "Song requests are switched off. An owner or admin can switch on “Take song requests” in Song request settings."
+      "offAsk": "Song requests are switched off. Someone whose role includes the song settings can switch on “Take song requests” in Song request settings."
     },
     "set": {
       "title": "Your set",
@@ -4626,7 +4626,7 @@
     },
     "errors": {
       "failed": "That did not go through. Check the connection and tap again.",
-      "permission_denied": "This account can't do that. Ask the owner for the right.",
+      "permission_denied": "Your role doesn't include this. Ask someone whose role does.",
       "request_settled": "This request is already done.",
       "request_missing": "This request is no longer here. The screen refreshes.",
       "undo_window_closed": "The minute to undo has passed.",
