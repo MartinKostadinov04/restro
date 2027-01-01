@@ -20,10 +20,11 @@ import { PagePublishBar } from '@/publish/venue-header'
 import { getAssetStore } from '@/server/assets'
 import { menuKeysToShow, menuToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
+import { designRightsToShow } from '@/server/design/access'
 import { loadDesign } from '@/server/design/service'
 import { loadMyStyles } from '@/server/design/styles'
+import { publishKeysToShow } from '@/server/publish/access'
 import { guestPathOf } from '@/server/publish/summary'
-import { canPublishMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { type VenuePageContext, venuePageGuard } from '@/server/venue-page-guard'
 import { getVenue } from '@/server/venues'
@@ -57,13 +58,17 @@ async function LoadedDesignPage({
   context: VenuePageContext
   menu: string | string[] | undefined
 }) {
-  const [{ restroTeam }, initial, myStyles, { menus, current }, guestPath] = await Promise.all([
-    requireTenant(),
-    loadDesign(getPool(), organization.id, venue, getAssetStore, organization.role),
-    loadMyStyles(getPool(), organization.id, venue.id),
-    menuToShow(venue.id).then((see) => studioMenus(see, menu)),
-    guestPathOf(getPool(), organization.id, venue.slug),
-  ])
+  const [{ restroTeam }, { styleKeys, ...initial }, myStyles, { menus, current }, guestPath] =
+    await Promise.all([
+      requireTenant(),
+      designRightsToShow(venue.id).then(async (rights) => ({
+        ...(await loadDesign(getPool(), organization.id, venue, getAssetStore, rights.edit)),
+        styleKeys: rights.styleKeys,
+      })),
+      loadMyStyles(getPool(), organization.id, venue.id),
+      menuToShow(venue.id).then((see) => studioMenus(see, menu)),
+      guestPathOf(getPool(), organization.id, venue.slug),
+    ])
   const held = await menuKeysToShow(venue.id)
   const items =
     current === null ? 0 : itemCountOf(await studioDocument(organization.id, current.id as NodeId))
@@ -72,6 +77,7 @@ async function LoadedDesignPage({
       venueId={venue.id}
       venueName={venue.name}
       initial={initial}
+      styleKeys={styleKeys}
       myStyles={myStyles}
       menuId={current?.id ?? null}
       menus={menus.map(({ id, name, live }) => ({ id, name, live }))}
@@ -86,7 +92,7 @@ async function LoadedDesignPage({
           tenantId={organization.id}
           venueId={venue.id}
           guestPath={guestPath}
-          canPublish={canPublishMenu(organization.role)}
+          canPublish={(await publishKeysToShow(venue.id)).includes('publish.now')}
         />
       }
     />

@@ -86,6 +86,7 @@ function setup(initial: Partial<DesignView> = {}, bar?: PublishBarView) {
       venueName="Demo Club"
       initial={{ ...SAVED, ...initial }}
       myStyles={{ saved: [], venues: [] }}
+      styleKeys={initial.canEdit === false ? [] : ['styles.save', 'styles.delete']}
       menuId={MENU}
       menus={MENUS}
       publishBar={bar === undefined ? undefined : <PublishBar view={bar} />}
@@ -350,7 +351,7 @@ describe('the Design page', () => {
   // DA-38: each refusal has its own message. One generic toast for every one of them would pass
   // nothing here, and the owner would be told to try again where the answer is "you may not".
   const REFUSALS = [
-    ['forbidden', 'Only owners and admins can change the design.'],
+    ['forbidden', "Your role doesn't include this. Ask someone whose role does."],
     ['not_found', 'This venue could not be found.'],
     ['unreadable', 'The look was not saved: some text would be hard to read.'],
     ['logo_not_usable', 'That logo could not be used. Upload it again.'],
@@ -630,7 +631,9 @@ describe('the Design page', () => {
 
   it('is read-only for someone who may not change it: no Done, no Cancel, no Undo', () => {
     setup({ canEdit: false })
-    expect(screen.getByTestId('design-read-only').textContent).toContain('owners and admins')
+    expect(screen.getByTestId('design-read-only').textContent).toContain(
+      "Your role doesn't include changing it.",
+    )
     expect(screen.queryByTestId('design-bar')).toBeNull()
     expect(screen.queryByTestId('design-done')).toBeNull()
     expect(screen.queryByTestId('design-cancel')).toBeNull()

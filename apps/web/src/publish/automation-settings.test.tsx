@@ -160,7 +160,10 @@ describe('the Automation settings', () => {
     render({ ...own, afterSyncInherited: true })
     await user.click(save())
     await waitFor(() =>
-      expect(toasts.error).toHaveBeenCalledWith('Only an owner or admin can do that.', STAYS),
+      expect(toasts.error).toHaveBeenCalledWith(
+        "Your role doesn't include this. Ask someone whose role does.",
+        STAYS,
+      ),
     )
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -171,10 +174,12 @@ describe('the Automation settings', () => {
     expect(radio('automation-sync-auto').disabled).toBe(true)
   })
 
-  it('says in one line, before the greyed choices, that only owners and admins change them (S27)', () => {
+  it('says in one line, before the greyed choices, that the role does not include changing them (S27)', () => {
     render(own, false)
     const line = screen.getByTestId('automation-readonly')
-    expect(line.textContent).toBe('Only owners and admins can change this.')
+    expect(line.textContent).toBe(
+      "Your role doesn't include changing this. Ask someone whose role does.",
+    )
     // Read first: it comes before the first choice it explains.
     expect(
       line.compareDocumentPosition(radio('automation-sync-auto')) &
@@ -190,7 +195,7 @@ describe('the Automation settings', () => {
   it('says the read-only line in Bulgarian', () => {
     render(own, false, 'bg')
     expect(screen.getByTestId('automation-readonly').textContent).toBe(
-      'Само собственици и администратори могат да променят това.',
+      'Ролята ви не включва промени тук. Обърнете се към човек, чиято роля го позволява.',
     )
   })
 
