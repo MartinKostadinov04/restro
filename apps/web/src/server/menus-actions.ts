@@ -7,8 +7,8 @@
 // comes back as its own code (`till_venue`: a POS venue's menus are the till's, D88: no add,
 // delete, restore or import there; `menu_live`: the live menu is not binned).
 //
-// "Set live" moves the live pointer and then queues a publish of that menu (D90: switching the
-// live menu publishes it), with the person as the actor, the way the Publish bar does.
+// "Set live" moves the live pointer and queues a publish of that menu in the same write (D90:
+// switching the live menu publishes it), with the person as the actor, as the Publish bar does.
 
 import {
   idSchema,
