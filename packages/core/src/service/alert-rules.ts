@@ -778,6 +778,8 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
  * kept from the people of a venue whose Ordering is off now (#1339), "back" included, and never from
  * Restro's team. An alert that closed because nothing works again (`closedQuietly`: the account its
  * pause was about is over, or takes no cards; #1290) is kept from everyone, so no "back" goes out.
+ * So is one that closed because another of its kind took its place, where the kind tells its end
+ * (`raiseInstead`, #1516): what it was about is not over.
  * One whose end another alert tells some receivers (`quietFor`, #1290) is kept from those.
  * Every other alert keeps its kind's rule.
  */

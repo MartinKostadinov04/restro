@@ -32,7 +32,8 @@ export function checkFailedCase(
 /**
  * Which of these payments had a card charged, in one statement however many there are. Only a shared
  * payment keeps its cards apart (`payment_holds`): one card's payment stops before its close only
- * while its card is not charged.
+ * while Restro knows its card is not charged. A charge the provider tells of after that payment ended
+ * is recorded only in the Log (`payment.late_answer`), and is not read here.
  */
 export async function paymentsWithChargedCard(
   tx: Pick<ReadTx, 'selectDistinct'>,
