@@ -492,7 +492,7 @@ describe.skipIf(!hasDatabase)('sync writers (as the restro_app role)', () => {
         kind: 'floor_read',
         integrationId,
       })
-      const finished = await finishJobRun(app, seedAuthority(tenant), run.id, {
+      const finished = await finishJobRun(app, seedAuthority(tenant, 'floor'), run.id, {
         status: 'completed',
         noteCodes: [{ code: 'floor_paused' }, { code: 'floor_claimed_elsewhere', count: 3 }],
       })
@@ -507,7 +507,7 @@ describe.skipIf(!hasDatabase)('sync writers (as the restro_app role)', () => {
         kind: 'floor_read',
         integrationId,
       })
-      const done = await finishJobRun(app, seedAuthority(tenant), plain.id, {
+      const done = await finishJobRun(app, seedAuthority(tenant, 'floor'), plain.id, {
         status: 'completed',
         noteCodes: [],
       })
@@ -519,13 +519,13 @@ describe.skipIf(!hasDatabase)('sync writers (as the restro_app role)', () => {
         integrationId,
       })
       await expect(
-        finishJobRun(app, seedAuthority(tenant), bad.id, {
+        finishJobRun(app, seedAuthority(tenant, 'floor'), bad.id, {
           status: 'failed',
           noteCodes: [{ code: 'failed: connect ECONNREFUSED' }],
         }),
       ).rejects.toThrow(/note code/)
       await expect(
-        finishJobRun(app, seedAuthority(tenant), bad.id, {
+        finishJobRun(app, seedAuthority(tenant, 'floor'), bad.id, {
           status: 'failed',
           noteCodes: [{ code: 'floor_failed', count: 1.5 }],
         }),

@@ -17,7 +17,7 @@ import { sha256Hex } from '../hash'
 import { isId, newId } from '../ids'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
-import { requireInOrganization, requireSourceJob, requireSync } from './place-check'
+import { requireInOrganization, requireSourceJob, requireSync, requireUpload } from './place-check'
 import { ProvisionError } from './provision'
 
 /** The integration kinds a tenant can configure (defined with the connector data in core). */
@@ -196,7 +196,7 @@ async function requirePatch(
       return requireSync(tx, authority)
     }
     if (fields.length === 0 && keys.every((key) => UPLOAD_KEYS.includes(key))) {
-      return requireSourceJob(tx, authority)
+      return requireUpload(tx, authority)
     }
     // No job writes the rest. `pos.connect` refuses every one of them.
     return requireInOrganization(tx, authority, 'pos.connect')

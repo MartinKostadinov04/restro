@@ -198,6 +198,11 @@ export async function requireSourceJob(tx: WriteTx, authority: Authority<'edit'>
   await requireEditJob(tx, authority, ['sync', 'catalogue_upload'])
 }
 
+/** What only the catalogue upload writes: which test catalogue a connection serves. */
+export async function requireUpload(tx: WriteTx, authority: Authority<'edit'>): Promise<void> {
+  await requireEditJob(tx, authority, ['catalogue_upload'])
+}
+
 /** The purposes a job run is opened and closed with. */
 export type RunPurpose = 'edit' | 'floor' | 'publish' | 'purge'
 
