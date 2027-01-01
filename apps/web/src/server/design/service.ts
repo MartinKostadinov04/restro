@@ -30,7 +30,6 @@ import { assets, type DbPool, type Venue, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 
 import { logError } from '../log'
-import { canManageIntegration } from '../roles'
 
 /** A saved logo as the page shows it. */
 export interface DesignLogo {
@@ -50,7 +49,7 @@ export interface DesignView {
   /** The saved look, in the theme's terms: what the colour controls start from. */
   readonly theme: VenueTheme
   readonly logo: DesignLogo | null
-  /** Owners and admins edit; everyone else reads. */
+  /** Whether the person holds `design.edit`; without it the page is read. */
   readonly canEdit: boolean
   /**
    * True when the stored value is not a valid record: the page shows what could be read of it and
@@ -111,9 +110,9 @@ export async function loadDesign(
   tenantId: string,
   venue: Pick<Venue, 'settings'>,
   store: () => Promise<Pick<AssetStore, 'getUrl'>>,
-  role: string | null | undefined,
+  canEdit: boolean,
 ): Promise<DesignView> {
-  return designView(pool, tenantId, readDesignToShow(venue.settings), store, role)
+  return designView(pool, tenantId, readDesignToShow(venue.settings), store, canEdit)
 }
 
 /** A stored design as the page shows it. */
@@ -122,14 +121,14 @@ async function designView(
   tenantId: string,
   { revision, design, repair = false }: StoredDesign & { readonly repair?: boolean },
   store: () => Promise<Pick<AssetStore, 'getUrl'>>,
-  role: string | null | undefined,
+  canEdit: boolean,
 ): Promise<DesignView> {
   return {
     revision,
     design: designContentOf(design),
     theme: designThemeOf(design),
     logo: await logoOf(pool, tenantId, design.logo_asset_id, store, 'keep'),
-    canEdit: canManageIntegration(role),
+    canEdit,
     ...(repair ? { repair: true } : {}),
   }
 }
@@ -155,8 +154,8 @@ export type DesignSaveResult =
 
 /**
  * Saves a whole design through `apply` (rule 1), from the revision the page loaded. The caller has
- * checked the venue is the person's and their role; `view` is what a stale answer's stored design
- * is shown with.
+ * checked the venue is the person's and their permission; `view` is what a stale answer's stored
+ * design is shown with.
  */
 export async function saveDesign(
   pool: DbPool,
@@ -170,7 +169,6 @@ export async function saveDesign(
   authority: Authority<'edit'>,
   view: {
     readonly store: () => Promise<Pick<AssetStore, 'getUrl'>>
-    readonly role: string | null | undefined
   },
 ): Promise<DesignSaveResult> {
   const changeSet: ChangeSet = {
@@ -198,7 +196,8 @@ export async function saveDesign(
     return {
       ok: false,
       error: 'stale',
-      view: await designView(pool, tenantId, rejected.storedDesign, view.store, view.role),
+      // Whoever saves holds `design.edit`.
+      view: await designView(pool, tenantId, rejected.storedDesign, view.store, true),
     }
   }
   if (rejected.code === 'unreadable' && rejected.issues !== undefined) {

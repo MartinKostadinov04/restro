@@ -1,10 +1,9 @@
 'use server'
 
-// The Design page's server action (D129): a thin wrapper over service.ts. It checks who is asking
-// (`requireTenant`: the tenant is the person's organisation, never the request's), that their role
-// may change the design (owners and admins), that the device is their own, that the venue is theirs,
-// checks the input with Zod and calls the service, which writes through `setDesign` in core/apply
-// with the person as the actor. A change reaches guests with the next publish, like any hand edit.
+// The Design page's server actions (D129): thin wrappers over service.ts and styles.ts. Each names
+// the permission it needs (D212), checks the input with Zod and calls the service, which writes
+// through core/apply with the person as the actor. A change reaches guests with the next publish,
+// like any hand edit.
 
 import {
   DesignContentSchema,
@@ -17,6 +16,7 @@ import {
 } from '@restro/core'
 import type { Authority } from '@restro/core/apply'
 import { z } from 'zod'
+import { action, type Person, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { getAssetStore } from '../assets'
 import { getPool } from '../db'
@@ -25,13 +25,8 @@ import {
   OTHER_ORGANIZATION,
   type OtherOrganization,
 } from '../drawn-organization'
-import { logError } from '../log'
 import { menuAuthorityOf, refusedPermission, stylesAuthorityOf } from '../menu-authority'
 import { personRecord } from '../restro-record'
-import { canManageIntegration } from '../roles'
-import { requireTenant } from '../session'
-import { onSharedDevice } from '../staff/shared-device'
-import { getVenue } from '../venues'
 import { type DesignSaveResult, saveDesign } from './service'
 import { type StyleSaveResult, saveStyle, setStyleStatus } from './styles'
 
@@ -44,81 +39,79 @@ const DesignInput = z.strictObject({
 })
 
 /** Saves the venue's whole design (Done on the Design page). */
-export async function saveDesignAction(input: unknown): Promise<DesignSaveResult> {
-  const parsed = DesignInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  try {
-    const { organization, sessionId, user } = await requireTenant()
-    if (!canManageIntegration(organization.role)) return { ok: false, error: 'forbidden' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
+export const saveDesignAction = action(
+  {
+    permission: 'design.edit',
+    input: DesignInput,
+    venue: (input) => input.venueId,
+    refused: (why: readonly Refusal[]): DesignSaveResult => {
+      if (why.includes('failed')) return { ok: false, error: 'failed' }
+      if (why.includes('invalid')) return { ok: false, error: 'invalid' }
+      if (why.every((reason) => reason === 'venue_missing')) {
+        return { ok: false, error: 'not_found' }
+      }
       return { ok: false, error: 'forbidden' }
+    },
+    event: 'design_save_action_failed',
+  },
+  async ({ input, person }): Promise<DesignSaveResult> => {
+    const { organization, sessionId, user } = person
+    const signIn = {
+      tenantId: organization.id,
+      userId: user.id,
+      sessionId,
+      venueId: input.venueId,
     }
-    const venue = await getVenue(organization.id, parsed.data.venueId)
-    if (!venue) return { ok: false, error: 'not_found' }
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId, venueId: venue.id }
-    const { actor } = await personRecord(signIn)
-    const result = await saveDesign(
-      getPool(),
-      organization.id,
-      { ...parsed.data, actor },
-      await menuAuthorityOf(signIn),
-      { store: getAssetStore, role: organization.role },
-    )
-    if (result.ok) {
-      // The venue's address and every screen under it, the Design page too.
-      revalidateVenueScreens(venue.id)
+    try {
+      const { actor } = await personRecord(signIn)
+      const result = await saveDesign(
+        getPool(),
+        organization.id,
+        { ...input, actor },
+        await menuAuthorityOf(signIn),
+        { store: getAssetStore },
+      )
+      if (result.ok) {
+        // The venue's address and every screen under it, the Design page too.
+        revalidateVenueScreens(input.venueId)
+      }
+      return result
+    } catch (error) {
+      if (refusedPermission(error)) return { ok: false, error: 'forbidden' }
+      throw error
     }
-    return result
-  } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
-    if (refusedPermission(error)) return { ok: false, error: 'forbidden' }
-    logError('design_save_action_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)
 
 /**
  * The organisation's saved Styles (D129, My styles). They belong to the organisation, not to a
- * venue, so these two take no venue; the checks are the design save's: the person's organisation,
- * a role that may change the design, and their own device, never a shared tablet.
+ * venue, so these take no venue; the screen says which organisation it was drawn in.
  */
-const StyleInput = z.strictObject({
+const StyleFields = {
   organizationId: DrawnOrganizationId,
-  /** Null saves a new Style; an id replaces the name and values of that one. */
-  styleId: idSchema('ds').nullable(),
   name: SavedStyleNameSchema,
   /** The premade Style the values came from. */
   style: PremadeStyleIdSchema,
   values: StyleValuesSchema,
-})
+}
+const NewStyleInput = z.strictObject({ ...StyleFields, styleId: z.null() })
+const ChangedStyleInput = z.strictObject({ ...StyleFields, styleId: idSchema('ds') })
 
 const StyleStatusInput = z.strictObject({
+  organizationId: DrawnOrganizationId,
   styleId: idSchema('ds'),
   status: StyleStatusSchema,
 })
 
-/** Saves a Style of the organisation: "Save this look as a style", or "Update with this design". */
-export async function saveStyleAction(
-  input: unknown,
-): Promise<StyleSaveResult | OtherOrganization> {
-  const parsed = StyleInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { organizationId, ...style } = parsed.data
-  return runStyleWrite(
-    (tenantId, actor, authority) => saveStyle(getPool(), tenantId, { ...style, actor }, authority),
-    organizationId,
-  )
+function styleRefused(why: readonly Refusal[]): StyleSaveResult {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return { ok: false, error: 'invalid' }
+  return { ok: false, error: 'forbidden' }
 }
 
-/** Removes a Style of the organisation ("Delete style"), or puts it back (the toast's Undo). */
-export async function setStyleStatusAction(input: unknown): Promise<StyleSaveResult> {
-  const parsed = StyleStatusInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  return runStyleWrite((tenantId, actor, authority) =>
-    setStyleStatus(getPool(), tenantId, { ...parsed.data, actor }, authority),
-  )
-}
+/** As `styleRefused`, for a write the screen drew in an organisation. */
+const drawnRefused = (why: readonly Refusal[]): StyleSaveResult | OtherOrganization =>
+  why.includes('other_organization') ? OTHER_ORGANIZATION : styleRefused(why)
 
 type StyleWrite = (
   tenantId: string,
@@ -127,35 +120,67 @@ type StyleWrite = (
 ) => Promise<StyleSaveResult>
 
 /**
- * The checks both Style writes share; a new or updated Style also says which organisation it was
- * drawn in. Nothing is revalidated: the list is read by the Design page
- * itself, which refreshes after a write, and the Styles of the organisation's other venues are only
- * read when one of their pages is opened.
+ * What the Style writes share. Nothing is revalidated: the list is read by the Design page itself,
+ * which refreshes after a write, and the Styles of the organisation's other venues are only read
+ * when one of their pages is opened.
  */
-async function runStyleWrite(write: StyleWrite): Promise<StyleSaveResult>
-async function runStyleWrite(
-  write: StyleWrite,
-  drawnIn: string,
-): Promise<StyleSaveResult | OtherOrganization>
-async function runStyleWrite(
-  write: StyleWrite,
-  drawnIn?: string,
-): Promise<StyleSaveResult | OtherOrganization> {
+async function runStyleWrite(person: Person, write: StyleWrite): Promise<StyleSaveResult> {
+  const { organization, sessionId, user } = person
+  const signIn = { tenantId: organization.id, userId: user.id, sessionId }
   try {
-    const { organization, sessionId, user } = await requireTenant()
-    if (drawnIn !== undefined && drawnIn !== organization.id) return OTHER_ORGANIZATION
-    if (!canManageIntegration(organization.role)) return { ok: false, error: 'forbidden' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'forbidden' }
-    }
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
     const { actor } = await personRecord(signIn)
     return await write(organization.id, actor, await stylesAuthorityOf(signIn))
   } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
     if (refusedPermission(error)) return { ok: false, error: 'forbidden' }
-    logError('design_style_action_failed', error)
-    return { ok: false, error: 'failed' }
+    throw error
   }
 }
+
+const writeStyle = (
+  person: Person,
+  { organizationId: _, ...style }: z.output<typeof NewStyleInput | typeof ChangedStyleInput>,
+) =>
+  runStyleWrite(person, (tenantId, actor, authority) =>
+    saveStyle(getPool(), tenantId, { ...style, actor }, authority),
+  )
+
+/** Saves a new Style of the organisation: "Save this look as a style". */
+export const saveStyleAction = action(
+  {
+    permission: 'styles.save',
+    input: NewStyleInput,
+    organization: (input) => input.organizationId,
+    refused: drawnRefused,
+    event: 'design_style_action_failed',
+  },
+  async ({ input, person }) => writeStyle(person, input),
+)
+
+/** Replaces the name and values of a saved Style: "Update with this design". */
+export const updateStyleAction = action(
+  {
+    permission: 'styles.delete',
+    input: ChangedStyleInput,
+    organization: (input) => input.organizationId,
+    refused: drawnRefused,
+    event: 'design_style_action_failed',
+  },
+  async ({ input, person }) => writeStyle(person, input),
+)
+
+/** Removes a Style of the organisation ("Delete style"), or puts it back (the toast's Undo). */
+export const setStyleStatusAction = action(
+  {
+    permission: 'styles.delete',
+    input: StyleStatusInput,
+    organization: (input) => input.organizationId,
+    refused: drawnRefused,
+    event: 'design_style_action_failed',
+  },
+  async ({ input, person }) => {
+    const { organizationId: _, ...change } = input
+    return runStyleWrite(person, (tenantId, actor, authority) =>
+      setStyleStatus(getPool(), tenantId, { ...change, actor }, authority),
+    )
+  },
+)

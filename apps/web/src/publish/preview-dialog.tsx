@@ -52,8 +52,7 @@ export function PreviewDialog({
     if (!open) return
     let cancelled = false
     setPreview({ state: 'loading' })
-    const load =
-      menuId === undefined ? previewDraftAction(venueId) : previewDraftAction(venueId, menuId)
+    const load = previewDraftAction({ venueId, ...(menuId === undefined ? {} : { menuId }) })
     load.then(
       (result) => {
         if (cancelled) return

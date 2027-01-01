@@ -202,7 +202,7 @@ export function VersioningCard({ view }: { view: VersioningView }) {
     if (entry === null) return
     setOutcome(null)
     startReturn(async () => {
-      const result = await rollbackAction(view.venueId, entry.id)
+      const result = await rollbackAction({ venueId: view.venueId, snapshotId: entry.id })
       setOutcome(
         result.ok
           ? { kind: 'returned', version: entry.version }

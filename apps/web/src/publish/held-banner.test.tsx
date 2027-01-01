@@ -47,6 +47,7 @@ function render(
         held={banner}
         menuId={MENU}
         menu={options.menu ?? null}
+        canDecide={options.canPublish ?? true}
         canPublish={options.canPublish ?? true}
         canPublishNow
       />
@@ -67,7 +68,10 @@ describe('the held-publish banner (V11)', () => {
     )
 
     await user.click(screen.getByRole('button', { name: 'Approve and publish' }))
-    expect(actions.approveHeldAction).toHaveBeenCalledWith(VENUE_ID, 'sn_held1')
+    expect(actions.approveHeldAction).toHaveBeenCalledWith({
+      venueId: VENUE_ID,
+      snapshotId: 'sn_held1',
+    })
     expect(actions.publishNowAction).not.toHaveBeenCalled()
   })
 
@@ -75,7 +79,10 @@ describe('the held-publish banner (V11)', () => {
     const user = userEvent.setup()
     render(held())
     await user.click(screen.getByRole('button', { name: 'Reject' }))
-    expect(actions.rejectHeldAction).toHaveBeenCalledWith(VENUE_ID, 'sn_held1')
+    expect(actions.rejectHeldAction).toHaveBeenCalledWith({
+      venueId: VENUE_ID,
+      snapshotId: 'sn_held1',
+    })
   })
 
   it('names the first few and counts the rest, from the whole count', () => {
@@ -103,7 +110,7 @@ describe('the held-publish banner (V11)', () => {
     expect(screen.getByText(/The menu has changed since this publish was held/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Approve and publish' })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Publish the menu as it is now' }))
-    expect(actions.publishNowAction).toHaveBeenCalledWith(VENUE_ID, MENU)
+    expect(actions.publishNowAction).toHaveBeenCalledWith({ venueId: VENUE_ID, menuId: MENU })
   })
 
   it('names the menu when the venue has several', () => {

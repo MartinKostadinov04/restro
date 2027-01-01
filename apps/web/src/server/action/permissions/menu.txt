@@ -1,3 +1,4 @@
+approveHeldAction | publish.held | src/server/publish/actions.ts
 createItemAction | menu.item_add | src/composer/actions.ts
 createMenuAction | menu.menu_edit | src/server/menus-actions.ts
 createSectionAction | menu.section_add | src/composer/actions.ts
@@ -17,13 +18,19 @@ moveMenuAction | menu.menu_edit | src/server/menus-actions.ts
 moveSectionAction | menu.section_move | src/composer/actions.ts
 moveTagAction | menu.tags_edit | src/composer/tag-actions.ts
 placeItemAction | menu.item_place | src/composer/actions.ts
+previewDraftAction | menu.see | src/server/publish/actions.ts
 previewFillAction | menu.fill_from_file | src/server/fill/actions.ts
+publishNowAction | publish.now | src/server/publish/actions.ts
+rejectHeldAction | publish.held | src/server/publish/actions.ts
 renameItemAction | menu.item_name | src/composer/actions.ts
 renameMenuAction | menu.menu_edit | src/server/menus-actions.ts
 renameSectionAction | menu.section_name | src/composer/actions.ts
 restoreItemAction | menu.item_delete | src/composer/actions.ts
 restoreMenuAction | menu.menu_delete | src/server/menus-actions.ts
 restoreSectionAction | menu.section_delete | src/composer/actions.ts
+resumeAutoPublishAction | publish.auto | src/server/publish/actions.ts
+rollbackAction | publish.back | src/server/publish/actions.ts
+saveAutomationAction | publish.auto | src/server/publish/actions.ts
 saveFillRowsAction | menu.fill_from_file | src/server/fill/actions.ts
 saveGuestFeaturesAction | venue.features | src/server/composer/guest-features-actions.ts
 saveItemAction | menu.see | src/server/item-sheet/actions.ts

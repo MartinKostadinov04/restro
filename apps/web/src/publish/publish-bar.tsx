@@ -155,8 +155,8 @@ export function PublishBar({
   const guestOff = view.guestPath === null || !view.addressServed || liveMenu?.published !== true
   const offerGuest = !onlyWhatWorks || !guestOff
   const offerPublish = !heldBack && (!onlyWhatWorks || block === null)
-  // "…" with Unpublish (#1041): a Live venue, a role that may, never on Tonight's bar.
-  const offerMore = view.canPublish && view.venueLive && !tonightWay
+  // "…" with Unpublish (#1041): a Live venue, `venue.offline`, never on Tonight's bar.
+  const offerMore = view.unpublishes && view.venueLive && !tonightWay
   const offerReason = offerPublish || block === 'busy' || stateOnly || heldBack
   if (!offerGuest && !offerReason && !offerMore) return null
   // Before the first publish of a single menu, the reason line already says guests see nothing:
