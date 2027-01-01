@@ -2730,6 +2730,12 @@ export const staffMembers = restro.table(
     /** The PIN sealed with the worker's public key; only the worker opens it (D55). */
     pinSealed: text('pin_sealed'),
     pinSetAt: timestamp('pin_set_at', { withTimezone: true }),
+    /**
+     * Who has been shown this PIN (D212, #1278): the `sm_` of each person, or `gone` for somebody who
+     * was no longer in the team when the marks began. Never the person's own, nor Restro's team. A new
+     * PIN empties it.
+     */
+    pinSeenBy: text('pin_seen_by').array().notNull().default(sql`'{}'::text[]`),
     /** The Telegram user linked to this person, for "Done" in the venue's group. */
     telegramUserId: text('telegram_user_id'),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
@@ -2760,6 +2766,10 @@ export const staffMembers = restro.table(
     check(
       'staff_members_pin_pair',
       sql`(${t.pinHmac} is null) = (${t.pinSealed} is null) and (${t.pinHmac} is null) = (${t.pinSetAt} is null)`,
+    ),
+    check(
+      'staff_members_pin_seen_by',
+      sql`array_position(${t.pinSeenBy}, null) is null and (cardinality(${t.pinSeenBy}) = 0 or array_to_string(${t.pinSeenBy}, ',') ~ '^(sm_[0-9A-Za-z]+|gone)(,(sm_[0-9A-Za-z]+|gone))*$')`,
     ),
     check('staff_members_archived_no_pin', sql`${t.archivedAt} is null or ${t.pinHmac} is null`),
     check(
@@ -2890,10 +2900,9 @@ export const roles = restro.table(
     /** Which role Restro ships this is; null for a role the club made. */
     kind: text('kind'),
     /**
-     * The venue whose settings page edits it, while that page edits one venue at a time; null for
-     * the organisation's own (Owner, Admin, Shared tablet). It decides nothing about who may do
-     * what: that is the assignment's venue. Goes when the roles page comes (the permissions plan,
-     * step 8).
+     * The one venue it can be given at: the Owner of a venue, a Staff or Manager role that venue had
+     * changed before they were joined, and a role made on one venue's settings page. Null for the
+     * organisation's. It decides nothing about who may do what: that is the assignment's venue.
      */
     venueId: text('venue_id'),
     /** When the club last changed it; null = as Restro ships it. */
@@ -2921,7 +2930,8 @@ export const roles = restro.table(
   },
   (t) => [
     unique('roles_tenant_id_id_holder_unique').on(t.tenantId, t.id, t.holder),
-    // One each: `venue_owner`, `manager` and `staff` are kept for each venue until they are merged.
+    // One each. `venue_owner` is one venue's; `manager` and `staff` are the organisation's, and a venue
+    // keeps one of its own only where the club had changed it before they were joined (#1278).
     uniqueIndex('roles_shipped_unique')
       .on(t.tenantId, t.kind)
       .where(sql`${t.kind} in ('owner', 'admin', 'shared_tablet') and ${t.archivedAt} is null`),
@@ -2929,6 +2939,11 @@ export const roles = restro.table(
       .on(t.tenantId, t.venueId, t.kind)
       .where(
         sql`${t.kind} in ('venue_owner', 'manager', 'staff') and ${t.venueId} is not null and ${t.archivedAt} is null`,
+      ),
+    uniqueIndex('roles_organization_shipped_unique')
+      .on(t.tenantId, t.kind)
+      .where(
+        sql`${t.kind} in ('manager', 'staff') and ${t.venueId} is null and ${t.archivedAt} is null`,
       ),
     foreignKey({
       name: 'roles_venue_fk',

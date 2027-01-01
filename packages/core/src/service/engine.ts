@@ -3,7 +3,9 @@
 // 1. the command's schema and its origin, and for a settings change a fresh sign-in, before the
 //    database is asked;
 // 2. `lock_timeout` 2 s and `statement_timeout` 5 s, then the venue locked `FOR SHARE` and live,
-//    and for a staff or guest command, its module switched on (`module_off`, D155);
+//    and for a staff or guest command, its module switched on (`module_off`, D155); a command that
+//    changes who holds what locks every live venue instead, its own in its place among them, and
+//    the organisation (`organizationLock`);
 // 3. the table, where the command names one, and for a guest the table code it came with: the
 //    code must still be the table's and the table must still have a guest page (`code_retired`);
 //    for a located guest command, the sitting its location pass names must still be the table's
@@ -59,6 +61,7 @@ import type { CommandRegistry, ServiceTx } from './definition'
 import { resolveGrants } from './grants'
 import { appendLogEntry } from './log'
 import { tripOrderRate } from './order-rate'
+import { lockWholeOrganization } from './owners'
 import { watchPayingState } from './paying-phones'
 import { isSettingsPermission } from './permissions'
 import { rerollClosedNights } from './reservation-counts'
@@ -76,6 +79,9 @@ export const SERVICE_STATEMENT_TIMEOUT = '5s'
 
 /** Postgres's `lock_not_available` (a `lock_timeout`) and `query_canceled` (a statement timeout). */
 const BUSY_CODES = new Set(['55P03', '57014'])
+
+/** Postgres's `deadlock_detected`. */
+const DEADLOCK = '40P01'
 
 /** A refusal thrown inside the transaction to roll it back; caught by `executeCommand`. */
 class Refusal extends Error {
@@ -214,7 +220,13 @@ export async function executeCommand(
       await tx.execute(sql.raw(`set local lock_timeout = '${SERVICE_LOCK_TIMEOUT}'`))
       await tx.execute(sql.raw(`set local statement_timeout = '${SERVICE_STATEMENT_TIMEOUT}'`))
 
-      const live = await lockLiveVenue(tx, context.venueId, definition.venueLock ?? 'share')
+      const own = { venueId: context.venueId, strength: definition.venueLock ?? 'share' } as const
+      const liveVenues =
+        definition.organizationLock === undefined
+          ? []
+          : await lockWholeOrganization(tx, context.tenantId, definition.organizationLock, own)
+      // After those it holds the venue already, and only reads it.
+      const live = await lockLiveVenue(tx, own.venueId, own.strength)
       if (live.refused !== null) throw new Refusal(refused(actionId, live.refused))
       const venue = live.venue
 
@@ -370,6 +382,7 @@ export async function executeCommand(
       }
 
       const rows = new RowLocks(tx, context.tenantId, venue.id, provenance)
+      if (definition.organizationLock !== undefined) rows.claim('organization', [context.tenantId])
       const day = serviceDate(now, venue.timezone, venue.serviceDayEndsAt)
       let clock: Promise<Date> | null = null
       const dbNow = (): Promise<Date> => {
@@ -390,6 +403,7 @@ export async function executeCommand(
         provenance,
         rows,
         venue,
+        liveVenues,
         serviceDate: day,
         now,
         origin: context.origin,
@@ -570,6 +584,10 @@ export async function executeCommand(
     if (error instanceof Refusal) return error.result
     const code = postgresCode(error)
     if (code !== null && BUSY_CODES.has(code)) return refused(actionId, 'busy')
+    // It waited for something that waited for it: one gives way and is asked again.
+    if (code === DEADLOCK && definition.organizationLock !== undefined) {
+      return refused(actionId, 'busy')
+    }
     throw error
   }
 }

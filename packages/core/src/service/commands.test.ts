@@ -57,6 +57,7 @@ describe('the service commands', () => {
       ['staff.unassign', 'settings.roles', { key: 'people.remove' }],
       ['staff.archive', 'settings.roles', { key: 'people.remove' }],
       ['staff.link_account', 'settings.roles', { key: 'people.remove' }],
+      ['staff.end_role', 'settings.roles', { key: 'people.remove' }],
       ['floor.archive_gone', null, { key: 'tables.pos_tables', reason: 'floor' }],
       ['telegram.link', null, { key: 'venue.telegram', reason: 'telegram' }],
     ])

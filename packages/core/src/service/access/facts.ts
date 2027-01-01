@@ -92,7 +92,7 @@ interface RoleRow {
   readonly keys: readonly string[]
 }
 
-function heldRole({ kind, venueId, keys }: RoleRow): HeldRole[] {
+export function heldRole({ kind, venueId, keys }: RoleRow): HeldRole[] {
   switch (kind) {
     case 'owner':
       return venueId === null ? [{ kind, venueId }] : []

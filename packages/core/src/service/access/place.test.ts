@@ -1,5 +1,13 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
+import {
+  PERMISSION_KEYS,
+  PERMISSION_LIST,
+  type PermissionKey,
+  shippedRole,
+  withNeeds,
+} from '../../access'
 import type { HeldRole } from '../../access/closed'
 import {
   DEFAULT_ROLE_PERMISSIONS,
@@ -33,8 +41,18 @@ const roleAt = (venueId: string, held: readonly Permission[]): HeldRole => ({
 describe('the role in the organisation', () => {
   it('is the kind of the role held for the whole organisation', () => {
     expect(organizationRoleIn(factsOf([{ kind: 'owner', venueId: null }]))).toBe('owner')
-    expect(organizationRoleIn(factsOf([{ kind: 'admin', venueId: null, keys: [] }]))).toBe('admin')
+    const keys = shippedRole('admin').permissions
+    expect(organizationRoleIn(factsOf([{ kind: 'admin', venueId: null, keys }]))).toBe('admin')
     expect(organizationRoleIn(factsOf([]))).toBe('member')
+  })
+
+  it('is an admin while the Admin role holds all that the old question stands for', () => {
+    const admin = (keys: readonly PermissionKey[]) =>
+      organizationRoleIn(factsOf([{ kind: 'admin', venueId: null, keys }]))
+    const shipped = shippedRole('admin').permissions
+    expect(admin(shipped.filter((key) => key !== 'menu.item_price'))).toBe('member')
+    expect(admin(shipped.filter((key) => key !== 'calls.answer'))).toBe('admin')
+    expect(admin([])).toBe('member')
   })
 
   it('is no owner by the Owner role of one venue', () => {
@@ -68,6 +86,34 @@ describe('what a role opens at a venue', () => {
         staffOnly: holdsStaffRightsOnly([old]),
         songsOnly: holdsSongRightsOnly([old]),
       })
+    }
+  })
+
+  it('says for any ticks what the old rule said: nothing beyond Staff, or the DJ’s alone', () => {
+    fc.assert(
+      fc.property(fc.subarray([...PERMISSIONS], { minLength: 1 }), (held) => {
+        const songsOnly = holdsSongRightsOnly(held)
+        expect(venueRoleIn(factsOf([roleAt('vn_1', held)]), 'vn_1')).toEqual({
+          venueRole: true,
+          staffOnly:
+            !songsOnly && held.every((old) => old === 'songs.queue' || holdsStaffRightsOnly([old])),
+          songsOnly,
+        })
+      }),
+    )
+  })
+
+  it('takes no role for a DJ’s or Staff’s by what it lacks', () => {
+    for (const key of PERMISSION_KEYS) {
+      if (PERMISSION_LIST[key].place !== 'venue') continue
+      const keys = withNeeds([key])
+      const { songsOnly, staffOnly } = venueRoleIn(
+        factsOf([{ kind: null, venueId: 'vn_1', keys }]),
+        'vn_1',
+      )
+      if (songsOnly) expect(PERMISSION_LIST[key].area, key).toBe('songs')
+      if (staffOnly)
+        expect(shippedRole('staff').permissions, key).toEqual(expect.arrayContaining(keys))
     }
   })
 

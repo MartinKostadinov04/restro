@@ -1,6 +1,6 @@
 {
-  "id": "4e698d96-9cbf-41dc-a67a-55213b646473",
-  "prevId": "196a1c6a-3ee4-4b8d-9a93-d6bec4af04e8",
+  "id": "8a173d1d-fe50-4ea9-9a3a-c650d3e00501",
+  "prevId": "45366b05-c06f-4076-9ce4-1c7e72a88fa0",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -545,6 +545,130 @@
         "assets_stored_is_complete": {
           "name": "assets_stored_is_complete",
           "value": "\"restro\".\"assets\".\"status\" <> 'stored' or (\"restro\".\"assets\".\"checksum\" is not null and \"restro\".\"assets\".\"storage_key\" is not null and \"restro\".\"assets\".\"content_type\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.attributes": {
+      "name": "attributes",
+      "schema": "restro",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "label": {
+          "name": "label",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "guests_see": {
+          "name": "guests_see",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sort_key": {
+          "name": "sort_key",
+          "type": "text COLLATE \"C\"",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "attributes_venue_id_idx": {
+          "name": "attributes_venue_id_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sort_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "attributes_tenant_id_tenants_id_fk": {
+          "name": "attributes_tenant_id_tenants_id_fk",
+          "tableFrom": "attributes",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "attributes_venue_fk": {
+          "name": "attributes_venue_fk",
+          "tableFrom": "attributes",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "attributes_pkey": {
+          "name": "attributes_pkey",
+          "columns": ["tenant_id", "key"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "attributes_key_format": {
+          "name": "attributes_key_format",
+          "value": "\"restro\".\"attributes\".\"key\" ~ '^attr_[0-9a-z]{24}$'"
+        },
+        "attributes_label_object": {
+          "name": "attributes_label_object",
+          "value": "jsonb_typeof(\"restro\".\"attributes\".\"label\") = 'object' and \"restro\".\"attributes\".\"label\" <> '{}'::jsonb"
+        },
+        "attributes_sort_key_format": {
+          "name": "attributes_sort_key_format",
+          "value": "\"restro\".\"attributes\".\"sort_key\" ~ '^[A-Za-z][0-9A-Za-z]*$'"
         }
       },
       "isRLSEnabled": false
@@ -5018,6 +5142,92 @@
       },
       "isRLSEnabled": false
     },
+    "restro.option_headings": {
+      "name": "option_headings",
+      "schema": "restro",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "words": {
+          "name": "words",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "label": {
+          "name": "label",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "option_headings_tenant_id_tenants_id_fk": {
+          "name": "option_headings_tenant_id_tenants_id_fk",
+          "tableFrom": "option_headings",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "option_headings_venue_fk": {
+          "name": "option_headings_venue_fk",
+          "tableFrom": "option_headings",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "option_headings_pkey": {
+          "name": "option_headings_pkey",
+          "columns": ["venue_id", "words"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "option_headings_words_length": {
+          "name": "option_headings_words_length",
+          "value": "length(\"restro\".\"option_headings\".\"words\") between 1 and 500"
+        },
+        "option_headings_label_object": {
+          "name": "option_headings_label_object",
+          "value": "jsonb_typeof(\"restro\".\"option_headings\".\"label\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "restro.organization_slug_history": {
       "name": "organization_slug_history",
       "schema": "restro",
@@ -6861,7 +7071,7 @@
         },
         "payment_steps_lines": {
           "name": "payment_steps_lines",
-          "value": "\"restro\".\"payment_steps\".\"lines\" is null or (\"restro\".\"payment_steps\".\"step\" = 'undoIsolate' and \"restro\".\"payment_steps\".\"outcome\" = 'attempting'\n        and case when jsonb_typeof(\"restro\".\"payment_steps\".\"lines\") = 'array'\n          then jsonb_array_length(\"restro\".\"payment_steps\".\"lines\") between 1 and 500\n            and not jsonb_path_exists(\"restro\".\"payment_steps\".\"lines\", '$[*] ? (@.type() != \"object\" || !exists(@.pos) || !exists(@.quantity) || !exists(@.amountMinor) || @.pos.type() != \"string\" || !(@.pos like_regex \"^.{1,200}$\") || @.quantity.type() != \"string\" || !(@.quantity like_regex \"^-?(0|[1-9][0-9]{0,14})([.][0-9]{1,6})?$\") || @.amountMinor.type() != \"number\" || @.amountMinor.floor() != @.amountMinor)')\n          else false end)"
+          "value": "\"restro\".\"payment_steps\".\"lines\" is null or (((\"restro\".\"payment_steps\".\"step\" = 'undoIsolate' and \"restro\".\"payment_steps\".\"outcome\" = 'attempting')\n          or (\"restro\".\"payment_steps\".\"step\" = 'linesLeft' and \"restro\".\"payment_steps\".\"outcome\" = 'done'))\n        and case when jsonb_typeof(\"restro\".\"payment_steps\".\"lines\") = 'array'\n          then jsonb_array_length(\"restro\".\"payment_steps\".\"lines\") between 1 and 500\n            and not jsonb_path_exists(\"restro\".\"payment_steps\".\"lines\", '$[*] ? (@.type() != \"object\" || !exists(@.pos) || !exists(@.quantity) || !exists(@.amountMinor) || @.pos.type() != \"string\" || !(@.pos like_regex \"^.{1,200}$\") || @.quantity.type() != \"string\" || !(@.quantity like_regex \"^-?(0|[1-9][0-9]{0,14})([.][0-9]{1,6})?$\") || @.amountMinor.type() != \"number\" || @.amountMinor.floor() != @.amountMinor)')\n          else false end)"
         },
         "payment_steps_request_id": {
           "name": "payment_steps_request_id",
@@ -7653,6 +7863,160 @@
         "payments_job_id": {
           "name": "payments_job_id",
           "value": "\"restro\".\"payments\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.placement_removals": {
+      "name": "placement_removals",
+      "schema": "restro",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "menu_id": {
+          "name": "menu_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "removed_at": {
+          "name": "removed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "cleared_at": {
+          "name": "cleared_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "layer": {
+          "name": "layer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "change_set_id": {
+          "name": "change_set_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "placement_removals_menu_id_idx": {
+          "name": "placement_removals_menu_id_idx",
+          "columns": [
+            {
+              "expression": "menu_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "placement_removals_tenant_id_tenants_id_fk": {
+          "name": "placement_removals_tenant_id_tenants_id_fk",
+          "tableFrom": "placement_removals",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "placement_removals_item_fk": {
+          "name": "placement_removals_item_fk",
+          "tableFrom": "placement_removals",
+          "tableTo": "nodes",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "item_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "placement_removals_menu_fk": {
+          "name": "placement_removals_menu_fk",
+          "tableFrom": "placement_removals",
+          "tableTo": "nodes",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "menu_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "placement_removals_pkey": {
+          "name": "placement_removals_pkey",
+          "columns": ["item_id", "menu_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "placement_removals_layer": {
+          "name": "placement_removals_layer",
+          "value": "\"restro\".\"placement_removals\".\"layer\" = 'manual'"
+        },
+        "placement_removals_source": {
+          "name": "placement_removals_source",
+          "value": "\"restro\".\"placement_removals\".\"source\" = 'manual'"
+        },
+        "placement_removals_actor": {
+          "name": "placement_removals_actor",
+          "value": "\"restro\".\"placement_removals\".\"actor\" = 'system' or \"restro\".\"placement_removals\".\"actor\" ~ '^(user|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "placement_removals_job_id": {
+          "name": "placement_removals_job_id",
+          "value": "length(\"restro\".\"placement_removals\".\"job_id\") between 1 and 128"
+        },
+        "placement_removals_change_set_id": {
+          "name": "placement_removals_change_set_id",
+          "value": "\"restro\".\"placement_removals\".\"change_set_id\" ~ '^cs_[0-9A-Za-z]+$'"
         }
       },
       "isRLSEnabled": false
@@ -9846,6 +10210,28 @@
           ],
           "isUnique": true,
           "where": "\"restro\".\"roles\".\"kind\" in ('venue_owner', 'manager', 'staff') and \"restro\".\"roles\".\"venue_id\" is not null and \"restro\".\"roles\".\"archived_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "roles_organization_shipped_unique": {
+          "name": "roles_organization_shipped_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"roles\".\"kind\" in ('manager', 'staff') and \"restro\".\"roles\".\"venue_id\" is null and \"restro\".\"roles\".\"archived_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -13959,6 +14345,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "pin_seen_by": {
+          "name": "pin_seen_by",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
         "telegram_user_id": {
           "name": "telegram_user_id",
           "type": "text",
@@ -14103,6 +14496,10 @@
         "staff_members_pin_pair": {
           "name": "staff_members_pin_pair",
           "value": "(\"restro\".\"staff_members\".\"pin_hmac\" is null) = (\"restro\".\"staff_members\".\"pin_sealed\" is null) and (\"restro\".\"staff_members\".\"pin_hmac\" is null) = (\"restro\".\"staff_members\".\"pin_set_at\" is null)"
+        },
+        "staff_members_pin_seen_by": {
+          "name": "staff_members_pin_seen_by",
+          "value": "array_position(\"restro\".\"staff_members\".\"pin_seen_by\", null) is null and (cardinality(\"restro\".\"staff_members\".\"pin_seen_by\") = 0 or array_to_string(\"restro\".\"staff_members\".\"pin_seen_by\", ',') ~ '^(sm_[0-9A-Za-z]+|gone)(,(sm_[0-9A-Za-z]+|gone))*$')"
         },
         "staff_members_archived_no_pin": {
           "name": "staff_members_archived_no_pin",

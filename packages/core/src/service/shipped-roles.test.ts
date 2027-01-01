@@ -10,7 +10,7 @@ import { PERMISSION_LIST_VERSION, shippedRole } from '../access'
 import { hasDatabase } from '../apply/test-database'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { LogEntryInput } from './log'
-import { makeVenueRoles, organizationRoleOf } from './shipped-roles'
+import { defaultRoleOf, organizationRoleOf } from './shipped-roles'
 
 const provenance = { source: 'restro', actor: 'system', jobId: 'test' } as const
 
@@ -57,33 +57,66 @@ describe.skipIf(!hasDatabase)('the roles Restro ships, made when needed', () => 
     ])
   })
 
-  it('makes a venue’s three roles once, names its Owner after it and keeps an edited one', async () => {
+  it('makes a venue’s Owner role once, named after it', async () => {
     const name = `  ${'Б'.repeat(130)}`
+    const logged: LogEntryInput[] = []
     const make = () =>
       withTenantWrite(world.app, world.tenantId, (tx) =>
-        makeVenueRoles({ tx, tenantId: world.tenantId, provenance }, { id: world.venueId, name }),
+        defaultRoleOf(
+          { tx, tenantId: world.tenantId, provenance },
+          'owner',
+          { id: world.venueId, name },
+          async (entry) => logged.push(entry),
+        ),
       )
-    const ofVenue = () =>
+    const [one, two] = await Promise.all([make(), make()])
+    expect(one).toBe(two)
+    const ofVenue = await withTenantWrite(world.app, world.tenantId, (tx) =>
+      tx
+        .select({ id: roles.id, kind: roles.kind, name: roles.name })
+        .from(roles)
+        .where(eq(roles.venueId, world.venueId))
+        .orderBy(asc(roles.kind)),
+    )
+    expect(ofVenue.filter(({ kind }) => kind === 'venue_owner')).toEqual([
+      {
+        id: one,
+        kind: 'venue_owner',
+        name: `${shippedRole('venue_owner').name} (${'Б'.repeat(100)})`,
+      },
+    ])
+  })
+
+  it('means the organisation’s Staff role, unless the venue kept one of its own', async () => {
+    const staffHere = () =>
       withTenantWrite(world.app, world.tenantId, (tx) =>
-        tx
-          .select({ kind: roles.kind, name: roles.name, permissions: roles.permissions })
-          .from(roles)
-          .where(eq(roles.venueId, world.venueId))
-          .orderBy(asc(roles.kind)),
+        defaultRoleOf(
+          { tx, tenantId: world.tenantId, provenance },
+          'staff',
+          { id: world.venueId, name: 'Club' },
+          async () => undefined,
+        ),
       )
-    await Promise.all([make(), make()])
-    const made = await ofVenue()
-    expect(made.map((role) => role.kind)).toEqual(['manager', 'staff', 'venue_owner'])
-    expect(made[2]?.name).toBe(`${shippedRole('venue_owner').name} (${'Б'.repeat(100)})`)
-    expect(made[1]?.permissions).toEqual([...shippedRole('staff').permissions])
+    await world.owner.query(
+      `update restro.roles set archived_at = now() where tenant_id = $1 and kind = 'staff'`,
+      [world.tenantId],
+    )
+    const [one, two] = await Promise.all([staffHere(), staffHere()])
+    expect(one).toBe(two)
+    const { rows } = await world.owner.query(
+      'select venue_id, name, permissions from restro.roles where id = $1',
+      [one],
+    )
+    expect(rows).toEqual([
+      { venue_id: null, name: 'Staff', permissions: [...shippedRole('staff').permissions] },
+    ])
 
     await world.owner.query(
-      `update restro.roles set permissions = '{}', edited_at = now() where venue_id = $1 and kind = 'staff'`,
-      [world.venueId],
+      `insert into restro.roles
+         (id, tenant_id, venue_id, name, permissions, kind, catalogue_seen, source, actor, job_id)
+       values ('rl_keptapart', $1, $2, 'Staff (Club)', '{}', 'staff', 1, 'restro', 'system', 'test')`,
+      [world.tenantId, world.venueId],
     )
-    await make()
-    const after = await ofVenue()
-    expect(after).toHaveLength(3)
-    expect(after[1]?.permissions).toEqual([])
+    expect(await staffHere()).toBe('rl_keptapart')
   })
 })

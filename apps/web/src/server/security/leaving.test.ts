@@ -654,6 +654,7 @@ describe.skipIf(!hasDatabase)(
         accountId: userId,
         telegramGroup: false,
         organizationRole: null,
+        manageable: true,
         removable: true,
       })
       expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })

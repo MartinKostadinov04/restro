@@ -152,6 +152,8 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
   })
 
   it('keeps the Owner role fixed; a copy is the venue own role', async () => {
+    // Nothing has needed the venue's Owner role yet: naming it makes it.
+    await accepted({ type: 'role.copy', fromRoleId: 'owner', name: 'Partner' })
     const settings = await readStaffSettings(world.app, {
       tenantId: world.tenantId,
       venueId: world.venueId,
@@ -165,9 +167,6 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     expect(
       await run({ type: 'role.update', roleId: rl(ownerRole?.id), permissions: ['sold_out'] }),
     ).toMatchObject({ code: 'role_read_only' })
-    expect(await run({ type: 'role.reset', roleId: 'owner' })).toMatchObject({
-      code: 'role_read_only',
-    })
     expect(await run({ type: 'role.archive', roleId: rl(ownerRole?.id) })).toMatchObject({
       code: 'role_read_only',
     })
@@ -220,8 +219,8 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
   const editedInRow = async (kind: string) => {
     const { rows } = await world.owner.query<{ edited: boolean }>(
       `select edited_at is not null as edited from restro.roles
-        where venue_id = $1 and kind = $2 and archived_at is null`,
-      [world.venueId, kind],
+        where tenant_id = $1 and venue_id is null and kind = $2 and archived_at is null`,
+      [world.tenantId, kind],
     )
     return rows[0]?.edited
   }
@@ -264,7 +263,14 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     const entry = (await logOf('role.changed')).at(-1)
     expect(entry).toMatchObject({ retention: 'record' })
     expect(entry?.details).toMatchObject({ holdsCount: without.length, removed: 'alerts.answer' })
-    expect(String(entry?.details.holds)).toContain('tables.open_close')
+    // A long list goes on in `heldBefore2` and so on.
+    const list = (key: string) =>
+      Object.entries(entry?.details ?? {}).flatMap(([name, value]) =>
+        name.replace(/\d+$/, '') === key ? String(value).split(',') : [],
+      )
+    expect(list('heldAfter')).toContain('tonight.table_open')
+    expect(list('heldBefore')).toContain('calls.answer')
+    expect(list('heldAfter')).not.toContain('calls.answer')
 
     // Reset puts back exactly what Restro ships, and the role follows the table again.
     await accepted({ type: 'role.reset', roleId: 'staff' })
@@ -294,8 +300,10 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
       catalogueSeen: number
     }>(
       `select kind, permissions, edited_at as "editedAt", catalogue_seen as "catalogueSeen"
-         from restro.roles where venue_id = $1 and kind in ('manager', 'staff') order by kind`,
-      [world.venueId],
+         from restro.roles
+        where tenant_id = $1 and venue_id is null and archived_at is null
+          and kind in ('manager', 'staff') order by kind`,
+      [world.tenantId],
     )
     const [manager, staff] = rows
     if (manager === undefined || staff === undefined) throw new Error('a role is missing')

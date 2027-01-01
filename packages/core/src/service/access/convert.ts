@@ -55,13 +55,27 @@ function withEveryPart(
   })
 }
 
-/** Kinds of role that hold every old permission, `settings.codes` too, which turned into nothing. */
-const HOLDS_EVERY_OLD_ONE: readonly (string | null)[] = ['owner', 'admin', 'venue_owner']
+/**
+ * What one role of today's holds of the old permissions. The Owner role is fixed and holds every one.
+ * The Admin and a venue's own Owner role hold what their row says. `settings.codes` was theirs alone
+ * and turned into nothing, so it goes with a row that still has all the others.
+ */
+function oldPermissionsOfKind(kind: string | null, keys: readonly string[]): Permission[] {
+  if (kind === 'owner') return [...PERMISSIONS]
+  const held = oldPermissionsOfRole(keys)
+  if (kind !== 'admin' && kind !== 'venue_owner') return held
+  return PERMISSIONS.every((old) => old === 'settings.codes' || held.includes(old))
+    ? [...PERMISSIONS]
+    : held
+}
 
 /** Today's permissions of these roles together, all held at one place. */
 export function oldPermissionsOfRoles(
   roles: readonly { readonly kind: string | null; readonly keys?: readonly string[] }[],
 ): Permission[] {
-  if (roles.some(({ kind }) => HOLDS_EVERY_OLD_ONE.includes(kind))) return [...PERMISSIONS]
-  return oldPermissionsOfRole(roles.flatMap(({ keys }) => keys ?? []))
+  const together = new Set([
+    ...oldPermissionsOfRole(roles.flatMap(({ keys }) => keys ?? [])),
+    ...roles.flatMap(({ kind, keys }) => oldPermissionsOfKind(kind, keys ?? [])),
+  ])
+  return PERMISSIONS.filter((old) => together.has(old))
 }

@@ -1,10 +1,10 @@
-// The roles Restro ships, made when something first needs them (D212): one Owner, Admin and Shared
-// tablet role for each organisation, and one Owner, Manager and Staff role for each venue while
-// their settings page still edits one venue at a time (the permissions plan, step 8).
+// The roles Restro ships, made when something first needs them (D212): one Owner, Admin, Manager,
+// Staff and Shared tablet role for each organisation, and one Owner role for each venue. A venue that
+// had changed its Staff or Manager role before they were joined keeps its own (#1278).
 
 import { roles } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 
 import { PERMISSION_LIST_VERSION, type ShippedRole, shippedRole } from '../access'
 import { newId } from '../ids'
@@ -51,7 +51,7 @@ function valuesOf(writer: Writer, kind: ShippedRole) {
  */
 export async function organizationRoleOf(
   writer: Writer,
-  kind: 'owner' | 'admin' | 'shared_tablet',
+  kind: Exclude<ShippedRole, 'venue_owner'>,
   logToOrganization: (entry: LogEntryInput) => Promise<unknown>,
 ): Promise<string> {
   const find = async () => {
@@ -59,7 +59,12 @@ export async function organizationRoleOf(
       .select({ id: roles.id })
       .from(roles)
       .where(
-        and(eq(roles.tenantId, writer.tenantId), eq(roles.kind, kind), isNull(roles.archivedAt)),
+        and(
+          eq(roles.tenantId, writer.tenantId),
+          eq(roles.kind, kind),
+          isNull(roles.venueId),
+          isNull(roles.archivedAt),
+        ),
       )
     return role?.id
   }
@@ -86,29 +91,51 @@ export async function organizationRoleOf(
 /** The longest part of a venue's name the Owner role of one venue carries. */
 const VENUE_NAME_IN_ROLE = 100
 
-/** Makes the venue's missing default roles; two writers at once meet on the unique index. */
-export async function makeVenueRoles(
+/** The id of the role "Owner" of one venue, made if it has none; two writers meet on the index. */
+async function venueOwnerRoleOf(
   writer: Writer,
   venue: { readonly id: string; readonly name: string },
-): Promise<void> {
-  const kinds = Object.values(SHIPPED_KIND)
-  const there = await writer.tx
-    .select({ kind: roles.kind })
-    .from(roles)
-    .where(and(eq(roles.venueId, venue.id), inArray(roles.kind, kinds), isNull(roles.archivedAt)))
-  const missing = kinds.filter((kind) => !there.some((role) => role.kind === kind))
-  if (missing.length === 0) return
-  const nameOf = (kind: ShippedRole, name: string) =>
-    kind === 'venue_owner'
-      ? `${name} (${venue.name.trim().slice(0, VENUE_NAME_IN_ROLE).trim()})`
-      : name
+): Promise<string> {
+  const find = async () => (await ownRoleOf(writer, 'venue_owner', venue.id)) ?? null
+  const there = await find()
+  if (there !== null) return there
+  const values = valuesOf(writer, 'venue_owner')
+  const name = `${values.name} (${venue.name.trim().slice(0, VENUE_NAME_IN_ROLE).trim()})`
   await writer.tx
     .insert(roles)
-    .values(
-      missing.map((kind) => {
-        const values = valuesOf(writer, kind)
-        return { ...values, venueId: venue.id, name: nameOf(kind, values.name) }
-      }),
-    )
+    .values({ ...values, venueId: venue.id, name })
     .onConflictDoNothing()
+  const made = await find()
+  if (made === null) throw new Error('the venue’s Owner role was neither made nor found')
+  return made
+}
+
+/** A venue's own role of this kind, if it has one. */
+async function ownRoleOf(
+  writer: Writer,
+  kind: ShippedRole,
+  venueId: string,
+): Promise<string | undefined> {
+  const [role] = await writer.tx
+    .select({ id: roles.id })
+    .from(roles)
+    .where(and(eq(roles.venueId, venueId), eq(roles.kind, kind), isNull(roles.archivedAt)))
+  return role?.id
+}
+
+/**
+ * The role a default name means at this venue, made if nothing has needed it yet: the venue's own,
+ * which for Staff and Manager is one it had changed before they were joined, or the organisation's.
+ */
+export async function defaultRoleOf(
+  writer: Writer,
+  name: DefaultRoleKind,
+  venue: { readonly id: string; readonly name: string },
+  logToOrganization: (entry: LogEntryInput) => Promise<unknown>,
+): Promise<string> {
+  if (name === 'owner') return venueOwnerRoleOf(writer, venue)
+  return (
+    (await ownRoleOf(writer, name, venue.id)) ??
+    (await organizationRoleOf(writer, name, logToOrganization))
+  )
 }

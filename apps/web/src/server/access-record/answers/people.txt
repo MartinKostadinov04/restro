@@ -117,7 +117,7 @@ own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team, Restro's team as member | own_session_required
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
-one old permission | night.view | ok
+one old permission | night.view | permission_not_held
 one old permission | night.view_full | staff_account_required
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
@@ -126,7 +126,7 @@ every module off | owner | staff_account_required
 every module off | DJ | permission_denied
 every module off | staff | ok
 every module off | marked | pin_required
-ordering off | staff without reservations.tonight | ok
+ordering off | staff without reservations.tonight | permission_not_held
 
 ## newPinAction
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
