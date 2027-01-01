@@ -1432,13 +1432,19 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     it('two runs at once enter the sent order once (#113)', async () => {
       const id = await held()
       fault({ on: 'addRows', fault: { kind: 'landsThenHangs' } })
+      // One worker's two runs share its budgets at the POS.
+      const shared = deps()
       const run = () =>
-        preparePayment(env(), target(id), deps()).catch((error: unknown) => {
+        preparePayment(env(), target(id), shared).catch((error: unknown) => {
           if (!(error instanceof PaymentStepRetry)) throw error
         })
       await Promise.all([run(), run()])
       expect(calls('addRows')).toBe(1)
-      expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+      expect(await drive(id)).toMatchObject({
+        state: 'captured',
+        reason: null,
+        captured_minor: '2200',
+      })
       expect(calls('addRows')).toBe(1)
     })
 
@@ -1649,8 +1655,10 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     it('two runs at once end it once', async () => {
       const id = await held()
       posChargesNow(NEW_PRICE)
+      // One worker's two runs share its budgets at the POS.
+      const shared = deps()
       const run = () =>
-        preparePayment(env(), target(id), deps()).catch((error: unknown) => {
+        preparePayment(env(), target(id), shared).catch((error: unknown) => {
           if (!(error instanceof PaymentStepRetry)) throw error
         })
       await Promise.all([run(), run()])

@@ -208,11 +208,16 @@ describe.skipIf(!hasDatabase)(
         }
       },
     })
+    /**
+     * The login's budget, one for every run, as the worker's `SHARED_BUDGETS`. With one each, two
+     * runs at once called the till more often than its login may, and it answered a move "busy".
+     */
+    const loginBudgets = simBudgets(simClock)
     const deps = (): PaymentJobDeps => ({
       sim: policy,
       billIdKey: KEY,
       providers: new Map([[SIM_PAY_KIND, watched]]),
-      budgets: simBudgets(simClock),
+      budgets: loginBudgets,
       connectorFor,
       timings: TIMINGS,
       sleep: async (ms) => {
@@ -828,7 +833,11 @@ describe.skipIf(!hasDatabase)(
           const [one, two] = await linesOf('1')
           const ids = [await held('1', [one as Line]), await held('1', [two as Line])]
           const rows = await Promise.all(ids.map((id) => drive(id)))
-          expect(rows.map((row) => row?.state)).toEqual(['captured', 'captured'])
+          const captured = { state: 'captured', reason: null }
+          expect(rows.map((row) => ({ state: row?.state, reason: row?.reason }))).toEqual([
+            captured,
+            captured,
+          ])
           expect(calls('closeBill')).toBe(2)
           expect(rowsOn(TABLE)).toEqual([])
           for (const id of ids) expect(await alertsOf(id)).toEqual([])
