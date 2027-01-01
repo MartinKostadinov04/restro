@@ -32,7 +32,7 @@ export function PayingPayFirstCard({
   const locale = useLocale()
   const group = useId()
   const { pending, run } = runner
-  const can = view.canConnect
+  const can = view.canPayFirst
   const venueId = view.venueId
   // What the controls show: the choice at once, before the server answers. It follows the saved
   // value when that changes (this save, an Undo, another owner) and returns to it if a save fails.

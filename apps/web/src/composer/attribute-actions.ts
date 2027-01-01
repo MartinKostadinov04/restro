@@ -32,6 +32,7 @@ const MoveAttributeInput = z.strictObject({
 /** What a writer's refusal means to the person. */
 function answer(result: AttributeWriteResult): ActionResult {
   if (result.ok) return { ok: true }
+  if (result.error === 'name_taken') return { ok: false, error: 'attribute_name_taken' }
   const gone = result.error === 'unknown_venue' || result.error === 'unknown_attribute'
   return { ok: false, error: gone ? 'not_found' : 'invalid' }
 }

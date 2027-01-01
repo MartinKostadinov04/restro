@@ -195,3 +195,12 @@ describe('which entry is open', () => {
     expect(openFor(pathname)).toEqual(open)
   })
 })
+
+describe('Publish and Versioning', () => {
+  it('are listed only for somebody who sees publishing', () => {
+    const listed = (versions: boolean) =>
+      settingsSectionsOf(true, { ...NO_SETTINGS_RIGHTS, versions }, 'venue')
+    expect(listed(true)).toEqual(['general', 'publish', 'versioning'])
+    expect(listed(false)).toEqual(['general'])
+  })
+})

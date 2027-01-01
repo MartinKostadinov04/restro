@@ -9,8 +9,8 @@ import { TeamBar } from '@/components/admin/team-bar'
 import { VenueBottomBar } from '@/components/admin/venue-bottom-bar'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { reservationsOfferedAt } from '@/server/reservations/load'
-import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
+import { organizationKeysShown } from '@/server/settings/rights'
 import { tabletOfSignIn } from '@/server/staff/facts'
 import { staffLandingVenue } from '@/server/tonight/landing'
 import { opensOrganizationSettings, venueScreensOf } from '@/server/venue-screen-rules'
@@ -102,8 +102,8 @@ export default async function AdminLayout({ children }: { children: ReactNode })
             organizations={organizations.map(({ id, name }) => ({ id, name }))}
             activeOrganizationId={organization.id}
             restroTeam={restroTeam}
-            // Owners and admins add venues (the action checks the role again).
-            canCreateVenue={canManageIntegration(organization.role)}
+            // The button to add a venue, for its own permission (the action asks it again).
+            canCreateVenue={(await organizationKeysShown(['venues.create'])).length > 0}
             staffOnly={staffOnly}
             organizationSettings={organizationSettings}
             user={{ name: user.name, email: user.email }}

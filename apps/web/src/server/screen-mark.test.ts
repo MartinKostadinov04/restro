@@ -131,6 +131,8 @@ describe.skipIf(!hasDatabase)('a Tonight poll when nothing changed (as restro_ap
         venue,
         email: 'owner@example.test',
         canUnlinkPerson: true,
+        canRecipients: true,
+        canTelegram: true,
       }),
     )
     const read = new Set(
@@ -155,6 +157,8 @@ describe.skipIf(!hasDatabase)('a Tonight poll when nothing changed (as restro_ap
         venue,
         email: 'owner@example.test',
         canUnlinkPerson: true,
+        canRecipients: true,
+        canTelegram: true,
       })
     expect(await load()).toMatchObject({ recipientIds: [], telegram: { state: 'none' } })
     await owner.query(

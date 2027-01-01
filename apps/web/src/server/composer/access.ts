@@ -14,6 +14,7 @@ import type { MenuKey } from '@/lib/held'
 
 import { getPool } from '../db'
 import { heldAt } from '../held-keys'
+import type { ConnectionsProof } from '../integration/service'
 import type { SignInAt } from '../menu-authority'
 import { requireTenant } from '../session'
 import { type SignIn, signedInActor } from '../staff/acting'
@@ -28,10 +29,10 @@ export interface MenuReads {
 
 const MENU_KEYS = PERMISSION_KEYS.filter((key): key is MenuKey => key.startsWith('menu.'))
 
-async function standingOf(signIn: SignIn): Promise<Standing> {
+async function standingOf(signIn: SignIn, signedInAt?: Date): Promise<Standing> {
   const { tenantId } = signIn
   const [actor, facts] = await Promise.all([signedInActor(signIn), factsOfSignIn(signIn)])
-  return readStanding(getPool(), { tenantId, actor, facts })
+  return readStanding(getPool(), { tenantId, actor, facts, signedInAt })
 }
 
 const accessOf = async (signIn: SignIn): Promise<Access> => (await standingOf(signIn)).access
@@ -63,10 +64,14 @@ export const menuToShow = cache(async (venueId: string): Promise<Can<'menu.see'>
   return see ?? notFound()
 })
 
+async function standingOfTenant(signedInAt?: Date): Promise<Standing> {
+  const { organization, user, sessionId, facts } = await requireTenant()
+  return standingOf({ tenantId: organization.id, userId: user.id, sessionId, facts }, signedInAt)
+}
+
 /** Where the signed-in person stands in the organisation, for what a page draws. */
 export async function standingToShow(): Promise<Standing> {
-  const { organization, user, sessionId, facts } = await requireTenant()
-  return standingOf({ tenantId: organization.id, userId: user.id, sessionId, facts })
+  return standingOfTenant()
 }
 
 /** Their rights alone, for a check that gives a proof. */
@@ -114,16 +119,20 @@ export const organizationToShow = cache(
 )
 
 /** As `menuToShow`, for the organisation's POS connections. */
-export const connectionsToShow = cache(
-  async (): Promise<Can<'pos.edit'> | Can<'venue_pos.see'>> => {
-    const access = await accessToShow()
-    return (
-      access.check('pos.edit', { venueId: null }) ??
-      (await atSomeVenue(access, 'venue_pos.see')) ??
-      notFound()
-    )
-  },
-)
+export const connectionsToShow = cache(async (): Promise<ConnectionsProof> => {
+  const access = await accessToShow()
+  // Connecting and removing ask for a fresh sign-in to act, not to look: the page's proof is taken
+  // as if it were fresh, and each action asks again.
+  const looking = (await standingOfTenant(new Date())).access
+  return (
+    access.check('pos.edit', { venueId: null }) ??
+    looking.check('pos.connect', { venueId: null }) ??
+    looking.check('pos.remove', { venueId: null }) ??
+    access.check('pos.sync_all', { venueId: null }) ??
+    (await atSomeVenue(access, 'venue_pos.see')) ??
+    notFound()
+  )
+})
 
 /** As `menuToShow`, for the POS a venue's menu comes from. */
 export const venuePosToShow = cache(

@@ -5,11 +5,12 @@
 import { ADMIN_URL_TTL_SECONDS, type AssetStore } from '@restro/assets'
 import {
   type Actor,
+  ALLERGENS,
   type AssetId,
   assetVariantFile,
   type Can,
+  DIETARY_LABELS,
   type FillListName,
-  fillColumnNeeds,
   filledFields,
   fillKindOf,
   formatMoney,
@@ -27,11 +28,13 @@ import {
   type ResolvedSection,
   resolve,
   VENUE_MENU_TEMPLATE,
+  type VenueKey,
   venueLanguages,
 } from '@restro/core'
 import {
   type Authority,
   claimStoredAssets,
+  listTags,
   loadMenuDocument,
   loadUnplacedItems,
 } from '@restro/core/apply'
@@ -47,9 +50,12 @@ import type {
   FillListItem,
   FillListSection,
   FillRow,
+  FillSettled,
   FillStoredPicture,
+  FillTag,
   FillTextKey,
 } from '@/fill/rows'
+import { ALLERGEN_NAMES, BETWEEN_WORDS, DIETARY_NAMES, type MayFill, mayFill } from '@/fill/words'
 import { CDN_BASE } from '@/guest/cdn'
 import { menuInUse } from '../composer/menu'
 import { type LayerView, layerView, loadedValues } from '../item-sheet/layers'
@@ -100,6 +106,8 @@ export interface FillMenu {
   readonly items: readonly FillMenuItem[]
   /** Every section once, in the menu's order, each before those inside it. */
   readonly menuSections: readonly FillMenuSection[]
+  /** The venue's tags in their order, the archived ones too. */
+  readonly tags: readonly FillTag[]
   /** The stored values of each item and section. */
   readonly valuesOf: ReadonlyMap<string, MenuDocument['values']>
 }
@@ -124,9 +132,10 @@ export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
   if (!venue) return null
   const menuId = await menuInUse(see, scope.menuId, pool)
   if (menuId === null) return null
-  const [placed, unplaced] = await Promise.all([
+  const [placed, unplaced, tags] = await Promise.all([
     loadMenuDocument(pool, tenantId, menuId),
     loadUnplacedItems(pool, tenantId, menuId),
+    listTags(pool, see, { includeArchived: true }),
   ])
   const doc = mergeDocumentParts(placed, unplaced)
   const venueScope = `venue:${venueId}` as const
@@ -197,7 +206,20 @@ export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
     .filter((item) => !sectionsOf.has(item.id))
     .map(itemOf)
     .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', localeToBcp47(main)))
-  return { doc, venueScope, languages, items: [...shown, ...loose], menuSections, valuesOf }
+  return {
+    doc,
+    venueScope,
+    languages,
+    items: [...shown, ...loose],
+    menuSections,
+    tags: tags.map(({ id, label, archived }) => ({
+      id,
+      name: pickLocalized(label, main) ?? '',
+      names: Object.values(textsOf({ value: label })),
+      archived,
+    })),
+    valuesOf,
+  }
 }
 
 const fillTextKey = <P extends 'menu_name' | 'description' | 'alt' | 'section_name'>(
@@ -216,6 +238,33 @@ function textCells(
       isLocale(locale) && languages.includes(locale) ? [[fillTextKey(prefix, locale), one]] : [],
     ),
   )
+}
+
+/** The allergens, and the labels with the tags, of an item, as the upload reads them back. */
+function wordCells(menu: FillMenu, fields: ResolvedItem['fields']): FillRow {
+  const [main = 'bg_BG'] = menu.languages
+  const language = main === 'bg_BG' ? 'bg' : 'en'
+  const held = (key: string) => (fields[key]?.value ?? []) as readonly string[]
+  const [allergens, dietary, tags] = [held('allergens'), held('dietary'), held('tags')]
+  const print = (key: 'allergens' | 'labels', words: readonly string[]): FillRow =>
+    words.length === 0 ? {} : { [key]: words.join(BETWEEN_WORDS) }
+  return {
+    ...print(
+      'allergens',
+      ALLERGENS.filter((one) => allergens.includes(one)).map(
+        (one) => ALLERGEN_NAMES[language][one],
+      ),
+    ),
+    ...print('labels', [
+      ...DIETARY_LABELS.filter((one) => dietary.includes(one)).map(
+        (one) => DIETARY_NAMES[language][one],
+      ),
+      // An archived tag stays on the item, and a file does not name it.
+      ...menu.tags.flatMap(({ id, name, archived }) =>
+        !archived && tags.includes(id) ? [name] : [],
+      ),
+    ]),
+  }
 }
 
 /** The list of the menu, as the file prints it; `withPictures` adds the pictures' addresses. */
@@ -239,6 +288,7 @@ export function fillListOf(menu: FillMenu): FillList {
         ...(typeof abv === 'number' ? { abv: percentText(abv, main) } : {}),
         ...textCells('description', textsOf(fields.description), languages),
         ...(portion ? { portion: portionText(portion) } : {}),
+        ...wordCells(menu, fields),
         ...textCells('alt', picture?.alt ?? {}, languages),
         picture_now: Boolean(picture),
         names,
@@ -254,6 +304,7 @@ export function fillListOf(menu: FillMenu): FillList {
         names,
       }),
     ),
+    tags: menu.tags,
   }
 }
 
@@ -374,18 +425,17 @@ export interface FillRowInput {
   /** The item the person chose for the row. */
   readonly itemId?: string | undefined
   readonly asset?: AssetId | 'pending' | undefined
+  /** What the person said the words of its allergens mean that Restro doesn't know. */
+  readonly settled?: readonly FillSettled[]
   /** "Also replace what is already there", for this row. */
   readonly replace: boolean
 }
 
-/** Whether the person may fill in this column of a file at the venue (D220). */
-export type MayFill = (column: FillKey) => boolean
+export type { MayFill } from '@/fill/words'
 
-/** As core asks it of the write itself: filling in, and what the same change asks by hand. */
-export const mayFillOf =
-  (holds: (key: ReturnType<typeof fillColumnNeeds>[number]) => boolean, menu: FillMenu): MayFill =>
-  (column) =>
-    fillColumnNeeds(column, menu.languages[0] ?? 'bg_BG').every(holds)
+/** What the person may fill in at the venue of this menu (D220). */
+export const mayFillOf = (holds: (key: VenueKey) => boolean, menu: FillMenu): MayFill =>
+  mayFill(holds, menu.languages[0] ?? 'bg_BG')
 
 /** A row without the cells the person may not fill in, and which those were. */
 export function allowedCells(
@@ -420,7 +470,7 @@ export function previewRows(
   rows: readonly FillRowInput[],
   may: MayFill,
 ): FillRowPreview[] {
-  return rows.map(({ cells: given, itemId: chosen, asset = null, replace }) => {
+  return rows.map(({ cells: given, itemId: chosen, asset = null, replace, settled = [] }) => {
     const match = itemOfRow(menu, { cells: given, itemId: chosen })
     if (match.kind === 'left_out') return match
     const { itemId } = match
@@ -430,8 +480,8 @@ export function previewRows(
     const doc = { ...menu.doc, values: menu.valuesOf.get(itemId) ?? [] }
     const item = menu.items.find((candidate) => candidate.id === itemId)
     const section = menu.menuSections.find((candidate) => candidate.id === itemId)
-    const { languages, venueScope } = menu
-    const options = { languages, replace, asset }
+    const { languages, venueScope, tags } = menu
+    const options = { languages, replace, asset, settled, tags, may }
     return {
       ...match,
       item: { name: item?.name ?? section?.name, section: item?.section },

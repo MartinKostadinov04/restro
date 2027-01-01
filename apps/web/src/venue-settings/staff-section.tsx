@@ -2,6 +2,7 @@
 // shared devices as the signed-in account and hands the panel plain data. Nothing here writes; the
 // writes are the server actions in server/settings/staff-actions.ts, which the service write path
 // checks again.
+import { shippedRole } from '@restro/core'
 import type { Venue } from '@restro/db'
 import { getTranslations } from 'next-intl/server'
 
@@ -41,10 +42,17 @@ export async function StaffSection({
     mayMovePinFall,
   })
   if (view === null) return <SectionFailed what="staff" />
-  // The three default roles are stored under English names; the screen words them itself.
+  // The shipped roles are stored under English names; the screen words them itself.
   const t = await getTranslations('ownerSettings')
-  const named = (name: string, kind: string | null) =>
-    kind === 'staff' || kind === 'manager' || kind === 'owner' ? t(`sf_role_default.${kind}`) : name
+  const named = (name: string, kind: string | null) => {
+    if (kind === 'shared_tablet') {
+      // One the venue renamed keeps the venue's own name.
+      return name === shippedRole(kind).name ? t(`sf_role_default.${kind}`) : name
+    }
+    return kind === 'staff' || kind === 'manager' || kind === 'owner'
+      ? t(`sf_role_default.${kind}`)
+      : name
+  }
   const roles = view.roles.map((role) => ({ ...role, name: named(role.name, role.defaultKind) }))
   const tabletRole = <Role extends { readonly name: string; readonly kind: string | null }>(
     role: Role,

@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { useTillLabel } from '@/fields/till-label'
+import { canOf } from '@/lib/held'
 import type { HallView, TableRowView, TablesView, TableTagView } from '@/server/tables/view'
 import { PaymentLooks } from '@/service/payment-look'
 
@@ -108,6 +109,7 @@ export function TableManager({ view }: { view: TablesView }) {
   const run = useTableTags({ venueId: view.venueId, email: tags?.email ?? '', source })
   const [removing, setRemoving] = useState(false)
   if (tags === null) return null
+  const can = canOf(view.held)
   const bars = groupByBar(view.halls)
   const allEntries = bars.flatMap((bar) => bar.entries)
   const gone = tags.goneIds
@@ -120,7 +122,7 @@ export function TableManager({ view }: { view: TablesView }) {
           <AlertDescription className="min-w-0 flex-1 basis-64 break-words text-foreground">
             {t('gone.line', { count: gone.length, source })}
           </AlertDescription>
-          {tags.canTag ? (
+          {can('tables.pos_tables') ? (
             <Button
               type="button"
               variant="outline"
@@ -167,7 +169,7 @@ export function TableManager({ view }: { view: TablesView }) {
                 index={index}
                 count={view.halls.length}
                 venueId={view.venueId}
-                canManage={view.canManage}
+                can={can}
                 fromTill
                 menus={view.menus}
                 areas={view.halls.map((other) => ({
@@ -201,7 +203,7 @@ function BarSection({
   allEntries: readonly Entry[]
 }) {
   const t = useTranslations('tables')
-  const canTag = view.tags?.canTag === true
+  const canTag = canOf(view.held)('tables.payment_table')
   const guests = bar.entries.filter((entry) => entry.row.tag === 'guest')
   const unassigned = bar.entries.filter((entry) => entry.row.tag === 'not_assigned')
   const payments = bar.entries.filter((entry) => entry.row.tag === 'payment')
@@ -481,7 +483,8 @@ function GuestCard({
   const t = useTranslations('tables')
   const name = useTableName()
   const source = useTillLabel()
-  const canTag = view.tags?.canTag === true
+  const can = canOf(view.held)
+  const canTag = can('tables.payment_table')
   const [leaving, setLeaving] = useState<TableTagView | null>(null)
   const [changing, setChanging] = useState(false)
   const { clearNow, onRowClick } = useClearNew(row, canTag, run.clearNew)
@@ -490,7 +493,7 @@ function GuestCard({
     <TableCard
       row={row}
       venueId={view.venueId}
-      canManage={view.canManage}
+      can={can}
       fromTill
       areaPublic={hall.isPublic}
       payment={null}
@@ -515,7 +518,7 @@ function GuestCard({
                 onChoose={(tag) => setLeaving(tag)}
                 onSame={clearNow}
               />
-              {canTag ? (
+              {can('tables.pos_tables') ? (
                 <Button
                   type="button"
                   variant="outline"

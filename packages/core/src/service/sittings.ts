@@ -41,6 +41,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm
 
 import { setPaymentTableIn, setTableTagIn } from '../apply/tables'
 import { newId } from '../ids'
+import { readModules } from '../modules'
 import { type OutsideHours, outsideHours, outsideOpeningHolds } from '../service-hours'
 import type { ServiceTx } from './definition'
 import { TABLE_VANISHED_CAUSE } from './floor-pause'
@@ -790,8 +791,9 @@ export async function markPaymentTable(
  * (a `record` Log entry when the tag changed). To Guest issues the table's first code; leaving
  * Guest retires it, and is refused `table_open` while the table is open for phones (as tagging a
  * table Payment is). Leaving Payment is refused `payment_table_busy` while a payment holds the
- * table. The same tag again only clears the New badge. The answer names the files of a retired
- * code, for the caller's token job.
+ * table. The same tag again only clears the New badge. Payment is ordering's, as the payment mark
+ * is: refused `module_off` while the venue has Ordering off, where the other two tags stay (D155).
+ * The answer names the files of a retired code, for the caller's token job.
  */
 export async function setTableTag(
   stx: ServiceTx,
@@ -799,6 +801,9 @@ export async function setTableTag(
 ): Promise<ServiceResult> {
   if (stx.sealPublicKey === null) {
     throw new Error('table.set_tag needs the worker’s public seal key')
+  }
+  if (command.tag === 'payment' && !readModules(stx.venue.settings).ordering) {
+    return refused(null, 'module_off')
   }
   // Taking a table out of Payment waits at its lease first, as the unmark does, before it holds
   // the table row a claim's foreign key wants (`lock-order.ts`). Only a table that is Payment now

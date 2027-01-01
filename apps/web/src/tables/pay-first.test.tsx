@@ -4,18 +4,18 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { savePayFirstAction } from '@/server/settings/paying-actions'
+import { saveTablePayFirstAction } from '@/server/settings/paying-actions'
 import type { PayFirstShown, TablesView } from '@/server/tables/view'
 import { renderOpen as renderWithIntl } from './open-folds'
 
 import { TablesPanel } from './tables-panel'
-import { VENUE_ID, view } from './test-view'
+import { allBut, VENUE_ID, view } from './test-view'
 
 // Pay first in the Table manager (#217; plan: #201 comment, part B; #1138): one row under the menu
 // picker of each area header, and the same Select on each Guest table's card. The Select saves at
 // once with Undo and returns to the saved value when the save fails; a person without
 // `settings.payment_tables` gets no Select; none at a payment table or where pay first can't take effect.
-vi.mock('@/server/settings/paying-actions', () => ({ savePayFirstAction: vi.fn() }))
+vi.mock('@/server/settings/paying-actions', () => ({ saveTablePayFirstAction: vi.fn() }))
 vi.mock('@/server/tables/actions', () => ({
   createAllCodesAction: vi.fn(),
   issueCodeAction: vi.fn(),
@@ -67,7 +67,8 @@ function payFirstView(
   const base = view()
   return {
     ...base,
-    payFirst: { canSet: options.canSet ?? true, email: 'owner@club.test' },
+    held: options.canSet === false ? allBut('tables.pay_first') : base.held,
+    payFirst: { email: 'owner@club.test' },
     halls: base.halls.map((hall) =>
       hall.id !== TERRACE
         ? hall
@@ -117,8 +118,8 @@ async function choose(user: ReturnType<typeof userEvent.setup>, row: HTMLElement
 }
 
 beforeEach(() => {
-  vi.mocked(savePayFirstAction).mockReset()
-  vi.mocked(savePayFirstAction).mockResolvedValue(OK)
+  vi.mocked(saveTablePayFirstAction).mockReset()
+  vi.mocked(saveTablePayFirstAction).mockResolvedValue(OK)
   vi.mocked(toast.success).mockReset()
   vi.mocked(toast.error).mockReset()
 })
@@ -205,7 +206,7 @@ describe('pay first in the Table manager', () => {
     ])
     await user.click(screen.getByRole('option', { name: 'Off, everything on the bill' }))
     await waitFor(() =>
-      expect(savePayFirstAction).toHaveBeenCalledWith({
+      expect(saveTablePayFirstAction).toHaveBeenCalledWith({
         venueId: VENUE_ID,
         change: { table: TABLE, value: false },
       }),
@@ -221,7 +222,7 @@ describe('pay first in the Table manager', () => {
     expect(undo.label).toBe('Undo')
     undo.onClick()
     await waitFor(() =>
-      expect(savePayFirstAction).toHaveBeenLastCalledWith({
+      expect(saveTablePayFirstAction).toHaveBeenLastCalledWith({
         venueId: VENUE_ID,
         change: { table: TABLE, value: null },
       }),
@@ -235,7 +236,7 @@ describe('pay first in the Table manager', () => {
     )
     await choose(user, areaRow(TERRACE), 'On, guests pay when they order')
     await waitFor(() =>
-      expect(savePayFirstAction).toHaveBeenCalledWith({
+      expect(saveTablePayFirstAction).toHaveBeenCalledWith({
         venueId: VENUE_ID,
         change: { group: TERRACE, value: true },
       }),
@@ -244,7 +245,7 @@ describe('pay first in the Table manager', () => {
     const [, options] = vi.mocked(toast.success).mock.calls[0] ?? []
     ;(options as unknown as { action: { onClick: () => void } }).action.onClick()
     await waitFor(() =>
-      expect(savePayFirstAction).toHaveBeenLastCalledWith({
+      expect(saveTablePayFirstAction).toHaveBeenLastCalledWith({
         venueId: VENUE_ID,
         change: { group: TERRACE, value: false },
       }),
@@ -252,7 +253,7 @@ describe('pay first in the Table manager', () => {
   })
 
   it('returns to the saved value and names the problem when a save is refused', async () => {
-    vi.mocked(savePayFirstAction).mockResolvedValue({ ok: false, error: 'failed' })
+    vi.mocked(saveTablePayFirstAction).mockResolvedValue({ ok: false, error: 'failed' })
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={payFirstView()} />)
     const row = cardRow(cardOf(TABLE))
@@ -270,7 +271,7 @@ describe('pay first in the Table manager', () => {
   })
 
   it('says a table deleted meanwhile is gone', async () => {
-    vi.mocked(savePayFirstAction).mockResolvedValue({ ok: false, error: 'table_missing' })
+    vi.mocked(saveTablePayFirstAction).mockResolvedValue({ ok: false, error: 'table_missing' })
     const user = userEvent.setup({ delay: null })
     renderWithIntl(<TablesPanel view={payFirstView()} />)
     const row = cardRow(cardOf(TABLE))
@@ -288,7 +289,7 @@ describe('pay first in the Table manager', () => {
     )
     const row = cardRow(cardOf(TABLE))
     await choose(user, row, 'On, guests pay when they order')
-    expect(savePayFirstAction).not.toHaveBeenCalled()
+    expect(saveTablePayFirstAction).not.toHaveBeenCalled()
   })
 
   it('gives a person without the right no Select, the area line as text, and the card line', async () => {

@@ -6,7 +6,7 @@ import { connectionsToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { serverEnv } from '@/server/env'
 import { loadIntegrationsView } from '@/server/integration/service'
-import { canManageIntegration } from '@/server/roles'
+import { organizationKeysShown } from '@/server/settings/rights'
 import { isRestroTeam } from '@/server/staff/acting'
 import { organizationSettingsGuard } from '@/server/venue-page-guard'
 
@@ -17,9 +17,8 @@ export async function generateMetadata() {
 
 // Settings -> Integrations (D81): the systems the organisation uses, a tab for each, and in it the
 // named connections to that system. A server component (U4): it reads the whole page in one go and
-// hands the cards plain data. Owners, admins and members with more than Staff's rights at a venue
-// open it, never a shared device (D157, `organizationSettingsGuard`); owners and admins change
-// things, the others see it read-only (the actions check the role again).
+// hands the cards plain data. Who opens it is `organizationSettingsGuard`'s (D157), never a shared
+// device; each control is drawn for its own `pos.*` permission (the actions ask it again).
 export default async function SettingsIntegrationsPage() {
   const tenant = await organizationSettingsGuard()
   const { organization } = tenant
@@ -29,11 +28,24 @@ export default async function SettingsIntegrationsPage() {
     userId: tenant.user.id,
     sessionId: tenant.sessionId,
   })
+  const held = await organizationKeysShown([
+    'pos.connect',
+    'pos.edit',
+    'pos.remove',
+    'pos.sync_all',
+  ])
+  const may = {
+    connect: held.includes('pos.connect'),
+    edit: held.includes('pos.edit'),
+    remove: held.includes('pos.remove'),
+    syncAll: held.includes('pos.sync_all'),
+  }
   const view = await loadIntegrationsView(
     {
       pool: getPool(),
       tenantId: organization.id,
-      canManage: canManageIntegration(organization.role),
+      canManage: may.edit,
+      may,
       operator,
     },
     await connectionsToShow(),

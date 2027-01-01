@@ -48,7 +48,7 @@ vi.mock('@/server/tables/actions', () => ({
   setMenuRouteAction: vi.fn(),
   revealCodesAction: vi.fn(),
 }))
-vi.mock('@/server/settings/paying-actions', () => ({ savePayFirstAction: vi.fn() }))
+vi.mock('@/server/settings/paying-actions', () => ({ saveTablePayFirstAction: vi.fn() }))
 vi.mock('@/lib/auth-client', () => ({ authClient: { signIn: { email: vi.fn() } } }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('sonner', () => ({
@@ -496,7 +496,9 @@ describe('the Table manager at a venue made by hand', () => {
     renderWithIntl(<TablesPanel view={byHand()} />)
     await open(user, cardOf(PLAIN), 'table-menu')
     await user.click(await screen.findByTestId('create-code'))
-    await waitFor(() => expect(issueCodeAction).toHaveBeenCalledWith({ tableId: PLAIN }))
+    await waitFor(() =>
+      expect(issueCodeAction).toHaveBeenCalledWith({ venueId: VENUE_ID, tableId: PLAIN }),
+    )
     expect(toast.success).toHaveBeenCalledWith('Code created.')
   })
 
@@ -520,7 +522,9 @@ describe('the Table manager at a venue made by hand', () => {
         name: 'Make new code',
       }),
     )
-    await waitFor(() => expect(issueCodeAction).toHaveBeenCalledWith({ tableId: CODED }))
+    await waitFor(() =>
+      expect(issueCodeAction).toHaveBeenCalledWith({ venueId: VENUE_ID, tableId: CODED }),
+    )
     expect(toast.success).toHaveBeenCalledWith('New code made. The old one stopped working.')
   })
 
@@ -542,7 +546,9 @@ describe('the Table manager at a venue made by hand', () => {
         name: 'Turn off',
       }),
     )
-    await waitFor(() => expect(turnOffCodeAction).toHaveBeenCalledWith({ tableId: CODED }))
+    await waitFor(() =>
+      expect(turnOffCodeAction).toHaveBeenCalledWith({ venueId: VENUE_ID, tableId: CODED }),
+    )
     expect(toast.success).toHaveBeenCalledWith('Code turned off.')
   })
 
@@ -557,7 +563,11 @@ describe('the Table manager at a venue made by hand', () => {
     expect(box.placeholder).toBe('Same as in barsy (10)')
     await user.type(box, 'VIP corner{Enter}')
     await waitFor(() =>
-      expect(renameTableAction).toHaveBeenCalledWith({ tableId: PLAIN, label: 'VIP corner' }),
+      expect(renameTableAction).toHaveBeenCalledWith({
+        venueId: VENUE_ID,
+        tableId: PLAIN,
+        label: 'VIP corner',
+      }),
     )
     expect(toast.success).toHaveBeenCalledWith('Name saved.')
     expect(within(card).queryByTestId('table-rename')).toBeNull()
@@ -597,7 +607,11 @@ describe('the Table manager at a venue made by hand', () => {
     await user.clear(within(card).getByTestId('table-rename-input'))
     await user.keyboard('{Enter}')
     await waitFor(() =>
-      expect(renameTableAction).toHaveBeenCalledWith({ tableId: CODED, label: null }),
+      expect(renameTableAction).toHaveBeenCalledWith({
+        venueId: VENUE_ID,
+        tableId: CODED,
+        label: null,
+      }),
     )
   })
 
@@ -1015,12 +1029,12 @@ describe('a venue made by hand', () => {
     expect(await screen.findByTestId('add-table-dialog')).toBeTruthy()
   })
 
-  it('gives a member no button in the empty block', () => {
+  it('gives somebody who may add no table no button in the empty block', () => {
     const base = hand()
     renderWithIntl(
       <TablesPanel
         view={hand({
-          canManage: false,
+          held: [],
           halls: base.halls.map((h) => (h.id === AREA_TABLES ? { ...h, tables: [] } : h)),
         })}
       />,
@@ -1030,14 +1044,11 @@ describe('a venue made by hand', () => {
   })
 })
 
-describe('a member who may not manage codes', () => {
-  it('reads the areas and tables, is told the codes are for owners and admins, and gets none (S25)', () => {
-    renderWithIntl(<TablesPanel view={view({ canManage: false })} />)
+describe('somebody who may only open the tab', () => {
+  it('reads the areas and tables, is told their role does not show the codes, and gets none (S25)', () => {
+    renderWithIntl(<TablesPanel view={view({ held: [] })} />)
     expect(screen.getByTestId('tables-codes-hidden').textContent).toBe(
-      'Only owners and admins can see the codes.',
-    )
-    expect(screen.getByTestId('tables-read-only').textContent).toBe(
-      'Only owners and admins can see the codes. They also change the areas, tables and menus.',
+      "Your role doesn't include seeing the codes. Ask someone whose role does.",
     )
     for (const id of [
       'create-all',
@@ -1069,7 +1080,7 @@ describe('a member who may not manage codes', () => {
   })
 
   it('keeps the area index, which changes nothing', () => {
-    renderWithIntl(<TablesPanel view={byHand({ canManage: false })} />)
+    renderWithIntl(<TablesPanel view={byHand({ held: [] })} />)
     expect(screen.getAllByTestId('area-jump')).toHaveLength(3)
   })
 })
@@ -1103,10 +1114,10 @@ describe('in Bulgarian', () => {
     expect(screen.getByRole('navigation', { name: 'Зони' })).toBeTruthy()
   })
 
-  it('tells a member in Bulgarian that the codes are for owners and admins', () => {
-    renderWithIntl(<TablesPanel view={byHand({ canManage: false })} />, { locale: 'bg' })
+  it('says in Bulgarian that the role does not include the codes', () => {
+    renderWithIntl(<TablesPanel view={byHand({ held: [] })} />, { locale: 'bg' })
     expect(screen.getByTestId('tables-codes-hidden').textContent).toBe(
-      'Само собственици и администратори виждат кодовете.',
+      'Ролята ви не включва преглед на кодовете. Обърнете се към човек, чиято роля го позволява.',
     )
     expect(screen.getByRole('link', { name: 'Terrace, 2 маси' })).toBeTruthy()
   })
@@ -1114,7 +1125,7 @@ describe('in Bulgarian', () => {
 
 /** The terrace's first table with its own menu, and its second with its own pay first. */
 function ownChoices(options: { menu?: string; payFirst?: boolean | null } = {}): TablesView {
-  const base = byHand({ payFirst: { canSet: true, email: 'owner@example.com' } })
+  const base = byHand({ payFirst: { email: 'owner@example.com' } })
   const shown = (own: boolean | null) => ({
     own,
     applies: own ?? true,

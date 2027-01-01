@@ -9,6 +9,7 @@ import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { hasDatabase } from '../apply/test-database'
+import { MODULES_BEFORE_THE_SWITCH } from '../modules'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import { applyService, readTonight, type ServiceCommand } from './index'
@@ -40,14 +41,14 @@ describe.skipIf(!hasDatabase)('table tags (as the restro_app role)', () => {
     userId,
     sessionId: `sess-${randomUUID()}`,
   })
-  const context = (actor: ServiceActor) =>
+  const context = (actor: ServiceActor, signedInAt = new Date()) =>
     ({
       tenantId: world.tenantId,
       venueId: world.venueId,
       origin: 'staff',
       actor,
       jobId: `req-${randomUUID()}`,
-      signedInAt: new Date(),
+      signedInAt,
     }) satisfies ServiceContext
   const run = async (command: ServiceCommand, actor: ServiceActor = user(ownerId)) =>
     (await applyService(world.app, command, context(actor), { sealPublicKey: publicKey })).result
@@ -91,6 +92,27 @@ describe.skipIf(!hasDatabase)('table tags (as the restro_app role)', () => {
       code: 'hand_made_venue',
     })
     expect(await rowOf(table(0))).toMatchObject({ tag: 'guest' })
+  })
+
+  it('asks for the password again only whoever holds the permission', async () => {
+    const earlier = new Date(Date.now() - 60 * 60_000)
+    const commands: ServiceCommand[] = [
+      { type: 'table.set_tag', tableId: table(0), tag: 'guest' },
+      { type: 'table.mark_payment', tableId: table(0), isPaymentTable: false },
+      { type: 'table.link', tableId: table(0), toTableId: table(1) },
+      { type: 'tables.remove_gone', tableIds: [table(0)] },
+      { type: 'table_code.reissue', tableId: table(0) },
+    ]
+    for (const command of commands) {
+      const said = async (userId: string) => {
+        const { result } = await applyService(world.app, command, context(user(userId), earlier), {
+          sealPublicKey: publicKey,
+        })
+        return result.status === 'refused' ? result.code : result.status
+      }
+      expect(await said(ownerId), command.type).toBe('sign_in_again')
+      expect(await said(managerId), command.type).toBe('permission_denied')
+    }
   })
 
   describe('on a POS venue', () => {
@@ -251,6 +273,36 @@ describe.skipIf(!hasDatabase)('table tags (as the restro_app role)', () => {
       }
       expect(await rowOf(tableId)).toMatchObject({ tag: 'guest', code })
       await accepted({ type: 'table.close', tableId })
+    })
+
+    it('tags a table Guest and Not assigned whatever the venue’s modules, Payment only with Ordering (D155, D194)', async () => {
+      const tableId = table(3)
+      const switchOrdering = (ordering: boolean) =>
+        world.owner.query(
+          "update restro.venues set settings = jsonb_set(settings, '{modules}', $2::jsonb) where id = $1",
+          [world.venueId, JSON.stringify({ ...MODULES_BEFORE_THE_SWITCH, ordering })],
+        )
+      await switchOrdering(false)
+      try {
+        for (const tag of ['not_assigned', 'guest'] as const) {
+          expect(await accepted({ type: 'table.set_tag', tableId, tag })).toMatchObject({
+            changed: true,
+          })
+        }
+        // As the owner, who holds everything: a code stays, and the table with it.
+        const before = await rowOf(tableId)
+        expect(before).toMatchObject({ tag: 'guest', code: expect.any(String) })
+        expect(await run({ type: 'table.set_tag', tableId, tag: 'payment' })).toMatchObject({
+          status: 'refused',
+          code: 'module_off',
+        })
+        expect(await rowOf(tableId)).toEqual(before)
+        expect(
+          await run({ type: 'table.mark_payment', tableId, isPaymentTable: true }),
+        ).toMatchObject({ code: 'module_off' })
+      } finally {
+        await switchOrdering(true)
+      }
     })
   })
 })

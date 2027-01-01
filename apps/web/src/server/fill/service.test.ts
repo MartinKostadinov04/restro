@@ -401,6 +401,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       'description.en_US': 'Ice cold',
       portion: '0,33 л',
     }
+    const nothing = { manual: null, override: null, till: null }
     const rows = previewRows(
       await menuOf(),
       [{ name: 'Няма такава' }, cells, { name: 'Нова', portion: '1 l' }].map((row) => ({
@@ -438,6 +439,9 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
             till: null,
           },
           portion: { manual: null, override: ml(500), till: ml(330) },
+          allergens: nothing,
+          dietary: nothing,
+          tags: nothing,
           image: {
             manual: null,
             override: null,
@@ -456,6 +460,9 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
           abv: { manual: null, override: null, till: null },
           description: { manual: null, override: null, till: null },
           portion: { manual: null, override: null, till: null },
+          allergens: nothing,
+          dietary: nothing,
+          tags: nothing,
           image: { manual: null, override: null, till: null },
         },
       },

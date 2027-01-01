@@ -52,7 +52,8 @@ export function IntegrationsScreen({
   return (
     <div className="grid gap-8 pt-2" data-testid="integration-panel">
       <LiveRefresh active={view.instances.some((instance) => instance.activeJob !== null)} />
-      {view.canManage ? null : (
+      {/* Only where the person can change nothing here. */}
+      {view.may.connect || view.may.edit || view.may.remove || view.may.syncAll ? null : (
         <p
           className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground"
           data-testid="read-only"
@@ -60,7 +61,7 @@ export function IntegrationsScreen({
           {t('readOnly')}
         </p>
       )}
-      <SystemsPicker systems={view.systems} chosen={view.chosen} canManage={view.canManage} />
+      <SystemsPicker systems={view.systems} chosen={view.chosen} canManage={view.may.connect} />
 
       {current === undefined ? (
         <Empty className="min-h-48" data-testid="systems-empty">
@@ -89,7 +90,7 @@ export function IntegrationsScreen({
               <SystemTab
                 system={system}
                 instances={view.instances.filter((instance) => instance.kind === system.kind)}
-                canManage={view.canManage}
+                may={view.may}
                 sealReady={view.sealReady}
                 testCatalogue={testCatalogue}
               />

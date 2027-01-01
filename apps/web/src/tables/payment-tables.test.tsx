@@ -7,7 +7,7 @@ import type { PaymentTablesView, TablesView } from '@/server/tables/view'
 import { renderOpen as renderWithIntl } from './open-folds'
 
 import { TablesPanel } from './tables-panel'
-import { view } from './test-view'
+import { allBut, view } from './test-view'
 
 // Payment tables in the Table manager (#215, D194): a table is a Payment table by its tag. What
 // stays of #215 is the readiness hint, one line per bar that has Guest tables and no Payment table,
@@ -45,7 +45,6 @@ const PAYMENT = 'tb_0000000000000000000010'
 const BAR = { id: 'br_0000000000000000000001', name: 'Roof bar' }
 
 const paying = (overrides: Partial<PaymentTablesView> = {}): PaymentTablesView => ({
-  canMark: true,
   email: 'owner@club.test',
   missing: [{ name: 'Roof bar' }],
   ...overrides,
@@ -142,15 +141,7 @@ describe('payment tables in the Table manager', () => {
   })
 
   it('shows the tag as text, not a control, to a person without the right to tag', () => {
-    const base = payingView()
-    renderWithIntl(
-      <TablesPanel
-        view={{
-          ...base,
-          tags: base.tags === null ? null : { ...base.tags, canTag: false },
-        }}
-      />,
-    )
+    renderWithIntl(<TablesPanel view={payingView({ held: allBut('tables.payment_table') })} />)
     expect(screen.queryByTestId('tag-control')).toBeNull()
     expect(screen.getAllByTestId('tag-badge')[0]?.textContent).toBe('Guest')
   })

@@ -3,7 +3,7 @@
 //   seed   an organisation "Fill Club" with an owner, its venue (slug `fill-club`) and a small
 //          made-up hand-made menu: five items in two sections, the lemonade already described. The
 //          cider, the ayran and the kitchen have no English name. No alcohol %, no portions, no
-//          pictures, no other descriptions and no earlier uploads. Idempotent: a run puts the values back. Prints the venue's and the menu's ids.
+//          pictures, no other descriptions, no allergens, labels or tags, and no earlier uploads. Idempotent: a run puts the values back. Prints the venue's and the menu's ids.
 //
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on
 // this machine.
@@ -42,6 +42,8 @@ const names = (of: { readonly bg: string; readonly en?: string }) => ({
   bg_BG: of.bg,
   ...(of.en === undefined ? {} : { en_US: of.en }),
 })
+/** What the test fills in, and no item has at the start. */
+const FILLED = ['abv', 'description', 'portion', 'image', 'allergens', 'dietary', 'tags']
 const DESCRIBED = { bg_BG: 'Както си беше' }
 
 const manual = (node: string, fieldKey: string, value: unknown) => ({
@@ -146,7 +148,7 @@ async function seed(): Promise<void> {
           ...create(item.id, 'item', null),
           manual(item.id, 'name', names(item)),
           manual(item.id, 'price', { amount_minor: item.price, currency: 'EUR' }),
-          ...['abv', 'description', 'portion', 'image'].map((fieldKey) => ({
+          ...FILLED.map((fieldKey) => ({
             op: 'clearField',
             node: { id: item.id },
             fieldKey,
@@ -171,10 +173,11 @@ async function seed(): Promise<void> {
   )
   if (result.rejected.length > 0) throw new Error('the fill e2e fixtures were refused')
 
-  // No earlier uploads. The app role cannot delete these.
+  // No earlier uploads, and no tag one of them made. The app role cannot delete these.
   const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 })
   try {
     await owner.query('delete from restro.job_runs where tenant_id = $1', [organizationId])
+    await owner.query('delete from restro.tags where tenant_id = $1', [organizationId])
   } finally {
     await owner.end()
   }

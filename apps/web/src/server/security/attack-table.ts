@@ -9,6 +9,7 @@ import { DEFAULT_DESIGN, newId, styleValuesOf } from '@restro/core'
 
 import * as composer from '@/composer/actions'
 import * as attributes from '@/composer/attribute-actions'
+import * as headings from '@/composer/heading-actions'
 import * as paymentMode from '@/composer/payment-mode-actions'
 import * as soldOut from '@/composer/sold-out-actions'
 import * as tags from '@/composer/tag-actions'
@@ -361,6 +362,16 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) => {
       const x = v.venues[0]
       return attributes.moveAttributeAction({ venueId: x.id, key: x.attribute, beforeKey: null })
+    },
+  },
+  {
+    action: 'translateHeadingAction',
+    call: (v) => {
+      return headings.translateHeadingAction({
+        venueId: v.venues[0].id,
+        words: v.heading,
+        texts: { en_US: 'attack' },
+      })
     },
   },
   {
@@ -787,6 +798,14 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) =>
       ordering.saveOrderingAction({ venueId: v.venues[0].id, changes: { locationCheck: false } }),
   },
+  {
+    action: 'saveHoursAction',
+    call: (v) =>
+      ordering.saveHoursAction({
+        venueId: v.venues[0].id,
+        changes: { closedDayHours: { mon: null } },
+      }),
+  },
   // Reservation settings (#325): B may not change a rule, a closed date or a spot's seats at A's
   // venue, and A's settings and spot must read exactly as they did.
   {
@@ -953,7 +972,7 @@ export const ATTACKS: readonly Attack[] = [
       const before = process.env.PAYMENTS_ENV
       process.env.PAYMENTS_ENV = 'test'
       try {
-        return await simPay.finishSimPayFormAction(null, form)
+        return await simPay.finishSimPayFormAction(form)
       } finally {
         if (before === undefined) delete process.env.PAYMENTS_ENV
         else process.env.PAYMENTS_ENV = before
@@ -983,8 +1002,20 @@ export const ATTACKS: readonly Attack[] = [
       paying.savePayingAction({ venueId: v.venues[0].id, changes: { minCardMinor: 100 } }),
   },
   {
+    action: 'saveLegalDetailsAction',
+    call: (v) => paying.saveLegalDetailsAction({ venueId: v.venues[0].id, legalDetails: null }),
+  },
+  {
     action: 'savePayFirstAction',
     call: (v) => paying.savePayFirstAction({ venueId: v.venues[0].id, change: { applies: true } }),
+  },
+  {
+    action: 'saveTablePayFirstAction',
+    call: (v) =>
+      paying.saveTablePayFirstAction({
+        venueId: v.venues[0].id,
+        change: { group: v.venues[0].area, value: true },
+      }),
   },
 
   // People, roles, devices.
@@ -1123,15 +1154,20 @@ export const ATTACKS: readonly Attack[] = [
   },
   {
     action: 'issueCodeAction',
-    call: (v) => tables.issueCodeAction({ tableId: v.venues[0].table }),
+    call: (v) => tables.issueCodeAction({ venueId: v.venues[0].id, tableId: v.venues[0].table }),
   },
   {
     action: 'turnOffCodeAction',
-    call: (v) => tables.turnOffCodeAction({ tableId: v.venues[0].table }),
+    call: (v) => tables.turnOffCodeAction({ venueId: v.venues[0].id, tableId: v.venues[0].table }),
   },
   {
     action: 'renameTableAction',
-    call: (v) => tables.renameTableAction({ tableId: v.venues[0].table, label: 'attack' }),
+    call: (v) =>
+      tables.renameTableAction({
+        venueId: v.venues[0].id,
+        tableId: v.venues[0].table,
+        label: 'attack',
+      }),
   },
   {
     action: 'createAreaAction',
@@ -1958,7 +1994,7 @@ export const ATTACKS: readonly Attack[] = [
   {
     action: 'loadNewVenueSourcesAction',
     ownOrganisation: true,
-    call: () => venues.loadNewVenueSourcesAction(),
+    call: () => venues.loadNewVenueSourcesAction({ organizationId: attackersOwn() }),
   },
   {
     action: 'renameVenueSlugAction',
@@ -2507,6 +2543,15 @@ export const MIXED: readonly Attack[] = [
     },
   },
   {
+    action: 'translateHeadingAction',
+    call: (v, a) =>
+      headings.translateHeadingAction({
+        venueId: a.venues[0].id,
+        words: v.heading,
+        texts: { en_US: 'attack' },
+      }),
+  },
+  {
     action: 'saveItemAction',
     how: "my item, victim's attribute",
     call: (v, a) => {
@@ -2920,6 +2965,24 @@ export const MIXED: readonly Attack[] = [
       tables.revealCodesAction({ venueId: a.venues[0].id, tableIds: [v.venues[0].table] }),
   },
   {
+    action: 'issueCodeAction',
+    call: (v, a) => tables.issueCodeAction({ venueId: a.venues[0].id, tableId: v.venues[0].table }),
+  },
+  {
+    action: 'turnOffCodeAction',
+    call: (v, a) =>
+      tables.turnOffCodeAction({ venueId: a.venues[0].id, tableId: v.venues[0].table }),
+  },
+  {
+    action: 'renameTableAction',
+    call: (v, a) =>
+      tables.renameTableAction({
+        venueId: a.venues[0].id,
+        tableId: v.venues[0].table,
+        label: 'attack',
+      }),
+  },
+  {
     action: 'renameAreaAction',
     call: (v, a) =>
       tables.renameAreaAction({
@@ -3038,19 +3101,19 @@ export const MIXED: readonly Attack[] = [
     },
   },
   {
-    action: 'savePayFirstAction',
+    action: 'saveTablePayFirstAction',
     how: "the victim's table",
     call: (v, a) =>
-      paying.savePayFirstAction({
+      paying.saveTablePayFirstAction({
         venueId: a.venues[0].id,
         change: { table: v.venues[0].table, value: true },
       }),
   },
   {
-    action: 'savePayFirstAction',
+    action: 'saveTablePayFirstAction',
     how: "the victim's area",
     call: (v, a) =>
-      paying.savePayFirstAction({
+      paying.saveTablePayFirstAction({
         venueId: a.venues[0].id,
         change: { group: v.venues[0].area, value: true },
       }),

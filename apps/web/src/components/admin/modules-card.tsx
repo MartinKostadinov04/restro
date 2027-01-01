@@ -51,7 +51,7 @@ export function ModulesCard({
   opened: VenueModules
   /** The venue's source can take orders onto a bill; a hand-made venue's cannot. */
   takesOrders: boolean
-  /** The organisation's owner, or Restro's team (`canSwitchModules`); the action checks again. */
+  /** The person holds `venue.modules`; the action asks it again. */
   canSwitch: boolean
   /** A sign-in of Restro's team, which alone gives and removes access; the action checks again. */
   restroTeam: boolean

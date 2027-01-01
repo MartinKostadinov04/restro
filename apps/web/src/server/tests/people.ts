@@ -6,7 +6,7 @@ import { roleRows } from '@restro/core/role-rows-testing'
 import type pg from 'pg'
 
 /** As the session names a role. Several roles of one person are written with a comma. */
-const ROLES = ['owner', 'admin', 'member', 'member,owner'] as const
+const ROLES = ['owner', 'admin', 'member', 'member,owner', 'member,admin'] as const
 
 /** One person of the organisation for each role; `.get(role)` is their account. */
 export async function addPeople(
@@ -31,7 +31,7 @@ export async function addPeople(
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
       [`mb-${userId}`, tenantId, userId, 'member'],
     )
-    const held = role === 'member,owner' ? 'owner' : role
+    const held = role === 'member,owner' ? 'owner' : role === 'member,admin' ? 'admin' : role
     if (held !== 'member') await roleRows(owner, tenantId).holdEverywhere(userId, held)
   }
   return people

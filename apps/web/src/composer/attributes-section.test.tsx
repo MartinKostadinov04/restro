@@ -267,6 +267,20 @@ describe('a change', () => {
   })
 })
 
+it('a name another attribute has is told in words of its own', async () => {
+  vi.mocked(updateAttributeAction).mockResolvedValue({ ok: false, error: 'attribute_name_taken' })
+  const { user } = setup()
+  await user.click(screen.getByTestId('attribute-pencil'))
+  const field = screen.getByRole('textbox', { name: 'Name of Country' })
+  await user.clear(field)
+  await user.type(field, 'Grape{Enter}')
+  await waitFor(() =>
+    expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
+      "There's already an attribute with that name. Choose another name.",
+    ),
+  )
+})
+
 it('somebody without the permission reads it and gets no control', () => {
   setup([COUNTRY, GRAPE], { canEdit: false })
   expect(within(detail()).getByText('Guests see it')).toBeTruthy()

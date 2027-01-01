@@ -37,6 +37,7 @@ export function ItemPicker({
   value,
   placeholder,
   allowNone = false,
+  noneFound,
   onChoose,
 }: {
   id: string
@@ -52,6 +53,8 @@ export function ItemPicker({
   placeholder: string
   /** "Not used" is one of the choices. */
   allowNone?: boolean
+  /** Said when nothing has the searched name; else that no item has. */
+  noneFound?: string
   onChoose: (itemId: string | null) => void
 }) {
   const t = useTranslations('fill')
@@ -178,7 +181,7 @@ export function ItemPicker({
         </div>
         {found.length === 0 ? (
           <p role="status" className="px-2 py-1.5 text-sm text-muted-foreground">
-            {t('noItem')}
+            {noneFound ?? t('noItem')}
           </p>
         ) : null}
       </PopoverContent>

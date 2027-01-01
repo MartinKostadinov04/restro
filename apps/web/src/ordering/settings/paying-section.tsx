@@ -13,18 +13,33 @@ export async function PayingSection({
   tenantId,
   venue,
   canConnect,
+  canMinimum,
+  canLegal,
+  canPayFirst,
   email,
   connection,
 }: {
   tenantId: string
   venue: Venue
   canConnect: boolean
+  canMinimum: boolean
+  canLegal: boolean
+  canPayFirst: boolean
   email: string
   /** `?connection=`: the provider's form sent the owner back (`return`), or its link ran out. */
   connection: 'return' | 'refresh' | undefined
 }) {
   const can = await accountToShow(venue.id)
-  const view = await loadPayingView({ tenantId, can, venue, canConnect, email }).catch(() => null)
+  const view = await loadPayingView({
+    tenantId,
+    can,
+    venue,
+    canConnect,
+    canMinimum,
+    canLegal,
+    canPayFirst,
+    email,
+  }).catch(() => null)
   // No provider to name (none set for this deployment): there is nothing to connect to.
   if (view === null || view.provider === '') return <SectionFailed what="settings" />
   return <PayingPanel view={view} connection={connection} />

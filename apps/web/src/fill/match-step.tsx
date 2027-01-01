@@ -45,8 +45,8 @@ const FINDS: readonly FillKey[] = ['name', 'code', 'section', 'price']
 /** Those of them the POS gave. */
 const FROM_SOURCE: ReadonlySet<string | null> = new Set(['name', 'section', 'price'])
 
-/** A group: its name, what still waits in it (undefined = nothing can), and a line about it. */
-function Group({
+/** A group of a step: its name, what still waits in it (undefined = nothing can), and a line about it. */
+export function Group({
   id,
   title,
   hint,
@@ -81,7 +81,7 @@ function Group({
 }
 
 /** One line of a group: what the file has, and the choice beside it (under it on a phone). */
-function Line({
+export function Line({
   from,
   sample,
   picture,
@@ -145,6 +145,7 @@ function Columns({
   part: { table, columns },
   languages,
   refused,
+  may,
   source,
   onColumn,
 }: {
@@ -152,6 +153,7 @@ function Columns({
   part: FillPart
   languages: FillDraft['list']['languages']
   refused: FillDraft['refused']
+  may: FillDraft['may']
   source: string
   onColumn: (at: number, meaning: FillKey | null) => void
 }) {
@@ -185,6 +187,15 @@ function Columns({
           const id = columnId(list, at)
           const sample = table.rows.map((row) => row[at]?.trim()).find(Boolean)
           const notAllowed = meaning !== null && meaning !== 'ask' && refused.has(meaning)
+          // Two kinds in one column: whoever may fill in one of them is told about the other.
+          const other =
+            meaning !== 'labels'
+              ? undefined
+              : !may('dietary')
+                ? t('dietaryNotAllowed')
+                : !may('tags')
+                  ? t('tagsNotAllowed')
+                  : undefined
           const fromSource = list === 'items' && source !== '' && FROM_SOURCE.has(meaning)
           return (
             <Line
@@ -193,7 +204,7 @@ function Columns({
               from={table.headings[at] ?? ''}
               sample={sample}
               note={fromSource ? t('fromSource', { source }) : undefined}
-              problem={notAllowed ? t('notAllowed') : undefined}
+              problem={notAllowed ? t('notAllowed') : other}
             >
               <Select
                 value={meaning === 'ask' ? '' : (meaning ?? NOT_USED)}
@@ -275,7 +286,7 @@ function Rows({
     <Group
       id={list === 'items' ? 'fill-rows' : 'fill-section-rows'}
       title={title(t('rowsTitle'))}
-      hint={list === 'items' ? t('rowsHint') : undefined}
+      hint={t(list === 'items' ? 'rowsHint' : 'sectionRowsHint')}
       waiting={views.filter(rowWaits).length}
     >
       {views.length === 0 ? null : (
@@ -299,6 +310,7 @@ function Rows({
                   value={view.itemId}
                   placeholder={view.tag === 'chosen' ? t('notUsed') : t('choose')}
                   allowNone
+                  {...(list === 'sections' ? { noneFound: t('noSection') } : {})}
                   onChoose={(itemId) => {
                     setLast(view.index)
                     onRow(view.index, itemId)
@@ -351,7 +363,7 @@ export function MatchStep({
       ? t('pictureFailed', { file, reason: tUpload(state.reason as UploadFailure) })
       : undefined
   }
-  const { list, refused, sections } = draft
+  const { list, refused, may, sections } = draft
   // A file of sections alone has no table of items.
   const items = draft.table.headings.length > 0
   const tComposer = useTranslations('composer')
@@ -368,7 +380,7 @@ export function MatchStep({
       }),
     [list, tComposer],
   )
-  const common = { languages: list.languages, refused, source }
+  const common = { languages: list.languages, refused, may, source }
 
   return (
     <div className="space-y-8">

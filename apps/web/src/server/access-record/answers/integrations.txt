@@ -12,7 +12,7 @@ own sign-in | owner, admin, Restro's team, Restro's team as member, another orga
 own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
-signed in earlier | owner, admin, venue owner, manager | sign_in_again
+signed in earlier | owner, admin | sign_in_again
 tablet, nobody named | marked, paired | not_allowed
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | not_allowed
 every module off | owner | invalid
@@ -50,7 +50,7 @@ own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservatio
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | not_found
-signed in earlier | owner, admin, venue owner, manager | sign_in_again
+signed in earlier | owner, admin | sign_in_again
 tablet, nobody named | marked, paired | not_allowed
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | not_allowed
 every module off | owner | ok
@@ -74,7 +74,7 @@ own sign-in | owner, admin, Restro's team, Restro's team as member, another orga
 own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
-signed in earlier | owner, admin, venue owner, manager | sign_in_again
+signed in earlier | owner, admin | sign_in_again
 tablet, nobody named | marked, paired | not_allowed
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | not_allowed
 every module off | owner | not_found
@@ -97,7 +97,7 @@ own sign-in | owner, admin, Restro's team, Restro's team as member, another orga
 own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
-signed in earlier | owner, admin, venue owner, manager | sign_in_again
+signed in earlier | owner, admin | sign_in_again
 tablet, nobody named | marked, paired | not_allowed
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | not_allowed
 every module off | owner | has_instances

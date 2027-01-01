@@ -1,0 +1,11 @@
+addInstanceAction | pos.connect | src/server/integration/actions.ts
+checkConnectionAction | pos.edit | src/server/integration/actions.ts
+finishSimPayFormAction | account.connect, as account.return | src/connectors/sim-pay/onboarding-actions.ts
+removeInstanceAction | pos.remove | src/server/integration/actions.ts
+renameInstanceAction | pos.edit | src/server/integration/actions.ts
+saveConnectionAction | pos.connect | src/server/integration/actions.ts
+saveInstanceSettingsAction | pos.edit | src/server/integration/actions.ts
+saveSystemsAction | pos.connect | src/server/integration/actions.ts
+saveVenueSourceAction | venue_pos.rules | src/server/integration/actions.ts
+syncAllAction | pos.sync_all | src/server/integration/actions.ts
+syncNowAction | venue_pos.now | src/server/integration/actions.ts

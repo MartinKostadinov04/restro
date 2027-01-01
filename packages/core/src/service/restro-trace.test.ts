@@ -57,6 +57,7 @@ import {
   setVenuePublishRules,
   setVenueSyncSettings,
   type TracedChange,
+  translateHeading,
   unpublishVenue,
   updateAttribute,
   updateIntegration,
@@ -65,7 +66,12 @@ import {
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { serviceDate } from '../service-day'
-import { prepareDeletedVenue, prepareVenue } from '../testing/prepare-venue'
+import {
+  prepareDeletedVenue,
+  prepareMenu,
+  preparePosHeading,
+  prepareVenue,
+} from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { LOG_KIND_GROUP } from './log-view'
 import { recordTeamEntry, restroTrace } from './restro-trace'
@@ -84,6 +90,7 @@ const WRITTEN = [
   'menus',
   'nodes',
   'events',
+  'option_headings',
   'organization_slug_history',
   'tables',
   'tags',
@@ -232,6 +239,19 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     const last = (t: ChangeTrace) =>
       moveAttribute(app, seedAuthority(tenantId), { venueId, key, position: 'end' }, t)
     expect((await change(last)).told).toEqual(menus)
+
+    const words = 'Избери си хляб'
+    const { id: menuId } = await prepareMenu(app, tenantId, venueId)
+    await preparePosHeading(app, tenantId, { menuId, words })
+    const heading = (t: ChangeTrace) =>
+      translateHeading(
+        app,
+        seedAuthority(tenantId),
+        { venueId, words, texts: { en_US: 'Bread' } },
+        t,
+      )
+    expect((await change(heading)).told).toEqual(menus)
+    await silent(heading)
 
     // Which menu a table or an area shows is said under the table or the area.
     const tableId = world.tables[0] as string

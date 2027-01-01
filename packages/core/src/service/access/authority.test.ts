@@ -725,6 +725,55 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
       expect(await undoOf(owner, runId)).toMatchObject({ error: 'already_undone' })
     })
 
+    it('a second Undo keeps what somebody wrote since in a text the upload only uncovered', async () => {
+      const beneath = { bg_BG: 'Джин', en_US: 'Gin' }
+      const ours = { bg_BG: 'Сух джин', en_US: 'Dry gin' }
+      const owner = await person({ [here]: [...whole, 'menu.item_translate'] })
+      const translator = await person({ [here]: ['menu.fill_from_file', 'menu.item_translate'] })
+      /** The upload took ours off; a translator has undone the one language they may change. */
+      const halfUndone = async () => {
+        const pos = { bg_BG: 'ДЖИН 50', en_US: 'GIN 50' }
+        const { item } = await posItem(pos)
+        await seed([
+          set(item, 'name', beneath),
+          { ...set(item, 'name', ours), layer: 'override', basis: pos },
+        ])
+        const clear = (layer: string) => ({
+          op: 'clearField',
+          node: { id: item },
+          fieldKey: 'name',
+          layer,
+          scope: 'master',
+        })
+        await world.owner.query(
+          "delete from restro.field_values where node_id = $1 and field_key = 'name' and layer = 'till'",
+          [item],
+        )
+        expect(await filling(owner, [clear('override')], item)).toMatchObject({
+          outcome: { kind: 'saved' },
+        })
+        const runId = await lastRun(item)
+        expect(await undoing(translator, runId)).toMatchObject({
+          restored: 1,
+          left: [{ itemId: item, fieldKey: 'name', reason: 'not_allowed' }],
+        })
+        expect(await held(item, 'name')).toEqual({ ...beneath, en_US: ours.en_US })
+        return { item, runId }
+      }
+      const edited = await halfUndone()
+      const theirs = { bg_BG: 'Тяхно', en_US: ours.en_US }
+      await seed([set(edited.item, 'name', theirs)])
+      expect(await undoing(owner, edited.runId)).toMatchObject({
+        restored: 1,
+        left: [{ itemId: edited.item, fieldKey: 'name', reason: 'changed_since' }],
+      })
+      expect(await held(edited.item, 'name')).toEqual(theirs)
+
+      const untouched = await halfUndone()
+      expect(await undoing(owner, untouched.runId)).toMatchObject({ restored: 1, left: [] })
+      expect(await held(untouched.item, 'name')).toEqual(ours)
+    })
+
     /** An upload of two batches: `who` gives its first and its last item a name. */
     const longUpload = async (who: Person, sortKey: string, names: readonly [object, object]) => {
       const items = Array.from({ length: ENRICHMENT_UNDO_BATCH + 1 }, () => newId('nd'))

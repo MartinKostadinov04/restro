@@ -11,20 +11,23 @@
 // other languages of a name), and refusing those would block every publish without keeping
 // anything private.
 //
-// A venue's attributes (#1447) are the two places the guard is narrower, and no other:
-// - a person typed an attribute's name and its values in Restro, so one that reads like a till's id
-//   ("2019") is no leak: where the file carries that very text of an attribute guests see, the ids
-//   are not asked. Everything else still is, there too.
-// - a text only staff see is compared with the file's texts, not with the format's own key names
-//   ("name", "full"). Beside that, no such attribute's key may stand anywhere in the file, in
-//   whole or as a part (`attributeTexts`).
+// The guard is narrower in three places (#1447), and no other:
+// - a person typed an attribute's name and its values, so one that reads like a till's id ("2019")
+//   is no leak: where the file carries that very text of an attribute guests see, the ids are not
+//   asked. Everything else still is, there too.
+// - the same holds for a venue's translation of a POS's option heading, in the one place it fills:
+//   the name of that group, in that language (`headingTexts`).
+// - the text of an attribute only staff see is compared with the file's texts, not with the
+//   format's own key names ("name", "full"). Beside that, no such attribute's key may stand
+//   anywhere in the file, in whole or as a part (`attributeTexts`).
 
 import { ALLERGENS, DIETARY_LABELS } from '../allergens'
 import { isAttributeKey, isPublishedAttribute, withoutPlace } from '../attributes'
 import type { MenuDocument } from '../document/types'
 import type { FieldDefinition } from '../field-definition'
 import { FIELD_TYPE_NAMES, MEASUREMENT_UNITS } from '../field-types/catalog'
-import { LOCALES } from '../locales'
+import type { NodeId } from '../ids'
+import { LOCALES, type Locale, type LocalizedText } from '../locales'
 import { CURRENCIES } from '../money'
 import type { NodeType } from '../node-types'
 import type { Template } from '../template'
@@ -187,6 +190,20 @@ export function attributeTexts(
   return { seen, staffKeys }
 }
 
+/** The translations of option headings a file carries: the text by its group and language. */
+export type HeadingTexts = ReadonlyMap<NodeId, LocalizedText>
+
+/** What the venue's translations fill in (`headingFills`), for `assertSnapshotSafe`. */
+export function headingTexts(fills: HeadingTexts, backendOnly: Iterable<string>): HeadingTexts {
+  const hidden = new Set(backendOnly)
+  return new Map(
+    [...fills].map(([group, name]) => [
+      group,
+      Object.fromEntries(Object.entries(name).filter(([, text]) => !hidden.has(text))),
+    ]),
+  )
+}
+
 /**
  * The forbidden values of one document: every external id and backend-only string, plus every
  * string of an internal field's value (or of a field the template does not know) and of an
@@ -272,6 +289,8 @@ export function assertSnapshotSafe(
     readonly exempt?: readonly (readonly PropertyKey[])[]
     /** The venue's attributes (`attributeTexts`): see the file header for what they change. */
     readonly attributes?: AttributeTexts
+    /** The venue's translations of option headings (`headingTexts`): see the file header. */
+    readonly headings?: HeadingTexts
   } = {},
 ): MenuSnapshot {
   const parsed = parseSnapshot(snapshot, forbidden)
@@ -284,9 +303,16 @@ export function assertSnapshotSafe(
     (key) => key.split('_')[1] ?? key,
   )
   const holdsStaffKey = (text: string) => staffParts.some((part) => text.includes(part))
+  /** A translation of a heading, in the place it fills. */
+  const isTranslatedHeading = (text: string, path: PropertyKey[]) => {
+    const [root, group, field, locale] = path.map(String)
+    if (path.length !== 4 || root !== 'modifier_groups' || field !== 'name') return false
+    return options.headings?.get(group as NodeId)?.[locale as Locale] === text
+  }
   const typedByTheVenue = (text: string, path: PropertyKey[]) => {
     const key = attributeAt(path)
-    return key !== null && options.attributes?.seen.get(key)?.has(text) === true
+    if (key === null) return isTranslatedHeading(text, path)
+    return options.attributes?.seen.get(key)?.has(text) === true
   }
   const kindOfText = (text: string, path: PropertyKey[]): ForbiddenKind | undefined => {
     if (holdsStaffKey(text)) return 'staff_only_key'

@@ -17,14 +17,14 @@ import { UnpublishVenueButton } from './unpublish-venue-dialog'
  * It shows the venue's name and state (Draft or Live), its guest address, where its menu comes
  * from (the POS instance, or "By hand") and its name in that POS, and the buttons: "Open" (the
  * admin), "Preview menu" (the guest address in a new tab; off, with the reason, for a Draft) and,
- * for a live venue, "Unpublish…" to owners and admins.
+ * for a live venue, "Unpublish…" to somebody who holds `venue.offline` there.
  */
 export function VenueCard({
   venue,
   canManage,
 }: {
   readonly venue: VenueCardData
-  /** Owners and admins may unpublish a venue (the action checks the role again). */
+  /** The person holds `venue.offline` here (the action asks again). */
   readonly canManage: boolean
 }) {
   const t = useTranslations('venues')

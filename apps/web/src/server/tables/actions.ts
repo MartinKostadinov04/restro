@@ -1,32 +1,25 @@
 'use server'
 
-// The Table manager's server actions (briefs S3-07 and S5): thin wrappers. Each checks who is
-// asking (`requireTenant`: the tenant is the person's organisation, never the request's), that
-// the venue is theirs and whether their role may change codes, areas, tables and menus (owners
-// and admins), checks the input with Zod and calls service.ts. Core asks for the permission again
-// inside each write (`placeAuthorityOf`), and that answer is the one that counts. After a change the venue page and
-// its print sheet are revalidated, so the client gets the fresh tab in the same round trip. The
+// The Table manager's server actions (briefs S3-07 and S5): thin wrappers over service.ts. Each is
+// made with `action()` and names its own permission (D212), at the venue the input names; the tenant
+// is the person's organisation, never the request's. Core asks for the permission again inside each
+// write (`placeAuthorityOf`), and that answer is the one that counts. After a change the venue page
+// and its print sheet are revalidated, so the client gets the fresh tab in the same round trip. The
 // one action that changes nothing, `revealCodesAction`, refreshes nothing: the tab asks it for its
 // codes once the page is up (#70).
-import { idSchema } from '@restro/core'
-import { venueOfTable } from '@restro/core/apply'
+import { idSchema, type PermissionKey } from '@restro/core'
 import { z } from 'zod'
+
+import { type Allowed, action } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from '../db'
 import { defaultQrBaseUrl, serverEnv } from '../env'
-import { signInTooOld } from '../fresh-sign-in'
 import { enqueueJob, enqueueJobIn } from '../jobs'
-import { logError } from '../log'
 import { placeAuthorityOf, refusedPermission } from '../menu-authority'
 import { personRecord } from '../restro-record'
 import { revealConfig, revealFor } from '../reveal'
-import { canManageIntegration } from '../roles'
-import { requireTenant } from '../session'
-import { isRestroTeam } from '../staff/acting'
-import { onSharedDevice } from '../staff/shared-device'
-import { getVenue } from '../venues'
-import { tablesReadsOf } from './access'
+import { refusedTables } from './access'
 import {
   addArea,
   addTable,
@@ -57,8 +50,7 @@ const venueId = idSchema('vn')
 const position = z.number().int().min(0).max(10_000)
 
 const OnVenue = z.strictObject({ venueId })
-const OnTable = z.strictObject({ tableId })
-const Rename = z.strictObject({ tableId, label: z.string().max(200).nullable() })
+const Rename = z.strictObject({ venueId, tableId, label: z.string().max(200).nullable() })
 const CreateArea = z.strictObject({ venueId, name: z.string().max(200) })
 const RenameArea = z.strictObject({ venueId, areaId, name: z.string().max(200) })
 const HideArea = z.strictObject({ venueId, areaId, hidden: z.boolean() })
@@ -87,10 +79,7 @@ const MenuRoute = z.strictObject({
   menuId: menuId.nullable(),
 })
 
-const INVALID: TablesActionResult = { ok: false, error: 'invalid' }
-const NOT_FOUND: TablesActionResult = { ok: false, error: 'not_found' }
-const FORBIDDEN: TablesActionResult = { ok: false, error: 'forbidden' }
-const FRESH = { fresh: true } as const
+const FORBIDDEN = { ok: false, error: 'forbidden' } as const
 
 // Read when an action runs (the settings are read lazily, so `next build` needs none of them).
 const services = (): TablesServices => ({
@@ -99,57 +88,50 @@ const services = (): TablesServices => ({
   sealPublicKey: serverEnv().SEAL_PUBLIC_KEY,
 })
 
-/** Which venue an action is about: given, or the venue a table belongs to. */
-type Target = { readonly venue: string } | { readonly table: string }
+/** What the wrapper hands an action of the tab: its input names the venue. */
+type AtVenue = Allowed<PermissionKey, { readonly venueId: string }>
 
-/** Runs one action for a venue of the signed-in person's organisation, then refreshes its pages. */
-async function perform(
-  target: Target,
-  run: (scope: TablesScope) => Promise<TablesActionResult>,
-  { fresh = false }: { readonly fresh?: boolean } = {},
+/** Who writes at the venue, for the service and for core. */
+async function writerOf({ input, person, actor }: AtVenue): Promise<Omit<TablesScope, 'see'>> {
+  const { organization, user, sessionId, signedInAt } = person
+  const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+  const { trace } = await personRecord(signIn)
+  return {
+    pool: getPool(),
+    tenantId: organization.id,
+    authority: await placeAuthorityOf({ ...signIn, venueId: input.venueId, signedInAt }),
+    venue: { id: input.venueId },
+    actor: { userId: user.id, sessionId, operator: actor.kind === 'operator' },
+    signedInAt,
+    trace,
+  }
+}
+
+/** The change's answer; the venue's address and every screen under it are refreshed after one. */
+async function answered(
+  venue: string,
+  work: () => Promise<TablesActionResult>,
 ): Promise<TablesActionResult> {
   try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    // A shared tablet works Tonight; tables and codes need the person's own sign-in (RR-84).
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) return FORBIDDEN
-    // A code (new, again, off, or gone with its table or area) asks for the password after
-    // 15 minutes (D122 §7).
-    if (fresh && signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
-    const venueOfAction =
-      'venue' in target
-        ? target.venue
-        : await venueOfTable(getPool(), organization.id, target.table)
-    if (venueOfAction === null) return NOT_FOUND
-    // Another tenant's venue and a made-up id both come back as null (row-level security).
-    const found = await getVenue(organization.id, venueOfAction)
-    if (!found) return NOT_FOUND
-    const signIn = { tenantId: organization.id, venueId: found.id, userId: user.id, sessionId }
-    const { see } = await tablesReadsOf(signIn)
-    if (see === null) return FORBIDDEN
-    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
-    const result = await run({
-      pool: getPool(),
-      tenantId: organization.id,
-      see,
-      authority: await placeAuthorityOf({ ...signIn, signedInAt }),
-      venue: found,
-      canManage: canManageIntegration(organization.role),
-      actor: { userId: user.id, sessionId, operator: trace !== undefined },
-      signedInAt,
-      trace,
-    })
-    if (result.ok) {
-      // The venue's address and every screen under it, the print sheet too.
-      revalidateVenueScreens(found.id)
-    }
+    const result = await work()
+    if (result.ok) revalidateVenueScreens(venue)
     return result
   } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
     if (refusedPermission(error)) return FORBIDDEN
-    logError('tables_action_failed', error)
-    return { ok: false, error: 'failed' }
+    throw error
   }
+}
+
+/** Runs one change to the venue's tables for somebody who may open them. */
+async function change(
+  allowed: AtVenue,
+  run: (scope: TablesScope) => Promise<TablesActionResult>,
+): Promise<TablesActionResult> {
+  const { venueId: venue } = allowed.input
+  const see = allowed.access.check('tables.see', { venueId: venue })
+  if (see === null) return FORBIDDEN
+  const writer = await writerOf(allowed)
+  return answered(venue, () => run({ ...writer, see }))
 }
 
 /**
@@ -157,199 +139,271 @@ async function perform(
  * and writes the reveal's Log entry. Revalidates nothing: the tab keeps the codes it was given,
  * and an action's refresh asks for none again.
  */
-export async function revealCodesAction(input: unknown): Promise<RevealCodesResult> {
-  const parsed = RevealTables.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  try {
-    const { organization, user, sessionId } = await requireTenant()
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'forbidden' }
-    }
-    // Another tenant's venue and a made-up id both come back as null (row-level security).
-    const found = await getVenue(organization.id, parsed.data.venueId)
-    if (!found) return { ok: false, error: 'not_found' }
-    const signIn = { tenantId: organization.id, venueId: found.id, userId: user.id, sessionId }
-    const { see, codes } = await tablesReadsOf(signIn)
-    if (see === null || codes === null) return { ok: false, error: 'forbidden' }
-    const operator = await isRestroTeam(signIn)
-    const actor = { userId: user.id, sessionId, operator }
-    return await revealCodes(
-      {
-        pool: getPool(),
-        tenantId: organization.id,
-        see,
-        venue: found,
-        canManage: canManageIntegration(organization.role),
-        actor,
-      },
+export const revealCodesAction = action(
+  {
+    permission: 'codes.see',
+    input: RevealTables,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_reveal_failed',
+  },
+  async ({ input, can, access, person, actor }): Promise<RevealCodesResult> => {
+    const see = access.check('tables.see', { venueId: input.venueId })
+    if (see === null) return FORBIDDEN
+    const { organization, user, sessionId } = person
+    const who = { userId: user.id, sessionId, operator: actor.kind === 'operator' }
+    return revealCodes(
+      { pool: getPool(), tenantId: organization.id, see, venue: { id: input.venueId } },
       defaultQrBaseUrl(),
-      parsed.data.tableIds,
-      revealFor(revealConfig(), { codes, actor }),
+      input.tableIds,
+      revealFor(revealConfig(), { codes: can, actor: who }),
     )
-  } catch (error) {
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('tables_reveal_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)
 
 /** Gives every active table without one a code. */
-export async function createAllCodesAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = OnVenue.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(
-    { venue: parsed.data.venueId },
-    (scope) => createAllCodes(scope, services()),
-    FRESH,
-  )
-}
+export const createAllCodesAction = action(
+  {
+    permission: 'codes.create',
+    input: OnVenue,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => change(allowed, (scope) => createAllCodes(scope, services())),
+)
 
-/** Gives one table a code, or a new one (the printed sticker stops working). */
-export async function issueCodeAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = OnTable.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(
-    { table: parsed.data.tableId },
-    (scope) => issueCode(scope, services(), parsed.data.tableId),
-    FRESH,
-  )
-}
+/**
+ * Gives one table a code, or a new one (the printed sticker stops working). Which of the two it is
+ * depends on the table, so either permission opens it and core asks for the right one.
+ */
+export const issueCodeAction = action(
+  {
+    permission: 'codes.create',
+    alternative: 'codes.replace',
+    input: OnVenueTable,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) => issueCode(scope, services(), input.tableId))
+  },
+)
 
 /** Turns one table's code off. */
-export async function turnOffCodeAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = OnTable.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(
-    { table: parsed.data.tableId },
-    (scope) => turnOffCode(scope, services(), parsed.data.tableId),
-    FRESH,
-  )
-}
+export const turnOffCodeAction = action(
+  {
+    permission: 'codes.replace',
+    input: OnVenueTable,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) => turnOffCode(scope, services(), input.tableId))
+  },
+)
 
 /** Names a table for the guest page; an empty name goes back to the table's number. */
-export async function renameTableAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = Rename.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform({ table: parsed.data.tableId }, (scope) =>
-    renameTable(scope, services(), parsed.data.tableId, parsed.data.label),
-  )
-}
+export const renameTableAction = action(
+  {
+    permission: 'tables.table_edit',
+    input: Rename,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) => renameTable(scope, services(), input.tableId, input.label))
+  },
+)
 
 // --- areas ---------------------------------------------------------------------------------------
 
 /** Adds an area to a venue made by hand. */
-export async function createAreaAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = CreateArea.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform({ venue: parsed.data.venueId }, (scope) => addArea(scope, parsed.data.name))
-}
+export const createAreaAction = action(
+  {
+    permission: 'tables.area_edit',
+    input: CreateArea,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) => addArea(scope, input.name))
+  },
+)
 
 /** Renames an area (on a till's venue too: our name over the till's). */
-export async function renameAreaAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = RenameArea.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform({ venue: parsed.data.venueId }, (scope) =>
-    renameAreaOf(scope, parsed.data.areaId, parsed.data.name, services()),
-  )
-}
+export const renameAreaAction = action(
+  {
+    permission: 'tables.area_edit',
+    input: RenameArea,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) => renameAreaOf(scope, input.areaId, input.name, services()))
+  },
+)
 
 /** Hides an area with its tables, or shows it again. */
-export async function setAreaHiddenAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = HideArea.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform({ venue: parsed.data.venueId }, (scope) =>
-    hideArea(scope, services(), parsed.data.areaId, parsed.data.hidden),
-  )
-}
+export const setAreaHiddenAction = action(
+  {
+    permission: 'tables.area_edit',
+    input: HideArea,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) => hideArea(scope, services(), input.areaId, input.hidden))
+  },
+)
 
 /** Puts an area at a zero-based place among the venue's areas. */
-export async function moveAreaAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = MoveArea.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform({ venue: parsed.data.venueId }, (scope) =>
-    moveAreaOf(scope, parsed.data.areaId, parsed.data.position, services()),
-  )
-}
+export const moveAreaAction = action(
+  {
+    permission: 'tables.area_edit',
+    input: MoveArea,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) => moveAreaOf(scope, input.areaId, input.position, services()))
+  },
+)
 
 /** Deletes an area of a venue made by hand, with its tables. */
-export async function deleteAreaAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = OnArea.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(
-    { venue: parsed.data.venueId },
-    (scope) => removeArea(scope, services(), parsed.data.areaId),
-    FRESH,
-  )
-}
+export const deleteAreaAction = action(
+  {
+    permission: 'tables.area_delete',
+    input: OnArea,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) => removeArea(scope, services(), input.areaId))
+  },
+)
 
 // --- tables --------------------------------------------------------------------------------------
 
 /** Adds a table to an area of a venue made by hand. */
-export async function createTableAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = CreateTable.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform({ venue: parsed.data.venueId }, (scope) =>
-    addTable(scope, parsed.data.areaId, {
-      number: parsed.data.number,
-      name: parsed.data.name ?? null,
-    }),
-  )
-}
+export const createTableAction = action(
+  {
+    permission: 'tables.table_edit',
+    input: CreateTable,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) =>
+      addTable(scope, input.areaId, { number: input.number, name: input.name ?? null }),
+    )
+  },
+)
 
 /** Sets the number of a table of a venue made by hand. */
-export async function setTableNumberAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = Renumber.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform({ venue: parsed.data.venueId }, (scope) =>
-    renumberTable(scope, services(), parsed.data.tableId, parsed.data.number),
-  )
-}
+export const setTableNumberAction = action(
+  {
+    permission: 'tables.table_edit',
+    input: Renumber,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) => renumberTable(scope, services(), input.tableId, input.number))
+  },
+)
 
 /** Hides a table, or shows it again. */
-export async function setTableHiddenAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = HideTable.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform({ venue: parsed.data.venueId }, (scope) =>
-    hideTable(scope, services(), parsed.data.tableId, parsed.data.hidden),
-  )
-}
+export const setTableHiddenAction = action(
+  {
+    permission: 'tables.table_edit',
+    input: HideTable,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) => hideTable(scope, services(), input.tableId, input.hidden))
+  },
+)
 
 /** Puts a table at a zero-based place in its area, or in another one (venues made by hand). */
-export async function moveTableAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = MoveTable.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform({ venue: parsed.data.venueId }, (scope) =>
-    moveTableOf(scope, services(), parsed.data.tableId, parsed.data.areaId, parsed.data.position),
-  )
-}
+export const moveTableAction = action(
+  {
+    permission: 'tables.table_edit',
+    input: MoveTable,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) =>
+      moveTableOf(scope, services(), input.tableId, input.areaId, input.position),
+    )
+  },
+)
 
 /** Deletes a table of a venue made by hand. */
-export async function deleteTableAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = OnVenueTable.safeParse(input)
-  if (!parsed.success) return INVALID
-  return perform(
-    { venue: parsed.data.venueId },
-    (scope) => removeTable(scope, services(), parsed.data.tableId),
-    FRESH,
-  )
-}
+export const deleteTableAction = action(
+  {
+    permission: 'tables.table_delete',
+    input: OnVenueTable,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  (allowed) => {
+    const { input } = allowed
+    return change(allowed, (scope) => removeTable(scope, services(), input.tableId))
+  },
+)
 
 // --- menus ---------------------------------------------------------------------------------------
 
 /**
  * Sets the menu an area or a table shows, or (`menuId` null) takes the choice away so it takes
- * the next level up again (D95).
+ * the next level up again (D95). It reads no table, so it asks for its own permission alone.
  */
-export async function setMenuRouteAction(input: unknown): Promise<TablesActionResult> {
-  const parsed = MenuRoute.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { target } = parsed.data
-  return perform({ venue: parsed.data.venueId }, (scope) =>
-    chooseMenu(
-      scope,
-      services(),
-      'areaId' in target ? { areaId: target.areaId } : { tableId: target.tableId },
-      parsed.data.menuId,
-    ),
-  )
-}
+export const setMenuRouteAction = action(
+  {
+    permission: 'menu.menu_route',
+    input: MenuRoute,
+    venue: (input) => input.venueId,
+    refused: refusedTables,
+    event: 'tables_action_failed',
+  },
+  async (allowed) => {
+    const { venueId: venue, target, menuId: menu } = allowed.input
+    const writer = await writerOf(allowed)
+    return answered(venue, () =>
+      chooseMenu(
+        writer,
+        services(),
+        'areaId' in target ? { areaId: target.areaId } : { tableId: target.tableId },
+        menu,
+      ),
+    )
+  },
+)

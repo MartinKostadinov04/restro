@@ -62,6 +62,8 @@ function view(over: Partial<AlertsView> = {}): AlertsView {
     telegram: { state: 'none' },
     recipientIds: [`u-${MARIA}`],
     canUnlinkPerson: true,
+    canRecipients: true,
+    canTelegram: true,
     email: 'owner@example.com',
     ...over,
   }
@@ -311,5 +313,19 @@ describe('Settings › Alerts', () => {
         closeButton: true,
       }),
     )
+  })
+
+  it('lets only the switches be used by someone who may only choose who gets alerts', () => {
+    renderWithIntl(
+      <AlertsPanel view={view({ canTelegram: false, canUnlinkPerson: false })} mark={null} />,
+    )
+    expect(screen.getByRole('switch', { name: 'Maria' }).hasAttribute('disabled')).toBe(false)
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('locks the switches for someone who may only manage Telegram', () => {
+    renderWithIntl(<AlertsPanel view={view({ canRecipients: false })} mark={null} />)
+    expect(screen.getByRole('switch', { name: 'Maria' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getAllByRole('button')).toHaveLength(1)
   })
 })
