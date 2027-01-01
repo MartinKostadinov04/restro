@@ -309,11 +309,13 @@ function onlyTheChange(kind: BillChange, before: PosBill, now: PosBill): string[
 /**
  * Reads every open bill on these tables, and later what a refused close did to them. A refusal
  * closes nothing and changes nothing, on the bill asked for and on every other: another bill there
- * is another party's. `except` is a bill the check itself lets staff change.
+ * is another party's. `except` is a bill the check itself lets staff change, or the one bill a
+ * close that is not refused was for; `what` names that close in the problems.
  */
 async function watchBills(
   harness: WriteHarness,
   tables: readonly PosRef[],
+  what = 'a refused close',
 ): Promise<((except?: PosRef) => Promise<string[]>) | string> {
   const before: TableBills[] = []
   for (const table of tables) {
@@ -332,11 +334,11 @@ async function watchBills(
       for (const open of was.bills) {
         if (except !== undefined && samePosRef(open.ref, except)) continue
         const still = findBill(now, open.ref)
-        if (still === undefined) problems.push('a refused close closed an open bill')
-        else if (!same(still, open)) problems.push('a refused close changed an open bill')
+        if (still === undefined) problems.push(`${what} closed an open bill`)
+        else if (!same(still, open)) problems.push(`${what} changed an open bill`)
       }
       if (now.bills.some(({ ref }) => findBill(was, ref) === undefined)) {
-        problems.push('a refused close opened a bill')
+        problems.push(`${what} opened a bill`)
       }
     }
     return problems
@@ -348,6 +350,21 @@ async function openNeighbour(harness: WriteHarness, table: PosRef): Promise<void
   if (!harness.connector.capabilities.severalBillsPerTable) return
   const openedAt = new Date(kitContext(harness).now().getTime() - HOUR)
   await harness.waiter.openBill(table, { openedAt, byRestro: false })
+}
+
+/**
+ * Another party's bill on the same table with nothing left on it, as a payment leaves it. It has to
+ * read open and empty before the check asks for anything, or watching it would show nothing.
+ */
+async function openEmptyNeighbour(harness: WriteHarness, table: PosRef): Promise<string | null> {
+  const opened = await openWholeBill(harness, table)
+  if (typeof opened === 'string') return opened
+  const emptied = await emptyOut(harness, opened, 'kit-empty-out-neighbour')
+  if (typeof emptied === 'string') return emptied
+  const left = findBill(emptied.after, opened.bill.ref)
+  return left !== undefined && left.lines.length === 0
+    ? null
+    : 'the emptied neighbour bill does not read open and empty'
 }
 
 interface EmptiedBill {
@@ -368,13 +385,14 @@ async function emptiedBillSetUp(harness: WriteHarness): Promise<EmptiedBill | st
 async function emptyOut(
   harness: WriteHarness,
   { table, bill }: WholeBill,
+  ref = 'kit-empty-out',
 ): Promise<EmptiedBill | string> {
   const route = isolationRoute(harness.connector.capabilities)
   const isolated = await harness.connector.isolateLines(kitContext(harness), {
     table,
     picks: bill.lines.map((line) => ({ bill: bill.ref, line: line.ref, quantity: line.quantity })),
     paymentTable: route === 'payment_table' ? await harness.waiter.paymentTable() : null,
-    ref: 'kit-empty-out',
+    ref,
   })
   if (isolated.kind !== 'done') return `emptying the bill came back ${describe(isolated)}`
   const after = await readComplete(harness, table)
@@ -425,7 +443,11 @@ const isBillChanged = (outcome: CloseEmptyOutcome) =>
 const answersClosedBill = (outcome: CloseEmptyOutcome) =>
   outcome.kind === 'done' || isBillChanged(outcome)
 
-/** An empty bill closes, with no payment, and nothing on the bill its lines went to moves. */
+/**
+ * An empty bill closes, with no payment, and nothing on the bill its lines went to moves. Nor does
+ * another party's empty bill on the same table, where the POS can hold two: only the bill asked for
+ * closes.
+ */
 export const closeEmptyBillCheck: Check<WriteHarness> = async (harness) => {
   const connector: ServiceConnector = harness.connector
   const ctx = kitContext(harness)
@@ -433,6 +455,12 @@ export const closeEmptyBillCheck: Check<WriteHarness> = async (harness) => {
   const setUp = await emptiedBillSetUp(harness)
   if (typeof setUp === 'string') return [setUp]
   const { table, bill, isolated } = setUp
+  if (connector.capabilities.severalBillsPerTable) {
+    const wrong = await openEmptyNeighbour(harness, table)
+    if (wrong !== null) return [wrong]
+  }
+  const others = await watchBills(harness, [table], 'closing an empty bill')
+  if (typeof others === 'string') return [others]
   const taken = await connector.readIsolated(ctx, isolated)
   const outcome = await connector.closeEmptyBill(ctx, {
     bill: bill.ref,
@@ -446,6 +474,7 @@ export const closeEmptyBillCheck: Check<WriteHarness> = async (harness) => {
   const after = await readComplete(harness, table)
   if (typeof after === 'string') return [...problems, after]
   if (findBill(after, bill.ref) !== undefined) problems.push('the closed bill still reads as open')
+  problems.push(...(await others(bill.ref)))
   if (!same(await connector.readIsolated(ctx, isolated), taken)) {
     problems.push('closing the empty bill changed the bill its lines went to')
   }
@@ -501,7 +530,8 @@ export const closeEmptyBillNoReceiptCheck: Check<WriteHarness> = async (harness)
 /**
  * A bill already closed is `done`, or refused as one that is not there (`answersClosedBill`): under
  * the same reference, under another, and once it was paid, by Restro or, where Restro takes no
- * payment, by staff. The first close is `done` and nothing else.
+ * payment, by staff. The first close is `done` and nothing else. The paid bill is asked for after
+ * the table has a new empty bill: its ref never closes that one, guests may be sitting at it.
  */
 export const closeEmptyBillAgainCheck: Check<WriteHarness> = async (harness) => {
   const connector: ServiceConnector = harness.connector
@@ -540,6 +570,10 @@ export const closeEmptyBillAgainCheck: Check<WriteHarness> = async (harness) => 
     }
     await harness.waiter.closeBill(paid.bill.ref)
   }
+  const wrong = await openEmptyNeighbour(harness, paid.table)
+  if (wrong !== null) return [...problems, wrong]
+  const others = await watchBills(harness, [paid.table], 'the close of a paid bill')
+  if (typeof others === 'string') return [...problems, others]
   const outcome = await connector.closeEmptyBill(ctx, {
     bill: paid.bill.ref,
     table: paid.table,
@@ -548,6 +582,7 @@ export const closeEmptyBillAgainCheck: Check<WriteHarness> = async (harness) => 
   if (!answersClosedBill(outcome)) {
     problems.push(`a bill already paid and closed came back ${describe(outcome)}, not done`)
   }
+  problems.push(...(await others()))
   return problems
 }
 

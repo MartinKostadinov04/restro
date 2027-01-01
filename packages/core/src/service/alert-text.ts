@@ -146,6 +146,11 @@ interface Strings {
   readonly paymentStrandedBody: (source: string) => string
   /** The same, where nobody knows if the card was charged (D213). */
   readonly paymentStrandedUnknownBody: (source: string) => string
+  /** An empty bill staff close at the till (#1465). */
+  readonly billToClose: (table: string, source: string) => string
+  readonly billToCloseBody: string
+  /** The same, for the empty bill a stopped payment left on its payment table. */
+  readonly billToCloseStoppedBody: string
   readonly paymentCaptureFailed: (venue: string, table: string) => string
   readonly paymentCaptureFailedBody: (source: string) => string
   /** The same where the capture comes before the close (D202): the bill is still open (#1290). */
@@ -418,6 +423,10 @@ const EN: Strings = {
     `If they aren’t on the guests’ table in ${source}, move them back.`,
   paymentStrandedUnknownBody: (source) =>
     `The card may already have been charged. Ask a manager before taking payment for these items again. If they’re still on the payment table in ${source}, clear it.`,
+  billToClose: (table, source) => `${table}: close the empty bill in ${source}`,
+  billToCloseBody: 'Nothing is left on it, but Restro can’t close it itself.',
+  billToCloseStoppedBody:
+    'A payment was stopped and its items are back on the guests’ table. Restro can’t close this bill itself. Until it’s closed, this payment table can’t take another payment.',
   paymentCaptureFailed: (venue, table) =>
     `${venue}: a closed bill’s card payment couldn’t be taken (${table})`,
   paymentCaptureFailedBody: (source) =>
@@ -712,6 +721,10 @@ const BG: Strings = {
   paymentStrandedBody: (source) => `Ако не са на масата на гостите в ${source}, върнете ги там.`,
   paymentStrandedUnknownBody: (source) =>
     `Картата може вече да е таксувана. Попитайте мениджър, преди да вземете отново плащане за тези артикули. Ако още са на масата за плащане в ${source}, освободете я.`,
+  billToClose: (table, source) => `${table}: приключете празната сметка в ${source}`,
+  billToCloseBody: 'В нея не остана нищо, но Restro не може да я приключи.',
+  billToCloseStoppedBody:
+    'Плащане беше спряно и артикулите му са върнати на масата на гостите. Restro не може да приключи тази сметка. Докато е отворена, тази маса за плащане не може да приеме друго плащане.',
   paymentCaptureFailed: (venue, table) =>
     `${venue}: плащане с карта по приключена сметка не можа да бъде взето (${table})`,
   paymentCaptureFailedBody: (source) =>
@@ -1225,6 +1238,11 @@ export function alertMessage(
           alert.details.outcome === 'unknown'
             ? words.paymentStrandedUnknownBody(source)
             : words.paymentStrandedBody(source),
+      }
+    case 'bill_to_close':
+      return {
+        title: words.billToClose(table, source),
+        body: alert.details.stopped === true ? words.billToCloseStoppedBody : words.billToCloseBody,
       }
     case 'payment_capture_failed':
       // A booking's prepayment has no table and no bill (#657): its words name the booking.

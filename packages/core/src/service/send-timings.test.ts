@@ -7,6 +7,7 @@ import {
   BEFORE_READ_PAUSE_MS,
   BEFORE_READ_TRIES,
   BUDGET_WAIT_MS,
+  closeLeaseSeconds,
   LEASE_MARGIN_MS,
   slotLeaseSeconds,
 } from './send-timings'
@@ -31,6 +32,13 @@ describe('the slot lease of each state', () => {
     expect(lease.checking * 1_000).toBeGreaterThanOrEqual(
       SERVICE_TIMINGS.readBackWindowMs + read + LEASE_MARGIN_MS,
     )
+  })
+
+  it('while an emptied bill is closed, outlasts the wait for the turn and the call (#1465)', () => {
+    const write = BUDGET_WAIT_MS + SERVICE_TIMINGS.writeTimeoutMs
+    expect(closeLeaseSeconds() * 1_000).toBeGreaterThanOrEqual(write + LEASE_MARGIN_MS)
+    const slower = { ...SERVICE_TIMINGS, writeTimeoutMs: SERVICE_TIMINGS.writeTimeoutMs + 5_000 }
+    expect(closeLeaseSeconds(slower)).toBe(closeLeaseSeconds() + 5)
   })
 
   it('is what the engine holds the slot for', () => {

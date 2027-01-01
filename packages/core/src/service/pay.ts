@@ -1498,12 +1498,17 @@ export const PAYMENT_STEP_NAMES = [
   // The venue's electronic receipt (#186): the POS issued it, or Restro sent the POS's file.
   // Its answer is a code (`pos_sent`, `file_sent`, `not_issued`, `send_failed`), never an address.
   'receiptEmail',
+  // The empty bill an undone payment left on its payment table, closed there (#1465).
+  'closePaymentBill',
   // A prepayment's receipt (#585; D175): its sale on the POS, made once.
   'issueReceipt',
   // No call: the lines a `not_charged` payment left on its payment table, as they were read there,
   // kept once (#1290). Its answer is that table's id.
   'linesLeft',
 ] as const
+
+/** The steps whose `attempting` row may name, as its answer, the POS bill the call is about. */
+const BILL_NAMING_STEPS: readonly string[] = ['payAndClose', 'undoIsolate', 'closePaymentBill']
 
 /** The POS writes a payment makes once: a second `attempting` is refused (#113). */
 const ONCE_STEPS: readonly string[] = ['payAndClose', 'addLines', 'issueReceipt']
@@ -1575,7 +1580,8 @@ export async function captureAttempted(stx: ServiceTx, id: string): Promise<bool
  * after (append-only, D127 3.9). The answer is a short code, never the provider's response; the
  * form's values never go here. A move back's `attempting` row carries the lines it moves (#153); a
  * close's `attempting` row carries, as its answer, the POS reference of the bill it closes, so a
- * closed bill can later be told for this close's (D127's third proof, backend only: rule 3).
+ * closed bill can later be told for this close's (D127's third proof, backend only: rule 3). So does a
+ * move back's: the bill it empties is the one Restro may close on the payment table (#1465).
  *
  * `linesLeft` is no call (#1290): what a `not_charged` payment left on its payment table, kept once
  * while it is not proven back. The table is kept with it, from the payment itself, because another
@@ -1616,8 +1622,11 @@ export function paymentStep() {
         (command) =>
           command.answer === null ||
           CodeSchema.safeParse(command.answer).success ||
-          (command.step === 'payAndClose' && command.outcome === 'attempting'),
-        { message: 'an answer is a code; only a close, before the call, names its bill' },
+          (BILL_NAMING_STEPS.includes(command.step) && command.outcome === 'attempting'),
+        {
+          message:
+            'an answer is a code; only a close or a move back, before the call, names its bill',
+        },
       )
       .refine(
         (command) =>
