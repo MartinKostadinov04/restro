@@ -582,6 +582,34 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       expect((await stored(item, 'name'))?.value).toEqual({ en_US: 'Gin' })
     })
 
+    it('keeps what somebody wrote since in a text the upload only uncovered', async () => {
+      const pos = { bg_BG: 'ДЖИН 50', en_US: 'GIN 50' }
+      /** The upload takes ours off; the text beneath it is already what the file says. */
+      const uncovered = async () => {
+        const item = await newPosItem()
+        await byPos([fromPos(item, 'name', pos)])
+        await edit([
+          set(item, 'name', { en_US: 'Dry gin' }),
+          set(item, 'name', { en_US: 'Gin' }, over(pos)),
+        ])
+        await byPos([clear(item, 'name', 'till')])
+        const runId = await start([item])
+        await write(runId, item, [clear(item, 'name', 'override')])
+        return { item, runId }
+      }
+      const edited = await uncovered()
+      await edit([set(edited.item, 'name', { en_US: 'Theirs' })])
+      expect(await undoAll(edited.runId)).toEqual({
+        restored: 0,
+        left: [{ itemId: edited.item, fieldKey: 'name', reason: 'changed_since' }],
+      })
+      expect((await stored(edited.item, 'name'))?.value).toEqual({ en_US: 'Theirs' })
+
+      const untouched = await uncovered()
+      expect(await undoAll(untouched.runId)).toEqual({ restored: 1, left: [] })
+      expect((await stored(untouched.item, 'name'))?.value).toEqual({ en_US: 'Gin' })
+    })
+
     it('hides no POS change nobody has looked at: ours goes back over the value it was made over (#1378)', async () => {
       const item = await newPosItem()
       await edit([set(item, 'portion', ml(500), over(ml(330)))])

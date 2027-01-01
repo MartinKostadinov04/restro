@@ -32,7 +32,7 @@ import {
   withTenant,
 } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
-import { and, asc, eq, inArray, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, or, type SQL, sql } from 'drizzle-orm'
 
 import type { AnyOf, Authority, Can } from '../access'
 import { parseAssetVariants } from '../asset-variants'
@@ -837,9 +837,25 @@ async function undoItem(
         const text = was[locale]
         if (text !== undefined && is[locale] === undefined) texts[locale] = text
       }
-      const now = (heldBy('manual') ?? null) as FieldWrite['value']
+      // What lay beside it when the run took it: the first change there since says what it was.
+      const [since] = await tx
+        .select({ before: events.oldValue })
+        .from(events)
+        .where(
+          and(
+            eq(events.nodeId, itemId),
+            eq(events.fieldKey, fieldKey),
+            eq(events.layer, 'manual'),
+            eq(events.scope, slot.scope),
+            gt(events.seq, last.seq),
+          ),
+        )
+        .orderBy(asc(events.seq))
+        .limit(1)
+      const lay = since === undefined ? heldBy('manual') : since.before
+      const expected = (lay ?? null) as FieldWrite['value']
       if (Object.keys(texts).length > 0) {
-        beside.push({ op: 'setField', ...slot, layer: 'manual', value: texts, expected: now })
+        beside.push({ op: 'setField', ...slot, layer: 'manual', value: texts, expected })
       }
       if (LOCALES.every((locale) => is[locale] === undefined || is[locale] === was[locale])) {
         continue
