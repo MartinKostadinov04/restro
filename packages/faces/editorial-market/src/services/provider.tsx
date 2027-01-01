@@ -23,16 +23,22 @@ import {
   itemsById,
   LOST_SEND_HOLD_MS,
   type Locale,
+  learnPrices,
   minutesSinceSent,
+  type NewerPrices,
+  NO_NEWER_PRICES,
   NO_TIP,
   type OrderLineView,
+  orderLines,
   type PayFirstLine,
   type PayFirstPlan,
   type PayFirstState,
+  type PriceChangeView,
   payFirstStateOf,
   payingOffHere,
   payMoney,
   planPayFirst,
+  priceKey,
   type ResolvedBag,
   refusalText,
   refusedOutOfStock,
@@ -47,6 +53,7 @@ import {
   type ViewFeatures,
   type ViewItem,
   type ViewModel,
+  type ViewText,
 } from '@restro/shell'
 import {
   createContext,
@@ -124,6 +131,16 @@ export type CommandDraft = GuestCommand extends infer C
 export interface DuplicateAsk {
   readonly of: string
   readonly minutes: number | null
+}
+
+/** One item of the price popup (D222): the price of one with its options, as agreed and as it is now. */
+export interface PriceCheckItem {
+  readonly key: string
+  readonly itemId: string
+  readonly options: readonly ViewText[]
+  readonly oldMinor: number
+  /** What the order shows and the next Send carries, so the popup never names another price. */
+  readonly newMinor: number
 }
 
 /** The order as the face draws it: the host's lines with names and estimates from the view. */
@@ -247,6 +264,16 @@ export interface Services {
   readonly cancelAsk: () => void
   /** Sends the order's sendable lines; `confirmDuplicateOf` is the sent order "Send another" names. */
   readonly sendOrder: (confirmDuplicateOf?: string) => Promise<void>
+  /**
+   * The items whose price is no longer the one this phone showed at its Send (D222), while the
+   * popup is open. Nothing was sent: `confirmPrices` sends the order at the prices it names.
+   */
+  readonly priceCheck: readonly PriceCheckItem[] | null
+  readonly confirmPrices: () => void
+  /** Takes one of them off the order; the rest stays, and nothing is sent. */
+  readonly removeChanged: (key: string) => void
+  /** Closes the popup and changes nothing. */
+  readonly cancelPrices: () => void
   /** The last Send's answer was lost: the host's word, or this face's until the host's state says it (D120). */
   readonly sendLost: { readonly ref: string | null } | null
   /**
@@ -469,6 +496,9 @@ function ActiveServices({
   /* --- the order, as the host has it ---------------------------------------------------- */
   const items = useMemo(() => itemsById(view), [view])
   const refused = useMemo(() => refusedOutOfStock(state.sentOrders), [state.sentOrders])
+  // What the host said in a refused Send (D222): a venue that publishes by hand keeps the old price on
+  // the menu until it does, and the order must show the one it is sent at.
+  const [newerPrices, setNewerPrices] = useState<NewerPrices>(NO_NEWER_PRICES)
   const order = useMemo<OrderDraw>(() => {
     const lines = state.order?.lines ?? NO_LINES
     const bag: readonly BagLine[] = lines.map((line) => ({
@@ -478,7 +508,7 @@ function ActiveServices({
       optionIds: line.optionIds,
       note: line.note,
     }))
-    const resolved = resolveBag(view, bag)
+    const resolved = resolveBag(view, bag, newerPrices)
     const soldOut = (itemId: string) => isOutOfStock(itemId, view.hiddenItems, refused)
     const sendable = (entry: ResolvedBag['lines'][number]) => {
       const line = lines.find((candidate) => candidate.id === entry.line.key)
@@ -508,6 +538,7 @@ function ActiveServices({
         line.held ||
         line.pending ||
         !entry.available ||
+        entry.unit === null ||
         entry.total === null ||
         soldOut(line.itemId)
       ) {
@@ -519,6 +550,7 @@ function ActiveServices({
           optionIds: line.optionIds,
           qty: line.qty,
           note: line.note,
+          unitMinor: entry.unit.minor,
           amountMinor: entry.total.minor,
         },
       ]
@@ -536,7 +568,7 @@ function ActiveServices({
       keptBack: live.length > taking.length,
       count: resolved.count,
     }
-  }, [state.order, view, refused])
+  }, [state.order, view, refused, newerPrices])
 
   /* --- pay first at Send (#258) ----------------------------------------------------------- */
   const payFirstState = payFirstStateOf(state.ordering)
@@ -624,6 +656,52 @@ function ActiveServices({
   }, [asked])
   const cancelAsk = useCallback(() => setAsked(null), [])
 
+  // The price popup (D222): this phone's Send was refused because a price changed. It is drawn from
+  // the order, so a line another phone takes off, or a price the menu changes, shows in it at once.
+  const [priceAsk, setPriceAsk] = useState<{
+    readonly changes: readonly PriceChangeView[]
+    readonly confirmDuplicateOf: string | undefined
+  } | null>(null)
+  const cancelPrices = useCallback(() => setPriceAsk(null), [])
+  const priceCheck = useMemo<Services['priceCheck']>(() => {
+    if (priceAsk === null) return null
+    const drawn = priceAsk.changes.flatMap((change): PriceCheckItem[] => {
+      const key = priceKey(change)
+      const entry = order.resolved.lines.find((candidate) => {
+        const line = order.lines.find((of) => of.id === candidate.line.key)
+        return (
+          priceKey(candidate.line) === key &&
+          line !== undefined &&
+          !line.held &&
+          !line.pending &&
+          candidate.available &&
+          !order.soldOut(line.itemId)
+        )
+      })
+      if (entry === undefined || entry.unit === null || entry.unit.minor === change.oldMinor) {
+        return []
+      }
+      return [
+        {
+          key,
+          itemId: change.itemId,
+          options: entry.options.map((option) => option.name),
+          oldMinor: change.oldMinor,
+          newMinor: entry.unit.minor,
+        },
+      ]
+    })
+    return drawn.length === 0 ? null : drawn
+  }, [priceAsk, order])
+  // An item that left the order is asked about no more, also when somebody adds it again later.
+  useEffect(() => {
+    if (priceAsk === null) return
+    const there = new Set(order.resolved.lines.map((entry) => priceKey(entry.line)))
+    const changes = priceAsk.changes.filter((change) => there.has(priceKey(change)))
+    if (changes.length === priceAsk.changes.length) return
+    setPriceAsk(changes.length === 0 ? null : { ...priceAsk, changes })
+  }, [priceAsk, order])
+
   /**
    * Sends one order command; a refusal is worded here (the location panel answers its own codes).
    * `then` is what the caller does with the answer, the one after Allow too.
@@ -660,6 +738,8 @@ function ActiveServices({
           // The location sheet answers these itself (the consent screen, the failed check), and the
           // order sheet the duplicate check.
           if (code === 'location_failed' || code === 'duplicate_order') return result
+          // The price popup answers this one, where the host named the items (D222).
+          if (code === 'price_changed' && (result.priceChanges ?? []).length > 0) return result
           if (code === 'location_needed') {
             // While the host asks, its sheet answers. After "Not now" or "Stop location check" it
             // asks no more (D119), so the tap would do nothing: the page says why instead (DA-22).
@@ -733,6 +813,7 @@ function ActiveServices({
       if (latest.current.services.state.ordering?.state === 'paused') return
       sendingNow.current = true
       setAsked(null)
+      setPriceAsk(null)
       setSending(true)
       setPayFirstRefused(null)
       setLastSend({
@@ -750,12 +831,8 @@ function ActiveServices({
       try {
         const draft: CommandDraft = {
           kind: 'order.send',
-          lines: taking.map((entry) => ({
-            itemId: entry.line.itemId,
-            optionIds: [...entry.line.optionIds],
-            qty: entry.line.qty,
-            note: entry.line.note,
-          })),
+          // Each line with the price of one the guest sees (D222): the host compares, and charges its own.
+          lines: orderLines(taking),
           ...(confirmDuplicateOf === undefined ? {} : { confirmDuplicateOf }),
           // One tap, one Send: the pay-first lines go with it and open their payment (D113).
           ...(paying === null ? {} : { payFirst: paying.part }),
@@ -772,6 +849,11 @@ function ActiveServices({
               setTipChoice(NO_TIP)
               setTipOther('')
             }
+          }
+          const changes = result?.code === 'price_changed' ? (result.priceChanges ?? []) : []
+          if (changes.length > 0 && alive.current) {
+            setNewerPrices((known) => learnPrices(latest.current.view, known, changes))
+            setPriceAsk({ changes, confirmDuplicateOf })
           }
           if (result?.code === 'duplicate_order' && result.subjectId != null && alive.current) {
             setAsked({
@@ -792,17 +874,34 @@ function ActiveServices({
     [act, order, payFirst, payFirstBlock],
   )
 
-  // Escape closes the sheet, unless the location sheet is over it: that one is the top and takes the key.
+  const askedOf = priceAsk?.confirmDuplicateOf
+  const confirmPrices = useCallback(() => void sendOrder(askedOf), [sendOrder, askedOf])
+  const removeChanged = useCallback(
+    (key: string) => {
+      for (const entry of order.resolved.lines) {
+        const line = order.lines.find((candidate) => candidate.id === entry.line.key)
+        if (line !== undefined && !line.held && !line.pending && priceKey(entry.line) === key) {
+          void remove(line.id)
+        }
+      }
+    },
+    [order, remove],
+  )
+
+  // Escape closes the price popup first, then the sheet, unless the location sheet is over it: that one is the top and takes the key.
   const locationUp =
     services?.location !== undefined && state.location != null && state.location.prompt !== 'none'
+  const pricesUp = sheet === 'bag' && priceCheck !== null
   useEffect(() => {
     if (sheet === null || locationUp) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeSheet()
+      if (event.key !== 'Escape') return
+      if (pricesUp) cancelPrices()
+      else closeSheet()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [sheet, closeSheet, locationUp])
+  }, [sheet, closeSheet, locationUp, pricesUp, cancelPrices])
 
   // The single-step Call a waiter (D127): the waiter button arms one call and opens the sheet.
   const armed = useRef(false)
@@ -879,6 +978,10 @@ function ActiveServices({
       asked,
       cancelAsk,
       sendOrder,
+      priceCheck,
+      confirmPrices,
+      removeChanged,
+      cancelPrices,
       sendLost,
       sendLanded,
       sentOrders: state.sentOrders ?? NO_SENT,
@@ -929,6 +1032,10 @@ function ActiveServices({
       asked,
       cancelAsk,
       sendOrder,
+      priceCheck,
+      confirmPrices,
+      removeChanged,
+      cancelPrices,
       sendLost,
       sendLanded,
       sheet,

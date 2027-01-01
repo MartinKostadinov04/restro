@@ -138,7 +138,15 @@ describe('the demo host', () => {
     const pending = result.current.dispatch({
       kind: 'order.send',
       actionId: '33333333-3333-4333-8333-333333333333',
-      lines: [{ itemId: itemNamed(view, 'Hummus').id, optionIds: [], qty: 1, note: '' }],
+      lines: [
+        {
+          itemId: itemNamed(view, 'Hummus').id,
+          optionIds: [],
+          qty: 1,
+          note: '',
+          seenUnitMinor: 700,
+        },
+      ],
     })
     await later(DEMO_DELAYS.order)
     const answer = await pending
@@ -154,7 +162,15 @@ describe('the demo host', () => {
     const command: GuestCommand = {
       kind: 'order.send',
       actionId: '44444444-4444-4444-8444-444444444444',
-      lines: [{ itemId: itemNamed(view, 'Mojito').id, optionIds: [], qty: 2, note: '' }],
+      lines: [
+        {
+          itemId: itemNamed(view, 'Mojito').id,
+          optionIds: [],
+          qty: 2,
+          note: '',
+          seenUnitMinor: 1000,
+        },
+      ],
     }
     const first = result.current.dispatch(command)
     const second = result.current.dispatch(command) // while the first is still being answered
@@ -220,7 +236,15 @@ describe('the demo host', () => {
     const pending = result.current.dispatch({
       kind: 'order.send',
       actionId: '55555555-5555-4555-8555-555555555555',
-      lines: [{ itemId: itemNamed(view, 'Hummus').id, optionIds: [], qty: 1, note: '' }],
+      lines: [
+        {
+          itemId: itemNamed(view, 'Hummus').id,
+          optionIds: [],
+          qty: 1,
+          note: '',
+          seenUnitMinor: 700,
+        },
+      ],
     })
     await later(DEMO_DELAYS.order)
     expect((await pending).status).toBe('accepted')
