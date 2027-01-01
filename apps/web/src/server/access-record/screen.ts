@@ -9,7 +9,7 @@ interface Element {
 
 /** A prop that says what somebody may do or see. */
 const RIGHT =
-  /^(can|may|is|has|shows?|offers?|staff|songs)[A-Z]|^(can|rights|screens|sections|offer|modules|canManage|organizationSettings|testCatalogue|reservations|venueRole)$/
+  /^(can|may|is|has|shows?|offers?|staff|songs)[A-Z]|^(can|rights|screens|sections|offer|modules|canManage|organizationSettings|testCatalogue|reservations|venueRole|may|held)$/
 
 const isElement = (value: unknown): value is Element =>
   typeof value === 'object' && value !== null && '$$typeof' in value && 'props' in value
