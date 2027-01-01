@@ -190,6 +190,8 @@ export function Composer({
 }: ComposerProps) {
   const t = useTranslations('composer')
   const can = useMemo(() => canOf(held), [held])
+  // A new item or section is refused whole when it carries a name its maker may not write.
+  const namedLocales = can('menu.item_translate') ? enabledLocales : [defaultLocale]
   const changesSomething = STRUCTURE_KEYS.some(can)
   const itemPanel = useTranslations('itemSheet.panel')
   const owner = useTranslations('ownerSettings')
@@ -1395,7 +1397,7 @@ export function Composer({
           open={itemDialog.open}
           onOpenChange={(open) => setItemDialog((current) => ({ ...current, open }))}
           defaultLocale={defaultLocale}
-          enabledLocales={enabledLocales}
+          enabledLocales={namedLocales}
           currency={currency}
           withPrice={can('menu.item_price')}
           sectionLabel={
@@ -1411,7 +1413,7 @@ export function Composer({
           onOpenChange={(open) => setDialog((current) => ({ ...current, open }))}
           view={view}
           defaultLocale={defaultLocale}
-          enabledLocales={enabledLocales}
+          enabledLocales={namedLocales}
           initialParentId={dialog.parentId}
           onCreate={({ parentId, title }) => createSection(parentId, title)}
         />

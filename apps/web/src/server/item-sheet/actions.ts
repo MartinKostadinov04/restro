@@ -191,6 +191,12 @@ function refused(why: readonly Refusal[]): SheetResult {
   return { ok: false, error: 'not_allowed' }
 }
 
+/** A refused read answers null; a failed one still throws, so the panel says so and can retry. */
+function unread(why: readonly Refusal[]): null {
+  if (why.includes('failed')) throw new Error('item_sheet_read_failed')
+  return null
+}
+
 const LoadRequest = z.strictObject(Item)
 const HistoryRequest = z.strictObject({ ...Item, before: z.int().positive().optional() })
 
@@ -203,7 +209,7 @@ export const loadItemSheetAction = action(
     permission: 'menu.see',
     input: LoadRequest,
     venue: venueOf,
-    refused: (): ItemSheetData | null => null,
+    refused: (why): ItemSheetData | null => unread(why),
     event: 'item_sheet_action_failed',
   },
   async ({ input, person, can }): Promise<ItemSheetData | null> => {
@@ -223,7 +229,7 @@ export const loadItemHistoryAction = action(
     permission: 'menu.see',
     input: HistoryRequest,
     venue: venueOf,
-    refused: (): HistoryPage | null => null,
+    refused: (why): HistoryPage | null => unread(why),
     event: 'item_sheet_action_failed',
   },
   async ({ input, person, can }): Promise<HistoryPage | null> => {

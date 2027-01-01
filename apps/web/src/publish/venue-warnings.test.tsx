@@ -82,6 +82,13 @@ describe('the warnings under the venue header', () => {
     expect(summary.venuePublishState).toHaveBeenCalledWith({ proofFor: VENUE_ID })
   })
 
+  it('leaves itself out for somebody who may not see how the menus stand', async () => {
+    proof.of.mockReturnValue(null)
+    await render({ paused: true })
+    expect(screen.queryByTestId('venue-warnings')).toBeNull()
+    expect(summary.venuePublishState).not.toHaveBeenCalled()
+  })
+
   it('shows a held publish with Approve and Reject, naming the menu when there are several', async () => {
     await render({
       menus: [menu(), menu({ menuId: 'nd_brunch', name: 'Brunch', live: false, held })],
