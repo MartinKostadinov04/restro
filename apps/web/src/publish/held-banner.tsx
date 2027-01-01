@@ -21,6 +21,7 @@ export function HeldBanner({
   held,
   menuId,
   menu,
+  canDecide,
   canPublish,
   canPublishNow,
 }: {
@@ -29,7 +30,9 @@ export function HeldBanner({
   menuId: string
   /** Its name when the venue has several menus; null otherwise. */
   menu: string | null
-  /** Owner or admin. */
+  /** `publish.held`: approve or reject what is held. */
+  canDecide: boolean
+  /** `publish.now`. */
   canPublish: boolean
   /** "Publish the menu as it is now" would do something (its draft can be published). */
   canPublishNow: boolean
@@ -45,7 +48,10 @@ export function HeldBanner({
   const shown = names.slice(0, HELD_NAMES_SHOWN)
   // The count is the whole of what would be hidden, even when fewer names are known.
   const more = held.hidden - shown.length
-  const can = canPublish && !publisher.busy
+  const idle = !publisher.busy
+  // An outdated hold is answered by publishing the menu as it is now.
+  const offersNow = held.outdated && canPublish
+  const offersApprove = !held.outdated && canDecide
 
   return (
     <section
@@ -79,36 +85,39 @@ export function HeldBanner({
           </p>
         </div>
       ) : null}
-      {canPublish ? (
+      {offersNow || canDecide ? (
         <div className="flex flex-wrap gap-3">
-          {held.outdated ? (
+          {offersNow ? (
             <Button
               type="button"
-              disabled={!can || !canPublishNow}
+              disabled={!idle || !canPublishNow}
               onClick={() => publisher.publish(menuId)}
               data-testid="held-publish-now"
             >
               {t('publishNow')}
             </Button>
-          ) : (
+          ) : null}
+          {offersApprove ? (
             <Button
               type="button"
-              disabled={!can}
+              disabled={!idle}
               onClick={() => publisher.approve(held.snapshotId)}
               data-testid="held-approve"
             >
               {t('approve')}
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!can}
-            onClick={() => publisher.reject(held.snapshotId)}
-            data-testid="held-reject"
-          >
-            {t('reject')}
-          </Button>
+          ) : null}
+          {canDecide ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!idle}
+              onClick={() => publisher.reject(held.snapshotId)}
+              data-testid="held-reject"
+            >
+              {t('reject')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </section>

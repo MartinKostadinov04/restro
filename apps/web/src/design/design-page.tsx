@@ -266,6 +266,7 @@ export function DesignPage({
   venueName,
   initial,
   myStyles,
+  styleKeys,
   menuId,
   menus = [],
   fillHref,
@@ -276,6 +277,8 @@ export function DesignPage({
   initial: DesignView
   /** The organisation's saved Styles and the design in use at its other venues (D129). */
   myStyles: MyStylesData
+  /** What of the organisation's Styles the person holds: `styles.save`, `styles.delete`. */
+  styleKeys: readonly ('styles.save' | 'styles.delete')[]
   /** The menu the preview draws: the one the Studio had open, else the live one. */
   menuId: string | null
   /** The venue's menus in use, for the menu's name in the title. */
@@ -671,6 +674,8 @@ export function DesignPage({
         />
       </div>
       <MyStyles
+        canSaveStyle={styleKeys.includes('styles.save')}
+        canChangeStyle={styleKeys.includes('styles.delete')}
         venueId={venueId}
         data={myStyles}
         groupName={styleGroup}
@@ -835,7 +840,7 @@ export function DesignPage({
           className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-6 p-4 max-md:[&_*]:scroll-mb-[calc(40svh+5rem)] md:overflow-y-auto md:border-r"
           data-testid="design-panel"
         >
-          {canEdit ? null : (
+          {canEdit || styleKeys.length > 0 ? null : (
             <p className="text-sm text-muted-foreground" data-testid="design-read-only">
               {t('readOnly')}
             </p>

@@ -1,0 +1,4 @@
+saveDesignAction | design.edit | src/server/design/actions.ts
+saveStyleAction | styles.save | src/server/design/actions.ts
+setStyleStatusAction | styles.delete | src/server/design/actions.ts
+updateStyleAction | styles.delete | src/server/design/actions.ts

@@ -1173,7 +1173,7 @@
         "addressOff": "Nothing new; the menu address is switched off."
       },
       "reason": {
-        "role": "Only an owner or admin can publish.",
+        "role": "Your role doesn't include publishing. Ask someone whose role does.",
         "busy": "Publishing. It usually takes a few seconds.",
         "up_to_date": "Up to date: guests see the latest version.",
         "allUpToDate": "Up to date: every menu is published as it is.",
@@ -1260,7 +1260,7 @@
     "errors": {
       "invalid": "That request was not understood. Reload the page and try again.",
       "not_found": "This venue was not found.",
-      "not_allowed": "Only an owner or admin can do that.",
+      "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
       "no_menu": "This venue has no menu yet.",
       "nothing_published": "Nothing has been published yet.",
       "not_restorable": "That version cannot be returned to.",
@@ -1304,7 +1304,7 @@
       "listLabel": "Version history",
       "liveMenu": "Live menu",
       "noMenu": "This venue has no menu yet.",
-      "readOnly": "Only an owner or admin can return to an earlier version.",
+      "readOnly": "Your role doesn't include going back to an earlier version. Ask someone whose role does.",
       "purge": "Earlier versions are erased {days} days after they were made (the live one never is), and the log of changes is kept for {logDays} days."
     },
     "confirm": {
@@ -1354,7 +1354,7 @@
       },
       "inherited": "Saving makes these settings this venue’s own.",
       "save": "Save",
-      "readOnly": "Only owners and admins can change this.",
+      "readOnly": "Your role doesn't include changing this. Ask someone whose role does.",
       "saving": "Saving…",
       "saved": "Saved. The settings apply from the next sync of this venue."
     }
@@ -2093,7 +2093,7 @@
     "blockedText": "Try again in {minutes} min."
   },
   "design": {
-    "readOnly": "Only owners and admins can change the design. You can see how it looks.",
+    "readOnly": "You can look at the design here. Your role doesn't include changing it.",
     "saving": "Saving…",
     "saved": "Design saved. Guests see it on the next publish.",
     "status": {
@@ -2102,7 +2102,7 @@
     },
     "errors": {
       "invalid": "Check the look and try again.",
-      "forbidden": "Only owners and admins can change the design.",
+      "forbidden": "Your role doesn't include this. Ask someone whose role does.",
       "not_found": "This venue could not be found.",
       "stale": "Someone else saved this design. Showing their version.",
       "logo_not_usable": "That logo could not be used. Upload it again.",
@@ -2354,7 +2354,7 @@
       "undo": "Undo",
       "errors": {
         "invalid": "Check the name and try again.",
-        "forbidden": "Only owners and admins can change the styles.",
+        "forbidden": "Your role doesn't include this. Ask someone whose role does.",
         "not_found": "This style could not be found.",
         "name_taken": "A style with this name exists. Choose another name.",
         "failed": "Something went wrong. Try again."

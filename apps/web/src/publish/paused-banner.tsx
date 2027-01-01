@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { resumeAutoPublishAction } from '@/server/publish/actions'
 import type { PublishActionError } from '@/server/publish/service'
 
-export function PausedBanner({ venueId, canPublish }: { venueId: string; canPublish: boolean }) {
+export function PausedBanner({ venueId, canResume }: { venueId: string; canResume: boolean }) {
   const t = useTranslations('publish.paused')
   const errors = useTranslations('publish.errors')
   const [pending, startTransition] = useTransition()
@@ -44,7 +44,7 @@ export function PausedBanner({ venueId, canPublish }: { venueId: string; canPubl
           </p>
         ) : null}
       </div>
-      {canPublish ? (
+      {canResume ? (
         <Button
           type="button"
           variant="outline"

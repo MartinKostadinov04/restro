@@ -191,7 +191,7 @@ export interface VersioningMenu {
 /** Settings › Versioning: every menu's versions (D90, D96: each menu has its own). */
 export interface VersioningView {
   readonly venueId: string
-  /** Owner or admin: may return to a version. */
+  /** `publish.back`: may return to a version. */
   readonly canPublish: boolean
   readonly timeZone: string
   readonly menus: readonly VersioningMenu[]
@@ -279,7 +279,7 @@ export interface PublishView {
   /** The venue's public code: with the slug it makes the guest page address (`menuPath`). */
   readonly venuePublicId: string
   readonly timeZone: string
-  /** Owner or admin: may publish, approve, reject and return to a version. */
+  /** `publish.now`. */
   readonly canPublish: boolean
   /** `none`: the venue has no menu yet, so there is nothing to publish. */
   readonly menu: 'ready' | 'none'
@@ -349,8 +349,10 @@ export interface PublishBarView {
   readonly venueName: string
   /** The venue is Live (not a Draft): the "…" offers Unpublish only then. */
   readonly venueLive: boolean
-  /** Owner or admin: may publish, approve, reject and resume. */
+  /** `publish.now`. */
   readonly canPublish: boolean
+  /** `venue.offline`: the "…" offers Unpublish. */
+  readonly unpublishes: boolean
   readonly addressServed: boolean
   /** Automatic publishing is paused after a return to an older version. */
   readonly paused: boolean

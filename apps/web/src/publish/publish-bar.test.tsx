@@ -75,7 +75,7 @@ describe('the Publish bar with one menu', () => {
 
     await user.click(within(dialog).getByTestId('publish-confirm'))
     // The live menu: the action's default.
-    expect(actions.publishNowAction).toHaveBeenCalledWith(VENUE_ID)
+    expect(actions.publishNowAction).toHaveBeenCalledWith({ venueId: VENUE_ID })
     expect(screen.queryByTestId('publish-confirm-dialog')).toBeNull()
   })
 
@@ -357,7 +357,10 @@ describe('the Publish bar with several menus', () => {
       within(dialog).getByText('Brunch is not the live menu. Guests see it in: Garden, Bar.'),
     ).toBeTruthy()
     await user.click(within(dialog).getByTestId('publish-confirm'))
-    expect(actions.publishNowAction).toHaveBeenCalledWith(VENUE_ID, 'nd_brunchMenuForTests')
+    expect(actions.publishNowAction).toHaveBeenCalledWith({
+      venueId: VENUE_ID,
+      menuId: 'nd_brunchMenuForTests',
+    })
   })
 
   it('is greyed when no menu has anything to publish', () => {
@@ -526,8 +529,13 @@ describe('the "…" with Unpublish (#1041)', () => {
     expect(more()).toBeNull()
   })
 
-  it('is not there for a role that may not publish', () => {
+  it('goes by `venue.offline`, not by who may publish', () => {
     render(barView({ canPublish: false }))
+    expect(more()).not.toBeNull()
+  })
+
+  it('is not there without `venue.offline`', () => {
+    render(barView({ unpublishes: false }))
     expect(more()).toBeNull()
   })
 

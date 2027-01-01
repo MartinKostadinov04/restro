@@ -48,7 +48,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { saveStyleAction, setStyleStatusAction } from '@/server/design/actions'
+import { saveStyleAction, setStyleStatusAction, updateStyleAction } from '@/server/design/actions'
 import type { MyStyles as MyStylesData, VenueStyle } from '@/server/design/styles'
 
 import type { PickedStyle } from './design-draft'
@@ -120,6 +120,8 @@ export function MyStyles({
   values,
   style,
   canEdit,
+  canSaveStyle,
+  canChangeStyle,
   onPick,
   onChanged,
 }: {
@@ -135,7 +137,12 @@ export function MyStyles({
   values: DesignValues
   /** The premade Style the draft's values came from. */
   style: PremadeStyleId
+  /** `design.edit`: a tile may be picked. */
   canEdit: boolean
+  /** `styles.save`. */
+  canSaveStyle: boolean
+  /** `styles.delete`: a saved Style may be updated or deleted. */
+  canChangeStyle: boolean
   onPick: (from: { style: PremadeStyleId; values: StyleValues }, picked: PickedStyle) => void
   /** Called after a save, an update, a delete or an Undo: the page reloads the list. */
   onChanged: () => void
@@ -203,7 +210,7 @@ export function MyStyles({
 
   function onUpdate(saved: SavedStyle) {
     run(
-      saveStyleAction({
+      updateStyleAction({
         organizationId: drawn.id,
         styleId: saved.id,
         name: saved.name,
@@ -215,17 +222,25 @@ export function MyStyles({
   }
 
   function onDelete(saved: SavedStyle) {
-    run(setStyleStatusAction({ styleId: saved.id, status: 'removed' }), () => {
-      toast.success(t('deleted'), {
-        action: {
-          label: t('undo'),
-          onClick: () =>
-            run(setStyleStatusAction({ styleId: saved.id, status: 'active' }), () =>
-              toast.success(t('restored', { name: saved.name })),
-            ),
-        },
-      })
-    })
+    run(
+      setStyleStatusAction({ organizationId: drawn.id, styleId: saved.id, status: 'removed' }),
+      () => {
+        toast.success(t('deleted'), {
+          action: {
+            label: t('undo'),
+            onClick: () =>
+              run(
+                setStyleStatusAction({
+                  organizationId: drawn.id,
+                  styleId: saved.id,
+                  status: 'active',
+                }),
+                () => toast.success(t('restored', { name: saved.name })),
+              ),
+          },
+        })
+      },
+    )
   }
 
   return (
@@ -288,7 +303,7 @@ export function MyStyles({
                   </span>
                 </span>
               </label>
-              {entry.kind === 'saved' && canEdit ? (
+              {entry.kind === 'saved' && canChangeStyle ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
@@ -325,7 +340,7 @@ export function MyStyles({
         })}
       </div>
 
-      {canEdit ? (
+      {canSaveStyle ? (
         <Button
           type="button"
           variant="outline"
