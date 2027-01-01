@@ -1319,6 +1319,8 @@ describe.skipIf(!hasDatabase)(
       const SEVERAL = { ...OWN, severalPaymentsPerClose: true } as const
       // Sharing is offered from the capabilities the floor reading recorded.
       const several = async () => {
+        // The worker's clock runs ahead after other tests, and the database gives the guests ten minutes.
+        clock = new Date()
         await reset(SEVERAL)
         await readFloor()
       }
