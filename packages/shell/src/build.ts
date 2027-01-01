@@ -310,10 +310,16 @@ function viewItem(env: Env, id: string): ViewItem | null {
   }
 }
 
-/** True when any item at any depth has a photo, strips included. */
+/**
+ * True when an item outside the strips, at any depth, has a photo: a horizontal section ignores the
+ * layout choice (#1154). Its sub-sections are judged by their own layout.
+ */
 function hasPhoto(sections: readonly ViewSection[]): boolean {
   return sections.some(
-    (section) => section.items.some((item) => item.image !== null) || hasPhoto(section.sections),
+    (section) =>
+      (section.hints.layout !== 'horizontal' &&
+        section.items.some((item) => item.image !== null)) ||
+      hasPhoto(section.sections),
   )
 }
 
