@@ -15,6 +15,7 @@
 
 import { formatMoney, idSchema, type Locale, type SongQueueFile } from '@restro/core'
 import { z } from 'zod'
+import { type AmountChange, AmountChangedRefusalSchema } from './amount-change'
 import { GUEST_SONG_REFUSALS, type GuestSongRefusal } from './guest-song-refusals'
 import type { VenueLegal } from './legal-links'
 import { PAYMENT_STOPS } from './service-vocabulary'
@@ -187,6 +188,11 @@ export const SongAskRequestSchema = z.strictObject({
    * gives greetings away or takes none (D196, D203).
    */
   free: z.boolean().optional(),
+  /**
+   * What the page showed for the request, in minor units, 0 where it showed it as free: compared with what it
+   * costs now and never charged (D222 point 6). A page that sends none is refused as out of date.
+   */
+  seenMinor: z.int().nonnegative().optional(),
 })
 
 export type SongAskRequest = z.output<typeof SongAskRequestSchema>
@@ -202,9 +208,9 @@ export type SongWithdrawRequest = z.output<typeof SongWithdrawRequestSchema>
 
 /**
  * `POST /api/songs/support` (#528, spec #520 feature set 8): a request somebody else already asked
- * for, asked for again at the venue's current price (row 1.5, D197). It names the request and nothing about
- * money: there is no amount to send, because there is only ever the venue's one price. No table
- * (D170).
+ * for, asked for again at the venue's current price (row 1.5, D197). It names the request and
+ * the amount the page showed, which the command only compares (D222): what is charged is the venue's
+ * own price. No table (D170).
  */
 export const SongSupportRequestSchema = z.strictObject({
   organization: idSchema('tn'),
@@ -215,9 +221,23 @@ export const SongSupportRequestSchema = z.strictObject({
   guestName: z.string().trim().min(1).max(SONG_LIMITS.name).optional(),
   /** The address the provider sends its own confirmation to, where he left one (D189). */
   receiptEmail: SongReceiptEmailSchema.optional(),
+  /**
+   * What the page showed for the join, in minor units, 0 where it showed it as free: compared with what it
+   * costs now and never charged (D222 point 6). A page that sends none is refused as out of date.
+   */
+  seenMinor: z.int().nonnegative().optional(),
 })
 
 export type SongSupportRequest = z.output<typeof SongSupportRequestSchema>
+
+/**
+ * Why an ask, a join or a greeting was not taken: a code the screen has a sentence for, or a price
+ * that changed, with both amounts for the guest to confirm (D222 point 6).
+ */
+const GuestSongRefusedSchema = z.discriminatedUnion('refusal', [
+  z.strictObject({ ok: z.literal(false), refusal: z.enum(GUEST_SONG_REFUSALS) }),
+  AmountChangedRefusalSchema,
+])
 
 /** The answer of `POST /api/songs/support`: his own payment on that request, or why not (D72). */
 export const SongSupportReplySchema = z.discriminatedUnion('ok', [
@@ -227,7 +247,7 @@ export const SongSupportReplySchema = z.discriminatedUnion('ok', [
     /** His own card step, as the ask's is: a handle of his own, never the asker's (D127 2.2). */
     payment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).nullable(),
   }),
-  z.strictObject({ ok: z.literal(false), refusal: z.enum(GUEST_SONG_REFUSALS) }),
+  GuestSongRefusedSchema,
 ])
 
 export type SongSupportReply = z.output<typeof SongSupportReplySchema>
@@ -271,7 +291,7 @@ export const SongAskReplySchema = z.discriminatedUnion('ok', [
     /** The handle of the card form's payment, which the page keeps in its tab. Null on a free one. */
     payment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).nullable(),
   }),
-  z.strictObject({ ok: z.literal(false), refusal: z.enum(GUEST_SONG_REFUSALS) }),
+  GuestSongRefusedSchema,
 ])
 
 export type SongAskReply = z.output<typeof SongAskReplySchema>
@@ -286,9 +306,9 @@ export type SongWithdrawReply = z.output<typeof SongWithdrawReplySchema>
 
 /**
  * `POST /api/songs/order-greeting` (D203): a greeting of its own — the words, and at most one of
- * the guest's own songs tonight to be read with. It says **nothing about money**: what a greeting
- * costs is the command's own read of the venue's price when it runs (D197), so a page that sent an
- * amount could not be believed anyway. No table (D170).
+ * the guest's own songs tonight to be read with. What a greeting costs is the command's
+ * own read of the venue's price when it runs (D197): the amount the page showed is sent only to be
+ * compared with it (D222). No table (D170).
  *
  * One route for every way a guest reaches it, the offer carried back by a tap on a song the DJ
  * already has included (D200): there is one greeting order, so there is one request shape.
@@ -313,6 +333,11 @@ export const SongOrderGreetingRequestSchema = z.strictObject({
    * command decides and not this page (D196, D189 point 8a).
    */
   receiptEmail: SongReceiptEmailSchema.optional(),
+  /**
+   * What the page showed for the greeting, in minor units, 0 where it showed it as free: compared with what it
+   * costs now and never charged (D222 point 6). A page that sends none is refused as out of date.
+   */
+  seenMinor: z.int().nonnegative().optional(),
 })
 
 export type SongOrderGreetingRequest = z.output<typeof SongOrderGreetingRequestSchema>
@@ -327,7 +352,7 @@ export const SongOrderGreetingReplySchema = z.discriminatedUnion('ok', [
     songRequestId: idSchema('sq'),
     payment: z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).nullable(),
   }),
-  z.strictObject({ ok: z.literal(false), refusal: z.enum(GUEST_SONG_REFUSALS) }),
+  GuestSongRefusedSchema,
 ])
 
 export type SongOrderGreetingReply = z.output<typeof SongOrderGreetingReplySchema>
@@ -750,6 +775,13 @@ export interface SongChoice {
 /** Where the search stands. */
 export type SongSearchStatus = 'idle' | 'searching' | 'done' | 'failed' | 'closed'
 
+/** A price that changed before a send of the song screen, and which send it was (D222 point 6). */
+export interface SongPriceChange extends AmountChange {
+  readonly send: 'ask' | 'greeting' | 'support'
+  /** The request a join was for; null for the other two. */
+  readonly songRequestId: string | null
+}
+
 /** What the host binds for the song screen: its state to draw and the ways to send (D72). */
 export interface SongsBinding {
   /** Reading what the venue takes and his requests: loading, failed (the screen offers a retry), ready. */
@@ -794,10 +826,21 @@ export interface SongsBinding {
    *
    * It opens the greeting's own card step, and nothing at all where the venue gives greetings away
    * (D196). The greeting shows only once the host reads it back as theirs (D72).
+   *
+   * `seenMinor`, here and in the two sends below, is the amount the pressed button showed, 0 for
+   * free: the server compares it with its own and never charges it (D222 point 6).
    */
-  readonly orderGreeting: (attachedToId?: string | null) => void
+  readonly orderGreeting: (attachedToId: string | null | undefined, seenMinor: number) => void
   /** Sends the request; the screen shows it only once the host reads it back as theirs. */
-  readonly ask: (options?: { readonly free?: boolean }) => void
+  readonly ask: (options: { readonly free?: boolean; readonly seenMinor: number }) => void
+  /**
+   * The price of the last send is not the one its button showed (D222 point 6): nothing was sent,
+   * and the screen asks with both amounts, where that button was. Sending the same thing again with
+   * the new amount confirms it. Null while there is nothing to confirm.
+   */
+  readonly priceChange: SongPriceChange | null
+  /** Closes that question without sending; everything typed stays. */
+  readonly stepBack: () => void
   /** A send of this step is in flight: the ask, or the greeting order. */
   readonly asking: boolean
   /** Why the last ask or withdrawal was refused, or null. */
@@ -830,7 +873,7 @@ export interface SongsBinding {
    */
   readonly queue: SongQueueView | null
   /** Adds an ask to a request somebody else asked for, at the venue's current price (row 1.5, D166, D197). */
-  readonly support: (songRequestId: string) => void
+  readonly support: (songRequestId: string, seenMinor: number) => void
   /** The id of the request being added to, or null. */
   readonly supporting: string | null
   /**

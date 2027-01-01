@@ -48,6 +48,7 @@ import { BookingPlanPicker } from './booking-plan'
 import { EDITORIAL_CSS } from './css'
 import { LegalLinks } from './legal-links'
 import { bcp47, designAttributes, designVariables, themeVariables } from './model'
+import { SendAtPrice } from './price-changed'
 import { FormSlot } from './services/pay-sheet'
 
 /** What the host gives the booking screen: the same props for every face that has one. */
@@ -164,6 +165,7 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
         ? null
         : words.refusals[binding.refusal])
   const sending = binding?.stage === 'sending'
+  const change = binding?.prepaymentChange ?? null
   const canSend = binding !== undefined && !sending && nightRefusal === null && chosen !== null
   // What the guest may choose beyond the night (#580): an Area, or his own spots.
   const offersAreas = booking.guestMay === 'area' && booking.areas.length > 0
@@ -424,9 +426,27 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
               {refusal}
             </p>
           )}
-          <button className="bk-send" type="submit" disabled={!canSend}>
-            {sending ? words.sending : words.send}
-          </button>
+          {/* The same button confirms a changed prepayment: the host sends the new amount (D222). */}
+          <SendAtPrice
+            button={{
+              className: 'bk-send',
+              type: 'submit',
+              disabled: !canSend,
+              'aria-busy': sending,
+              children: sending ? words.sending : words.send,
+            }}
+            change={
+              change === null
+                ? null
+                : {
+                    was: change.was ?? words.prepaymentChanged.none,
+                    now: change.now ?? words.prepaymentChanged.none,
+                  }
+            }
+            words={words.prepaymentChanged}
+            classes={{ box: 'bk-changed', back: 'bk-back' }}
+            onBack={() => binding?.stepBack?.()}
+          />
         </form>
       </>
     )

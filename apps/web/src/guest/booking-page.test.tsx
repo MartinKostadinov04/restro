@@ -119,3 +119,49 @@ describe('a pay step refused on the guest’s own link (D213)', () => {
     expect(onPaying).not.toHaveBeenCalled()
   })
 })
+
+// A prepayment that changed after the page read its file (D222 point 6).
+describe('a changed prepayment', () => {
+  const FORM = {
+    night: '2026-12-31',
+    partySize: 4,
+    name: 'Mira',
+    phone: '+359888123456',
+    email: 'mira@example.com',
+  }
+
+  it('shows both amounts, sends the new one once confirmed, and remembers it after Back', async () => {
+    vi.stubEnv('NEXT_PUBLIC_TURNSTILE_SITE_KEY', '')
+    const sent: { actionId: string; seenPrepaymentMinor: number }[] = []
+    const answers = [
+      { oldMinor: 0, newMinor: 2000, currency: 'EUR' },
+      { oldMinor: 2000, newMinor: 3000, currency: 'EUR' },
+      { oldMinor: 3000, newMinor: 0, currency: 'EUR' },
+    ]
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url !== '/api/booking') return json({})
+      sent.push(JSON.parse(String(init?.body)))
+      const change = answers.shift()
+      if (change === undefined) return json({ ok: true })
+      return json({ ok: false, refusal: 'price_changed', change }, 409)
+    })
+    const { result } = renderHook(() => useBookingBinding(LOADED as never, null, 'en_US'))
+    const send = () => act(async () => result.current?.send(FORM as never))
+    await send()
+    expect(result.current).toMatchObject({
+      stage: 'form',
+      refusal: null,
+      prepaymentChange: { was: null, now: expect.stringContaining('20') },
+    })
+    await send()
+    expect(result.current?.prepaymentChange?.now).toContain('30')
+    act(() => result.current?.stepBack?.())
+    expect(result.current?.prepaymentChange).toBeNull()
+    await send()
+    expect(result.current?.prepaymentChange).toMatchObject({ now: null })
+    await send()
+    expect(result.current?.stage).toBe('sent')
+    expect(sent.map((body) => body.seenPrepaymentMinor)).toEqual([0, 2000, 3000, 0])
+    expect(new Set(sent.map((body) => body.actionId)).size).toBe(1)
+  })
+})

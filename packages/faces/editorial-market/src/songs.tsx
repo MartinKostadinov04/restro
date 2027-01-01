@@ -53,9 +53,11 @@ import {
   type SongGuestRequest,
   type SongMoneyOutcome,
   type SongMoneyStrings,
+  type SongPriceChange,
   type SongReportReason,
   type SongStrings,
   type SongsHostProps,
+  type SongsState,
   songAmountText,
   songEmailLooksWrong,
   songFormEndsText,
@@ -70,6 +72,7 @@ import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState 
 import { EDITORIAL_CSS } from './css'
 import { LegalLinks } from './legal-links'
 import { bcp47, designAttributes, designVariables, themeVariables } from './model'
+import { type PriceChangedClasses, SendAtPrice } from './price-changed'
 import { FormSlot } from './services/pay-sheet'
 import { SONGS_CSS } from './songs-css'
 
@@ -77,6 +80,20 @@ import { SONGS_CSS } from './songs-css'
 export type EditorialMarketSongsProps = SongsHostProps
 
 type Words = SongStrings
+
+const CHANGED: PriceChangedClasses = { box: 'sg-changed', back: 'sg-quiet' }
+
+/** Both amounts of a changed price as the screen writes them, with "Free" in place of a zero. */
+function changedAmounts(
+  change: SongPriceChange | null,
+  words: Words,
+  locale: SongsHostProps['view']['locale'],
+) {
+  if (change === null) return null
+  const text = (minor: number) =>
+    minor === 0 ? words.decide.kindFree : songAmountText(minor, change.currency, locale)
+  return { was: text(change.oldMinor), now: text(change.newMinor) }
+}
 type Binding = SongsHostProps['songs']
 type State = NonNullable<Binding['state']>
 
@@ -558,29 +575,19 @@ function WithDj({
           {priceText === null ? null : (
             <HoldRule words={words} minutes={state.releaseMinutes} greeting />
           )}
-          <button
-            type="button"
-            className="sg-btn"
-            data-testid="with-dj-send"
-            disabled={songs.asking || songs.greetingWords.trim() === ''}
-            aria-busy={songs.asking}
-            // `orderGreeting`, not `ask`: the request for this song is already written, by the tap
-            // that offered this, and the ask refuses a session that already holds one. What is
-            // ordered here is a greeting of its own, asking to be read with that song (D203, D200).
-            onClick={() => {
-              // A greeting the venue gives away has no field to look at and no payment to confirm,
-              // so the send never waits on an address.
-              if (priceText !== null && email.holdsTheSend()) return
-              // The dropdown starts on the song the tap recorded, and what it says now is sent.
-              songs.orderGreeting(attach.attachedToId)
-            }}
-          >
-            {songs.asking
-              ? words.decide.sending
-              : priceText === null
-                ? words.greetingOnly.sendFree
-                : words.greetingOnly.send(priceText)}
-          </button>
+          {/* `orderGreeting`, not `ask`: the request for this song is already written, by the tap
+              that offered this, and the ask refuses a session that already holds one. What is
+              ordered here is a greeting of its own, asking to be read with that song (D203, D200).
+              The dropdown starts on the song the tap recorded, and what it says now is sent. */}
+          <GreetingSend
+            songs={songs}
+            words={words}
+            locale={locale}
+            price={price}
+            email={email}
+            attachedToId={attach.attachedToId}
+            testId="with-dj-send"
+          />
         </>
       )}
       <SongMark words={words} />
@@ -662,7 +669,15 @@ function Decide({
   }
   // Money is integer minor units (rule 8). The song is all this step asks for: a greeting is its
   // own order at its own price (D203), so nothing is added to this one.
-  const total = free || price === null ? 0 : songTotalMinor(price, 'song')
+  // While a changed price is being confirmed, the button is for that one (D222 point 6).
+  const change = songs.priceChange?.send === 'ask' ? songs.priceChange : null
+  const minor = change?.newMinor ?? (free ? 0 : songTotalMinor(price, 'song'))
+  const currency = change?.currency ?? price?.currency
+  /** The other kind of request is another price, so a question about the first one is over. */
+  const choose = (songRef: string | null) => {
+    setFreeFor(songRef)
+    songs.stepBack()
+  }
   return (
     <Panel label={words.decide.title}>
       <h2 className="sg-chosen" ref={heading} tabIndex={-1}>
@@ -681,7 +696,7 @@ function Decide({
               type="radio"
               name={`${id}-kind`}
               checked={!chosenFree}
-              onChange={() => setFreeFor(null)}
+              onChange={() => choose(null)}
               aria-describedby={`${id}-kind-paid-hint`}
             />
             <label htmlFor={`${id}-kind-paid`}>
@@ -697,7 +712,7 @@ function Decide({
               type="radio"
               name={`${id}-kind`}
               checked={chosenFree}
-              onChange={() => setFreeFor(picked.providerRef)}
+              onChange={() => choose(picked.providerRef)}
               aria-describedby={`${id}-kind-free-hint`}
             />
             <label htmlFor={`${id}-kind-free`}>{words.decide.kindFree}</label>
@@ -746,28 +761,84 @@ function Decide({
           {words.refusal[songs.refusal]}
         </p>
       ) : null}
-      <button
-        type="button"
-        className="sg-btn"
-        disabled={songs.asking}
-        aria-busy={songs.asking}
-        onClick={() => {
-          // A free request has no field to look at and no payment to confirm, so the send never
-          // waits on an address (D196).
-          if (!free && email.holdsTheSend()) return
-          // Only a chosen free request says so: the ordinary ask carries nothing extra (#992).
-          if (chosenFree) songs.ask({ free: true })
-          else songs.ask()
+      <SendAtPrice
+        button={{
+          className: 'sg-btn',
+          disabled: songs.asking,
+          'aria-busy': songs.asking,
+          onClick: () => {
+            // A free request has no field to look at and no payment to confirm, so the send never
+            // waits on an address (D196).
+            if (!free && minor > 0 && email.holdsTheSend()) return
+            // Only a chosen free request says so: the ordinary ask carries nothing extra (#992).
+            songs.ask(chosenFree ? { free: true, seenMinor: minor } : { seenMinor: minor })
+          },
+          children: songs.asking
+            ? words.decide.sending
+            : minor === 0 || currency === undefined
+              ? words.decide.sendFree
+              : words.decide.send(songAmountText(minor, currency, locale)),
         }}
-      >
-        {songs.asking
-          ? words.decide.sending
-          : free || price === null
-            ? words.decide.sendFree
-            : words.decide.send(songAmountText(total, price.currency, locale))}
-      </button>
+        change={changedAmounts(change, words, locale)}
+        words={words.priceChanged}
+        classes={CHANGED}
+        onBack={songs.stepBack}
+      />
       <SongMark words={words} />
     </Panel>
+  )
+}
+
+/**
+ * The send of the one greeting order (D203), from either panel that offers one: a greeting on its
+ * own, or the offer on a song the DJ already has.
+ */
+function GreetingSend({
+  songs,
+  words,
+  locale,
+  price,
+  email,
+  attachedToId,
+  testId,
+}: {
+  readonly songs: Binding
+  readonly words: Words
+  readonly locale: SongsHostProps['view']['locale']
+  readonly price: SongsState['price']
+  readonly email: ReturnType<typeof useReceiptEmail>
+  readonly attachedToId: string | null | undefined
+  readonly testId?: string
+}) {
+  const shown = price?.greetingMinor ?? 0
+  // While a changed price is being confirmed, the button is for that one (D222 point 6).
+  const change = songs.priceChange?.send === 'greeting' ? songs.priceChange : null
+  const minor = change?.newMinor ?? shown
+  const currency = change?.currency ?? price?.currency
+  return (
+    <SendAtPrice
+      testId={testId}
+      button={{
+        className: 'sg-btn',
+        disabled: songs.asking || songs.greetingWords.trim() === '',
+        'aria-busy': songs.asking,
+        onClick: () => {
+          // A greeting the venue gives away has no field to look at and no payment to confirm, so
+          // the send never waits on an address.
+          if (shown > 0 && minor > 0 && email.holdsTheSend()) return
+          songs.orderGreeting(attachedToId, minor)
+        },
+        children: songs.asking
+          ? words.decide.sending
+          : minor === 0 || currency === undefined
+            ? words.greetingOnly.sendFree
+            : words.greetingOnly.send(songAmountText(minor, currency, locale)),
+      }}
+      change={changedAmounts(change, words, locale)}
+      words={words.priceChanged}
+      classes={CHANGED}
+      onBack={songs.stepBack}
+    />
   )
 }
 
@@ -810,7 +881,6 @@ function GreetingOnly({
     price === null || price.greetingMinor === null
       ? null
       : songAmountText(price.greetingMinor, price.currency, locale)
-  const empty = songs.greetingWords.trim() === ''
   return (
     <Panel label={words.greetingOnly.title} labelledBy={`${id}-title`}>
       <h2 id={`${id}-title`}>{words.greetingOnly.title}</h2>
@@ -846,23 +916,15 @@ function GreetingOnly({
       {priceText === null ? null : (
         <HoldRule words={words} minutes={state.releaseMinutes} greeting />
       )}
-      <button
-        type="button"
-        className="sg-btn"
-        disabled={songs.asking || empty}
-        aria-busy={songs.asking}
-        // The dropdown's choice, or none: a greeting read on its own is an ordinary one (D203).
-        onClick={() => {
-          if (priceText !== null && email.holdsTheSend()) return
-          songs.orderGreeting(attach.attachedToId)
-        }}
-      >
-        {songs.asking
-          ? words.decide.sending
-          : priceText === null
-            ? words.greetingOnly.sendFree
-            : words.greetingOnly.send(priceText)}
-      </button>
+      {/* The dropdown's choice, or none: a greeting read on its own is an ordinary one (D203). */}
+      <GreetingSend
+        songs={songs}
+        words={words}
+        locale={locale}
+        price={price}
+        email={email}
+        attachedToId={attach.attachedToId}
+      />
     </Panel>
   )
 }
@@ -1205,21 +1267,31 @@ function Queue({
              * no amount (rule 3) and showing one would say what another guest paid (D162). Each
              * accessible name opens with the visible label (WCAG 2.5.3).
              */
+            const joinFree = {
+              label: words.queue.supportFree,
+              name: words.queue.supportSongFree(item.title, item.artist),
+            }
+            const joinPaid = (at: string) => ({
+              label: words.queue.supportPaid(at),
+              name: words.queue.supportSongPaid(item.title, item.artist, at),
+            })
+            // While this join's changed price is being confirmed, the button is for that one (D222).
+            const change = songs.priceChange?.songRequestId === item.id ? songs.priceChange : null
+            const minor =
+              change?.newMinor ?? (price === null || item.place === null ? 0 : price.requestMinor)
             const join =
-              amount === null
-                ? {
-                    label: words.queue.support,
-                    name: words.queue.supportSong(item.title, item.artist),
-                  }
-                : item.place === null
+              change !== null
+                ? minor === 0
+                  ? joinFree
+                  : joinPaid(songAmountText(minor, change.currency, locale))
+                : amount === null
                   ? {
-                      label: words.queue.supportFree,
-                      name: words.queue.supportSongFree(item.title, item.artist),
+                      label: words.queue.support,
+                      name: words.queue.supportSong(item.title, item.artist),
                     }
-                  : {
-                      label: words.queue.supportPaid(amount),
-                      name: words.queue.supportSongPaid(item.title, item.artist, amount),
-                    }
+                  : item.place === null
+                    ? joinFree
+                    : joinPaid(amount)
             return (
               <li key={item.id} data-testid="queue-item" className="sg-queue-item">
                 <p className="sg-song">{item.title}</p>
@@ -1253,17 +1325,21 @@ function Queue({
                   </p>
                 ) : null}
                 {canSupport && !withDj && !item.mine ? (
-                  <button
-                    type="button"
-                    className="sg-quiet"
-                    data-testid="queue-support"
-                    aria-label={join.name}
-                    disabled={songs.supporting !== null}
-                    aria-busy={songs.supporting === item.id}
-                    onClick={() => songs.support(item.id)}
-                  >
-                    {songs.supporting === item.id ? words.queue.supporting : join.label}
-                  </button>
+                  <SendAtPrice
+                    testId="queue-support"
+                    button={{
+                      className: change === null ? 'sg-quiet' : 'sg-btn',
+                      'aria-label': join.name,
+                      disabled: songs.supporting !== null,
+                      'aria-busy': songs.supporting === item.id,
+                      onClick: () => songs.support(item.id, minor),
+                      children: songs.supporting === item.id ? words.queue.supporting : join.label,
+                    }}
+                    change={changedAmounts(change, words, locale)}
+                    words={words.priceChanged}
+                    classes={CHANGED}
+                    onBack={songs.stepBack}
+                  />
                 ) : null}
               </li>
             )

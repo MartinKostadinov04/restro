@@ -33,6 +33,7 @@ import {
   SongOrderGreetingReplySchema,
   type SongPaymentReply,
   SongPaymentReplySchema,
+  type SongPriceChange,
   type SongQueueView,
   type SongReportReason,
   SongReportReplySchema,
@@ -173,6 +174,8 @@ export function useSongs(
   const [greetingWords, setGreetingWords] = useState('')
   const [asking, setAsking] = useState(false)
   const [refusal, setRefusal] = useState<GuestSongRefusal | null>(null)
+  /** The last send's price is not the one its button showed: both amounts, to confirm (D222). */
+  const [priceChange, setPriceChange] = useState<SongPriceChange | null>(null)
   const [joined, setJoined] = useState<string | null>(null)
   // The song the last tap found already in the DJ's set (D200), by the provider's ref: the one
   // thing the page cannot work out for itself, the published queue carrying no song id. It is the
@@ -461,6 +464,7 @@ export function useSongs(
   const pick = useCallback((song: SongChoice | null) => {
     setPicked(song)
     setRefusal(null)
+    setPriceChange(null)
     setJoined(null)
     // Another song is another decision: the offer the DJ's set made on the last one goes with it.
     setWithDj(null)
@@ -468,10 +472,14 @@ export function useSongs(
     actionId.current = null
   }, [])
 
+  const stepBack = useCallback(() => setPriceChange(null), [])
+
   /**
    * The action id for a send of a song or a greeting. A lost answer and then the same send again
    * keeps it; another kind of send, song, choice, words or attached song does not, as the old id
-   * would be answered with what the first send made (issue 1422). The receipt email is left out.
+   * would be answered with what the first send made (issue 1422). The receipt email is left out,
+   * and so is the amount the button showed: a send the server took already is answered as it was
+   * then, whatever the price is now (D222).
    */
   const idFor = useCallback((what: readonly (string | boolean | null)[]): string => {
     const send = JSON.stringify(what)
@@ -483,12 +491,18 @@ export function useSongs(
 
   // The ask of a song, and nothing else: a greeting is its own order with its own send (D203).
   const send = useCallback(
-    (what: { readonly providerRef: string; readonly free?: boolean }) => {
+    (what: {
+      readonly providerRef: string
+      readonly free?: boolean
+      readonly seenMinor: number
+    }) => {
       // Nothing is sent before a read has answered: its answer is what carries the session cookie.
       if (organization === null || venue === null || state === null) return
       const id = idFor(['song', what.providerRef, what.free === true])
       setAsking(true)
       setRefusal(null)
+      // The question stays while its confirmation is sent; any other send closes it.
+      setPriceChange((now) => (now?.send === 'ask' ? now : null))
       void (async () => {
         try {
           const response = await fetch('/api/songs/ask', {
@@ -503,6 +517,7 @@ export function useSongs(
               // A free request has no payment to confirm, so no address goes with it (D189 point 8a).
               ...(email.trim() === '' || what.free === true ? {} : { receiptEmail: email.trim() }),
               ...(what.free === true ? { free: true } : {}),
+              seenMinor: what.seenMinor,
             }),
             cache: 'no-store',
           })
@@ -510,6 +525,7 @@ export function useSongs(
           if (!parsed.success) throw new Error('unreadable answer')
           const answer: SongAskReply = parsed.data
           if (answer.ok) {
+            setPriceChange(null)
             setJoined(answer.supported ? answer.songRequestId : null)
             // **The DJ already has this song** (D200): nothing was taken for it, and a greeting is
             // what is offered in its place — an ordinary greeting order with that song chosen to be
@@ -533,7 +549,12 @@ export function useSongs(
             actionId.current = null
             refresh()
           } else {
-            setRefusal(answer.refusal)
+            if (answer.refusal === 'price_changed') {
+              setPriceChange({ ...answer.change, send: 'ask', songRequestId: null })
+            } else {
+              setPriceChange(null)
+              setRefusal(answer.refusal)
+            }
             actionId.current = null
             // Read the state again, so the form shows what is true now. A refused free ask (the
             // song went paid-live, or the venue shut the door, after this screen was read) says
@@ -553,11 +574,12 @@ export function useSongs(
   )
 
   const ask = useCallback(
-    (options?: { readonly free?: boolean }) => {
+    (options: { readonly free?: boolean; readonly seenMinor: number }) => {
       if (picked === null) return
       send({
         providerRef: picked.providerRef,
-        ...(options?.free === true ? { free: true } : {}),
+        ...(options.free === true ? { free: true } : {}),
+        seenMinor: options.seenMinor,
       })
     },
     [picked, send],
@@ -571,8 +593,9 @@ export function useSongs(
    *
    * **The attachment is the host's to remember.** The face sends none from the shortcut's panel, so
    * the song the tap recorded is put on the order here; a song the guest picks for themselves, or
-   * their choice of none (`null`), is passed in and wins. Either way it says nothing about money: what a greeting costs is the
-   * command's own read of the venue's price (D197).
+   * their choice of none (`null`), is passed in and wins. What a greeting costs is the command's
+   * own read of the venue's price (D197); the amount the button showed goes along only to be
+   * compared with it (D222).
    *
    * What comes back is a handle or nothing: nothing where the venue gives greetings away, and then
    * no card step opens. The address the guest left goes with it where they left one; **whether it is
@@ -580,7 +603,7 @@ export function useSongs(
    * point 8a), so this does not depend on the screen having hidden the field.
    */
   const orderGreeting = useCallback(
-    (attachedToId?: string | null) => {
+    (attachedToId: string | null | undefined, seenMinor: number) => {
       if (organization === null || venue === null || state === null) return
       const words = greetingWords.trim()
       if (words === '') return
@@ -591,6 +614,7 @@ export function useSongs(
       const id = idFor(['greeting', words, attachment])
       setAsking(true)
       setRefusal(null)
+      setPriceChange((now) => (now?.send === 'greeting' ? now : null))
       void (async () => {
         try {
           const response = await fetch('/api/songs/order-greeting', {
@@ -603,6 +627,7 @@ export function useSongs(
               greetingText: words,
               ...(attachment === null ? {} : { attachedToId: attachment }),
               ...(email.trim() === '' ? {} : { receiptEmail: email.trim() }),
+              seenMinor,
             }),
             cache: 'no-store',
           })
@@ -619,6 +644,7 @@ export function useSongs(
             // The order has been taken, so the step is left as the ask leaves it: the greeting shows
             // itself from the host's own read of it and from nothing local (D72).
             setGreetingWords('')
+            setPriceChange(null)
             setWithDj(null)
             setWithDjRequest(null)
             setPicked(null)
@@ -626,7 +652,12 @@ export function useSongs(
             actionId.current = null
             refresh()
           } else {
-            setRefusal(answer.refusal)
+            if (answer.refusal === 'price_changed') {
+              setPriceChange({ ...answer.change, send: 'greeting', songRequestId: null })
+            } else {
+              setPriceChange(null)
+              setRefusal(answer.refusal)
+            }
             actionId.current = null
             // The state again, so what the screen offers is true now: the song they chose to be
             // read with may have been played or ended while these words were being typed. Their
@@ -676,7 +707,7 @@ export function useSongs(
    * ask's does.
    */
   const support = useCallback(
-    (songRequestId: string) => {
+    (songRequestId: string, seenMinor: number) => {
       if (organization === null || venue === null || state === null) return
       let actionId = supportActions.current.get(songRequestId)
       if (actionId === undefined) {
@@ -685,6 +716,7 @@ export function useSongs(
       }
       setSupporting(songRequestId)
       setRefusal(null)
+      setPriceChange((now) => (now?.songRequestId === songRequestId ? now : null))
       void (async () => {
         try {
           const response = await fetch('/api/songs/support', {
@@ -697,6 +729,7 @@ export function useSongs(
               songRequestId,
               ...(name.trim() === '' ? {} : { guestName: name.trim() }),
               ...(email.trim() === '' ? {} : { receiptEmail: email.trim() }),
+              seenMinor,
             }),
             cache: 'no-store',
           })
@@ -705,6 +738,7 @@ export function useSongs(
           const answer = parsed.data
           supportActions.current.delete(songRequestId)
           if (answer.ok) {
+            setPriceChange(null)
             if (answer.payment !== null) {
               const next = { requestId: answer.songRequestId, handle: answer.payment.handle }
               writeKept(tabStorage(), venue, next)
@@ -713,7 +747,14 @@ export function useSongs(
             }
             refresh()
             refreshQueue()
-          } else setRefusal(answer.refusal)
+          } else if (answer.refusal === 'price_changed') {
+            setPriceChange({ ...answer.change, send: 'support', songRequestId })
+            // The price every other row shows is read again with it.
+            refresh()
+          } else {
+            setPriceChange(null)
+            setRefusal(answer.refusal)
+          }
         } catch {
           // The answer was lost: the same tap again is the same second ask (the action id stays).
           setRefusal('unavailable')
@@ -818,6 +859,8 @@ export function useSongs(
     ask,
     asking,
     refusal,
+    priceChange,
+    stepBack,
     joined,
     withDj,
     withDjRequest,

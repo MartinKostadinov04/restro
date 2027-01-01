@@ -45,6 +45,7 @@ import { newId } from '../../ids'
 import { readOrderingSettings, WEEKDAYS, type Weekday } from '../../ordering-settings'
 import { guestLinkToken, guestLinkTokenHash } from '../booking-link'
 import type { ServiceTx } from '../definition'
+import { seenAmountRefusal } from '../price-check'
 import { accepted, refused, type ServiceResult } from '../results'
 import { claimSpots, writeHeldSpots } from './book'
 import { closedDatesOf } from './closed-dates'
@@ -52,7 +53,7 @@ import { guestEmailOwed } from './guest-email'
 import { venuePhoneKey } from './guests'
 import { confirmOwnPick, confirmsItself, guestPickOf } from './online-choice'
 import { readOnlineSettings } from './online-settings'
-import { askPrepayment, repeatPrepayment } from './prepayment'
+import { askPrepayment, prepaymentToAsk, repeatPrepayment } from './prepayment'
 import { prepaymentReceiptWanted } from './prepayment-receipt'
 import {
   lockGuestByPhone,
@@ -150,6 +151,8 @@ export interface ReservationRequestCommand {
   readonly prepaymentHandleHash?: string
   /** The guest ticked "Email me the receipt" for his prepayment (#585). */
   readonly receiptByEmail?: boolean
+  /** The prepayment the page showed, 0 for none: compared, never charged (D222 point 6). */
+  readonly seenPrepaymentMinor?: number
 }
 
 /** The statuses that mean the guest already has this night: asking again changes nothing. */
@@ -226,6 +229,16 @@ export async function requestReservation(
     })
   }
 
+  // The prepayment the page showed against the one this booking will be asked (D222 point 6), worked
+  // out once: what is compared here is what is asked below.
+  const toAsk = await prepaymentToAsk(stx, command.prepaymentHandleHash ?? null, online)
+  const changed = seenAmountRefusal(
+    command.seenPrepaymentMinor,
+    toAsk?.amountMinor ?? 0,
+    stx.venue.currency,
+  )
+  if (changed !== null) return changed
+
   const reservationId = newId('rv')
   // The spots the guest picked are claimed by the booking rule staff go through, under the night's
   // lock (`openNight`): of two guests racing for one spot, one is written and one is refused.
@@ -285,18 +298,20 @@ export async function requestReservation(
     },
   })
   // The prepayment, where the venue asks for one (#582): asked now, held once the guest's card is.
-  const prepaymentId = await askPrepayment(
-    stx,
-    {
-      reservationId,
-      serviceDate: command.serviceDate,
-      guestId,
-      handleHash: command.prepaymentHandleHash ?? null,
-      actionId: command.actionId,
-      receiptWanted: await prepaymentReceiptWanted(stx, command.receiptByEmail === true),
-    },
-    online,
-  )
+  const prepaymentId =
+    toAsk === null
+      ? null
+      : await askPrepayment(
+          stx,
+          {
+            reservationId,
+            serviceDate: command.serviceDate,
+            guestId,
+            actionId: command.actionId,
+            receiptWanted: await prepaymentReceiptWanted(stx, command.receiptByEmail === true),
+          },
+          toAsk,
+        )
   const prepaid: { prepaymentId?: string } = prepaymentId === null ? {} : { prepaymentId }
   // With the switch on and his own spot picked, the booking confirms itself (D136, #580): it owes
   // the confirmed email in place of "We got your request" (#579). Either email carries the guest's

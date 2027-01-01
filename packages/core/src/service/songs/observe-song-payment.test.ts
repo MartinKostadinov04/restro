@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { seenNow } from '../../testing/song-seen'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readNightPayments } from '../night-payments'
@@ -54,7 +55,7 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
     via: 'provider',
   })
   const accepted = async (command: Record<string, unknown>, context: ServiceContext) => {
-    const result = (await applyService(world.app, command, context)).result
+    const result = (await applyService(world.app, await seenNow(world, command), context)).result
     expect(result.status, `${String(command.type)}: ${JSON.stringify(result)}`).toBe('accepted')
     return (result as { details: Record<string, unknown> }).details
   }

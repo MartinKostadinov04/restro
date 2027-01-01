@@ -101,6 +101,8 @@ function bind(over: Partial<SongsBinding> = {}): SongsBinding {
     queue: null,
     support: vi.fn(),
     supporting: null,
+    priceChange: null,
+    stepBack: vi.fn(),
     report: vi.fn(),
     reporting: null,
     reportRefusal: null,
@@ -165,7 +167,7 @@ describe.each(LANGUAGES)('a song the DJ already has, in %s', (_name, locale) => 
     // written by the tap that offered this, and the ask refuses exactly that state, so a send
     // through it would be refused however the screen read (#1062's first merge gate, proved
     // against the real command in `packages/core/src/service/songs/with-dj-backing.test.ts`).
-    expect(songs.orderGreeting).toHaveBeenCalledWith(null)
+    expect(songs.orderGreeting).toHaveBeenCalledWith(null, 400)
     expect(songs.ask).not.toHaveBeenCalled()
   })
 
@@ -218,7 +220,7 @@ describe.each(LANGUAGES)('a song the DJ already has, in %s', (_name, locale) => 
     cleanup()
     const none = draw(locale, { greetingWords: 'Happy birthday' })
     fireEvent.click(offerSend() as HTMLElement)
-    expect(none.orderGreeting).toHaveBeenCalledWith(null)
+    expect(none.orderGreeting).toHaveBeenCalledWith(null, 400)
   })
 
   it('sends nothing while the field is empty', () => {
