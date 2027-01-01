@@ -50,6 +50,7 @@ import {
   reminderMessage,
   restroTeamName,
   rolesHold,
+  rolesOfEverybodyAt,
   ruleOf,
   serviceHoursWindow,
   staffNames,
@@ -64,16 +65,13 @@ import {
   pauses,
   places,
   pushSubscriptions,
-  roleAssignments,
-  roles,
   sittings,
-  staffMembers,
   venues,
   venueTables,
   withSystem,
   withTenant,
 } from '@restro/db'
-import { and, eq, gt, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, ne, or } from 'drizzle-orm'
 
 import { providerDisplayName } from '../connectors'
 import type { Logger } from '../logger'
@@ -247,24 +245,7 @@ async function recipientsOf(
     readOrderingSettings(input.settings).alertRecipientUserIds.filter((id) => !ended.has(id)),
   )
   // Everybody with an account and a role here, those for the whole organisation included.
-  const rows = await tx
-    .select({ userId: staffMembers.userId, kind: roles.kind, keys: roles.permissions })
-    .from(staffMembers)
-    .innerJoin(roleAssignments, eq(roleAssignments.staffMemberId, staffMembers.id))
-    .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-    .where(
-      and(
-        or(isNull(roleAssignments.venueId), eq(roleAssignments.venueId, input.venueId)),
-        isNull(roleAssignments.endedAt),
-        isNull(roles.archivedAt),
-        isNull(staffMembers.archivedAt),
-        isNotNull(staffMembers.userId),
-      ),
-    )
-  const held = new Map<string, typeof rows>()
-  for (const row of rows) {
-    if (row.userId !== null) held.set(row.userId, [...(held.get(row.userId) ?? []), row])
-  }
+  const held = await rolesOfEverybodyAt(tx, input)
   const userIds = [...new Set([...switchedOn, ...(input.holders ? held.keys() : [])])]
   if (userIds.length === 0) return []
   const devices = await tx
@@ -735,15 +716,15 @@ export async function doneByName(
   locale: AlertLocale,
 ): Promise<string> {
   if (actor === null || actor === 'system') return 'Restro'
-  const [kind, id] = actor.split(':', 2) as [string, string | undefined]
+  const [actorKind, id] = actor.split(':', 2) as [string, string | undefined]
   if (id === undefined) return 'Restro'
-  if (kind === 'operator') return restroTeamName(locale)
+  if (actorKind === 'operator') return restroTeamName(locale)
   return withTenant(pool, tenantId, async (tx) => {
-    if (kind === 'staff') {
+    if (actorKind === 'staff') {
       const names = await staffNames(tx, { staffMemberIds: [id], userIds: [] })
       return names.get(actor) ?? 'staff'
     }
-    if (kind === 'user') {
+    if (actorKind === 'user') {
       const name = (await staffNames(tx, { staffMemberIds: [], userIds: [id] })).get(actor)
       if (name !== undefined) return name
       const [user] = await tx
