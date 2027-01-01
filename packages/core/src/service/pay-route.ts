@@ -117,7 +117,7 @@ import {
 } from './leases'
 import { ALERT_SAID, recordRetainUntil } from './log'
 import { openOrders } from './open-orders'
-import { PAID_TWICE, PAID_TWICE_DETAIL, paidTwice } from './paid-twice'
+import { givesPaymentTableBack, PAID_TWICE, PAID_TWICE_DETAIL, paidTwice } from './paid-twice'
 import { orderingPauseId } from './pause-scope'
 import {
   billClosedUntaken,
@@ -802,7 +802,7 @@ async function claimAfterMoney(
 
 /**
  * `payment.table_freed`: the worker read the payment table empty after its payment became final.
- * The table is free for the next payment. An unconfirmed payment keeps it until it is answered.
+ * The table is free for the next payment (`givesPaymentTableBack`).
  */
 export function paymentTableFreed() {
   return defineCommand({
@@ -818,7 +818,7 @@ export function paymentTableFreed() {
       if (refusedLock(locked)) return locked
       const { payment } = locked
       if (payment.paymentTableId === null) return at(payment, payment.state, false)
-      if (!isFinalPaymentState(payment.state) || payment.state === 'unconfirmed') {
+      if (!givesPaymentTableBack(payment)) {
         return refused(null, 'payment_not_final', { state: payment.state })
       }
       await freePaymentTable(stx, { key: payment.paymentTableId, holder: payment.id })

@@ -469,6 +469,7 @@ export type { NightUnknownPayment } from './night-unknown'
 export { openCardPayment } from './open-payments'
 export { ORDER_RATE_ALERT } from './order-rate'
 export * from './organization'
+export { givesPaymentTableBack } from './paid-twice'
 export { ACCESS_PAUSE_CAUSES, type AccessPauseCause, accessPauseCause } from './pause-alerts'
 export {
   type DueGroup,

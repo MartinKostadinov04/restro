@@ -137,6 +137,7 @@ import {
   EMPTIED_BILL_BUSY,
   EMPTIED_BILL_TRIES,
   emptiedBillCloses,
+  givesPaymentTableBack,
   HOLD_READ_TRIES,
   isFinalPaymentState,
   LEASE_MARGIN_MS,
@@ -2028,23 +2029,23 @@ async function claimTable(
         .orderBy(venueTables.id),
     )
     const holders = tables.flatMap((table) => (table.holder === null ? [] : [table.holder]))
-    const states = new Map(
+    const held = new Map(
       holders.length === 0
         ? []
         : (
             await withTenant(env.pool, target.tenantId, (tx) =>
               tx
-                .select({ id: payments.id, state: payments.state })
+                .select({ id: payments.id, state: payments.state, reason: payments.reason })
                 .from(payments)
                 .where(inArray(payments.id, holders)),
             )
-          ).map((row) => [row.id, row.state]),
+          ).map((row) => [row.id, row]),
     )
     for (const table of tables) {
-      const state = table.holder === null ? null : (states.get(table.holder) ?? null)
-      // Held by a payment still on its way, or unconfirmed (it keeps its table until answered).
-      if (table.holder !== null && (state === null || !isFinalPaymentState(state))) continue
-      if (state === 'unconfirmed') continue
+      const holder = table.holder === null ? undefined : held.get(table.holder)
+      // Held by a payment still on its way, or asked about and not answered yet.
+      if (table.holder !== null && (holder === undefined || !givesPaymentTableBack(holder)))
+        continue
       const reading = await readPos(pos, posRef(table.placeId))
       if (reading.bills.length > 0) continue
       if (table.holder !== null) {
@@ -6001,7 +6002,7 @@ function routeStep(payment: RouteState): RouteStep | null {
   if (state === 'unconfirmed' && reason === 'no_receipt' && payment.kind === 'on_bill') {
     return undoStep
   }
-  if (state !== 'unconfirmed' && isFinalPaymentState(state) && payment.paymentTableId !== null) {
+  if (givesPaymentTableBack(payment) && payment.paymentTableId !== null) {
     return freeStep
   }
   if (state === 'not_charged' && payment.linesAwaited === true) return lookBackStep
