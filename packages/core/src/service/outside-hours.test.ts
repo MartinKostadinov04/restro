@@ -16,12 +16,13 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS, type ServiceHours } from '../ordering-settings'
 import { hashTableCode } from '../qr'
-import { openServiceWorld, type ServiceWorld, shownAt } from '../testing/service-world'
+import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
 import { guestState } from './guest'
 import type { ServiceCommand } from './index'
 import type { SendMenu } from './send-menu'
+import { shownAt } from './testing'
 
 // Friday and Saturday nights: open 22:00, last orders 04:30, closes 05:30 (Sofia, summer time,
 // service day 07:00).

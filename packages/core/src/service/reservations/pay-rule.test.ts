@@ -15,12 +15,13 @@ import { type Id, newId } from '../../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../../ordering-settings'
 import { hashTableCode } from '../../qr'
 import { serviceDate as serviceDateOf } from '../../service-day'
-import { openServiceWorld, type ServiceWorld, shownAt } from '../../testing/service-world'
+import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceActor, ServiceContext } from '../context'
 import type { ServiceCommand } from '../index'
 import { readTableState, readTonight } from '../read'
 import type { SendMenu } from '../send-menu'
+import { shownAt } from '../testing'
 import {
   PayRuleSchema,
   payRuleCode,

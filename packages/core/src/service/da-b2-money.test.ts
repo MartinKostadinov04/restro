@@ -14,10 +14,11 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { hashTableCode } from '../qr'
-import { openServiceWorld, type ServiceWorld, shownAt } from '../testing/service-world'
+import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
 import type { SendMenu } from './send-menu'
+import { shownAt } from './testing'
 
 describe.skipIf(!hasDatabase)('DA-B2: a Send with pay-first lines (as the restro_app role)', () => {
   let world: ServiceWorld

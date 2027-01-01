@@ -1857,7 +1857,7 @@ describe('a Send whose answer was lost (RR-50, D120)', () => {
   const sendCommand = (): GuestCommand => ({
     kind: 'order.send',
     actionId: crypto.randomUUID(),
-    lines: [{ itemId: ITEM, optionIds: [], qty: 1, note: '' }],
+    lines: [{ itemId: ITEM, optionIds: [], qty: 1, note: '', seenUnitMinor: 900 }],
   })
   const sentOrder = (id: string) => ({
     id,

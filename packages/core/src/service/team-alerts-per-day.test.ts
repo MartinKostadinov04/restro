@@ -14,7 +14,7 @@ import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { hashTableCode } from '../qr'
 import { ORDER_CHANGES_PER_MINUTE } from '../table-order'
-import { openServiceWorld, type ServiceWorld, shownAt } from '../testing/service-world'
+import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { planDelivery, readDelivery } from './alert-delivery'
 import {
   CONNECTION_UNSTABLE_KIND,
@@ -25,6 +25,7 @@ import {
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
 import type { SendMenu } from './send-menu'
+import { shownAt } from './testing'
 
 // Sofia is UTC+2 in December, and the venue's service day ends at 07:00.
 const FRIDAY_NIGHT = new Date('2026-12-04T21:00:00Z') // 23:00 on Friday

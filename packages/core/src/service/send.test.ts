@@ -14,12 +14,13 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { hashTableCode } from '../qr'
-import { openServiceWorld, type ServiceWorld, shownAt } from '../testing/service-world'
+import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { DEFAULT_GUEST_FEATURES } from '../theme/presentation'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
 import type { SendMenu, SendMenuItem } from './send-menu'
 import { ORDER_UNCONFIRMED_ALERT, ORDER_UNCONFIRMED_CAUSE } from './sent-order'
+import { shownAt } from './testing'
 
 describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)', () => {
   let world: ServiceWorld

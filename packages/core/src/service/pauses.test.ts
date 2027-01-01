@@ -13,13 +13,14 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { hashTableCode } from '../qr'
-import { openServiceWorld, type ServiceWorld, shownAt } from '../testing/service-world'
+import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceActor, ServiceContext } from './context'
 import { CONNECTION_UNSTABLE_ALERT, LIFT_REASONS, STAFF_PAUSE_CAUSE } from './pauses'
 import { readTableState } from './read'
 import type { SendMenu } from './send-menu'
 import { ORDER_UNCONFIRMED_CAUSE } from './sent-order'
+import { shownAt } from './testing'
 
 const BILL_IDS = 'pauses-test-'.padEnd(48, 'x')
 

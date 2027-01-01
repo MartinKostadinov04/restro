@@ -15,13 +15,14 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS, type OrderingSettings } from '../ordering-settings'
 import { hashTableCode } from '../qr'
-import { openServiceWorld, type ServiceWorld, shownAt } from '../testing/service-world'
+import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
 import { guestResult } from './guest'
 import { refused } from './results'
 import { GUARD_TRIPPED_CAUSE, ORDER_PACE_ALERT, sentOrderKey } from './send-guards'
 import type { SendMenu } from './send-menu'
+import { shownAt } from './testing'
 
 describe('sentOrderKey', () => {
   const gin = newId('nd')
