@@ -80,6 +80,7 @@ import {
   refundResultOpen,
   refundWaits,
 } from './access-wait'
+import { closeAlertRows } from './alert-rows'
 import {
   PAYMENT_ACCESS_WAITING_KIND,
   PAYMENT_REFUND_ALARM_KIND,
@@ -96,7 +97,6 @@ import {
   advanceLinePayments,
   afterRefundFailed,
   cardOf,
-  closeAlertRows,
   closeRefundAlert,
   insertRefundAlert,
   lockRefundRoute,

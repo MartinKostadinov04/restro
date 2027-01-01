@@ -394,6 +394,7 @@ function paymentViewOf(answer: GuestPaymentAnswer, receiptEmail: string | null):
     form: answer.form === null ? null : { confirmSeconds: answer.form.confirmSeconds },
     ...(answer.stopped === undefined ? {} : { stopped: answer.stopped }),
     ...(answer.refundedInFull === undefined ? {} : { refundedInFull: answer.refundedInFull }),
+    ...(answer.paidTwice === undefined ? {} : { paidTwice: answer.paidTwice }),
   }
 }
 
@@ -429,6 +430,7 @@ export function shareViewOf(answer: GuestTableShare): ShareView {
             ...(mine.stopped === undefined ? {} : { stopped: mine.stopped }),
             ...(mine.chargedMinor === undefined ? {} : { chargedMinor: mine.chargedMinor }),
             ...(mine.refundedInFull === undefined ? {} : { refundedInFull: mine.refundedInFull }),
+            ...(mine.paidTwice === undefined ? {} : { paidTwice: mine.paidTwice }),
           },
     timeZone: answer.timeZone,
     ...(answer.stopped === undefined ? {} : { stopped: answer.stopped }),

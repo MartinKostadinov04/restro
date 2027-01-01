@@ -46,7 +46,7 @@ export function moneyTitleKey(money: MoneyRow): string {
   // A booking's prepayment not taken (#657): no bill, no table, its own words.
   if (money.booking !== undefined && money.variant === 'capture_failed') return 'mf_pp_t'
   // Paid by card, the close not confirmed (D202), or paid in part (#1290): its own question.
-  if (money.variant === 'question' && money.question === 'paid') {
+  if (money.variant === 'question' && (money.question === 'paid' || money.paidTwice)) {
     return paidInPart(money) ? 'm_part_t' : 'm_paid_t'
   }
   return variantTitleKey(money.variant, money.question === 'lines_not_back', money)
@@ -112,7 +112,8 @@ const QUESTION_WORDS = {
     okToast: 'm_paid_ok_toast',
     noToast: 'm_paid_till_toast',
   },
-  // The same for a bill that never left the guests' own table (D221).
+  // The same for a bill that never left the guests' own table (D221), which its guests may also have
+  // paid another way: a third answer, `paid_twice`.
   paid_own: {
     ok: 'receipt_printed',
     no: 'close_on_till',
@@ -144,6 +145,17 @@ const QUESTION_WORDS = {
     okToast: 'm_till_ok_toast',
     noToast: 'm_no_toast',
   },
+} as const
+
+/**
+ * The third answer about a bill on the guests' own table (D221): they also paid another way, and the
+ * card is refunded in full. Its confirmation is also what the row says afterwards.
+ */
+const PAID_TWICE = {
+  key: 'paid_twice',
+  label: 'm_paid_twice',
+  body: 'm_paid_twice_b',
+  toast: 'm_paid_twice_toast',
 } as const
 
 /** The acknowledgement each single-button money row has. */
@@ -179,11 +191,37 @@ export function useMoneyRowParts(
   const charge = m.chargeMinor === null ? amt : money(m.chargeMinor, view.currency)
   const title = t(moneyTitleKey(m), { source: view.source })
   const earlier = m.earlier === null ? null : t('m_earlier', { date: dateText(m.earlier) })
+  const provider = view.provider ?? t('pb_provider_none')
 
   if (m.variant === 'question') {
+    if (m.paidTwice) {
+      // Answered: only the refund is left. Its whole amount is said to who answers such a question
+      // and has no tip left out of the amount above; anyone else gets the line that names none.
+      const whole =
+        (view.can.followUp || view.device) &&
+        (m.chargeMinor === null || m.chargeMinor === m.amountMinor)
+      return {
+        title,
+        body: (
+          <div className="space-y-1 text-sm" data-testid="money-paid-twice">
+            <p className="text-muted-foreground">
+              {[name, t('m_paid_tag', { amt }), whole ? null : t('lg_pay_paid_twice'), earlier]
+                .filter((fact) => fact !== null)
+                .join(' · ')}
+            </p>
+            <p className="font-medium">
+              {whole
+                ? t(PAID_TWICE.body, { amt: charge, provider })
+                : t('m_paid_own_check', { source: view.source, provider })}
+            </p>
+          </div>
+        ),
+        answer: null,
+      }
+    }
     const part = m.question === 'paid' && paidInPart(m)
     const left = money(m.toCollectMinor ?? 0, view.currency)
-    const own = m.question === 'paid' && m.ownTable === true
+    const own = m.question === 'paid' && !part && m.ownTable === true
     const words = QUESTION_WORDS[part ? 'part' : own ? 'paid_own' : (m.question ?? 'close')]
     // The table first: a manager must know which one the question is about.
     const meta = [
@@ -209,6 +247,11 @@ export function useMoneyRowParts(
       <div className="space-y-1 text-sm">
         <p className="text-muted-foreground">{meta.join(' · ')}</p>
         <p className="font-medium">{asking}</p>
+        {own ? (
+          <p className="text-muted-foreground" data-testid="money-paid-twice-check">
+            {t('m_paid_own_check', { source: view.source, provider })}
+          </p>
+        ) : null}
       </div>
     )
     // Only a manager or owner answers: with the right on a personal phone, one tap; on the shared
@@ -228,22 +271,25 @@ export function useMoneyRowParts(
       }
     }
     const answering = m.question === 'lines_not_back' ? 'lines_not_back' : 'close'
-    const choose = (choice: 'ok' | 'no') => {
-      const key = choice === 'ok' ? words.ok : words.no
+    const choose = (choice: 'ok' | 'no' | 'twice') => {
+      const said = {
+        ok: { key: words.ok, label: words.okLabel, body: words.okBody, toast: words.okToast },
+        no: { key: words.no, label: words.noLabel, body: words.noBody, toast: words.noToast },
+        twice: PAID_TWICE,
+      }[choice]
       run({
         id: `pay:${m.paymentId}`,
         ...(view.device
           ? {
               pin: {
                 level: 'manager' as const,
-                title: t(choice === 'ok' ? words.okLabel : words.noLabel, {
-                  source: view.source,
-                }),
-                body: t(choice === 'ok' ? words.okBody : words.noBody, {
+                title: t(said.label, { source: view.source }),
+                body: t(said.body, {
                   amt: charge,
                   left,
                   table: name,
                   source: view.source,
+                  provider,
                 }),
                 // The money answer is confirmed on the sheet, remembered person or not.
                 confirm: true,
@@ -255,17 +301,14 @@ export function useMoneyRowParts(
             venueId: view.venueId,
             paymentId: m.paymentId,
             answering,
-            answer: key,
+            answer: said.key,
             pin,
           })
           // The row leaves when its alert closes; a refusal (someone answered first) refreshes too.
           router.refresh()
           return result
         },
-        done: t(choice === 'ok' ? words.okToast : words.noToast, {
-          amt: charge,
-          source: view.source,
-        }),
+        done: t(said.toast, { amt: charge, source: view.source }),
       })
     }
     return {
@@ -291,6 +334,17 @@ export function useMoneyRowParts(
           >
             {t(words.noLabel, { source: view.source })}
           </Button>
+          {own ? (
+            <Button
+              type="button"
+              variant="outline"
+              className={BUTTON}
+              disabled={busy}
+              onClick={() => choose('twice')}
+            >
+              {t(PAID_TWICE.label)}
+            </Button>
+          ) : null}
         </>
       ),
     }

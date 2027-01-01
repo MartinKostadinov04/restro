@@ -3,7 +3,8 @@
 // carries one and stops reading its own payment. Such a page sends no `X-Restro-Stops`: the facts
 // are left out for it, and it reads as it always did until it is loaded again. A page that sends the
 // first version of that header knows the stops, and not yet that a payment was refunded in full
-// (#1388): that fact alone is left out for it.
+// (#1388): that fact is left out for it, and so is a bill that was paid twice (D221) for a page that
+// sends the second.
 
 import {
   GUEST_STOPS_HEADER,
@@ -16,6 +17,9 @@ import {
 /** What a page sends that knows the stops alone (#1290). */
 const STOPS_ALONE = '1'
 
+/** What a page sends that knows the stops and the refunds (#1388). */
+const STOPS_AND_REFUNDS = '2'
+
 /** The page that asked knows how a payment stands once card payments stopped. */
 export function knowsStops(request: Request): boolean {
   return request.headers.get(GUEST_STOPS_HEADER) === STOPS_ALONE || knowsRefunds(request)
@@ -23,18 +27,28 @@ export function knowsStops(request: Request): boolean {
 
 /** The page that asked knows a payment refunded in full too (#1388). */
 export function knowsRefunds(request: Request): boolean {
+  return request.headers.get(GUEST_STOPS_HEADER) === STOPS_AND_REFUNDS || knowsPaidTwice(request)
+}
+
+/** The page that asked knows a bill that was paid twice too (D221). */
+function knowsPaidTwice(request: Request): boolean {
   return request.headers.get(GUEST_STOPS_HEADER) === GUEST_STOPS_KNOWN
 }
 
 /** The answer without the facts of its own that the page that asked cannot read. */
 export function readableBy<
-  T extends { readonly stopped?: unknown; readonly refundedInFull?: unknown },
->(request: Request, answer: T): Omit<T, 'stopped' | 'refundedInFull'> {
-  const { stopped, refundedInFull, ...rest } = answer
+  T extends {
+    readonly stopped?: unknown
+    readonly refundedInFull?: unknown
+    readonly paidTwice?: unknown
+  },
+>(request: Request, answer: T): Omit<T, 'stopped' | 'refundedInFull' | 'paidTwice'> {
+  const { stopped, refundedInFull, paidTwice, ...rest } = answer
   return {
     ...rest,
     ...(stopped !== undefined && knowsStops(request) ? { stopped } : {}),
     ...(refundedInFull !== undefined && knowsRefunds(request) ? { refundedInFull } : {}),
+    ...(paidTwice !== undefined && knowsPaidTwice(request) ? { paidTwice } : {}),
   }
 }
 

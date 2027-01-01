@@ -8,6 +8,7 @@
 import { paymentHolds, paymentRefunds, payments, type ReadTx } from '@restro/db'
 import { and, eq, exists, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm'
 
+import { PAID_TWICE, paidTwiceSql } from './paid-twice'
 import { chargedAfterLetGo } from './pay'
 import { UNDONE_REASONS } from './pay-route'
 
@@ -30,6 +31,9 @@ type PaymentTaking = Pick<typeof payments.$inferSelect, 'state' | 'reason' | 'ca
  */
 const CLOSED_ON_TILL = ['closed', 'captured', 'capture_failed'] as const
 
+/** The answers to an unconfirmed close that say what the receipt is for. */
+const RECEIPT_ANSWERS = ['receipt_printed', PAID_TWICE] as const
+
 type PaymentReceipt = Pick<
   typeof payments.$inferSelect,
   'kind' | 'state' | 'reason' | 'receiptNumber' | 'receiptBroughtAt'
@@ -51,10 +55,11 @@ export function noReceiptFor(payment: PaymentTaking, hold: CardTaken): boolean {
 
 /**
  * `noReceiptFor` for a list of refunds: a select that joins each refund's payment. False for a
- * refund of no card, which goes on asking for its storno.
+ * refund of no card, which goes on asking for its storno. True for every refund of a payment answered
+ * "Paid twice": the receipt is for the other payment (`paidTwice`).
  */
 export function refundHasNoReceipt(tx: ReadTx) {
-  return sql<boolean>`${exists(
+  return sql<boolean>`(${paidTwiceSql} or ${exists(
     tx
       .select({ one: sql`1` })
       .from(paymentHolds)
@@ -74,21 +79,25 @@ export function refundHasNoReceipt(tx: ReadTx) {
           ),
         ),
       ),
-  )}`
+  )})`
 }
 
 /**
  * True while nobody knows whether a receipt was printed for a payment (#1290): the card was charged
  * and the till has not proven the close, or a booking's prepayment has no receipt yet. A manager's
- * "Receipt printed" is proof. It turns false by itself once a receipt is known, so a recorded "No
- * receipt was printed" counts only while this holds and never hides a storno that is needed. A song's
- * payment has no receipt at all and is never asked about.
+ * "Receipt printed" is proof, and "Paid twice" says whose the receipt is. It turns false by itself
+ * once a receipt is known, so a recorded "No receipt was printed" counts only while this holds and
+ * never hides a storno that is needed. A song's payment has no receipt at all and is never asked
+ * about.
  */
 export function receiptNotKnown(payment: PaymentReceipt): boolean {
   if (payment.kind === 'song_request' || payment.receiptNumber !== null) return false
   if (payment.kind === 'prepayment') return payment.receiptBroughtAt === null
   if ((CLOSED_ON_TILL as readonly string[]).includes(payment.state)) return false
-  return !(payment.state === 'unconfirmed' && payment.reason === 'receipt_printed')
+  return !(
+    payment.state === 'unconfirmed' &&
+    (RECEIPT_ANSWERS as readonly (string | null)[]).includes(payment.reason)
+  )
 }
 
 /** `receiptNotKnown` for a select that joins each refund's payment. */
@@ -97,4 +106,4 @@ export const receiptNotKnownSql = sql<boolean>`(${payments.kind} <> 'song_reques
   and case when ${payments.kind} = 'prepayment' then ${payments.receiptBroughtAt} is null
     else ${notInArray(payments.state, [...CLOSED_ON_TILL])}
       and not (${payments.state} = 'unconfirmed'
-        and coalesce(${payments.reason}, '') = 'receipt_printed') end)`
+        and ${inArray(sql`coalesce(${payments.reason}, '')`, [...RECEIPT_ANSWERS])}) end)`

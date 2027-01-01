@@ -87,6 +87,7 @@ const PAYMENT_ANSWER_LOG_WORDS = {
   on_till: 'lg_pay_till',
   not_on_till: 'lg_pay_notill',
   close_on_till: 'lg_pay_close_on_till',
+  paid_twice: 'lg_pay_paid_twice',
 } as const
 
 /**

@@ -4,12 +4,14 @@
 // simulated POS, is `apps/worker/tests/whole-bill.test.ts`. Skipped without a database.
 
 import { createHash, randomUUID } from 'node:crypto'
+import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
-import { applyService, readLog, readPaymentDetail } from './index'
+import { applyService, readLog, readNightPayments, readPaymentDetail } from './index'
+import { openVenuePayment } from './open-payments'
+import { serviceDayTotals } from './service-day-close'
 
 const BILL = 'bill-1'
 const LINE = 'line-1'
@@ -47,6 +49,11 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
       `update restro.payments
           set state = 'released', reason = 'test', settled_at = now(), payment_table_id = null
         where tenant_id = $1 and state not in ('released', 'captured')`,
+      [world.tenantId],
+    )
+    await sql(
+      `update restro.payment_holds set state = 'released', settled_at = now()
+        where tenant_id = $1 and state = 'held'`,
       [world.tenantId],
     )
     await sql(`update restro.locks set holder = null where tenant_id = $1`, [world.tenantId])
@@ -267,6 +274,56 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     expect(await attempt()).toMatchObject({ status: 'refused', code: 'step_attempted' })
   })
 
+  describe('a bill that changed, shared by two cards', () => {
+    /** Two guests' cards on the whole bill, taken on the guests' table; the first charged or not. */
+    async function shared(charged: boolean): Promise<string> {
+      const id = await payment()
+      await take(id, await turn(id))
+      await sql(`update restro.payments set shared_minor = $2 where id = $1`, [id, AMOUNT])
+      for (const captured of [charged, false]) {
+        const hold = newId('ph')
+        await sql(
+          `insert into restro.payment_holds
+             (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, tip_minor,
+              currency, provider_kind, captured_minor, settled_at, source, actor, job_id)
+           values ($1, $2, $3, $4, $5, $6, $7, 0, 'EUR', 'sim-pay', $8,
+              case when $5 = 'captured' then now() end, 'restro', 'system', 'test-seed')`,
+          [
+            hold,
+            world.tenantId,
+            world.venueId,
+            id,
+            captured ? 'captured' : 'held',
+            createHash('sha256').update(hold).digest('hex'),
+            AMOUNT / 2,
+            captured ? AMOUNT / 2 : null,
+          ],
+        )
+      }
+      return id
+    }
+    const changed = bills([{ pos: LINE, quantity: '1', amountMinor: AMOUNT + 1 }])
+
+    it.each([
+      ['no card charged: it ends there, and nothing leaves', false, 'cancelling', ['done']],
+      ['a card charged: it leaves with what it paid', true, 'isolated', ['done', 'refused']],
+    ] as const)('before the money, %s', async (_, charged, state, route) => {
+      const id = await shared(charged)
+      await check(id, changed)
+      expect([(await stored(id))?.state, await steps(id)]).toEqual([state, route])
+    })
+
+    it.each([
+      ['no card charged: it ends there, and nothing leaves', false, 'cancelling', ['done']],
+      ['a card charged: it leaves with what it paid', true, 'isolated', ['done', 'refused']],
+    ] as const)('between the cards, %s', async (_, charged, state, route) => {
+      const id = await shared(charged)
+      await sql(`update restro.payments set state = 'checked' where id = $1`, [id])
+      await closed(id, 'bill_changed')
+      expect([(await stored(id))?.state, await steps(id)]).toEqual([state, route])
+    })
+  })
+
   it('another refusal on the guests’ table is a question, and leaves nothing', async () => {
     const id = await payment()
     await take(id, await turn(id))
@@ -331,5 +388,205 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     expect(none).toMatchObject({ details: { state: 'unconfirmed' } })
     expect(await stored(id)).toMatchObject({ reason: 'close_refused', on: null, open: true })
     expect(await asked(id)).toMatchObject({ question: 'paid', ownTable: true })
+  })
+
+  describe('"Paid twice": the bill on the guests’ table was paid another way too', () => {
+    /** A paid bill left open on the guests' own table, asked about; `ref` is its charge. */
+    async function question(): Promise<{ id: string; ref: string }> {
+      const id = await left()
+      const ref = `simpay_${id}`
+      await sql(
+        `update restro.payments set queue_ends_at = now(), provider_payment_ref = $2 where id = $1`,
+        [id, ref],
+      )
+      await ask({ type: 'payment.claim_table', paymentId: id, freeTables: [] })
+      return { id, ref }
+    }
+    const answer = (paymentId: string, value = 'paid_twice', userId = ownerId) =>
+      applyService(
+        world.app,
+        { type: 'payment.answer', paymentId, answering: 'close', answer: value } as never,
+        {
+          tenantId: world.tenantId,
+          venueId: world.venueId,
+          origin: 'staff',
+          actor: { kind: 'user', userId, sessionId: 'session-1' },
+          jobId: `job-${randomUUID()}`,
+          via: 'tonight',
+        },
+      ).then(({ result }) => result)
+    const refund = (of: { id: string; ref: string }, ...amounts: number[]) =>
+      ask({
+        type: 'payment.observe',
+        paymentId: of.id,
+        providerKind: 'sim-pay',
+        providerPaymentRef: of.ref,
+        capturedMinor: AMOUNT,
+        refunds: amounts.map((amountMinor, n) => ({
+          ref: `simre_${n}_${of.id}`,
+          amountMinor,
+          failed: false,
+        })),
+        dispute: null,
+        disputeDueAt: null,
+      })
+    const alertsOf = (id: string) =>
+      sql<{ kind: string; open: boolean; next: Date | null; details: Record<string, unknown> }>(
+        `select kind, done_at is null as open, next_repeat_at as next, details
+           from restro.alerts where subject_id = $1 order by raised_at`,
+        [id],
+      )
+    const openKinds = async (id: string) =>
+      (await alertsOf(id)).filter((alert) => alert.open).map((alert) => alert.kind)
+    const night = async () => {
+      const read = await readNightPayments(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actor: { kind: 'user', userId: ownerId, sessionId: `ses_${ownerId}` },
+      })
+      if (!read.ok) throw new Error(read.code)
+      return read.payments
+    }
+    const listed = async (id: string) =>
+      (await night()).fix.find((fix) => fix.payment.id === id) ?? null
+    /** The refunds of it that still ask for a storno. */
+    const stornos = async (id: string) =>
+      (await night()).stornoFix.filter((row) => row.paymentId === id).length
+    const blocksDisconnect = () =>
+      withTenant(world.app, world.tenantId, (tx) => openVenuePayment(tx, world.venueId)).then(
+        (open) => open !== null,
+      )
+
+    it('is refused while part of the bill is still to be collected', async () => {
+      const of = await question()
+      const toCollect = (minor: number) =>
+        sql(
+          `update restro.alerts set details = details || jsonb_build_object('toCollectMinor', $2::int)
+            where subject_id = $1`,
+          [of.id, minor],
+        )
+      await toCollect(500)
+      expect(await answer(of.id)).toMatchObject({
+        status: 'refused',
+        code: 'payment_answer_not_asked',
+      })
+      expect(await stored(of.id)).toMatchObject({ state: 'unconfirmed', reason: 'close_refused' })
+      await toCollect(0)
+      expect(await answer(of.id)).toMatchObject({ status: 'accepted' })
+    })
+
+    it('is told to nobody again and stays listed, on Tonight and at the end of the night, until the card is refunded in full', async () => {
+      const of = await question()
+      await sql(`update restro.alerts set next_repeat_at = now() where subject_id = $1`, [of.id])
+      expect(await answer(of.id)).toMatchObject({
+        status: 'accepted',
+        details: { answer: 'paid_twice' },
+      })
+      expect(await stored(of.id)).toMatchObject({ state: 'unconfirmed', reason: 'paid_twice' })
+      const [alert] = await alertsOf(of.id)
+      expect(alert).toMatchObject({
+        open: true,
+        next: null,
+        details: { paidTwice: true, quietFor: ['push', 'venueTelegram', 'team'] },
+      })
+      expect(await listed(of.id)).toMatchObject({ paidTwice: true, ownTable: true, question: null })
+      expect(await blocksDisconnect()).toBe(true)
+
+      // A part given back leaves it as it was.
+      await refund(of, 400)
+      expect(await openKinds(of.id)).toContain('payment_unconfirmed')
+      expect(await listed(of.id)).toMatchObject({ paidTwice: true })
+
+      await refund(of, 400, 600)
+      expect(await openKinds(of.id)).not.toContain('payment_unconfirmed')
+      expect(await listed(of.id)).toBeNull()
+      expect(await stored(of.id)).toMatchObject({ state: 'unconfirmed', reason: 'paid_twice' })
+      expect(await blocksDisconnect()).toBe(false)
+    })
+
+    it('asks for no storno, of a part or of all of it, and not of a refund made before the answer', async () => {
+      const early = await question()
+      await refund(early, 300)
+      const before = await stornos(early.id)
+      await answer(early.id)
+      expect(await stornos(early.id)).toBe(0)
+      await refund(early, 300, 700)
+      expect(await stornos(early.id)).toBe(0)
+      expect(await openKinds(early.id)).not.toContain('payment_unconfirmed')
+      // What is told of a refund made outside Restro asks nobody for a storno either.
+      const told = (await alertsOf(early.id)).filter((alert) => alert.kind === 'payment_refunded')
+      expect(told.map((alert) => alert.details.noReceipt ?? false)).toEqual([false, true])
+      // The same refund with the bill's own receipt printed is asked for: the answer is what ends it.
+      expect(before).toBe(1)
+    })
+
+    it('refunded in full before the answer, it ends with the answer', async () => {
+      const of = await question()
+      await refund(of, AMOUNT)
+      await answer(of.id)
+      expect(await openKinds(of.id)).toEqual([])
+      expect([await listed(of.id), await stornos(of.id)]).toEqual([null, 0])
+    })
+
+    it('cannot be changed afterwards, and brings no receipt', async () => {
+      const of = await question()
+      await answer(of.id)
+      // The same answer again (a second press) changes nothing; another says what was answered.
+      const noted = await stored(of.id)
+      expect(await answer(of.id)).toMatchObject({ status: 'accepted' })
+      for (const value of ['receipt_printed', 'no_receipt']) {
+        expect(await answer(of.id, value), value).toMatchObject({
+          status: 'refused',
+          code: 'payment_answered',
+        })
+      }
+      expect(await stored(of.id)).toEqual(noted)
+      expect(await stored(of.id)).toMatchObject({ state: 'unconfirmed', reason: 'paid_twice' })
+      expect((await night()).notBrought).toEqual([])
+    })
+
+    it('needs the permission the other answers need', async () => {
+      const of = await question()
+      const staff = await world.addUser('staff')
+      expect(await answer(of.id, 'paid_twice', staff)).toMatchObject({
+        status: 'refused',
+        code: 'permission_denied',
+      })
+      expect(await stored(of.id)).toMatchObject({ reason: 'close_refused' })
+    })
+
+    it('is refused for a bill that was asked about on a payment table', async () => {
+      const id = await left()
+      await claim(id)
+      await closed(id, 'bill_changed')
+      expect(await asked(id)).not.toHaveProperty('ownTable')
+      expect(await answer(id)).toMatchObject({
+        status: 'refused',
+        code: 'payment_answer_not_asked',
+      })
+      expect(await stored(id)).toMatchObject({ state: 'unconfirmed', reason: 'close_refused' })
+      expect(await openKinds(id)).toEqual(['payment_unconfirmed'])
+    })
+
+    it('the day counts it as a card charged, and not as waiting for an answer', async () => {
+      const totals = async () => {
+        const [day] = await sql<{ day: string }>('select current_date::text as day')
+        const read = await withTenant(world.app, world.tenantId, (tx) =>
+          serviceDayTotals(tx, world.venueId, day?.day as string),
+        )
+        return {
+          payments: read.payments,
+          capturedMinor: read.capturedMinor,
+          paymentsUnconfirmed: read.paymentsUnconfirmed,
+        }
+      }
+      const of = await question()
+      const waiting = await totals()
+      await answer(of.id)
+      expect(await totals()).toEqual({
+        ...waiting,
+        paymentsUnconfirmed: waiting.paymentsUnconfirmed - 1,
+      })
+    })
   })
 })
