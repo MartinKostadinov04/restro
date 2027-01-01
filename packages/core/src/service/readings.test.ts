@@ -369,6 +369,45 @@ describe.skipIf(!hasDatabase)('readings of the table bill (as the restro_app rol
     expect(await record(tableId, complete())).toMatchObject({ ended: false })
     expect(await sitting(sittingId)).toMatchObject({ ended_at: null })
   })
+
+  it.each([
+    ['before this visit began does not hold it', '- interval', true],
+    ['during this visit holds it', '+ interval', false],
+  ] as const)('a payment for linked tables started %s', async (_, sign, ended) => {
+    const [payer, covered] = [table(2), table(0)]
+    const payerSitting = (await state(payer)).sitting?.id ?? (await world.openSitting(payer))
+    const coveredSitting = (await state(covered)).sitting?.id ?? (await world.openSitting(covered))
+    await record(covered, complete(sentOrder))
+    const payment = newId('py')
+    await world.owner.query(
+      `insert into restro.payments
+         (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
+          currency, provider_kind, payment_table_id, created_at, source, actor, job_id)
+       select $1, $2, $3, $4, $5, service_date, 'on_bill', 'queued', $6, 'EUR', 'sim', $7,
+              (select opened_at from restro.sittings where id = $8) ${sign} '1 second', $9, $10, $11
+       from restro.sittings where id = $5`,
+      [
+        payment,
+        world.tenantId,
+        world.venueId,
+        payer,
+        payerSitting,
+        createHash('sha256').update(randomUUID()).digest('hex'),
+        table(3),
+        coveredSitting,
+        ...SEED,
+      ],
+    )
+    await world.owner.query(
+      `insert into restro.payment_lines
+         (tenant_id, venue_id, payment_id, table_id, position, pos_line_ref, quantity,
+          pos_amount_minor, display_name, source, actor, job_id)
+       values ($1, $2, $3, $4, 1, $5, 1, 500, 'Beer', $6, $7, $8)`,
+      [world.tenantId, world.venueId, payment, covered, `line-${randomUUID()}`, ...SEED],
+    )
+    expect(await record(covered, complete())).toMatchObject({ ended })
+    expect((await sitting(coveredSitting))?.ended_at === null).toBe(!ended)
+  })
 })
 
 // #345: a bill line is named as the guest's menu names its item, from the published snapshot of

@@ -457,6 +457,24 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
         (open) => open !== null,
       )
 
+    it('is refused while part of the bill is still to be collected', async () => {
+      const of = await question()
+      const toCollect = (minor: number) =>
+        sql(
+          `update restro.alerts set details = details || jsonb_build_object('toCollectMinor', $2::int)
+            where subject_id = $1`,
+          [of.id, minor],
+        )
+      await toCollect(500)
+      expect(await answer(of.id)).toMatchObject({
+        status: 'refused',
+        code: 'payment_answer_not_asked',
+      })
+      expect(await stored(of.id)).toMatchObject({ state: 'unconfirmed', reason: 'close_refused' })
+      await toCollect(0)
+      expect(await answer(of.id)).toMatchObject({ status: 'accepted' })
+    })
+
     it('is told to nobody again and stays listed, on Tonight and at the end of the night, until the card is refunded in full', async () => {
       const of = await question()
       await sql(`update restro.alerts set next_repeat_at = now() where subject_id = $1`, [of.id])

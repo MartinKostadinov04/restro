@@ -585,6 +585,16 @@ describe.skipIf(!hasDatabase)(
         .filter((bill) => bill.table === posTable && bill.state === 'open')
         .flatMap((bill) => bill.rows.map((row) => row.article))
         .sort()
+    /** Who holds table 1’s write turn; null gives it back. */
+    const turnOf = (holder: string | null) =>
+      query(
+        `update restro.locks
+            set holder = $2, fence = fence + 1,
+                deadline = case when $2::text is null then null else now() + interval '1 hour' end
+          where scope = 'order_slot' and key = $1`,
+        [tableId('1'), holder],
+      )
+
     const fault = (...rules: FaultRule[]) => sim.host.engine.faults.add(...rules)
 
     /** The bills open on a POS table, with how many lines each holds. */
@@ -1258,6 +1268,98 @@ describe.skipIf(!hasDatabase)(
         expect(rowsOn(TABLE)).toEqual(['2001'])
       })
 
+      it('the change comes long after the hold: the wait for a payment table starts at the change', async () => {
+        await reset(OWN)
+        takePaymentTables()
+        const id = await wholeHeld()
+        await pass(id, 90_000)
+        beforeCapture = () => {
+          added()
+        }
+        expect(await drive(id, 3)).toMatchObject({
+          state: 'checked',
+          payment_table_id: null,
+          captured_minor: '2150',
+        })
+        freePaymentTables()
+        expect(await drive(id)).toMatchObject({ state: 'captured' })
+        expect(await alertsOf(id)).toEqual([])
+      })
+
+      it('none gets free within a minute of the change: the wait ends, and a manager is asked', async () => {
+        await reset(OWN)
+        takePaymentTables()
+        const id = await wholeHeld()
+        beforeCapture = () => {
+          added()
+        }
+        expect(await drive(id)).toMatchObject({
+          state: 'unconfirmed',
+          reason: 'close_refused',
+          payment_table_id: null,
+          captured_minor: '2150',
+        })
+        expect(closes()).toEqual([])
+        expect(await alertsOf(id)).toEqual(['payment_unconfirmed'])
+      })
+
+      it('another run has the guests’ table’s turn: the lines do not move until it is back', async () => {
+        await reset(OWN)
+        takePaymentTables()
+        const id = await wholeHeld()
+        beforeCapture = () => {
+          added()
+        }
+        expect(await drive(id, 3)).toMatchObject({ state: 'checked', payment_table_id: null })
+        let moves = 0
+        beforeCall = (method) => {
+          if (method === 'isolateLines') moves += 1
+        }
+        await turnOf(newId('so'))
+        freePaymentTables()
+        const waiting = await drive(id, 4)
+        expect(waiting).toMatchObject({ state: 'checked', captured_minor: '2150' })
+        expect(waiting?.payment_table_id).not.toBeNull()
+        expect(moves).toBe(0)
+        expect(rowsOn(TABLE)).toEqual(['2001', '2001', '2002'])
+        await turnOf(null)
+        expect(await drive(id)).toMatchObject({ state: 'captured' })
+        expect(moves).toBe(1)
+        expect(rowsOn(TABLE)).toEqual(['2001'])
+      })
+
+      it.each([
+        ['for a few runs: the move is asked again, and it closes there', 3, 'captured', null],
+        [
+          'for longer than a minute: a manager is asked',
+          1_000,
+          'unconfirmed',
+          'payment_unconfirmed',
+        ],
+      ] as const)('somebody has the bill open at the till %s', async (_, times, state, alert) => {
+        await reset(OWN)
+        // The worker's clock runs ahead after other tests, and the database gives a minute here.
+        clock = new Date()
+        const id = await wholeHeld()
+        beforeCapture = () => {
+          added()
+        }
+        let asked = 0
+        insteadOf = (method) => {
+          if (method !== 'isolateLines') return undefined
+          asked += 1
+          if (asked > times) return undefined
+          return Promise.resolve({
+            kind: 'refused',
+            refusal: { code: 'busy', scope: 'bill', line: null, detail: null },
+          })
+        }
+        expect(await drive(id)).toMatchObject({ state, captured_minor: '2150' })
+        expect(asked).toBeGreaterThan(3)
+        expect(closes()).toHaveLength(state === 'captured' ? 1 : 0)
+        expect(await alertsOf(id)).toEqual(alert === null ? [] : [alert])
+      })
+
       it('goes to the payment whose money is taken before one that is not charged yet', async () => {
         await reset(OWN)
         const id = await wholeHeld()
@@ -1879,6 +1981,47 @@ describe.skipIf(!hasDatabase)(
           expect(await queuedByOneRun(id)).toBe(1)
         })
 
+        describe('two charges have no answer, and paying stops at the venue', () => {
+          /** Both cards asked for in one run, and the provider answered neither charge nor question. */
+          async function bothUnanswered(kind: 'land_then_timeout' | 'timeout_before') {
+            await several()
+            const { id } = await shared()
+            beforeCapture = () => {
+              engine.fault('capture', { kind })
+              engine.failReads()
+            }
+            await runs(id, 1)
+            expect(await stored(id)).toMatchObject({ state: 'checked', captured_minor: null })
+            expect(charged()).toBe(kind === 'timeout_before' ? 0 : WHOLE)
+            await query(
+              'update restro.payment_accounts set paying_paused_at = now() where venue_id = $1',
+              [demo.venueId],
+            )
+            beforeCapture = () => {}
+            engine.clearFaults()
+            await recovered(id)
+            return id
+          }
+
+          it('both were taken: no run queues another at once, neither before the last answer nor after', async () => {
+            const id = await bothUnanswered('land_then_timeout')
+            const heldCards = async () =>
+              (await holdsOf(id)).filter((hold) => hold.state === 'held').length
+            expect(await queuedByOneRun(id)).toBe(0)
+            expect(await heldCards()).toBe(1)
+            expect(await queuedByOneRun(id)).toBe(0)
+            expect(await heldCards()).toBe(0)
+            expect(await stored(id)).toMatchObject({ captured_minor: String(WHOLE) })
+          })
+
+          it('neither was taken: the payment ends there, and no run is queued for a card', async () => {
+            const id = await bothUnanswered('timeout_before')
+            expect(await queuedByOneRun(id)).toBe(0)
+            expect((await stored(id))?.state).not.toBe('checked')
+            expect(charged()).toBe(0)
+          })
+        })
+
         it('an item was added meanwhile: the lines leave first, and the other card is charged there', async () => {
           const { id } = await oneCharged()
           const already = charged()
@@ -2415,14 +2558,6 @@ describe.skipIf(!hasDatabase)(
       it('another run has the table’s turn after the money: the close waits for it', async () => {
         await reset(OWN)
         const id = await wholeHeld()
-        const turnOf = (holder: string | null) =>
-          query(
-            `update restro.locks
-                set holder = $2, fence = fence + 1,
-                    deadline = case when $2::text is null then null else now() + interval '1 hour' end
-              where scope = 'order_slot' and key = $1`,
-            [tableId('1'), holder],
-          )
         beforeCapture = async () => {
           await turnOf(newId('so'))
         }
