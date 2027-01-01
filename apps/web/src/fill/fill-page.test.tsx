@@ -135,9 +135,13 @@ function previewOf(current: FillList) {
   })
 }
 
-const saved = async ({ rows }: { rows: { itemId: string }[] }) => ({
+const saved = async ({ rows }: { rows: { itemId: string; cells?: object }[] }) => ({
   ok: true,
-  rows: rows.map(({ itemId }) => ({ kind: 'saved', itemId, written: [] })),
+  rows: rows.map(({ itemId, cells = {} }) => ({
+    kind: 'saved',
+    itemId,
+    written: Object.keys(cells),
+  })),
 })
 
 const PROPS: FillPageProps = {
@@ -956,6 +960,72 @@ describe('a new attribute from a column (#1448)', () => {
       expect(actions.saveFillRowsAction).not.toHaveBeenCalled()
     },
   )
+
+  const STAYS = 'The attribute “Grape” stays in your list, without values.'
+  const grape = (): FillAttribute => ({
+    key: `attr_${'g'.repeat(24)}`,
+    label: { en_US: 'Grape' },
+    guestsSee: true,
+  })
+  /** Up to a Save that has a new attribute, "Grape", to make. */
+  async function toSave() {
+    const user = await open(FILE)
+    await choose(user, /^Grape/, 'New attribute')
+    await toStep3(user)
+    return user
+  }
+
+  it.each([
+    ['made it', true],
+    ['made nothing', false],
+  ])('Cancel after the answer of the start was lost, and the server %s', async (_, made) => {
+    actions.startFillRunAction.mockRejectedValueOnce(new Error('offline'))
+    const user = await toSave()
+    await user.click(button('Save'))
+    await screen.findByText(/Saving stopped at 0 of 2/)
+    if (made) current = { ...current, attributes: [grape()] }
+    const asked = actions.loadFillListAction.mock.calls.length
+    await user.click(button('Cancel'))
+    await waitFor(() => expect(actions.loadFillListAction.mock.calls.length).toBe(asked + 1))
+    await waitFor(() => expect(toast.mock.calls).toEqual(made ? [[STAYS]] : []))
+  })
+
+  it('says of an attribute an earlier try made that it stays, if nothing went under it', async () => {
+    actions.startFillRunAction
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(async ({ attributes }) => ({
+        ok: true,
+        runId: 'jb_1',
+        attributes: [{ asked: attributes[0].key, key: MADE[0], made: false }],
+      }))
+    actions.saveFillRowsAction.mockImplementation(async ({ rows }) => ({
+      ok: true,
+      rows: (rows as { itemId: string }[]).map(({ itemId }) => ({
+        kind: 'left_out',
+        itemId,
+        reason: 'changed_since',
+      })),
+    }))
+    const user = await toSave()
+    await user.click(button('Save'))
+    await screen.findByText(/Saving stopped at 0 of 2/)
+    await user.click(button('Save'))
+    expect(await screen.findByText(STAYS)).toBeTruthy()
+  })
+
+  it('says it too when the next try goes under another name', async () => {
+    actions.startFillRunAction.mockResolvedValueOnce({ ok: false, error: 'name_taken' })
+    const user = await toSave()
+    // It was made before the try failed.
+    current = { ...current, attributes: [grape()] }
+    await user.click(button('Save'))
+    await screen.findByText('You already have an attribute with this name.')
+    await user.clear(name())
+    await user.type(name(), 'Variety')
+    await toStep3(user)
+    await user.click(button('Save'))
+    expect(await screen.findByText(STAYS)).toBeTruthy()
+  })
 
   it('leaving before Save makes nothing', async () => {
     const user = await open(FILE)

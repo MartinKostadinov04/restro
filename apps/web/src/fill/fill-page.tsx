@@ -7,8 +7,9 @@
 // up while the person is choosing (`./use-pictures`), and Save waits for those of the ticked items
 // (`./wait`) before it opens the run.
 import {
-  type AttributeKey,
   type FillListName,
+  findAttributeByName,
+  type LocalizedText,
   newAttributeKey,
   serviceDate,
   type VenueKey,
@@ -405,6 +406,7 @@ export function FillPage(props: FillPageProps) {
   }
 
   function reset() {
+    tried.current = []
     setDraft(null)
     setSaving(null)
     setChecked(null)
@@ -541,6 +543,9 @@ export function FillPage(props: FillPageProps) {
     if (swapped) toast(t('swapped'))
   }
 
+  /** The names of the attributes sent to be made without an answer that says what became of them. */
+  const tried = useRef<readonly LocalizedText[]>([])
+
   async function send(run: SaveRun<SaveRow>) {
     // Every ticked item was left out for its picture: there is no upload to open.
     if (run.rows.length === 0) return setSaving({ run, status: 'done' })
@@ -554,19 +559,33 @@ export function FillPage(props: FillPageProps) {
         start: async (rows) => {
           const attributes = wantedBy(rows)
           const itemIds = rows.map(({ itemId }) => itemId)
+          // Until an answer says so, each of these may have been made or not.
+          const earlier = tried.current
+          tried.current = [...earlier, ...attributes.map(({ label }) => label)]
           const answer = await startFillRunAction({ ...scope, itemIds, attributes })
           if (!answer.ok) {
             taken = answer.error === 'name_taken'
             return answer
           }
+          tried.current = []
           const own = new Map(answer.attributes.map((one) => [one.asked, one.key]))
+          // An earlier try of this Save may have made one: it is there by now, or was found.
+          const byEarlier = (label: LocalizedText) =>
+            findAttributeByName(
+              earlier.map((one) => ({ label: one })),
+              label,
+            ) !== undefined
           return {
             ok: true,
             runId: answer.runId,
             rows: rows.map((row) => keyed(row, (key) => own.get(key) ?? key)),
-            made: answer.attributes.flatMap(({ asked, key, made }) =>
-              made ? [{ key, name: nameOfAttribute(asked) }] : [],
-            ),
+            made: [
+              ...goingBy(earlier),
+              ...answer.attributes.flatMap(({ asked, key, made: isNew }) => {
+                const label = made.find((one) => one.key === asked)?.label ?? {}
+                return isNew || byEarlier(label) ? [{ key, name: nameIn(label) }] : []
+              }),
+            ],
           }
         },
         save: (runId, rows) => saveFillRowsAction({ ...scope, runId, rows }),
@@ -580,9 +599,19 @@ export function FillPage(props: FillPageProps) {
     refreshRuns()
   }
 
-  function nameOfAttribute(key: AttributeKey): string {
-    const label = made.find((one) => one.key === key)?.label ?? {}
-    return pickLocalized(label, list.languages[0] ?? 'bg_BG') ?? ''
+  function nameIn(label: LocalizedText, languages = list.languages): string {
+    return pickLocalized(label, languages[0] ?? 'bg_BG') ?? ''
+  }
+
+  /** Those of the venue's attributes that go by one of these names. */
+  function goingBy(
+    labels: readonly LocalizedText[],
+    from: Pick<FillList, 'attributes' | 'languages'> = list,
+  ) {
+    return from.attributes.flatMap(({ key, label }) => {
+      const named = labels.some((one) => findAttributeByName([{ label }], one) !== undefined)
+      return named ? [{ key, name: nameIn(label, from.languages) }] : []
+    })
   }
 
   async function undo(runId: string) {
@@ -629,8 +658,20 @@ export function FillPage(props: FillPageProps) {
       refreshRuns()
       return
     }
+    const labels = tried.current
     reset()
-    toast(t('cancelled'))
+    if (labels.length === 0) toast(t('cancelled'))
+    else sayMade(labels)
+  }
+
+  /**
+   * After a Save that never opened: "Nothing was changed" is not known, so the venue is asked which
+   * of its attributes are there by now. No answer, or none of them: nothing is said.
+   */
+  async function sayMade(labels: readonly LocalizedText[]) {
+    const answer = await loadFillListAction(scope).catch(() => null)
+    if (!answer?.ok) return
+    for (const { name } of goingBy(labels, answer.list)) toast(t('attributeStays', { name }))
   }
 
   const sectionNames = useMemo(

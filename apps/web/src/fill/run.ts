@@ -166,7 +166,9 @@ export function summaryOf<T extends { readonly itemId: string; readonly cells?: 
       if (!seen.has(key) && !archivedTags.has(key)) archivedTags.set(key, word)
     }
     if (answer.kind === 'saved') {
-      for (const key of attributesIn(run.rows[at]?.cells ?? {})) used.add(key)
+      // By what was written, not what was sent: a row may have had part of it left out.
+      const written = Object.fromEntries(answer.written.map((cell) => [cell, '']))
+      for (const key of attributesIn(written)) used.add(key)
       if (isSection(itemId)) savedSections += 1
       else saved += 1
     }

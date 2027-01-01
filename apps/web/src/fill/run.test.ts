@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { FillRowResult } from '@/server/fill/save'
 
+import type { FillCell } from './rows'
+
 import {
   BATCH_BYTES,
   nextBatch,
@@ -90,6 +92,18 @@ describe('Save', () => {
       keyed[25],
     ])
     expect(run.made).toEqual(made)
+  })
+
+  it('calls a made attribute empty when its cell was not written, whatever else was', () => {
+    const key = `attr_${'a'.repeat(24)}` as const
+    const run = (written: FillCell[]) => ({
+      rows: [{ itemId: 'nd_0', cells: { description: 'x', [`${key}.en_US`]: 'y' } }],
+      runId: 'jb_1',
+      answers: [{ kind: 'saved' as const, itemId: 'nd_0', written }],
+      made: [{ key, name: 'Grape' }],
+    })
+    expect(summaryOf(run(['description.en_US'])).emptied).toEqual(['Grape'])
+    expect(summaryOf(run([`${key}.en_US`])).emptied).toEqual([])
   })
 
   it('counts what the answers say, and stops at a closed run', async () => {

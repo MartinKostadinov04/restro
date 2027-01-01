@@ -105,10 +105,11 @@ describe('an attribute of the venue (#1448)', () => {
       withOnes(on, { [`${key}.bg_BG`]: text }).cells.map((one) =>
         one.answer === 'unusable' ? one.reason : one.answer,
       )
-    for (const text of ['12,50 лв.', '€ 5', '12.50', '12,5']) {
+    const priced = ['12,50 лв.', '€ 5', '12.50', '12,5', 'Мавруд, 12,50 евро за бутилка на масата']
+    for (const text of priced) {
       expect(said(text), text).toEqual(['is_a_price'])
     }
-    for (const text of ['2019', '13,5', '12', 'Мавруд, 12,50 евро за бутилка на масата']) {
+    for (const text of ['2019', '13,5', '12', 'Мавруд 2019, 0,75 л']) {
       expect(said(text), text).toEqual(['new'])
     }
     expect(said('Мавруд', UNIT_PRICE)).toEqual(['is_a_price'])

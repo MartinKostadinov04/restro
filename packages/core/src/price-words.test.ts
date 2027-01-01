@@ -9,6 +9,7 @@ describe('a name that says it is a price', () => {
     ...['Цена1', 'цена_дребно', 'ЦенаЕвро', 'Продажна цена', 'Продажна', 'Стойност', 'лв.', 'ЛВ'],
     ...['лева', 'Евро', 'в лева', 'Себестойност', 'Ценоразпис', 'tsena', 'Cena'],
     ...['Price', 'PRICE EUR', 'Unit price', 'unitPrice', 'price_2', 'Prices', 'Cost', 'RRP'],
+    ...['ЦеНа', 'pRiCe', 'Евроцена', 'ценалв', 'Левове', 'stoinost', 'lv', 'Lv.', 'Price lv'],
     ...['€', '$', 'EUR', 'BGN', 'Bottle €', 'Glass (EUR)', 'Euro', 'Value', 'Preis', 'Preț'],
   ])('%s', (name) => {
     expect(namesPrice(name)).toBe(true)
@@ -38,14 +39,18 @@ describe('a value that is a price', () => {
   it.each([
     ...['12,50 лв.', '12.50лв', '5 €', '€5', '€ 5.00', '5,- €', 'BGN 12', '12.50 EUR', '3 лева'],
     ...['5,00 € / 9,78 лв.', '12 лв за 50 мл', 'от 5 лв.', '1 234,50 лв', 'цена 12 лв', '2 евро'],
-    ...['12,50 \u043Bв', '12.50\u00A0€', '-5 €', '$7'],
+    ...['12,50 \u043Bв', '12.50\u00A0€', '-5 €', '$7', '12.50 lv', '12,50lv.', 'lv 12.50'],
+    ...['12.50 €/порция', 'чаша 12.50 €', '12.50 лв./порция', '12 лв 50 ст', '5 левове', '12 ron'],
+    ...['Депозит за чашата 2 лв.', 'Водка 5 €', '12.50 (EUR)', 'EUR: 12', '12,50 RON за чаша'],
+    ...['RON 12,50', 'euro 5', 'Евро 12,50', '2024 €', 'euro 2024,50', 'US$5', 'cena 5 lv/бр'],
   ])('%s', (text) => {
     expect(isPriceText(text)).toBe(true)
   })
 
   it.each([
-    ...['България', '2019', '12,50', '700 мл', '€', '', 'Депозит за чашата 2 лв.', 'Водка 5 €'],
-    ...['Europallet 5', '5 звезди', '12 ст.', '4.8%', 'лв.'],
+    ...['България', '2019', '12,50', '700 мл', '€', '', '0,50 л', '12,5 %', 'Левски', 'BG', 'LV'],
+    ...['Europallet 5', '5 звезди', '12 ст.', '4.8%', 'лв.', 'Euro 2024', 'Евро 2024 г.'],
+    ...['Ron 12', 'Ron 23 añejo', 'Мавруд 2019, EUR', 'Левски 1914', '5 eurовина', '12 levels'],
   ])('not %s', (text) => {
     expect(isPriceText(text)).toBe(false)
   })
@@ -63,6 +68,46 @@ describe('a value that is a price', () => {
     )
   })
 
+  it('whatever stands around the amount, in either alphabet', () => {
+    const words = ['чаша', 'за порция', 'bottle', 'per glass', 'Мавруд', 'Rubin 2019', '0,50 л']
+    const around = fc.constantFrom('', ...words)
+    const amount = fc
+      .tuple(fc.nat(9_999), fc.constantFrom('', ',5', '.50', ',00', '.99'))
+      .map(([whole, part]) => `${whole}${part}`)
+    const currency = fc.constantFrom(
+      ...['лв', 'лв.', 'ЛВ', 'lv', 'Lv.', '€', 'EUR', 'eur', 'BGN', '$', 'лева', 'евро', 'Euro'],
+      // Latin letters in "лв" and Cyrillic ones in "BGN" and "EUR".
+      ...['лb', '\u0412GN', '\u0415UR'],
+    )
+    const gap = fc.constantFrom('', ' ', '\u00A0')
+    const between = fc.constantFrom(' ', ' - ', '/', ', ', ' (')
+    fc.assert(
+      fc.property(
+        ...([around, amount, currency, around, gap, between] as const),
+        (before, number, sign, after, space, mark) => {
+          // A year after "euro" is no amount.
+          fc.pre(!/^(19|20)\d\d$/.test(number))
+          const start = before && before + mark
+          const end = after && mark + after
+          expect(isPriceText(`${start}${number}${space}${sign}${end}`)).toBe(true)
+          expect(isPriceText(`${start}${sign}${space}${number}${end}`)).toBe(true)
+        },
+      ),
+    )
+  })
+
+  it('none of it without a currency beside a number', () => {
+    const word = fc.constantFrom(
+      ...['чаша', 'Левски', 'Euro 2024', 'BG', '2019', '0,50 л', '12,5 %', 'Europe', 'Bulgaria'],
+      ...['12 год.', 'Levski', '№ 7', 'Мавруд', 'Eurovision', '700 ml'],
+    )
+    fc.assert(
+      fc.property(fc.array(word, { maxLength: 6 }), (words) => {
+        expect(isPriceText(words.join(', '))).toBe(false)
+      }),
+    )
+  })
+
   it('answers for any text, however it repeats', () => {
     for (const text of ['1 '.repeat(100), ' '.repeat(200), '1'.repeat(200), '5 €-'.repeat(50)]) {
       expect(isPriceText(text)).toBe(text.includes('€'))
@@ -74,7 +119,7 @@ describe('a value that is a price', () => {
 describe('the number of the item’s own price', () => {
   const price = { amount_minor: 1250, currency: 'EUR' } as const
   it('with a fraction', () => {
-    for (const text of ['12,50', '12.50', '12.5', ' 12,5 ']) {
+    for (const text of ['12,50', '12.50', '12.5', ' 12,5 ', '１２，５０', '12\u200B.50\uFEFF']) {
       expect(isBareAmount(text, price)).toBe(true)
     }
     expect(isBareAmount('1 234,50', { ...price, amount_minor: 123_450 })).toBe(true)
