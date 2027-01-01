@@ -4,7 +4,8 @@
 //          made-up hand-made menu: five items in two sections, the lemonade already described. The
 //          cider, the ayran and the kitchen have no English name. The ayran comes in two sizes,
 //          named in Bulgarian only. No alcohol %, no portions, no
-//          pictures, no other descriptions, no allergens, labels or tags, and no earlier uploads. Idempotent: a run puts the values back. Prints the venue's and the menu's ids.
+//          pictures, no other descriptions, no allergens, labels, tags or attributes, and no earlier
+//          uploads. Idempotent: a run puts the values back. Prints the venue's and the menu's ids.
 //
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on
 // this machine.
@@ -196,11 +197,16 @@ async function seed(): Promise<void> {
   )
   if (result.rejected.length > 0) throw new Error('the fill e2e fixtures were refused')
 
-  // No earlier uploads, and no tag one of them made. The app role cannot delete these.
+  // No earlier uploads, and no tag or attribute one of them made. The app role cannot delete these.
   const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 })
   try {
     await owner.query('delete from restro.job_runs where tenant_id = $1', [organizationId])
     await owner.query('delete from restro.tags where tenant_id = $1', [organizationId])
+    await owner.query(
+      `delete from restro.field_values where tenant_id = $1 and field_key like 'attr\\_%'`,
+      [organizationId],
+    )
+    await owner.query('delete from restro.attributes where tenant_id = $1', [organizationId])
   } finally {
     await owner.end()
   }
