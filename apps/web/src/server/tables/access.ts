@@ -37,7 +37,10 @@ export function refusedTables(why: readonly Refusal[]): Failure {
   if (why.includes('invalid')) return { ok: false, error: 'invalid' }
   if (why.includes('venue_missing')) return { ok: false, error: 'not_found' }
   // A shared tablet works Tonight; a password typed on it opens nothing here (RR-84).
-  if (why.includes('own_sign_in_required')) return { ok: false, error: 'forbidden' }
+  // Nor does one for somebody whose roles don't have the permission.
+  if (why.includes('own_sign_in_required') || why.includes('not_allowed')) {
+    return { ok: false, error: 'forbidden' }
+  }
   if (why.includes('sign_in_again')) return { ok: false, error: 'sign_in_again' }
   return { ok: false, error: 'forbidden' }
 }

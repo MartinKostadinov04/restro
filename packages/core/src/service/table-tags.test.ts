@@ -41,14 +41,14 @@ describe.skipIf(!hasDatabase)('table tags (as the restro_app role)', () => {
     userId,
     sessionId: `sess-${randomUUID()}`,
   })
-  const context = (actor: ServiceActor) =>
+  const context = (actor: ServiceActor, signedInAt = new Date()) =>
     ({
       tenantId: world.tenantId,
       venueId: world.venueId,
       origin: 'staff',
       actor,
       jobId: `req-${randomUUID()}`,
-      signedInAt: new Date(),
+      signedInAt,
     }) satisfies ServiceContext
   const run = async (command: ServiceCommand, actor: ServiceActor = user(ownerId)) =>
     (await applyService(world.app, command, context(actor), { sealPublicKey: publicKey })).result
@@ -92,6 +92,27 @@ describe.skipIf(!hasDatabase)('table tags (as the restro_app role)', () => {
       code: 'hand_made_venue',
     })
     expect(await rowOf(table(0))).toMatchObject({ tag: 'guest' })
+  })
+
+  it('asks for the password again only whoever holds the permission', async () => {
+    const earlier = new Date(Date.now() - 60 * 60_000)
+    const commands: ServiceCommand[] = [
+      { type: 'table.set_tag', tableId: table(0), tag: 'guest' },
+      { type: 'table.mark_payment', tableId: table(0), isPaymentTable: false },
+      { type: 'table.link', tableId: table(0), toTableId: table(1) },
+      { type: 'tables.remove_gone', tableIds: [table(0)] },
+      { type: 'table_code.reissue', tableId: table(0) },
+    ]
+    for (const command of commands) {
+      const said = async (userId: string) => {
+        const { result } = await applyService(world.app, command, context(user(userId), earlier), {
+          sealPublicKey: publicKey,
+        })
+        return result.status === 'refused' ? result.code : result.status
+      }
+      expect(await said(ownerId), command.type).toBe('sign_in_again')
+      expect(await said(managerId), command.type).toBe('permission_denied')
+    }
   })
 
   describe('on a POS venue', () => {

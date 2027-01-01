@@ -203,9 +203,11 @@ export async function executeCommand(
   const provenance = provenanceOf(context)
   const via = viaOf(context)
   const now = context.now ?? new Date()
-  if (definition.freshSignIn === true && !isFreshSignIn(context.signedInAt, now)) {
-    return refused(actionId, 'sign_in_again')
-  }
+  const signInTooOld = definition.freshSignIn === true && !isFreshSignIn(context.signedInAt, now)
+  // A command that names its permission of the new list asks that first, further down: entering a
+  // password again opens nothing for somebody whose roles don't have it.
+  const namesItsOwn = definition.asks !== undefined || definition.asksOf !== undefined
+  if (signInTooOld && !namesItsOwn) return refused(actionId, 'sign_in_again')
 
   try {
     return await withTenantWrite(pool, context.tenantId, async (tx) => {
@@ -294,6 +296,8 @@ export async function executeCommand(
       const keys = every ?? any
       let may: ServiceTx['may'] = () => false
       let permitted: boolean
+      /** Their roles have it, and only the sign-in is too old: the one thing they can put right. */
+      let signInAgain = false
       if (keys === undefined && action === undefined) {
         permitted =
           (needed === null ||
@@ -301,7 +305,7 @@ export async function executeCommand(
             (definition.alsoPermittedBy ?? []).some((wider) => grants.permissions.has(wider))) &&
           (definition.alsoNeeds ?? []).every((other) => grants.permissions.has(other))
       } else {
-        const { access } = await standingIn(tx, {
+        const { access, whyNot } = await standingIn(tx, {
           tenantId: context.tenantId,
           actor: context.actor,
           signedInAt: context.signedInAt,
@@ -320,6 +324,15 @@ export async function executeCommand(
             : every === undefined
               ? (keys ?? []).some(holds)
               : every.every(holds)
+        const waits = (key: PermissionKey) => {
+          const why = whyNot(key, { venueId: venue.id } as Where<PermissionKey>)
+          return why.length === 1 && why[0] === 'sign_in_again'
+        }
+        signInAgain =
+          !permitted &&
+          (every === undefined
+            ? (keys ?? []).some(waits)
+            : every.every((key) => holds(key) || waits(key)))
       }
       if (!permitted) {
         // A reservation action the venue put on one tap, from a device with nobody on it: the
@@ -330,9 +343,12 @@ export async function executeCommand(
         const code =
           reservationAction !== null && grants.device === true
             ? 'pin_required'
-            : 'permission_denied'
+            : signInAgain
+              ? 'sign_in_again'
+              : 'permission_denied'
         throw new Refusal(refused(actionId, code))
       }
+      if (signInTooOld) throw new Refusal(refused(actionId, 'sign_in_again'))
 
       const proves = definition.provesOf?.(parsed.data) ?? definition.proves
       if (definition.handle === null) throw new Refusal(refused(actionId, 'not_built'))
