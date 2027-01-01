@@ -390,12 +390,17 @@ export function choosePicture(
 
 // --- the words -----------------------------------------------------------------------------------
 
-/** The person says what unknown words of allergens mean. */
-export const settleWords = (
+/** The person says what unknown words of allergens mean; undefined = they take their answer back. */
+export function settleWords(
   draft: FillDraft,
   key: string,
-  allergens: readonly Allergen[],
-): FillDraft => ({ ...draft, answers: new Map(draft.answers).set(key, allergens) })
+  allergens: readonly Allergen[] | undefined,
+): FillDraft {
+  const answers = new Map(draft.answers)
+  if (allergens === undefined) answers.delete(key)
+  else answers.set(key, allergens)
+  return { ...draft, answers }
+}
 
 /** How many words still wait for the person: until none does, there is no way on. */
 export const wordsLeft = ({ questions }: FillWordsFound, answers: FillDraft['answers']): number =>

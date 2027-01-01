@@ -1071,13 +1071,57 @@ describe('the step "Words"', () => {
   it('a word may be another allergen, chosen from the 14', async () => {
     const user = await openWords(['Name,Allergens', 'Cake,plate'])
     await user.click(button('Words'))
-    await user.click(words().getByRole('combobox', { name: /plate/ }))
-    expect(await screen.findAllByRole('option')).toHaveLength(14)
-    await user.click(screen.getByRole('option', { name: 'Gluten' }))
+    await user.click(words().getByRole('button', { name: /plate.*Another allergen/ }))
+    expect(await screen.findAllByRole('menuitemcheckbox')).toHaveLength(14)
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Gluten' }))
+    await user.keyboard('{Escape}')
     expect(words().getByText('Chosen by you')).toBeTruthy()
     await toStep3(user)
     expect(actions.previewFillAction.mock.calls[0]?.[0].rows[0].settled).toEqual([
       { words: 'plate', allergens: ['gluten'] },
+    ])
+  })
+
+  it('several allergens answer one question, and none of them is chosen beforehand (#1446)', async () => {
+    const user = await openWords(['Name,Allergens', 'Cake,"gluten-free, milk, eggs"'])
+    await user.click(button('Words'))
+    expect(bar().getByText('1 word left to settle')).toBeTruthy()
+    await user.click(words().getByRole('button', { name: /gluten-free.*Another allergen/ }))
+    const all = await screen.findAllByRole('menuitemcheckbox')
+    expect(all.filter((one) => one.getAttribute('aria-checked') === 'true')).toEqual([])
+    const allergen = (name: string) => screen.getByRole('menuitemcheckbox', { name })
+    // The menu stays open, and a second press takes one back.
+    for (const name of ['Milk', 'Gluten', 'Eggs', 'Gluten']) await user.click(allergen(name))
+    await user.keyboard('{Escape}')
+    expect(words().getByRole('button', { name: /gluten-free.*Eggs, Milk/ })).toBeTruthy()
+    expect(words().getByText('Chosen by you')).toBeTruthy()
+    await toStep3(user)
+    expect(actions.previewFillAction.mock.calls[0]?.[0].rows[0].settled).toEqual([
+      { words: 'gluten-free, milk, eggs', allergens: ['eggs', 'milk'] },
+    ])
+  })
+
+  it('a question whose last allergen is taken back waits again', async () => {
+    const user = await openWords(['Name,Allergens', 'Cake,plate'])
+    await user.click(button('Words'))
+    await user.click(words().getByRole('button', { name: /plate.*Another allergen/ }))
+    const milk = () => screen.getByRole('menuitemcheckbox', { name: 'Milk' })
+    await user.click(milk())
+    expect(bar().queryByText(/left to settle/)).toBeNull()
+    await user.click(milk())
+    expect(bar().getByText('1 word left to settle')).toBeTruthy()
+  })
+
+  it('more can be added to what Restro suggests', async () => {
+    const user = await openWords(['Name,Allergens', 'Cake,may contain nuts'])
+    await user.click(button('Words'))
+    await user.click(words().getByRole('button', { name: 'Yes, Nuts' }))
+    await user.click(words().getByRole('button', { name: /contain nuts.*Nuts/ }))
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Milk' }))
+    await user.keyboard('{Escape}')
+    await toStep3(user)
+    expect(actions.previewFillAction.mock.calls[0]?.[0].rows[0].settled).toEqual([
+      { words: 'may contain nuts', allergens: ['milk', 'nuts'] },
     ])
   })
 

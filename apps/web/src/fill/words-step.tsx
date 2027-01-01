@@ -4,17 +4,17 @@
 // suggestion only where one is close; then the tags the upload would add, and those it leaves out.
 // No word becomes an allergen here without a press.
 import { ALLERGENS, type Allergen } from '@restro/core'
+import { ChevronDownIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { useOptionLabel } from '@/fields/option-label'
 import { cn } from '@/lib/utils'
 
@@ -24,7 +24,7 @@ import type { FillQuestion, FillWord, FillWordsFound } from './words'
 
 const TALL = 'h-auto min-h-9 whitespace-normal phone:h-auto phone:min-h-11'
 
-/** One word, and the ways to settle it. */
+/** One word, and the ways to settle it: one allergen or several (#1446). */
 function Question({
   id,
   question: { words, items, suggested },
@@ -35,13 +35,19 @@ function Question({
   question: FillQuestion
   /** What the person said; undefined = nothing yet. */
   answer: readonly Allergen[] | undefined
-  onSettle: (allergens: readonly Allergen[]) => void
+  /** undefined = the last allergen was taken back, and the word waits again. */
+  onSettle: (allergens: readonly Allergen[] | undefined) => void
 }) {
   const t = useTranslations('fill')
   const name = useOptionLabel({ key: 'allergens' })
   const means = suggested.map(name).join(', ')
   const yes = answer !== undefined && suggested.length > 0 && answer.join() === suggested.join()
-  const other = answer?.length === 1 && !yes ? answer[0] : undefined
+  const said = answer ?? []
+  const othersId = suggested.length === 0 ? id : `${id}-other`
+  const turn = (allergen: Allergen, on: boolean) => {
+    const next = ALLERGENS.filter((one) => (one === allergen ? on : said.includes(one)))
+    onSettle(next.length === 0 ? undefined : next)
+  }
   const tag = answer === undefined ? 'unsure' : answer.length === 0 ? 'leftOut' : 'chosen'
   return (
     <Line id={id} from={words} sample={t('wordItems', { count: items })}>
@@ -65,22 +71,35 @@ function Question({
             </Button>
           </>
         )}
-        <Select value={other ?? ''} onValueChange={(value) => onSettle([value as Allergen])}>
-          <SelectTrigger
-            id={suggested.length === 0 ? id : `${id}-other`}
-            aria-labelledby={`${id}-from ${suggested.length === 0 ? id : `${id}-other`}`}
-            className="w-full scroll-mb-32 text-left whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-9 phone:data-[size=default]:h-auto phone:data-[size=default]:min-h-11"
-          >
-            <SelectValue placeholder={t('otherAllergen')} />
-          </SelectTrigger>
-          <SelectContent>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              id={othersId}
+              type="button"
+              variant="outline"
+              aria-labelledby={`${id}-from ${othersId}`}
+              className={cn(TALL, 'scroll-mb-32 justify-between text-left font-normal')}
+            >
+              <span className={cn('min-w-0', said.length === 0 && 'text-muted-foreground')}>
+                {said.length === 0 ? t('otherAllergen') : said.map(name).join(', ')}
+              </span>
+              <ChevronDownIcon aria-hidden className="opacity-50" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
             {ALLERGENS.map((allergen) => (
-              <SelectItem key={allergen} value={allergen}>
+              <DropdownMenuCheckboxItem
+                key={allergen}
+                checked={said.includes(allergen)}
+                // It stays open: a word may mean several.
+                onSelect={(event) => event.preventDefault()}
+                onCheckedChange={(on) => turn(allergen, on)}
+              >
                 {name(allergen)}
-              </SelectItem>
+              </DropdownMenuCheckboxItem>
             ))}
-          </SelectContent>
-        </Select>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button
           type="button"
           variant={tag === 'leftOut' ? 'secondary' : 'ghost'}
@@ -159,7 +178,7 @@ export function WordsStep({
   mayAdd: boolean
   /** The file would add more tags than one may: there is no way on. */
   tooMany: boolean
-  onSettle: (key: string, allergens: readonly Allergen[]) => void
+  onSettle: (key: string, allergens: readonly Allergen[] | undefined) => void
 }) {
   const t = useTranslations('fill')
   const wordId = (question: FillQuestion) => `fill-word-${questions.indexOf(question)}`
