@@ -425,8 +425,13 @@ export function recordReading() {
       const gone = known.filter(
         (bill) => (bill.closing?.tries ?? 0) > 0 && read.every((other) => other.id !== bill.id),
       )
+      const standsEmpty = touched.some(
+        (one) => one.closing !== undefined && one.bill.lines.length === 0,
+      )
       const own =
-        lines === 0 || gone.length > 0 ? await ownCloses(stx, command.tableId, sitting) : null
+        lines === 0 || gone.length > 0 || standsEmpty
+          ? await ownCloses(stx, command.tableId, sitting)
+          : null
       const emptied = touched.some((one) => one.closing !== undefined) || own?.any === true
       const orders = emptied
         ? await openOrders(stx, command.tableId, sitting.id)
@@ -435,6 +440,7 @@ export function recordReading() {
         closes: command.emptied?.closes ?? 'staff',
         ...orders,
         slotFree: slotHolder === null,
+        own,
       })
       let started: StartedClose | null = null
       const bills: StoredBill[] = []

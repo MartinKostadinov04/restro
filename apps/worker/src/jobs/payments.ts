@@ -127,12 +127,14 @@ import {
   alertLocale,
   applyService,
   BUDGET_WAIT_MS,
+  BUSY_ANSWER,
   billClosedUntaken,
   billIdOf,
   billIsSentOrder,
   CAPTURE_STOPPED_STEP,
   CLOSE_PAYMENT_BILL_STEP,
   chargedAfterLetGo,
+  EMPTIED_BILL_BUSY,
   EMPTIED_BILL_TRIES,
   emptiedBillCloses,
   HOLD_READ_TRIES,
@@ -3190,10 +3192,14 @@ async function sendClose(
   const ref = closeRefOf(payment, taken)
   // One card payment per guest's card on the one close (#543, `closeWithSeveralPayments`): each its
   // part and its tip, named by the hold's id, so the till shows each guest's card on the one
-  // receipt. Every card was captured before it (D202).
+  // receipt. Every card was captured before it (D202). On the guests' own table one card's payment
+  // carries the close's reference too, where the POS keeps it: the closed bill then says whose
+  // close it was, when its answer is lost (D221).
   const closePayments =
     now.sharedMinor === null
-      ? null
+      ? taken.route === 'own' && capabilities.closeWithSeveralPayments
+        ? [{ amountMinor, tipMinor, ref }]
+        : null
       : (await holdsOf(env, target))
           .filter((row) => row.state === 'captured' && !chargedAfterLetGo(row))
           .map((row) => ({ amountMinor: row.amountMinor, tipMinor: row.tipMinor, ref: row.id }))
@@ -4382,7 +4388,11 @@ async function closeOwnBill(
     }
   }
   const calls = await closeCalls(env, target)
-  if (closes !== 'by_call' || calls.tries >= EMPTIED_BILL_TRIES) {
+  if (
+    closes !== 'by_call' ||
+    calls.tries >= EMPTIED_BILL_TRIES ||
+    calls.busy >= EMPTIED_BILL_BUSY
+  ) {
     if (deps.billIdKey === null || deps.billIdKey === undefined) return 'wait'
     await route(env, target, {
       type: 'payment.bill_left',
@@ -4428,11 +4438,11 @@ async function movedBackFrom(env: PaymentEnvironment, target: PaymentJob, bill: 
   return rows.length > 0
 }
 
-/** How often the POS was asked to close the payment table's emptied bill, and how many were tries. */
+/** How often the POS was asked to close the payment table's emptied bill, how many were tries, and how often it was busy. */
 async function closeCalls(
   env: PaymentEnvironment,
   target: PaymentJob,
-): Promise<{ readonly made: number; readonly tries: number }> {
+): Promise<{ readonly made: number; readonly tries: number; readonly busy: number }> {
   const rows = await withTenant(env.pool, target.tenantId, (tx) =>
     tx
       .select({ outcome: paymentSteps.outcome, answer: paymentSteps.answer })
@@ -4445,10 +4455,10 @@ async function closeCalls(
       ),
   )
   const made = rows.filter((row) => row.outcome === 'attempting').length
-  const none = rows.filter(
-    (row) => row.outcome !== 'attempting' && NO_TRY_ANSWERS.includes(row.answer ?? ''),
-  ).length
-  return { made, tries: made - none }
+  const answers = rows.filter((row) => row.outcome !== 'attempting').map((row) => row.answer ?? '')
+  const none = answers.filter((answer) => NO_TRY_ANSWERS.includes(answer)).length
+  const busy = answers.filter((answer) => answer === BUSY_ANSWER).length
+  return { made, tries: made - none, busy }
 }
 
 /**

@@ -17,13 +17,7 @@
 // order has joined meanwhile: that is safe only because the POS never closes a bill that holds a line
 // (`closeEmptyBill` in the connector contract).
 
-import {
-  alerts,
-  billReadings,
-  paymentLines,
-  paymentSteps,
-  payments,
-} from '@restro/db'
+import { alerts, billReadings, paymentLines, paymentSteps, payments } from '@restro/db'
 import { and, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { idSchema, newId, type PaymentId } from '../ids'
@@ -32,6 +26,7 @@ import { parseStoredBills, type StoredBill } from './bill'
 import { isFinalPaymentState } from './capture-state'
 import { defineCommand, type ServiceTx } from './definition'
 import {
+  BUSY_ANSWER,
   CLOSE_EMPTY_BILL_STEP,
   decideEmptiedBill,
   type EmptiedBillCloses,
@@ -147,11 +142,17 @@ async function triesOf(
   tableId: string,
   visit: OpenVisit,
 ): Promise<
-  { readonly paymentId: string; readonly outcome: string; readonly answer: string | null }[]
+  {
+    readonly paymentId: string
+    readonly step: string
+    readonly outcome: string
+    readonly answer: string | null
+  }[]
 > {
   return await stx.tx
     .select({
       paymentId: paymentSteps.paymentId,
+      step: paymentSteps.step,
       outcome: paymentSteps.outcome,
       answer: paymentSteps.answer,
     })
@@ -199,7 +200,14 @@ export interface OwnCloses {
   readonly any: boolean
   /** The bills whose last try the POS answered with "done", or did not answer. */
   readonly mayHaveClosed: ReadonlySet<string>
+  /**
+   * How often the POS was busy when asked to close an emptied bill, by the payment that emptied it
+   * last: a bill that is filled and paid again starts over.
+   */
+  readonly busy: ReadonlyMap<string, number>
 }
+
+const busyKey = (bill: string, paymentId: string | null) => `${paymentId} ${bill}`
 
 export async function ownCloses(
   stx: ServiceTx,
@@ -208,6 +216,7 @@ export async function ownCloses(
 ): Promise<OwnCloses> {
   const last = new Map<string, string>()
   const asking = new Map<string, string>()
+  const busy = new Map<string, number>()
   for (const step of await triesOf(stx, tableId, visit)) {
     if (step.outcome === 'attempting') {
       if (step.answer === null) continue
@@ -215,11 +224,17 @@ export async function ownCloses(
       last.set(step.answer, 'attempting')
     } else {
       const bill = asking.get(step.paymentId)
-      if (bill !== undefined) last.set(bill, step.outcome)
+      if (bill === undefined) continue
+      last.set(bill, step.outcome)
+      if (step.step === CLOSE_EMPTY_BILL_STEP && step.answer === BUSY_ANSWER) {
+        const key = busyKey(bill, step.paymentId)
+        busy.set(key, (busy.get(key) ?? 0) + 1)
+      }
     }
   }
   return {
     any: last.size > 0,
+    busy,
     mayHaveClosed: new Set([...last].filter(([, how]) => how !== 'refused').map(([bill]) => bill)),
   }
 }
@@ -232,7 +247,12 @@ export interface DecidedBill extends TouchedBill {
 /** Asks `decideEmptiedBill` for each bill. Only one call is made at a time: the slot is the table's. */
 export function decideBills(
   touched: readonly TouchedBill[],
-  facts: OpenOrders & { readonly closes: EmptiedBillCloses; readonly slotFree: boolean },
+  facts: OpenOrders & {
+    readonly closes: EmptiedBillCloses
+    readonly slotFree: boolean
+    /** Null where no bill of the table stands empty after a payment. */
+    readonly own: OwnCloses | null
+  },
 ): DecidedBill[] {
   let slotFree = facts.slotFree
   return touched.map((one) => {
@@ -246,6 +266,7 @@ export function decideBills(
       slotFree,
       closes: facts.closes,
       tries: one.closing?.tries ?? 0,
+      busy: facts.own?.busy.get(busyKey(one.bill.id, one.paidBy)) ?? 0,
     })
     if (decision.do === 'close') slotFree = false
     return { ...one, decision }

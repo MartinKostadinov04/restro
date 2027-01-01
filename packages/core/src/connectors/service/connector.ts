@@ -117,6 +117,12 @@ export interface ServiceConnector extends ServiceReader {
    * paid sum differs is refused `bill_changed`, with nothing closed and nothing recorded. A change
    * of only the table, or of a line's item, options or note, is not noticed. Undeclared, it is
    * refused `not_supported` before any write.
+   *
+   * An item still waiting at the bar (`approvalAtBar`) is not on the bill yet: no reading shows it,
+   * so `billAsRead` cannot name it and `bill_changed` is not promised for it. The caller keeps
+   * clear of it instead: Restro closes a guests' own bill only while no order of the table is
+   * waiting, on its way or unconfirmed (D221). What a POS does when such an item waits at the close
+   * is a fact about that POS, read from its documentation and never assumed here.
    */
   payAndClose(
     ctx: ServiceContext,

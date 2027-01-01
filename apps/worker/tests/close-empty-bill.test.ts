@@ -1077,6 +1077,37 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     expect(await billLog('1')).toEqual(['bill.closed'])
   })
 
+  it('a POS that is busy for ever: staff are asked after ten answers, and the visit ends', async () => {
+    await emptied()
+    fault({ on: 'closeEmptyBill', times: 99, fault: { kind: 'refuse', code: 'busy' } })
+    for (let asked = 1; asked <= 9; asked += 1) {
+      expect(await read('1')).toMatchObject({ ended: false })
+      expect([calls('closeEmptyBill'), (await askedStaff()).length]).toEqual([asked, 0])
+    }
+    expect(await read('1')).toMatchObject({ ended: true })
+    expect([calls('closeEmptyBill'), (await askedStaff()).length]).toEqual([10, 1])
+    expect(await billLog('1')).toEqual(['bill.left_open'])
+  })
+
+  it.each([
+    ['busy', 0],
+    ['bill_locked', 1],
+  ] as const)('the breaker after a close refused as %s: %i answers told', async (code, told) => {
+    await emptied()
+    const breakers = new ConnectionBreakers()
+    const record = vi.spyOn(breakers, 'record')
+    fault({ on: 'closeEmptyBill', fault: { kind: 'refuse', code } })
+    // How many answers the breaker was told at each call; the next reading tells it its own.
+    const toldAt: [string, number][] = []
+    beforeCall = (method) => {
+      toldAt.push([method, record.mock.calls.length])
+    }
+    await read('1', pool, { breakers })
+    const close = toldAt.findIndex(([method]) => method === 'closeEmptyBill')
+    expect(toldAt[close + 1]?.[0]).toBe('readTable')
+    expect((toldAt[close + 1]?.[1] ?? 0) - (toldAt[close]?.[1] ?? 0)).toBe(told)
+  })
+
   it('a busy answer takes back its own try only', async () => {
     await emptied()
     for (const [code, tries] of [
@@ -1364,6 +1395,14 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     await drive(id, 20)
     expect([calls('closeEmptyBill'), new Set(refs).size, await stopped()]).toEqual([6, 6, 0])
     expect((await stored(id))?.payment_table_id).toBeNull()
+  })
+
+  it('a POS busy for ever there: staff are asked once, after ten answers', async () => {
+    await reset(STAYS)
+    const id = await undone()
+    fault({ on: 'closeEmptyBill', times: 99, fault: { kind: 'refuse', code: 'busy' } })
+    await drive(id, 40)
+    expect([calls('closeEmptyBill'), await stopped()]).toEqual([10, 1])
   })
 
   it('where this POS offers no such close, staff are asked for the payment table’s bill', async () => {
