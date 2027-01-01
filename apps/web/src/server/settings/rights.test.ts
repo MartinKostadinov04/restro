@@ -19,6 +19,7 @@ vi.mock('../session', () => ({
     facts: {},
   }),
 }))
+vi.mock('../staff/facts', () => ({ factsOfSignIn: async () => ({}) }))
 vi.mock('../staff/acting', () => ({
   signedInActor: async () => ({ kind: 'user', userId: 'u1', sessionId: 's1' }),
 }))

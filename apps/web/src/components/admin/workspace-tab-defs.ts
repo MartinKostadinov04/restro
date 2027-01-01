@@ -156,8 +156,9 @@ export function sharedDeviceTabsOf(
  * whose every alert is the night's), and Reservations' one section (#325, for every venue:
  * reservations are Restro's own, never a POS's; read-only without `settings.reservations`), and
  * Song requests' one section (#529, read-only without `settings.songs`, drawn only where the venue
- * has the module on). Hours and Ordering are read-only for a role without `settings.guards`; Staff
- * and roles and Alerts are left out for a role without `settings.roles` or `settings.alerts`.
+ * has the module on). Hours and Ordering are read-only without `venue.hours` and
+ * `venue.order_rules`; Staff and roles, Alerts, Publish and Versioning are left out for somebody
+ * without their permissions (`SettingsRights`).
  */
 export const SETTINGS_SECTION_DEFS = [
   { value: 'general', labelKey: 'workspace.settingsSections.general', icon: SlidersHorizontalIcon },
@@ -286,10 +287,12 @@ export const DEFAULT_SETTINGS_SECTION: SettingsSectionValue = 'general'
 
 /** Which permission-gated sections the signed-in person's role holds the right for. */
 export interface SettingsRights {
-  /** `settings.roles`: Staff and roles. */
+  /** `people.see`, `roles.see` or `devices.see`: Staff and roles. */
   readonly roles: boolean
-  /** `settings.alerts`: Alerts. */
+  /** `venue.alerts` or `venue.telegram`: Alerts. */
   readonly alerts: boolean
+  /** `publish.see`: Publish and Versioning. Left out, they are offered. */
+  readonly versions?: boolean
   /**
    * The venue's POS can take card payments (D122 §3, #116): Paying is listed for every role then,
    * read-only without `settings.connect_payments`. Never at a venue no POS serves.
@@ -330,7 +333,8 @@ export function settingsSectionsOf(
     const switched = MODULE_OF_SETTINGS[home]
     if (switched !== null && modules[switched] !== true) return false
     if (module !== undefined && home !== module) return false
-    if (value === 'publish') return hasTill
+    if (value === 'publish') return hasTill && rights.versions !== false
+    if (value === 'versioning') return rights.versions !== false
     if (value === 'staff') return rights.roles
     if (value === 'alerts') return rights.alerts
     if (value === 'paying') return rights.paying === true

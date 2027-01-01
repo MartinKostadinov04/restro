@@ -1,7 +1,7 @@
 'use server'
 
 // Adding a venue to the organisation (CF-01, D64; two steps since D85): the first production path
-// that creates one. A server action in the shape of the composer's (../composer/actions.ts): Zod
+// that creates one.
 // Every action here is made with `action()`: Zod first, then the person's organisation (never the
 // request's), then the one permission the action names, which a shared tablet never holds for
 // these (RR-84), then core's writers (rule 1: no SQL here). The source is fixed here for good
@@ -45,7 +45,8 @@ import { withTenant } from '@restro/db'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { suggestSlug } from '@/lib/slug'
-import { action, type Refusal } from '@/server/action'
+import { action, type Refusal, type RefusalDetail } from '@/server/action'
+import { requireTenant } from '@/server/session'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from './db'
@@ -125,6 +126,20 @@ const refusedFor = (why: readonly Refusal[]) => {
   // A venue that is not this organisation's looks like one that does not exist.
   if (permitted && why.includes('venue_missing')) return { ok: false, error: 'invalid' } as const
   return { ok: false, error: 'not_allowed' } as const
+}
+
+/**
+ * As `refusedFor`, for an action that asks at a venue and has its own words for a deleted one: a
+ * deleted venue gives nobody a permission, so the door refuses before the writer can say so.
+ */
+const refusedAtVenue = async (why: readonly Refusal[], detail?: RefusalDetail) => {
+  const answer = refusedFor(why)
+  const unknown = answer.error === 'invalid' && why.includes('venue_missing')
+  if (!unknown || detail?.venueId === undefined) return answer
+  const { organization } = await requireTenant()
+  const venue = await getVenueInAnyState(organization.id, detail.venueId)
+  if (venue === null || venue.archivedAt === null) return answer
+  return { ok: false, error: 'venue_archived' } as const
 }
 
 /** The dialog's list is the person's organisation's; it says which one it was opened in. */
@@ -388,9 +403,8 @@ export const renameVenueSlugAction = action(
 
 // --- rename, delete, restore (CF-18, D76) ----------------------------------------------------
 //
-// Made as the actions above are: Zod first, then the person's organisation, never the request's.
-// then the action's permission, then core's writer. The venue checks
-// live in core (`lockLiveVenue`) and in the worker's jobs; the sign-in gate (`proxy.ts`) stays a
+// Made as the actions above are: Zod first, then the person's organisation (never the request's),
+// then the action's permission, then core's writer. The venue checks live in core (`lockLiveVenue`) and in the worker's jobs; the sign-in gate (`proxy.ts`) stays a
 // cookie check. All three revalidate the layout, so the sidebar follows at once.
 
 const RenameVenueInput = z.strictObject({
@@ -407,7 +421,7 @@ export const renameVenueAction = action(
     permission: 'venue.name',
     input: RenameVenueInput,
     venue: (input) => input.venueId,
-    refused: (why) => refusedFor(why) as RenameVenueResult,
+    refused: async (why, detail) => (await refusedAtVenue(why, detail)) as RenameVenueResult,
     event: 'venue_rename_failed',
   },
   async ({
@@ -603,7 +617,7 @@ export const unpublishVenueAction = action(
     permission: 'venue.offline',
     input: UnpublishVenueInput,
     venue: (input) => input.venueId,
-    refused: (why) => refusedFor(why) as UnpublishVenueResult,
+    refused: async (why, detail) => (await refusedAtVenue(why, detail)) as UnpublishVenueResult,
     event: 'venue_unpublish_failed',
   },
   async ({

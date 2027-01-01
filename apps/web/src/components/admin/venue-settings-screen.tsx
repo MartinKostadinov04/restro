@@ -55,6 +55,7 @@ const CONTROLS = [
   'venue.modules',
   'venue_pos.rules',
   'venue_pos.now',
+  'publish.see',
 ] as const satisfies readonly PermissionKey[]
 
 /** What a Settings screen was opened with. */
@@ -100,6 +101,7 @@ export async function openSettingsScreen(
   const rights: SettingsRights = {
     roles: shown.has('people.see') || shown.has('roles.see') || shown.has('devices.see'),
     alerts: shown.has('venue.alerts') || shown.has('venue.telegram'),
+    versions: shown.has('publish.see'),
     paying: !access.sharedDevice && payingHere && shown.has('account.see'),
     // Where Hours is shown follows the modules that are on (D155, #461).
     modules: context.viewer.modules,
@@ -278,7 +280,7 @@ export function VenueSettingsScreen({
                 ),
               }
             : {}),
-          ...(hasTill
+          ...(hasTill && rights.versions === true
             ? {
                 publish: open('publish') ? (
                   <Suspense fallback={skeleton}>
@@ -289,13 +291,17 @@ export function VenueSettingsScreen({
                 ),
               }
             : {}),
-          versioning: open('versioning') ? (
-            <Suspense fallback={skeleton}>
-              <VersioningSection venue={venue} />
-            </Suspense>
-          ) : (
-            skeleton
-          ),
+          ...(rights.versions === true
+            ? {
+                versioning: open('versioning') ? (
+                  <Suspense fallback={skeleton}>
+                    <VersioningSection venue={venue} />
+                  </Suspense>
+                ) : (
+                  skeleton
+                ),
+              }
+            : {}),
         }}
       />
     </VenueScreenFrame>
