@@ -13,6 +13,8 @@ import {
   venueOwnPublishRules,
   venuePublishesAfterSync,
   venuePublishRules,
+  venueSyncSchedule,
+  venueSyncSettings,
 } from './sync-settings'
 
 describe('parseSyncSettings', () => {
@@ -22,7 +24,7 @@ describe('parseSyncSettings', () => {
         incremental_enabled: true,
         incremental_minutes: 5,
         full_pull_enabled: true,
-        full_pull_time: '12:00',
+        full_pull_time: null,
       },
       publish: { after_sync: 'auto', new_items: 'show' },
     }
@@ -67,7 +69,7 @@ describe('parseSyncSettings', () => {
       incremental_enabled: true,
       incremental_minutes: 5,
       full_pull_enabled: false,
-      full_pull_time: '12:00',
+      full_pull_time: null,
     })
     expect(settings.publish).toEqual({ after_sync: 'auto', new_items: 'hold' })
   })
@@ -94,7 +96,7 @@ describe('parseSyncSettings', () => {
       expect(
         parseSyncSettings({ schedule: { full_pull_time: time } }).schedule.full_pull_time,
         String(time),
-      ).toBe('12:00')
+      ).toBeNull()
     }
   })
 
@@ -271,5 +273,26 @@ describe('syncTimeZone (CF-16, D73: one schedule per integration)', () => {
       expect(syncTimeZone({ schedule: { time_zone: junk } }), String(junk)).toBe('Europe/Sofia')
     }
     expect(syncTimeZone({ schedule: 'junk' })).toBe('Europe/Sofia')
+  })
+})
+
+describe('a venue’s daily read time: set only when it is stored (D222)', () => {
+  const sync = { mode: 'auto', incremental_minutes: 5 } as const
+
+  it('keeps a stored 12:00 as a set time, and reads an absent one as not set', () => {
+    const stored = { sync: { ...sync, full_pull_time: '12:00' } }
+    expect(venueSyncSchedule(stored, {}).full_pull_time).toBe('12:00')
+    expect(venueSyncSchedule({ sync }, {}).full_pull_time).toBeNull()
+    // A venue's own "not set" is not filled from the connection's old schedule.
+    const old = { schedule: { full_pull_time: '12:00' } }
+    expect(venueSyncSchedule({ sync }, old).full_pull_time).toBeNull()
+  })
+
+  it('a venue with no sync of its own inherits the connection’s stored time, or none', () => {
+    expect(venueSyncSchedule({}, { schedule: { full_pull_time: '12:00' } }).full_pull_time).toBe(
+      '12:00',
+    )
+    expect(venueSyncSchedule({}, {}).full_pull_time).toBeNull()
+    expect(venueSyncSettings({}, {})).not.toHaveProperty('full_pull_time')
   })
 })

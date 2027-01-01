@@ -20,7 +20,8 @@
 // SETTING (an old or hand-edited config never stops a sync), while the form's input
 // (`SyncSettingsInputSchema`, `VenuePublishRulesSchema`) refuses anything outside the lists. The
 // defaults are what ran before the settings existed: a change check every 5 minutes, a full pull
-// daily at 12:00, and every sync publishes.
+// daily (before the venue opens when nobody set a time, D222; see `sync-schedule`), and every sync
+// publishes. A time is "set" when it is stored: `full_pull_time` absent means nobody set one.
 //
 // Pure: no I/O, no clock.
 
@@ -54,7 +55,7 @@ export const SYNC_DEFAULTS = {
     incremental_enabled: true,
     incremental_minutes: 5,
     full_pull_enabled: true,
-    full_pull_time: '12:00',
+    full_pull_time: null,
   },
   publish: { after_sync: 'auto', new_items: 'show' },
 } as const satisfies {
@@ -66,8 +67,8 @@ export interface ScheduleSettings {
   readonly incremental_enabled: boolean
   readonly incremental_minutes: IncrementalMinutes
   readonly full_pull_enabled: boolean
-  /** `HH:mm` in the venue's time zone. */
-  readonly full_pull_time: string
+  /** `HH:mm` in the venue's time zone, or null when nobody set a time (D222). */
+  readonly full_pull_time: string | null
 }
 
 /** The publishing rules of a venue (or, from before CF-09b, of an integration). */
@@ -119,12 +120,13 @@ export type VenuePublishRules = z.output<typeof VenuePublishRulesSchema>
 
 /**
  * What the venue's Automation settings send (D82, D96): the mode and, for `auto`, the change-check
- * interval and the daily full-read time in the venue's own time zone. Unknown keys are refused.
+ * interval and the daily full-read time in the venue's own time zone. The time is absent when
+ * nobody set one (D222). Unknown keys are refused.
  */
 export const VenueSyncSettingsSchema = z.strictObject({
   mode: z.enum(SYNC_MODES),
   incremental_minutes: IncrementalMinutesSchema,
-  full_pull_time: ClockTimeSchema,
+  full_pull_time: ClockTimeSchema.optional(),
 })
 export type VenueSyncSettings = z.output<typeof VenueSyncSettingsSchema>
 
@@ -132,7 +134,6 @@ export type VenueSyncSettings = z.output<typeof VenueSyncSettingsSchema>
 export const VENUE_SYNC_DEFAULTS: VenueSyncSettings = {
   mode: 'auto',
   incremental_minutes: SYNC_DEFAULTS.schedule.incremental_minutes,
-  full_pull_time: SYNC_DEFAULTS.schedule.full_pull_time,
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -180,11 +181,7 @@ export function parseSyncSettings(config: unknown): SyncSettings {
         schedule.full_pull_enabled,
         defaults.schedule.full_pull_enabled,
       ),
-      full_pull_time: orDefault(
-        ClockTimeSchema,
-        schedule.full_pull_time,
-        defaults.schedule.full_pull_time,
-      ),
+      full_pull_time: ClockTimeSchema.safeParse(schedule.full_pull_time).data ?? null,
     },
     publish: {
       after_sync: orDefault(AfterSyncSchema, publish.after_sync, legacyAfterSync),
@@ -326,7 +323,7 @@ export function venueSyncSchedule(
     incremental_enabled: on,
     incremental_minutes: own.incremental_minutes,
     full_pull_enabled: on,
-    full_pull_time: own.full_pull_time,
+    full_pull_time: own.full_pull_time ?? null,
   }
 }
 
@@ -341,6 +338,6 @@ export function venueSyncSettings(
   return {
     mode: inherited.incremental_enabled || inherited.full_pull_enabled ? 'auto' : 'manual',
     incremental_minutes: inherited.incremental_minutes,
-    full_pull_time: inherited.full_pull_time,
+    ...(inherited.full_pull_time === null ? {} : { full_pull_time: inherited.full_pull_time }),
   }
 }

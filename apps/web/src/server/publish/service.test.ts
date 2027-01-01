@@ -5,6 +5,7 @@
 
 import {
   type ChangeSet,
+  DEFAULT_ORDERING_SETTINGS,
   JOB_NAMES,
   newId,
   type ProducedJobName,
@@ -382,6 +383,7 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
         timeZone: 'Europe/Sofia',
         sync: { mode: 'auto', incremental_minutes: 10, full_pull_time: '06:30' },
         syncInherited: true,
+        beforeOpening: null,
         afterSync: 'manual',
         afterSyncInherited: true,
       })
@@ -410,6 +412,27 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
         [tenant],
       )
       expect(rows[0]?.publish).toEqual({ after_sync: 'manual', new_items: 'hold' })
+    })
+
+    it('with no time set, says when the read comes before the next opening (D222)', async () => {
+      const day = { opens: '09:00', lastOrders: '22:00', closes: '23:00' }
+      const serviceHours = Object.fromEntries(
+        ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((weekday) => [weekday, day]),
+      )
+      await owner.query(`update restro.venues set settings = settings || $2::jsonb where id = $1`, [
+        venueId,
+        JSON.stringify({ ordering: { ...DEFAULT_ORDERING_SETTINGS, serviceHours } }),
+      ])
+      expect(
+        await saveAutomation(scope(), {
+          sync: { mode: 'auto', incremental_minutes: 5 },
+          afterSync: 'auto',
+        }),
+      ).toEqual({ ok: true, queued: true })
+      // The key left out wins over the venue's saved time and the connection's old 06:30.
+      const view = await readAutomation(app, tenant, { id: venueId, timezone: 'Europe/Sofia' })
+      expect(view?.sync).toStrictEqual({ mode: 'auto', incremental_minutes: 5 })
+      expect(view?.beforeOpening).toBe('08:00')
     })
 
     it('keeps the rollback pause the venue had (the save rewrites the publish settings)', async () => {

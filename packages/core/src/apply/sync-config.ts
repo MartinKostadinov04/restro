@@ -39,6 +39,8 @@ export const SyncStateSchema = z.object({
   last_incremental_queued_at: IsoInstant.optional(),
   /** The full-pull slot (an instant) the tick last queued a full pull for. */
   last_full_pull_slot: IsoInstant.optional(),
+  /** The service day that slot was for, when nobody set a time for the read (D222). */
+  last_full_pull_day: z.iso.date().optional(),
   // The tables of the venue (brief CF-16, T67): read once the venue is mapped, root or not.
   /** When the venue's tables were last read successfully (a full pull or a places read). */
   places_read_at: IsoInstant.optional(),
