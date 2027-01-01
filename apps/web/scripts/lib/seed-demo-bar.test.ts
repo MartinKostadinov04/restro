@@ -16,6 +16,7 @@ import { seedDemoBar } from './seed-demo-bar'
 const TABLES = [
   'events',
   'field_values',
+  'placement_removals',
   'placements',
   'source_links',
   'menus',

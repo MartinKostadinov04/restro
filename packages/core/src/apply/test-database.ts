@@ -131,6 +131,7 @@ const TABLES_CHILDREN_FIRST = [
   'snapshots',
   'events',
   'field_values',
+  'placement_removals',
   'placements',
   'source_links',
   'menu_routes',

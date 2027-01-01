@@ -18,8 +18,9 @@
 //      are, what the change needs and at which venues: ./check.ts); one refused permission refuses
 //      the whole change set. The `Signed` it answers with is what step 4 writes under;
 //   4. write the result: new nodes, statuses, links and their lifecycle (setLinkState),
-//      placements, field values (upserts and deletions), one events row per changed value, and
-//      one revision step per touched node.
+//      placements, the record that a person took an item out of a menu (`recordRemovals`), field
+//      values (upserts and deletions), one events row per changed value, and one revision step per
+//      touched node.
 // Each op ends applied, unchanged (a no-op) or rejected with a reason; a rejected op changes
 // nothing, except that an invalid value (V1/V2) is kept as a `valid = false` row when its slot
 // has no good value to protect (doc: "Invalid writes are kept as rejected rows with a reason;
@@ -51,6 +52,7 @@ import {
   integrations,
   menus,
   nodes,
+  placementRemovals,
   placements,
   sourceLinks,
   sourceRecords,
@@ -58,7 +60,7 @@ import {
   venues,
 } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
-import { asc, eq, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, type SQL, sql } from 'drizzle-orm'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 
 import type { Authority, Signed } from '../access'
@@ -498,7 +500,7 @@ class DocumentState {
   readonly menusPlacedBefore = new Map<NodeId, Set<NodeId>>()
   /**
    * For each item an `onlyIfUnplaced` placement names: the menus (root node ids) a person took it
-   * out of, with nothing placing it there since (#824, `loadTakenOut`).
+   * out of, with nothing placing it there since (#824, `placement_removals`).
    */
   readonly menusTakenOutOf = new Map<NodeId, Set<NodeId>>()
   readonly dirtyValues = new Set<string>()
@@ -930,7 +932,7 @@ async function loadState(tx: WriteTx, set: ChangeSet, template: Template): Promi
       menus.add(row.menu_id as NodeId)
       state.menusPlacedBefore.set(row.item_id as NodeId, menus)
     }
-    await loadTakenOut(tx, set, state)
+    await loadTakenOut(tx, guardedItems, state)
   }
 
   await loadTagContext(tx, set, state, tagFieldKeys(template))
@@ -938,69 +940,28 @@ async function loadState(tx: WriteTx, set: ChangeSet, template: Template): Promi
 }
 
 /**
- * Fills `menusTakenOutOf`: which items a person moved to Unsorted, so that a re-sync leaves them
- * there (#824). The change log says so. For an item and a menu, the newest placement event decides:
- *
- * - a placement (a person's, an Undo's or a sync's) means the item was put back since;
- * - a removal by a source other than `manual` is a sync's own, not a person's;
- * - a removal in the change set that also archived its section is that section's deletion, which
- *   returns the items to their section of the source;
- * - any other removal is a person taking the item out.
- *
- * The memory is as long as the change log's: the purge erases events past two months (D96), and an
- * item whose removal is gone counts as never placed.
- *
- * One query for the change set, and only for items with no placement in the menu an op names: in
- * a usual re-sync that is the few in Unsorted, or none and no query.
+ * Fills `menusTakenOutOf`: which of these items a person took out of a menu, so that a re-sync
+ * leaves them in Unsorted (#824). The open records say so (`placement_removals`, kept by
+ * `recordRemovals`), never the change log: the purge erases that after two months (D96).
  */
-async function loadTakenOut(tx: WriteTx, set: ChangeSet, state: DocumentState): Promise<void> {
-  const nodeOf = (ref: NodeRef) =>
-    state.nodes.get(
-      ('id' in ref
-        ? (state.aliases.get(ref.id) ?? ref.id)
-        : state.links.get(refKey(ref.link))?.nodeId) as NodeId,
+async function loadTakenOut(
+  tx: WriteTx,
+  items: ReadonlySet<NodeId>,
+  state: DocumentState,
+): Promise<void> {
+  const found = await tx
+    .select({ itemId: placementRemovals.itemId, menuId: placementRemovals.menuId })
+    .from(placementRemovals)
+    .where(
+      and(
+        sql`${placementRemovals.itemId} = any(${sql.param([...items])}::text[])`,
+        isNull(placementRemovals.clearedAt),
+      ),
     )
-  const unplaced = new Set<NodeId>()
-  for (const op of set.ops) {
-    if (op.op !== 'setPlacement' || op.onlyIfUnplaced !== true) continue
-    const item = nodeOf(op.item)
-    if (item === undefined) continue
-    // A section this change set creates is not loaded yet, so its menu is unknown here: ask.
-    const section = nodeOf(op.section)
-    const placed =
-      section !== undefined && state.menusPlacedBefore.get(item.id)?.has(rootOf(state, section))
-    if (!placed) unplaced.add(item.id)
-  }
-  if (unplaced.size === 0) return
-  const found = await tx.execute<{ item_id: string; menu_id: string }>(sql`
-    with recursive moves as (
-      select e.node_id as item_id, e.seq, e.op, e.source, e.change_set_id,
-             coalesce(e.new_value ->> 'section', e.old_value ->> 'section') as section_id
-      from restro.events e
-      where e.node_id = any(${sql.param([...unplaced])}::text[])
-        and e.op in ('setPlacement', 'removePlacement')
-    ), up as (
-      select n.id as section_id, n.id, n.parent_id
-      from restro.nodes n where n.id in (select section_id from moves)
-      union
-      select up.section_id, n.id, n.parent_id
-      from up join restro.nodes n on n.id = up.parent_id
-    ), latest as (
-      select distinct on (m.item_id, up.id) m.*, up.id as menu_id
-      from moves m join up on up.section_id = m.section_id and up.parent_id is null
-      order by m.item_id, up.id, m.seq desc
-    )
-    select l.item_id, l.menu_id from latest l
-    where l.op = 'removePlacement' and l.source = 'manual'
-      and not exists (
-        select 1 from restro.events d
-        where d.node_id = l.section_id and d.change_set_id = l.change_set_id
-          and d.op = 'setNodeStatus' and d.new_value = '"archived"'::jsonb
-      )`)
-  for (const row of found.rows) {
-    const menus = state.menusTakenOutOf.get(row.item_id as NodeId) ?? new Set<NodeId>()
-    menus.add(row.menu_id as NodeId)
-    state.menusTakenOutOf.set(row.item_id as NodeId, menus)
+  for (const row of found) {
+    const menus = state.menusTakenOutOf.get(row.itemId as NodeId) ?? new Set<NodeId>()
+    menus.add(row.menuId as NodeId)
+    state.menusTakenOutOf.set(row.itemId as NodeId, menus)
   }
 }
 
@@ -2312,6 +2273,104 @@ function parentsFirst(created: readonly NodeState[]): NodeState[] {
 }
 
 /**
+ * Keeps the lasting record of what a person took out of a menu (`placement_removals`, #824), which
+ * every later re-sync asks. Called once the placements are written, for each item and menu this
+ * change set placed or took out:
+ *
+ * - the record opens when a person took the item out and the menu now holds it nowhere. Not when
+ *   the same change set archived the section: that is the section's deletion, and its items return
+ *   to their section of the source;
+ * - in every other case an open record closes: the item was placed again (by anyone), or it left
+ *   with a deleted section or by a sync, which is not a person taking it out.
+ *
+ * So a move, which places the item and then takes it out of the old section, leaves no record.
+ */
+async function recordRemovals(
+  tx: WriteTx,
+  signed: Signed,
+  set: Pick<ChangeSet, 'id' | 'jobId'>,
+  state: DocumentState,
+  removed: readonly { sectionId: NodeId; itemId: NodeId }[],
+  placed: readonly { sectionId: NodeId; itemId: NodeId }[],
+): Promise<void> {
+  const changed = new Map<string, { itemId: NodeId; menuId: NodeId; taken: boolean }>()
+  const note = (pair: { sectionId: NodeId; itemId: NodeId }, taken: boolean) => {
+    const section = state.nodes.get(pair.sectionId)
+    if (section === undefined) return
+    const menuId = rootOf(state, section)
+    const key = pairKey(menuId, pair.itemId)
+    const before = changed.get(key)?.taken ?? false
+    changed.set(key, { itemId: pair.itemId, menuId, taken: taken || before })
+  }
+  for (const pair of placed) note(pair, false)
+  for (const pair of removed) {
+    const deleted =
+      state.statusChanged.has(pair.sectionId) &&
+      state.nodes.get(pair.sectionId)?.status === 'archived'
+    note(pair, signed.source === 'manual' && !deleted)
+  }
+  for (const batch of batches([...changed.values()])) {
+    // A menu may still hold the item in a section this change set never named, so the placements
+    // are asked, each walked up to its menu.
+    const named = sql`unnest(
+      ${sql.param(batch.map((row) => row.itemId))}::text[],
+      ${sql.param(batch.map((row) => row.menuId))}::text[],
+      ${sql.param(batch.map((row) => row.taken))}::boolean[]) as c(item_id, menu_id, taken)`
+    const found = batch.some((row) => row.taken)
+      ? await tx.execute<{ item_id: string; menu_id: string }>(sql`
+          with recursive up as (
+            select p.item_id, n.id, n.parent_id
+            from restro.placements p join restro.nodes n on n.id = p.section_id
+            where p.item_id in (select c.item_id from ${named} where c.taken)
+            union
+            select up.item_id, n.id, n.parent_id
+            from up join restro.nodes n on n.id = up.parent_id
+          )
+          select c.item_id, c.menu_id from ${named}
+          where c.taken and not exists (
+            select 1 from up where up.item_id = c.item_id and up.id = c.menu_id)`)
+      : { rows: [] }
+    const out = new Set(found.rows.map((row) => pairKey(row.menu_id, row.item_id)))
+    const opened = batch.filter((row) => out.has(pairKey(row.menuId, row.itemId)))
+    const closed = batch.filter((row) => !out.has(pairKey(row.menuId, row.itemId)))
+    if (opened.length > 0) {
+      await tx
+        .insert(placementRemovals)
+        .values(
+          opened.map(({ itemId, menuId }) => ({
+            tenantId: signed.tenantId,
+            itemId,
+            menuId,
+            layer: 'manual',
+            source: signed.source,
+            actor: signed.actor,
+            jobId: set.jobId,
+            changeSetId: set.id,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [placementRemovals.itemId, placementRemovals.menuId],
+          set: {
+            removedAt: sql`excluded.removed_at`,
+            clearedAt: null,
+            actor: sql`excluded.actor`,
+            jobId: sql`excluded.job_id`,
+            changeSetId: sql`excluded.change_set_id`,
+          },
+        })
+    }
+    if (closed.length > 0) {
+      await tx.execute(sql`
+        update restro.placement_removals r set cleared_at = now()
+        from unnest(
+          ${sql.param(closed.map((row) => row.itemId))}::text[],
+          ${sql.param(closed.map((row) => row.menuId))}::text[]) as c(item_id, menu_id)
+        where r.item_id = c.item_id and r.menu_id = c.menu_id and r.cleared_at is null`)
+    }
+  }
+}
+
+/**
  * Writes what the run decided (step 4), under the source and author the check signed: without the
  * check there is no `Signed`, so there is nothing to write with.
  */
@@ -2447,6 +2506,7 @@ async function flush(
         set: { sortKey: sql`excluded.sort_key` },
       })
   }
+  await recordRemovals(tx, signed, set, state, removedPlacements, placed)
 
   // Field values: deletions, then upserts of each slot's final row.
   const removedSlots: [string, string, string, string][] = []

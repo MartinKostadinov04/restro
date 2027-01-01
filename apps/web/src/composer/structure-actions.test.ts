@@ -274,6 +274,7 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
         'barsy_venues',
         'events',
         'field_values',
+        'placement_removals',
         'placements',
         'source_links',
         'source_records',

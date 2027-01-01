@@ -99,6 +99,15 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
         [tenant],
       )
     ).rows
+  /** The items the next read of the till must leave out of the menu (#824). */
+  const takenOut = async () =>
+    (
+      await owner.query<{ item_id: string }>(
+        `select item_id from restro.placement_removals
+           where tenant_id = $1 and cleared_at is null`,
+        [tenant],
+      )
+    ).rows.map((row) => row.item_id)
   const changeSets = async () =>
     (
       await owner.query<{ change_set_id: string }>(
@@ -196,6 +205,7 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
       for (const table of [
         'events',
         'field_values',
+        'placement_removals',
         'placements',
         'role_assignments',
         'staff_members',
@@ -225,6 +235,8 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
     expect(await itemsIn(ids.also)).toEqual([ids.first])
     expect(await changeSets()).toBe(before + 1)
     expect(await fieldValues()).toEqual(values)
+    // Moved is not taken out: no record.
+    expect(await takenOut()).toEqual([])
   })
 
   it('takes the move back to the old places in the order', async () => {
@@ -268,6 +280,11 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
 
     expect(await itemsIn(ids.from)).toEqual([ids.second])
     expect(await itemsIn(ids.to)).toEqual([ids.there])
+    // The third is out of the menu now; the first still stands in another section of it.
+    expect(await takenOut()).toEqual([ids.third])
+
+    expect(await moveItemsAction(move({ remove: [] }))).toEqual({ ok: true })
+    expect(await takenOut()).toEqual([])
   })
 
   it('moves nothing when one part of the move is refused', async () => {

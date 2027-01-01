@@ -101,6 +101,10 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
     'children first: `deleteMenus` erases the menus before it calls `deleteNodes`',
   'nodes.nodes_parent_fk':
     'same statement: a subtree goes in one `delete`, so the key is checked at its end',
+  'placement_removals.placement_removals_item_fk':
+    'children first: `deleteNodes` erases it before the nodes',
+  'placement_removals.placement_removals_menu_fk':
+    'children first: `deleteNodes` erases it before the nodes',
   'placements.placements_item_fk': 'children first: `deleteNodes` erases it before the nodes',
   'placements.placements_section_fk': 'children first: `deleteNodes` erases it before the nodes',
   'source_links.source_links_node_fk': 'children first: `deleteNodes` erases it before the nodes',

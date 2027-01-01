@@ -192,6 +192,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       for (const table of [
         'events',
         'field_values',
+        'placement_removals',
         'placements',
         'source_links',
         'menus',

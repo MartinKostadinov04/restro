@@ -112,6 +112,7 @@ describe.skipIf(!hasDatabase)('row-level security guard', () => {
         'barsy_venues',
         'menus',
         'nodes',
+        'placement_removals',
         'placements',
         'field_values',
         'source_records',
