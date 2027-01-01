@@ -125,13 +125,14 @@ async function viewerReading(
   read: { readonly reservations: () => boolean | Promise<boolean>; readonly songs: boolean },
 ): Promise<VenueViewer> {
   const modules = readModules(venue.settings)
-  const [role, menu, reservations, songs] = await Promise.all([
+  const [role, menu, design, reservations, songs] = await Promise.all([
     // A shared device is its own venue's and no other's (D122 §7), whoever's account it is. It holds
     // Staff's rights there (core's `resolveGrants`), so it is never a DJ's alone.
     deviceVenueId !== null
       ? { venueRole: deviceVenueId === venue.id, staffOnly: false, songsOnly: false }
       : venueRoleOf(person, venue.id, everyVenue),
     deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'menu.see'),
+    deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'design.see'),
     read.reservations(),
     songsOf(person, venue.id, read.songs && modules.song_requests),
   ])
@@ -139,6 +140,7 @@ async function viewerReading(
     sharedDevice: deviceVenueId !== null,
     ...role,
     menu,
+    design: menu && design,
     reservations,
     songs,
     modules,

@@ -1,26 +1,18 @@
 'use server'
 
-// The publish server actions (briefs S3-01b and S3-05): thin wrappers over service.ts, in the shape
-// of the Integration tab's. Each checks who is asking (`requireTenant`: the tenant is the person's
-// organisation, never the request's), that the venue is theirs and that their role may publish,
-// validates the input with Zod, and calls the service. The venue page's Publish bar, its warnings
-// and Settings › Publish and › Versioning are built on them.
+// The publish server actions (briefs S3-01b and S3-05): thin wrappers over service.ts. Each names
+// the permission it needs (D212); the venue page's Publish bar, its warnings and Settings › Publish
+// and › Versioning are built on them.
 import { AFTER_SYNC_MODES, idSchema, VenueSyncSettingsSchema } from '@restro/core'
 import { z } from 'zod'
+import { action, type Person, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
-import { menuReadsOf } from '../composer/access'
 import { getPool } from '../db'
 import { enqueueJob, enqueueJobIn } from '../jobs'
-import { logError } from '../log'
 import { placeAuthorityOf, type SignInAt } from '../menu-authority'
 import { personRecord } from '../restro-record'
-import { canPublishMenu } from '../roles'
-import { requireTenant } from '../session'
-import { onSharedDevice } from '../staff/shared-device'
 import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
-import { getVenue } from '../venues'
-import { publishReadsOf } from './access'
 import {
   approveHeld,
   type PreviewResult,
@@ -36,157 +28,143 @@ import {
 } from './service'
 
 const venueIdSchema = idSchema('vn')
-
-type ScopeError = 'invalid' | 'not_found' | 'failed' | 'not_allowed'
-
-/** Runs one function for a venue of the signed-in person's organisation. */
-async function withScope<T>(
-  venue: unknown,
-  run: (scope: PublishScope, services: PublishServices, signIn: SignInAt) => Promise<T>,
-  onError: (error: ScopeError) => T,
-): Promise<T> {
-  const parsed = venueIdSchema.safeParse(venue)
-  if (!parsed.success) return onError('invalid')
-  try {
-    const tenant = await requireTenant()
-    const { organization, user, sessionId, signedInAt, facts } = tenant
-    const found = await getVenue(organization.id, parsed.data)
-    if (!found) return onError('not_found')
-    // A shared tablet neither publishes nor previews drafts (D122 §7, RR-83), whoever's account it
-    // holds.
-    if (await onSharedDevice({ tenantId: organization.id, sessionId }))
-      return onError('not_allowed')
-    // The Publish bar and the preview are the menu's (the Studio's, Design's, Venue Settings'):
-    // whoever the Studio refuses (D157: a staff-only sign-in, anyone without a role at this venue)
-    // neither previews a draft nor reaches a publish.
-    const person = venuePersonOf(tenant)
-    if (!(await mayOpenVenueScreen(person, found.id, 'studio'))) return onError('not_allowed')
-    const signIn: SignInAt = {
-      tenantId: organization.id,
-      userId: user.id,
-      sessionId,
-      facts,
-      venueId: parsed.data,
-    }
-    const scope: PublishScope = {
-      pool: getPool(),
-      tenantId: organization.id,
-      venueId: parsed.data,
-      ...(await personRecord(signIn)),
-      canPublish: canPublishMenu(organization.role),
-      authority: await placeAuthorityOf({ ...signIn, signedInAt }),
-    }
-    return await run(scope, { enqueue: enqueueJob, enqueueIn: enqueueJobIn }, signIn)
-  } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('publish_action_failed', error)
-    return onError('failed')
-  }
-}
-
-/**
- * Runs one action that changes something; the tab is refreshed when it worked. A role that may not
- * publish is refused here, before the service is asked (RR-70); the service checks it again.
- */
-async function perform(
-  venue: unknown,
-  run: (
-    scope: PublishScope,
-    services: PublishServices,
-    signIn: SignInAt,
-  ) => Promise<PublishActionResult>,
-): Promise<PublishActionResult> {
-  const result = await withScope(
-    venue,
-    (scope, services, signIn) =>
-      scope.canPublish
-        ? run(scope, services, signIn)
-        : Promise.resolve<PublishActionResult>({ ok: false, error: 'not_allowed' }),
-    (error): PublishActionResult => ({ ok: false, error }),
-  )
-  const venueId = venueIdSchema.safeParse(venue)
-  if (result.ok && venueId.success) revalidateVenueScreens(venueId.data)
-  return result
-}
-
-/**
- * Queues a manual publish of one of this venue's menus (owner or admin): `menuId`, else the live
- * one. A menu that is not live is published as that menu; it does not become live.
- */
-export async function publishNowAction(
-  venueId: string,
-  menuId?: string,
-): Promise<PublishActionResult> {
-  if (menuId !== undefined && typeof menuId !== 'string') return { ok: false, error: 'invalid' }
-  return perform(venueId, (scope, services) => publishNow(scope, services, menuId))
-}
-
-/** Queues the approval of the publish V11 held (owner or admin). */
-export async function approveHeldAction(
-  venueId: string,
-  snapshotId: string,
-): Promise<PublishActionResult> {
-  return perform(venueId, (scope, services) => approveHeld(scope, services, snapshotId))
-}
-
-/** Turns down the held publish (owner or admin). */
-export async function rejectHeldAction(
-  venueId: string,
-  snapshotId: string,
-): Promise<PublishActionResult> {
-  return perform(venueId, async (scope, _services, signIn) => {
-    const { state } = await publishReadsOf(signIn)
-    if (state === null) return { ok: false, error: 'not_allowed' }
-    return rejectHeldPublish(scope, state, snapshotId)
-  })
-}
-
-/** Moves this venue's menu back to an earlier published snapshot (owner or admin). */
-export async function rollbackAction(
-  venueId: string,
-  snapshotId: string,
-): Promise<PublishActionResult> {
-  return perform(venueId, (scope, services) => rollback(scope, services, snapshotId))
-}
-
+const OfMenu = z.strictObject({ venueId: venueIdSchema, menuId: z.string().optional() })
+const OfSnapshot = z.strictObject({ venueId: venueIdSchema, snapshotId: z.string() })
 const AutomationSchema = z.strictObject({
-  venueId: idSchema('vn'),
+  venueId: venueIdSchema,
   sync: VenueSyncSettingsSchema,
   afterSync: z.enum(AFTER_SYNC_MODES),
 })
 
-/**
- * Saves the venue's Automation settings (owner or admin; Settings › Publish, D82, D96): the sync
- * mode with its schedule, and whether a sync publishes by itself.
- */
-export async function saveAutomationAction(input: unknown): Promise<PublishActionResult> {
-  const parsed = AutomationSchema.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId, sync, afterSync } = parsed.data
-  return perform(venueId, (scope) => saveAutomation(scope, { sync, afterSync }))
+const venueOf = (input: { readonly venueId: string }) => input.venueId
+
+function refused(why: readonly Refusal[]): PublishActionResult {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return { ok: false, error: 'invalid' }
+  if (why.every((reason) => reason === 'venue_missing')) return { ok: false, error: 'not_found' }
+  return { ok: false, error: 'not_allowed' }
 }
 
-/** "Resume automatic publishing" after a return, without publishing (owner or admin). */
-export async function resumeAutoPublishAction(venueId: string): Promise<PublishActionResult> {
-  return perform(venueId, (scope) => resumeAutoPublish(scope))
+const EVENT = 'publish_action_failed'
+
+async function scopeOf(
+  venueId: `vn_${string}`,
+  person: Person,
+): Promise<{ scope: PublishScope; services: PublishServices }> {
+  const { organization, user, sessionId, signedInAt, facts } = person
+  const signIn: SignInAt = {
+    tenantId: organization.id,
+    userId: user.id,
+    sessionId,
+    facts,
+    venueId,
+  }
+  return {
+    scope: {
+      pool: getPool(),
+      tenantId: organization.id,
+      venueId,
+      ...(await personRecord(signIn)),
+      // The action's own permission has been asked; core asks it again where it writes.
+      canPublish: true,
+      authority: await placeAuthorityOf({ ...signIn, signedInAt }),
+    },
+    services: { enqueue: enqueueJob, enqueueIn: enqueueJobIn },
+  }
 }
+
+/** Runs one action that changes something; the tab is refreshed when it worked. */
+async function perform(
+  venueId: `vn_${string}`,
+  person: Person,
+  run: (scope: PublishScope, services: PublishServices) => Promise<PublishActionResult>,
+): Promise<PublishActionResult> {
+  const { scope, services } = await scopeOf(venueId, person)
+  const result = await run(scope, services)
+  if (result.ok) revalidateVenueScreens(venueId)
+  return result
+}
+
+/**
+ * Queues a manual publish of one of this venue's menus: `menuId`, else the live one. A menu that
+ * is not live is published as that menu; it does not become live.
+ */
+export const publishNowAction = action(
+  { permission: 'publish.now', input: OfMenu, venue: venueOf, refused, event: EVENT },
+  async ({ input, person }) =>
+    perform(input.venueId, person, (scope, services) => publishNow(scope, services, input.menuId)),
+)
+
+/** Queues the approval of the publish V11 held. */
+export const approveHeldAction = action(
+  { permission: 'publish.held', input: OfSnapshot, venue: venueOf, refused, event: EVENT },
+  async ({ input, person }) =>
+    perform(input.venueId, person, (scope, services) =>
+      approveHeld(scope, services, input.snapshotId),
+    ),
+)
+
+/** Turns down the held publish. */
+export const rejectHeldAction = action(
+  { permission: 'publish.held', input: OfSnapshot, venue: venueOf, refused, event: EVENT },
+  async ({ input, person, access }) => {
+    const state = access.check('publish.see', { venueId: input.venueId })
+    if (state === null) return refused(['not_allowed'])
+    return perform(input.venueId, person, (scope) =>
+      rejectHeldPublish(scope, state, input.snapshotId),
+    )
+  },
+)
+
+/** Moves this venue's menu back to an earlier published snapshot. */
+export const rollbackAction = action(
+  { permission: 'publish.back', input: OfSnapshot, venue: venueOf, refused, event: EVENT },
+  async ({ input, person }) =>
+    perform(input.venueId, person, (scope, services) =>
+      rollback(scope, services, input.snapshotId),
+    ),
+)
+
+/**
+ * Saves the venue's Automation settings (Settings › Publish, D82, D96): the sync mode with its
+ * schedule, and whether a sync publishes by itself.
+ */
+export const saveAutomationAction = action(
+  { permission: 'publish.auto', input: AutomationSchema, venue: venueOf, refused, event: EVENT },
+  async ({ input: { venueId, sync, afterSync }, person }) =>
+    perform(venueId, person, (scope) => saveAutomation(scope, { sync, afterSync })),
+)
+
+/** "Resume automatic publishing" after a return, without publishing. */
+export const resumeAutoPublishAction = action(
+  {
+    permission: 'publish.auto',
+    input: venueIdSchema,
+    venue: (input: string) => input,
+    refused,
+    event: EVENT,
+  },
+  async ({ input: venueId, person }) =>
+    perform(venueId, person, (scope) => resumeAutoPublish(scope)),
+)
 
 /**
  * The draft snapshot of a menu (`menuId`, else the live one) for the preview (whoever opens the
  * venue's Studio, D157): built in memory, nothing written.
  */
-export async function previewDraftAction(venueId: string, menuId?: string): Promise<PreviewResult> {
-  if (menuId !== undefined && typeof menuId !== 'string') return { ok: false, error: 'failed' }
-  return withScope(
-    venueId,
-    async (scope, _services, signIn): Promise<PreviewResult> => {
-      const { see } = await menuReadsOf(signIn)
-      return see === null ? { ok: false, error: 'failed' } : previewDraft(scope, see, menuId)
-    },
-    (): PreviewResult => ({
-      ok: false,
-      error: 'failed',
-    }),
-  )
-}
+export const previewDraftAction = action(
+  {
+    permission: 'menu.see',
+    input: OfMenu,
+    venue: venueOf,
+    refused: (): PreviewResult => ({ ok: false, error: 'failed' }),
+    event: EVENT,
+  },
+  async ({ input, person, can }): Promise<PreviewResult> => {
+    if (!(await mayOpenVenueScreen(venuePersonOf(person), input.venueId, 'studio'))) {
+      return { ok: false, error: 'failed' }
+    }
+    const { scope } = await scopeOf(input.venueId, person)
+    return previewDraft(scope, can, input.menuId)
+  },
+)

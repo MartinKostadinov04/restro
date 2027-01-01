@@ -230,10 +230,8 @@ one old permission | tables.open_close, tables.resume, ordering.pause, alerts.an
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | sent to /venues/…/studio
 one old permission | reservations.tonight | ok, but ReservationsTab.viewer.staffOnly, VenueScreenFrame.context.viewer.staffOnly true; VenueHeader.canPublish false
 one old permission | songs.queue | sent to /venues/…/songs
-tablet, nobody named | marked | ok, but also DeviceScreenRow; VenueHeader.offerPublish false
-tablet, nobody named | paired | ok, but also DeviceScreenRow; VenueHeader.{canPublish, offerPublish} false
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but also DeviceScreenRow; VenueHeader.offerPublish false
-paired tablet with a PIN | reservations.manage only | ok, but also DeviceScreenRow; VenueHeader.{canPublish, offerPublish} false
+tablet, nobody named | marked, paired | ok, but also DeviceScreenRow; VenueHeader.{canPublish, offerPublish} false
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but also DeviceScreenRow; VenueHeader.{canPublish, offerPublish} false
 every module off | owner | not found
 every module off | DJ, staff, marked | sent to /venues/…/songs/off
 ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
@@ -420,10 +418,8 @@ one old permission | tables.open_close, tables.resume, ordering.pause, alerts.an
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but no LinkComponent, Music, TonightPublish; TonightTab.viewer.reservations, VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
 one old permission | reservations.tonight | ok, but no LinkComponent, Music, TonightPublish; TonightTab.viewer.staffOnly, VenueScreenFrame.context.viewer.staffOnly true; VenueHeader.canPublish false
 one old permission | songs.queue | sent to /venues/…/songs
-tablet, nobody named | marked | ok, but also DeviceScreenRow; no LinkComponent, Music, TonightPublish
-tablet, nobody named | paired | ok, but also DeviceScreenRow; no LinkComponent, Music, TonightPublish; VenueHeader.canPublish false
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but also DeviceScreenRow; no LinkComponent, Music, TonightPublish
-paired tablet with a PIN | reservations.manage only | ok, but also DeviceScreenRow; no LinkComponent, Music, TonightPublish; VenueHeader.canPublish false
+tablet, nobody named | marked, paired | ok, but also DeviceScreenRow; no LinkComponent, Music, TonightPublish; VenueHeader.canPublish false
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but also DeviceScreenRow; no LinkComponent, Music, TonightPublish; VenueHeader.canPublish false
 every module off | owner | not found
 every module off | DJ, staff, marked | sent to /venues/…/songs/off
 ordering off | staff without reservations.tonight | sent to /venues/…/songs/off

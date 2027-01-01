@@ -210,7 +210,7 @@ describe.skipIf(!hasDatabase)('the Design page’s server side under races (as r
         tenant,
         { settings: { design: stored } as never },
         async () => ({ getUrl: async () => 'x' }),
-        'owner',
+        true,
       )
     // Since #291 the page shows what it can read and opens already changed, so Done replaces the
     // row the publisher refuses (`invalid_design`): the Style and every option value the contract

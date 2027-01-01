@@ -52,7 +52,9 @@ describe('the preview dialog', () => {
     const frame = await within(dialog).findByTestId('phone-frame')
     // The same face the guest page uses: the default one, as the draft names none.
     await faceRoot(frame)
-    expect(actions.previewDraftAction).toHaveBeenCalledWith('vn_demoVenueForPublishTests')
+    expect(actions.previewDraftAction).toHaveBeenCalledWith({
+      venueId: 'vn_demoVenueForPublishTests',
+    })
     // An item of the draft is on the screen.
     const firstItem = Object.values(f.snapshot.items)[0]
     const name = firstItem?.name.en_US ?? firstItem?.name.bg_BG

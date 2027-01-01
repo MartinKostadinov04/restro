@@ -29,7 +29,7 @@ export function usePreviewDraft(venueId: string, menuId: string | null) {
   useEffect(() => {
     let cancelled = false
     setRefreshing(true)
-    const load = menuId === null ? previewDraftAction(venueId) : previewDraftAction(venueId, menuId)
+    const load = previewDraftAction({ venueId, ...(menuId === null ? {} : { menuId }) })
     load.then(
       (result) => {
         if (cancelled) return
