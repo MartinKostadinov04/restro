@@ -45,6 +45,7 @@ setTagArchivedAction | menu.tags_edit | src/composer/tag-actions.ts
 setTagItemsAction | menu.item_tags | src/composer/tag-actions.ts
 startFillRunAction | menu.fill_from_file | src/server/fill/actions.ts
 storedFillPicturesAction | menu.fill_from_file | src/server/fill/actions.ts
+translateHeadingAction | menu.see | src/composer/heading-actions.ts
 undoFillRunAction | menu.fill_from_file | src/server/fill/actions.ts
 undoItemSaveAction | menu.see | src/server/item-sheet/actions.ts
 undoSectionNamesAction | menu.section_name | src/composer/actions.ts

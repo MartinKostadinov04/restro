@@ -954,6 +954,10 @@
       "onItems": "{count, plural, one {On # item} other {On # items}}",
       "notSeen": "Guests who read in {languages} don't see this attribute."
     },
+    "headings": {
+      "title": "Headings of options from {source}",
+      "hint": "Translate a heading once and it changes on every item that has it."
+    },
     "menuFilters": {
       "allergensAlways": "Allergen information is always shown",
       "saved": "Saved. Guests see it after the next publish",

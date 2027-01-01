@@ -21,7 +21,12 @@ import {
   findOrCreateAttribute,
   startEnrichmentRun,
 } from '@restro/core/apply'
-import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import {
+  prepareMenu,
+  preparePosHeading,
+  prepareTenant,
+  prepareVenue,
+} from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { endpointHashOf } from '@restro/core/service'
@@ -49,6 +54,8 @@ export interface SeededVenue {
   readonly tag: string
   /** An attribute of the venue's own, staff's alone, named after the marker (#1447). */
   readonly attribute: string
+  /** The words of an option heading from the venue's POS, with the marker in them (#1447). */
+  readonly heading: string
   readonly area: string
   readonly table: string
   readonly table2: string
@@ -181,6 +188,8 @@ async function seedVenue(
     guestsSee: false,
   })
   if (!attribute.ok) throw new Error(`attribute refused: ${JSON.stringify(attribute)}`)
+  const heading = `${marker} heading`
+  await preparePosHeading(app, tenantId, { menuId, words: heading })
 
   const area = await createArea(app, seedAuthority(tenantId), venue.id, `${marker} hall`)
   if (!area.ok) throw new Error('area refused')
@@ -443,6 +452,7 @@ async function seedVenue(
     item,
     tag,
     attribute: attribute.attribute.key,
+    heading,
     area: area.area.id,
     table,
     table2,

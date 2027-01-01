@@ -42,6 +42,7 @@ export interface NameAnswers {
 
 export function NamesPanel({
   locales,
+  main = locales[0],
   values,
   posNames,
   saved = { own: values, pos: posNames },
@@ -53,6 +54,8 @@ export function NamesPanel({
 }: {
   /** The languages of the menu, the main one first. */
   locales: readonly Locale[]
+  /** The menu's main language, where `locales` may be without it. */
+  main?: Locale | undefined
   /** Our own name per language. */
   values: LocalizedText
   /** The POS's own name per language: what guests get where our field is empty. */
@@ -125,7 +128,6 @@ export function NamesPanel({
   // A drawer dragged down stays where the finger left it: it is drawn anew on "Keep editing".
   const [drawing, setDrawing] = useState(0)
   const lastField = useRef<string | null>(null)
-  const main = locales[0]
   const dirty = changedNames(opened.own, typed).length > 0 || Object.keys(choices).length > 0
   useLeaveWarning(dirty)
   // A main name of ours is never emptied by accident. One that is missing holds nothing up: the
