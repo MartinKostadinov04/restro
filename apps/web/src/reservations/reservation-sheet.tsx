@@ -820,7 +820,7 @@ export function ReservationSheet({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {detail.guestId === null ? null : (
+            {detail.guestId === null || !frame.can.guestsSee ? null : (
               <DropdownMenuItem asChild className="min-h-11" data-testid="rv-guest-card">
                 <Link
                   href={venuePath(frame.venueId, 'reservations', {

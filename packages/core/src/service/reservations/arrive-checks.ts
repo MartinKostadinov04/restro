@@ -182,8 +182,8 @@ async function tablesOfSpots(
 }
 
 /**
- * The advice for an arrival, a walk-in or a change of spots. Needs `reservations.tonight`, as the
- * night's list does; the write itself asks for its own permission.
+ * The advice for an arrival, a walk-in or a change of spots. Needs `bookings.see`, as the night's
+ * list does; the write itself asks for its own permission.
  */
 export async function readArrivalChecks(
   pool: DbPool,
@@ -344,7 +344,7 @@ export interface TableTonight {
  *
  * This one read answers whoever **may open a table** as well as whoever works tonight's
  * reservations, and it is the only reservation read that does. The person being warned is the
- * waiter at the tile, who does not keep the booking book: asking for `reservations.tonight` here
+ * waiter at the tile, who does not keep the booking book: asking for `bookings.see` alone here
  * would mean the warning never reached the one person it is written for. What it gives out is
  * exactly what the warning says — the party's name, their hour, and nothing else (D140: never a
  * phone number) — about a table that person is about to open anyway.

@@ -203,7 +203,7 @@ export async function readGuestList(
   | { readonly ok: false; readonly code: ReservationReadRefusal }
 > {
   return withTenant(pool, input.tenantId, async (tx) => {
-    const opened = await openReservations(tx, input)
+    const opened = await openReservations(tx, input, ['guests.see'])
     if (!opened.ok) return opened
     if (!opened.reader.may('guests.see')) return { ok: false, code: 'permission_denied' } as const
     const { reader } = opened
@@ -260,7 +260,7 @@ export async function readGuestSuggestions(
   | { readonly ok: false; readonly code: ReservationReadRefusal }
 > {
   return withTenant(pool, input.tenantId, async (tx) => {
-    const opened = await openReservations(tx, input)
+    const opened = await openReservations(tx, input, ['guests.see'])
     if (!opened.ok) return opened
     if (!opened.reader.may('guests.see')) return { ok: false, code: 'permission_denied' } as const
     const typed = input.query.trim()
@@ -297,7 +297,7 @@ export async function readGuestCard(
   | { readonly ok: false; readonly code: ReservationReadRefusal }
 > {
   return withTenant(pool, input.tenantId, async (tx) => {
-    const opened = await openReservations(tx, input)
+    const opened = await openReservations(tx, input, ['guests.see'])
     if (!opened.ok) return opened
     if (!opened.reader.may('guests.see')) return { ok: false, code: 'permission_denied' } as const
     const { reader } = opened
@@ -403,7 +403,7 @@ export async function readPrivateList(
   | { readonly ok: false; readonly code: PrivateListRefusal }
 > {
   return withTenant(pool, input.tenantId, async (tx) => {
-    const opened = await openReservations(tx, input)
+    const opened = await openReservations(tx, input, ['guests.see'])
     if (!opened.ok) return opened
     const owner = await privateListOwner(tx, opened.reader, input)
     if (!owner.ok) return owner

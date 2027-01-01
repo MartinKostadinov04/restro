@@ -35,6 +35,8 @@ export function canOf(held: HeldGroups): RvCan {
     noShow: tonight,
     tables: tonight,
     waiting: tonight,
+    bookingsSee: tonight,
+    guestsSee: tonight,
     guestsEdit: tonight,
     notesEdit: true,
     deleteAny: manage,
