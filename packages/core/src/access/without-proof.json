@@ -11,7 +11,6 @@
   ],
   "apply/guest-features.ts": ["setGuestFeatures"],
   "apply/job-runs.ts": ["failStuckJobRuns", "finishJobRun", "startJobRun"],
-  "apply/modules.ts": ["setModules", "setOpenedModules"],
   "apply/ordering-settings.ts": [
     "dropAlertRecipientIn",
     "patchOrderingSettingsIn",
@@ -25,8 +24,7 @@
     "provisionMenuIn",
     "provisionTenant",
     "provisionVenue",
-    "provisionVenueIn",
-    "renameVenueSlug"
+    "provisionVenueIn"
   ],
   "apply/sources.ts": [
     "appendSourceRecords",
@@ -42,7 +40,6 @@
     "updateSyncState"
   ],
   "apply/till-tables.ts": ["mirrorTillTables"],
-  "apply/venue-lifecycle.ts": ["archiveVenue", "renameVenue", "restoreVenue", "unpublishVenue"],
   "apply/venue-publish-rules.ts": [
     "setVenueAutoPublishPaused",
     "setVenuePublishRules",

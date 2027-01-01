@@ -1,8 +1,15 @@
-// An organisation, a venue and its first menu, for a test or a seed script that needs them to exist
-// before its own work starts. The writers in core/apply make them; whoever tests those writers calls
-// them directly. No app or worker code may import it (dependency-cruiser:
-// `prepare-venue-only-from-tests-and-seeds`).
+// An organisation, a venue with its first menu and its modules, or a deleted venue, for a test or a
+// seed script that needs them before its own work starts. The writers in core/apply make them, asked
+// for with the seed's authority; whoever tests those writers calls them directly. No app or worker
+// code may import it (dependency-cruiser: `prepare-venue-only-from-tests-and-seeds`).
 import type { DbPool, Venue } from '@restro/db'
+import { seedAuthority } from '../access/seed-authority'
+import {
+  type SetModulesInput,
+  type SetOpenedModulesInput,
+  setModules,
+  setOpenedModules,
+} from '../apply/modules'
 import {
   type ProvisionedMenu,
   type ProvisionedTenant,
@@ -12,6 +19,8 @@ import {
   provisionTenant,
   provisionVenue,
 } from '../apply/provision'
+import { type ArchiveChecks, type ArchivedVenue, archiveVenue } from '../apply/venue-lifecycle'
+import type { VenueModules } from '../modules'
 
 /** The organisation, made if it is not there yet. */
 export function prepareTenant(
@@ -37,4 +46,32 @@ export function prepareMenu(
   venueId: string,
 ): Promise<ProvisionedMenu> {
   return provisionMenu(pool, tenantId, venueId)
+}
+
+/** The modules the venue uses, switched as the owner would. */
+export function prepareModules(
+  pool: DbPool,
+  tenantId: string,
+  input: SetModulesInput,
+): Promise<VenueModules> {
+  return setModules(pool, seedAuthority(tenantId), input)
+}
+
+/** The modules Restro's team gave the venue access to. */
+export function prepareOpenedModules(
+  pool: DbPool,
+  tenantId: string,
+  input: SetOpenedModulesInput,
+): Promise<VenueModules> {
+  return setOpenedModules(pool, seedAuthority(tenantId), input)
+}
+
+/** The venue, deleted. */
+export function prepareDeletedVenue(
+  pool: DbPool,
+  tenantId: string,
+  venueId: string,
+  checks: ArchiveChecks,
+): Promise<ArchivedVenue> {
+  return archiveVenue(pool, seedAuthority(tenantId), venueId, checks)
 }

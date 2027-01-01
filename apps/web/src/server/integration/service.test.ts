@@ -10,7 +10,6 @@ import { generateKeyPairSync } from 'node:crypto'
 import { JOB_NAMES, newId } from '@restro/core'
 import {
   appendSourceRecords,
-  archiveVenue,
   createIntegration,
   finishJobRun,
   mapBarsyVenue,
@@ -20,7 +19,7 @@ import {
   updateSyncState,
   upsertBarsyVenues,
 } from '@restro/core/apply'
-import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { prepareDeletedVenue, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { sealKeyId } from '@restro/core/seal'
 import { applyService, openCardPayment } from '@restro/core/service'
 import {
@@ -879,7 +878,7 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('leaves a deleted venue out', async () => {
-        await archiveVenue(app, tenant, venueB.id, archiveChecks)
+        await prepareDeletedVenue(app, tenant, venueB.id, archiveChecks)
         sent.length = 0
         const result = await syncAll(orgScope(), services(), id)
         expect(result).toEqual({ ok: true, pulls: 1 })

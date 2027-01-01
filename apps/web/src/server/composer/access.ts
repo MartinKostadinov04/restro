@@ -1,9 +1,10 @@
 // What the Studio's reads ask before they answer: that the signed-in person may see this venue's
 // menu, and may fill it in from a file. Each answer is a proof for that one venue, which the reads
 // themselves need (`listMenus`, `listTags`, `listEnrichmentRuns`), so a screen that skips the
-// question does not compile. The writes ask again, inside their own transaction
+// question does not compile. `venueToShow` asks the same of the venue's own settings
+// (`readModulesView`). The writes ask again, inside their own transaction
 // (`../menu-authority`).
-import type { Can } from '@restro/core'
+import type { Access, Can } from '@restro/core'
 import { readStanding } from '@restro/core/service'
 import { notFound } from 'next/navigation'
 import { cache } from 'react'
@@ -11,7 +12,7 @@ import { cache } from 'react'
 import { getPool } from '../db'
 import type { SignInAt } from '../menu-authority'
 import { requireTenant } from '../session'
-import { signedInActor } from '../staff/acting'
+import { type SignIn, signedInActor } from '../staff/acting'
 import { factsOfSignIn } from '../staff/facts'
 
 /** What a person may read of a venue's menu; null for what they may not. */
@@ -20,11 +21,16 @@ export interface MenuReads {
   readonly fill: Can<'menu.fill_from_file'> | null
 }
 
+async function accessOf(signIn: SignIn): Promise<Access> {
+  const { tenantId } = signIn
+  const [actor, facts] = await Promise.all([signedInActor(signIn), factsOfSignIn(signIn)])
+  return (await readStanding(getPool(), { tenantId, actor, facts })).access
+}
+
 /** Asks both in one read of the person's roles. */
 export async function menuReadsOf(signIn: SignInAt): Promise<MenuReads> {
-  const { tenantId, venueId } = signIn
-  const [actor, facts] = await Promise.all([signedInActor(signIn), factsOfSignIn(signIn)])
-  const { access } = await readStanding(getPool(), { tenantId, actor, facts })
+  const { venueId } = signIn
+  const access = await accessOf(signIn)
   return {
     see: access.check('menu.see', { venueId }),
     fill: access.check('menu.fill_from_file', { venueId }),
@@ -46,4 +52,11 @@ export const menuToShow = cache(async (venueId: string): Promise<Can<'menu.see'>
     venueId,
   })
   return see ?? notFound()
+})
+
+/** As `menuToShow`, for the venue's settings. */
+export const venueToShow = cache(async (venueId: string): Promise<Can<'venue.see'>> => {
+  const { organization, user, sessionId, facts } = await requireTenant()
+  const access = await accessOf({ tenantId: organization.id, userId: user.id, sessionId, facts })
+  return access.check('venue.see', { venueId }) ?? notFound()
 })

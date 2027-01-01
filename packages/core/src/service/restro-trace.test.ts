@@ -62,7 +62,7 @@ import {
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { serviceDate } from '../service-day'
-import { prepareVenue } from '../testing/prepare-venue'
+import { prepareDeletedVenue, prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { LOG_KIND_GROUP } from './log-view'
 import { recordTeamEntry, restroTrace } from './restro-trace'
@@ -295,11 +295,23 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       ['features', (t) => setGuestFeatures(app, tenantId, { venueId, features: null }, t)],
       [
         'modules',
-        (t) => setOpenedModules(app, tenantId, { venueId, opened: { song_requests: true } }, t),
+        (t) =>
+          setOpenedModules(
+            app,
+            seedAuthority(tenantId),
+            { venueId, opened: { song_requests: true } },
+            t,
+          ),
       ],
       [
         'modules',
-        (t) => setModules(app, tenantId, { venueId, modules: { song_requests: true } }, t),
+        (t) =>
+          setModules(
+            app,
+            seedAuthority(tenantId),
+            { venueId, modules: { song_requests: true } },
+            t,
+          ),
       ],
       [
         'publish',
@@ -357,14 +369,15 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     const venue = [{ venueId, what: 'venue' }]
     expect(added.told).toEqual([{ venueId, what: 'venue_created' }])
     const checks = { openCardPayment: async () => null }
-    const rename = (t: ChangeTrace) => renameVenue(app, tenantId, venueId, 'Renamed', t)
+    const rename = (t: ChangeTrace) =>
+      renameVenue(app, seedAuthority(tenantId), venueId, 'Renamed', t)
     expect((await change(rename)).told).toEqual(venue)
     await silent(rename)
     const slug = testSlug('trace')
-    expect((await change((t) => renameVenueSlug(app, tenantId, venueId, slug, t))).told).toEqual(
-      venue,
-    )
-    const offline = (t: ChangeTrace) => unpublishVenue(app, tenantId, venueId, t)
+    expect(
+      (await change((t) => renameVenueSlug(app, seedAuthority(tenantId), venueId, slug, t))).told,
+    ).toEqual(venue)
+    const offline = (t: ChangeTrace) => unpublishVenue(app, seedAuthority(tenantId), venueId, t)
     expect((await change(offline)).told).toEqual(venue)
     await silent(offline)
 
@@ -389,9 +402,10 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     )
     expect(imported.told).toEqual([{ venueId, what: 'menus' }])
 
-    const remove = (t: ChangeTrace) => archiveVenue(app, tenantId, venueId, checks, t)
+    const remove = (t: ChangeTrace) =>
+      archiveVenue(app, seedAuthority(tenantId), venueId, checks, t)
     expect((await change(remove)).told).toEqual([{ venueId, what: 'venue_deleted' }])
-    const restore = (t: ChangeTrace) => restoreVenue(app, tenantId, venueId, t)
+    const restore = (t: ChangeTrace) => restoreVenue(app, seedAuthority(tenantId), venueId, t)
     expect((await change(restore)).told).toEqual([{ venueId, what: 'venue_restored' }])
     await silent(restore)
   })
@@ -439,7 +453,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       const { app, tenantId } = world
       const checks = { openCardPayment: async () => null }
       const gone = await prepareVenue(app, tenantId, { name: 'Gone', slug: testSlug('trace') })
-      await archiveVenue(app, tenantId, gone.id, checks)
+      await prepareDeletedVenue(app, tenantId, gone.id, checks)
       const jobId = newId('jb')
       await renameTenant(
         app,
@@ -527,8 +541,8 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       const trace = restroTrace({ userId: teamId, sessionId: 'sess-team', jobId })
       const input = { name: 'Off', slug: testSlug('trace') }
       const venue = await provisionVenue(app, tenantId, input, trace)
-      await archiveVenue(app, tenantId, venue.id, checks, trace)
-      await restoreVenue(app, tenantId, venue.id, trace)
+      await archiveVenue(app, seedAuthority(tenantId), venue.id, checks, trace)
+      await restoreVenue(app, seedAuthority(tenantId), venue.id, trace)
       const day = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
       expect(await lines(jobId)).toMatchObject([
         {

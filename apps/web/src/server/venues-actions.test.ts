@@ -2,7 +2,9 @@
 // Postgres, as the restro_app role (CF-01, CF-14): what the server actions write (a venue with its
 // public code and its empty menu, a new slug, the link to a POS venue), who may call them, and
 // every refusal. The session and the job queue are the only fakes: they say which organisation and
-// role is asking, and record the jobs that would be queued.
+// role is asking, and record the jobs that would be queued. The roles are real rows, because
+// core reads them again (D212).
+
 import { JOB_NAMES, menuPath, newId } from '@restro/core'
 import {
   createIntegration,
@@ -12,19 +14,25 @@ import {
   upsertBarsyVenues,
 } from '@restro/core/apply'
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from './db'
 import { venueScreenPaths } from './revalidate-venue'
 import { hasDatabase, openOwnerPool, testSlug, useTestServerEnvironment } from './test-database'
+import { addPeople, removePeople } from './tests/people'
 import {
   createVenueAction,
   loadNewVenueSourcesAction,
   renameVenueSlugAction,
 } from './venues-actions'
 
-const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
+const asked = vi.hoisted(() => ({
+  tenantId: '',
+  role: 'owner',
+  people: new Map<string, string>() as ReadonlyMap<string, string>,
+}))
 const revalidated = vi.hoisted(() => [] as string[])
 const queue = vi.hoisted(() => ({
   jobs: [] as { name: string; data: Record<string, unknown> }[],
@@ -35,7 +43,7 @@ vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
     sessionId: 'session-personal',
     signedInAt: new Date(),
-    user: { id: 'us_cf01tester', name: 'Tester', email: 'tester@example.test' },
+    user: { id: asked.people.get(asked.role), name: 'Tester', email: 'tester@example.test' },
     organizations: [],
     organization: { id: asked.tenantId, name: 'CF-01 club', slug: 'cf01-club', role: asked.role },
   }),
@@ -92,6 +100,7 @@ describe.skipIf(!hasDatabase)('createVenueAction (as the restro_app role)', () =
     await prepareTenant(getPool(), { tenantId: tenant, name: 'CF-01 club' })
     await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     asked.tenantId = tenant
+    asked.people = await addPeople(owner, tenant)
   })
 
   beforeEach(() => {
@@ -103,6 +112,7 @@ describe.skipIf(!hasDatabase)('createVenueAction (as the restro_app role)', () =
 
   afterAll(async () => {
     if (owner) {
+      await removePeople(owner, tenant)
       const tenants = [tenant, otherTenant]
       for (const table of ['menus', 'nodes', 'venue_slug_history', 'venues']) {
         await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [tenants])
@@ -321,6 +331,7 @@ describe.skipIf(!hasDatabase)('createVenueAction from a POS venue (as the restro
     idle = (await createIntegration(getPool(), tenant, { kind: 'barsy', host: 's2-idle.test' })).id
     foreign = await connect(otherTenant, 's2-foreign.test', {})
     asked.tenantId = tenant
+    asked.people = await addPeople(owner, tenant)
   })
 
   beforeEach(() => {
@@ -333,6 +344,7 @@ describe.skipIf(!hasDatabase)('createVenueAction from a POS venue (as the restro
 
   afterAll(async () => {
     if (owner) {
+      await removePeople(owner, tenant)
       const tenants = [tenant, otherTenant]
       for (const table of [
         'barsy_venues',
@@ -402,7 +414,7 @@ describe.skipIf(!hasDatabase)('createVenueAction from a POS venue (as the restro
     const name = testSlug('Old Name')
     const slug = name.toLowerCase().replaceAll(' ', '-')
     const venue = await prepareVenue(getPool(), tenant, { name: 'Renamed', slug })
-    await renameVenueSlug(getPool(), tenant, venue.id, testSlug('new-name'))
+    await renameVenueSlug(getPool(), seedAuthority(tenant), venue.id, testSlug('new-name'))
     const result = await createVenueAction(instanceSource(english, await tillVenue(name)))
     expect(result.ok).toBe(true)
     if (result.ok) expect((await venueRow(result.venueId))?.slug).toBe(`${slug}-2`)
@@ -580,6 +592,7 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
     await upsertBarsyVenues(getPool(), otherTenant, foreign, [{ bid: 8004, name: 'Foreign' }])
     await mapBarsyVenue(getPool(), tenant, sofia, 8002, linkedVenueId)
     asked.tenantId = tenant
+    asked.people = await addPeople(owner, tenant)
   })
 
   beforeEach(() => {
@@ -589,8 +602,8 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
 
   afterAll(async () => {
     if (owner) {
+      await removePeople(owner, tenant)
       const tenants = [tenant, otherTenant]
-      await owner.query('delete from restro.auth_organization where id = $1', [tenant])
       for (const table of ['barsy_venues', 'integrations', 'venues']) {
         await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [tenants])
       }
@@ -662,6 +675,7 @@ describe.skipIf(!hasDatabase)('renameVenueSlugAction (as the restro_app role)', 
     await prepareTenant(getPool(), { tenantId: tenant, name: 'CF-14 club' })
     await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     asked.tenantId = tenant
+    asked.people = await addPeople(owner, tenant)
   })
 
   beforeEach(() => {
@@ -674,6 +688,7 @@ describe.skipIf(!hasDatabase)('renameVenueSlugAction (as the restro_app role)', 
 
   afterAll(async () => {
     if (owner) {
+      await removePeople(owner, tenant)
       const tenants = [tenant, otherTenant]
       for (const table of ['menus', 'nodes', 'venue_slug_history', 'venues']) {
         await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [tenants])

@@ -25,14 +25,16 @@ import {
 } from '@restro/core'
 import {
   apply,
-  archiveVenue,
   recordOrganizationSlug,
   renameVenueSlug,
   restoreVenue,
-  setModules,
-  setOpenedModules,
   unpublishVenue,
 } from '@restro/core/apply'
+import {
+  prepareDeletedVenue,
+  prepareModules,
+  prepareOpenedModules,
+} from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import type { Job } from 'pg-boss'
@@ -219,11 +221,11 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
     expect(await entryOf()).not.toHaveProperty('song_requests')
 
     // The module alone is not enough: the venue must take requests too.
-    await setOpenedModules(world.pool, world.tenantId, {
+    await prepareOpenedModules(world.pool, world.tenantId, {
       venueId: world.venueId,
       opened: { song_requests: true },
     })
-    await setModules(world.pool, world.tenantId, {
+    await prepareModules(world.pool, world.tenantId, {
       venueId: world.venueId,
       modules: { song_requests: true },
     })
@@ -238,7 +240,7 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
 
     // Off again with the module: the index says nothing about song requests, although the venue
     // still has access to them (D210).
-    await setModules(world.pool, world.tenantId, {
+    await prepareModules(world.pool, world.tenantId, {
       venueId: world.venueId,
       modules: { song_requests: false },
     })
@@ -250,7 +252,7 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
   it('a renamed venue is listed under its new name, with the old one leading to it', async () => {
     const renamed = testSlug('renamed-club')
     const before = world.venueSlug
-    await renameVenueSlug(world.pool, world.tenantId, world.venueId, renamed)
+    await renameVenueSlug(world.pool, seedAuthority(world.tenantId), world.venueId, renamed)
     await files()
     const file = await index()
     expect(file && 'venues' in file ? Object.keys(file.venues) : null).toEqual([renamed])
@@ -258,7 +260,7 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
   })
 
   it('an unpublished venue leaves the list and loses its file; a publish brings it back', async () => {
-    await unpublishVenue(world.pool, world.tenantId, world.venueId)
+    await unpublishVenue(world.pool, seedAuthority(world.tenantId), world.venueId)
     await files()
     const gone = await index()
     expect(gone && 'venues' in gone ? gone.venues : null).toEqual({})
@@ -291,7 +293,7 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
   })
 
   it('a deleted venue leaves the list', async () => {
-    await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
+    await prepareDeletedVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
     await files()
     const file = await index()
     expect(file && 'venues' in file ? file.venues : null).toEqual({})
@@ -306,19 +308,19 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
     const queueJob = () =>
       runJob(JOB_NAMES.publishSongQueue, { tenantId: world.tenantId, venueId: world.venueId })
     // The test before deleted the venue: bring it back and publish, so it is live again.
-    await restoreVenue(world.pool, world.tenantId, world.venueId)
+    await restoreVenue(world.pool, seedAuthority(world.tenantId), world.venueId)
     await publish()
     expect(await store.get(queueFile)).not.toBeNull()
 
     // Deleted: the delete action queues the song queue job beside the files job, and both go.
-    await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
+    await prepareDeletedVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
     await queueJob()
     await files()
     expect(await store.get(queueFile)).toBeNull()
     expect(await readVenueIndex(store, world.venuePublicId)).toBeNull()
 
     // Restored, it is a Draft and its files stay withdrawn ...
-    await restoreVenue(world.pool, world.tenantId, world.venueId)
+    await restoreVenue(world.pool, seedAuthority(world.tenantId), world.venueId)
     expect(await store.get(queueFile)).toBeNull()
     // ... until the publish, which brings the queue file back with the others.
     await publish()

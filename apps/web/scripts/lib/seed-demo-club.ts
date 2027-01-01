@@ -48,13 +48,16 @@ import {
   publishMenu,
   setFloorSource,
   setGuestFeatures,
-  setModules,
-  setOpenedModules,
   startJobRun,
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
-import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
+import {
+  prepareMenu,
+  prepareModules,
+  prepareOpenedModules,
+  prepareVenue,
+} from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import {
   type DbPool,
@@ -638,11 +641,11 @@ async function seedSongRequests(scope: Scope): Promise<void> {
  */
 async function seedWholeClub(scope: Scope): Promise<void> {
   const everything = { ordering: true, reservations: true, song_requests: true }
-  await setOpenedModules(scope.pool, scope.tenantId, {
+  await prepareOpenedModules(scope.pool, scope.tenantId, {
     venueId: scope.venueId,
     opened: everything,
   })
-  await setModules(scope.pool, scope.tenantId, { venueId: scope.venueId, modules: everything })
+  await prepareModules(scope.pool, scope.tenantId, { venueId: scope.venueId, modules: everything })
   await seedSongRequests(scope)
   const page = await runSettingsCommand(scope, {
     type: 'reservation_online.set',

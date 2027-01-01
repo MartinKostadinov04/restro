@@ -19,6 +19,7 @@ import {
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, eq, isNull } from 'drizzle-orm'
 
+import type { Authority } from '../access'
 import { isVenueSlug } from '../guest-files'
 import { isId, type NodeId, newId } from '../ids'
 import { LOCALES, type Locale } from '../locales'
@@ -33,6 +34,7 @@ import { newPublicId } from '../public-id'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
+import { requireAt } from './place-check'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why a provisioning call was refused. */
@@ -407,15 +409,17 @@ export interface RenamedVenueSlug {
  * organisation's index is written again (the caller queues it). Refuses a malformed slug
  * (`invalid_input`), a venue the tenant does not have (`venue_missing`), a deleted one
  * (`venue_archived`) and a name another venue of the organisation has or had (`slug_taken`); a
- * venue may take one of its own earlier names back. The same slug again writes nothing.
+ * venue may take one of its own earlier names back. The same slug again writes nothing. Asks
+ * `venue.name`.
  */
 export async function renameVenueSlug(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   venueId: string,
   slug: string,
   trace?: ChangeTrace,
 ): Promise<RenamedVenueSlug> {
+  const { tenantId } = authority
   if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
   if (!isId('vn', venueId)) throw new ProvisionError('invalid_input', 'venueId must be a vn_ id')
   if (!isVenueSlug(slug)) {
@@ -426,6 +430,7 @@ export async function renameVenueSlug(
     if (locked.refused !== null) {
       throw new ProvisionError(locked.refused, venueRefusalText(venueId, locked.refused))
     }
+    await requireAt(tx, authority, 'venue.name', venueId)
     const { venue } = locked
     if (venue.slug === slug) return { venueId, slug, publicId: venue.publicId, changed: false }
     const reserved = await reservedBy(tx, slug)

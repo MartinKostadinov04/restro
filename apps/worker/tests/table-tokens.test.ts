@@ -198,7 +198,7 @@ describe.skipIf(!hasDatabase)('the table code files', () => {
     expect(coded.length).toBeGreaterThan(0)
 
     const renamed = testSlug('renamed-club')
-    await renameVenueSlug(world.pool, world.tenantId, world.venueId, renamed)
+    await renameVenueSlug(world.pool, seedAuthority(world.tenantId), world.venueId, renamed)
     store.puts.length = 0
     await runTokenJob()
     expect(store.puts.sort()).toEqual(coded.map((table) => `t/${table.codeHash}.json`).sort())

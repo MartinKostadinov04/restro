@@ -2,6 +2,7 @@ import { createPool, type DbPool, tenants, venues, withTenant } from '@restro/db
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 import { newId } from '../ids'
 import * as core from '../index'
 import * as applyEntry from './index'
@@ -83,17 +84,17 @@ describe('input checks (no database needed)', () => {
     ['an empty slug', ''],
     ['a slug that is too long', 'a'.repeat(64)],
   ])('renameVenueSlug refuses %s', async (_label, slug) => {
-    await expect(renameVenueSlug(unusedPool, newId('tn'), newId('vn'), slug)).rejects.toMatchObject(
-      { name: 'ProvisionError', code: 'invalid_input' },
-    )
+    await expect(
+      renameVenueSlug(unusedPool, seedAuthority(newId('tn')), newId('vn'), slug),
+    ).rejects.toMatchObject({ name: 'ProvisionError', code: 'invalid_input' })
   })
 
   it('renameVenueSlug refuses a malformed tenant or venue id', async () => {
-    await expect(renameVenueSlug(unusedPool, 'tn_nope', newId('vn'), 'main')).rejects.toMatchObject(
-      { code: 'invalid_input' },
-    )
     await expect(
-      renameVenueSlug(unusedPool, newId('tn'), newId('nd'), 'main'),
+      renameVenueSlug(unusedPool, seedAuthority('tn_nope'), newId('vn'), 'main'),
+    ).rejects.toMatchObject({ code: 'invalid_input' })
+    await expect(
+      renameVenueSlug(unusedPool, seedAuthority(newId('tn')), newId('nd'), 'main'),
     ).rejects.toMatchObject({ code: 'invalid_input' })
   })
 })
@@ -225,7 +226,7 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
       })
       await provisionMenu(app, tenantA, venue.id)
       const after = testSlug('after')
-      const result = await renameVenueSlug(app, tenantA, venue.id, after)
+      const result = await renameVenueSlug(app, seedAuthority(tenantA), venue.id, after)
       expect(result).toEqual({
         venueId: venue.id,
         slug: after,
@@ -248,11 +249,11 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
     it('keeps the code through many renames, and writes nothing for the slug it already has', async () => {
       const venue = await provisionVenue(app, tenantA, { name: 'Many', slug: testSlug('many') })
       for (const slug of ['one', 'two', 'a', 'one']) {
-        const result = await renameVenueSlug(app, tenantA, venue.id, slug)
+        const result = await renameVenueSlug(app, seedAuthority(tenantA), venue.id, slug)
         expect(result).toMatchObject({ slug, publicId: venue.publicId, changed: true })
       }
       const before = await readVenue(tenantA, venue.id)
-      const again = await renameVenueSlug(app, tenantA, venue.id, 'one')
+      const again = await renameVenueSlug(app, seedAuthority(tenantA), venue.id, 'one')
       expect(again).toMatchObject({ slug: 'one', publicId: venue.publicId, changed: false })
       const afterwards = await readVenue(tenantA, venue.id)
       expect(afterwards?.publicId).toBe(venue.publicId)
@@ -262,7 +263,7 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
 
     it('takes a slug another venue holds', async () => {
       const venue = await provisionVenue(app, tenantA, { name: 'Twin', slug: testSlug('twin') })
-      const result = await renameVenueSlug(app, tenantA, venue.id, slugB)
+      const result = await renameVenueSlug(app, seedAuthority(tenantA), venue.id, slugB)
       expect(result).toMatchObject({ slug: slugB, changed: true })
     })
 
@@ -271,12 +272,16 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
         name: 'Theirs',
         slug: testSlug('theirs'),
       })
-      await expect(renameVenueSlug(app, tenantA, theirs.id, 'mine')).rejects.toMatchObject({
+      await expect(
+        renameVenueSlug(app, seedAuthority(tenantA), theirs.id, 'mine'),
+      ).rejects.toMatchObject({
         name: 'ProvisionError',
         code: 'venue_missing',
       })
       expect((await readVenue(tenantB, theirs.id))?.slug).toBe(theirs.slug)
-      await expect(renameVenueSlug(app, tenantA, newId('vn'), 'mine')).rejects.toMatchObject({
+      await expect(
+        renameVenueSlug(app, seedAuthority(tenantA), newId('vn'), 'mine'),
+      ).rejects.toMatchObject({
         code: 'venue_missing',
       })
     })

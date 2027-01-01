@@ -6,8 +6,8 @@
 // database whatever the session claims, and the queue records the jobs.
 
 import { JOB_NAMES } from '@restro/core'
-import { archiveVenue, organizationAddress, recordOrganizationSlug } from '@restro/core/apply'
-import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
+import { organizationAddress, recordOrganizationSlug } from '@restro/core/apply'
+import { prepareDeletedVenue, prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { openCardPayment } from '@restro/core/service'
 import type pg from 'pg'
@@ -156,7 +156,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     const bare = await prepareVenue(getPool(), orgA, { name: 'Bare bar', slug: testSlug('s3') })
     bareVenueId = bare.id
     const gone = await prepareVenue(getPool(), orgA, { name: 'Gone bar', slug: testSlug('s3') })
-    await archiveVenue(getPool(), orgA, gone.id, archiveChecks)
+    await prepareDeletedVenue(getPool(), orgA, gone.id, archiveChecks)
   })
 
   beforeEach(() => {

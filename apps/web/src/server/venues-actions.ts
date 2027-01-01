@@ -53,6 +53,7 @@ import {
 import { signInTooOld } from './fresh-sign-in'
 import { enqueueJob } from './jobs'
 import { logError, logInfo } from './log'
+import { organizationAuthorityOf, placeAuthorityOf, refusedPermission } from './menu-authority'
 import { menuOfVenue } from './publish/load'
 import { personRecord } from './restro-record'
 import { canDeleteVenue, canManageIntegration } from './roles'
@@ -284,8 +285,15 @@ export async function renameVenueSlugAction(input: unknown): Promise<RenameVenue
     }
     if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
     const pool = getPool()
-    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
-    const renamed = await renameVenueSlug(pool, organization.id, venueId, slug, trace)
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const { trace } = await personRecord(signIn)
+    const renamed = await renameVenueSlug(
+      pool,
+      await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
+      venueId,
+      slug,
+      trace,
+    )
 
     let filesQueued = true
     try {
@@ -322,6 +330,7 @@ export async function renameVenueSlugAction(input: unknown): Promise<RenameVenue
       }
       if (error.code === 'slug_taken') return { ok: false, error: 'taken' }
     }
+    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
     logError('venue_slug_rename_failed', error)
     return { ok: false, error: 'failed' }
   }
@@ -354,8 +363,15 @@ export async function renameVenueAction(input: unknown): Promise<RenameVenueResu
       return { ok: false, error: 'not_allowed' }
     }
     if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
-    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
-    const renamed = await renameVenue(getPool(), organization.id, venueId, name, trace)
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const { trace } = await personRecord(signIn)
+    const renamed = await renameVenue(
+      getPool(),
+      await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
+      venueId,
+      name,
+      trace,
+    )
     revalidatePath('/', 'layout')
     return { ok: true, name: renamed.name, changed: renamed.changed }
   } catch (error) {
@@ -368,6 +384,7 @@ export async function renameVenueAction(input: unknown): Promise<RenameVenueResu
         return { ok: false, error: 'invalid' }
       }
     }
+    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
     logError('venue_rename_failed', error)
     return { ok: false, error: 'failed' }
   }
@@ -406,12 +423,15 @@ export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResu
     if (venue.archivedAt !== null) return { ok: false, error: 'venue_archived' }
     if (confirmName.trim() !== venue.name) return { ok: false, error: 'name_mismatch' }
 
-    const { actor, trace } = await personRecord({
-      tenantId: organization.id,
-      userId: user.id,
-      sessionId,
-    })
-    const archived = await archiveVenue(pool, organization.id, venueId, { openCardPayment }, trace)
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const { actor, trace } = await personRecord(signIn)
+    const archived = await archiveVenue(
+      pool,
+      await organizationAuthorityOf({ ...signIn, signedInAt }),
+      venueId,
+      { openCardPayment },
+      trace,
+    )
     // A deleted venue's Log can no longer be opened, so the server's log says who did it too.
     if (actor.startsWith('operator:')) {
       logInfo('venue_delete_by_restro_team', { actor, tenantId: organization.id, venueId })
@@ -453,6 +473,7 @@ export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResu
         return { ok: false, error: 'invalid' }
       }
     }
+    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
     logError('venue_delete_failed', error)
     return { ok: false, error: 'failed' }
   }
@@ -471,15 +492,21 @@ export async function restoreVenueAction(input: unknown): Promise<RestoreVenueRe
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId } = parsed.data
   try {
-    const { organization, user, sessionId } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     if (!canDeleteVenue(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
     }
     const venue = await getVenueInAnyState(organization.id, venueId)
     if (venue === null) return { ok: false, error: 'invalid' }
-    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
-    const restored = await restoreVenue(getPool(), organization.id, venueId, trace)
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const { trace } = await personRecord(signIn)
+    const restored = await restoreVenue(
+      getPool(),
+      await organizationAuthorityOf({ ...signIn, signedInAt }),
+      venueId,
+      trace,
+    )
 
     revalidatePath('/', 'layout')
     return { ok: true, name: venue.name, relinked: restored.relinked }
@@ -493,6 +520,7 @@ export async function restoreVenueAction(input: unknown): Promise<RestoreVenueRe
         return { ok: false, error: 'till_taken', holder: error.details.holder ?? '' }
       }
     }
+    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
     logError('venue_restore_failed', error)
     return { ok: false, error: 'failed' }
   }
@@ -521,8 +549,14 @@ export async function unpublishVenueAction(input: unknown): Promise<UnpublishVen
     const venue = await getVenueInAnyState(organization.id, venueId)
     if (venue === null) return { ok: false, error: 'invalid' }
     if (venue.archivedAt !== null) return { ok: false, error: 'venue_archived' }
-    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
-    const unpublished = await unpublishVenue(pool, organization.id, venueId, trace)
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const { trace } = await personRecord(signIn)
+    const unpublished = await unpublishVenue(
+      pool,
+      await placeAuthorityOf({ ...signIn, venueId, signedInAt }),
+      venueId,
+      trace,
+    )
 
     let filesQueued = true
     try {
@@ -554,6 +588,7 @@ export async function unpublishVenueAction(input: unknown): Promise<UnpublishVen
         return { ok: false, error: 'invalid' }
       }
     }
+    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
     logError('venue_unpublish_failed', error)
     return { ok: false, error: 'failed' }
   }

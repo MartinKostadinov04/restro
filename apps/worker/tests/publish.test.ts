@@ -555,7 +555,12 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
       store.puts.length = 0
 
       const renamed = testSlug('renamed-club')
-      const result = await renameVenueSlug(world.pool, world.tenantId, world.venueId, renamed)
+      const result = await renameVenueSlug(
+        world.pool,
+        seedAuthority(world.tenantId),
+        world.venueId,
+        renamed,
+      )
       expect(result).toMatchObject({ slug: renamed, publicId, changed: true })
 
       await runJob(JOB_NAMES.publishFiles, scopePayload())

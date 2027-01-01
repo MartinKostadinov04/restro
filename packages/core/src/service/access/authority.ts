@@ -110,7 +110,24 @@ export function copyAuthority(
  * asks its own permission. It signs no change set, so it writes nothing on a menu.
  */
 export function placeAuthority(person: PlacePerson): Authority<'edit'> {
-  const { tenantId, venueId, actor, signedInAt } = person
+  return signsNothing(person)
+}
+
+/**
+ * Working on the organisation itself: its name and address, the systems it uses, opening a venue and
+ * deleting one. Those permissions belong to no venue, so this names none; asked for a venue's, each
+ * writer still asks at the venue of its row.
+ */
+export function organizationAuthority(person: Omit<PlacePerson, 'venueId'>): Authority<'edit'> {
+  return signsNothing({ ...person, venueId: null })
+}
+
+function signsNothing({
+  tenantId,
+  venueId,
+  actor,
+  signedInAt,
+}: Omit<PlacePerson, 'venueId'> & { readonly venueId: string | null }): Authority<'edit'> {
   return makeAuthority({
     purpose: 'edit',
     tenantId,

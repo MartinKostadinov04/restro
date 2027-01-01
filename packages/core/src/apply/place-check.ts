@@ -1,5 +1,6 @@
 // The checks of the writers that always need the same permission (the permissions plan, §4): tables,
-// areas, codes, menu routes, the floor, the menu list, tags, languages, stored pictures, publishing.
+// areas, codes, menu routes, the floor, the menu list, tags, languages, stored pictures, publishing,
+// venues with their modules and settings, and the organisation itself.
 // Each runs inside the write's own transaction, with the venue of the row the writer loaded and
 // locked, before its first write. A failed one throws, so the transaction ends with nothing written;
 // a refusal is never a quiet success.
@@ -12,13 +13,18 @@ import type { WriteTx } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
 
 import {
+  type ActionName,
   type AnyOf,
   type Authority,
   type Can,
   type JobPurpose,
+  type KeyOfAction,
+  type OrgKey,
   proves,
+  type RestroKey,
   type Signed,
   type VenueKey,
+  type Where,
 } from '../access'
 import type { Actor } from '../change-set'
 import { ApplyError } from './apply'
@@ -29,10 +35,33 @@ const notAllowed = (why: string) => new ApplyError('not_allowed', `not allowed: 
 export async function requireAt(
   tx: WriteTx,
   authority: Authority<'edit'>,
-  key: VenueKey,
+  key: VenueKey | RestroKey,
   venueId: string,
 ): Promise<void> {
   if ((await authority.can(tx, key, { venueId })) === null) throw notAllowed(`it needs ${key}`)
+}
+
+/**
+ * Asks a permission of the whole organisation. The rows a transaction sees are the authority's own
+ * organisation's, so a venue of another one was never loaded.
+ */
+export async function requireInOrganization(
+  tx: WriteTx,
+  authority: Authority<'edit'>,
+  key: OrgKey,
+): Promise<void> {
+  const where = { venueId: null } as Where<OrgKey>
+  if ((await authority.can(tx, key, where)) === null) throw notAllowed(`it needs ${key}`)
+}
+
+/** The same for an action whose sign-in level is its own (`access/action-sign-in.ts`). */
+export async function requireAction<A extends ActionName>(
+  tx: WriteTx,
+  authority: Authority<'edit'>,
+  action: A,
+  where: Where<KeyOfAction<A>>,
+): Promise<void> {
+  if (!(await authority.mayDo(tx, action, where))) throw notAllowed(`it needs to do ${action}`)
 }
 
 /** A proof handed over by a command that has already asked: it must be for this row's venue. */

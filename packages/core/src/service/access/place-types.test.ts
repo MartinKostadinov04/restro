@@ -1,8 +1,7 @@
-// A read of a venue's tables, areas, codes, menu routes, menu list, tags, languages, fill runs or
-// publishing, and
-// a writer of them, do not compile without their proof (D212; the permissions plan, §4). Each function
-// below is never called: `tsc` is what tests it, because an `@ts-expect-error` above a line that
-// compiles is itself an error.
+// A read of a venue's tables, areas, codes, menu routes, menu list, tags, languages, fill runs,
+// publishing or modules, and a writer of them, do not compile without their proof (D212; the
+// permissions plan, §4). Each function below is never called: `tsc` is what tests it, because an
+// `@ts-expect-error` above a line that compiles is itself an error.
 
 import type { DbPool } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
@@ -14,6 +13,7 @@ import { listEnrichmentRuns, startEnrichmentRun } from '../../apply/enrichment-r
 import { readLanguageList, readVenueLanguages } from '../../apply/languages'
 import { areaNamesByMenu, listMenuRoutes, resolveRoutes } from '../../apply/menu-routes'
 import { createMenu, listMenus, listMenusForPublishing } from '../../apply/menus'
+import { readModulesView } from '../../apply/modules'
 import { archivedCodeFiles, archiveTablesIn } from '../../apply/pos-tables'
 import {
   listSnapshots,
@@ -95,6 +95,8 @@ const neverCalled = [
   () => loadDraft(pool, at, 'nd_x'),
   // @ts-expect-error the proof is missing
   () => listSnapshots(pool, at, { menuId: 'nd_x' }),
+  // @ts-expect-error the proof is missing
+  () => readModulesView(pool, at),
 
   // A proof is of its own permission only.
   // @ts-expect-error seeing codes is not seeing tables
@@ -125,6 +127,8 @@ const neverCalled = [
   () => listSnapshots(pool, bookings, { menuId: 'nd_x' }),
   // @ts-expect-error seeing reservations is not seeing the versions
   () => loadSnapshot(pool, bookings, 'sn_x'),
+  // @ts-expect-error seeing tables is not seeing the venue's settings
+  () => readModulesView(pool, see),
   // @ts-expect-error a person's edit is not the publish job
   () => publishMenu(pool, edit, publish),
   // @ts-expect-error the publish job is not a person's edit
@@ -150,5 +154,5 @@ const neverCalled = [
 ]
 
 it('a read or a writer of a venue without its proof does not compile', () => {
-  expect(neverCalled).toHaveLength(43)
+  expect(neverCalled).toHaveLength(45)
 })
