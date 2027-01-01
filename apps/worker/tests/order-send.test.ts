@@ -260,14 +260,14 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
 
   /** A waiting sent order of the open sitting, as a guest's Send writes it. */
   async function waiting(
-    lines: { itemId: string; qty: number; unitMinor: number }[],
+    lines: { itemId: string; optionIds?: string[]; qty: number; unitMinor: number }[],
     on: { tableId: `tb_${string}`; sittingId: string; venueId?: string } = { tableId, sittingId },
   ) {
     const id = newId('so')
     const stored = lines.map((line) => ({
       id: newId('ol'),
       itemId: line.itemId,
-      optionIds: [],
+      optionIds: line.optionIds ?? [],
       qty: line.qty,
       unitMinor: line.unitMinor,
       name: 'Item',
@@ -536,6 +536,211 @@ describe.skipIf(!hasDatabase)('the Send job', () => {
       })
       expect(await stockMarks()).toEqual([])
       expect((await stockAlerts()).map((alert) => alert.done)).toEqual([true])
+    })
+  })
+
+  describe('the current prices from the POS (D222, #1482)', () => {
+    const OPTION = 'hendricks'
+    const ARTICLE_WITH_OPTION = '2007'
+    const cocktail = newId('nd')
+    const gins = newId('nd')
+    const gin = newId('nd')
+    let lines: string[] = []
+    let quiet: Awaited<ReturnType<typeof createLogger>>
+
+    beforeAll(async () => {
+      quiet = await createLogger({
+        level: 'debug',
+        pretty: false,
+        destination: { write: (line: string) => void lines.push(line) },
+      })
+      await query(
+        `insert into restro.nodes (id, tenant_id, node_type, parent_id, sort_key)
+         values ($1, $4, 'item', null, null), ($2, $4, 'modifier_group', $1, 'a0'),
+           ($3, $4, 'option', $2, 'a0')`,
+        [cocktail, gins, gin, tenantId],
+      )
+      await query(
+        `insert into restro.source_links (tenant_id, integration_id, external_type, external_id, node_id)
+         values ($1, $2, 'article', $3, $4), ($1, $2, 'option', $5, $6)`,
+        [tenantId, demo.integrationId, ARTICLE_WITH_OPTION, cocktail, OPTION, gin],
+      )
+    })
+
+    /** The simulated POS as one that reads its current prices, and the seam's connector for it. */
+    const reading = (
+      change: (real: ServiceConnector) => ServiceConnector = (real) => real,
+      more: Partial<SimSwitches> = {},
+    ) => {
+      lines = []
+      const scenario = loadScenarioFile('demo-bar')
+      const switches = { ...scenario.switches, readsCurrentPrices: true, ...more }
+      sim.host.engine = buildEngine({ ...scenario, switches }, { clock: simClock })
+      const connectorFor: typeof serviceConnectorFor = (integration, simPolicy) =>
+        change(
+          createSimPosConnector({
+            transport: fetchTransport(`http://${integration.host}`, {
+              env: simPolicy.env,
+              allowHosts: simPolicy.allowHosts,
+            }),
+            login: readingLogin(scenario),
+            switches,
+          }),
+        )
+      firstItem()
+      return { ...deps(), connectorFor }
+    }
+    const send = (seam: ReturnType<typeof reading>) =>
+      sendTableOrders({ ...env(), log: quiet }, { tenantId, venueId: demo.venueId, tableId }, seam)
+    const priceCalls = () =>
+      sim.host.engine.calls().filter((call) => call.method === 'listPrices').length
+    const stored = async (id: string) =>
+      (
+        await query<{ lines: { itemId: string; unitMinor: number; newUnitMinor?: number }[] }>(
+          'select lines from restro.sent_orders where id = $1',
+          [id],
+        )
+      )[0]?.lines.map((line) => [line.itemId, line.unitMinor, line.newUnitMinor ?? null])
+    const goesOn = () => lines.filter((line) => line.includes('the order goes on')).length
+    const fieldValues = () =>
+      query('select count(*)::int as n, max(observed_at) as newest from restro.field_values')
+
+    it('asks once and sends the order where every price is the one the guest saw', async () => {
+      const seam = reading()
+      const id = await waiting([
+        { itemId: itemA, qty: 1, unitMinor: 1050 },
+        { itemId: itemB, qty: 2, unitMinor: 1100 },
+      ])
+      expect(await send(seam)).toEqual([
+        { kind: 'settled', sentOrderId: id, state: 'added', reason: null },
+      ])
+      expect(priceCalls()).toBe(1)
+      expect(addCalls()).toBe(1)
+      expect(goesOn()).toBe(0)
+    })
+
+    it.each([
+      { way: 'up', now: 1250 },
+      { way: 'down', now: 900 },
+    ])(
+      'a price that went $way: nothing is sent, the lines are back, old and new kept',
+      async ({ now }) => {
+        const seam = reading()
+        const before = await fieldValues()
+        sim.host.engine.waiter.setPrice(ARTICLE_A, now)
+        const id = await waiting([
+          { itemId: itemA, qty: 2, unitMinor: 1050 },
+          { itemId: itemB, qty: 1, unitMinor: 1100 },
+        ])
+        expect(await send(seam)).toEqual([
+          { kind: 'settled', sentOrderId: id, state: 'not_sent', reason: 'price_changed' },
+        ])
+        expect(addCalls()).toBe(0)
+        expect(onBill()).toEqual([[FIRST, 1000]])
+        expect(await stored(id)).toEqual([
+          [itemA, 1050, now],
+          [itemB, 1100, null],
+        ])
+        // Every line is back on the order, without the price the POS gave.
+        const back = await orderLines()
+        expect(back.map((line) => [line.itemId, line.qty])).toEqual([
+          [itemA, 2],
+          [itemB, 1],
+        ])
+        expect(back.some((line) => 'newUnitMinor' in line)).toBe(false)
+        // What was found is for this check only: no value of the menu moved (rule 1).
+        expect(await fieldValues()).toEqual(before)
+        expect(await pausesNow()).toEqual([])
+      },
+    )
+
+    it("an option's price counts as part of its item's", async () => {
+      const seam = reading((real) => real, { notesReachTicket: true })
+      const article = sim.host.engine.state.articles.find((one) => one.id === ARTICLE_WITH_OPTION)
+      if (article === undefined) throw new Error('no article with an option')
+      const line = {
+        itemId: cocktail,
+        optionIds: [gin],
+        qty: 1,
+        unitMinor: article.priceMinor + 300,
+      }
+      await waiting([line])
+      expect((await send(seam))[0]).toMatchObject({ state: 'added' })
+
+      sim.host.engine.waiter.setOptionPrice(OPTION, 450)
+      simClock.advance(1100)
+      const id = await waiting([line])
+      expect((await send(seam))[0]).toMatchObject({ state: 'not_sent', reason: 'price_changed' })
+      expect(await stored(id)).toEqual([
+        [cocktail, article.priceMinor + 300, article.priceMinor + 450],
+      ])
+    })
+
+    it.each<[string, (real: ServiceConnector) => ServiceConnector]>([
+      [
+        'fails',
+        (real) => ({
+          ...real,
+          readCurrentPrices: async () => {
+            throw new Error('the POS hung up')
+          },
+        }),
+      ],
+      [
+        'is incomplete',
+        (real) => ({
+          ...real,
+          readCurrentPrices: async () => ({ complete: false, reason: 'one price is missing' }),
+        }),
+      ],
+      [
+        'leaves out an item it was asked for',
+        (real) => ({
+          ...real,
+          readCurrentPrices: async () => ({ complete: true, value: { items: [], options: [] } }),
+        }),
+      ],
+      [
+        'answers in another shape',
+        (real) => ({ ...real, readCurrentPrices: async () => ({ complete: true }) as never }),
+      ],
+      [
+        'outlives its limit',
+        (real) => ({
+          ...real,
+          // As a connector ends its own call: at the limit it was given, never at the usual one.
+          readCurrentPrices: async (ctx, asked) => {
+            await new Promise((resolve) => setTimeout(resolve, ctx.timings.readTimeoutMs + 200))
+            return real.readCurrentPrices?.(ctx, asked) ?? { complete: false, reason: 'no read' }
+          },
+        }),
+      ],
+    ])('a read that %s never stops the order, and the log says so', async (_how, change) => {
+      const seam = reading(change)
+      sim.host.engine.waiter.setPrice(ARTICLE_A, 1250)
+      const id = await waiting([{ itemId: itemA, qty: 1, unitMinor: 1050 }])
+      const quick = { ...seam, timings: { ...seam.timings, readTimeoutMs: 1_000 } }
+      const heard = vi.spyOn(seam.breakers, 'record')
+      expect(await send(quick)).toEqual([
+        { kind: 'settled', sentOrderId: id, state: 'added', reason: null },
+      ])
+      expect(goesOn()).toBe(1)
+      // The connection is judged by the calls the order needs, never by this one: a POS slow at its
+      // prices would otherwise pause ordering, and so stop orders.
+      expect(heard.mock.calls.every(([, , event]) => event.kind !== 'call' || event.ok)).toBe(true)
+      expect(await pausesNow()).toEqual([])
+    })
+
+    it('is never asked for where the connector does not declare the read', async () => {
+      const seam = reading((real) => ({
+        ...real,
+        capabilities: { ...real.capabilities, currentPrices: false },
+      }))
+      sim.host.engine.waiter.setPrice(ARTICLE_A, 1250)
+      await waiting([{ itemId: itemA, qty: 1, unitMinor: 1050 }])
+      expect((await send(seam))[0]).toMatchObject({ state: 'added' })
+      expect(priceCalls()).toBe(0)
+      expect(goesOn()).toBe(0)
     })
   })
 

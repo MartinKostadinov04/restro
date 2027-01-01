@@ -22,6 +22,14 @@ export const BEFORE_READ_PAUSE_MS = 1_000
  */
 export const AVAILABILITY_READS = 1
 
+/**
+ * The longest the read of the POS's current prices (#1482) waits for its turn, and then the longest
+ * it may take to answer. Three seconds each: what a probe gives a healthy POS to answer, and a POS
+ * slower than that is not worth a guest's wait for a check that never stops the order. So at worst
+ * an order goes in six seconds later than without the check.
+ */
+export const PRICE_READ_LIMIT_MS = 3_000
+
 /** How often the table is read back while a sent order is `checking`. */
 export const READ_BACK_EVERY_MS = 5_000
 
@@ -38,8 +46,8 @@ export const LEASE_MARGIN_MS = 15_000
 export interface SlotLeaseSeconds {
   /**
    * From `sent_order.start`: the wait for the POS's turn among the tables, the probe the breaker
-   * may ask for first (#79, after a write timed out), then the availability read (#80) and the read
-   * before the sent order, with its tries and pauses.
+   * may ask for first (#79, after a write timed out), then the availability read (#80), the read
+   * before the sent order, with its tries and pauses, and the read of the current prices (#1482).
    */
   readonly start: number
   /** From `sending`: the write, and its further tries after a closed or locked bill. */
@@ -59,7 +67,8 @@ export function slotLeaseSeconds(timings: ServiceTimings = SERVICE_TIMINGS): Slo
       BUDGET_WAIT_MS +
         probe +
         (AVAILABILITY_READS + BEFORE_READ_TRIES) * read +
-        (BEFORE_READ_TRIES - 1) * BEFORE_READ_PAUSE_MS,
+        (BEFORE_READ_TRIES - 1) * BEFORE_READ_PAUSE_MS +
+        2 * PRICE_READ_LIMIT_MS,
     ),
     sending: seconds(ADD_TRIES * write),
     checking: seconds(timings.readBackWindowMs + read),

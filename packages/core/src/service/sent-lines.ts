@@ -24,6 +24,12 @@ export const SentOrderLineSchema = z.strictObject({
   optionNames: z.array(z.string().max(200)).max(ORDER_LIMITS.options),
   /** Set when the order ended Not sent because the POS says this item ran out (#80). */
   outOfStock: z.literal(true).optional(),
+  /**
+   * The unit price the POS gave right before the order was to go in, where it is not `unitMinor`:
+   * why the order ended Not sent (`price_changed`, #1482). For the guest's question only, never a
+   * price of the menu.
+   */
+  newUnitMinor: z.int().nonnegative().optional(),
 })
 
 /** One stored line of a sent order. */

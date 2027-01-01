@@ -3,7 +3,9 @@
 // compares. Any difference, up or down, goes back to the guest before anything is written: what is
 // charged is always Restro's own price, never the one the phone sent.
 //
-// One comparison for every place a guest agrees to an item's price. Pure: no I/O.
+// One comparison for every place a guest agrees to an item's price: at Send against Restro's newest
+// reading, and at the worker against what the POS says right before the order goes in (#1482). Pure:
+// no I/O.
 
 import type { NodeId } from '../ids'
 import { orderLineKey } from '../table-order'
@@ -18,15 +20,26 @@ export interface SeenPriceLine {
 }
 
 /**
- * Every line whose shown unit price is not the menu's own, in the lines' order; empty when the
- * guest saw every price right. An item with the same options is named once, however many lines of
- * it there are (two lines may differ only in their note). A line the menu can't price is left to
+ * Every line whose shown unit price is not the menu's own. A line the menu can't price is left to
  * the caller's own refusal (`priceSentLines`: `item_unavailable`).
  */
 export function changedPrices(menu: SendMenu, lines: readonly SeenPriceLine[]): PriceChange[] {
+  return priceChangesOf(lines, (line) => unitPriceMinor(menu, line))
+}
+
+/**
+ * Every line whose shown unit price is not `newUnit`'s, in the lines' order; empty when the guest
+ * saw every price right. An item with the same options is named once, however many lines of it
+ * there are (two lines may differ only in their note). `null` says the new price is not known: such
+ * a line is no change.
+ */
+export function priceChangesOf<Line extends SeenPriceLine>(
+  lines: readonly Line[],
+  newUnit: (line: Line) => number | null,
+): PriceChange[] {
   const changes = new Map<string, PriceChange>()
   for (const line of lines) {
-    const newMinor = unitPriceMinor(menu, line)
+    const newMinor = newUnit(line)
     if (newMinor === null || newMinor === line.seenUnitMinor) continue
     const key = orderLineKey({ ...line, note: '' })
     if (changes.has(key)) continue

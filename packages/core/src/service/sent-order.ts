@@ -29,6 +29,7 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { type LandingBasis, LandingBasisSchema } from '../landing-match'
+import { orderLineKey } from '../table-order'
 import { defineCommand, type ServiceTx } from './definition'
 import {
   holdsLease,
@@ -38,7 +39,13 @@ import {
   renewLease,
   takeLease,
 } from './leases'
-import { accepted, refused, type ServiceResult } from './results'
+import {
+  accepted,
+  type PriceChange,
+  PriceChangeSchema,
+  refused,
+  type ServiceResult,
+} from './results'
 import type { SentOrder } from './rows'
 import { orderingPaused, type SentOrderLine, sentOrderLinesOf } from './send'
 import { slotLeaseSeconds } from './send-timings'
@@ -115,6 +122,7 @@ export async function moveSentOrder(
     readonly posBillRef?: string
     readonly matchedLines?: readonly string[]
     readonly outOfStock?: readonly string[]
+    readonly priceChanges?: readonly PriceChange[]
     readonly landingBasis?: LandingBasis
   },
   claim: LeaseClaim | null,
@@ -140,6 +148,9 @@ export async function moveSentOrder(
       ...(change.matchedLines === undefined ? {} : { matchedLines: [...change.matchedLines] }),
       ...(to === 'not_sent' && change.outOfStock !== undefined && change.outOfStock.length > 0
         ? { lines: markOutOfStock(sent.lines, change.outOfStock) }
+        : {}),
+      ...(to === 'not_sent' && change.priceChanges !== undefined && change.priceChanges.length > 0
+        ? { lines: markNewPrices(sent.lines, change.priceChanges) }
         : {}),
       ...(settles ? { settledAt: sql`now()` } : {}),
       ...stx.provenance,
@@ -200,6 +211,22 @@ function markOutOfStock(stored: unknown, itemIds: readonly string[]): SentOrderL
   return sentOrderLinesOf(stored).map((line) =>
     out.has(line.itemId) ? { ...line, outOfStock: true as const } : line,
   )
+}
+
+/**
+ * The stored lines with the price the POS gave, where it is not the one the guest saw (#1482): the
+ * guest is asked about old and new before they send again.
+ */
+export function markNewPrices(stored: unknown, changes: readonly PriceChange[]): SentOrderLine[] {
+  const newPrice = new Map(
+    changes.map((change) => [orderLineKey({ ...change, note: '' }), change.newMinor]),
+  )
+  return sentOrderLinesOf(stored).map((line) => {
+    const newUnitMinor = newPrice.get(orderLineKey({ ...line, note: '' }))
+    return newUnitMinor === undefined || newUnitMinor === line.unitMinor
+      ? line
+      : { ...line, newUnitMinor }
+  })
 }
 
 /** The table pause and the venue alert of an Unconfirmed sent order (one each). */
@@ -388,6 +415,7 @@ export interface TransitionCommand {
   readonly matchedLines?: readonly string[] | undefined
   /** Not sent because the POS says these items ran out: their lines are flagged (#80). */
   readonly outOfStock?: readonly string[] | undefined
+  readonly priceChanges?: readonly PriceChange[] | undefined
   /** The reading before the write, for a late landing (#135); kept with the move to Sending. */
   readonly landingBasis?: LandingBasis | undefined
 }
@@ -437,6 +465,7 @@ export async function transitionSentOrder(
       ...(command.posBillRef === undefined ? {} : { posBillRef: command.posBillRef }),
       ...(command.matchedLines === undefined ? {} : { matchedLines: command.matchedLines }),
       ...(command.outOfStock === undefined ? {} : { outOfStock: command.outOfStock }),
+      ...(command.priceChanges === undefined ? {} : { priceChanges: command.priceChanges }),
       ...(command.landingBasis === undefined ? {} : { landingBasis: command.landingBasis }),
     },
     claim,
@@ -492,6 +521,8 @@ export const SENT_ORDER_COMMANDS = {
       posBillRef: z.string().min(1).max(200).optional(),
       matchedLines: z.array(z.string().min(1).max(200)).max(200).optional(),
       outOfStock: z.array(idSchema('nd')).max(200).optional(),
+      /** The lines whose price the POS gave anew right before the order was to go in (#1482). */
+      priceChanges: z.array(PriceChangeSchema).max(200).optional(),
       landingBasis: LandingBasisSchema.optional(),
     }),
     origins: ['worker'],
