@@ -128,7 +128,7 @@ import {
   type TableStateUnchanged,
 } from './read'
 import { refundedInFull, refundResultColumns, standingAnswer } from './refund-result'
-import type { Refused, ServiceResult } from './results'
+import type { PriceChange, Refused, ServiceResult } from './results'
 import { loadSendMenu } from './send-menu'
 import { cardRefundFailed, cardRefundNotKnown } from './share-refund-state'
 import { readTableCapabilities } from './table-capabilities'
@@ -286,6 +286,11 @@ export interface GuestTableState {
       /** The POS said this item ran out, so the order ended Not sent (#80). */
       readonly outOfStock?: true
     }[]
+    /**
+     * The POS's new prices beside the ones the guest saw, where the order ended Not sent for them
+     * (`price_changed`, D222): what the phone asks before it sends again.
+     */
+    readonly priceChanges?: readonly PriceChange[]
     /** Seconds since it was sent. */
     readonly sentAgoSeconds: number
     /** Seconds since the sent order settled (the POS took it, or it ended); null while in flight. */
@@ -688,7 +693,14 @@ export function projectGuestState(
     if (state === undefined) return []
     // A pay-first sent order not on the bill (#113): waiting for its payment, Not sent or unconfirmed,
     // the payment's own screen speaks for it, never a word of a sent order's.
-    if (sent.kind === 'pay_first' && PAY_FIRST_UNSHOWN.includes(sent.state)) return []
+    // One that ended for a new price asks the guest its question as any other does (D222).
+    if (
+      sent.kind === 'pay_first' &&
+      PAY_FIRST_UNSHOWN.includes(sent.state) &&
+      sent.priceChanges === undefined
+    ) {
+      return []
+    }
     const ended = sent.state !== 'awaiting_approval' && pastEndedWindow(sent)
     return ended
       ? []
@@ -699,6 +711,7 @@ export function projectGuestState(
             reason: sent.reason,
             ref: sent.reference,
             lines: sent.lines,
+            ...(sent.priceChanges === undefined ? {} : { priceChanges: sent.priceChanges }),
             sentAgoSeconds: seconds(now - sent.createdAt.getTime()),
             settledAgoSeconds:
               sent.settledAt === null ? null : seconds(now - sent.settledAt.getTime()),

@@ -17,9 +17,11 @@ import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { hashTableCode } from '../qr'
 import { prepareMenu } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
-import { forgetGuestCodes, guestAct } from './guest'
+import { applyService } from './apply-service'
+import { forgetGuestCodes, guestAct, projectGuestState } from './guest'
 import { GUEST_LIMITS, GuestLimiter } from './guest-limits'
-import { loadSendMenu, unitPriceMinor } from './send-menu'
+import { readTableState } from './read'
+import { loadSendMenu, type SendMenu, unitPriceMinor } from './send-menu'
 
 const PASS_KEY = 'guest-price-changed-key-'.padEnd(48, 'x')
 const MANAGER = 'user:us_manager'
@@ -144,12 +146,63 @@ describe.skipIf(!hasDatabase)('the price the guest agreed to (D222)', () => {
       })),
     })
 
+  const sendMenu = async (): Promise<SendMenu> => {
+    const menu = await loadSendMenu(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      tableId,
+    })
+    if (menu === null) throw new Error('no menu')
+    return menu
+  }
+
+  /** The table as a phone is told it. */
+  async function guestState() {
+    const read = await readTableState(world.app, {
+      tenantId: world.tenantId,
+      tableId,
+    })
+    if (read === null || read.unchanged) throw new Error('no table')
+    return projectGuestState(read, 'order')
+  }
+
   async function sentOrders() {
     const { rows } = await world.owner.query(
       `select total_minor::int as "totalMinor" from restro.sent_orders where table_id = $1`,
       [tableId],
     )
     return rows
+  }
+
+  /** The worker's step on the table: what the POS answered right before the order was to go in. */
+  async function posSays(
+    changes: readonly {
+      itemId: string
+      optionIds: string[]
+      oldMinor: number
+      newMinor: number
+    }[],
+  ): Promise<void> {
+    const step = async (command: Record<string, unknown>) => {
+      const { result } = await applyService(world.app, command, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        origin: 'worker',
+        actor: { kind: 'system' },
+        jobId: newId('jb'),
+      })
+      expect(result).toMatchObject({ status: 'accepted' })
+      return result.details as { sentOrderId: string; fence: number }
+    }
+    const { sentOrderId, fence } = await step({ type: 'sent_order.start', tableId })
+    await step({
+      type: 'sent_order.transition',
+      sentOrderId,
+      fence,
+      to: 'not_sent',
+      reason: 'price_changed',
+      priceChanges: changes,
+    })
   }
 
   beforeAll(async () => {
@@ -318,5 +371,108 @@ describe.skipIf(!hasDatabase)('the price the guest agreed to (D222)', () => {
     })
     expect(menu?.items.get(snack)?.priceMinor).toBe(300)
     expect(menu === null ? null : unitPriceMinor(menu, line(beer))).toBe(450)
+  })
+
+  describe('a price the POS gave right before the order was to go in (#1482)', () => {
+    const beerUp = (oldMinor: number, newMinor: number) => [
+      { itemId: beer, optionIds: [], oldMinor, newMinor },
+    ]
+
+    it('tells the phones the old and the new price, and why the order was not sent', async () => {
+      await act({ type: 'order.add', ...line(beer) })
+      await act({ type: 'order.add', ...line(gin, [tonic]) })
+      await sendAt([line(beer), 500], [line(gin, [tonic]), 1100])
+      await posSays([
+        ...beerUp(500, 550),
+        { itemId: gin, optionIds: [tonic], oldMinor: 1100, newMinor: 1050 },
+      ])
+
+      const [sent] = (await guestState()).sentOrders
+      expect(sent).toMatchObject({
+        state: 'not_sent',
+        reason: 'price_changed',
+        priceChanges: [
+          { itemId: beer, optionIds: [], oldMinor: 500, newMinor: 550 },
+          { itemId: gin, optionIds: [tonic], oldMinor: 1100, newMinor: 1050 },
+        ],
+      })
+    })
+
+    it('sends at the price the guest then agreed to, without asking about it again', async () => {
+      await act({ type: 'order.add', ...line(beer) })
+      expect(await sendAt([line(beer), 500])).toMatchObject({ status: 'accepted' })
+      await posSays(beerUp(500, 550))
+
+      // Still the old price: asked, as anyone would be.
+      expect(await sendAt([line(beer), 500])).toMatchObject({
+        code: 'price_changed',
+        priceChanges: beerUp(500, 550),
+      })
+      expect(await sendAt([line(beer), 550])).toMatchObject({ status: 'accepted', code: null })
+      expect((await sentOrders()).map((one) => one.totalMinor).sort()).toEqual([500, 550])
+    })
+
+    it('asks again when the price changed once more before the guest agreed', async () => {
+      await act({ type: 'order.add', ...line(beer) })
+      await sendAt([line(beer), 500])
+      await posSays(beerUp(500, 550))
+      await sendAt([line(beer), 550])
+      await posSays(beerUp(550, 600))
+      expect(await sendAt([line(beer), 550])).toMatchObject({
+        code: 'price_changed',
+        priceChanges: beerUp(550, 600),
+      })
+      expect(await sendAt([line(beer), 600])).toMatchObject({ status: 'accepted' })
+    })
+
+    it('is for that item with those options only, and never a price of the menu', async () => {
+      await act({ type: 'order.add', ...line(gin, [tonic]) })
+      await sendAt([line(gin, [tonic]), 1100])
+      await posSays([{ itemId: gin, optionIds: [tonic], oldMinor: 1100, newMinor: 1150 }])
+
+      const menu = await sendMenu()
+      expect(unitPriceMinor(menu, line(gin, [tonic]))).toBe(1150)
+      expect(unitPriceMinor(menu, line(gin))).toBe(900)
+      expect(menu.items.get(gin)?.priceMinor).toBe(900)
+      const { rows } = await world.owner.query(
+        `select value from restro.field_values
+          where node_id = any($1) and field_key in ('price', 'price_delta') and layer = 'till'`,
+        [[gin, tonic]],
+      )
+      expect(rows.map((row) => row.value.amount_minor).sort()).toEqual([200, 900])
+    })
+
+    it("ends with the table's group", async () => {
+      await act({ type: 'order.add', ...line(beer) })
+      await sendAt([line(beer), 500])
+      await posSays(beerUp(500, 550))
+      expect(unitPriceMinor(await sendMenu(), line(beer))).toBe(550)
+
+      // Another group at the table starts from the menu.
+      await world.owner.query(
+        'update restro.sittings set ended_at = now(), end_reason = $2 where table_id = $1 and ended_at is null',
+        [tableId, 'staff_closed'],
+      )
+      expect(unitPriceMinor(await sendMenu(), line(beer))).toBe(500)
+    })
+
+    // Last: it moves the beer's link on.
+    it('gives way to a later reading of the menu', async () => {
+      await act({ type: 'order.add', ...line(beer) })
+      await sendAt([line(beer), 500])
+      await posSays(beerUp(500, 550))
+      expect(unitPriceMinor(await sendMenu(), line(beer))).toBe(550)
+
+      // The next full reading of the menu saw the beer at its own price.
+      await read([
+        {
+          op: 'setLinkState',
+          link: link(beer, 'article'),
+          state: 'active',
+          seenAt: new Date(Date.now() + 1000).toISOString(),
+        },
+      ])
+      expect(unitPriceMinor(await sendMenu(), line(beer))).toBe(500)
+    })
   })
 })

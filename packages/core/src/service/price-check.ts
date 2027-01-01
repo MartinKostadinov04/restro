@@ -11,6 +11,18 @@ import type { NodeId } from '../ids'
 import { orderLineKey } from '../table-order'
 import type { PriceChange } from './results'
 import { type SendMenu, unitPriceMinor } from './send-menu'
+import type { SentOrderLine } from './sent-lines'
+
+/**
+ * The lines of a sent order whose price the POS gave anew, so it ended Not sent (#1482): what the
+ * guest is asked, old and new.
+ */
+export function newPricesOf(lines: readonly SentOrderLine[]): PriceChange[] {
+  return priceChangesOf(
+    lines.map((line) => ({ ...line, seenUnitMinor: line.unitMinor })),
+    (line) => line.newUnitMinor ?? null,
+  )
+}
 
 /** One line with the unit price the guest saw: its item's price plus its options', in minor units. */
 export interface SeenPriceLine {

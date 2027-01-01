@@ -7,12 +7,18 @@
 // it, so the transaction stays short; the handler then checks every line against it
 // (`changedPrices`, `priceSentLines`).
 //
+// One price is newer still (#1482): the one the POS gave right before an order of this table was to
+// go in, so that it ended Not sent. The guest was asked about it, and a confirmed price is not
+// asked about twice (D222), so the next Send is checked against it. It stays with the table's
+// sitting, in the record of that order, and is never written to the menu (rule 1); the next reading
+// of the menu is newer and wins.
+//
 // A line's name for the bar and the alerts is the POS's own name where the item came from a POS
 // (its till-layer `name`), else the menu's name in its default language: staff read it against
 // the POS (D116's alert "items by the POS's names"). Never shown to a guest.
 
-import { type DbPool, fieldValues, sourceLinks, withTenant } from '@restro/db'
-import { and, eq, inArray } from 'drizzle-orm'
+import { type DbPool, fieldValues, sentOrders, sittings, sourceLinks, withTenant } from '@restro/db'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 
 import { resolveRoutesIn } from '../apply/menu-routes'
 import { loadLiveOverlay, loadSnapshotToServe } from '../apply/publish'
@@ -21,7 +27,9 @@ import type { NodeId } from '../ids'
 import type { LocalizedText } from '../locales'
 import { addMinor, type Currency, multiplyMinor } from '../money'
 import { newestPosPrices, POS_PRICE_FIELDS } from '../resolve/pos-prices'
+import { orderLineKey } from '../table-order'
 import type { PaymentMode } from '../templates/venue-menu'
+import { sentOrderLinesOf } from './sent-lines'
 
 /** One option of an item, as a Send prices it. */
 export interface SendMenuOption {
@@ -52,6 +60,11 @@ export interface SendMenuItem {
 export interface SendMenu {
   readonly currency: Currency
   readonly items: ReadonlyMap<string, SendMenuItem>
+  /**
+   * The unit prices the POS gave this table right before an order was to go in, where they are
+   * newer than the menu's (#1482), by `orderLineKey` without a note: an item with those options.
+   */
+  readonly fromPos?: ReadonlyMap<string, number>
 }
 
 /** The first text of a name: its default language, else any. */
@@ -86,9 +99,10 @@ export async function loadSendMenu(
   const tillNames = new Map<string, string>()
   // By the published ids: the draft may no longer hold an item this menu still offers.
   let posPrices: ReadonlyMap<NodeId, number | null> = new Map()
+  const fromPos = new Map<string, number>()
   if (nodeIds.length > 0) {
     const venueScope: Scope = `venue:${target.venueId}`
-    const { rows, links } = await withTenant(pool, target.tenantId, async (tx) => ({
+    const { rows, links, asked } = await withTenant(pool, target.tenantId, async (tx) => ({
       rows: await tx
         .select()
         .from(fieldValues)
@@ -101,9 +115,22 @@ export async function loadSendMenu(
           ),
         ),
       links: await tx
-        .selectDistinct({ nodeId: sourceLinks.nodeId })
+        .select({ nodeId: sourceLinks.nodeId, seenAt: sourceLinks.lastSeenAt })
         .from(sourceLinks)
         .where(inArray(sourceLinks.nodeId, nodeIds)),
+      asked: await tx
+        .select({ lines: sentOrders.lines, settledAt: sentOrders.settledAt })
+        .from(sentOrders)
+        .innerJoin(sittings, eq(sittings.id, sentOrders.sittingId))
+        .where(
+          and(
+            eq(sentOrders.tableId, target.tableId),
+            eq(sentOrders.state, 'not_sent'),
+            eq(sentOrders.reason, 'price_changed'),
+            isNull(sittings.endedAt),
+          ),
+        )
+        .orderBy(asc(sentOrders.settledAt)),
     }))
     posPrices = newestPosPrices(
       rows.map((row) => ({
@@ -118,9 +145,25 @@ export async function loadSendMenu(
         basis: row.basis ?? null,
         valid: row.valid,
       })),
-      links.map((link) => link.nodeId as NodeId),
+      [...new Set(links.map((link) => link.nodeId as NodeId))],
       venueScope,
     )
+    const readAt = new Map<string, number>()
+    for (const { nodeId, seenAt } of links) {
+      readAt.set(nodeId, Math.max(readAt.get(nodeId) ?? 0, seenAt.getTime()))
+    }
+    for (const { lines, settledAt } of asked) {
+      for (const line of sentOrderLinesOf(lines)) {
+        if (line.newUnitMinor === undefined || settledAt === null) continue
+        const menuReadAt = Math.max(
+          ...[line.itemId, ...line.optionIds].map((id) => readAt.get(id) ?? 0),
+        )
+        // Oldest first, so the newest answer stands.
+        if (settledAt.getTime() > menuReadAt) {
+          fromPos.set(orderLineKey({ ...line, note: '' }), line.newUnitMinor)
+        }
+      }
+    }
     for (const row of rows) {
       if (row.fieldKey !== 'name' || row.scope !== 'master') continue
       const name = typeof row.value === 'object' ? textOf(row.value as LocalizedText, locale) : ''
@@ -158,7 +201,7 @@ export async function loadSendMenu(
       paymentMode: item.payment_mode ?? null,
     })
   }
-  return { currency: body.currency, items }
+  return { currency: body.currency, items, fromPos }
 }
 
 /** True when one of the item's modifier groups asks for at least one choice. */
@@ -204,7 +247,8 @@ export function lineAvailable(
 
 /**
  * The price of one of the line's item with its options, or null where the menu can't take the line
- * tonight (`lineAvailable`). Integer minor units (rule 8).
+ * tonight (`lineAvailable`): what the POS last told this table, else the menu's. Integer minor
+ * units (rule 8).
  */
 export function unitPriceMinor(
   menu: SendMenu,
@@ -212,6 +256,8 @@ export function unitPriceMinor(
 ): number | null {
   const item = menu.items.get(line.itemId)
   if (item === undefined || item.priceMinor === null || !lineAvailable(menu, line)) return null
+  const told = menu.fromPos?.get(orderLineKey({ ...line, note: '' }))
+  if (told !== undefined) return told
   return line.optionIds.reduce(
     (unit, optionId) => addMinor(unit, item.options.get(optionId)?.deltaMinor ?? 0),
     item.priceMinor,
