@@ -57,9 +57,8 @@ export interface StaffLanding {
  * and close tables, else the venue's page. It follows the role, never a per-person choice; a venue
  * that ever wants another home screen puts it on the role.
  *
- * A shared device is the one exception, and not a per-person one: a tablet on a counter is
- * Tonight's (D122 §7, RR-83), so it opens there and reaches the night's list as a tab (#326). The
- * screens it may open at all are `venueScreenAnswer`'s to decide, and this never sends it elsewhere.
+ * A shared device is the one exception, and not a per-person one: it opens the venue's own address,
+ * which takes it to the first screen its role opens, Tonight before the others (D122 §7, RR-83).
  *
  * Null for a person's own sign-in whose one venue gives them no role (a role holding no right, or
  * the venue deleted): that venue would answer the 404 of no venue, whose button leads to the venues
@@ -74,10 +73,10 @@ export async function staffLanding(input: {
 }): Promise<StaffLanding | null> {
   const { venueId, device } = await staffLandingPlace(input)
   if (venueId === null) return null
+  if (device) return { venueId, tab: null }
   // A module the venue switched off has no screen to land on (D155, #461).
   const venue = await getVenue(input.tenantId, venueId)
   const modules = readModules(venue?.settings)
-  if (device) return { venueId, tab: modules.ordering ? 'tonight' : null }
   if (venue === null || !(await holdsRoleAt(input, venueId))) return null
   const actor = await signedInActor(input)
   if (
@@ -99,7 +98,6 @@ export async function staffLanding(input: {
     actor,
     facts: input.facts,
   })
-  const opens =
-    night.ok && (night.access.permissions as readonly string[]).includes('tables.open_close')
+  const opens = night.ok && night.access.keys.includes('tonight.table_open')
   return { venueId, tab: opens ? 'tonight' : null }
 }

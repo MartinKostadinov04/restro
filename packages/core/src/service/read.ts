@@ -6,7 +6,7 @@
 //   the phone's `TableState` (#75) and runs the forbidden-values walk (`billBackendValues`,
 //   `forbiddenPaths`); nothing here is a POS id or a provider value (rule 3).
 // - `readTonight` gives Tonight's contents, filtered by what the actor holds at the venue: alerts
-//   by their permission, waiter calls to those who answer them, the Log to `log.view`.
+//   by their permission, waiter calls to those who answer them, the Log to `records.log`.
 
 import { createHash } from 'node:crypto'
 import {
@@ -51,6 +51,8 @@ import {
   sql,
 } from 'drizzle-orm'
 
+import type { VenueKey } from '../access'
+import { holdsStaffRightsOnly } from '../access/today'
 import { resolveRoutesIn } from '../apply/menu-routes'
 import type { AreaId, BarId, TableId } from '../ids'
 import type { LegalDetails } from '../legal-details'
@@ -65,11 +67,15 @@ import {
 import { CARD_FLOOR_MINOR, readPayingSettings, smallestCardMinor } from '../paying-settings'
 import type { PayingMissing } from '../payment-connection'
 import type { RecordedServiceCapabilities } from '../service-capabilities-config'
-import { serviceDate, serviceDayStartsAt } from '../service-day'
+import { serviceDayStartsAt } from '../service-day'
 import { nextOrderChangeAt, orderFromRow } from '../table-order'
 import type { CallWaiterKind } from '../theme'
 import type { ActorFacts } from './access/facts'
-import { PAYMENT_LINES_NOT_BACK_KIND, PAYMENT_UNCONFIRMED_KIND } from './alert-rules'
+import {
+  alertPermission,
+  PAYMENT_LINES_NOT_BACK_KIND,
+  PAYMENT_UNCONFIRMED_KIND,
+} from './alert-rules'
 import {
   type BillView,
   billBackendValues,
@@ -78,11 +84,11 @@ import {
   parseStoredBills,
 } from './bill'
 import type { ServiceActor } from './context'
-import { resolveGrants } from './grants'
 import { groupPaysAcross } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
 import type { LeaseScope } from './leases'
 import { lineRefundStanding } from './line-refund-state'
+import { nightKeysOf, open, type TonightRefusal } from './night-read'
 import { activePausesOfTable, pausesOfVenue } from './pause-scope'
 import {
   menusWithPayFirstItem,
@@ -106,7 +112,6 @@ import {
   refundsNotKnown,
   refundsToDo,
 } from './payment-todos'
-import type { Permission } from './permissions'
 import { newPricesOf } from './price-check'
 import { type ReceiptToBring, receiptsToBring } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
@@ -1233,7 +1238,7 @@ export interface TonightTable {
   readonly payRule: { readonly payFirst: boolean; readonly level: PayFirstLevel } | null
   /**
    * The parties seated at this table now, by name and number of guests (walk P20, #419). Empty for
-   * a table nobody is seated at, and **empty for an actor without `reservations.tonight`**: the
+   * a table nobody is seated at, and **empty for an actor without `bookings.see`**: the
    * name on a booking is the booking book's, so a role that does not work tonight's reservations
    * sees the table and no name.
    */
@@ -1241,7 +1246,7 @@ export interface TonightTable {
   /**
    * Prepaid bookings of the night holding this open table that nobody marked Arrived (D180): the
    * party may be sitting here without its prepayment reserved, so the sheet asks for Arrived.
-   * Empty or absent where there is none, and for an actor without `reservations.tonight`.
+   * Empty or absent where there is none, and for an actor without `bookings.see`.
    */
   readonly prepaidNotArrived?: readonly PrepaidNotArrived[]
   /** What needs a look about the table's card payments (#1290); absent where nothing does. */
@@ -1270,11 +1275,16 @@ const CAP_TRIP = 'order_cap'
 /** What Tonight shows the actor. Parts the actor may not see are left out, not emptied. */
 export interface Tonight {
   readonly serviceDate: string
-  /** What the actor holds here; the screen hides what the server would refuse anyway. */
-  readonly permissions: readonly Permission[]
+  /** What the actor holds here (D212); the screen hides what the server would refuse anyway. */
+  readonly keys: readonly VenueKey[]
   /**
-   * True when the actor is a shared device's own account: it reads Tonight with what Staff hold,
-   * and a person's PIN names who answers (D122 §7).
+   * What `device.mark_shared` asks of the account that makes its own browser the bar's tablet
+   * (RR-O35), so the screen offers it to nobody else.
+   */
+  readonly mayBecomeTablet: boolean
+  /**
+   * True when the actor is a shared device's own account: it reads Tonight with what the tablet's
+   * own role holds, and a person's PIN names who answers (D122 §7).
    */
   readonly device: boolean
   /** The venue's bars, by name; a table's `barId` is one of them. */
@@ -1293,14 +1303,15 @@ export interface Tonight {
     readonly settledAt: Date | null
   }[]
   /**
-   * Open alerts the actor may answer (or that need no permission). A shared device also sees the
-   * money alerts and the managers' to-dos, answered with a manager's PIN (plan §5), but never a tip.
+   * Open alerts whose permission the actor holds, and the payment questions, which everybody who
+   * sees Tonight reads. On a shared device a PIN answers them (plan §5), and it never shows a tip.
    */
   readonly alerts: readonly {
     readonly id: string
     readonly kind: string
     readonly subjectId: string
-    readonly permission: string | null
+    /** What its kind asks (`alertPermission`); null for one of Restro's own team. */
+    readonly permission: VenueKey | null
     readonly raisedAt: Date
     /** The service day it was raised on: a payment question may outlive its night (#162). */
     readonly serviceDate: string
@@ -1329,15 +1340,14 @@ export interface Tonight {
    */
   readonly landedLate: readonly { readonly sentOrderId: string; readonly at: Date }[]
   /**
-   * Paper receipts of tonight's card payments still to be brought (#200), for those who mark them
-   * Brought (`alerts.answer`); null otherwise.
+   * Paper receipts of tonight's card payments still to be brought (#200), for those who see
+   * the calls (`calls.see`); null otherwise.
    */
   readonly receipts: readonly ReceiptToBring[] | null
   /**
    * The prepayments' receipts the till still owes (#585, D175), every night's, oldest first: for
-   * whoever works tonight's reservations or types a receipt's number (`alerts.answer`), and the
-   * shared device; null otherwise. The guest's name only for `reservations.tonight` and the shared
-   * device (as the seated parties).
+   * whoever sees the reservations or the calls; null otherwise. The guest's name only with
+   * `bookings.see` (as the seated parties).
    */
   readonly prepaymentReceipts?: readonly PrepaymentReceiptTodo[] | null
   /**
@@ -1349,7 +1359,7 @@ export interface Tonight {
   /**
    * Refunds the venue made in its provider's dashboard that still wait for a storno (#222), the
    * ones that did not go through and still ask for a person (for three days), the ones nobody knows
-   * the end of (#1290), and the disputes still open: for managers and owners (`money.follow_up`) and a shared device, null otherwise.
+   * the end of (#1290), and the disputes still open: with `payments.todo_see`, null otherwise.
    */
   readonly refunds?: {
     readonly storno: readonly RefundToDo[]
@@ -1359,11 +1369,11 @@ export interface Tonight {
   } | null
   /**
    * Cancelled or deleted bookings with money nobody answered for (#584): for whoever may record a
-   * booking's money (`reservations.pay_rule`) and a shared device (a PIN answers there); null
-   * otherwise.
+   * booking's money (`booking_money.rule`) and a shared device that shows the reservations (a PIN
+   * answers there); null otherwise.
    */
   readonly moneyToAnswer?: readonly MoneyToAnswer[] | null
-  /** Open waiter calls, for those who answer them (`alerts.answer`); null otherwise. */
+  /** Open waiter calls, for those who see them (`calls.see`); null otherwise. */
   readonly waiterCalls:
     | readonly {
         readonly id: string
@@ -1389,7 +1399,7 @@ export interface Tonight {
    * null otherwise.
    */
   readonly prepaymentWarnings?: readonly PrepaymentWarning[] | null
-  /** Tonight's Log, newest first, for `log.view`; null otherwise. */
+  /** Tonight's Log, newest first, for `records.log`; null otherwise. */
   readonly log:
     | readonly {
         readonly seq: number
@@ -1405,15 +1415,6 @@ export interface Tonight {
       }[]
     | null
 }
-
-/** Why Tonight was refused. */
-export type TonightRefusal =
-  | 'origin_not_allowed'
-  | 'permission_denied'
-  | 'pin_required'
-  | 'actor_unknown'
-  | 'venue_missing'
-  | 'venue_archived'
 
 /** The payment questions every role that sees Tonight reads, though only a manager answers. */
 const PAYMENT_QUESTION_KINDS: readonly string[] = [
@@ -1449,7 +1450,8 @@ export const TONIGHT_LOG_LIMIT = 200
 
 /**
  * Reads Tonight for a staff actor (a signed-in account, a PIN's person or Restro's admin team).
- * Refused for anyone else, and for an actor who holds no permission at the venue.
+ * Refused for anyone else, and for an actor without `tonight.see` there; what else it shows each
+ * asks its own permission.
  */
 export async function readTonight(
   pool: DbPool,
@@ -1479,16 +1481,11 @@ export async function readTonight(
     if (venue === undefined) return { ok: false, code: 'venue_missing' } as const
     if (venue.archivedAt !== null) return { ok: false, code: 'venue_archived' } as const
 
-    // Reading is a quick answer: a shared device's own account sees Tonight without a PIN.
-    const grants = await resolveGrants(tx, input.tenantId, venue.id, actor, {
-      quick: true,
-      facts: input.facts,
-    })
-    if (!grants.ok) return { ok: false, code: grants.code } as const
-    if (!grants.reads) return { ok: false, code: 'permission_denied' } as const
-    const held = grants.permissions
-
-    const day = serviceDate(input.now ?? new Date(), venue.timezone, venue.serviceDayEndsAt)
+    const opened = await open(tx, input)
+    if (!opened.ok) return opened
+    const { may, held, device, today: day } = opened.reader
+    if (!may('tonight.see')) return { ok: false, code: 'permission_denied' } as const
+    const readsTips = may('records.tips')
 
     const tables = await tx
       .select({
@@ -1527,11 +1524,12 @@ export async function readTonight(
     // one function that resolves them (`payFirstRuleAt`). One read for the whole floor.
     const tonightPayFirst = readPayFirstSettings(venue.settings ?? {})
     const tonightPartyRules = await payRulesAtTables(tx, { venueId: venue.id })
-    // Who is seated at each table: only for whoever works tonight's reservations.
-    const tonightParties = held.has('reservations.tonight')
+    // Who is seated at each table: only for whoever sees the reservations.
+    const seesBookings = may('bookings.see')
+    const tonightParties = seesBookings
       ? await seatedPartiesAtTables(tx, { venueId: venue.id })
       : new Map<string, SeatedParty[]>()
-    const tonightNotArrived = held.has('reservations.tonight')
+    const tonightNotArrived = seesBookings
       ? await prepaidNotArrivedAtTables(tx, { venueId: venue.id, serviceDate: day })
       : new Map<string, PrepaidNotArrived[]>()
     // Menus holding an orderable item paid first: an item's own mode makes the line true too.
@@ -1568,7 +1566,7 @@ export async function readTonight(
         id: alerts.id,
         kind: alerts.kind,
         subjectId: alerts.subjectId,
-        permission: alerts.permission,
+        audience: alerts.audience,
         raisedAt: alerts.raisedAt,
         serviceDate: alerts.serviceDate,
         details: alerts.details,
@@ -1583,7 +1581,7 @@ export async function readTonight(
       )
       .orderBy(alerts.raisedAt)
 
-    // The Log is read here for one fact only, whatever the actor's `log.view`: the time of a late
+    // The Log is read here for one fact only, whether or not the actor sees the Log: the time of a late
     // landing, which the Unconfirmed row shows.
     const unconfirmedIds = openAlerts.flatMap((alert) =>
       alert.kind === 'order_unconfirmed' && typeof alert.details.sentOrderId === 'string'
@@ -1608,7 +1606,7 @@ export async function readTonight(
     // The shares still gathering their holds: every role reads them, they name nobody (D160 2.16).
     const shares = await gatheringShares(tx, venue.id)
 
-    const calls = held.has('alerts.answer')
+    const calls = may('calls.see')
       ? await tx
           .select({
             id: waiterCalls.id,
@@ -1622,17 +1620,9 @@ export async function readTonight(
       : null
 
     // The row's amount is the charge: with its tip only for those who read the whole night (#220).
-    const receipts = held.has('alerts.answer')
-      ? await receiptsToBring(
-          tx,
-          venue.id,
-          day,
-          held.has('night.view_full') && grants.device !== true,
-        )
-      : null
+    const receipts = may('calls.see') ? await receiptsToBring(tx, venue.id, day, readsTips) : null
 
     // The prepayments' receipts the till owes (#585): raised at capture, any night's.
-    const namesParties = held.has('reservations.tonight') || grants.device === true
     // The bookings the prepayments' alerts are about (#657): they have no table to name.
     const alertBookings = await readAlertBookings(
       tx,
@@ -1640,20 +1630,19 @@ export async function readTonight(
       openAlerts.flatMap((alert) =>
         typeof alert.details.reservationId === 'string' ? [alert.details.reservationId] : [],
       ),
-      namesParties,
+      seesBookings,
     )
     const prepaymentReceipts =
-      namesParties || held.has('alerts.answer')
+      seesBookings || may('calls.see')
         ? (await prepaymentReceiptTodos(tx, venue.id)).map((todo) =>
-            namesParties ? todo : { ...todo, guestName: null, partyLabel: null },
+            seesBookings ? todo : { ...todo, guestName: null, partyLabel: null },
           )
         : null
 
-    // The storno and dispute to-dos: managers and owners, and the shared tablet (a manager's PIN
-    // answers there); never a staff member's own phone (screen 1, Q7). Amounts of a payment come
-    // without the tip for those who read no tips (#220).
-    const followsUp = held.has('money.follow_up') || grants.device === true
-    const refundTodos = followsUp
+    // The storno and dispute to-dos: for whoever sees what waits about money, and the shared tablet
+    // whose role has it (a PIN answers there; screen 1, Q7). Amounts of a payment come without the
+    // tip for those who read no tips (#220).
+    const refundTodos = may('payments.todo_see')
       ? await (async () => {
           // One after the other: all four run on this transaction's one connection (#572).
           const reads = [
@@ -1666,7 +1655,6 @@ export async function readTonight(
             await disputesToDo(tx, venue.id),
             await refundsNotKnown(tx, venue.id),
           ] as const
-          const readsTips = held.has('night.view_full') && grants.device !== true
           // The rows show at most the payment less its tip to those who read no tips; the true
           // amount stays in `chargeMinor`, for a manager's PIN to confirm (Martin 10-29).
           const shown = <
@@ -1794,7 +1782,7 @@ export async function readTonight(
       }
     }
 
-    const log = held.has('log.view')
+    const log = may('records.log')
       ? await tx
           .select({
             seq: logEntries.seq,
@@ -1822,8 +1810,9 @@ export async function readTonight(
 
     const tonight: Tonight = {
       serviceDate: day,
-      permissions: [...held],
-      device: grants.device === true,
+      keys: nightKeysOf(opened.reader),
+      mayBecomeTablet: held.has('night.view') && holdsStaffRightsOnly(held),
+      device,
       bars: venueBars,
       tables: tables.map((row) => ({
         id: row.id,
@@ -1865,31 +1854,25 @@ export async function readTonight(
       })),
       sentOrders: sent,
       alerts: openAlerts
+        .map(({ audience, ...alert }) => ({
+          ...alert,
+          permission: alertPermission(alert.kind, audience as 'venue' | 'restro'),
+        }))
         .filter(
-          (alert) =>
-            alert.permission === null ||
-            held.has(alert.permission as Permission) ||
-            (grants.device === true && alert.permission === 'money.follow_up') ||
+          ({ kind, permission }) =>
+            permission === null ||
+            may(permission) ||
             // A waiter sees that a payment waits on a manager, with no way to answer (#115 P4).
-            PAYMENT_QUESTION_KINDS.includes(alert.kind),
+            PAYMENT_QUESTION_KINDS.includes(kind),
         )
-        .map((alert) =>
-          // A tip is for those who answer the alert and read the whole night: not a shared device,
-          // not a waiter who only sees that a payment question waits (#115), not a role without
-          // `night.view_full` (#220).
-          grants.device === true ||
-          !held.has('night.view_full') ||
-          (alert.permission !== null && !held.has(alert.permission as Permission))
-            ? {
-                ...alert,
-                details: withoutTips(
-                  alert.details,
-                  grants.device === true ||
-                    (alert.permission !== null && held.has(alert.permission as Permission)),
-                ),
-              }
-            : alert,
-        )
+        .map((alert) => {
+          // A tip is for those who see the alert by its own permission and read the tips: not a
+          // shared device, not a waiter who only sees that a payment question waits (#115, #220).
+          const its = alert.permission === null || may(alert.permission)
+          return readsTips && its
+            ? alert
+            : { ...alert, details: withoutTips(alert.details, device || its) }
+        })
         .map((alert) => {
           const booking =
             typeof alert.details.reservationId === 'string'
@@ -1905,7 +1888,7 @@ export async function readTonight(
       shares,
       refunds: refundTodos,
       moneyToAnswer:
-        held.has('reservations.pay_rule') || grants.device === true
+        may('booking_money.rule') || (device && seesBookings)
           ? await moneyToAnswer(tx, venue.id)
           : null,
       waiterCalls:
@@ -1941,7 +1924,7 @@ export async function readTonight(
           ? null
           : { at: record.at, early: record.early, openBills: record.openBills }
       })(),
-      prepaymentWarnings: held.has('reservations.tonight')
+      prepaymentWarnings: seesBookings
         ? await readPrepaymentWarnings(tx, venue.id, input.now ?? new Date())
         : null,
     }

@@ -34,7 +34,7 @@ vi.mock('@/server/tonight/load', () => ({
 vi.mock('@/server/tonight/night-load', () => ({
   loadNightAccess: async () => ({
     ok: true,
-    access: { permissions: ['log.view', 'night.view'] },
+    access: { keys: ['tonight.see', 'tonight.orders_see', 'records.night', 'records.log'] },
   }),
   loadSentOrders: read('sent', { ok: true, list: {}, frame: {} }),
   loadLog: read('log', { ok: true, log: { day: '2026-12-01' }, frame: {} }),

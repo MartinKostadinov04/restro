@@ -4,13 +4,13 @@
 // no POS call (rule 4's spirit), our ids and public fields only (rule 3). What the actor holds
 // decides what is read at all: a part the actor may not see is refused, never emptied.
 //
-// - sent orders: today's to any role; an earlier day's to whoever reads the end of the night, and
-//   one of them by id to whoever reads the Log too, which opens it (#1243). Who sees Tonight at all
-//   is the web app's screen rule. Bill amounts are shown; tips are not part of a sent order.
-// - the Log: `log.view`.
-// - the end of the night: `night.view` (sections 1–3 and part 1's totals, no tips) or
-//   `night.view_full` (all). Money lines of part 2 are carried only for `money.follow_up` together with
-//   `night.view_full`: its totals hold the tips (#220).
+// - sent orders: `tonight.orders_see` for today's, `records.past` for an earlier day's, and one of
+//   them by id to whoever reads the Log too, which opens it (#1243). Bill amounts are shown; tips are
+//   not part of a sent order.
+// - the Log: `records.log`; by the provider's payment id, `payments.find`.
+// - the end of the night: `records.night` (sections 1–3 and part 1's totals, no tips), an earlier
+//   one `records.past`; the tips `records.tips`, and part 2's money lines `records.money`, whose
+//   totals hold the tips too (#220).
 //
 // Times are `Date`s; the screen words them in the venue's zone.
 
@@ -50,7 +50,14 @@ import {
   type SQL,
   sql,
 } from 'drizzle-orm'
-import type { VenueKey, Where } from '../access'
+import {
+  type Can,
+  PERMISSION_KEYS,
+  PERMISSION_LIST,
+  proves,
+  type VenueKey,
+  type Where,
+} from '../access'
 import { offSaleOf, soldOutTonightOf } from '../apply/sold-out'
 import { type LocalizedText, LocalizedTextSchema } from '../locales'
 import { serviceDate } from '../service-day'
@@ -73,7 +80,6 @@ import { becauseOf, cardsStopped, type LogCard, type PaymentBecause } from './pa
 import { type PaymentSong, songOf } from './payment-song'
 import { NOT_ENDED_KIND, TEAM_TOLD_KIND } from './payment-trace'
 import type { Permission } from './permissions'
-import type { TonightRefusal } from './read'
 import {
   noShowRatePercent,
   RESERVATION_COUNT_KEYS,
@@ -101,6 +107,15 @@ import {
 import { shownPaymentStep } from './whole-bill'
 
 export { type EndedCount, RESTRO, type StopKind, type Who, whoOf }
+
+/** Why Tonight was refused. */
+export type TonightRefusal =
+  | 'origin_not_allowed'
+  | 'permission_denied'
+  | 'pin_required'
+  | 'actor_unknown'
+  | 'venue_missing'
+  | 'venue_archived'
 
 /**
  * The Log kinds that name a refund's own amount, which may hold the tip: those who read no tips never
@@ -150,7 +165,8 @@ export interface Reader {
 /** Who is reading and where: what the screen needs beside the data. */
 export interface NightAccess {
   readonly venue: Reader['venue']
-  readonly permissions: readonly Permission[]
+  /** What they hold of what the night's screens show and offer (D212). */
+  readonly keys: readonly VenueKey[]
   readonly device: boolean
   /** The venue's current service day. */
   readonly today: string
@@ -166,9 +182,28 @@ const venueSeesOnly = (reader: Reader) =>
         notInArray(logEntries.reason, [...TEAM_ALERT_KINDS]),
       )
 
+/** The permissions the night's screens ask: all of Tonight's and the money's, and five of others. */
+const NIGHT_KEYS = PERMISSION_KEYS.filter((key): key is VenueKey => {
+  const { area } = PERMISSION_LIST[key]
+  return (
+    area === 'tonight' ||
+    area === 'money' ||
+    key === 'bookings.see' ||
+    key === 'bookings.end_night' ||
+    key === 'booking_money.rule' ||
+    key === 'booking_money.till' ||
+    key === 'menu.item_sold_out' ||
+    key === 'account.connect'
+  )
+})
+
+/** What the reader holds of them, for the screen: what it offers asks nothing else. */
+export const nightKeysOf = (reader: Pick<Reader, 'may'>): VenueKey[] =>
+  NIGHT_KEYS.filter((key) => reader.may(key))
+
 export const accessOf = (reader: Reader): NightAccess => ({
   venue: reader.venue,
-  permissions: [...reader.held],
+  keys: nightKeysOf(reader),
   device: reader.device,
   today: reader.today,
 })
@@ -438,12 +473,12 @@ async function sentOrderPage(
 
 /** True when the reader may list the sent orders of `day`: an earlier day is the night screens'. */
 function readsSentOrdersOf(reader: Reader, day: string): boolean {
-  return day === reader.today || canReadNight(reader.held)
+  return day === reader.today ? reader.may('tonight.orders_see') : reader.may('records.past')
 }
 
 /**
  * The service day's sent orders, newest first. `day` other than today is for the end of the night
- * and needs `night.view` or `night.view_full`. The search matches a reference from its first
+ * and needs `records.past`. The search matches a reference from its first
  * character, or a table's number or name; it covers the whole day, not only the rows returned.
  */
 export async function readSentOrders(
@@ -508,7 +543,7 @@ export interface SentOrderDetail {
 
 /**
  * One sent order of the venue, with its lines, notes and steps; null when there is none. An earlier
- * day's needs what that day's list needs, or `log.view`: the Log of an earlier day opens its orders
+ * day's needs what that day's list needs, or `records.log`: the Log of an earlier day opens its orders
  * in this sheet, as it opens its payments (`readPaymentDetail`).
  */
 export async function readSentOrderDetail(
@@ -534,7 +569,7 @@ export async function readSentOrderDetail(
       .from(sentOrders)
       .where(and(eq(sentOrders.id, input.sentOrderId), eq(sentOrders.venueId, reader.venue.id)))
     if (row === undefined) return { ok: true, access: accessOf(reader), detail: null } as const
-    if (!readsSentOrdersOf(reader, row.serviceDate) && !reader.held.has('log.view')) {
+    if (!readsSentOrdersOf(reader, row.serviceDate) && !reader.may('records.log')) {
       return { ok: false, code: 'permission_denied' } as const
     }
     const page = await sentOrderPage(tx, reader, {
@@ -667,7 +702,7 @@ export interface LogLine {
   readonly alertCount?: number | null
   /** What an `alert.raised` entry of a payment's alert keeps of it, which its words are chosen by. */
   readonly alertSaid?: Readonly<Record<string, unknown>>
-  /** A payment's amount in minor units: with the tip for `night.view_full`, else without it. */
+  /** A payment's amount in minor units: with the tip for `records.tips`, else without it. */
   readonly amountMinor: number | null
   /** The provider the entry names, or its payment's for how that ended (its kind); null for others. */
   readonly providerKind: string | null
@@ -927,9 +962,7 @@ const logOf = (reader: Reader, group: LogGroup | null) =>
     inArray(logEntries.kind, [...logKindsOf(group)]),
     venueSeesOnly(reader),
     // A refund's amount may hold the tip: those who read no tips never see the line (#222).
-    reader.held.has('night.view_full')
-      ? undefined
-      : notInArray(logEntries.kind, [...REFUND_LOG_KINDS]),
+    reader.may('records.tips') ? undefined : notInArray(logEntries.kind, [...REFUND_LOG_KINDS]),
   )
 
 /** The entries that ended these rows' payments, for a reader who may see them, by their `seq`. */
@@ -973,7 +1006,7 @@ async function logLinesOf(
   page: readonly LogRow[],
 ): Promise<readonly LogLine[]> {
   // A payment's amount carries its tip: the tip comes off for those who never see tips (#220).
-  const fullNight = reader.held.has('night.view_full')
+  const fullNight = reader.may('records.tips')
   const pauseIds = page.flatMap((row) => {
     const id = detailText(row.details, 'pauseId')
     return id === null ? [] : [id]
@@ -1177,7 +1210,7 @@ async function logLinesOf(
 }
 
 /**
- * The Log of one service day, newest first, for `log.view`. The kinds the venue never sees
+ * The Log of one service day, newest first, for `records.log`. The kinds the venue never sees
  * (`lease.taken_over`, `payment.hold_unread`) are left out. Search and the kind filter cover the whole day.
  */
 export async function readLog(
@@ -1198,7 +1231,7 @@ export async function readLog(
     const opened = await open(tx, input)
     if (!opened.ok) return opened
     const { reader } = opened
-    if (!reader.held.has('log.view')) return { ok: false, code: 'permission_denied' } as const
+    if (!reader.may('records.log')) return { ok: false, code: 'permission_denied' } as const
     const day = dayOf(input.day, reader.today)
     const group: LogGroup | null = isLogGroup(input.group) ? input.group : null
     const q = (input.search ?? '').trim()
@@ -1216,10 +1249,8 @@ export async function readLog(
               ),
         ),
         // The provider's payment id, typed exactly, which the provider's dispute shows: it
-        // finds the payment on any day of the venue, for managers and owners only (log 5.14).
-        q !== '' && reader.held.has('money.follow_up')
-          ? eq(payments.providerPaymentRef, q)
-          : undefined,
+        // finds the payment on any day of the venue (log 5.14).
+        q !== '' && reader.may('payments.find') ? eq(payments.providerPaymentRef, q) : undefined,
       ),
     )
     const down = input.reach === undefined ? 0 : await rowsDownTo(tx, asked, input.reach)
@@ -1310,7 +1341,7 @@ export interface LogEnded {
 
 /**
  * The payments an entry of the Log ended (#1290), newest ending first, whatever service day they
- * ended on: exactly those its count counts. For `log.view`, and only for an entry this reader may
+ * ended on: exactly those its count counts. For `records.log`, and only for an entry this reader may
  * see at this venue; any other `seq` finds nothing.
  */
 export async function readLogEnded(
@@ -1324,7 +1355,7 @@ export async function readLogEnded(
     const opened = await open(tx, input)
     if (!opened.ok) return opened
     const { reader } = opened
-    if (!reader.held.has('log.view')) return { ok: false, code: 'permission_denied' } as const
+    if (!reader.may('records.log')) return { ok: false, code: 'permission_denied' } as const
     const access = accessOf(reader)
     const [cause] = await tx
       .select({
@@ -1384,7 +1415,7 @@ export interface NightFixRow {
   readonly answer: SentOrderRow['answer']
 }
 
-/** What part 2 fills in: carried only for `money.follow_up` and `night.view_full` (it holds the tips), counted live or from the close. */
+/** What part 2 fills in: carried only for `records.money` (it holds the tips), counted live or from the close. */
 export interface NightMoney {
   readonly payments: number
   readonly capturedMinor: number
@@ -1411,7 +1442,7 @@ export interface NightRead {
   readonly ended: boolean
   /** When staff ended it (`reservation_nights.closed_at`); null while it has not been ended. */
   readonly endedAt: Date | null
-  /** `night.view_full`: tips, the CSV and part 2's manager sections. */
+  /** `records.tips`: the tips, and the sections whose amounts hold them. */
   readonly full: boolean
   readonly fix: readonly NightFixRow[]
   readonly sent: {
@@ -1420,7 +1451,7 @@ export interface NightRead {
     readonly notAdded: SentOrderPage
   }
   /**
-   * Part 1's totals: no payments, no tips. The phone's funnel (#358, `night.view`) is in them; on a
+   * Part 1's totals: no payments, no tips. The phone's funnel (#358) is in them; on a
    * night closed before it was written each of its numbers is null, unknown and never 0.
    */
   readonly totals: Omit<
@@ -1434,7 +1465,7 @@ export interface NightRead {
   >
   readonly money: NightMoney | null
   /**
-   * The door's counts (D144 §3, #408), `night.view`: no money in them. Null when the venue does not
+   * The door's counts (D144 §3, #408): no money in them. Null when the venue does not
    * work reservations (no saved settings and nothing on this night).
    */
   readonly reservations: NightReservations | null
@@ -1447,16 +1478,16 @@ export interface NightReservations extends ReservationCounts {
   /**
    * The rest of the door (#360). A key is null where it is unknown: a night closed before it was
    * written, or a median with nothing to measure. `resPrepayMinor` names money, so it is null for a
-   * reader without `night.view_full`, as the tips are.
+   * reader without `records.tips`, as the tips are.
    */
   readonly door: {
     readonly [K in keyof ReservationDoor]: ReservationDoor[K] | null
   }
 }
 
-/** True when the actor may read the end of the night. */
-export function canReadNight(held: ReadonlySet<Permission>): boolean {
-  return held.has('night.view') || held.has('night.view_full')
+/** True when the reader may read the end of this night: an earlier one is a permission of its own. */
+export function readsNightOf(reader: Pick<Reader, 'may' | 'today'>, day: string): boolean {
+  return reader.may('records.night') && (day === reader.today || reader.may('records.past'))
 }
 
 /** The service day's totals: the closed day's, written once, else counted now. */
@@ -1513,7 +1544,7 @@ async function reservationsOfDay(
   return {
     ...counts,
     noShowRate: noShowRatePercent(counts),
-    // The prepayment's money is `night.view_full`'s, with the tips: the key never reaches a reader
+    // The prepayment's money is `records.tips`', with the tips: the key never reaches a reader
     // without it, whatever the stored or live source.
     door: {
       ...Object.fromEntries(RESERVATION_DOOR_KEYS.map((key) => [key, door[key]])),
@@ -1534,8 +1565,8 @@ export async function readNight(
     const opened = await open(tx, input)
     if (!opened.ok) return opened
     const { reader } = opened
-    if (!canReadNight(reader.held)) return { ok: false, code: 'permission_denied' } as const
     const day = dayOf(input.day, reader.today)
+    if (!readsNightOf(reader, day)) return { ok: false, code: 'permission_denied' } as const
     const today = day === reader.today
     const { venue } = reader
 
@@ -1549,7 +1580,7 @@ export async function readNight(
       venue.id,
       day,
       written,
-      reader.held.has('night.view_full'),
+      reader.may('records.tips'),
     )
     const sent = await sentOrderPage(tx, reader, {
       day,
@@ -1703,22 +1734,21 @@ export async function readNight(
         closedAt,
         ended: record?.closedAt != null,
         endedAt: record?.closedAt ?? null,
-        full: reader.held.has('night.view_full'),
+        full: reader.may('records.tips'),
         fix,
         sent: { counts: sent.counts, notAdded: sent },
         totals: part1,
         reservations,
-        money:
-          reader.held.has('money.follow_up') && reader.held.has('night.view_full')
-            ? {
-                payments: paymentCount,
-                capturedMinor,
-                tipMinor,
-                paymentsTipped,
-                paymentsUnconfirmed,
-                unconfirmedMinor,
-              }
-            : null,
+        money: reader.may('records.money')
+          ? {
+              payments: paymentCount,
+              capturedMinor,
+              tipMinor,
+              paymentsTipped,
+              paymentsUnconfirmed,
+              unconfirmedMinor,
+            }
+          : null,
       },
     } as const
   })
@@ -1813,12 +1843,12 @@ export interface ExportDays {
 
 /**
  * Which service days of `from`…`to` (both included) hold something to export (#87; plan
- * `2026-10-27-settings-alerts-export-plan.md` §B). Only a role that sees the Log and the whole end of
- * the night (`log.view` and `night.view_full`) may export; the screens' own readers then fill each
- * day. A day the venue no longer keeps simply has nothing: a wider range downloads what is held.
+ * `2026-10-27-settings-alerts-export-plan.md` §B), for whoever passed the check of `records.export`;
+ * the screens' own readers then fill each day. A day the venue no longer keeps simply has nothing: a wider range downloads what is held.
  */
 export async function readExportDays(
   pool: DbPool,
+  can: Can<'records.export'>,
   input: ReadInput & { readonly from: string; readonly to: string },
 ): Promise<
   | ({ readonly ok: true } & ExportDays)
@@ -1828,7 +1858,7 @@ export async function readExportDays(
     const opened = await open(tx, input)
     if (!opened.ok) return opened
     const { reader } = opened
-    if (!reader.held.has('log.view') || !reader.held.has('night.view_full')) {
+    if (!proves(can, 'records.export', { tenantId: input.tenantId, venueId: input.venueId })) {
       return { ok: false, code: 'permission_denied' } as const
     }
     const { from, to } = input

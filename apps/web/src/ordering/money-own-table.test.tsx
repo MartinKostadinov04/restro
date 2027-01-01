@@ -2,11 +2,13 @@
 // A card that paid and a close nobody confirmed (D202): what the shared tablet says before staff
 // answer that they close the bill themselves. The bill is on its payment table, or, where the
 // payment was the whole of it, still on the guests' own (D221).
+import { shippedRole } from '@restro/core'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ActionRow } from '@/server/tonight/view'
+import { canOf } from '@/service/tonight-asks'
 import { renderWithIntl } from '@/test-utils'
 
 import { ActionRowItem, type ActionRowView } from './action-rows'
@@ -28,16 +30,7 @@ const view: ActionRowView = {
   currency: 'EUR',
   device: true,
   provider: null,
-  can: {
-    openClose: true,
-    resume: true,
-    pause: true,
-    lift: true,
-    answer: true,
-    soldOut: true,
-    followUp: true,
-    endNight: true,
-  },
+  can: canOf(shippedRole('manager').permissions),
 }
 
 const row = (ownTable: boolean): ActionRow => ({
@@ -124,7 +117,7 @@ describe('a bill on the guests’ own table that was paid twice (D221)', () => {
       { locale },
     )
   }
-  const nobody = { device: false, can: { ...view.can, answer: false, followUp: false } }
+  const nobody = { device: false, can: { ...view.can, answerMoney: false } }
 
   it.each(['en', 'bg'] as const)('asks it with the wording owner’s words (%s)', async (locale) => {
     draw(locale)

@@ -82,6 +82,18 @@ export class CreateAssetError extends Error {
 export type CreatedAsset = Asset & { readonly created: boolean }
 
 /**
+ * Asks whether whoever brings a picture may store one, before its bytes go anywhere; throws what
+ * `createAsset` would. `createAsset` asks again when it writes the row.
+ */
+export async function askToStorePicture(
+  pool: DbPool,
+  authority: Authority<'edit'>,
+  actor: Actor,
+): Promise<void> {
+  await withTenantWrite(pool, authority.tenantId, (tx) => requirePictures(tx, authority, actor))
+}
+
+/**
  * Creates the row of a stored asset for one tenant (row-level security lets the app role insert
  * exactly this tenant's rows). Idempotent by id: calling it again with the same id and the same
  * content changes nothing and reports `created: false`; the same id with other content is an

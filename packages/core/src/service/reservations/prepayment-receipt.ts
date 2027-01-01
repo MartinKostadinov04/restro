@@ -257,6 +257,7 @@ export const PREPAYMENT_RECEIPT_COMMANDS = {
     schema: PrepaymentReceiptNumberSchema,
     origins: ['staff'],
     permission: 'alerts.answer',
+    asks: 'calls.receipt_number',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     handle: prepaymentReceiptNumber,

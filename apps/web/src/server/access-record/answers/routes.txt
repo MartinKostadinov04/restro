@@ -134,10 +134,8 @@ everybody | 404
 own sign-in | owner, admin, Restro's team, Restro's team as member, another organisation | 415 unsupported_type
 own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | 403 not_allowed
 own sign-in | left, Restro's team before entering, nobody | 401 unauthorized
-tablet, nobody named | marked | 403 own_sign_in
-tablet, nobody named | paired | 403 not_allowed
+tablet, nobody named | marked, paired | 403 own_sign_in
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | 403 own_sign_in
-paired tablet with a PIN | reservations.manage only | 403 not_allowed
 every module off | owner | 415 unsupported_type
 every module off | DJ, staff | 403 not_allowed
 every module off | marked | 403 own_sign_in

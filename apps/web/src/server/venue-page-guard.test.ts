@@ -3,6 +3,7 @@
 // each page calls it with its screen; this checks what the guard answers.
 import {
   MODULES_BEFORE_THE_SWITCH,
+  type PermissionKey,
   shippedRole,
   songsOffPath,
   VENUE_SCREENS,
@@ -84,6 +85,8 @@ interface Visitor {
   readonly device?: boolean
   /** The shared device is another venue's of the organisation, not this one's. */
   readonly deviceElsewhere?: boolean
+  /** What the shared device's role holds; unsaid, the role Restro ships. */
+  readonly tablet?: readonly PermissionKey[]
   /** On Restro's team, on its own sign-in. */
   readonly operator?: boolean
   /** What the person's role at this venue holds, in today's permissions; none without one. */
@@ -313,7 +316,7 @@ function factsOf(visitor: Visitor): ActorFacts {
             id: 'sd_1',
             venueId: visitor.deviceElsewhere === true ? OTHER_VENUE : VENUE,
             name: 'Bar tablet',
-            keys: [],
+            keys: visitor.tablet ?? shippedRole('shared_tablet').permissions,
             person: null,
           }
         : null,
@@ -384,6 +387,40 @@ describe('venuePageGuard: every venue address × every visitor', () => {
     })
   }
 
+  // A tablet's role is the club's to choose (D212): a "DJ booth" holds the song permissions alone.
+  describe.each([true, false])(
+    'a shared device with only song permissions, Ordering on: %s',
+    (ordering) => {
+      beforeEach(() => {
+        visit({
+          role: 'owner',
+          device: true,
+          reservations: false,
+          tablet: ['songs.see', 'songs.play'],
+          modules: { ordering, song_requests: true },
+        })
+        vi.mocked(readSongAccess).mockResolvedValue({ ok: true } as unknown as Awaited<
+          ReturnType<typeof readSongAccess>
+        >)
+      })
+
+      it('opens the DJ’s screen, and no other', async () => {
+        expect(await answerOf('songs')).toBe('open')
+        for (const screen of VENUE_SCREENS.filter((one) => one !== 'songs')) {
+          const off = !ordering && ['tonight', 'ordering-settings'].includes(screen)
+          expect(await answerOf(screen), screen).toBe(
+            off ? '404' : `redirect ${venuePath(VENUE, 'songs')}`,
+          )
+        }
+      })
+
+      it('lands on it from the venue’s own address', async () => {
+        // `/venues/<id>` asks the Studio's guard.
+        expect(await answerOf('studio')).toBe(`redirect ${venuePath(VENUE, 'songs')}`)
+      })
+    },
+  )
+
   it('reads nothing of the venue for another organisation: the 404 comes first', async () => {
     visit(VISITORS['other tenant'])
     await answerOf('settings')
@@ -401,6 +438,7 @@ describe('venuePageGuard: every venue address × every visitor', () => {
       menu: true,
       design: true,
       tables: true,
+      tonight: true,
       staffOnly: false,
       reservations: true,
       songs: false,
@@ -442,6 +480,7 @@ describe('venueScreenAnswer: an off module (D155)', () => {
     menu: true,
     design: true,
     tables: true,
+    tonight: true,
     staffOnly: false,
     reservations: true,
     songs: false,
@@ -518,6 +557,7 @@ describe('venueScreenAnswer: a staff-only sign-in (D157)', () => {
     menu: true,
     design: true,
     tables: true,
+    tonight: true,
     staffOnly: true,
     reservations: true,
     songs: false,
@@ -577,6 +617,7 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
     menu: true,
     design: true,
     tables: true,
+    tonight: true,
     staffOnly: false,
     reservations: true,
     songs: true,
@@ -682,7 +723,7 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
 
   it('never makes an owner, an admin or Restro’s team a DJ-only sign-in (#1243)', async () => {
     // Restro's team may hold a DJ's role at the venue as well: its own reach stays.
-    visit({ role: 'member', held: ['songs.queue'], reservations: false })
+    visit({ role: 'member', operator: true, held: ['songs.queue'], reservations: false })
     vi.mocked(readSongAccess).mockResolvedValue({
       ok: true,
       access: { permissions: ['songs.queue'] },
@@ -693,6 +734,59 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
       const viewer = await venueViewerOf(person, { id: VENUE, settings }, null, true)
       expect(viewer).toMatchObject({ songs: song_requests, songsOnly: false })
       expect(opensVenueScreen('tonight', viewer)).toBe(true)
+    }
+  })
+})
+
+describe('the venue’s own address, over every mix of what a role sees and of the modules', () => {
+  const both = [false, true] as const
+  const mixes = both.flatMap((sharedDevice) =>
+    both.flatMap((venueRole) =>
+      (['office', 'staff', 'songs'] as const).flatMap((reach) =>
+        both.flatMap((menu) =>
+          both.flatMap((design) =>
+            both.flatMap((tables) =>
+              both.flatMap((tonight) =>
+                both.flatMap((reservations) =>
+                  both.flatMap((songs) =>
+                    both.flatMap((ordering) =>
+                      both.flatMap((reservationsOn) =>
+                        both.map(
+                          (song_requests): VenueViewer => ({
+                            sharedDevice,
+                            venueRole,
+                            staffOnly: reach === 'staff',
+                            songsOnly: reach === 'songs',
+                            menu,
+                            design,
+                            tables,
+                            tonight,
+                            reservations,
+                            songs,
+                            modules: { ordering, reservations: reservationsOn, song_requests },
+                          }),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  )
+
+  it('opens a screen for whoever opens one, and never a 404', () => {
+    expect(mixes).toHaveLength(2 * 2 * 3 * 2 ** 9)
+    for (const viewer of mixes) {
+      const opened = venueScreensOf(viewer)
+      if (opened.length === 0) continue
+      const answer = venueScreenAnswer('studio', viewer)
+      const lands =
+        answer.kind === 'redirect' ? answer.to : answer.kind === 'open' ? 'studio' : null
+      expect(opened, JSON.stringify(viewer)).toContain(lands)
     }
   })
 })
@@ -719,6 +813,7 @@ describe('venueScreensOf: what the sidebar lists is what the guard opens', () =>
                     menu: true,
                     design: true,
                     tables: true,
+                    tonight: true,
                     staffOnly,
                     reservations,
                     songs,
@@ -933,6 +1028,7 @@ describe('opensScreenAt: one screen’s answer reads only that screen’s facts 
                     menu: true,
                     design: true,
                     tables: true,
+                    tonight: true,
                     staffOnly,
                     reservations: false,
                     songs: false,
@@ -1021,6 +1117,7 @@ describe('mayWatchPublisherAt: who the venue header’s publish read answers (#1
       menu: true,
       design: true,
       tables: true,
+      tonight: true,
       staffOnly: false,
       reservations: true,
       songs: false,
@@ -1213,6 +1310,7 @@ describe('opensNothingAt: a role here and no screen (#1305)', () => {
     menu: true,
     design: true,
     tables: true,
+    tonight: true,
     staffOnly: true,
     reservations: true,
     songs: false,

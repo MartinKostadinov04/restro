@@ -92,12 +92,12 @@ function actionQuestions(): Question[] {
       ...(BEHIND_PREPAYMENTS.has(entry.action) ? { takesPrepayments: true as const } : {}),
       ...(entry.needsNoOpenPayment === true ? { needsNoOpenPayment: true as const } : {}),
       call: async (person) =>
-        // A payment's evidence is read by PIN: each person types their own.
+        // A payment's evidence is read by PIN at a tablet: each person types their own.
         entry.action === 'paymentEvidenceAction'
           ? paymentEvidenceAction({
               venueId: person.world.venues[0].id,
               paymentId: person.world.venues[0].payment,
-              pin: person.pin,
+              ...(person.way.includes('tablet') ? { pin: person.pin } : {}),
             })
           : entry.call(person.world, person.world),
     }

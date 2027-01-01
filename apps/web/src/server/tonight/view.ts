@@ -15,7 +15,6 @@ import {
   tableNight,
 } from '@restro/core'
 import {
-  holdsStaffRightsOnly,
   type PayingProblem,
   type PaymentSong,
   PREPAYMENT_WARN_BEFORE_MS,
@@ -23,6 +22,7 @@ import {
 } from '@restro/core/service'
 
 import { providerDisplayName } from '@/connectors/notices'
+import { type Can, canOf } from '@/service/tonight-asks'
 
 import { type LookView, looksView } from '../paying-flag'
 import { type WhoView, whoView } from './who'
@@ -447,21 +447,6 @@ export interface PauseBanner {
   readonly cause: PauseCause | null
 }
 
-/** What the signed-in actor may do here: the screen draws no control the server would refuse. */
-export interface Can {
-  readonly openClose: boolean
-  readonly resume: boolean
-  readonly pause: boolean
-  readonly lift: boolean
-  readonly answer: boolean
-  /** `sold_out`: marks an item sold out for the night, or puts it back on sale (D147, #437). */
-  readonly soldOut: boolean
-  /** `money.follow_up`: answers the payment questions and the owners' money alerts (#115). */
-  readonly followUp: boolean
-  /** `reservations.end_night`: ends the night before its closing hour (#332). */
-  readonly endNight: boolean
-}
-
 /** Phone ordering tonight where it is not running: when it starts, or that it does not (S4). */
 export type PhoneOrders =
   | { readonly state: 'later'; readonly at: string }
@@ -488,10 +473,11 @@ export interface TonightView {
   /** Restro's admin team, on their own session: a Restro pause has their button (D120). */
   readonly operator: boolean
   /**
-   * A staff-only account on a browser that is not shared yet, holding the `night.view` the command
-   * asks for: "Make this the bar tablet" is offered (RR-O35). The command checks it all again.
+   * An account the command takes, on a browser that is not shared yet: "Make this the bar tablet"
+   * is offered (RR-O35). The command checks it all again.
    */
   readonly barTablet: boolean
+  /** What the signed-in actor may do here: the screen draws no control the server would refuse. */
   readonly can: Can
   /**
    * Tonight's end, once it has run (#332): when (`HH:mm` in the venue's zone) and whether an admin
@@ -521,7 +507,7 @@ export interface TonightView {
    */
   readonly paying: {
     readonly state: PayingProblem | 'setup'
-    /** The person holds `settings.connect_payments`: "Reconnect" is offered. */
+    /** The person holds `account.connect`: "Reconnect" is offered. */
     readonly canReconnect: boolean
     /** For `setup`: the first Paying setup check still open (RR-O1); absent otherwise. */
     readonly missing?: PayingMissing
@@ -710,17 +696,8 @@ export function buildTonightView(input: {
   })
   const clock = (value: Date | string | null) =>
     value === null ? null : hours.format(new Date(value))
-  const held = new Set<string>(tonight.permissions)
-  const can: Can = {
-    openClose: held.has('tables.open_close'),
-    resume: held.has('tables.resume'),
-    pause: held.has('ordering.pause'),
-    lift: held.has('ordering.lift'),
-    answer: held.has('alerts.answer'),
-    soldOut: held.has('sold_out'),
-    followUp: held.has('money.follow_up'),
-    endNight: held.has('reservations.end_night'),
-  }
+  const can = canOf(tonight.keys)
+  const connects = tonight.keys.includes('account.connect')
   const labelOf = new Map(tonight.tables.map((table) => [table.id, table.label]))
   const numberedOf = new Set(
     tonight.tables.filter((table) => table.numbered).map((table) => table.id),
@@ -1191,11 +1168,7 @@ export function buildTonightView(input: {
     device: tonight.device,
     asks: tonight.device && input.remembered !== true,
     operator: input.operator === true && !tonight.device,
-    barTablet:
-      !tonight.device &&
-      input.operator !== true &&
-      held.has('night.view') &&
-      holdsStaffRightsOnly(held),
+    barTablet: !tonight.device && input.operator !== true && tonight.mayBecomeTablet,
     can,
     nightEnd: ended === null ? null : { at: clock(ended.at) ?? '', early: ended.early },
     phoneOrders: phoneOrdersOf(input.clock, input.now),
@@ -1215,10 +1188,10 @@ export function buildTonightView(input: {
       restro.length > 0
         ? null
         : tonight.paying !== null
-          ? { state: tonight.paying, canReconnect: held.has('settings.connect_payments') }
+          ? { state: tonight.paying, canReconnect: connects }
           : // Paying is not on yet because a setup check is open: only the person who finishes the
             // setup is told, in one line (RR-O1).
-            tonight.payingSetup !== null && held.has('settings.connect_payments')
+            tonight.payingSetup !== null && connects
             ? { state: 'setup', canReconnect: true, missing: tonight.payingSetup }
             : null,
     rows,

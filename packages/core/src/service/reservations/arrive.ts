@@ -331,7 +331,7 @@ export type TableWorkResult =
  * would be. A table that cannot be opened at all refuses the arrival rather than seating a party
  * whose first order would have nowhere to land.
  *
- * A role without `tables.open_close` seats the party all the same and leaves the codes shut
+ * A role without `tonight.table_open` seats the party all the same and leaves the codes shut
  * (`notAllowed`), which the screen says in one line (#329): the hostess's work is saying where
  * people sit, and the table is somebody else's tap. Such a role cannot answer "new guests" with a
  * write it may not make, so that answer is refused.
@@ -357,7 +357,8 @@ export async function openPartyTables(
       return { ok: false, code: 'table_not_openable', details: { tableId, reason: refusal } }
     }
   }
-  const mayOpenClose = stx.permissions.has('tables.open_close')
+  // Also where Ordering is off: an arrival opens the party's tables there too.
+  const mayOpenClose = stx.inRole('tonight.table_open')
   // The order rows are claimed before they are read, so a bag cannot change between the question
   // and the renewal that would throw it away (#419).
   if (mayOpenClose) await preClaimTableWork(stx, sorted)
@@ -420,7 +421,7 @@ export async function openPartyTables(
  *
  * A sitting with a payment on the way is **waited for**, not ended: `payment_in_flight`, the same
  * check the closing hour makes (`sittingsWithOpenPayment`, D122), because ending it would kill a
- * card form or lose the route of a held payment. A role without `tables.open_close` frees the
+ * card form or lose the route of a held payment. A role without `tonight.table_open` frees the
  * spots and leaves the codes open, which the screen says in the same line as the arrival's.
  */
 export async function closePartyTables(
@@ -448,7 +449,7 @@ export async function closePartyTables(
       details: { tableId: waiting[0], sittingId: waiting[1].id },
     }
   }
-  if (!stx.permissions.has('tables.open_close')) {
+  if (!stx.inRole('tonight.table_open')) {
     return {
       ok: true,
       work: { ...noWork, kept: open.map(([tableId]) => tableId), notAllowed: true },

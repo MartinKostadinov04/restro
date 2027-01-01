@@ -68,6 +68,7 @@ export function receiptBrought() {
     schema: ReceiptSchema('receipt.brought'),
     origins: ['staff'],
     permission: 'alerts.answer',
+    asks: 'calls.receipt',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     undoable: { kinds: ['receipt.brought'] },
@@ -85,6 +86,7 @@ export function receiptUnbrought() {
     schema: ReceiptSchema('receipt.unbrought').extend({ undo: UndoTokenSchema.optional() }),
     origins: ['staff'],
     permission: 'alerts.answer',
+    asks: 'calls.receipt',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     undoStale: (stx, command, entry) =>

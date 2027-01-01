@@ -6,11 +6,11 @@
 // (#261). A refund the provider says failed marks its row "didn't go through". The storno is the
 // venue's own work at the till, so
 // "Storno done" (`payment.storno_done`) only records who said it was made and when; Restro never
-// checks the POS for it. Both commands are `money.follow_up`: a manager's PIN on the shared tablet,
-// one tap on a manager's own session.
+// checks the POS for it. It asks for `payments.storno`, as its Undo does: a PIN on the
+// shared tablet, one tap on a person's own session.
 //
 // A refund that did not go through after its storno, or that a person recorded as not made (#1290),
-// stays on Tonight for three days. "Got it" (`payment.refund_failed_seen`, same right) clears it
+// stays on Tonight for three days. "Got it" (`payment.refund_failed_seen`, same permission) clears it
 // earlier: the Log is the whole record, the reads leave out a refund whose newest such entry says
 // `seen`, the Undo writes `open`, and a new answer makes it news again (`failedRefundSeen`).
 //
@@ -991,7 +991,7 @@ async function markStorno(
 }
 
 /**
- * `payment.storno_done`: a manager or owner says the storno of a refund was made at the till. It
+ * `payment.storno_done`: a person whose role includes it says the storno of a refund was made at the till. It
  * saves at once; Tonight offers an Undo for 8 seconds. A second answer is refused `storno_answered`,
  * and a refund that did not go through `refund_failed`. Restro never checks the POS (rule 7).
  */
@@ -1000,6 +1000,7 @@ export function paymentStornoDone() {
     schema: StornoSchema('payment.storno_done'),
     origins: ['staff'],
     permission: 'money.follow_up',
+    asks: 'payments.storno',
     idempotency: 'by_nature',
     undoable: { kinds: ['payment.storno'] },
     handle: (stx, command) => markStorno(stx, command, true),
@@ -1017,6 +1018,7 @@ export function paymentStornoUndo() {
     schema: StornoSchema('payment.storno_undo').extend({ undo: UndoTokenSchema }),
     origins: ['staff'],
     permission: 'money.follow_up',
+    asks: 'payments.storno',
     idempotency: 'by_nature',
     undoStale: (stx, command, entry) =>
       changedSince(
@@ -1102,6 +1104,7 @@ export function paymentRefundFailedSeen() {
     schema: FailedSeenSchema('payment.refund_failed_seen'),
     origins: ['staff'],
     permission: 'money.follow_up',
+    asks: 'payments.storno',
     idempotency: 'by_nature',
     undoable: { kinds: ['payment.refund_failed_seen'] },
     handle: (stx, command) => markFailedSeen(stx, command, true),
@@ -1118,6 +1121,7 @@ export function paymentRefundFailedSeenUndo() {
     schema: FailedSeenSchema('payment.refund_failed_seen_undo').extend({ undo: UndoTokenSchema }),
     origins: ['staff'],
     permission: 'money.follow_up',
+    asks: 'payments.storno',
     idempotency: 'by_nature',
     undoStale: (stx, command, entry) =>
       changedSince(

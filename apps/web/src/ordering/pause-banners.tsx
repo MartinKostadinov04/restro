@@ -17,6 +17,7 @@ import {
 } from '@/server/tonight/actions'
 import type { PauseBanner, TonightView } from '@/server/tonight/view'
 import { PayingFlag } from '@/service/paying-flag'
+import { offered, pinFor } from '@/service/tonight-asks'
 
 import { useTonightRun, wroteSomething } from './run'
 
@@ -25,8 +26,8 @@ function StaffBanner({ banner, view }: { banner: PauseBanner; view: TonightView 
   const { run, busy } = useTonightRun()
   const scope = banner.barName ?? t('p_all')
   const who = banner.restroTeam ? t('b_who_restro_team') : (banner.who ?? t('who_t'))
-  // On a shared device the manager's PIN decides; on a personal session the role does.
-  const mayLift = view.device || view.can.lift
+  // On a shared device the PIN decides; on a personal session the role does.
+  const mayLift = offered(view, 'lift')
   return (
     <div
       role="status"
@@ -48,7 +49,7 @@ function StaffBanner({ banner, view }: { banner: PauseBanner; view: TonightView 
             run({
               id: `lift:${banner.id}`,
               ...(view.device
-                ? { pin: { level: 'manager' as const, title: t('lift'), body: t('lift_b') } }
+                ? { pin: { level: pinFor('lift'), title: t('lift'), body: t('lift_b') } }
                 : {}),
               act: (pin) => liftOrderingAction({ venueId: view.venueId, pauseId: banner.id, pin }),
               done: t('lift_toast'),

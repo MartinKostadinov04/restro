@@ -1846,6 +1846,7 @@ export function paymentAnswer() {
     }),
     origins: ['staff'],
     permission: 'money.follow_up',
+    asks: 'payments.answer',
     idempotency: 'by_nature',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {

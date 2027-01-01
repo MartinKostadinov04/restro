@@ -2,10 +2,9 @@
 
 // The money rows of "Needs you" (#115; paying plan `docs/deliverables/2026-10-29-tonight-paying-plan.md`):
 // a payment question (two answers at equal weight, both outline), the alerts that only need
-// acknowledging (one outline button), and who sees and answers what. A shared device asks a
-// manager's PIN for money and the person's own for a payment's items and stopped payments; a personal
-// phone taps once with the right and sees no button without it, only the line "A manager or owner
-// answers this." for a payment question (never a disabled button). The PIN sheet names the
+// acknowledging (one outline button), and who sees and answers what. A shared device asks a PIN of
+// somebody whose role includes the answer; a personal phone taps once with the permission and sees
+// no button without it, only the line `m_who` for a payment question (never a disabled button). The PIN sheet names the
 // consequence and is the confirmation: no Undo for an answer that moves money.
 import { venuePath } from '@restro/core'
 import { CreditCardIcon, PackageSearchIcon, TriangleAlertIcon, WalletCardsIcon } from 'lucide-react'
@@ -20,6 +19,7 @@ import type { ActionRow, MoneyRow, RowKind, TonightView } from '@/server/tonight
 
 import { useDateText } from '@/service/day-picker'
 import { useMoney } from '@/service/money'
+import { offered, pinFor } from '@/service/tonight-asks'
 import { useTonightRun } from './run'
 
 /** What a money row needs of the screen: the same on the end-of-night page. */
@@ -158,17 +158,20 @@ const PAID_TWICE = {
   toast: 'm_paid_twice_toast',
 } as const
 
-/** The acknowledgement each single-button money row has. */
+/**
+ * The acknowledgement each single-button money row has. `money`: the alert behind it is for whoever
+ * sees the payments to do, and core lets nobody else mark it done (`alertPermission`).
+ */
 const ACK = {
-  stuck: { label: 'ms_ok', toast: 'ms_toast', pin: 'own' },
+  stuck: { label: 'ms_ok', toast: 'ms_toast', money: false },
   // Items left by a payment nobody knows the end of (D213): the answer says only that the payment
   // table is cleared, never that the items may be paid again.
-  stuck_unknown: { label: 'ms_unk_ok', toast: 'ms_unk_toast', pin: 'own' },
-  stopped: { label: 'mc_ok', toast: 'mc_toast', pin: 'own' },
-  empty_bill: { label: 'mb_ok', toast: 'mb_toast', pin: 'own' },
-  capture_failed: { label: 'mf_ok', toast: 'mf_toast', pin: 'manager' },
-  hold_expired: { label: 'mf_ok', toast: 'mf_toast', pin: 'manager' },
-  release_refused: { label: 'mf_ok', toast: 'mf_toast', pin: 'manager' },
+  stuck_unknown: { label: 'ms_unk_ok', toast: 'ms_unk_toast', money: false },
+  stopped: { label: 'mc_ok', toast: 'mc_toast', money: false },
+  empty_bill: { label: 'mb_ok', toast: 'mb_toast', money: false },
+  capture_failed: { label: 'mf_ok', toast: 'mf_toast', money: true },
+  hold_expired: { label: 'mf_ok', toast: 'mf_toast', money: true },
+  release_refused: { label: 'mf_ok', toast: 'mf_toast', money: true },
 } as const
 
 /** What a money row draws beside the shared row frame: its title, its body and its answer. */
@@ -198,8 +201,7 @@ export function useMoneyRowParts(
       // Answered: only the refund is left. Its whole amount is said to who answers such a question
       // and has no tip left out of the amount above; anyone else gets the line that names none.
       const whole =
-        (view.can.followUp || view.device) &&
-        (m.chargeMinor === null || m.chargeMinor === m.amountMinor)
+        offered(view, 'answerMoney') && (m.chargeMinor === null || m.chargeMinor === m.amountMinor)
       return {
         title,
         body: (
@@ -223,7 +225,7 @@ export function useMoneyRowParts(
     const left = money(m.toCollectMinor ?? 0, view.currency)
     const own = m.question === 'paid' && !part && m.ownTable === true
     const words = QUESTION_WORDS[part ? 'part' : own ? 'paid_own' : (m.question ?? 'close')]
-    // The table first: a manager must know which one the question is about.
+    // The table first: whoever answers must know which one the question is about.
     const meta = [
       name,
       m.question === 'till' && m.reference !== null ? t('m_pf_meta', { ref: m.reference }) : null,
@@ -254,9 +256,9 @@ export function useMoneyRowParts(
         ) : null}
       </div>
     )
-    // Only a manager or owner answers: with the right on a personal phone, one tap; on the shared
-    // tablet behind a manager's PIN; a waiter's own phone sees the question and who answers it.
-    if (!view.can.followUp && !view.device) {
+    // With the permission on a personal phone, one tap; on the shared tablet behind a PIN; anybody
+    // else's phone shows the question and who answers it.
+    if (!offered(view, 'answerMoney')) {
       return {
         title,
         body: (
@@ -282,7 +284,7 @@ export function useMoneyRowParts(
         ...(view.device
           ? {
               pin: {
-                level: 'manager' as const,
+                level: pinFor('answerMoney'),
                 title: t(said.label, { source: view.source }),
                 body: t(said.body, {
                   amt: charge,
@@ -394,7 +396,8 @@ export function useMoneyRowParts(
   )
   const mayAck =
     m.alertId !== '' &&
-    (ack.pin === 'own' ? view.can.answer || view.device : view.can.followUp || view.device)
+    offered(view, 'alertDone') &&
+    (!ack.money || view.can.moneyTodo || view.device)
   // A booking's row opens its night's reservations, as the 48-hour warning's does (#583).
   const open =
     booking === undefined ? null : (
@@ -421,7 +424,7 @@ export function useMoneyRowParts(
               ...(view.device
                 ? {
                     pin: {
-                      level: ack.pin,
+                      level: ack.money ? pinFor('alertDone', 'moneyTodo') : pinFor('alertDone'),
                       title: t(ack.label),
                       body: description,
                       // A money alert's answer is confirmed on the sheet, remembered person or not.

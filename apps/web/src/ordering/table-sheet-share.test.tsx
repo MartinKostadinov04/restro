@@ -2,11 +2,13 @@
 // A table sharing its bill (#545; D160 §3, decision log 2.16): the sheet reads what is held of how
 // much and the time left, never who; one button, "Cancel sharing", behind a dialog that names the
 // consequence; a role that may not open and close tables reads the line and has no button.
+import { shippedRole } from '@restro/core'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { TableTile, TonightView } from '@/server/tonight/view'
+import { canOf } from '@/service/tonight-asks'
 import { renderWithIntl } from '@/test-utils'
 
 import { TonightPanel } from './tonight-panel'
@@ -48,7 +50,7 @@ const tile = (id: string, label: string, share?: TableTile['share']): TableTile 
   ...(share === undefined ? {} : { share }),
 })
 
-function open(share: TableTile['share'], openClose = true) {
+function open(share: TableTile['share'], cancelShare = true) {
   renderWithIntl(
     <TonightPanel
       mark={null}
@@ -61,7 +63,7 @@ function open(share: TableTile['share'], openClose = true) {
           device: false,
           asks: false,
           operator: false,
-          can: { openClose, resume: true, pause: true, lift: true, answer: true },
+          can: { ...canOf(shippedRole('manager').permissions), cancelShare },
           nightEnd: null,
           phoneOrders: null,
           canOrderCount: 0,
@@ -169,7 +171,7 @@ describe('a table sharing its bill (#545)', () => {
     expect(cancel).not.toHaveBeenCalled()
   })
 
-  it('shows the line but no button to a role that may not open and close tables', async () => {
+  it('shows the line but no button to a role that may not cancel a shared bill', async () => {
     open(gathering, false)
     await sheetOf()
     expect(screen.getByTestId('sh-share')).toBeTruthy()

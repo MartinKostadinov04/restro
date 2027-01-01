@@ -79,6 +79,12 @@ export const TABLET_PERMISSIONS = [
   'calls.receipt',
   'calls.receipt_number',
   'calls.push',
+  // What is waiting about money, seen and not answered, and the end of the night with its payments
+  // and no tips: the tablet showed them before the list said so.
+  'payments.todo_see',
+  'payments.see',
+  'records.night',
+  'records.past',
   'bookings.see',
   'bookings.arrive',
   'bookings.no_show',

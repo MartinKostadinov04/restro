@@ -295,6 +295,7 @@ export async function executeCommand(
             : undefined
       const keys = every ?? any
       let may: ServiceTx['may'] = () => false
+      let inRole: ServiceTx['inRole'] = () => false
       let permitted: boolean
       /** Their roles have it, and only the sign-in is too old: the one thing they can put right. */
       let signInAgain = false
@@ -316,6 +317,7 @@ export async function executeCommand(
             : { movable: { venueId: venue.id, action: reservationAction, keys } }),
         })
         may = (key) => access.holds(key, { venueId: venue.id })
+        inRole = (key) => access.inRole(key, { venueId: venue.id })
         const holds = (key: PermissionKey) =>
           access.holds(key, { venueId: venue.id } as Where<PermissionKey>)
         permitted =
@@ -396,6 +398,7 @@ export async function executeCommand(
         signedInAt: context.signedInAt,
         permissions: grants.permissions,
         may,
+        inRole,
         proof: (key) =>
           proofOfCommand(
             proves,

@@ -1,8 +1,10 @@
 // The Tonight view builder (#85): the order of "Needs you" (plan §4), a table's tile (plan §5), the
 // pause banners (plan §3, §12 B) and the out-of-stock notice (plan §12 A), from a reading of Tonight.
-import type { ServiceClock, ServiceHours } from '@restro/core'
+import { type ServiceClock, type ServiceHours, shippedRole, type VenueKey } from '@restro/core'
 import type { PrepaymentReceiptTodo, Tonight } from '@restro/core/service'
 import { describe, expect, it } from 'vitest'
+
+import { canOf } from '@/service/tonight-asks'
 
 import { buildTonightView, ROW_RANK } from './view'
 
@@ -52,10 +54,14 @@ const table = (n: number, barId: string | null, open: boolean) => ({
   }[],
 })
 
+/** What the Staff role Restro ships holds at a venue. */
+const STAFF = shippedRole('staff').permissions as readonly VenueKey[]
+
 function tonight(overrides: Partial<Tonight> = {}): Tonight {
   return {
     serviceDate: '2026-10-27',
-    permissions: ['tables.open_close', 'tables.resume', 'ordering.pause', 'alerts.answer'],
+    keys: STAFF,
+    mayBecomeTablet: false,
     device: false,
     bars: [
       { id: BAR1, name: 'Main bar' },
@@ -111,7 +117,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
           id: 'al_1',
           kind: 'order_unconfirmed',
           subjectId: 'so_1',
-          permission: 'alerts.answer',
+          permission: 'calls.see' as const,
           raisedAt: new Date('2026-10-27T21:20:00Z'),
           serviceDate: '2026-10-27',
           details: {
@@ -592,7 +598,7 @@ describe('a late landing Restro found (#135)', () => {
           id: 'al_1',
           kind: 'order_unconfirmed',
           subjectId: 'so_1',
-          permission: 'alerts.answer',
+          permission: 'calls.see' as const,
           raisedAt: new Date('2026-10-27T21:20:00Z'),
           serviceDate: '2026-10-27',
           details: { reference: 'K7F2', sentOrderId: 'so_1', tableId: 'tb_000000000000000000001' },
@@ -769,7 +775,7 @@ describe('the out-of-stock notice', () => {
     id: `al_stock${n}`,
     kind: 'item_out_of_stock',
     subjectId: `nd_${n}`,
-    permission: 'alerts.answer',
+    permission: 'calls.see' as const,
     raisedAt: new Date(`2026-10-27T21:0${n}:00Z`),
     serviceDate: '2026-10-27',
     details: { itemId: `nd_${n}`, name },
@@ -788,18 +794,14 @@ describe('the out-of-stock notice', () => {
 
 describe('what the actor may do', () => {
   it('follows the permissions and says whether it is a shared device', () => {
-    const v = view(tonight({ permissions: ['alerts.answer'], device: true }))
+    const keys = ['calls.answer', 'payments.todo_see'] as const
+    const v = view(tonight({ keys, device: true }))
     expect(v.device).toBe(true)
-    expect(v.can).toEqual({
-      openClose: false,
-      resume: false,
-      pause: false,
-      lift: false,
-      answer: true,
-      followUp: false,
-      endNight: false,
-      soldOut: false,
-    })
+    expect(v.can).toEqual(canOf(keys))
+    expect(Object.entries(v.can).flatMap(([name, yes]) => (yes ? [name] : []))).toEqual([
+      'answerCall',
+      'moneyTodo',
+    ])
   })
 })
 
@@ -880,7 +882,7 @@ describe('the till to-do of a prepayment’s receipt (#585)', () => {
 
 describe('the night’s end (#332)', () => {
   it('says nothing while the night is going on', () => {
-    const v = view(tonight({ permissions: ['reservations.end_night'] }))
+    const v = view(tonight({ keys: ['bookings.end_night'] }))
     expect(v.can.endNight).toBe(true)
     expect(v.nightEnd).toBeNull()
     expect(v.rows.filter((row) => row.kind === 'night_end')).toEqual([])
@@ -1085,7 +1087,8 @@ describe('the money rows of "Needs you" (#115)', () => {
     id,
     kind,
     subjectId: `py_${id}`,
-    permission: kind === 'payment_stranded' ? 'alerts.answer' : 'money.follow_up',
+    permission:
+      kind === 'payment_stranded' ? ('calls.see' as const) : ('payments.todo_see' as const),
     raisedAt: new Date('2026-10-27T21:00:00Z'),
     serviceDate: '2026-10-27',
     details: {
@@ -1109,7 +1112,7 @@ describe('the money rows of "Needs you" (#115)', () => {
             id: 'al_check',
             kind: 'order_unconfirmed',
             subjectId: 'so_1',
-            permission: 'alerts.answer',
+            permission: 'calls.see' as const,
             raisedAt: new Date('2026-10-27T21:20:00Z'),
             serviceDate: '2026-10-27',
             details: { reference: 'K7F2', sentOrderId: 'so_1', tableId: TABLE },
@@ -1225,7 +1228,7 @@ describe('the money rows of "Needs you" (#115)', () => {
             id: 'al_check',
             kind: 'order_unconfirmed',
             subjectId: 'so_1',
-            permission: 'alerts.answer',
+            permission: 'calls.see' as const,
             raisedAt: new Date('2026-10-27T21:20:00Z'),
             serviceDate: '2026-10-27',
             details: { reference: 'K7F2', sentOrderId: 'so_1', tableId: TABLE },
@@ -1329,21 +1332,19 @@ describe('the money rows of "Needs you" (#115)', () => {
   it('reads whether the role answers payments', () => {
     const v = view(
       tonight({
-        permissions: ['alerts.answer', 'money.follow_up', 'settings.connect_payments'],
+        keys: ['payments.todo_see', 'payments.answer'],
         alerts: [payAlert('al_a', 'payment_unconfirmed')],
       }),
     )
-    expect(v.can.followUp).toBe(true)
+    expect(v.can).toMatchObject({ answerMoney: true, storno: false })
   })
 })
 
 describe('the paying banner (#115)', () => {
   it('shows for every role, with Reconnect only for who may connect payments', () => {
-    const owner = view(
-      tonight({ paying: 'lost', permissions: ['alerts.answer', 'settings.connect_payments'] }),
-    )
+    const owner = view(tonight({ paying: 'lost', keys: [...STAFF, 'account.connect'] }))
     expect(owner.paying).toEqual({ state: 'lost', canReconnect: true })
-    const waiter = view(tonight({ paying: 'lost', permissions: ['alerts.answer'] }))
+    const waiter = view(tonight({ paying: 'lost', keys: STAFF }))
     expect(waiter.paying).toEqual({ state: 'lost', canReconnect: false })
     expect(view(tonight({ paying: 'paused' })).paying?.state).toBe('paused')
     expect(view(tonight({ paying: 'restricted' })).paying?.state).toBe('restricted')
@@ -1357,7 +1358,7 @@ describe('the paying banner (#115)', () => {
     const owner = view(
       tonight({
         payingSetup: 'paymentTables',
-        permissions: ['alerts.answer', 'settings.connect_payments'],
+        keys: [...STAFF, 'account.connect'],
       }),
     )
     expect(owner.paying).toEqual({ state: 'setup', canReconnect: true, missing: 'paymentTables' })
@@ -1368,7 +1369,7 @@ describe('the paying banner (#115)', () => {
       tonight({
         paying: 'lost',
         payingSetup: 'paymentTables',
-        permissions: ['settings.connect_payments'],
+        keys: ['account.connect'],
       }),
     )
     expect(lost.paying?.state).toBe('lost')
@@ -1399,35 +1400,15 @@ describe('the paying banner (#115)', () => {
 })
 
 describe('"Make this the bar tablet" (RR-O35)', () => {
-  const STAFF = [
-    'tables.open_close',
-    'tables.resume',
-    'ordering.pause',
-    'alerts.answer',
-    'night.view',
-  ]
-
-  it('is offered to a staff-only account on a browser that is not shared yet', () => {
-    expect(view(tonight({ permissions: STAFF as Tonight['permissions'] })).barTablet).toBe(true)
-  })
-
-  it.each([
-    ['a manager', [...STAFF, 'ordering.lift', 'night.view_full']],
-    ['an owner or admin', [...STAFF, 'settings.roles', 'settings.guards']],
-    ['staff without the end of night', STAFF.filter((key) => key !== 'night.view')],
-    ['no role here', []],
-  ])('is not offered to %s', (_label, permissions) => {
-    expect(view(tonight({ permissions: permissions as Tonight['permissions'] })).barTablet).toBe(
-      false,
-    )
+  it('is offered to whoever core says may make their browser one, and to nobody else', () => {
+    expect(view(tonight({ mayBecomeTablet: true })).barTablet).toBe(true)
+    expect(view(tonight({ mayBecomeTablet: false })).barTablet).toBe(false)
   })
 
   it('is not offered on a shared device, nor to Restro’s admin team', () => {
-    expect(
-      view(tonight({ permissions: STAFF as Tonight['permissions'], device: true })).barTablet,
-    ).toBe(false)
+    expect(view(tonight({ mayBecomeTablet: true, device: true })).barTablet).toBe(false)
     const operator = buildTonightView({
-      tonight: tonight({ permissions: STAFF as Tonight['permissions'] }),
+      tonight: tonight({ mayBecomeTablet: true }),
       venueId: VENUE,
       timezone: 'Europe/Sofia',
       source: 'The till',

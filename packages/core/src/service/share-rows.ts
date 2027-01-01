@@ -1,7 +1,7 @@
 // The shares gathering on Tonight (D160 §3, decision log 2.16; #545): for each group payment still
 // collecting its holds, what is held of how much, when the guests' time runs out, and the tables it
 // covers. A plain read on a transaction the caller opened; it checks no right (Tonight's read does,
-// and `share.cancel` asks for `tables.open_close`). It names nobody who pays (2.4, 2.16): the holds
+// and `share.cancel` asks for `tonight.share_cancel`). It names nobody who pays (2.4, 2.16): the holds
 // come only as sums, and our ids and public fields are all it carries (rule 3). A share short of one
 // guest's card after its lines moved (D202, #1068: `share_short`) gathers again, so it is listed
 // too, a card already taken counted as covered: "Cancel sharing" then gives every taken card back.

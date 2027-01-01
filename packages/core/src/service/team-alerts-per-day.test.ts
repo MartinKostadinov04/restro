@@ -323,7 +323,7 @@ describe.skipIf(!hasDatabase)("the team's alerts, once per service day (#1333)",
         reachable: { push: true, venueTelegram: true, team: true },
       })
       expect(plan.steps).toEqual([
-        { receiver: 'team', step: 'new', alertIds: [found[1]?.id], ownersOnly: false },
+        { receiver: 'team', step: 'new', alertIds: [found[1]?.id], asks: null },
       ])
     })
 

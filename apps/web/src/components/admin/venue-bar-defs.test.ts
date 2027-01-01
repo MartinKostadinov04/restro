@@ -15,6 +15,7 @@ const OWNER: VenueViewer = {
   menu: true,
   design: true,
   tables: true,
+  tonight: true,
   staffOnly: false,
   reservations: true,
   songs: false,
@@ -196,7 +197,11 @@ describe('who already offers the song requests where Tonight links to them (#717
       {
         sharedDevice: viewer.sharedDevice,
         deviceTabs: sharedDeviceTabsOf(
-          { reservations: viewer.reservations, songs: viewer.songs },
+          {
+            tonight: viewer.tonight,
+            reservations: viewer.reservations,
+            songs: viewer.songs,
+          },
           viewer.modules,
         ),
         screens: venueScreensOf(viewer),

@@ -126,7 +126,9 @@ test("a waiter's own phone sees the questions and who answers them, with no butt
   expect(kinds).toEqual(['pay', 'pay', 'pay', 'pay'])
   for (const row of await rows(page).all()) {
     await expect(row).toContainText('Payment not confirmed')
-    await expect(row.getByTestId('money-who')).toHaveText('A manager or owner answers this.')
+    await expect(row.getByTestId('money-who')).toHaveText(
+      "Your role doesn't include answering this question. Ask someone whose role does.",
+    )
     await expect(row.getByRole('button')).toHaveCount(0)
   }
   // The table's tile reads Payment while a question waits for its answer.
@@ -163,12 +165,14 @@ test("on the tablet a manager's PIN answers: receipt printed / no receipt, on th
   const printed = new Taps()
   await printed.tap(rowOf(page, '1').getByRole('button', { name: 'Receipt printed' }))
   const sheet = page.getByTestId('pin-sheet')
-  await expect(sheet).toContainText("Enter a manager's PIN")
+  await expect(sheet).toContainText('Enter the PIN of someone whose role includes this')
   await expect(sheet).toContainText(
     "The guest's card will be charged €38.00. This can't be undone.",
   )
   await typePin(page, '1234')
-  await expect(sheet).toContainText("This PIN belongs to staff. A manager's PIN is needed.")
+  await expect(sheet).toContainText(
+    "The role behind this PIN doesn't include this. Enter the PIN of someone whose role does.",
+  )
   await typePin(page, '4321')
   await expect(toast(page, 'Card charged €38.00')).toBeVisible()
   await expect(rowOf(page, '1')).toHaveCount(0)

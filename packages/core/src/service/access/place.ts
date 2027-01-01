@@ -45,20 +45,22 @@ function rolesAt(facts: ActorFacts, venueId: string): readonly HeldRole[] {
   return facts.roles.filter((role) => role.venueId === null || role.venueId === venueId)
 }
 
+/**
+ * Whether one of these roles holds `key`: an Owner's holds everything, a tablet's is nobody's. For
+ * who may be told something, as `deliver.ts` asks it of many people at once; never for a door.
+ */
+export function rolesHold(
+  roles: readonly { readonly kind: string | null; readonly keys: readonly string[] }[],
+  key: PermissionKey,
+): boolean {
+  return roles.some(
+    ({ kind, keys }) => kind === 'owner' || (kind !== 'shared_tablet' && keys.includes(key)),
+  )
+}
+
 /** Whether one of the person's own roles at a live venue of the organisation holds `key`. */
 export function holdsAtVenue(facts: ActorFacts, venueId: string, key: PermissionKey): boolean {
   return rolesAt(facts, venueId).some((role) => role.kind === 'owner' || role.keys.includes(key))
-}
-
-/**
- * Whether one of the account's roles, at any place, holds one of `keys`: asked of the account also
- * on a shared tablet, by a door that refuses the tablet next in its own words.
- */
-export function accountHolds(facts: ActorFacts, keys: readonly PermissionKey[]): boolean {
-  if (!facts.member || facts.ended) return false
-  return facts.roles.some(
-    (role) => role.kind === 'owner' || keys.some((key) => role.keys.includes(key)),
-  )
 }
 
 /**

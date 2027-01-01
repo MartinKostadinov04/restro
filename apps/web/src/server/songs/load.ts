@@ -98,8 +98,7 @@ export function djViewOf(read: SongQueueRead, source: string | null = null): DjV
       : {
           flag: payingFlagOf(read.cardsStopped, {
             source,
-            canReconnect:
-              !read.access.device && read.access.permissions.includes('settings.connect_payments'),
+            canReconnect: !read.access.device && read.access.keys.includes('account.connect'),
           }),
         }),
     requestsOn: read.requestsOn,

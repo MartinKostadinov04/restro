@@ -3,7 +3,14 @@
 // permission list. The migration holds this text exactly, and `conversion-sql.test.ts` runs it and
 // compares what it makes with `newPermissionsOfRole`. All of it goes with `convert.ts` in step 8.
 
-import { PERMISSION_KEYS, PERMISSION_LIST, shippedRole, type TodayRule } from '../../access'
+import {
+  PERMISSION_KEYS,
+  PERMISSION_LIST,
+  type PermissionKey,
+  type ShippedRole,
+  shippedRole,
+  type TodayRule,
+} from '../../access'
 import {
   DEFAULT_ROLE_KINDS,
   DEFAULT_ROLE_PERMISSIONS,
@@ -144,6 +151,12 @@ BEGIN
 END
 $$;`
 
+/** What a role Restro ships got only after this migration, although the permission was there. */
+const LATER: Partial<Record<ShippedRole, readonly PermissionKey[]>> = {
+  // 0104.
+  shared_tablet: ['payments.todo_see', 'payments.see', 'records.night', 'records.past'],
+}
+
 const SHIPPED_FOR_ALL = `INSERT INTO "restro"."roles"
   (id, tenant_id, name, permissions, kind, catalogue_seen, source, actor, job_id)
 SELECT ${newId('rl_')}, t.id, shipped.name, shipped.permissions, shipped.kind, ${String(LIST_VERSION)}, ${PROVENANCE}
@@ -152,7 +165,9 @@ SELECT ${newId('rl_')}, t.id, shipped.name, shipped.permissions, shipped.kind, $
 ${(['owner', 'admin', 'shared_tablet'] as const)
   .map((kind) => {
     const role = shippedRole(kind)
-    const keys = role.permissions.filter((key) => PERMISSION_LIST[key].since <= LIST_VERSION)
+    const keys = role.permissions.filter(
+      (key) => PERMISSION_LIST[key].since <= LIST_VERSION && !LATER[kind]?.includes(key),
+    )
     return `    (${text(kind)}, ${text(role.name)}, ${textArray(keys)})`
   })
   .join(',\n')}

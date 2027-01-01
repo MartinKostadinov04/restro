@@ -123,10 +123,7 @@ import { accepted, refused } from './results'
 /** The Tonight permission of "Not served": whoever may answer a sent order and the alerts. */
 export const REFUND_LINE_PERMISSION = 'alerts.answer' as const
 
-/**
- * The permission the route's switch is checked against: Restro's team holds it
- * (`OPERATOR_PERMISSIONS`), and the command refuses every actor but an operator besides (#503).
- */
+/** What the route's switch asked before the new list (D212): it asks `restro.refunds_on` now. */
 const ROUTE_PERMISSION = 'settings.connect_payments' as const
 
 /** The alerts of the nightly alarm and of a stray refund are for owners and managers. */
@@ -445,6 +442,7 @@ export function paymentRefundLine() {
     }),
     origins: ['staff'],
     permission: REFUND_LINE_PERMISSION,
+    asks: 'payments.refund_line',
     // A second tap on the same line is refused by the line's own once-only rule, whoever taps.
     idempotency: 'by_state',
     // No `quickOnSharedDevice`: on a shared tablet a person's own PIN names who tapped, and the Log
@@ -1344,8 +1342,8 @@ function refundWaitOf(command: {
 /**
  * `payment_account.refund_route_on` (Restro's admin team only, #503): switches Restro's own refunds
  * back on after a stray refund (one made with Restro's key that has no row of ours) stopped them,
- * once the team has checked, and closes the alert about it. Any actor that is not an operator is
- * refused `restro_only`, an owner included, as a Restro pause is (`ordering.lift`). Nothing else ever
+ * once the team has checked, and closes the alert about it. It asks `restro.refunds_on`, which no
+ * role of a club can hold: everybody else is refused, an owner included. Nothing else ever
  * stops the route: the nightly alarm blocks nothing. The venue's own provider dashboard never
  * stopped working.
  */
@@ -1354,9 +1352,9 @@ export function paymentRefundRouteOn() {
     schema: z.strictObject({ type: z.literal('payment_account.refund_route_on') }),
     origins: ['staff'],
     permission: ROUTE_PERMISSION,
+    asks: 'restro.refunds_on',
     idempotency: 'by_nature',
     async handle(stx) {
-      if (stx.actor.kind !== 'operator') return refused(null, 'restro_only')
       const switched = await stx.tx
         .update(paymentAccounts)
         .set({

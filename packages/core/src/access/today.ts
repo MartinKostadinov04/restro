@@ -90,7 +90,8 @@ function roleHasToday(rule: TodayRule, held: readonly OldPermission[]): boolean 
   if (typeof rule === 'object') return ticksGive(rule, held)
   if (rule === 'beyond_staff') return held.length > 0 && !staffAndQueueOnly(held)
   if (rule === 'not_only_dj') return held.length > 0 && !holdsSongRightsOnly(held)
-  // The organisation's owner and admin, and Restro's team: never through a role at a venue.
+  // The organisation's owner and admin, a venue's Owner by its kind, and Restro's team: never
+  // through what a role at a venue has ticked.
   return false
 }
 

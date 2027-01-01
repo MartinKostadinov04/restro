@@ -627,7 +627,7 @@ export function NightDisputes({
   )
 }
 
-/** The money rows of "Totals": `money.follow_up` only. */
+/** The money rows of "Totals": `records.money` only. */
 export function NightMoneyTotals({
   money: totals,
   currency,

@@ -59,7 +59,7 @@ describe('a write while the device remembers the person (#324)', () => {
           spec={{
             id: 'pay:py_1',
             done: 'Card charged',
-            pin: { ...pin, level: 'manager', confirm: true },
+            pin: { ...pin, level: 'includes', confirm: true },
             act,
           }}
         />

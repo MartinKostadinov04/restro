@@ -5,6 +5,7 @@ import { type AssetStore, parseAssetKey } from '@restro/assets'
 import { MAX_IMAGE_BYTES, newId } from '@restro/core'
 import { prepareTenant } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
+import { pictureAuthority } from '@restro/core/service'
 import { assets, createPool, type DbPool, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
@@ -17,7 +18,7 @@ import {
 } from '../../../../../packages/assets/src/test-images'
 import { appDatabaseUrl, hasDatabase, openOwnerPool } from '../test-database'
 import { checksumOf, storeImage, UploadError } from './upload'
-import { handleUpload, isSameOrigin, readBodyLimited } from './upload-handler'
+import { handleUpload, isSameOrigin, readBodyLimited, refusedUpload } from './upload-handler'
 
 class MemoryStore implements AssetStore {
   readonly objects = new Map<string, { bytes: Uint8Array; contentType: string }>()
@@ -99,14 +100,12 @@ describe.skipIf(!hasDatabase)('uploading an image (as the restro_app role)', () 
   const rowsOf = (tenantId: string, assetId: string) =>
     withTenant(app, tenantId, (tx) => tx.select().from(assets).where(eq(assets.id, assetId)))
   const author = { actor: 'system' as const, authority: seedAuthority(tenant) }
-  const deps = (tenantId: string | null) => ({
-    sharedDevice: async () => false,
-    editsMenu: () => true,
+  const deps = (tenantId: string) => ({
     author: async (organisation: string) => ({
       actor: 'system' as const,
       authority: seedAuthority(organisation),
     }),
-    tenantId: async () => tenantId,
+    tenantId,
     pool: app,
     store: async () => store as AssetStore,
   })
@@ -251,36 +250,43 @@ describe.skipIf(!hasDatabase)('uploading an image (as the restro_app role)', () 
     })
 
     it.each([
-      ['nobody is signed in', null, {}, 401, 'unauthorized'],
-      [
-        'the Origin is another site',
-        'tenant',
-        { origin: 'https://evil.example' },
-        403,
-        'bad_origin',
-      ],
-      ['there is no Origin', 'tenant', { origin: null }, 403, 'bad_origin'],
-      ['the form has no file', 'tenant', { field: 'other' }, 400, 'no_file'],
-    ] as const)('refuses when %s', async (_label, who, options, status, error) => {
-      store = new MemoryStore()
-      const response = await handleUpload(
-        uploadRequest(makePng(8, 8), options),
-        deps(who === null ? null : tenant),
-      )
+      [['not_signed_in'], 401, 'unauthorized'],
+      [['not_allowed'], 403, 'not_allowed'],
+      [['own_sign_in_required', 'not_allowed'], 403, 'own_sign_in'],
+      [['failed'], 500, 'server_error'],
+    ] as const)('answers a refusal for %j', async (why, status, error) => {
+      const response = refusedUpload(why)
       expect(response.status).toBe(status)
       expect(await response.json()).toEqual({ error })
+    })
+
+    it('refuses a form with no file', async () => {
+      store = new MemoryStore()
+      const response = await handleUpload(
+        uploadRequest(makePng(8, 8), { field: 'other' }),
+        deps(tenant),
+      )
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({ error: 'no_file' })
       expect(store.objects.size).toBe(0)
     })
 
-    it('refuses a role that does not edit the menu with 403, before reading the file (RR-70)', async () => {
+    it('stores nothing, neither the picture nor its row, when core refuses who brings it', async () => {
       store = new MemoryStore()
+      const actor = { kind: 'user', userId: newId('us'), sessionId: 's-nobody' } as const
+      const rows = () => withTenant(app, tenant, (tx) => tx.select().from(assets))
+      const before = (await rows()).length
       const response = await handleUpload(uploadRequest(makePng(8, 8)), {
         ...deps(tenant),
-        editsMenu: () => false,
+        author: async () => ({
+          actor: `user:${actor.userId}`,
+          authority: pictureAuthority({ tenantId: tenant, actor }),
+        }),
       })
       expect(response.status).toBe(403)
       expect(await response.json()).toEqual({ error: 'not_allowed' })
       expect(store.objects.size).toBe(0)
+      expect(await rows()).toHaveLength(before)
     })
 
     it('refuses an SVG with 415, a file over 10 MB with 413 and a broken one with 422', async () => {

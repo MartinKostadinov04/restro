@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Frame, LogLineView, LogView } from '@/server/tonight/night-view'
+import { canOf } from '@/service/tonight-asks'
 import { renderWithIntl } from '@/test-utils'
 
 import en from '../../messages/en.json'
@@ -105,9 +106,10 @@ const frame = {
   currency: 'EUR',
   device: false,
   asks: false,
-  can: {},
+  can: canOf([]),
   canConnect: false,
   canExport: false,
+  canDownload: false,
   timezone: 'Europe/Sofia',
   today: '2026-10-28',
   dayEndsAt: '07:00',

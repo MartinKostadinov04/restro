@@ -131,6 +131,7 @@ export function sentOrderAnswer() {
     }),
     origins: ['staff'],
     permission: 'alerts.answer',
+    asks: 'calls.order_found',
     idempotency: 'by_nature',
     handle: answer,
   })

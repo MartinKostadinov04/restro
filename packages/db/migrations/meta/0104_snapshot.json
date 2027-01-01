@@ -1,6 +1,6 @@
 {
-  "id": "196a1c6a-3ee4-4b8d-9a93-d6bec4af04e8",
-  "prevId": "407d724a-1ae9-4e3d-a616-07210853a573",
+  "id": "45366b05-c06f-4076-9ce4-1c7e72a88fa0",
+  "prevId": "da7f06bd-258c-4183-8b42-f95d09b35325",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -145,10 +145,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"alerts\".\"done_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"alerts\".\"done_at\" is null",
+          "concurrently": false
         },
         "alerts_venue_id_service_date_idx": {
           "name": "alerts_venue_id_service_date_idx",
@@ -167,39 +167,39 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "alerts_tenant_id_tenants_id_fk": {
           "name": "alerts_tenant_id_tenants_id_fk",
           "tableFrom": "alerts",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "alerts_venue_fk": {
           "name": "alerts_venue_fk",
           "tableFrom": "alerts",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "alerts_tenant_id_id_unique": {
           "name": "alerts_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -337,9 +337,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "areas_venue_id_source_key_unique": {
           "name": "areas_venue_id_source_key_unique",
@@ -358,40 +358,40 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"areas\".\"source_key\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"areas\".\"source_key\" is not null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "areas_tenant_id_tenants_id_fk": {
           "name": "areas_tenant_id_tenants_id_fk",
           "tableFrom": "areas",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "areas_venue_fk": {
           "name": "areas_venue_fk",
           "tableFrom": "areas",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "areas_tenant_id_id_unique": {
           "name": "areas_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -506,12 +506,12 @@
         "assets_tenant_id_tenants_id_fk": {
           "name": "assets_tenant_id_tenants_id_fk",
           "tableFrom": "assets",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
@@ -545,6 +545,130 @@
         "assets_stored_is_complete": {
           "name": "assets_stored_is_complete",
           "value": "\"restro\".\"assets\".\"status\" <> 'stored' or (\"restro\".\"assets\".\"checksum\" is not null and \"restro\".\"assets\".\"storage_key\" is not null and \"restro\".\"assets\".\"content_type\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.attributes": {
+      "name": "attributes",
+      "schema": "restro",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "label": {
+          "name": "label",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "guests_see": {
+          "name": "guests_see",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sort_key": {
+          "name": "sort_key",
+          "type": "text COLLATE \"C\"",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "attributes_venue_id_idx": {
+          "name": "attributes_venue_id_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sort_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "attributes_tenant_id_tenants_id_fk": {
+          "name": "attributes_tenant_id_tenants_id_fk",
+          "tableFrom": "attributes",
+          "columnsFrom": ["tenant_id"],
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsTo": ["id"],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "attributes_venue_fk": {
+          "name": "attributes_venue_fk",
+          "tableFrom": "attributes",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsTo": ["tenant_id", "id"],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "attributes_pkey": {
+          "name": "attributes_pkey",
+          "columns": ["tenant_id", "key"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "attributes_key_format": {
+          "name": "attributes_key_format",
+          "value": "\"restro\".\"attributes\".\"key\" ~ '^attr_[0-9a-z]{24}$'"
+        },
+        "attributes_label_object": {
+          "name": "attributes_label_object",
+          "value": "jsonb_typeof(\"restro\".\"attributes\".\"label\") = 'object' and \"restro\".\"attributes\".\"label\" <> '{}'::jsonb"
+        },
+        "attributes_sort_key_format": {
+          "name": "attributes_sort_key_format",
+          "value": "\"restro\".\"attributes\".\"sort_key\" ~ '^[A-Za-z][0-9A-Za-z]*$'"
         }
       },
       "isRLSEnabled": false
@@ -646,21 +770,21 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "auth_account_user_id_auth_user_id_fk": {
           "name": "auth_account_user_id_auth_user_id_fk",
           "tableFrom": "auth_account",
+          "columnsFrom": ["user_id"],
           "tableTo": "auth_user",
           "schemaTo": "restro",
-          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -736,9 +860,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "auth_invitation_email_idx": {
           "name": "auth_invitation_email_idx",
@@ -751,31 +875,31 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "auth_invitation_organization_id_auth_organization_id_fk": {
           "name": "auth_invitation_organization_id_auth_organization_id_fk",
           "tableFrom": "auth_invitation",
+          "columnsFrom": ["organization_id"],
           "tableTo": "auth_organization",
           "schemaTo": "restro",
-          "columnsFrom": ["organization_id"],
           "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "auth_invitation_inviter_id_auth_user_id_fk": {
           "name": "auth_invitation_inviter_id_auth_user_id_fk",
           "tableFrom": "auth_invitation",
+          "columnsFrom": ["inviter_id"],
           "tableTo": "auth_user",
           "schemaTo": "restro",
-          "columnsFrom": ["inviter_id"],
           "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -833,9 +957,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "auth_member_user_id_idx": {
           "name": "auth_member_user_id_idx",
@@ -848,39 +972,39 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "auth_member_organization_id_auth_organization_id_fk": {
           "name": "auth_member_organization_id_auth_organization_id_fk",
           "tableFrom": "auth_member",
+          "columnsFrom": ["organization_id"],
           "tableTo": "auth_organization",
           "schemaTo": "restro",
-          "columnsFrom": ["organization_id"],
           "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "auth_member_user_id_auth_user_id_fk": {
           "name": "auth_member_user_id_auth_user_id_fk",
           "tableFrom": "auth_member",
+          "columnsFrom": ["user_id"],
           "tableTo": "auth_user",
           "schemaTo": "restro",
-          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "auth_member_organization_id_user_id_unique": {
           "name": "auth_member_organization_id_user_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["organization_id", "user_id"]
+          "columns": ["organization_id", "user_id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -935,8 +1059,8 @@
       "uniqueConstraints": {
         "auth_organization_slug_unique": {
           "name": "auth_organization_slug_unique",
-          "nullsNotDistinct": false,
-          "columns": ["slug"]
+          "columns": ["slug"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -1027,29 +1151,29 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "auth_session_user_id_auth_user_id_fk": {
           "name": "auth_session_user_id_auth_user_id_fk",
           "tableFrom": "auth_session",
+          "columnsFrom": ["user_id"],
           "tableTo": "auth_user",
           "schemaTo": "restro",
-          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "auth_session_token_unique": {
           "name": "auth_session_token_unique",
-          "nullsNotDistinct": false,
-          "columns": ["token"]
+          "columns": ["token"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -1117,8 +1241,8 @@
       "uniqueConstraints": {
         "auth_user_email_unique": {
           "name": "auth_user_email_unique",
-          "nullsNotDistinct": false,
-          "columns": ["email"]
+          "columns": ["email"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -1180,9 +1304,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -1265,39 +1389,39 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "bars_tenant_id_tenants_id_fk": {
           "name": "bars_tenant_id_tenants_id_fk",
           "tableFrom": "bars",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "bars_venue_fk": {
           "name": "bars_venue_fk",
           "tableFrom": "bars",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "bars_tenant_id_id_unique": {
           "name": "bars_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -1401,32 +1525,32 @@
         "barsy_venues_tenant_id_tenants_id_fk": {
           "name": "barsy_venues_tenant_id_tenants_id_fk",
           "tableFrom": "barsy_venues",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "barsy_venues_integration_fk": {
           "name": "barsy_venues_integration_fk",
           "tableFrom": "barsy_venues",
+          "columnsFrom": ["tenant_id", "integration_id"],
           "tableTo": "integrations",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "integration_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "barsy_venues_venue_fk": {
           "name": "barsy_venues_venue_fk",
           "tableFrom": "barsy_venues",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1438,13 +1562,13 @@
       "uniqueConstraints": {
         "barsy_venues_tenant_id_integration_id_bid_unique": {
           "name": "barsy_venues_tenant_id_integration_id_bid_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "integration_id", "bid"]
+          "columns": ["tenant_id", "integration_id", "bid"],
+          "nullsNotDistinct": false
         },
         "barsy_venues_venue_id_unique": {
           "name": "barsy_venues_venue_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["venue_id"]
+          "columns": ["venue_id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -1540,32 +1664,32 @@
         "bill_readings_tenant_id_tenants_id_fk": {
           "name": "bill_readings_tenant_id_tenants_id_fk",
           "tableFrom": "bill_readings",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "bill_readings_venue_fk": {
           "name": "bill_readings_venue_fk",
           "tableFrom": "bill_readings",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "bill_readings_table_fk": {
           "name": "bill_readings_table_fk",
           "tableFrom": "bill_readings",
+          "columnsFrom": ["tenant_id", "table_id"],
           "tableTo": "tables",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "table_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1703,9 +1827,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "design_styles_live_name_unique": {
           "name": "design_styles_live_name_unique",
@@ -1724,30 +1848,30 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"design_styles\".\"removed_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"design_styles\".\"removed_at\" is null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "design_styles_tenant_id_tenants_id_fk": {
           "name": "design_styles_tenant_id_tenants_id_fk",
           "tableFrom": "design_styles",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "design_styles_tenant_id_id_unique": {
           "name": "design_styles_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -1907,10 +2031,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"device_pairing_codes\".\"ended_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"device_pairing_codes\".\"ended_at\" is null",
+          "concurrently": false
         },
         "device_pairing_codes_venue_id_idx": {
           "name": "device_pairing_codes_venue_id_idx",
@@ -1923,31 +2047,31 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "device_pairing_codes_tenant_id_tenants_id_fk": {
           "name": "device_pairing_codes_tenant_id_tenants_id_fk",
           "tableFrom": "device_pairing_codes",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "device_pairing_codes_venue_fk": {
           "name": "device_pairing_codes_venue_fk",
           "tableFrom": "device_pairing_codes",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -2008,15 +2132,15 @@
           "primaryKey": true,
           "notNull": true,
           "identity": {
-            "type": "always",
             "name": "events_seq_seq",
-            "schema": "restro",
             "increment": "1",
-            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
+            "startWith": "1",
             "cache": "1",
-            "cycle": false
+            "cycle": false,
+            "schema": "restro",
+            "type": "always"
           }
         },
         "tenant_id": {
@@ -2118,31 +2242,31 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "events_tenant_id_tenants_id_fk": {
           "name": "events_tenant_id_tenants_id_fk",
           "tableFrom": "events",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "events_node_fk": {
           "name": "events_node_fk",
           "tableFrom": "events",
+          "columnsFrom": ["tenant_id", "node_id"],
           "tableTo": "nodes",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "node_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2314,32 +2438,32 @@
         "field_values_tenant_id_tenants_id_fk": {
           "name": "field_values_tenant_id_tenants_id_fk",
           "tableFrom": "field_values",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "field_values_node_fk": {
           "name": "field_values_node_fk",
           "tableFrom": "field_values",
+          "columnsFrom": ["tenant_id", "node_id"],
           "tableTo": "nodes",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "node_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "field_values_source_record_fk": {
           "name": "field_values_source_record_fk",
           "tableFrom": "field_values",
+          "columnsFrom": ["tenant_id", "source_record_id"],
           "tableTo": "source_records",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "source_record_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -2505,10 +2629,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"floor_plans\".\"is_current\" and \"restro\".\"floor_plans\".\"removed_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"floor_plans\".\"is_current\" and \"restro\".\"floor_plans\".\"removed_at\" is null",
+          "concurrently": false
         },
         "floor_plans_venue_id_idx": {
           "name": "floor_plans_venue_id_idx",
@@ -2521,39 +2645,39 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "floor_plans_tenant_id_tenants_id_fk": {
           "name": "floor_plans_tenant_id_tenants_id_fk",
           "tableFrom": "floor_plans",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "floor_plans_venue_fk": {
           "name": "floor_plans_venue_fk",
           "tableFrom": "floor_plans",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "floor_plans_tenant_id_id_unique": {
           "name": "floor_plans_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -2595,15 +2719,15 @@
           "primaryKey": true,
           "notNull": true,
           "identity": {
-            "type": "always",
             "name": "guest_events_seq_seq",
-            "schema": "restro",
             "increment": "1",
-            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
+            "startWith": "1",
             "cache": "1",
-            "cycle": false
+            "cycle": false,
+            "schema": "restro",
+            "type": "always"
           }
         },
         "tenant_id": {
@@ -2728,9 +2852,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "guest_events_venue_table_at_idx": {
           "name": "guest_events_venue_table_at_idx",
@@ -2755,9 +2879,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "guest_events_retention_service_date_idx": {
           "name": "guest_events_retention_service_date_idx",
@@ -2776,9 +2900,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -2919,42 +3043,42 @@
         "guest_private_notes_tenant_id_tenants_id_fk": {
           "name": "guest_private_notes_tenant_id_tenants_id_fk",
           "tableFrom": "guest_private_notes",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "guest_private_notes_venue_fk": {
           "name": "guest_private_notes_venue_fk",
           "tableFrom": "guest_private_notes",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "guest_private_notes_guest_fk": {
           "name": "guest_private_notes_guest_fk",
           "tableFrom": "guest_private_notes",
+          "columnsFrom": ["tenant_id", "guest_id"],
           "tableTo": "guests",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "guest_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "guest_private_notes_staff_fk": {
           "name": "guest_private_notes_staff_fk",
           "tableFrom": "guest_private_notes",
+          "columnsFrom": ["tenant_id", "staff_member_id"],
           "tableTo": "staff_members",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "staff_member_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -3125,40 +3249,40 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"guests\".\"erased_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"guests\".\"erased_at\" is null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "guests_tenant_id_tenants_id_fk": {
           "name": "guests_tenant_id_tenants_id_fk",
           "tableFrom": "guests",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "guests_venue_fk": {
           "name": "guests_venue_fk",
           "tableFrom": "guests",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "guests_tenant_id_id_unique": {
           "name": "guests_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -3302,20 +3426,20 @@
         "integrations_tenant_id_tenants_id_fk": {
           "name": "integrations_tenant_id_tenants_id_fk",
           "tableFrom": "integrations",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "integrations_tenant_id_id_unique": {
           "name": "integrations_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -3383,42 +3507,42 @@
         "item_first_published_tenant_id_tenants_id_fk": {
           "name": "item_first_published_tenant_id_tenants_id_fk",
           "tableFrom": "item_first_published",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "item_first_published_node_fk": {
           "name": "item_first_published_node_fk",
           "tableFrom": "item_first_published",
+          "columnsFrom": ["tenant_id", "node_id"],
           "tableTo": "nodes",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "node_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "item_first_published_menu_fk": {
           "name": "item_first_published_menu_fk",
           "tableFrom": "item_first_published",
+          "columnsFrom": ["tenant_id", "menu_id"],
           "tableTo": "menus",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "menu_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "item_first_published_venue_fk": {
           "name": "item_first_published_venue_fk",
           "tableFrom": "item_first_published",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -3511,22 +3635,22 @@
         "job_runs_tenant_id_tenants_id_fk": {
           "name": "job_runs_tenant_id_tenants_id_fk",
           "tableFrom": "job_runs",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "job_runs_integration_fk": {
           "name": "job_runs_integration_fk",
           "tableFrom": "job_runs",
+          "columnsFrom": ["tenant_id", "integration_id"],
           "tableTo": "integrations",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "integration_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3646,22 +3770,22 @@
         "locks_tenant_id_tenants_id_fk": {
           "name": "locks_tenant_id_tenants_id_fk",
           "tableFrom": "locks",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "locks_venue_fk": {
           "name": "locks_venue_fk",
           "tableFrom": "locks",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -3718,15 +3842,15 @@
           "primaryKey": true,
           "notNull": true,
           "identity": {
-            "type": "always",
             "name": "log_entries_seq_seq",
-            "schema": "restro",
             "increment": "1",
-            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
+            "startWith": "1",
             "cache": "1",
-            "cycle": false
+            "cycle": false,
+            "schema": "restro",
+            "type": "always"
           }
         },
         "tenant_id": {
@@ -3882,9 +4006,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "log_entries_sent_order_id_idx": {
           "name": "log_entries_sent_order_id_idx",
@@ -3903,10 +4027,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"log_entries\".\"sent_order_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"log_entries\".\"sent_order_id\" is not null",
+          "concurrently": false
         },
         "log_entries_venue_table_at_idx": {
           "name": "log_entries_venue_table_at_idx",
@@ -3931,9 +4055,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "log_entries_retention_service_date_idx": {
           "name": "log_entries_retention_service_date_idx",
@@ -3952,9 +4076,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "log_entries_reservation_id_idx": {
           "name": "log_entries_reservation_id_idx",
@@ -3973,10 +4097,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"log_entries\".\"reservation_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"log_entries\".\"reservation_id\" is not null",
+          "concurrently": false
         },
         "log_entries_song_request_id_idx": {
           "name": "log_entries_song_request_id_idx",
@@ -3995,10 +4119,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"log_entries\".\"song_request_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"log_entries\".\"song_request_id\" is not null",
+          "concurrently": false
         },
         "log_entries_payment_id_idx": {
           "name": "log_entries_payment_id_idx",
@@ -4017,10 +4141,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"log_entries\".\"payment_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"log_entries\".\"payment_id\" is not null",
+          "concurrently": false
         },
         "log_entries_cause_seq_idx": {
           "name": "log_entries_cause_seq_idx",
@@ -4039,10 +4163,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"log_entries\".\"cause_seq\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"log_entries\".\"cause_seq\" is not null",
+          "concurrently": false
         },
         "log_entries_organization_at_idx": {
           "name": "log_entries_organization_at_idx",
@@ -4061,32 +4185,32 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"log_entries\".\"venue_id\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"log_entries\".\"venue_id\" is null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "log_entries_tenant_id_tenants_id_fk": {
           "name": "log_entries_tenant_id_tenants_id_fk",
           "tableFrom": "log_entries",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "log_entries_venue_fk": {
           "name": "log_entries_venue_fk",
           "tableFrom": "log_entries",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -4186,10 +4310,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"menu_routes\".\"area_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"menu_routes\".\"area_id\" is not null",
+          "concurrently": false
         },
         "menu_routes_table_id_unique": {
           "name": "menu_routes_table_id_unique",
@@ -4202,10 +4326,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"menu_routes\".\"table_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"menu_routes\".\"table_id\" is not null",
+          "concurrently": false
         },
         "menu_routes_venue_id_idx": {
           "name": "menu_routes_venue_id_idx",
@@ -4218,61 +4342,61 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "menu_routes_tenant_id_tenants_id_fk": {
           "name": "menu_routes_tenant_id_tenants_id_fk",
           "tableFrom": "menu_routes",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "menu_routes_venue_fk": {
           "name": "menu_routes_venue_fk",
           "tableFrom": "menu_routes",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "menu_routes_area_fk": {
           "name": "menu_routes_area_fk",
           "tableFrom": "menu_routes",
+          "columnsFrom": ["tenant_id", "area_id"],
           "tableTo": "areas",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "area_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "menu_routes_table_fk": {
           "name": "menu_routes_table_fk",
           "tableFrom": "menu_routes",
+          "columnsFrom": ["tenant_id", "table_id"],
           "tableTo": "tables",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "table_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "menu_routes_menu_fk": {
           "name": "menu_routes_menu_fk",
           "tableFrom": "menu_routes",
+          "columnsFrom": ["tenant_id", "venue_id", "menu_id"],
           "tableTo": "menus",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id", "menu_id"],
           "columnsTo": ["tenant_id", "venue_id", "id"],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -4378,54 +4502,54 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "menus_tenant_id_tenants_id_fk": {
           "name": "menus_tenant_id_tenants_id_fk",
           "tableFrom": "menus",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "menus_venue_fk": {
           "name": "menus_venue_fk",
           "tableFrom": "menus",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "menus_root_node_fk": {
           "name": "menus_root_node_fk",
           "tableFrom": "menus",
+          "columnsFrom": ["tenant_id", "root_node_id"],
           "tableTo": "nodes",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "root_node_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "menus_tenant_id_id_unique": {
           "name": "menus_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         },
         "menus_tenant_id_venue_id_id_unique": {
           "name": "menus_tenant_id_venue_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "venue_id", "id"]
+          "columns": ["tenant_id", "venue_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -4630,31 +4754,31 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "music_venue_searches_tenant_id_tenants_id_fk": {
           "name": "music_venue_searches_tenant_id_tenants_id_fk",
           "tableFrom": "music_venue_searches",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "music_venue_searches_venue_fk": {
           "name": "music_venue_searches_venue_fk",
           "tableFrom": "music_venue_searches",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -4759,22 +4883,22 @@
         "night_items_tenant_id_tenants_id_fk": {
           "name": "night_items_tenant_id_tenants_id_fk",
           "tableFrom": "night_items",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "night_items_venue_fk": {
           "name": "night_items_venue_fk",
           "tableFrom": "night_items",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -4892,39 +5016,39 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "nodes_tenant_id_tenants_id_fk": {
           "name": "nodes_tenant_id_tenants_id_fk",
           "tableFrom": "nodes",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "nodes_parent_fk": {
           "name": "nodes_parent_fk",
           "tableFrom": "nodes",
+          "columnsFrom": ["tenant_id", "parent_id"],
           "tableTo": "nodes",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "parent_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "nodes_tenant_id_id_unique": {
           "name": "nodes_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -4999,12 +5123,12 @@
         "operators_user_id_auth_user_id_fk": {
           "name": "operators_user_id_auth_user_id_fk",
           "tableFrom": "operators",
+          "columnsFrom": ["user_id"],
           "tableTo": "auth_user",
           "schemaTo": "restro",
-          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
@@ -5014,6 +5138,92 @@
         "operators_granted_by_length": {
           "name": "operators_granted_by_length",
           "value": "char_length(\"restro\".\"operators\".\"granted_by\") between 1 and 120"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.option_headings": {
+      "name": "option_headings",
+      "schema": "restro",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "words": {
+          "name": "words",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "label": {
+          "name": "label",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "option_headings_tenant_id_tenants_id_fk": {
+          "name": "option_headings_tenant_id_tenants_id_fk",
+          "tableFrom": "option_headings",
+          "columnsFrom": ["tenant_id"],
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsTo": ["id"],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "option_headings_venue_fk": {
+          "name": "option_headings_venue_fk",
+          "tableFrom": "option_headings",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsTo": ["tenant_id", "id"],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "option_headings_pkey": {
+          "name": "option_headings_pkey",
+          "columns": ["venue_id", "words"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "option_headings_words_length": {
+          "name": "option_headings_words_length",
+          "value": "length(\"restro\".\"option_headings\".\"words\") between 1 and 500"
+        },
+        "option_headings_label_object": {
+          "name": "option_headings_label_object",
+          "value": "jsonb_typeof(\"restro\".\"option_headings\".\"label\") = 'object'"
         }
       },
       "isRLSEnabled": false
@@ -5054,9 +5264,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -5228,10 +5438,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"pauses\".\"lifted_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"pauses\".\"lifted_at\" is null",
+          "concurrently": false
         },
         "pauses_venue_id_service_date_idx": {
           "name": "pauses_venue_id_service_date_idx",
@@ -5250,39 +5460,39 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "pauses_tenant_id_tenants_id_fk": {
           "name": "pauses_tenant_id_tenants_id_fk",
           "tableFrom": "pauses",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "pauses_venue_fk": {
           "name": "pauses_venue_fk",
           "tableFrom": "pauses",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "pauses_tenant_id_id_unique": {
           "name": "pauses_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -5474,32 +5684,32 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"payment_accounts\".\"account_ref\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payment_accounts\".\"account_ref\" is not null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "payment_accounts_tenant_id_tenants_id_fk": {
           "name": "payment_accounts_tenant_id_tenants_id_fk",
           "tableFrom": "payment_accounts",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "payment_accounts_venue_fk": {
           "name": "payment_accounts_venue_fk",
           "tableFrom": "payment_accounts",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -5747,10 +5957,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"payment_holds\".\"provider_payment_ref\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payment_holds\".\"provider_payment_ref\" is not null",
+          "concurrently": false
         },
         "payment_holds_payment_idx": {
           "name": "payment_holds_payment_idx",
@@ -5769,64 +5979,64 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "payment_holds_tenant_id_tenants_id_fk": {
           "name": "payment_holds_tenant_id_tenants_id_fk",
           "tableFrom": "payment_holds",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "payment_holds_venue_fk": {
           "name": "payment_holds_venue_fk",
           "tableFrom": "payment_holds",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payment_holds_payment_fk": {
           "name": "payment_holds_payment_fk",
           "tableFrom": "payment_holds",
+          "columnsFrom": ["tenant_id", "payment_id"],
           "tableTo": "payments",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "payment_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "payment_holds_tenant_id_id_unique": {
           "name": "payment_holds_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         },
         "payment_holds_tenant_id_action_id_unique": {
           "name": "payment_holds_tenant_id_action_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "action_id"]
+          "columns": ["tenant_id", "action_id"],
+          "nullsNotDistinct": false
         },
         "payment_holds_tenant_payment_id_unique": {
           "name": "payment_holds_tenant_payment_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "payment_id", "id"]
+          "columns": ["tenant_id", "payment_id", "id"],
+          "nullsNotDistinct": false
         },
         "payment_holds_handle_hash_unique": {
           "name": "payment_holds_handle_hash_unique",
-          "nullsNotDistinct": false,
-          "columns": ["handle_hash"]
+          "columns": ["handle_hash"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -6040,10 +6250,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"payment_lines\".\"pos_line_ref\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payment_lines\".\"pos_line_ref\" is not null",
+          "concurrently": false
         },
         "payment_lines_open_table_idx": {
           "name": "payment_lines_open_table_idx",
@@ -6062,10 +6272,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"payment_lines\".\"open\"",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payment_lines\".\"open\"",
+          "concurrently": false
         },
         "payment_lines_venue_id_updated_at_idx": {
           "name": "payment_lines_venue_id_updated_at_idx",
@@ -6084,9 +6294,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "payment_lines_open_line_unique": {
           "name": "payment_lines_open_line_unique",
@@ -6111,52 +6321,52 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"payment_lines\".\"open\" and \"restro\".\"payment_lines\".\"pos_line_ref\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payment_lines\".\"open\" and \"restro\".\"payment_lines\".\"pos_line_ref\" is not null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "payment_lines_tenant_id_tenants_id_fk": {
           "name": "payment_lines_tenant_id_tenants_id_fk",
           "tableFrom": "payment_lines",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "payment_lines_venue_fk": {
           "name": "payment_lines_venue_fk",
           "tableFrom": "payment_lines",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payment_lines_table_fk": {
           "name": "payment_lines_table_fk",
           "tableFrom": "payment_lines",
+          "columnsFrom": ["tenant_id", "table_id"],
           "tableTo": "tables",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "table_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payment_lines_payment_fk": {
           "name": "payment_lines_payment_fk",
           "tableFrom": "payment_lines",
+          "columnsFrom": ["tenant_id", "payment_id"],
           "tableTo": "payments",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "payment_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -6390,10 +6600,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"payment_refunds\".\"origin\" = 'line' and \"restro\".\"payment_refunds\".\"failed_at\" is null and \"restro\".\"payment_refunds\".\"hold_id\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payment_refunds\".\"origin\" = 'line' and \"restro\".\"payment_refunds\".\"failed_at\" is null and \"restro\".\"payment_refunds\".\"hold_id\" is null",
+          "concurrently": false
         },
         "payment_refunds_line_hold_unique": {
           "name": "payment_refunds_line_hold_unique",
@@ -6418,10 +6628,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"payment_refunds\".\"origin\" = 'line' and \"restro\".\"payment_refunds\".\"failed_at\" is null and \"restro\".\"payment_refunds\".\"hold_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payment_refunds\".\"origin\" = 'line' and \"restro\".\"payment_refunds\".\"failed_at\" is null and \"restro\".\"payment_refunds\".\"hold_id\" is not null",
+          "concurrently": false
         },
         "payment_refunds_share_ended_unique": {
           "name": "payment_refunds_share_ended_unique",
@@ -6440,10 +6650,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"payment_refunds\".\"origin\" = 'share_ended' and \"restro\".\"payment_refunds\".\"failed_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payment_refunds\".\"origin\" = 'share_ended' and \"restro\".\"payment_refunds\".\"failed_at\" is null",
+          "concurrently": false
         },
         "payment_refunds_payment_idx": {
           "name": "payment_refunds_payment_idx",
@@ -6462,9 +6672,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "payment_refunds_provider_ref_unique": {
           "name": "payment_refunds_provider_ref_unique",
@@ -6483,10 +6693,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"payment_refunds\".\"provider_refund_ref\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payment_refunds\".\"provider_refund_ref\" is not null",
+          "concurrently": false
         },
         "payment_refunds_open_idx": {
           "name": "payment_refunds_open_idx",
@@ -6505,10 +6715,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"payment_refunds\".\"storno_at\" is null and \"restro\".\"payment_refunds\".\"failed_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payment_refunds\".\"storno_at\" is null and \"restro\".\"payment_refunds\".\"failed_at\" is null",
+          "concurrently": false
         },
         "payment_refunds_day_idx": {
           "name": "payment_refunds_day_idx",
@@ -6527,59 +6737,59 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "payment_refunds_tenant_id_tenants_id_fk": {
           "name": "payment_refunds_tenant_id_tenants_id_fk",
           "tableFrom": "payment_refunds",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "payment_refunds_hold_fk": {
           "name": "payment_refunds_hold_fk",
           "tableFrom": "payment_refunds",
+          "columnsFrom": ["tenant_id", "payment_id", "hold_id"],
           "tableTo": "payment_holds",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "payment_id", "hold_id"],
           "columnsTo": ["tenant_id", "payment_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payment_refunds_venue_fk": {
           "name": "payment_refunds_venue_fk",
           "tableFrom": "payment_refunds",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payment_refunds_payment_fk": {
           "name": "payment_refunds_payment_fk",
           "tableFrom": "payment_refunds",
+          "columnsFrom": ["tenant_id", "payment_id"],
           "tableTo": "payments",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "payment_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "payment_refunds_tenant_id_id_unique": {
           "name": "payment_refunds_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -6649,15 +6859,15 @@
           "primaryKey": true,
           "notNull": true,
           "identity": {
-            "type": "always",
             "name": "payment_steps_seq_seq",
-            "schema": "restro",
             "increment": "1",
-            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
+            "startWith": "1",
             "cache": "1",
-            "cycle": false
+            "cycle": false,
+            "schema": "restro",
+            "type": "always"
           }
         },
         "tenant_id": {
@@ -6770,9 +6980,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "payment_steps_cause_seq_idx": {
           "name": "payment_steps_cause_seq_idx",
@@ -6791,52 +7001,52 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"payment_steps\".\"cause_seq\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payment_steps\".\"cause_seq\" is not null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "payment_steps_tenant_id_tenants_id_fk": {
           "name": "payment_steps_tenant_id_tenants_id_fk",
           "tableFrom": "payment_steps",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "payment_steps_venue_fk": {
           "name": "payment_steps_venue_fk",
           "tableFrom": "payment_steps",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payment_steps_payment_fk": {
           "name": "payment_steps_payment_fk",
           "tableFrom": "payment_steps",
+          "columnsFrom": ["tenant_id", "payment_id"],
           "tableTo": "payments",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "payment_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payment_steps_hold_fk": {
           "name": "payment_steps_hold_fk",
           "tableFrom": "payment_steps",
+          "columnsFrom": ["tenant_id", "hold_id"],
           "tableTo": "payment_holds",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "hold_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -6861,7 +7071,7 @@
         },
         "payment_steps_lines": {
           "name": "payment_steps_lines",
-          "value": "\"restro\".\"payment_steps\".\"lines\" is null or (\"restro\".\"payment_steps\".\"step\" = 'undoIsolate' and \"restro\".\"payment_steps\".\"outcome\" = 'attempting'\n        and case when jsonb_typeof(\"restro\".\"payment_steps\".\"lines\") = 'array'\n          then jsonb_array_length(\"restro\".\"payment_steps\".\"lines\") between 1 and 500\n            and not jsonb_path_exists(\"restro\".\"payment_steps\".\"lines\", '$[*] ? (@.type() != \"object\" || !exists(@.pos) || !exists(@.quantity) || !exists(@.amountMinor) || @.pos.type() != \"string\" || !(@.pos like_regex \"^.{1,200}$\") || @.quantity.type() != \"string\" || !(@.quantity like_regex \"^-?(0|[1-9][0-9]{0,14})([.][0-9]{1,6})?$\") || @.amountMinor.type() != \"number\" || @.amountMinor.floor() != @.amountMinor)')\n          else false end)"
+          "value": "\"restro\".\"payment_steps\".\"lines\" is null or (((\"restro\".\"payment_steps\".\"step\" = 'undoIsolate' and \"restro\".\"payment_steps\".\"outcome\" = 'attempting')\n          or (\"restro\".\"payment_steps\".\"step\" = 'linesLeft' and \"restro\".\"payment_steps\".\"outcome\" = 'done'))\n        and case when jsonb_typeof(\"restro\".\"payment_steps\".\"lines\") = 'array'\n          then jsonb_array_length(\"restro\".\"payment_steps\".\"lines\") between 1 and 500\n            and not jsonb_path_exists(\"restro\".\"payment_steps\".\"lines\", '$[*] ? (@.type() != \"object\" || !exists(@.pos) || !exists(@.quantity) || !exists(@.amountMinor) || @.pos.type() != \"string\" || !(@.pos like_regex \"^.{1,200}$\") || @.quantity.type() != \"string\" || !(@.quantity like_regex \"^-?(0|[1-9][0-9]{0,14})([.][0-9]{1,6})?$\") || @.amountMinor.type() != \"number\" || @.amountMinor.floor() != @.amountMinor)')\n          else false end)"
         },
         "payment_steps_request_id": {
           "name": "payment_steps_request_id",
@@ -7228,10 +7438,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"payments\".\"provider_payment_ref\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payments\".\"provider_payment_ref\" is not null",
+          "concurrently": false
         },
         "payments_open_idx": {
           "name": "payments_open_idx",
@@ -7250,10 +7460,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"payments\".\"settled_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payments\".\"settled_at\" is null",
+          "concurrently": false
         },
         "payments_table_id_created_at_idx": {
           "name": "payments_table_id_created_at_idx",
@@ -7272,9 +7482,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "payments_venue_id_service_date_idx": {
           "name": "payments_venue_id_service_date_idx",
@@ -7293,9 +7503,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "payments_venue_id_updated_at_idx": {
           "name": "payments_venue_id_updated_at_idx",
@@ -7314,9 +7524,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "payments_reservation_id_idx": {
           "name": "payments_reservation_id_idx",
@@ -7329,10 +7539,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"payments\".\"reservation_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payments\".\"reservation_id\" is not null",
+          "concurrently": false
         },
         "payments_advance_reservation_unique": {
           "name": "payments_advance_reservation_unique",
@@ -7345,10 +7555,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"payments\".\"advance_reservation_id\" is not null and \"restro\".\"payments\".\"state\" not in ('released', 'stranded') and not (\"restro\".\"payments\".\"state\" = 'not_charged' and \"restro\".\"payments\".\"lines_back_at\" is not null)",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payments\".\"advance_reservation_id\" is not null and \"restro\".\"payments\".\"state\" not in ('released', 'stranded') and not (\"restro\".\"payments\".\"state\" = 'not_charged' and \"restro\".\"payments\".\"lines_back_at\" is not null)",
+          "concurrently": false
         },
         "payments_song_request_id_idx": {
           "name": "payments_song_request_id_idx",
@@ -7361,10 +7571,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"payments\".\"song_request_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payments\".\"song_request_id\" is not null",
+          "concurrently": false
         },
         "payments_retain_until_idx": {
           "name": "payments_retain_until_idx",
@@ -7377,9 +7587,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "payments_receipt_open_idx": {
           "name": "payments_receipt_open_idx",
@@ -7398,130 +7608,130 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"payments\".\"receipt_to_bring_at\" is not null and \"restro\".\"payments\".\"receipt_brought_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"payments\".\"receipt_to_bring_at\" is not null and \"restro\".\"payments\".\"receipt_brought_at\" is null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "payments_tenant_id_tenants_id_fk": {
           "name": "payments_tenant_id_tenants_id_fk",
           "tableFrom": "payments",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "payments_venue_fk": {
           "name": "payments_venue_fk",
           "tableFrom": "payments",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payments_table_fk": {
           "name": "payments_table_fk",
           "tableFrom": "payments",
+          "columnsFrom": ["tenant_id", "table_id"],
           "tableTo": "tables",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "table_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payments_sitting_fk": {
           "name": "payments_sitting_fk",
           "tableFrom": "payments",
+          "columnsFrom": ["tenant_id", "sitting_id"],
           "tableTo": "sittings",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "sitting_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payments_reservation_fk": {
           "name": "payments_reservation_fk",
           "tableFrom": "payments",
+          "columnsFrom": ["tenant_id", "reservation_id"],
           "tableTo": "reservations",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "reservation_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payments_advance_reservation_fk": {
           "name": "payments_advance_reservation_fk",
           "tableFrom": "payments",
+          "columnsFrom": ["tenant_id", "advance_reservation_id"],
           "tableTo": "reservations",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "advance_reservation_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payments_song_request_fk": {
           "name": "payments_song_request_fk",
           "tableFrom": "payments",
+          "columnsFrom": ["tenant_id", "song_request_id"],
           "tableTo": "song_requests",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "song_request_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payments_bar_fk": {
           "name": "payments_bar_fk",
           "tableFrom": "payments",
+          "columnsFrom": ["tenant_id", "bar_id"],
           "tableTo": "bars",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "bar_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payments_sent_order_fk": {
           "name": "payments_sent_order_fk",
           "tableFrom": "payments",
+          "columnsFrom": ["tenant_id", "sent_order_id"],
           "tableTo": "sent_orders",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "sent_order_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "payments_payment_table_fk": {
           "name": "payments_payment_table_fk",
           "tableFrom": "payments",
+          "columnsFrom": ["tenant_id", "payment_table_id"],
           "tableTo": "tables",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "payment_table_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "payments_tenant_id_id_unique": {
           "name": "payments_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         },
         "payments_tenant_id_action_id_unique": {
           "name": "payments_tenant_id_action_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "action_id"]
+          "columns": ["tenant_id", "action_id"],
+          "nullsNotDistinct": false
         },
         "payments_handle_hash_unique": {
           "name": "payments_handle_hash_unique",
-          "nullsNotDistinct": false,
-          "columns": ["handle_hash"]
+          "columns": ["handle_hash"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -7657,6 +7867,160 @@
       },
       "isRLSEnabled": false
     },
+    "restro.placement_removals": {
+      "name": "placement_removals",
+      "schema": "restro",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "menu_id": {
+          "name": "menu_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "removed_at": {
+          "name": "removed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "cleared_at": {
+          "name": "cleared_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "layer": {
+          "name": "layer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "change_set_id": {
+          "name": "change_set_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "placement_removals_menu_id_idx": {
+          "name": "placement_removals_menu_id_idx",
+          "columns": [
+            {
+              "expression": "menu_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "placement_removals_tenant_id_tenants_id_fk": {
+          "name": "placement_removals_tenant_id_tenants_id_fk",
+          "tableFrom": "placement_removals",
+          "columnsFrom": ["tenant_id"],
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsTo": ["id"],
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "placement_removals_item_fk": {
+          "name": "placement_removals_item_fk",
+          "tableFrom": "placement_removals",
+          "columnsFrom": ["tenant_id", "item_id"],
+          "tableTo": "nodes",
+          "schemaTo": "restro",
+          "columnsTo": ["tenant_id", "id"],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "placement_removals_menu_fk": {
+          "name": "placement_removals_menu_fk",
+          "tableFrom": "placement_removals",
+          "columnsFrom": ["tenant_id", "menu_id"],
+          "tableTo": "nodes",
+          "schemaTo": "restro",
+          "columnsTo": ["tenant_id", "id"],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "placement_removals_pkey": {
+          "name": "placement_removals_pkey",
+          "columns": ["item_id", "menu_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "placement_removals_layer": {
+          "name": "placement_removals_layer",
+          "value": "\"restro\".\"placement_removals\".\"layer\" = 'manual'"
+        },
+        "placement_removals_source": {
+          "name": "placement_removals_source",
+          "value": "\"restro\".\"placement_removals\".\"source\" = 'manual'"
+        },
+        "placement_removals_actor": {
+          "name": "placement_removals_actor",
+          "value": "\"restro\".\"placement_removals\".\"actor\" = 'system' or \"restro\".\"placement_removals\".\"actor\" ~ '^(user|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "placement_removals_job_id": {
+          "name": "placement_removals_job_id",
+          "value": "length(\"restro\".\"placement_removals\".\"job_id\") between 1 and 128"
+        },
+        "placement_removals_change_set_id": {
+          "name": "placement_removals_change_set_id",
+          "value": "\"restro\".\"placement_removals\".\"change_set_id\" ~ '^cs_[0-9A-Za-z]+$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "restro.placements": {
       "name": "placements",
       "schema": "restro",
@@ -7705,41 +8069,41 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "placements_tenant_id_tenants_id_fk": {
           "name": "placements_tenant_id_tenants_id_fk",
           "tableFrom": "placements",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "placements_item_fk": {
           "name": "placements_item_fk",
           "tableFrom": "placements",
+          "columnsFrom": ["tenant_id", "item_id"],
           "tableTo": "nodes",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "item_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "placements_section_fk": {
           "name": "placements_section_fk",
           "tableFrom": "placements",
+          "columnsFrom": ["tenant_id", "section_id"],
           "tableTo": "nodes",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "section_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -7874,45 +8238,45 @@
         "places_tenant_id_tenants_id_fk": {
           "name": "places_tenant_id_tenants_id_fk",
           "tableFrom": "places",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "places_barsy_venue_fk": {
           "name": "places_barsy_venue_fk",
           "tableFrom": "places",
+          "columnsFrom": ["tenant_id", "integration_id", "bid"],
           "tableTo": "barsy_venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "integration_id", "bid"],
           "columnsTo": ["tenant_id", "integration_id", "bid"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "places_table_fk": {
           "name": "places_table_fk",
           "tableFrom": "places",
+          "columnsFrom": ["tenant_id", "table_id"],
           "tableTo": "tables",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "table_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "places_integration_id_bid_place_id_unique": {
           "name": "places_integration_id_bid_place_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["integration_id", "bid", "place_id"]
+          "columns": ["integration_id", "bid", "place_id"],
+          "nullsNotDistinct": false
         },
         "places_table_id_unique": {
           "name": "places_table_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["table_id"]
+          "columns": ["table_id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -7938,15 +8302,15 @@
           "primaryKey": true,
           "notNull": true,
           "identity": {
-            "type": "always",
             "name": "provider_notices_seq_seq",
-            "schema": "restro",
             "increment": "1",
-            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
+            "startWith": "1",
             "cache": "1",
-            "cycle": false
+            "cycle": false,
+            "schema": "restro",
+            "type": "always"
           }
         },
         "provider_kind": {
@@ -8053,10 +8417,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"provider_notices\".\"handled_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"provider_notices\".\"handled_at\" is null",
+          "concurrently": false
         },
         "provider_notices_untold_idx": {
           "name": "provider_notices_untold_idx",
@@ -8069,10 +8433,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"provider_notices\".\"team_told_at\" is null and \"restro\".\"provider_notices\".\"kind\" = 'access_lost' and \"restro\".\"provider_notices\".\"outcome\" = 'unknown_account'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"provider_notices\".\"team_told_at\" is null and \"restro\".\"provider_notices\".\"kind\" = 'access_lost' and \"restro\".\"provider_notices\".\"outcome\" = 'unknown_account'",
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -8080,8 +8444,8 @@
       "uniqueConstraints": {
         "provider_notices_event_unique": {
           "name": "provider_notices_event_unique",
-          "nullsNotDistinct": false,
-          "columns": ["provider_kind", "event_id"]
+          "columns": ["provider_kind", "event_id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -8174,42 +8538,42 @@
         "publish_pointers_tenant_id_tenants_id_fk": {
           "name": "publish_pointers_tenant_id_tenants_id_fk",
           "tableFrom": "publish_pointers",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "publish_pointers_menu_fk": {
           "name": "publish_pointers_menu_fk",
           "tableFrom": "publish_pointers",
+          "columnsFrom": ["tenant_id", "menu_id"],
           "tableTo": "menus",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "menu_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "publish_pointers_venue_fk": {
           "name": "publish_pointers_venue_fk",
           "tableFrom": "publish_pointers",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "publish_pointers_snapshot_fk": {
           "name": "publish_pointers_snapshot_fk",
           "tableFrom": "publish_pointers",
+          "columnsFrom": ["tenant_id", "menu_id", "venue_id", "current_snapshot_id"],
           "tableTo": "snapshots",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "menu_id", "venue_id", "current_snapshot_id"],
           "columnsTo": ["tenant_id", "menu_id", "venue_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -8233,15 +8597,15 @@
           "primaryKey": true,
           "notNull": true,
           "identity": {
-            "type": "always",
             "name": "purge_log_seq_seq",
-            "schema": "restro",
             "increment": "1",
-            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
+            "startWith": "1",
             "cache": "1",
-            "cycle": false
+            "cycle": false,
+            "schema": "restro",
+            "type": "always"
           }
         },
         "tenant_id": {
@@ -8295,21 +8659,21 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "purge_log_tenant_id_tenants_id_fk": {
           "name": "purge_log_tenant_id_tenants_id_fk",
           "tableFrom": "purge_log",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
@@ -8434,31 +8798,31 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "push_subscriptions_tenant_id_tenants_id_fk": {
           "name": "push_subscriptions_tenant_id_tenants_id_fk",
           "tableFrom": "push_subscriptions",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "push_subscriptions_user_id_auth_user_id_fk": {
           "name": "push_subscriptions_user_id_auth_user_id_fk",
           "tableFrom": "push_subscriptions",
+          "columnsFrom": ["user_id"],
           "tableTo": "auth_user",
           "schemaTo": "restro",
-          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {
@@ -8588,22 +8952,22 @@
         "reservation_nights_tenant_id_tenants_id_fk": {
           "name": "reservation_nights_tenant_id_tenants_id_fk",
           "tableFrom": "reservation_nights",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "reservation_nights_venue_fk": {
           "name": "reservation_nights_venue_fk",
           "tableFrom": "reservation_nights",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -8744,22 +9108,22 @@
         "reservation_settings_tenant_id_tenants_id_fk": {
           "name": "reservation_settings_tenant_id_tenants_id_fk",
           "tableFrom": "reservation_settings",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "reservation_settings_venue_fk": {
           "name": "reservation_settings_venue_fk",
           "tableFrom": "reservation_settings",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -8893,42 +9257,42 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"reservation_spots\".\"released_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"reservation_spots\".\"released_at\" is null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "reservation_spots_tenant_id_tenants_id_fk": {
           "name": "reservation_spots_tenant_id_tenants_id_fk",
           "tableFrom": "reservation_spots",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "reservation_spots_reservation_fk": {
           "name": "reservation_spots_reservation_fk",
           "tableFrom": "reservation_spots",
+          "columnsFrom": ["tenant_id", "reservation_id"],
           "tableTo": "reservations",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "reservation_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "reservation_spots_spot_fk": {
           "name": "reservation_spots_spot_fk",
           "tableFrom": "reservation_spots",
+          "columnsFrom": ["tenant_id", "spot_id"],
           "tableTo": "spots",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "spot_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -9205,9 +9569,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "reservations_queue_idx": {
           "name": "reservations_queue_idx",
@@ -9232,10 +9596,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"reservations\".\"status\" = 'waiting'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"reservations\".\"status\" = 'waiting'",
+          "concurrently": false
         },
         "reservations_guest_id_idx": {
           "name": "reservations_guest_id_idx",
@@ -9248,74 +9612,74 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "reservations_tenant_id_tenants_id_fk": {
           "name": "reservations_tenant_id_tenants_id_fk",
           "tableFrom": "reservations",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "reservations_venue_fk": {
           "name": "reservations_venue_fk",
           "tableFrom": "reservations",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "reservations_guest_fk": {
           "name": "reservations_guest_fk",
           "tableFrom": "reservations",
+          "columnsFrom": ["tenant_id", "guest_id"],
           "tableTo": "guests",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "guest_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "reservations_made_by_fk": {
           "name": "reservations_made_by_fk",
           "tableFrom": "reservations",
+          "columnsFrom": ["tenant_id", "made_by"],
           "tableTo": "staff_members",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "made_by"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "reservations_requested_area_fk": {
           "name": "reservations_requested_area_fk",
           "tableFrom": "reservations",
+          "columnsFrom": ["tenant_id", "requested_area_id"],
           "tableTo": "areas",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "requested_area_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "reservations_tenant_id_id_unique": {
           "name": "reservations_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         },
         "reservations_guest_token_hash_unique": {
           "name": "reservations_guest_token_hash_unique",
-          "nullsNotDistinct": false,
-          "columns": ["guest_token_hash"]
+          "columns": ["guest_token_hash"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -9548,10 +9912,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"role_assignments\".\"venue_id\" is not null and \"restro\".\"role_assignments\".\"ended_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"role_assignments\".\"venue_id\" is not null and \"restro\".\"role_assignments\".\"ended_at\" is null",
+          "concurrently": false
         },
         "role_assignments_live_organization_unique": {
           "name": "role_assignments_live_organization_unique",
@@ -9576,10 +9940,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"role_assignments\".\"venue_id\" is null and \"restro\".\"role_assignments\".\"ended_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"role_assignments\".\"venue_id\" is null and \"restro\".\"role_assignments\".\"ended_at\" is null",
+          "concurrently": false
         },
         "role_assignments_role_id_idx": {
           "name": "role_assignments_role_id_idx",
@@ -9592,9 +9956,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "role_assignments_venue_id_idx": {
           "name": "role_assignments_venue_id_idx",
@@ -9607,51 +9971,51 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "role_assignments_tenant_id_tenants_id_fk": {
           "name": "role_assignments_tenant_id_tenants_id_fk",
           "tableFrom": "role_assignments",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "role_assignments_venue_fk": {
           "name": "role_assignments_venue_fk",
           "tableFrom": "role_assignments",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "role_assignments_staff_member_fk": {
           "name": "role_assignments_staff_member_fk",
           "tableFrom": "role_assignments",
+          "columnsFrom": ["tenant_id", "staff_member_id"],
           "tableTo": "staff_members",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "staff_member_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "role_assignments_role_fk": {
           "name": "role_assignments_role_fk",
           "tableFrom": "role_assignments",
+          "columnsFrom": ["tenant_id", "role_id", "role_holder"],
           "tableTo": "roles",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "role_id", "role_holder"],
           "columnsTo": ["tenant_id", "id", "holder"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -9719,6 +10083,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "edited_at": {
           "name": "edited_at",
           "type": "timestamp with time zone",
@@ -9756,8 +10126,8 @@
           "primaryKey": false,
           "notNull": true,
           "generated": {
-            "as": "case kind when 'owner' then 'owner' when 'admin' then 'admin' when 'shared_tablet' then 'tablet' else 'any' end",
-            "type": "stored"
+            "type": "stored",
+            "as": "case kind when 'owner' then 'owner' when 'admin' then 'admin' when 'shared_tablet' then 'tablet' else 'any' end"
           }
         },
         "source": {
@@ -9811,34 +10181,76 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"roles\".\"kind\" in ('owner', 'admin', 'shared_tablet') and \"restro\".\"roles\".\"archived_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"roles\".\"kind\" in ('owner', 'admin', 'shared_tablet') and \"restro\".\"roles\".\"archived_at\" is null",
+          "concurrently": false
+        },
+        "roles_venue_shipped_unique": {
+          "name": "roles_venue_shipped_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "\"restro\".\"roles\".\"kind\" in ('venue_owner', 'manager', 'staff') and \"restro\".\"roles\".\"venue_id\" is not null and \"restro\".\"roles\".\"archived_at\" is null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "roles_tenant_id_tenants_id_fk": {
           "name": "roles_tenant_id_tenants_id_fk",
           "tableFrom": "roles",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
+        },
+        "roles_venue_fk": {
+          "name": "roles_venue_fk",
+          "tableFrom": "roles",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsTo": ["tenant_id", "id"],
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "roles_tenant_id_id_holder_unique": {
           "name": "roles_tenant_id_id_holder_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id", "holder"]
+          "columns": ["tenant_id", "id", "holder"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
       "checkConstraints": {
+        "roles_venue": {
+          "name": "roles_venue",
+          "value": "\"restro\".\"roles\".\"venue_id\" is null or \"restro\".\"roles\".\"kind\" is null or \"restro\".\"roles\".\"kind\" in ('venue_owner', 'manager', 'staff')"
+        },
         "roles_id_format": {
           "name": "roles_id_format",
           "value": "\"restro\".\"roles\".\"id\" ~ '^rl_[0-9A-Za-z]+$'"
@@ -9960,41 +10372,41 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "sent_order_notes_tenant_id_tenants_id_fk": {
           "name": "sent_order_notes_tenant_id_tenants_id_fk",
           "tableFrom": "sent_order_notes",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "sent_order_notes_venue_fk": {
           "name": "sent_order_notes_venue_fk",
           "tableFrom": "sent_order_notes",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "sent_order_notes_sent_order_fk": {
           "name": "sent_order_notes_sent_order_fk",
           "tableFrom": "sent_order_notes",
+          "columnsFrom": ["tenant_id", "sent_order_id"],
           "tableTo": "sent_orders",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "sent_order_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -10228,9 +10640,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "sent_orders_table_id_created_at_idx": {
           "name": "sent_orders_table_id_created_at_idx",
@@ -10249,9 +10661,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "sent_orders_open_idx": {
           "name": "sent_orders_open_idx",
@@ -10270,10 +10682,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"sent_orders\".\"state\" in ('unconfirmed', 'waiting', 'sending', 'checking')",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"sent_orders\".\"state\" in ('unconfirmed', 'waiting', 'sending', 'checking')",
+          "concurrently": false
         },
         "sent_orders_awaiting_approval_idx": {
           "name": "sent_orders_awaiting_approval_idx",
@@ -10286,10 +10698,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"sent_orders\".\"state\" = 'awaiting_approval'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"sent_orders\".\"state\" = 'awaiting_approval'",
+          "concurrently": false
         },
         "sent_orders_venue_id_updated_at_idx": {
           "name": "sent_orders_venue_id_updated_at_idx",
@@ -10308,9 +10720,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "sent_orders_retain_until_idx": {
           "name": "sent_orders_retain_until_idx",
@@ -10323,84 +10735,84 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "sent_orders_tenant_id_tenants_id_fk": {
           "name": "sent_orders_tenant_id_tenants_id_fk",
           "tableFrom": "sent_orders",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "sent_orders_venue_fk": {
           "name": "sent_orders_venue_fk",
           "tableFrom": "sent_orders",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "sent_orders_table_fk": {
           "name": "sent_orders_table_fk",
           "tableFrom": "sent_orders",
+          "columnsFrom": ["tenant_id", "table_id"],
           "tableTo": "tables",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "table_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "sent_orders_sitting_fk": {
           "name": "sent_orders_sitting_fk",
           "tableFrom": "sent_orders",
+          "columnsFrom": ["tenant_id", "sitting_id"],
           "tableTo": "sittings",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "sitting_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "sent_orders_bar_fk": {
           "name": "sent_orders_bar_fk",
           "tableFrom": "sent_orders",
+          "columnsFrom": ["tenant_id", "bar_id"],
           "tableTo": "bars",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "bar_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "sent_orders_duplicate_of_fk": {
           "name": "sent_orders_duplicate_of_fk",
           "tableFrom": "sent_orders",
+          "columnsFrom": ["tenant_id", "duplicate_of"],
           "tableTo": "sent_orders",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "duplicate_of"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "sent_orders_tenant_id_id_unique": {
           "name": "sent_orders_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         },
         "sent_orders_tenant_id_action_id_unique": {
           "name": "sent_orders_tenant_id_action_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "action_id"]
+          "columns": ["tenant_id", "action_id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -10525,22 +10937,22 @@
         "service_days_tenant_id_tenants_id_fk": {
           "name": "service_days_tenant_id_tenants_id_fk",
           "tableFrom": "service_days",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "service_days_venue_fk": {
           "name": "service_days_venue_fk",
           "tableFrom": "service_days",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -10702,10 +11114,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"shared_devices\".\"revoked_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"shared_devices\".\"revoked_at\" is null",
+          "concurrently": false
         },
         "shared_devices_account_user_id_key": {
           "name": "shared_devices_account_user_id_key",
@@ -10718,70 +11130,70 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"shared_devices\".\"account_user_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"shared_devices\".\"account_user_id\" is not null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "shared_devices_tenant_id_tenants_id_fk": {
           "name": "shared_devices_tenant_id_tenants_id_fk",
           "tableFrom": "shared_devices",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "shared_devices_account_user_id_auth_user_id_fk": {
           "name": "shared_devices_account_user_id_auth_user_id_fk",
           "tableFrom": "shared_devices",
+          "columnsFrom": ["account_user_id"],
           "tableTo": "auth_user",
           "schemaTo": "restro",
-          "columnsFrom": ["account_user_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "shared_devices_venue_fk": {
           "name": "shared_devices_venue_fk",
           "tableFrom": "shared_devices",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "shared_devices_person_fk": {
           "name": "shared_devices_person_fk",
           "tableFrom": "shared_devices",
+          "columnsFrom": ["tenant_id", "person_staff_member_id"],
           "tableTo": "staff_members",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "person_staff_member_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "shared_devices_role_fk": {
           "name": "shared_devices_role_fk",
           "tableFrom": "shared_devices",
+          "columnsFrom": ["tenant_id", "role_id", "role_holder"],
           "tableTo": "roles",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "role_id", "role_holder"],
           "columnsTo": ["tenant_id", "id", "holder"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "shared_devices_tenant_id_id_unique": {
           "name": "shared_devices_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -10955,10 +11367,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"sittings\".\"ended_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"sittings\".\"ended_at\" is null",
+          "concurrently": false
         },
         "sittings_venue_id_service_date_idx": {
           "name": "sittings_venue_id_service_date_idx",
@@ -10977,9 +11389,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "sittings_venue_id_updated_at_idx": {
           "name": "sittings_venue_id_updated_at_idx",
@@ -10998,9 +11410,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "sittings_retain_until_idx": {
           "name": "sittings_retain_until_idx",
@@ -11013,9 +11425,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "sittings_table_id_ended_at_idx": {
           "name": "sittings_table_id_ended_at_idx",
@@ -11034,49 +11446,49 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "sittings_tenant_id_tenants_id_fk": {
           "name": "sittings_tenant_id_tenants_id_fk",
           "tableFrom": "sittings",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "sittings_venue_fk": {
           "name": "sittings_venue_fk",
           "tableFrom": "sittings",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "sittings_table_fk": {
           "name": "sittings_table_fk",
           "tableFrom": "sittings",
+          "columnsFrom": ["tenant_id", "table_id"],
           "tableTo": "tables",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "table_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "sittings_tenant_id_id_unique": {
           "name": "sittings_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -11225,55 +11637,55 @@
         "snapshots_tenant_id_tenants_id_fk": {
           "name": "snapshots_tenant_id_tenants_id_fk",
           "tableFrom": "snapshots",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "snapshots_menu_fk": {
           "name": "snapshots_menu_fk",
           "tableFrom": "snapshots",
+          "columnsFrom": ["tenant_id", "menu_id"],
           "tableTo": "menus",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "menu_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "snapshots_venue_fk": {
           "name": "snapshots_venue_fk",
           "tableFrom": "snapshots",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "snapshots_restores_fk": {
           "name": "snapshots_restores_fk",
           "tableFrom": "snapshots",
+          "columnsFrom": ["tenant_id", "menu_id", "venue_id", "restores_snapshot_id"],
           "tableTo": "snapshots",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "menu_id", "venue_id", "restores_snapshot_id"],
           "columnsTo": ["tenant_id", "menu_id", "venue_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "snapshots_tenant_id_menu_id_venue_id_id_unique": {
           "name": "snapshots_tenant_id_menu_id_venue_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "menu_id", "venue_id", "id"]
+          "columns": ["tenant_id", "menu_id", "venue_id", "id"],
+          "nullsNotDistinct": false
         },
         "snapshots_menu_id_venue_id_version_unique": {
           "name": "snapshots_menu_id_venue_id_version_unique",
-          "nullsNotDistinct": false,
-          "columns": ["menu_id", "venue_id", "version"]
+          "columns": ["menu_id", "venue_id", "version"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -11425,42 +11837,42 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"song_awaiting\".\"left_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"song_awaiting\".\"left_at\" is null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "song_awaiting_tenant_id_tenants_id_fk": {
           "name": "song_awaiting_tenant_id_tenants_id_fk",
           "tableFrom": "song_awaiting",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "song_awaiting_venue_fk": {
           "name": "song_awaiting_venue_fk",
           "tableFrom": "song_awaiting",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "song_awaiting_request_fk": {
           "name": "song_awaiting_request_fk",
           "tableFrom": "song_awaiting",
+          "columnsFrom": ["tenant_id", "song_request_id"],
           "tableTo": "song_requests",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "song_request_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -11472,8 +11884,8 @@
       "uniqueConstraints": {
         "song_awaiting_entered_no_unique": {
           "name": "song_awaiting_entered_no_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "venue_id", "service_date", "entered_no"]
+          "columns": ["tenant_id", "venue_id", "service_date", "entered_no"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -11577,42 +11989,42 @@
         "song_cooldowns_tenant_id_tenants_id_fk": {
           "name": "song_cooldowns_tenant_id_tenants_id_fk",
           "tableFrom": "song_cooldowns",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "song_cooldowns_venue_fk": {
           "name": "song_cooldowns_venue_fk",
           "tableFrom": "song_cooldowns",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "song_cooldowns_song_fk": {
           "name": "song_cooldowns_song_fk",
           "tableFrom": "song_cooldowns",
+          "columnsFrom": ["song_id"],
           "tableTo": "songs",
           "schemaTo": "restro",
-          "columnsFrom": ["song_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "song_cooldowns_request_fk": {
           "name": "song_cooldowns_request_fk",
           "tableFrom": "song_cooldowns",
+          "columnsFrom": ["tenant_id", "last_request_id"],
           "tableTo": "song_requests",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "last_request_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -11761,22 +12173,22 @@
         "song_nights_tenant_id_tenants_id_fk": {
           "name": "song_nights_tenant_id_tenants_id_fk",
           "tableFrom": "song_nights",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "song_nights_venue_fk": {
           "name": "song_nights_venue_fk",
           "tableFrom": "song_nights",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -11920,10 +12332,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"song_prices\".\"ended_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"song_prices\".\"ended_at\" is null",
+          "concurrently": false
         },
         "song_prices_venue_started_idx": {
           "name": "song_prices_venue_started_idx",
@@ -11942,39 +12354,39 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "song_prices_tenant_id_tenants_id_fk": {
           "name": "song_prices_tenant_id_tenants_id_fk",
           "tableFrom": "song_prices",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "song_prices_venue_fk": {
           "name": "song_prices_venue_fk",
           "tableFrom": "song_prices",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "song_prices_tenant_id_id_unique": {
           "name": "song_prices_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -12223,10 +12635,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"song_requests\".\"song_id\" is not null and \"restro\".\"song_requests\".\"settled_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"song_requests\".\"song_id\" is not null and \"restro\".\"song_requests\".\"settled_at\" is null",
+          "concurrently": false
         },
         "song_requests_night_idx": {
           "name": "song_requests_night_idx",
@@ -12251,9 +12663,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "song_requests_session_idx": {
           "name": "song_requests_session_idx",
@@ -12278,9 +12690,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "song_requests_release_by_idx": {
           "name": "song_requests_release_by_idx",
@@ -12293,10 +12705,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"song_requests\".\"release_by\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"song_requests\".\"release_by\" is not null",
+          "concurrently": false
         },
         "song_requests_attached_to_idx": {
           "name": "song_requests_attached_to_idx",
@@ -12315,75 +12727,75 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"song_requests\".\"attached_to_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"song_requests\".\"attached_to_id\" is not null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "song_requests_tenant_id_tenants_id_fk": {
           "name": "song_requests_tenant_id_tenants_id_fk",
           "tableFrom": "song_requests",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "song_requests_venue_fk": {
           "name": "song_requests_venue_fk",
           "tableFrom": "song_requests",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "song_requests_song_fk": {
           "name": "song_requests_song_fk",
           "tableFrom": "song_requests",
+          "columnsFrom": ["song_id"],
           "tableTo": "songs",
           "schemaTo": "restro",
-          "columnsFrom": ["song_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "song_requests_price_fk": {
           "name": "song_requests_price_fk",
           "tableFrom": "song_requests",
+          "columnsFrom": ["tenant_id", "price_id"],
           "tableTo": "song_prices",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "price_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "song_requests_attached_to_fk": {
           "name": "song_requests_attached_to_fk",
           "tableFrom": "song_requests",
+          "columnsFrom": ["tenant_id", "attached_to_id"],
           "tableTo": "song_requests",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "attached_to_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "song_requests_tenant_id_id_unique": {
           "name": "song_requests_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         },
         "song_requests_tenant_id_action_id_unique": {
           "name": "song_requests_tenant_id_action_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "action_id"]
+          "columns": ["tenant_id", "action_id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -12611,22 +13023,22 @@
         "song_settings_tenant_id_tenants_id_fk": {
           "name": "song_settings_tenant_id_tenants_id_fk",
           "tableFrom": "song_settings",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "song_settings_venue_fk": {
           "name": "song_settings_venue_fk",
           "tableFrom": "song_settings",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -12800,10 +13212,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"song_supports\".\"payment_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"song_supports\".\"payment_id\" is not null",
+          "concurrently": false
         },
         "song_supports_session_idx": {
           "name": "song_supports_session_idx",
@@ -12828,51 +13240,51 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "song_supports_tenant_id_tenants_id_fk": {
           "name": "song_supports_tenant_id_tenants_id_fk",
           "tableFrom": "song_supports",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "song_supports_venue_fk": {
           "name": "song_supports_venue_fk",
           "tableFrom": "song_supports",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "song_supports_request_fk": {
           "name": "song_supports_request_fk",
           "tableFrom": "song_supports",
+          "columnsFrom": ["tenant_id", "song_request_id"],
           "tableTo": "song_requests",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "song_request_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "song_supports_payment_fk": {
           "name": "song_supports_payment_fk",
           "tableFrom": "song_supports",
+          "columnsFrom": ["tenant_id", "payment_id"],
           "tableTo": "payments",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "payment_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -12884,13 +13296,13 @@
       "uniqueConstraints": {
         "song_supports_tenant_id_action_id_unique": {
           "name": "song_supports_tenant_id_action_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "action_id"]
+          "columns": ["tenant_id", "action_id"],
+          "nullsNotDistinct": false
         },
         "song_supports_tenant_id_id_unique": {
           "name": "song_supports_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -13065,9 +13477,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -13075,8 +13487,8 @@
       "uniqueConstraints": {
         "songs_provider_ref_unique": {
           "name": "songs_provider_ref_unique",
-          "nullsNotDistinct": false,
-          "columns": ["provider_kind", "provider_ref"]
+          "columns": ["provider_kind", "provider_ref"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -13206,32 +13618,32 @@
         "source_links_tenant_id_tenants_id_fk": {
           "name": "source_links_tenant_id_tenants_id_fk",
           "tableFrom": "source_links",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "source_links_integration_fk": {
           "name": "source_links_integration_fk",
           "tableFrom": "source_links",
+          "columnsFrom": ["tenant_id", "integration_id"],
           "tableTo": "integrations",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "integration_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "source_links_node_fk": {
           "name": "source_links_node_fk",
           "tableFrom": "source_links",
+          "columnsFrom": ["tenant_id", "node_id"],
           "tableTo": "nodes",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "node_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -13243,8 +13655,8 @@
       "uniqueConstraints": {
         "source_links_node_id_integration_id_unique": {
           "name": "source_links_node_id_integration_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["node_id", "integration_id"]
+          "columns": ["node_id", "integration_id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -13370,39 +13782,39 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "source_records_tenant_id_tenants_id_fk": {
           "name": "source_records_tenant_id_tenants_id_fk",
           "tableFrom": "source_records",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "source_records_integration_fk": {
           "name": "source_records_integration_fk",
           "tableFrom": "source_records",
+          "columnsFrom": ["tenant_id", "integration_id"],
           "tableTo": "integrations",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "integration_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "source_records_tenant_id_id_unique": {
           "name": "source_records_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -13579,10 +13991,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"spots\".\"removed_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"spots\".\"removed_at\" is null",
+          "concurrently": false
         },
         "spots_plan_id_idx": {
           "name": "spots_plan_id_idx",
@@ -13595,59 +14007,59 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "spots_tenant_id_tenants_id_fk": {
           "name": "spots_tenant_id_tenants_id_fk",
           "tableFrom": "spots",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "spots_venue_fk": {
           "name": "spots_venue_fk",
           "tableFrom": "spots",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "spots_plan_fk": {
           "name": "spots_plan_fk",
           "tableFrom": "spots",
+          "columnsFrom": ["tenant_id", "plan_id"],
           "tableTo": "floor_plans",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "plan_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "spots_table_fk": {
           "name": "spots_table_fk",
           "tableFrom": "spots",
+          "columnsFrom": ["tenant_id", "table_id"],
           "tableTo": "tables",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "table_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "spots_tenant_id_id_unique": {
           "name": "spots_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -13794,51 +14206,51 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "staff_assignments_tenant_id_tenants_id_fk": {
           "name": "staff_assignments_tenant_id_tenants_id_fk",
           "tableFrom": "staff_assignments",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "staff_assignments_venue_fk": {
           "name": "staff_assignments_venue_fk",
           "tableFrom": "staff_assignments",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "staff_assignments_staff_member_fk": {
           "name": "staff_assignments_staff_member_fk",
           "tableFrom": "staff_assignments",
+          "columnsFrom": ["tenant_id", "staff_member_id"],
           "tableTo": "staff_members",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "staff_member_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "staff_assignments_role_fk": {
           "name": "staff_assignments_role_fk",
           "tableFrom": "staff_assignments",
+          "columnsFrom": ["tenant_id", "role_id"],
           "tableTo": "venue_roles",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "role_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -13980,40 +14392,62 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"staff_members\".\"pin_hmac\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"staff_members\".\"pin_hmac\" is not null",
+          "concurrently": false
+        },
+        "staff_members_live_account_unique": {
+          "name": "staff_members_live_account_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "\"restro\".\"staff_members\".\"user_id\" is not null and \"restro\".\"staff_members\".\"archived_at\" is null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "staff_members_tenant_id_tenants_id_fk": {
           "name": "staff_members_tenant_id_tenants_id_fk",
           "tableFrom": "staff_members",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "staff_members_user_id_auth_user_id_fk": {
           "name": "staff_members_user_id_auth_user_id_fk",
           "tableFrom": "staff_members",
+          "columnsFrom": ["user_id"],
           "tableTo": "auth_user",
           "schemaTo": "restro",
-          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "staff_members_tenant_id_id_unique": {
           "name": "staff_members_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -14168,55 +14602,55 @@
         "table_orders_tenant_id_tenants_id_fk": {
           "name": "table_orders_tenant_id_tenants_id_fk",
           "tableFrom": "table_orders",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "table_orders_venue_fk": {
           "name": "table_orders_venue_fk",
           "tableFrom": "table_orders",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "table_orders_table_fk": {
           "name": "table_orders_table_fk",
           "tableFrom": "table_orders",
+          "columnsFrom": ["tenant_id", "table_id"],
           "tableTo": "tables",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "table_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "table_orders_sitting_fk": {
           "name": "table_orders_sitting_fk",
           "tableFrom": "table_orders",
+          "columnsFrom": ["tenant_id", "sitting_id"],
           "tableTo": "sittings",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "sitting_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "table_orders_tenant_id_id_unique": {
           "name": "table_orders_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         },
         "table_orders_tenant_id_sitting_id_unique": {
           "name": "table_orders_tenant_id_sitting_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "sitting_id"]
+          "columns": ["tenant_id", "sitting_id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -14335,39 +14769,39 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "tags_tenant_id_tenants_id_fk": {
           "name": "tags_tenant_id_tenants_id_fk",
           "tableFrom": "tags",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "tags_venue_fk": {
           "name": "tags_venue_fk",
           "tableFrom": "tags",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "tags_tenant_id_id_unique": {
           "name": "tags_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -14439,8 +14873,8 @@
           "columns": [
             {
               "expression": "coalesce(\"tenant_id\", '')",
-              "asc": true,
               "isExpression": true,
+              "asc": true,
               "nulls": "last"
             },
             {
@@ -14457,21 +14891,21 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "templates_tenant_id_tenants_id_fk": {
           "name": "templates_tenant_id_tenants_id_fk",
           "tableFrom": "templates",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
@@ -14701,40 +15135,40 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"venue_roles\".\"default_kind\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"venue_roles\".\"default_kind\" is not null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "venue_roles_tenant_id_tenants_id_fk": {
           "name": "venue_roles_tenant_id_tenants_id_fk",
           "tableFrom": "venue_roles",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "venue_roles_venue_fk": {
           "name": "venue_roles_venue_fk",
           "tableFrom": "venue_roles",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "venue_roles_tenant_id_id_unique": {
           "name": "venue_roles_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -14820,31 +15254,31 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "venue_slug_history_tenant_id_tenants_id_fk": {
           "name": "venue_slug_history_tenant_id_tenants_id_fk",
           "tableFrom": "venue_slug_history",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "venue_slug_history_venue_fk": {
           "name": "venue_slug_history_venue_fk",
           "tableFrom": "venue_slug_history",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -14962,22 +15396,22 @@
         "venue_spot_kinds_tenant_id_tenants_id_fk": {
           "name": "venue_spot_kinds_tenant_id_tenants_id_fk",
           "tableFrom": "venue_spot_kinds",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "venue_spot_kinds_venue_fk": {
           "name": "venue_spot_kinds_venue_fk",
           "tableFrom": "venue_spot_kinds",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -15121,8 +15555,8 @@
           "primaryKey": false,
           "notNull": true,
           "generated": {
-            "as": "tag = 'payment'",
-            "type": "stored"
+            "type": "stored",
+            "as": "tag = 'payment'"
           }
         },
         "code_generation": {
@@ -15171,9 +15605,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "tables_bar_id_idx": {
           "name": "tables_bar_id_idx",
@@ -15186,70 +15620,70 @@
             }
           ],
           "isUnique": false,
-          "where": "\"restro\".\"tables\".\"bar_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"tables\".\"bar_id\" is not null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "tables_tenant_id_tenants_id_fk": {
           "name": "tables_tenant_id_tenants_id_fk",
           "tableFrom": "tables",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "tables_venue_fk": {
           "name": "tables_venue_fk",
           "tableFrom": "tables",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "tables_area_fk": {
           "name": "tables_area_fk",
           "tableFrom": "tables",
+          "columnsFrom": ["tenant_id", "area_id"],
           "tableTo": "areas",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "area_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "tables_bar_fk": {
           "name": "tables_bar_fk",
           "tableFrom": "tables",
+          "columnsFrom": ["tenant_id", "bar_id"],
           "tableTo": "bars",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "bar_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "tables_tenant_id_id_unique": {
           "name": "tables_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         },
         "tables_qr_token_unique": {
           "name": "tables_qr_token_unique",
-          "nullsNotDistinct": false,
-          "columns": ["qr_token"]
+          "columns": ["qr_token"],
+          "nullsNotDistinct": false
         },
         "tables_qr_code_hash_unique": {
           "name": "tables_qr_code_hash_unique",
-          "nullsNotDistinct": false,
-          "columns": ["qr_code_hash"]
+          "columns": ["qr_code_hash"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -15430,44 +15864,44 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "venues_tenant_id_tenants_id_fk": {
           "name": "venues_tenant_id_tenants_id_fk",
           "tableFrom": "venues",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "venues_live_menu_fk": {
           "name": "venues_live_menu_fk",
           "tableFrom": "venues",
+          "columnsFrom": ["tenant_id", "id", "live_menu_id"],
           "tableTo": "menus",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "id", "live_menu_id"],
           "columnsTo": ["tenant_id", "venue_id", "id"],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "venues_tenant_id_id_unique": {
           "name": "venues_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         },
         "venues_tenant_id_slug_unique": {
           "name": "venues_tenant_id_slug_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "slug"]
+          "columns": ["tenant_id", "slug"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -15621,10 +16055,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"restro\".\"waiter_calls\".\"state\" = 'open'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"restro\".\"waiter_calls\".\"state\" = 'open'",
+          "concurrently": false
         },
         "waiter_calls_venue_id_service_date_idx": {
           "name": "waiter_calls_venue_id_service_date_idx",
@@ -15643,59 +16077,59 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "waiter_calls_tenant_id_tenants_id_fk": {
           "name": "waiter_calls_tenant_id_tenants_id_fk",
           "tableFrom": "waiter_calls",
+          "columnsFrom": ["tenant_id"],
           "tableTo": "tenants",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "waiter_calls_venue_fk": {
           "name": "waiter_calls_venue_fk",
           "tableFrom": "waiter_calls",
+          "columnsFrom": ["tenant_id", "venue_id"],
           "tableTo": "venues",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "waiter_calls_table_fk": {
           "name": "waiter_calls_table_fk",
           "tableFrom": "waiter_calls",
+          "columnsFrom": ["tenant_id", "table_id"],
           "tableTo": "tables",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "table_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "waiter_calls_sitting_fk": {
           "name": "waiter_calls_sitting_fk",
           "tableFrom": "waiter_calls",
+          "columnsFrom": ["tenant_id", "sitting_id"],
           "tableTo": "sittings",
           "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "sitting_id"],
           "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "waiter_calls_tenant_id_id_unique": {
           "name": "waiter_calls_tenant_id_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["tenant_id", "id"]
+          "columns": ["tenant_id", "id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -15776,10 +16210,10 @@
   "schemas": {
     "restro": "restro"
   },
+  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
-  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},

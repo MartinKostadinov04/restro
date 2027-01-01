@@ -23,7 +23,7 @@ import fc from 'fast-check'
 import pg from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { PERMISSION_LIST, shippedRole } from '../../access'
+import { PERMISSION_LIST, type ShippedRole, shippedRole } from '../../access'
 import { appDatabaseUrl, hasDatabase } from '../../apply/test-database'
 import {
   DEFAULT_ROLE_PERMISSIONS,
@@ -470,7 +470,9 @@ describe.skipIf(!hasDatabase)('the conversion of the roles', () => {
             name: shippedRole(kind).name,
             // The list as it was on the day: a permission added later comes with its own migration.
             permissions: shippedRole(kind).permissions.filter(
-              (key) => PERMISSION_LIST[key].since === 1,
+              (key) =>
+                PERMISSION_LIST[key].since === 1 &&
+                (kind !== 'shared_tablet' || !/^(payments|records)\./.test(key)),
             ),
             edited_at: null,
             source: 'restro',
@@ -479,6 +481,28 @@ describe.skipIf(!hasDatabase)('the conversion of the roles', () => {
           })),
         ),
       )
+    })
+
+    it('and, with the migration of the money alerts, what an organisation made today gets', async () => {
+      await client.query('begin')
+      try {
+        await client.query(readFileSync(join(MIGRATIONS, '0104_money_alerts.sql'), 'utf8'))
+        const made = await rows(
+          `select kind, permissions from restro.roles where kind in
+             ('owner', 'admin', 'shared_tablet', 'venue_owner', 'manager', 'staff')
+             and edited_at is null`,
+        )
+        expect(new Set(made.map((row) => row['kind'])).size).toBe(6)
+        for (const row of made) {
+          const kind = row['kind'] as ShippedRole
+          // The list's second version has a migration of its own, with its own test.
+          expect(row['permissions'], kind).toEqual(
+            shippedRole(kind).permissions.filter((key) => PERMISSION_LIST[key].since !== 2),
+          )
+        }
+      } finally {
+        await client.query('rollback')
+      }
     })
 
     it('makes a person of every owner and admin, and gives everybody what they had', async () => {
