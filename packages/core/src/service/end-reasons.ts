@@ -28,6 +28,25 @@ export const PROVIDER_REFUSAL_REASONS = [
 ] as const
 export type ProviderRefusalReason = (typeof PROVIDER_REFUSAL_REASONS)[number]
 
+/**
+ * Why an isolated payment's lines go back: a failed last check, or a capture refused before the
+ * close (D202: the card was refused, the bill did not change, and the guest is told so). A group
+ * payment short of one card that ran out of time or was cancelled (D202, #1068): `expired` or
+ * `cancelled` where nothing was captured, `share_refunded` once every captured card's refund is
+ * sent (`group-payment.ts`). `paying_paused`: Restro will never charge the payment
+ * (`payment.end_stopped`, #1290). `access_refused`: the provider refused Restro's access when
+ * the money was asked for, and not the card (#1290).
+ */
+export const UNDONE_REASONS: readonly string[] = [
+  'check_failed',
+  'capture_refused',
+  'expired',
+  'cancelled',
+  'share_refunded',
+  'paying_paused',
+  'access_refused',
+] satisfies readonly PaymentEndReason[]
+
 /** Why the POS did not move a table's items to a payment table (`payment.isolated`). */
 export const ISOLATE_REFUSAL_REASONS = [
   'bill_changed',

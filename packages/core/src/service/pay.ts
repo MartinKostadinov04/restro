@@ -57,7 +57,7 @@ import { parseStoredBills, paymentLineName, type StoredBill, type StoredBillLine
 import { captureStopped, closeAttempted } from './capture-state'
 import { payingStoppedAt, stopHeldWhilePaused, stoppedWhy } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
-import type { PaymentEndReason } from './end-reasons'
+import { type PaymentEndReason, UNDONE_REASONS } from './end-reasons'
 import { groupPaysAcross, lockPaymentTables, touchPaymentTables } from './group-pay'
 import { logLateStep } from './late-answer'
 import { recordRetainUntil } from './log'
@@ -1584,6 +1584,9 @@ export async function captureAttempted(stx: ServiceTx, id: string): Promise<bool
  * while it is not proven back. The table is kept with it, from the payment itself, because another
  * payment may free it before the lines are back.
  *
+ * No lines are moved to a payment table once the payment is past it (`payment_moved_on`, #1510): it is
+ * undone, or a manager was asked, and both went by whether its lines may have moved.
+ *
  * No capture is attempted while paying is stopped at the card's account (`paying_stopped`, #1290,
  * D214), again under the same key included: a pause that lands between the worker's look at the
  * account and this step lets no charge through. The worker then records the payment as never to be
@@ -1655,6 +1658,7 @@ export function paymentStep() {
           providerKind: payments.providerKind,
           providerAccountRef: payments.providerAccountRef,
           state: payments.state,
+          reason: payments.reason,
           linesBackAt: payments.linesBackAt,
           paymentTableId: payments.paymentTableId,
         })
@@ -1662,6 +1666,12 @@ export function paymentStep() {
         .where(and(eq(payments.id, command.paymentId), eq(payments.venueId, stx.venueId)))
         .for('update')
       if (payment === undefined) return refused(null, 'payment_missing')
+      // The attempt and the record that reads whether one was made (`mayHaveMoved`) are under this one
+      // lock: once a payment is undone or a manager is asked, no move is sent after all (#1510).
+      const moving = command.step === 'isolateLines' && command.outcome === 'attempting'
+      if (moving && !linesMayMove(payment)) {
+        return refused(null, 'payment_moved_on', { state: payment.state })
+      }
       const keepsLeft = command.step === 'linesLeft'
       if (
         keepsLeft &&
@@ -1780,6 +1790,12 @@ export function paymentStep() {
     },
   })
 }
+
+/** True while the payment's lines may still be moved to its payment table: nothing ended it. */
+const linesMayMove = (payment: Pick<PaymentRow, 'state' | 'reason'>): boolean =>
+  payment.state === 'queued' ||
+  payment.state === 'checked' ||
+  (payment.state === 'isolated' && !UNDONE_REASONS.includes(payment.reason ?? ''))
 
 /** Whether a hold was ever asked for at the provider for this payment, any guest's included. */
 async function holdAsked(stx: ServiceTx, id: string): Promise<boolean> {

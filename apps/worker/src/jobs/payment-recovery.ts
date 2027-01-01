@@ -67,6 +67,7 @@ import {
 import {
   applyService,
   CAPTURE_STOPPED_STEP,
+  givesPaymentTableBack,
   isFinalPaymentState,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_STUCK_MS,
@@ -287,11 +288,7 @@ function actionsByKind(row: RecoveryRow): readonly RecoveryAction[] {
   if (row.idleMs < PAYMENT_STALE_MS) return stuck
   // A final payment whose lines are still on its payment table, or not proven back since (#1290):
   // the tables are read again minutes later, not on every pass (#166).
-  if (
-    row.state !== 'unconfirmed' &&
-    isFinalPaymentState(row.state) &&
-    (row.paymentTableId !== null || row.linesAwaited === true)
-  ) {
+  if (givesPaymentTableBack(row) && (row.paymentTableId !== null || row.linesAwaited === true)) {
     return ['free_later']
   }
   return ['prepare', ...stuck]
