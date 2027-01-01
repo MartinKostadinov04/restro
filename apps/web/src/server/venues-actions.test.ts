@@ -561,6 +561,8 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
   const otherTenant = newId('tn')
   const organizationSlug = testSlug('night-group')
   let owner: pg.Pool
+  let people: typeof asked.people
+  let otherPeople: typeof asked.people
   let sofia: string
   let varna: string
   let linkedVenueId: string
@@ -613,17 +615,20 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
     ])
     await mapBarsyVenue(getPool(), seedAuthority(tenant), sofia, 8002, linkedVenueId)
     asked.tenantId = tenant
-    asked.people = await addPeople(owner, tenant)
+    people = await addPeople(owner, tenant)
+    otherPeople = await addPeople(owner, otherTenant)
   })
 
   beforeEach(() => {
     asked.role = 'owner'
     asked.tenantId = tenant
+    asked.people = people
   })
 
   afterAll(async () => {
     if (owner) {
       await removePeople(owner, tenant)
+      await removePeople(owner, otherTenant)
       const tenants = [tenant, otherTenant]
       for (const table of ['barsy_venues', 'integrations', 'venues']) {
         await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [tenants])
@@ -662,12 +667,13 @@ describe.skipIf(!hasDatabase)('loadNewVenueSourcesAction (as the restro_app role
 
   it('shows another organisation only its own instances', async () => {
     asked.tenantId = otherTenant
+    asked.people = otherPeople
     const answer = await loadNewVenueSourcesAction()
     expect(answer.ok).toBe(true)
     if (!answer.ok) return
     expect(answer.sources.instances.map((instance) => instance.name)).toEqual(['Till Z'])
-    // That organisation has no row of Better Auth's here: no slug to preview.
-    expect(answer.sources.organizationSlug).toBeNull()
+    // Its own address name to preview (`addPeople` makes it from the id), never the first one's.
+    expect(answer.sources.organizationSlug).toBe(otherTenant.toLowerCase().replace('_', '-'))
   })
 })
 

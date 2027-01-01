@@ -7,7 +7,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 
 import { mirrorTillVenueIn } from '../apply/till-venue-mirror'
 
-export { barsyVenues as tillVenueLinks, places as tillPlaces } from '@restro/db'
+export { tillPlaces, tillVenueLinks } from './till-links'
 
 /**
  * Whether the venue's source can take orders onto a bill (D155, K12c): the venue serves a till

@@ -697,7 +697,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
         version: null,
         refusal: null,
       })
-      await finishJobRun(app, seedAuthority(tenant), started.id, {
+      await finishJobRun(app, seedAuthority(tenant, 'publish'), started.id, {
         status: 'completed',
         counters: { snapshot_version: 7, published: 1 },
         summary: 'published version 7',
@@ -711,7 +711,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
       const refused = await startJobRun(app, seedAuthority(tenant, 'publish'), {
         kind: 'publish_menu',
       })
-      await finishJobRun(app, seedAuthority(tenant), refused.id, {
+      await finishJobRun(app, seedAuthority(tenant, 'publish'), refused.id, {
         status: 'failed',
         counters: { refused: 1 },
         summary: 'publish refused: no_visible_items (V10)',

@@ -7,7 +7,7 @@ import type { WriteTx } from '@restro/db/write'
 import { and, eq } from 'drizzle-orm'
 
 import type { LinkStateName } from '../change-set'
-import { tillVenueLinks } from '../connectors/till-venues'
+import { tillVenueLinks } from '../connectors/till-links'
 import { mirrorTillTables } from './till-tables'
 
 /** What `mirrorTillVenueIn` did beyond its rows. */

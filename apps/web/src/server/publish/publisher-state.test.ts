@@ -94,7 +94,7 @@ describe.skipIf(!hasDatabase)('loadPublisherState (as the restro_app role)', () 
       version: null,
       refusal: null,
     })
-    await finishJobRun(app, seedAuthority(tenant), started.id, {
+    await finishJobRun(app, seedAuthority(tenant, 'publish'), started.id, {
       status: 'completed',
       counters: { snapshot_version: 5, published: 1 },
       summary: 'published version 5',

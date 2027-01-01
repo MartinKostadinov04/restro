@@ -101,7 +101,9 @@ describe.skipIf(!hasDatabase)('failing stuck job runs (#821)', () => {
       kind: 'floor_read',
       startedAt: ago(3 * JOB_RUN_STUCK_AFTER_MS),
     })
-    await finishJobRun(world.pool, seedAuthority(world.tenantId), done.id, { status: 'completed' })
+    await finishJobRun(world.pool, seedAuthority(world.tenantId, 'floor'), done.id, {
+      status: 'completed',
+    })
 
     expect(await sweepStuckJobRuns(world.pool, now)).toEqual({ failed: 1, errors: 0 })
 
@@ -120,7 +122,7 @@ describe.skipIf(!hasDatabase)('failing stuck job runs (#821)', () => {
 
     // The job that opened it cannot write over the failure, and a second sweep finds nothing.
     expect(
-      await finishJobRun(world.pool, seedAuthority(world.tenantId), stuck.id, {
+      await finishJobRun(world.pool, seedAuthority(world.tenantId, 'floor'), stuck.id, {
         status: 'completed',
       }),
     ).toBeNull()

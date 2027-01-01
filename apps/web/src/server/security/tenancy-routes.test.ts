@@ -301,7 +301,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       const started = await startJobRun(app, seedAuthority(victim.tenantId, 'publish'), {
         kind: 'publish_menu',
       })
-      await finishJobRun(app, seedAuthority(victim.tenantId), started.id, {
+      await finishJobRun(app, seedAuthority(victim.tenantId, 'publish'), started.id, {
         status: 'completed',
         counters: { snapshot_version: 4, published: 1 },
         summary: 'published version 4',
