@@ -970,7 +970,43 @@ describe('layouts (D92)', () => {
     expect(view.layout).toEqual({ default: 'two', guestSwitch: false })
   })
 
-  it('offers the switch when the only photo is in a strip', () => {
+  /** A menu of one section with another inside it; only the named one's item has the photo. */
+  const nestedMenu = (
+    parent: 'vertical' | 'horizontal',
+    child: 'vertical' | 'horizontal',
+    photoIn: 'parent' | 'child',
+  ): MenuSnapshot => {
+    const base = tiny({
+      assets: photoAssets,
+      layout: { default: 'two', guest_switch: true },
+      sections: [
+        {
+          title: bgen('Храна', 'Food'),
+          layout: parent,
+          items: [{ name: bgen('А', 'A'), ...(photoIn === 'parent' ? { image: PHOTO } : {}) }],
+        },
+        {
+          title: bgen('Топ', 'Top'),
+          layout: child,
+          items: [{ name: bgen('Б', 'B'), ...(photoIn === 'child' ? { image: PHOTO } : {}) }],
+        },
+      ],
+    })
+    const [outer, inner] = base.menu.sections
+    if (outer === undefined || inner === undefined) throw new Error('the fixture lost a section')
+    const outerSection = base.sections[outer]
+    if (outerSection === undefined) throw new Error('the fixture lost its outer section')
+    return {
+      ...base,
+      menu: { ...base.menu, sections: [outer] },
+      sections: { ...base.sections, [outer]: { ...outerSection, sections: [inner] } },
+    }
+  }
+
+  const guestSwitchOf = (snapshot: MenuSnapshot) =>
+    buildViewModel(snapshot, null, { locale: 'en_US', now: WEDNESDAY }).layout.guestSwitch
+
+  it('offers no switch when the only photos are in a strip (#1154)', () => {
     const snapshot = tiny({
       assets: photoAssets,
       layout: { default: 'two', guest_switch: true },
@@ -983,8 +1019,20 @@ describe('layouts (D92)', () => {
         { title: bgen('Бар', 'Bar'), items: [{ name: bgen('Б', 'B') }] },
       ],
     })
-    const view = buildViewModel(snapshot, null, { locale: 'en_US', now: WEDNESDAY })
-    expect(view.layout.guestSwitch).toBe(true)
+    expect(guestSwitchOf(snapshot)).toBe(false)
+  })
+
+  it('offers no switch when the only photo is in a strip inside an ordinary section', () => {
+    expect(guestSwitchOf(nestedMenu('vertical', 'horizontal', 'child'))).toBe(false)
+  })
+
+  it('offers the switch when an ordinary section nested in another has the only photo', () => {
+    expect(guestSwitchOf(nestedMenu('vertical', 'vertical', 'child'))).toBe(true)
+  })
+
+  it('offers the switch when an ordinary section nested in a strip has the only photo', () => {
+    // A sub-section has its own layout: this one is a list, and the switch changes it.
+    expect(guestSwitchOf(nestedMenu('horizontal', 'vertical', 'child'))).toBe(true)
   })
 
   it('offers the switch when a photo is in an ordinary section', () => {
