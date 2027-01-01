@@ -298,12 +298,9 @@ function shownOf({ definition, linkedToTill, layers }: ReturnType<typeof context
   return combineField({ definition, layers: read, linkedToTill, locales: [] }).field
 }
 
-/**
- * A text without what a spreadsheet adds or loses on its way: outer spaces, Windows line ends and
- * the characters no workbook holds.
- */
+/** A text without the marks a spreadsheet adds on its way: outer spaces and Windows line ends. */
 function tidy(text: string): string {
-  return xmlText(text).replace(/\r\n?/g, '\n').trim()
+  return text.replace(/\r\n?/g, '\n').trim()
 }
 
 /** A row's cell, tidied; undefined when it is empty. */
@@ -362,6 +359,7 @@ function planTexts(
   const oneLine = read === 'line' || read === 'attribute'
   const own = (text: string | undefined) =>
     (oneLine ? text?.replace(/\s+/g, ' ') : text) || undefined
+  const asReturned = (text: string) => own(tidy(xmlText(text)))
   const answers: FillAnswer[] = []
   const used: [Locale, string][] = []
   for (const locale of LOCALES) {
@@ -371,7 +369,9 @@ function planTexts(
     const now = own(tidy(shown[locale] ?? '')) ?? null
     const refuse = (reason: FillRefusal) => answers.push({ cell, answer: 'unusable', reason })
     if (!options.languages.includes(locale)) refuse('language_off')
-    else if (after === now) answers.push({ cell, answer: 'same', now, after })
+    // A character no workbook holds, lost on the way here, changes nothing.
+    else if (after === now || (now !== null && asReturned(after) === asReturned(now)))
+      answers.push({ cell, answer: 'same', now, after })
     else if (after.length > max) refuse('too_long')
     else {
       const reason = refusal(after)

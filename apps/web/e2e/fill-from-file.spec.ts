@@ -471,6 +471,8 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
     sheets.sections.map((row) => row.map(text)),
   )
   await addFiles(page, () => chooseFiles(page).click(), filledIn)
+  // The downloaded file has many columns: the ones Restro knows itself are folded.
+  await page.getByRole('button', { name: /^Покажи всички/ }).click()
   // Two columns nobody knows are one attribute, in two languages.
   await page.getByRole('combobox', { name: /^Производител/ }).click()
   await page.getByRole('option', { name: 'Нов атрибут' }).click()
