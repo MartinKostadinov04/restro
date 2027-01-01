@@ -216,7 +216,7 @@ describe('Settings › General for an owner', () => {
 
   it('says what went wrong for each refusal of the address name in the toast that stays, and keeps what was typed', async () => {
     for (const [error, text] of [
-      ['not_allowed', "Only an owner can change the organisation's name or address name."],
+      ['not_allowed', "Your role doesn't include this. Ask someone whose role does."],
       ['invalid', 'This cannot be used. Check it and try again.'],
       [
         'taken',
@@ -243,7 +243,7 @@ describe('Settings › General for an owner', () => {
     await rename(user, 'Нощна група 2')
     await waitFor(() =>
       expect(toasts.error).toHaveBeenCalledWith(
-        "Only an owner can change the organisation's name or address name.",
+        "Your role doesn't include this. Ask someone whose role does.",
         REFUSED,
       ),
     )
@@ -300,7 +300,7 @@ describe('Settings › General for an admin or a member', () => {
     expect(screen.queryByTestId('general-slug-save')).toBeNull()
     expect(screen.queryByTestId('general-slug-suggest')).toBeNull()
     expect(screen.getByTestId('general-read-only').textContent).toBe(
-      'Only an owner can change this.',
+      "Your role doesn't include changing this.",
     )
     expect(updateOrganizationAction).not.toHaveBeenCalled()
   })

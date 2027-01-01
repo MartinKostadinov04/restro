@@ -96,25 +96,7 @@
     "clearSongPricesAction",
     "saveSongSetSizeAction"
   ],
-  "src/server/settings/staff-actions.ts": [
-    "addPersonAction",
-    "revealPinAction",
-    "newPinAction",
-    "renamePersonAction",
-    "assignRoleAction",
-    "removeFromVenueAction",
-    "removeForGoodAction",
-    "linkAccountAction",
-    "copyRoleAction",
-    "updateRoleAction",
-    "resetRoleAction",
-    "setPinFallAction",
-    "archiveRoleAction",
-    "markSharedDeviceAction",
-    "revokeSharedDeviceAction",
-    "addDeviceAction",
-    "cancelDeviceCodeAction"
-  ],
+  "src/server/settings/staff-actions.ts": ["setPinFallAction", "markSharedDeviceAction"],
   "src/server/songs/actions.ts": ["songQueueAction", "setDoorAction"],
   "src/server/tables/actions.ts": [
     "revealCodesAction",

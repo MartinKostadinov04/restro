@@ -470,9 +470,7 @@ test('a plain member sees the connection, the history and the Menu source, and c
   try {
     await signIn(member, INTEGRATION_MEMBER_EMAIL)
     await openSettings(member)
-    await expect(member.getByTestId('read-only')).toContainText(
-      'Само собствениците и администраторите',
-    )
+    await expect(member.getByTestId('read-only')).toContainText('Ролята ви не включва')
     const e2e = instance(member, 'barsy – E2E')
     await expect(e2e.getByTestId('status-badge')).toHaveText('Свързано')
     await expect(e2e.getByTestId('history-last')).toBeVisible()
@@ -485,7 +483,7 @@ test('a plain member sees the connection, the history and the Menu source, and c
     await expect(member.getByRole('button', { name: 'Запази настройките' })).toHaveCount(0)
     await expect(syncAll(e2e)).toBeDisabled()
     await expect(e2e.getByTestId('sync-blocked')).toHaveText(
-      'Само собствениците и администраторите могат да стартират синхронизация.',
+      'Ролята ви не включва стартиране на синхронизация. Обърнете се към човек, чиято роля го позволява.',
     )
     await snapshot('s1-integrations-member-bg-light-desktop.png', member)
 

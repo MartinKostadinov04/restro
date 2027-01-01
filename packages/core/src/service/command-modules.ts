@@ -217,6 +217,7 @@ export const COMMAND_MODULES = {
   'device.revoke': null,
   'device.code_issue': null,
   'device.code_cancel': null,
+  'device.set_role': null,
   'device.code_try': null,
   'device.pair': null,
   'service_day.close': null,

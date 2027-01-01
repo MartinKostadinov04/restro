@@ -4,6 +4,7 @@
 // person's own sign-in of the last 15 minutes: the service path refuses `sign_in_again` and the
 // screen asks for the password. The answer is plain data: accepted with the path's details, or
 // refused with its code (D72); the screen words the code.
+import type { Refusal } from '../action'
 import { getPool } from '../db'
 import { logError } from '../log'
 import { requireTenant } from '../session'
@@ -22,6 +23,19 @@ export {
 /** Answers for the failures every action can have. */
 export const INVALID: SettingsResult = { ok: false, error: 'invalid' }
 const NOT_FOUND: SettingsResult = { ok: false, error: 'venue_missing' }
+
+/** What a change answers when it may not run: the first of these, as the service path says it. */
+export function refusedSettings(why: readonly Refusal[]): SettingsResult {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return INVALID
+  if (why.includes('venue_missing')) return { ok: false, error: 'venue_missing' }
+  const said = (error: string): SettingsResult => ({ ok: false, error, details: {} })
+  if (why.includes('sign_in_again')) return said('sign_in_again')
+  if (why.includes('module_off')) return said('module_off')
+  if (why.includes('actor_unknown')) return said('actor_unknown')
+  if (why.includes('own_sign_in_required')) return said('pin_required')
+  return said('permission_denied')
+}
 
 /**
  * Runs `work` for a venue of the signed-in person's organisation. Another tenant's venue and a

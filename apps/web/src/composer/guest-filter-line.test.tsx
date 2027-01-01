@@ -131,7 +131,7 @@ describe('the guests’ filter line', () => {
     await userEvent.click(filters())
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        'Only owners and admins can change guest features.',
+        "Your role doesn't include this. Ask someone whose role does.",
         { duration: Number.POSITIVE_INFINITY, closeButton: true },
       ),
     )
@@ -141,7 +141,9 @@ describe('the guests’ filter line', () => {
 
   it('is read-only for a person who may not change the venue', () => {
     setup({ canEdit: false })
-    expect(screen.getByText('Only owners and admins can change these.')).toBeTruthy()
+    expect(
+      screen.getByText("Your role doesn't include changing these. Ask someone whose role does."),
+    ).toBeTruthy()
     expect(filters().hasAttribute('disabled')).toBe(true)
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })

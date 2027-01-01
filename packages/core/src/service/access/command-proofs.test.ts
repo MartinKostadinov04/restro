@@ -24,6 +24,9 @@ const PROVING = Object.entries(SERVICE_COMMANDS as CommandRegistry).filter(
   ([, { proves, origins }]) => proves !== undefined && origins.includes('staff'),
 )
 
+/** A settings command is asked by what it changes: this one changes nothing. */
+const NOTHING_CHANGED = { changes: {} }
+
 /** Where the proof depends on the command (`provesOf`): one of each kind it tells apart. */
 const KINDS: Readonly<Record<string, readonly object[]>> = {
   'pay_first.set': [
@@ -35,7 +38,7 @@ const KINDS: Readonly<Record<string, readonly object[]>> = {
 }
 
 const CASES = PROVING.flatMap(([type, definition]) =>
-  (KINDS[type] ?? [{}]).map((rest) => {
+  (KINDS[type] ?? [NOTHING_CHANGED]).map((rest) => {
     const command = { type, ...rest }
     const proof = definition.provesOf?.(command) ?? definition.proves
     return { command, keys: proof === undefined ? [] : provenKeys(proof) }

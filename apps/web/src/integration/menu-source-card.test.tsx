@@ -68,7 +68,7 @@ describe('the Menu source card of a POS venue: the common part', () => {
     })
 
     it.each([
-      ['not_manager', 'Only owners and admins can start a sync.'],
+      ['not_manager', "Your role doesn't include starting a sync. Ask someone whose role does."],
       ['no_credentials', 'Save the barsy credentials first, in Settings → Integrations.'],
       ['checking', 'The connection is being checked. Wait until it finishes.'],
       ['not_connected', 'The connection to barsy has to work first. See Settings → Integrations.'],
@@ -196,7 +196,7 @@ describe('the Menu source card of a POS venue: the common part', () => {
 
   it('is read-only for someone who cannot manage: what is set, nothing to press', () => {
     card(linkedMenuSource({ canManage: false, gate: { enabled: false, reason: 'not_manager' } }))
-    expect(screen.getByTestId('read-only').textContent).toContain('Only owners and admins')
+    expect(screen.getByTestId('read-only').textContent).toContain("Your role doesn't include")
     expect(screen.getByTestId('menu-source-venue').textContent).toBe('Main bar')
     expect(screen.queryByRole('button', { name: 'Save price' })).toBeNull()
     expect(screen.getByRole('radio', { name: /Base price/ }).matches(':disabled')).toBe(true)
@@ -311,10 +311,13 @@ describe('the Menu source card of a POS venue: the connector’s part (barsy: th
     await user.click(screen.getByRole('radio', { name: /Current price/ }))
     await user.click(screen.getByRole('button', { name: 'Save price' }))
     await waitFor(() =>
-      expect(toasts.error).toHaveBeenCalledWith('Only owners and admins can do this.', {
-        duration: Number.POSITIVE_INFINITY,
-        closeButton: true,
-      }),
+      expect(toasts.error).toHaveBeenCalledWith(
+        "Your role doesn't include this. Ask someone whose role does.",
+        {
+          duration: Number.POSITIVE_INFINITY,
+          closeButton: true,
+        },
+      ),
     )
   })
 

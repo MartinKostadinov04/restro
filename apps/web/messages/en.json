@@ -532,7 +532,7 @@
     },
     "general": {
       "description": "The organisation's name and the first part of every guest address.",
-      "readOnly": "Only an owner can change this.",
+      "readOnly": "Your role doesn't include changing this.",
       "name": {
         "title": "Organisation name",
         "description": "Shown in the admin, in the sidebar and wherever the organisation is named.",
@@ -554,7 +554,7 @@
         "invalid": "Use lower-case Latin letters, digits and single hyphens, for example night-group."
       },
       "errors": {
-        "not_allowed": "Only an owner can change the organisation's name or address name.",
+        "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
         "invalid": "This cannot be used. Check it and try again.",
         "taken": "Another organisation has this address name, or had it before. Choose another one.",
         "failed": "Restro couldn't save this. Nothing changed; try again."
@@ -564,7 +564,7 @@
       "description": "The systems you use, their connections and how each one is read. Set once for the whole organisation and used by every venue."
     },
     "deletedVenues": {
-      "description": "Venues an owner deleted. Restore one within {days} days and it comes back as a draft with its menu, tables and codes, linked again to its venue in the POS unless another venue uses that one now. After that, or at once with Delete permanently, a venue is erased for good.",
+      "description": "Venues that were deleted. Restore one within {days} days and it comes back as a draft with its menu, tables and codes, linked again to its venue in the POS unless another venue uses that one now. After that, or at once with Delete permanently, a venue is erased for good.",
       "empty": {
         "title": "No deleted venues",
         "description": "A venue you delete appears here, and you can restore it."
@@ -590,7 +590,7 @@
         "deleted": "{name} is being erased. It leaves this list now.",
         "deletedLate": "{name} could not be sent to be erased just now. It is erased by itself on {erasedOn}.",
         "errors": {
-          "not_allowed": "Only an owner can delete a venue permanently.",
+          "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
           "invalid": "This venue could not be found.",
           "not_deleted": "This venue is not in the deleted venues. Delete it first.",
           "name_mismatch": "The name does not match. Type it exactly as shown.",
@@ -600,7 +600,7 @@
       "restored": "{name} is back as a draft. Publish its menu to put it back on guests' phones; its table codes come back with that publish.",
       "restoredLinked": "{name} is back as a draft, linked again to its venue in the POS. Publish its menu to put it back on guests' phones; its table codes come back with that publish.",
       "errors": {
-        "not_allowed": "Only an owner can restore a venue.",
+        "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
         "invalid": "This venue could not be found.",
         "till_taken": "Not restored: its venue in the POS is linked to “{holder}” now.",
         "failed": "Restro couldn't restore the venue. Nothing changed; try again."
@@ -636,21 +636,21 @@
     "empty": {
       "title": "No venues yet",
       "description": "Create your first venue with the New venue button.",
-      "descriptionReadOnly": "An owner or admin of the organisation can create the first venue."
+      "descriptionReadOnly": "Your role doesn't include creating a venue. Ask someone whose role does."
     },
     "nothingAtVenue": {
       "title": "This account has nothing to open at this venue",
-      "description": "Ask the organisation's owner. The owner chooses which parts of Restro the venue uses and what each role can do.",
+      "description": "What you can open depends on your role and on the parts of Restro the venue uses. Ask someone who can change roles or switch modules on.",
       "checkAgain": "Check again"
     },
     "nothingAtVenues": {
       "title": "You have nothing to open at your venues",
-      "description": "Ask the organisation's owner. The owner chooses which parts of Restro each venue uses and what each role can do.",
+      "description": "What you can open depends on your role and on the parts of Restro each venue uses. Ask someone who can change roles or switch modules on.",
       "checkAgain": "Check again"
     },
     "noAccess": {
       "title": "You have no access to any venue",
-      "description": "Ask an owner or admin of the organisation to give you a role at a venue.",
+      "description": "Ask someone who can give roles to give you one at a venue.",
       "checkAgain": "Check again"
     },
     "unpublish": {
@@ -669,7 +669,7 @@
         "done": "{name} was unpublished.",
         "doneLate": "{name} was unpublished, but its guest files could not be withdrawn just now. They are withdrawn with the next job; if guests still see the menu in a few minutes, unpublish again.",
         "errors": {
-          "not_allowed": "Only an owner or admin can unpublish a venue.",
+          "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
           "invalid": "This venue could not be found.",
           "venue_archived": "This venue was deleted.",
           "failed": "Restro couldn't unpublish the venue. Nothing changed; try again."
@@ -721,7 +721,7 @@
       "defaultLanguageHelp": "Every item and section needs a name in this language.",
       "defaults": "Time zone: {timeZone} · Currency: {currency}",
       "errors": {
-        "not_allowed": "Only an owner or admin can create a venue.",
+        "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
         "invalid": "Check the name, the address and the languages, then try again.",
         "taken": "Another venue of yours already has this address. Choose another one.",
         "link_taken": "This venue of {source} was linked to another venue in the meantime. Pick another one.",
@@ -957,13 +957,13 @@
     "menuFilters": {
       "allergensAlways": "Allergen information is always shown",
       "saved": "Saved. Guests see it after the next publish",
-      "readOnly": "Only owners and admins can change these.",
+      "readOnly": "Your role doesn't include changing these. Ask someone whose role does.",
       "errors": {
-        "forbidden": "Only owners and admins can change guest features.",
+        "forbidden": "Your role doesn't include this. Ask someone whose role does.",
         "invalid": "These changes could not be saved. Reload the page and try again.",
         "failed": "Something went wrong. Try again.",
         "privacy_missing": "Add the venue's privacy notice link in Settings › Ordering first.",
-        "ordering_off": "Ordering is off for this venue. If the venue has access to it, the organisation's owner switches it on in Venue settings › General › Modules."
+        "ordering_off": "Ordering is off for this venue. If the venue has access to it, someone whose role includes switching modules can switch it on in Venue settings › General › Modules."
       }
     },
     "toolbar": {
@@ -1065,7 +1065,7 @@
         "help": "Shown in the admin and on the guest menu. Guests see a new name after the next publish.",
         "saved": "Saved. Guests see the new name after the next publish.",
         "errors": {
-          "not_allowed": "Only an owner or admin can rename a venue.",
+          "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
           "invalid": "This name cannot be used. Check it and try again.",
           "venue_archived": "This venue was deleted.",
           "failed": "Restro couldn't change the name. Nothing changed; try again."
@@ -1098,7 +1098,7 @@
             "releasing": "{table}, a card hold is still being released"
           },
           "errors": {
-            "not_allowed": "Only an owner can delete a venue.",
+            "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
             "invalid": "This venue could not be found.",
             "name_mismatch": "The name does not match. Type it exactly as shown.",
             "card_payment_open": "A card payment at this venue is still open: {what}. It has to end before the venue can be deleted.",
@@ -1120,7 +1120,7 @@
         "open": "Open",
         "openTitle": "Open the menu in a new tab",
         "errors": {
-          "not_allowed": "Only an owner or admin can change the address.",
+          "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
           "invalid": "This address cannot be used. Check it and try again.",
           "taken": "Another venue of yours already has this address name. Choose another one.",
           "failed": "Restro couldn't change the address. Nothing changed; try again."
@@ -1446,7 +1446,7 @@
     }
   },
   "integration": {
-    "readOnly": "Only owners and admins can change the systems, the connections and their settings or start a sync. You can see the status and the history.",
+    "readOnly": "You can look at the status and the history here. Your role doesn't include changing the systems, the connections and their settings, or starting a sync.",
     "systems": {
       "title": "Systems",
       "description": "Choose the systems your venues get their menus from. Each chosen system gets its own tab below, where you add its connections.",
@@ -1468,7 +1468,7 @@
       "add": "Add {source}",
       "empty": {
         "title": "No {source} connection yet",
-        "readOnly": "An owner or an admin can add one."
+        "readOnly": "Your role doesn't include adding one. Ask someone whose role does."
       }
     },
     "add": {
@@ -1568,7 +1568,7 @@
       "starting": "Starting…",
       "queued": "{count, plural, =0 {Nothing was queued.} one {# sync is queued.} other {# syncs are queued.}}",
       "blocked": {
-        "not_manager": "Only owners and admins can start a sync.",
+        "not_manager": "Your role doesn't include starting a sync. Ask someone whose role does.",
         "no_credentials": "Save the {source} credentials first.",
         "checking": "The connection is being checked. Wait until it finishes.",
         "not_connected": "The connection to {source} has to work first. See the status above.",
@@ -1719,7 +1719,7 @@
       }
     },
     "errors": {
-      "not_allowed": "Only owners and admins can do this.",
+      "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
       "not_found": "The connection or the venue could not be found.",
       "invalid": "That input is not valid.",
       "invalid_host": "Enter the https address of the {source} installation, without a port or a path.",
@@ -1738,7 +1738,7 @@
   "menuSource": {
     "title": "Source",
     "description": "Where this venue’s menu comes from: the {source} connection and the venue in it. It is chosen when the venue is created and does not change.",
-    "readOnly": "Only owners and admins can change the source or start a sync. You can see what is set.",
+    "readOnly": "You can look at the source here. Your role doesn't include changing it or starting a sync.",
     "instance": {
       "label": "Connection"
     },
@@ -1752,7 +1752,7 @@
       "lastSynced": "Last synced {when}",
       "neverSynced": "Not synced yet.",
       "blocked": {
-        "not_manager": "Only owners and admins can start a sync.",
+        "not_manager": "Your role doesn't include starting a sync. Ask someone whose role does.",
         "no_credentials": "Save the {source} credentials first, in <link>Settings → Integrations</link>.",
         "checking": "The connection is being checked. Wait until it finishes.",
         "not_connected": "The connection to {source} has to work first. See <link>Settings → Integrations</link>.",
@@ -3884,7 +3884,7 @@
     "md_song_requests_line": "Song requests from guests and the DJ's screen",
     "md_on": "{module} is on.",
     "md_off": "{module} is off.",
-    "md_read_only": "Only the organisation's owner or Restro's team switches modules.",
+    "md_read_only": "Your role doesn't include switching modules on and off. Ask someone whose role does.",
     "md_no_access": "This venue has no access to this module. Restro's team gives access.",
     "md_access_yes": "This venue has access.",
     "md_access_no": "This venue has no access.",
@@ -3900,7 +3900,7 @@
     "md_no_bill": "This venue cannot take orders onto a bill.",
     "gf_title": "For guests",
     "gf_line": "What guests can use at their table. Guests see a change after the next publish.",
-    "gf_read_only": "Only owners and admins can change these.",
+    "gf_read_only": "Your role doesn't include changing these. Ask someone whose role does.",
     "gf_call_waiter": "Call a waiter",
     "gf_kinds_legend": "Requests a guest can send",
     "gf_kind_waiter": "Waiter",
@@ -3916,8 +3916,8 @@
     "gf_needs_pos": "Guests see this once the venue's POS is connected",
     "gf_needs_card": "Guests see this once card payments are connected for the venue",
     "gf_saved": "Saved. Guests see it after the next publish",
-    "gf_forbidden": "Only owners and admins can change what guests can use.",
-    "gf_ordering_off": "Ordering is off for this venue. If the venue has access to it, the organisation's owner switches it on in Venue settings › General › Modules.",
+    "gf_forbidden": "Your role doesn't include this. Ask someone whose role does.",
+    "gf_ordering_off": "Ordering is off for this venue. If the venue has access to it, someone whose role includes switching modules can switch it on in Venue settings › General › Modules.",
     "err": {
       "account_missing": "Connect a payment provider first.",
       "failed": "Couldn't save. Check the connection and try again.",
@@ -3927,7 +3927,7 @@
       "pin_required": "Settings need your own sign-in.",
       "actor_unknown": "Sign in again.",
       "venue_missing": "This venue was not found.",
-      "owner_only": "Only the owner can add or remove a paired tablet.",
+      "owner_only": "Your role doesn't include this. Ask someone whose role does.",
       "too_many_codes": "Five codes are already waiting for a tablet. Use or cancel one, or wait until one runs out (5 minutes).",
       "venue_archived": "This venue was deleted.",
       "busy": "Busy right now. Try again.",
@@ -3950,12 +3950,12 @@
       "telegram_failed": "Couldn't reach Telegram. Try again.",
       "no_group": "No Telegram group is linked.",
       "privacy_missing": "Add the venue's privacy notice link in Settings › Ordering first.",
-      "staff_account_required": "Only a staff account can make this the bar tablet: sign in here with an account whose role is Staff.",
+      "staff_account_required": "This account can do more than a shared tablet should. Add the tablet with a code instead: “Add a device”, under “Shared devices”.",
       "settings_missing": "Set how long a spot is held first.",
       "closed_dates_full": "That's the most closed dates a venue can keep. Remove an old one first.",
       "websites_full": "That's the most websites a venue can add. Remove one first.",
       "spot_missing": "That spot is gone. The list reloads.",
-      "module_off": "This part of Restro is off for the venue. If the venue has access to it, the organisation's owner switches it on in Venue settings › General › Modules.",
+      "module_off": "This part of Restro is off for the venue. If the venue has access to it, someone whose role includes switching modules can switch it on in Venue settings › General › Modules.",
       "no_price": "Set the price of a request first, then the greeting price."
     },
     "sg_title": "Song requests",
@@ -4021,7 +4021,7 @@
     "sf_remove_telegram": "If {name} is in the Telegram group, remove them there too. Until then they can still read the alerts in it.",
     "sf_remove_all_go": "Remove {name}",
     "sf_keep": "Keep",
-    "sf_cant_manage": "Only {role} can change this person.",
+    "sf_cant_manage": "You can't change this person: they have permissions you don't.",
     "sf_no_role_title": "No role at any venue",
     "sf_role_people": "{n, plural, one {# person} other {# people}}",
     "sf_default": "Default",
@@ -4326,7 +4326,6 @@
     "st_privacy_need": "Turns on once the venue has a privacy notice link. <link>Add it in Settings › Ordering</link>.",
     "st_privacy_missing": "On, but the venue has no privacy notice link, so guests are shown none. <link>Add it in Settings › Ordering</link>.",
     "st_privacy_ordering": "Ordering from the phone is on, but the venue has no privacy notice link, so guests are shown none. <link>Add it in Settings › Ordering</link>.",
-    "sf_dev_how": "The bar tablet signs in with a staff account, one whose role here is Staff (not an owner, admin or manager, who get money alerts and see tips). Sign in on the tablet with it and choose \"Make this the bar tablet\" on Tonight.",
     "sf_dev_tablet": "Make this the bar tablet",
     "rs_title": "Reservations",
     "rs_hours": "Your club's nights are set in <hours>Hours</hours>.",
