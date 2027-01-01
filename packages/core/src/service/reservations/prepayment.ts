@@ -226,12 +226,34 @@ async function owePrepaymentEmail(
 // ---------------------------------------------------------------------------------------------
 // At booking
 
+/** What a booking made now would be asked to prepay, through which account, under which handle. */
+export interface PrepaymentToAsk {
+  readonly amountMinor: number
+  readonly providerKind: string
+  readonly handleHash: string
+}
+
 /**
- * Asks the booking just written for its prepayment, where the venue asks for one (D136): a
- * `priced` prepayment for the venue's amount, and the reservation reads "Prepayment pending". Null
- * (nothing asked) when the switch is off, no amount is set, the caller passed no handle (the
- * platform's gate is closed, `prepaymentsAllowed`), or the venue's account cannot take a payment
- * now: the booking goes on without one, as a booking by phone does.
+ * The prepayment a booking made now would be asked for (D136), or null where none is: the switch is
+ * off, no amount is set, the caller passed no handle (the platform's gate is closed,
+ * `prepaymentsAllowed`), or the venue's account cannot take a payment now. The booking then goes on
+ * without one, as a booking by phone does. The booking page's file publishes its prepayment under
+ * the same conditions (`prepaymentOfFile`), which is what makes the amount it shows comparable.
+ */
+export async function prepaymentToAsk(
+  stx: ServiceTx,
+  handleHash: string | null,
+  online: OnlineSettings,
+): Promise<PrepaymentToAsk | null> {
+  if (handleHash === null || !online.prepayment || online.prepaymentMinor === null) return null
+  const account = await prepaymentAccountOf(stx.tx, stx.venueId)
+  if (account === null) return null
+  return { amountMinor: online.prepaymentMinor, providerKind: account.providerKind, handleHash }
+}
+
+/**
+ * Asks the booking just written for its prepayment (`prepaymentToAsk`): a `priced` prepayment for
+ * that amount, and the reservation reads "Prepayment pending".
  */
 export async function askPrepayment(
   stx: ServiceTx,
@@ -239,7 +261,6 @@ export async function askPrepayment(
     readonly reservationId: string
     readonly serviceDate: string
     readonly guestId: string
-    readonly handleHash: string | null
     /** The page's id for the request: only it gets a new handle (`repeatPrepayment`). */
     readonly actionId: string
     /**
@@ -248,15 +269,10 @@ export async function askPrepayment(
      */
     readonly receiptWanted?: boolean
   },
-  online: OnlineSettings,
-): Promise<string | null> {
-  if (booking.handleHash === null || !online.prepayment || online.prepaymentMinor === null) {
-    return null
-  }
-  const account = await prepaymentAccountOf(stx.tx, stx.venueId)
-  if (account === null) return null
+  toAsk: PrepaymentToAsk,
+): Promise<string> {
   const paymentId = newId('py')
-  const amountMinor = online.prepaymentMinor
+  const { amountMinor } = toAsk
   const currency = stx.venue.currency
   // An action id names one payment of the business: a page that books a second night keeps its id.
   const [used] = await stx.tx
@@ -275,11 +291,11 @@ export async function askPrepayment(
     serviceDate: booking.serviceDate,
     kind: 'prepayment',
     state: 'priced',
-    handleHash: booking.handleHash,
+    handleHash: toAsk.handleHash,
     actionId: used === undefined ? booking.actionId : null,
     amountMinor,
     currency,
-    providerKind: account.providerKind,
+    providerKind: toAsk.providerKind,
     ...stx.provenance,
   })
   await stx.tx

@@ -17,6 +17,7 @@ import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readNightPayments } from '../night-payments'
 import { refundsFailed, refundsToDo } from '../payment-todos'
+import { seenNow } from './test-seen'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -54,7 +55,7 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
     via: 'provider',
   })
   const accepted = async (command: Record<string, unknown>, context: ServiceContext) => {
-    const result = (await applyService(world.app, command, context)).result
+    const result = (await applyService(world.app, await seenNow(world, command), context)).result
     expect(result.status, `${String(command.type)}: ${JSON.stringify(result)}`).toBe('accepted')
     return (result as { details: Record<string, unknown> }).details
   }

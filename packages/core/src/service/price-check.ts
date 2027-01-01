@@ -3,11 +3,13 @@
 // compares. Any difference, up or down, goes back to the guest before anything is written: what is
 // charged is always Restro's own price, never the one the phone sent.
 //
-// One comparison for every place a guest agrees to an item's price. Pure: no I/O.
+// One comparison for every place a guest agrees to an item's price, and one for every place they
+// agree to a single amount (a song request, a greeting, a join, a booking's prepayment: #1480).
+// Pure: no I/O.
 
 import type { NodeId } from '../ids'
 import { orderLineKey } from '../table-order'
-import type { PriceChange } from './results'
+import { type PriceChange, refused, type ServiceResult } from './results'
 import { type SendMenu, unitPriceMinor } from './send-menu'
 
 /** One line with the unit price the guest saw: its item's price plus its options', in minor units. */
@@ -38,4 +40,21 @@ export function changedPrices(menu: SendMenu, lines: readonly SeenPriceLine[]): 
     })
   }
   return [...changes.values()]
+}
+
+/**
+ * The refusal of a send whose guest agreed to one amount, or null when they saw it right. An amount
+ * of 0 is a thing the guest was shown as free, or a booking shown with no prepayment, so a change
+ * between free and paid is a difference like any other. A page that sent no amount showed one that
+ * nothing can be compared with: it is out of date. Called before the first row is written, with the
+ * very amount the caller then charges, so no later read can slip between the two.
+ */
+export function seenAmountRefusal(
+  seenMinor: number | undefined,
+  nowMinor: number,
+  currency: string,
+): ServiceResult | null {
+  if (seenMinor === undefined) return refused(null, 'page_outdated')
+  if (seenMinor === nowMinor) return null
+  return refused(null, 'price_changed', { oldMinor: seenMinor, newMinor: nowMinor, currency })
 }

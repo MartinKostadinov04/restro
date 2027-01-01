@@ -29,6 +29,7 @@ import { orderGreeting as orderGreetingAs, readGuestSongs } from './guest'
 import { readSongQueue } from './read'
 import { MARK_UNDO_MS, songPaymentStep } from './rows'
 import { cardOf, confirmCard, confirmCardIfPaid } from './test-cards'
+import { seenNow } from './test-seen'
 
 /** The two halves of `songPaymentStep`'s input, read off the stored rows rather than retyped. */
 type StepRequest = Parameters<typeof songPaymentStep>[0]
@@ -66,7 +67,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
     via: 'tonight',
   })
   const run = async (command: Record<string, unknown>, context: ServiceContext) =>
-    (await applyService(world.app, command, context)).result
+    (await applyService(world.app, await seenNow(world, command), context)).result
   const accepted = async (command: Record<string, unknown>, context: ServiceContext) => {
     const result = await run(command, context)
     expect(result.status, `${String(command.type)}: ${JSON.stringify(result)}`).toBe('accepted')
@@ -326,6 +327,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
         actionId,
         sessionHash: sessionOf('lost-words'),
         greetingText,
+        seenMinor: 300,
       })
     const firstAction = randomUUID()
     const first = await order(firstAction, 'Old words')

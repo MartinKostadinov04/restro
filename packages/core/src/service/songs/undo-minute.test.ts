@@ -31,6 +31,7 @@ import type { ServiceContext } from '../context'
 import type { ServiceResult } from '../results'
 import { MARK_UNDO_MS, SONG_TAKE_AFTER_MS } from './rows'
 import { cardOf, confirmCard, endCard, workerRuns } from './test-cards'
+import { seenNow } from './test-seen'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -58,7 +59,7 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
     via: 'tonight',
   })
   const run = async (command: Record<string, unknown>, context: ServiceContext) =>
-    (await applyService(world.app, command, context)).result
+    (await applyService(world.app, await seenNow(world, command), context)).result
   const accepted = async (command: Record<string, unknown>, context: ServiceContext) => {
     const result = await run(command, context)
     expect(result.status, `${String(command.type)}: ${JSON.stringify(result)}`).toBe('accepted')

@@ -30,6 +30,7 @@ import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
 import { MARK_UNDO_MS } from './rows'
+import { seenNow } from './test-seen'
 
 const ADDRESS = 'guest.unique.address@example.com'
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
@@ -68,7 +69,7 @@ describe.skipIf(!hasDatabase)("a guest's email on a song request (as the restro_
   })
 
   const run = async (command: Record<string, unknown>, context: ServiceContext) =>
-    (await applyService(world.app, command, context)).result
+    (await applyService(world.app, await seenNow(world, command), context)).result
   const accepted = async (command: Record<string, unknown>, context: ServiceContext) => {
     const result = await run(command, context)
     expect(result.status, `${String(command.type)}: ${JSON.stringify(result)}`).toBe('accepted')

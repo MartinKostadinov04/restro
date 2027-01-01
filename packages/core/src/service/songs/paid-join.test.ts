@@ -34,6 +34,7 @@ import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
 import { readSongQueueFile } from './queue-file'
 import { readSongQueue } from './read'
+import { seenNow } from './test-seen'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -73,7 +74,7 @@ describe.skipIf(!hasDatabase)('paying for a song asked for free (as the restro_a
   })
 
   const run = async (command: Record<string, unknown>, context: ServiceContext) =>
-    (await applyService(world.app, command, context)).result
+    (await applyService(world.app, await seenNow(world, command), context)).result
   const accepted = async (command: Record<string, unknown>, context: ServiceContext) => {
     const result = await run(command, context)
     expect(result.status, `${String(command.type)}: ${JSON.stringify(result)}`).toBe('accepted')

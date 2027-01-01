@@ -71,6 +71,7 @@ describe.skipIf(!hasDatabase)('the booking page (as the restro_app role)', () =>
       phone: phone(),
       email: 'maria@example.com',
       note: null,
+      seenPrepaymentMinor: 0,
       humanToken: 'token',
       humanCheck: passes,
       now: NOW,

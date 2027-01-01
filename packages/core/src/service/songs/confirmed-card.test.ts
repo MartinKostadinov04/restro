@@ -32,6 +32,7 @@ import { readSongQueueFile } from './queue-file'
 import { readSongQueue } from './read'
 import { SONG_TAKE_AFTER_MS } from './rows'
 import { cardOf, confirmCard, endCard, heldReading, openCardForm, workerRuns } from './test-cards'
+import { seenNow } from './test-seen'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -62,7 +63,7 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
     via: 'tonight',
   })
   const run = async (command: Record<string, unknown>, context: ServiceContext) =>
-    (await applyService(world.app, command, context)).result
+    (await applyService(world.app, await seenNow(world, command), context)).result
   const accepted = async (command: Record<string, unknown>, context: ServiceContext) => {
     const result = await run(command, context)
     expect(result.status, `${String(command.type)}: ${JSON.stringify(result)}`).toBe('accepted')

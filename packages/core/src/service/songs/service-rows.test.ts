@@ -38,6 +38,7 @@ import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
 import { confirmCard } from './test-cards'
+import { seenNow } from './test-seen'
 
 /** A session hash as the guest page sends one: the sha-256 of its cookie, never the cookie. */
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
@@ -100,7 +101,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
   })
 
   const run = async (command: Record<string, unknown>, context: ServiceContext) =>
-    (await applyService(world.app, command, context)).result
+    (await applyService(world.app, await seenNow(world, command), context)).result
 
   const accepted = async (command: Record<string, unknown>, context: ServiceContext) => {
     const result = await run(command, context)

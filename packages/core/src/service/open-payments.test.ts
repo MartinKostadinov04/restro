@@ -119,6 +119,7 @@ describe.skipIf(!hasDatabase)('a venue’s open card payments (as the restro_app
           actionId: randomUUID(),
           sessionHash: sha(`session-${songId}`),
           songId,
+          seenMinor: 500,
           handleHash: sha(`handle-${songId}`),
         },
         {
