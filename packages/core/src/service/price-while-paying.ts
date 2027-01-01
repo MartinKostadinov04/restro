@@ -12,6 +12,7 @@ import {
 } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 
+import { orderLineKey } from '../table-order'
 import { PRICE_CHANGED_REASON } from './end-reasons'
 import { heldOnce } from './guest-stopped'
 import { changedPrices, newPricesOf } from './price-check'
@@ -24,13 +25,23 @@ interface Venue {
   readonly venueId: string
 }
 
-/** The prices an order was sent at, against the newest Restro has read for its table. */
+/**
+ * The prices an order was sent at, against the newest Restro has read for its table. A line whose
+ * price is the POS's own last answer is left out: its guest was asked about it and confirmed it, and
+ * the menu is not what that POS charges now (a happy hour), so a menu read says nothing about it. A
+ * confirmed price is not asked about twice (D222); the POS itself is asked again before the order
+ * goes in, and its answer decides.
+ */
 function changesSince(menu: SendMenu | null, stored: unknown): PriceChange[] {
   // No menu is published for the table (any more): nothing says what the items cost now.
   if (menu === null) return []
   return changedPrices(
     menu,
-    sentOrderLinesOf(stored).map((line) => ({ ...line, seenUnitMinor: line.unitMinor })),
+    sentOrderLinesOf(stored)
+      .filter(
+        (line) => menu.lastFromPos?.get(orderLineKey({ ...line, note: '' })) !== line.unitMinor,
+      )
+      .map((line) => ({ ...line, seenUnitMinor: line.unitMinor })),
   )
 }
 

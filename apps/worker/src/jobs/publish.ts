@@ -413,7 +413,8 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
               throw error
             }
             const counters = { snapshot_version: result.snapshot.version }
-            // A hand-made price is new to guests from here on (D222, #1479).
+            // A price that is not the POS's, as of an option made in Restro, is new to guests from here
+            // on (D222, #1479).
             await checkPaymentsAtOldPrices(
               {
                 pool: context.pool,

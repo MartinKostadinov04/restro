@@ -380,6 +380,26 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     ])
   })
 
+  /** The simulated POS as one that says what an item costs now, and the connector that reads it. */
+  function readsCurrentPrices(
+    change: (real: ServiceConnector) => Partial<ServiceConnector> = () => ({}),
+  ): void {
+    const scenario = loadScenarioFile('pay-first')
+    const switches = { ...scenario.switches, readsCurrentPrices: true }
+    sim.host.engine = buildEngine({ ...scenario, switches }, { clock: simClock })
+    realConnectorFor = (integration, simPolicy) => {
+      const real = createSimPosConnector({
+        transport: fetchTransport(`http://${integration.host}`, {
+          env: simPolicy.env,
+          allowHosts: simPolicy.allowHosts,
+        }),
+        login: readingLogin(scenario),
+        switches,
+      })
+      return { ...real, ...change(real) }
+    }
+  }
+
   const guest = (): ServiceContext => ({
     tenantId,
     venueId: demo.venueId,
@@ -1460,20 +1480,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     beforeEach(() => {
       readPrices = null
       logged.length = 0
-      const scenario = loadScenarioFile('pay-first')
-      const switches = { ...scenario.switches, readsCurrentPrices: true }
-      sim.host.engine = buildEngine({ ...scenario, switches }, { clock: simClock })
-      realConnectorFor = (integration, simPolicy) => {
-        const real = createSimPosConnector({
-          transport: fetchTransport(`http://${integration.host}`, {
-            env: simPolicy.env,
-            allowHosts: simPolicy.allowHosts,
-          }),
-          login: readingLogin(scenario),
-          switches,
-        })
-        return { ...real, ...readPrices?.(real) }
-      }
+      readsCurrentPrices((real) => readPrices?.(real) ?? {})
     })
     afterEach(() => {
       realConnectorFor = serviceConnectorFor
@@ -1794,9 +1801,20 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     })
     const readFromPos = (ops: unknown[]) =>
       change(`till:${demo.integrationId}`, `integration:${demo.integrationId}`, ops)
+    /** A read says what the gin costs, and that it saw it now, as a pull does also where nothing changed. */
     const priceIs = (minor: number) =>
       readFromPos([
         posSays('price', { amount_minor: minor, currency: 'EUR' }, `venue:${demo.venueId}`),
+        {
+          op: 'setLinkState',
+          link: {
+            integration: demo.integrationId,
+            externalType: 'article',
+            externalId: ARTICLE,
+          },
+          state: 'active',
+          seenAt: new Date().toISOString(),
+        },
       ])
 
     /** A menu with the gin on it, as the POS has it, published and live at every table. */
@@ -2079,6 +2097,85 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       const answers = await Promise.all([sendNow(NEW_PRICE), sendNow(NEW_PRICE)])
       expect(answers.map((one) => one.status).sort()).toEqual(['accepted', 'refused'])
       expect((await paymentsOfSitting()).map((one) => one.state)).toEqual(['released', 'requested'])
+    })
+
+    describe('on a POS that charges less than its menu says (happy hour)', () => {
+      const HAPPY = 900
+
+      beforeEach(() => {
+        readsCurrentPrices()
+        sim.host.engine.waiter.setPrice(ARTICLE, HAPPY)
+      })
+      afterEach(() => {
+        realConnectorFor = serviceConnectorFor
+      })
+
+      /** Sent at the menu's price, asked about the POS's, and at the card form at that one. */
+      async function confirmedHappyPrice(): Promise<string> {
+        const first = paymentOfSend(await send())
+        await drive(first)
+        await stoppedForThePrice(first, HAPPY)
+        return formOpen(await sendNow(HAPPY))
+      }
+      /** The card is given and the payment goes as far as it can. */
+      async function paysNow(id: string) {
+        engine.guest.pay(await atProvider(id))
+        await checkPayment(env(), target(id), deps())
+        return drive(id)
+      }
+
+      it.each([
+        ['says what it said', POS_PRICE],
+        ['has a new price too', 1_200],
+      ])(
+        'the menu read again %s: the confirmed price is not asked about again',
+        async (_how, menu) => {
+          const id = await confirmedHappyPrice()
+          await restroReads(menu)
+          expect(queued).toEqual([])
+          // Nor by the payment's own check, whatever asks for it.
+          expect(await checkPayment(env(), target(id), deps())).toEqual({
+            kind: 'at',
+            state: 'awaiting_guest',
+          })
+          expect(await paysNow(id)).toMatchObject({ state: 'captured', captured_minor: '1800' })
+          expect(calls('addRows')).toBe(1)
+          expect(await paymentsOfSitting()).toHaveLength(2)
+        },
+      )
+
+      it('the menu read again before the hold stops nothing either', async () => {
+        const first = paymentOfSend(await send())
+        await drive(first)
+        const id = paymentOfSend(await sendNow(HAPPY))
+        await restroReads(1_200)
+        expect(await preparePayment(env(), target(id), deps())).toEqual({
+          kind: 'at',
+          state: 'awaiting_guest',
+        })
+      })
+
+      it('the happy hour ends with the new menu price: the POS says so, and nothing is charged', async () => {
+        const id = await confirmedHappyPrice()
+        await restroReads(1_200)
+        sim.host.engine.waiter.setPrice(ARTICLE, 1_200)
+        expect(await paysNow(id)).toMatchObject({
+          state: 'released',
+          reason: 'price_changed',
+          captured_minor: null,
+        })
+        expect(calls('addRows')).toBe(0)
+        expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'released' })])
+      })
+
+      it('a guest who agreed to the menu price is still asked when the menu changes', async () => {
+        sim.host.engine.waiter.setPrice(ARTICLE, POS_PRICE)
+        const id = await formOpen()
+        await restroReads(NEW_PRICE)
+        expect(queued).toEqual([target(id)])
+        await workerRuns(id)
+        await stoppedForThePrice(id)
+      })
     })
 
     it('the same confirmation sent again: one payment', async () => {

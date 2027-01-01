@@ -65,6 +65,12 @@ export interface SendMenu {
    * newer than the menu's (#1482), by `orderLineKey` without a note: an item with those options.
    */
   readonly fromPos?: ReadonlyMap<string, number>
+  /**
+   * The last unit price the POS itself gave this table in its sitting, by the same key, also where
+   * the menu was read again since (#1479): a price the guest may have confirmed. Nothing is priced
+   * with it.
+   */
+  readonly lastFromPos?: ReadonlyMap<string, number>
 }
 
 /** The first text of a name: its default language, else any. */
@@ -100,6 +106,7 @@ export async function loadSendMenu(
   // By the published ids: the draft may no longer hold an item this menu still offers.
   let posPrices: ReadonlyMap<NodeId, number | null> = new Map()
   const fromPos = new Map<string, number>()
+  const lastFromPos = new Map<string, number>()
   if (nodeIds.length > 0) {
     const venueScope: Scope = `venue:${target.venueId}`
     const { rows, links, asked } = await withTenant(pool, target.tenantId, async (tx) => ({
@@ -160,9 +167,9 @@ export async function loadSendMenu(
           ...[line.itemId, ...line.optionIds].map((id) => readAt.get(id) ?? 0),
         )
         // Oldest first, so the newest answer stands.
-        if (settledAt.getTime() > menuReadAt) {
-          fromPos.set(orderLineKey({ ...line, note: '' }), line.newUnitMinor)
-        }
+        const key = orderLineKey({ ...line, note: '' })
+        lastFromPos.set(key, line.newUnitMinor)
+        if (settledAt.getTime() > menuReadAt) fromPos.set(key, line.newUnitMinor)
       }
     }
     for (const row of rows) {
@@ -202,7 +209,7 @@ export async function loadSendMenu(
       paymentMode: item.payment_mode ?? null,
     })
   }
-  return { currency: body.currency, items, fromPos }
+  return { currency: body.currency, items, fromPos, lastFromPos }
 }
 
 /** True when one of the item's modifier groups asks for at least one choice. */

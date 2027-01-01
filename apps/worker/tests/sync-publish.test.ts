@@ -4,8 +4,10 @@
 // rules, the integration's old `publish.after_sync = manual` (or the older flat key
 // `publish_after_sync = false`). Against the in-memory barsy installation,
 // through the pull jobs' real handlers.
-import { JOB_NAMES } from '@restro/core'
+import { JOB_NAMES, type NodeId, type VenueId } from '@restro/core'
+import { publishMenu } from '@restro/core/apply'
 import { prepareVenue } from '@restro/core/prepare-venue'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { queuePublishAfterSync, venuePublishesAfterSync } from '../src/publish/after-sync'
@@ -19,6 +21,7 @@ import {
   testSlug,
 } from './database'
 import { createFakeBarsy } from './fake-barsy'
+import { openCardForm } from './open-card-form'
 import { createWorld, type World } from './world'
 
 const MINUTE = 60_000
@@ -139,6 +142,44 @@ describe.skipIf(!hasDatabase)('the publish after a sync', () => {
       startAfter: 30,
     })
   })
+
+  // The venue publishes by hand here, so only the read itself can tell of the new price.
+  it.each([
+    ['an incremental read', incremental],
+    ['a full read', fullPull],
+  ])(
+    '%s that changed a price checks the card forms open at the old one (#1479)',
+    async (_how, read) => {
+      await setConfig({ publish: { after_sync: 'manual', new_items: 'show' } })
+      changePrice(5)
+      await fullPull()
+      await publishMenu(world.pool, seedAuthority(world.tenantId, 'publish'), {
+        menuId: world.menuId as NodeId,
+        venueId: world.venueId as VenueId,
+        reason: 'manual',
+        actor: 'user:us_test',
+      })
+      const [item] = await world.query<{ node_id: string }>(
+        `select node_id from restro.source_links
+        where integration_id = $1 and external_type = 'article' and external_id = '11'`,
+        [world.integrationId],
+      )
+      const paymentId = await openCardForm(world, { itemId: item?.node_id ?? '', unitMinor: 500 })
+      const checks = () => world.enqueued.filter((job) => job.name === JOB_NAMES.paymentCheck)
+
+      world.enqueued.length = 0
+      advance(5)
+      await read()
+      expect(checks()).toEqual([])
+
+      advance(5)
+      changePrice(6.5)
+      await read()
+      expect(checks()).toMatchObject([
+        { data: { tenantId: world.tenantId, venueId: world.venueId, paymentId } },
+      ])
+    },
+  )
 
   it('publish_after_sync = false: nothing is queued, and the run says so', async () => {
     await setConfig({ publish_after_sync: false })

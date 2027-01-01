@@ -73,6 +73,7 @@ import {
   testSlug,
 } from './database'
 import { createFakeBarsy } from './fake-barsy'
+import { openCardForm } from './open-card-form'
 import { createWorld, type World } from './world'
 
 allowSlowSetup()
@@ -321,6 +322,64 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
       })
       expect(run.counters).toMatchObject({ snapshot_version: 1, published: 1, files_written: 3 })
       expect(run.details?.notes).toEqual(['published version 1'])
+    })
+
+    it('checks the card forms open at a price the publish changed (#1479)', async () => {
+      // An item of the POS with a choice made in Restro: the choice's price is new once published.
+      await world.run(JOB_NAMES.barsyFullPull, {
+        tenantId: world.tenantId,
+        integrationId: world.integrationId,
+        venueId: world.venueId,
+      })
+      const [item] = await world.query<{ id: NodeId; minor: number }>(
+        `select l.node_id as id, (v.value->>'amount_minor')::int as minor
+           from restro.source_links l
+           join restro.field_values v on v.node_id = l.node_id and v.field_key = 'price'
+          where l.integration_id = $1 and l.external_type = 'article' and l.external_id = '11'`,
+        [world.integrationId],
+      )
+      if (item === undefined) throw new Error('the POS item was not read')
+      const [group, option] = [newId('nd'), newId('nd')]
+      await change([
+        {
+          op: 'createNode',
+          id: group,
+          nodeType: 'modifier_group',
+          parent: { id: item.id },
+          status: 'active',
+          sortKey: 'end',
+        },
+        manual(group, 'name', { bg_BG: 'Добавка', en_US: 'Extra' }),
+        manual(group, 'min', 0),
+        manual(group, 'max', 1),
+        {
+          op: 'createNode',
+          id: option,
+          nodeType: 'option',
+          parent: { id: group },
+          status: 'active',
+          sortKey: 'end',
+        },
+        manual(option, 'name', { bg_BG: 'Лимон', en_US: 'Lemon' }),
+        manual(option, 'price_delta', eur(100)),
+      ])
+      await runJob(JOB_NAMES.publishMenu, publishPayload())
+      const paymentId = await openCardForm(world, {
+        itemId: item.id,
+        optionIds: [option],
+        unitMinor: item.minor + 100,
+      })
+      const checks = () => world.enqueued.filter((job) => job.name === JOB_NAMES.paymentCheck)
+      await change([manual(option, 'name', { bg_BG: 'Лайм', en_US: 'Lime' })])
+      await runJob(JOB_NAMES.publishMenu, publishPayload())
+      expect(checks()).toEqual([])
+
+      await change([manual(option, 'price_delta', eur(150))])
+      expect(checks()).toEqual([])
+      await runJob(JOB_NAMES.publishMenu, publishPayload())
+      expect(checks()).toMatchObject([
+        { data: { tenantId: world.tenantId, venueId: world.venueId, paymentId } },
+      ])
     })
 
     it('republishing an unchanged menu writes nothing new', async () => {
