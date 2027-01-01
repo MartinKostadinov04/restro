@@ -43,7 +43,9 @@ import {
   linkedMessage,
   type MessageContext,
   PAUSED_KIND,
+  PAYMENT_CHECK_FAILED_KIND,
   type PlannedAlert,
+  paymentsWithChargedCard,
   planDelivery,
   quietReceivers,
   readDelivery,
@@ -428,9 +430,11 @@ async function deliverForVenue(
 interface Words {
   readonly source: string
   readonly tableLabels: ReadonlyMap<string, string>
+  /** The payments stopped before their close that had a card charged (#1516). */
+  readonly withChargedCard: ReadonlySet<string>
 }
 
-/** The table labels and the POS's name the texts of this venue's alerts need. */
+/** The table labels, the POS's name and the charged cards the texts of this venue's alerts need. */
 async function wordsFor(
   pool: DbPool,
   tenantId: string,
@@ -490,7 +494,14 @@ async function wordsFor(
       if (instance !== undefined && isIntegrationKind(instance.kind))
         source = connectorLabel(instance.kind)
     }
-    return { source, tableLabels }
+    const withChargedCard = await paymentsWithChargedCard(
+      tx,
+      venue.id,
+      loaded.flatMap((alert) =>
+        alert.planned.kind === PAYMENT_CHECK_FAILED_KIND ? [alert.subjectId] : [],
+      ),
+    )
+    return { source, tableLabels, withChargedCard }
   })
 }
 
@@ -533,7 +544,11 @@ function messageOf(input: StepInput, alert: LoadedAlert): AlertMessage {
     timeZone: venue.timezone,
   }
   const base = alertMessage(
-    { kind: alert.planned.kind, details: alert.details },
+    {
+      kind: alert.planned.kind,
+      details: alert.details,
+      cardCharged: words.withChargedCard.has(alert.subjectId),
+    },
     context,
     input.step.step,
     input.step.receiver,

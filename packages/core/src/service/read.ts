@@ -73,6 +73,7 @@ import type { CallWaiterKind } from '../theme'
 import type { ActorFacts } from './access/facts'
 import {
   alertPermission,
+  PAYMENT_CHECK_FAILED_KIND,
   PAYMENT_LINES_NOT_BACK_KIND,
   PAYMENT_UNCONFIRMED_KIND,
 } from './alert-rules'
@@ -83,6 +84,7 @@ import {
   type LineRefundState,
   parseStoredBills,
 } from './bill'
+import { type CheckFailedCase, checkFailedCase, paymentsWithChargedCard } from './check-failed'
 import type { ServiceActor } from './context'
 import { groupPaysAcross } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
@@ -1321,6 +1323,8 @@ export interface Tonight {
      * works the booking book, else null) and its night. Absent for every other alert.
      */
     readonly booking?: AlertBooking
+    /** Why a payment stopped before its close (`payment_check_failed`, #1516). */
+    readonly checkFailed?: CheckFailedCase
   }[]
   /**
    * Why card payments in the app are stopped at the venue, or null while they flow (or were never
@@ -1603,6 +1607,17 @@ export async function readTonight(
             )
             .orderBy(logEntries.at)
 
+    // The payments stopped before their close, for who reads that alert: whether a card was charged.
+    const checkFailedNeeds = alertPermission(PAYMENT_CHECK_FAILED_KIND, 'venue')
+    const seesCheckFailed = checkFailedNeeds === null || may(checkFailedNeeds)
+    const withChargedCard = await paymentsWithChargedCard(
+      tx,
+      venue.id,
+      openAlerts.flatMap((alert) =>
+        seesCheckFailed && alert.kind === PAYMENT_CHECK_FAILED_KIND ? [alert.subjectId] : [],
+      ),
+    )
+
     // The shares still gathering their holds: every role reads them, they name nobody (D160 2.16).
     const shares = await gatheringShares(tx, venue.id)
 
@@ -1879,7 +1894,15 @@ export async function readTonight(
               ? alertBookings.get(alert.details.reservationId)
               : undefined
           return booking === undefined ? alert : { ...alert, booking }
-        }),
+        })
+        .map((alert) =>
+          alert.kind === PAYMENT_CHECK_FAILED_KIND
+            ? {
+                ...alert,
+                checkFailed: checkFailedCase(alert.details, withChargedCard.has(alert.subjectId)),
+              }
+            : alert,
+        ),
       landedLate: landed.flatMap((row) =>
         row.sentOrderId === null ? [] : [{ sentOrderId: row.sentOrderId, at: row.at }],
       ),

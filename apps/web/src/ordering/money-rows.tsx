@@ -158,6 +158,14 @@ const PAID_TWICE = {
   toast: 'm_paid_twice_toast',
 } as const
 
+/** Why a payment was stopped before its close (#1516): none but the first says a card was charged. */
+const STOPPED_WORDS = {
+  charged: 'mc_d_charged',
+  access_refused: 'mc_d_access',
+  access_removed: 'mc_d_removed',
+  not_charged: 'mc_d',
+} as const satisfies Record<NonNullable<MoneyRow['checkFailed']>, string>
+
 /**
  * The acknowledgement each single-button money row has. `money`: the alert behind it is for whoever
  * sees the payments to do, and core lets nobody else mark it done (`alertPermission`).
@@ -359,26 +367,30 @@ export function useMoneyRowParts(
       ? t('mf_pp_d', { amt, name: booking.name ?? t('pw_no_name') })
       : m.variant === 'stuck'
         ? t(m.outcomeUnknown ? 'ms_unk_d' : 'ms_d', { table: name, source: view.source })
-        : m.variant === 'stopped' || m.variant === 'empty_bill'
-          ? t(m.variant === 'stopped' ? 'mc_d' : m.stoppedPayment ? 'mb_stop_d' : 'mb_d', {
+        : m.variant === 'stopped'
+          ? t(STOPPED_WORDS[m.checkFailed ?? 'not_charged'], {
               table: name,
+              source: view.source,
+              provider: m.provider ?? view.provider ?? t('pb_provider_none'),
             })
-          : m.variant === 'capture_failed'
-            ? m.outcomeUnknown
-              ? t('mf_unk_d', {
-                  table: name,
-                  provider: m.provider ?? view.provider ?? t('pb_provider_none'),
-                })
-              : t(m.billOpen ? 'mf_open_d' : 'mf_d', { table: name, amt, source: view.source })
-            : m.variant === 'hold_expired'
-              ? t('mh_d', { table: name, amt, source: view.source })
-              : m.charged
-                ? t('mr_d_charged', {
+          : m.variant === 'empty_bill'
+            ? t(m.stoppedPayment ? 'mb_stop_d' : 'mb_d', { table: name })
+            : m.variant === 'capture_failed'
+              ? m.outcomeUnknown
+                ? t('mf_unk_d', {
                     table: name,
-                    amt,
-                    provider: view.provider ?? t('pb_provider_none'),
+                    provider: m.provider ?? view.provider ?? t('pb_provider_none'),
                   })
-                : t('mr_d', { table: name })
+                : t(m.billOpen ? 'mf_open_d' : 'mf_d', { table: name, amt, source: view.source })
+              : m.variant === 'hold_expired'
+                ? t('mh_d', { table: name, amt, source: view.source })
+                : m.charged
+                  ? t('mr_d_charged', {
+                      table: name,
+                      amt,
+                      provider: view.provider ?? t('pb_provider_none'),
+                    })
+                  : t('mr_d', { table: name })
   const body = (
     <div className="space-y-1 text-sm">
       <p className="text-muted-foreground [overflow-wrap:anywhere]">{description}</p>

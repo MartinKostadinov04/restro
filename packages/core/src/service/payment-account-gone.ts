@@ -260,7 +260,9 @@ export function paymentAccountGone() {
         } else {
           await endShareBeforeClose(stx, locked, 'check_failed', { why: ACCESS_REMOVED_REASON })
         }
-        await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
+        await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer', {
+          reason: ACCESS_REMOVED_REASON,
+        })
         return at(payment, 'isolated', true)
       }
 

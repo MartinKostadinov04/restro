@@ -2092,6 +2092,10 @@ async function lastAnswer(stx: ServiceTx, id: string): Promise<string | null> {
  * `cancelling`, and the owners and Restro's team are told once. A hold that stood is read back by the
  * worker until the provider drops it (`payment.expired`); a card form still open is cancelled again
  * until that lands (`payment.settle`, #1215). Either end closes the alert.
+ *
+ * `already_captured` says the card was charged after all, by hand at the provider, and Restro sends
+ * no refund for it. So an open `payment_check_failed` of the payment, which says that no card was
+ * charged and the guests can pay again, closes as this one stands (#1516).
  */
 export function paymentReleaseRefused() {
   return defineCommand({
@@ -2105,12 +2109,18 @@ export function paymentReleaseRefused() {
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
-        alertKinds: [PAYMENT_RELEASE_REFUSED_KIND],
+        alertKinds: [PAYMENT_RELEASE_REFUSED_KIND, PAYMENT_CHECK_FAILED_KIND],
       })
       if (refusedLock(locked)) return locked
       const { payment } = locked
       if (payment.state !== 'cancelling') return at(payment, payment.state, false)
-      if (locked.alerts.has(PAYMENT_RELEASE_REFUSED_KIND)) return at(payment, payment.state, false)
+      const told = locked.alerts.get(PAYMENT_RELEASE_REFUSED_KIND)
+      const stopped = locked.alerts.get(PAYMENT_CHECK_FAILED_KIND)
+      // Never where the alert about the release is done already: then neither would be open.
+      const stands = told === undefined || told.doneAt === null
+      const closes = command.code === 'already_captured' && stands && stopped?.doneAt === null
+      if (closes) await closePaymentAlert(stx, stopped.id)
+      if (told !== undefined) return at(payment, payment.state, closes)
       // The refusal's code picks the words: `already_captured` means the card was charged.
       await raise(stx, locked, PAYMENT_RELEASE_REFUSED_KIND, 'money.follow_up', {
         code: command.code,
