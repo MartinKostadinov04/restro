@@ -5,8 +5,6 @@
 // file (dependency-cruiser: `prepare-venue-only-from-tests-and-seeds`,
 // `set-up-never-reached-from-the-app`).
 import type { DbPool, Venue } from '@restro/db'
-import { withTenantWrite } from '@restro/db/write'
-import { sql } from 'drizzle-orm'
 import { seedAuthority } from '../access/seed-authority'
 import { signUpAuthority } from '../access/sign-up'
 import { apply } from '../apply/apply'
@@ -24,9 +22,9 @@ import {
   provisionTenant,
   provisionVenue,
 } from '../apply/provision'
+import { appendSourceRecords, createIntegration } from '../apply/sources'
 import { type ArchiveChecks, type ArchivedVenue, archiveVenue } from '../apply/venue-lifecycle'
 import { type ChangeSet, ChangeSetSchema } from '../change-set'
-import { sha256Hex } from '../hash'
 import { type NodeId, newId } from '../ids'
 import type { VenueModules } from '../modules'
 
@@ -93,19 +91,18 @@ export async function preparePosHeading(
   tenantId: string,
   input: { readonly menuId: string; readonly words: string },
 ): Promise<{ readonly itemId: NodeId; readonly groupId: NodeId }> {
-  const [integration, record] = [newId('in'), newId('sr')]
+  const authority = seedAuthority(tenantId)
   const [sectionId, itemId, groupId] = [newId('nd'), newId('nd'), newId('nd')]
-  await withTenantWrite(pool, tenantId, async (tx) => {
-    await tx.execute(sql`
-      insert into restro.integrations (id, tenant_id, kind, host)
-      values (${integration}, ${tenantId}, 'sim', ${`${integration.toLowerCase()}.example`})`)
-    await tx.execute(sql`
-      insert into restro.source_records
-        (id, tenant_id, integration_id, external_type, external_id, scope, content_hash, raw,
-         payload)
-      values (${record}, ${tenantId}, ${integration}, 'article', ${record}, 'master',
-              ${sha256Hex(record)}, '{}', '{}'::jsonb)`)
+  const { id: integration } = await createIntegration(pool, authority, {
+    ...{ kind: 'sim', host: `${itemId.toLowerCase().replace('_', '-')}.example` },
   })
+  const [stored] = await appendSourceRecords(pool, authority, integration, [
+    {
+      ...{ externalType: 'article', externalId: `pos-${itemId}`, scope: 'master' as const },
+      ...{ raw: '{}', payload: {} },
+    },
+  ])
+  const record = stored?.id
   const node = (id: NodeId, nodeType: string, externalType: string, parent: string | null) => [
     {
       ...{ op: 'createNode', id, nodeType, status: 'active' },
@@ -136,7 +133,7 @@ export async function preparePosHeading(
       },
     ],
   }) as ChangeSet
-  const { rejected } = await apply(pool, tenantId, changeSet, seedAuthority(tenantId))
+  const { rejected } = await apply(pool, tenantId, changeSet, authority)
   if (rejected.length > 0) throw new Error(`the heading was refused: ${JSON.stringify(rejected)}`)
   return { itemId, groupId }
 }

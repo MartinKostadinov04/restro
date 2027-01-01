@@ -169,6 +169,6 @@ describe('a translation', () => {
     await translate(user, BREAD.words, 'Bread')
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(toast.success).not.toHaveBeenCalled()
-    expect(within(row(BREAD.words)).getByTestId('tag-gap')).toBeTruthy()
+    expect(await within(row(BREAD.words)).findByTestId('tag-gap')).toBeTruthy()
   })
 })
