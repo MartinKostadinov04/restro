@@ -51,6 +51,11 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
         where tenant_id = $1 and state not in ('released', 'captured')`,
       [world.tenantId],
     )
+    await sql(
+      `update restro.payment_holds set state = 'released', settled_at = now()
+        where tenant_id = $1 and state = 'held'`,
+      [world.tenantId],
+    )
     await sql(`update restro.locks set holder = null where tenant_id = $1`, [world.tenantId])
     await sql(`update restro.payment_accounts set paying_paused_at = null where tenant_id = $1`, [
       world.tenantId,
@@ -269,6 +274,56 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     expect(await attempt()).toMatchObject({ status: 'refused', code: 'step_attempted' })
   })
 
+  describe('a bill that changed, shared by two cards', () => {
+    /** Two guests' cards on the whole bill, taken on the guests' table; the first charged or not. */
+    async function shared(charged: boolean): Promise<string> {
+      const id = await payment()
+      await take(id, await turn(id))
+      await sql(`update restro.payments set shared_minor = $2 where id = $1`, [id, AMOUNT])
+      for (const captured of [charged, false]) {
+        const hold = newId('ph')
+        await sql(
+          `insert into restro.payment_holds
+             (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, tip_minor,
+              currency, provider_kind, captured_minor, settled_at, source, actor, job_id)
+           values ($1, $2, $3, $4, $5, $6, $7, 0, 'EUR', 'sim-pay', $8,
+              case when $5 = 'captured' then now() end, 'restro', 'system', 'test-seed')`,
+          [
+            hold,
+            world.tenantId,
+            world.venueId,
+            id,
+            captured ? 'captured' : 'held',
+            createHash('sha256').update(hold).digest('hex'),
+            AMOUNT / 2,
+            captured ? AMOUNT / 2 : null,
+          ],
+        )
+      }
+      return id
+    }
+    const changed = bills([{ pos: LINE, quantity: '1', amountMinor: AMOUNT + 1 }])
+
+    it.each([
+      ['no card charged: it ends there, and nothing leaves', false, 'cancelling', ['done']],
+      ['a card charged: it leaves with what it paid', true, 'isolated', ['done', 'refused']],
+    ] as const)('before the money, %s', async (_, charged, state, route) => {
+      const id = await shared(charged)
+      await check(id, changed)
+      expect([(await stored(id))?.state, await steps(id)]).toEqual([state, route])
+    })
+
+    it.each([
+      ['no card charged: it ends there, and nothing leaves', false, 'cancelling', ['done']],
+      ['a card charged: it leaves with what it paid', true, 'isolated', ['done', 'refused']],
+    ] as const)('between the cards, %s', async (_, charged, state, route) => {
+      const id = await shared(charged)
+      await sql(`update restro.payments set state = 'checked' where id = $1`, [id])
+      await closed(id, 'bill_changed')
+      expect([(await stored(id))?.state, await steps(id)]).toEqual([state, route])
+    })
+  })
+
   it('another refusal on the guests’ table is a question, and leaves nothing', async () => {
     const id = await payment()
     await take(id, await turn(id))
@@ -458,10 +513,16 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     it('cannot be changed afterwards, and brings no receipt', async () => {
       const of = await question()
       await answer(of.id)
-      for (const value of ['receipt_printed', 'no_receipt', 'paid_twice']) {
-        const again = await answer(of.id, value)
-        expect(again.status === 'accepted' && value !== 'paid_twice', value).toBe(false)
+      // The same answer again (a second press) changes nothing; another says what was answered.
+      const noted = await stored(of.id)
+      expect(await answer(of.id)).toMatchObject({ status: 'accepted' })
+      for (const value of ['receipt_printed', 'no_receipt']) {
+        expect(await answer(of.id, value), value).toMatchObject({
+          status: 'refused',
+          code: 'payment_answered',
+        })
       }
+      expect(await stored(of.id)).toEqual(noted)
       expect(await stored(of.id)).toMatchObject({ state: 'unconfirmed', reason: 'paid_twice' })
       expect((await night()).notBrought).toEqual([])
     })

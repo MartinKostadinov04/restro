@@ -85,9 +85,10 @@ export function refundHasNoReceipt(tx: ReadTx) {
 /**
  * True while nobody knows whether a receipt was printed for a payment (#1290): the card was charged
  * and the till has not proven the close, or a booking's prepayment has no receipt yet. A manager's
- * "Receipt printed" is proof, and "Paid twice" says whose the receipt is. It turns false by itself once a receipt is known, so a recorded "No
- * receipt was printed" counts only while this holds and never hides a storno that is needed. A song's
- * payment has no receipt at all and is never asked about.
+ * "Receipt printed" is proof, and "Paid twice" says whose the receipt is. It turns false by itself
+ * once a receipt is known, so a recorded "No receipt was printed" counts only while this holds and
+ * never hides a storno that is needed. A song's payment has no receipt at all and is never asked
+ * about.
  */
 export function receiptNotKnown(payment: PaymentReceipt): boolean {
   if (payment.kind === 'song_request' || payment.receiptNumber !== null) return false
