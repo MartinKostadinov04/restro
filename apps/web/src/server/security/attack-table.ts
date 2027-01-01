@@ -437,7 +437,12 @@ export const ATTACKS: readonly Attack[] = [
   },
   {
     action: 'setStyleStatusAction',
-    call: (v) => design.setStyleStatusAction({ styleId: v.styleId, status: 'removed' }),
+    call: (v) =>
+      design.setStyleStatusAction({
+        organizationId: attackersOwn(),
+        styleId: v.styleId,
+        status: 'removed',
+      }),
   },
 
   // Integrations.

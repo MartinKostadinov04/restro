@@ -104,7 +104,8 @@ describe.skipIf(!hasDatabase)('the Design page’s action (as the restro_app rol
       'Design club',
       tenant.toLowerCase().replaceAll('_', '-'),
     ])
-    for (const role of ['owner', 'admin', 'member'] as const) {
+    // 'viewer' and '' are words the organisation's own role field could hold: accounts with no role.
+    for (const role of ['owner', 'admin', 'member', 'viewer', ''] as const) {
       const userId = `design-${newId('us').slice(3)}`
       asked.people.set(role, userId)
       await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
@@ -116,7 +117,8 @@ describe.skipIf(!hasDatabase)('the Design page’s action (as the restro_app rol
         'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
         [`mb-${userId}`, tenant, userId, 'member'],
       )
-      if (role !== 'member') await roleRows(owner, tenant).holdEverywhere(userId, role)
+      if (role === 'owner' || role === 'admin')
+        await roleRows(owner, tenant).holdEverywhere(userId, role)
     }
   })
 

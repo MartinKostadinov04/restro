@@ -14,7 +14,9 @@ import { VersioningCard } from './versioning-card'
 
 /** Settings › Publish: the Automation settings of a venue with a till (D96). */
 export async function PublishSettingsSection({ venue }: { venue: Venue }) {
-  const view = await readAutomation(getPool(), await versionsToShow(venue.id), venue)
+  const can = await versionsToShow(venue.id)
+  if (can === null) return null
+  const view = await readAutomation(getPool(), can, venue)
   if (view === null) return null
   return (
     <div className="grid gap-8" data-testid="settings-publish">
@@ -29,9 +31,11 @@ export async function PublishSettingsSection({ venue }: { venue: Venue }) {
 
 /** Settings › Versioning: every menu's live version and the ones it can return to (D96). */
 export async function VersioningSection({ venue }: { venue: Venue }) {
+  const can = await versionsToShow(venue.id)
+  if (can === null) return null
   const view = await loadVersioningView({
     pool: getPool(),
-    can: await versionsToShow(venue.id),
+    can,
     venue: { id: venue.id, slug: venue.slug, publicId: venue.publicId, timezone: venue.timezone },
     venueName: venue.name,
     canPublish: (await publishKeysToShow(venue.id)).includes('publish.back'),

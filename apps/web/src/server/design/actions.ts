@@ -98,6 +98,7 @@ const NewStyleInput = z.strictObject({ ...StyleFields, styleId: z.null() })
 const ChangedStyleInput = z.strictObject({ ...StyleFields, styleId: idSchema('ds') })
 
 const StyleStatusInput = z.strictObject({
+  organizationId: DrawnOrganizationId,
   styleId: idSchema('ds'),
   status: StyleStatusSchema,
 })
@@ -172,11 +173,14 @@ export const setStyleStatusAction = action(
   {
     permission: 'styles.delete',
     input: StyleStatusInput,
-    refused: styleRefused,
+    organization: (input) => input.organizationId,
+    refused: drawnRefused,
     event: 'design_style_action_failed',
   },
-  async ({ input, person }) =>
-    runStyleWrite(person, (tenantId, actor, authority) =>
-      setStyleStatus(getPool(), tenantId, { ...input, actor }, authority),
-    ),
+  async ({ input, person }) => {
+    const { organizationId: _, ...change } = input
+    return runStyleWrite(person, (tenantId, actor, authority) =>
+      setStyleStatus(getPool(), tenantId, { ...change, actor }, authority),
+    )
+  },
 )

@@ -9,7 +9,7 @@ import { Suspense } from 'react'
 
 import { MenuSourceSkeleton } from '@/integration/menu-source-skeleton'
 import { MenuSourceTab } from '@/integration/menu-source-tab'
-import { accessToShow, menuKeysToShow, menuToShow, venueToShow } from '@/server/composer/access'
+import { menuKeysToShow, menuToShow, standingToShow, venueToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { heldAt } from '@/server/held-keys'
 import { readLanguagesCard } from '@/server/languages'
@@ -47,7 +47,7 @@ export async function VenueSettingsGeneral({
     readLanguagesCard(venue),
     Promise.all([
       menuKeysToShow(venue.id),
-      accessToShow().then((access) => heldAt(access, venue.id, ['publish.now'])),
+      standingToShow().then((standing) => heldAt(standing, venue.id, ['publish.now'])),
     ]).then(([menu, publish]) => [...menu, ...publish]),
   ])
   // Not awaited: the list of languages shows first and the counts follow in their place (#1374).

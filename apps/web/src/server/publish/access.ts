@@ -7,10 +7,9 @@
 import type { Can } from '@restro/core'
 import type { PublishStateProof } from '@restro/core/apply'
 import { readStanding } from '@restro/core/service'
-import { notFound } from 'next/navigation'
 import { cache } from 'react'
 
-import { accessToShow } from '../composer/access'
+import { standingToShow } from '../composer/access'
 import { getPool } from '../db'
 import { heldAt } from '../held-keys'
 import type { SignInAt } from '../menu-authority'
@@ -56,9 +55,12 @@ export async function publishStateToShow(venueId: string): Promise<PublishStateP
   return (await pageReads(venueId)).state
 }
 
-/** The proof of a page that shows a venue's versions, or the page's 404. */
-export async function versionsToShow(venueId: string): Promise<Can<'publish.see'>> {
-  return (await pageReads(venueId)).see ?? notFound()
+/**
+ * The proof of a card that shows a venue's versions; null where the person may not see them, and
+ * the card leaves itself out: the screen around it is still theirs.
+ */
+export async function versionsToShow(venueId: string): Promise<Can<'publish.see'> | null> {
+  return (await pageReads(venueId)).see
 }
 
 /** What publishing's buttons ask; `venue.offline` is the "…" menu's Unpublish. */
@@ -72,5 +74,5 @@ const PUBLISH_KEYS = [
 
 /** The keys out of those the person holds at the venue. Server components only. */
 export const publishKeysToShow = cache(async (venueId: string) =>
-  heldAt(await accessToShow(), venueId, PUBLISH_KEYS),
+  heldAt(await standingToShow(), venueId, PUBLISH_KEYS),
 )

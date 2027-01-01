@@ -27,8 +27,9 @@
 //   this account has nothing to open here (`nothingToOpenWords`).
 // - The Studio is for a role holding `menu.see`, which its reads ask too (D212); Design for one
 //   holding `design.see` as well.
-// - Everyone else opens every screen; what they may change on it is each screen's rights (the
-//   Studio's writes are an owner's or admin's, RR-70; a Settings section read-only without its key).
+// - Everyone else opens every screen; what they may change on it is each screen's rights (every
+//   button of the Studio and Design asks its own permission, #1274; a Settings section is read-only
+//   without its key).
 //
 // Any other refused screen sends the person to their first screen (`firstVenueScreen`) when that one
 // opens, and answers the 404 when it does not either, so a person without a role never loops. The

@@ -146,7 +146,11 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
     it("setStyleStatusAction on A's Style, both ways: not found, nothing moved", async () => {
       for (const status of ['removed', 'active'] as const) {
         const result = await attack(() =>
-          design.setStyleStatusAction({ styleId: victim.styleId, status }),
+          design.setStyleStatusAction({
+            organizationId: attacker.tenantId,
+            styleId: victim.styleId,
+            status,
+          }),
         )
         expect(result.answer).toEqual({ ok: false, error: 'not_found' })
         expect(result.moved).toEqual([])
@@ -257,7 +261,12 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
       ],
       [
         'setStyleStatusAction',
-        (org) => design.setStyleStatusAction({ styleId: org.styleId, status: 'removed' }),
+        (org) =>
+          design.setStyleStatusAction({
+            organizationId: org.tenantId,
+            styleId: org.styleId,
+            status: 'removed',
+          }),
       ],
     ]
     for (const [name, call] of calls) {

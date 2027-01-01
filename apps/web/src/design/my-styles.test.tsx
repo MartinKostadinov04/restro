@@ -251,6 +251,7 @@ describe('My styles', () => {
     await userEvent.click(screen.getByTestId('design-my-style-delete'))
     await waitFor(() => expect(actions.setStyleStatusAction).toHaveBeenCalledTimes(1))
     expect(actions.setStyleStatusAction.mock.lastCall?.[0]).toEqual({
+      organizationId: expect.any(String),
       styleId: STYLE_ID,
       status: 'removed',
     })
@@ -262,6 +263,7 @@ describe('My styles', () => {
     undo.action.onClick()
     await waitFor(() => expect(actions.setStyleStatusAction).toHaveBeenCalledTimes(2))
     expect(actions.setStyleStatusAction.mock.lastCall?.[0]).toEqual({
+      organizationId: expect.any(String),
       styleId: STYLE_ID,
       status: 'active',
     })

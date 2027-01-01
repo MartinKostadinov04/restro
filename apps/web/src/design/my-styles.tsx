@@ -222,17 +222,25 @@ export function MyStyles({
   }
 
   function onDelete(saved: SavedStyle) {
-    run(setStyleStatusAction({ styleId: saved.id, status: 'removed' }), () => {
-      toast.success(t('deleted'), {
-        action: {
-          label: t('undo'),
-          onClick: () =>
-            run(setStyleStatusAction({ styleId: saved.id, status: 'active' }), () =>
-              toast.success(t('restored', { name: saved.name })),
-            ),
-        },
-      })
-    })
+    run(
+      setStyleStatusAction({ organizationId: drawn.id, styleId: saved.id, status: 'removed' }),
+      () => {
+        toast.success(t('deleted'), {
+          action: {
+            label: t('undo'),
+            onClick: () =>
+              run(
+                setStyleStatusAction({
+                  organizationId: drawn.id,
+                  styleId: saved.id,
+                  status: 'active',
+                }),
+                () => toast.success(t('restored', { name: saved.name })),
+              ),
+          },
+        })
+      },
+    )
   }
 
   return (

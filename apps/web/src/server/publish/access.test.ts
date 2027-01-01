@@ -11,7 +11,7 @@ import { getPool } from '../db'
 import { asked } from '../security/attack-session'
 import { removeOrgs, type SeededOrg, seedOrg } from '../security/tests/attack-world'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
-import { publishStateToShow } from './access'
+import { publishKeysToShow, publishStateToShow, versionsToShow } from './access'
 
 vi.mock('@/server/session', async () => (await import('../security/attack-session')).sessionModule)
 vi.mock('next/cache', async () => (await import('../security/attack-session')).cacheModule)
@@ -54,5 +54,32 @@ describe.skipIf(!hasDatabase)('the publish header for somebody who only sees the
 
   it('has nothing to show, and does not answer 404', async () => {
     await expect(publishStateToShow(org.venues[0].id)).resolves.toBeNull()
+  })
+
+  it('draws no versions card, and does not answer 404', async () => {
+    await expect(versionsToShow(org.venues[0].id)).resolves.toBeNull()
+  })
+
+  it.each([
+    ['a sign-in of yesterday', new Date(Date.now() - 24 * 60 * 60 * 1000)],
+    ['a sign-in of just now', new Date()],
+  ])('offers an owner Unpublish after %s: the action asks for the password', async (_, at) => {
+    const before = asked.person
+    asked.person = {
+      userId: org.ownerId,
+      tenantId: org.tenantId,
+      role: 'owner',
+      sessionId: randomUUID(),
+      signedInAt: at,
+    }
+    try {
+      await expect(publishKeysToShow(org.venues[0].id)).resolves.toContain('venue.offline')
+    } finally {
+      asked.person = before
+    }
+  })
+
+  it('offers no button to somebody who holds none of them', async () => {
+    await expect(publishKeysToShow(org.venues[0].id)).resolves.toEqual([])
   })
 })
