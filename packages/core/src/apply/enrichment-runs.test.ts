@@ -10,12 +10,14 @@ import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { ChangeSet, ClearField, FieldWrite } from '../change-set'
 import { type NodeId, newId } from '../ids'
+import { itemOptions } from '../item-options'
 import { CHANGE_LOG_DAYS } from '../purge'
 import { untilWaitingBehind } from '../testing/lock-waits'
 import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import {
   ENRICHMENT_UNDO_BATCH,
+  type EnrichmentHeld,
   type EnrichmentPlanner,
   type EnrichmentUndoBatch,
   finishEnrichmentRun,
@@ -211,7 +213,9 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       const after = { bg_BG: 'Старо', en_US: 'New' }
       expect(await write(runId, item, [set(item, 'description', after)])).toEqual({
         kind: 'saved',
-        changes: [{ fieldKey: 'description', oldValue: { bg_BG: 'Старо' }, newValue: after }],
+        changes: [
+          { nodeId: item, fieldKey: 'description', oldValue: { bg_BG: 'Старо' }, newValue: after },
+        ],
       })
       expect((await eventsOf(item)).at(-1)).toMatchObject({ source: 'manual', actor, jobId: runId })
       expect(await stored(item, 'description')).toMatchObject({ value: after, jobId: runId })
@@ -417,6 +421,140 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       const runId = await start([scope.menuId])
       const ops = [set(scope.menuId, 'title', { bg_BG: 'Друго' })]
       expect(await write(runId, scope.menuId as NodeId, ops)).toEqual(left('item_gone'))
+    })
+  })
+
+  describe('the names of an item’s options (#1446)', () => {
+    const names = (bg: string) => ({ bg_BG: bg })
+    /** An item of the POS with a group for each list of names. */
+    async function withOptions(...groups: readonly (readonly string[])[]) {
+      const item = await newPosItem()
+      const options: NodeId[] = []
+      const ops: unknown[] = []
+      const add = (nodeType: string, parent: string, name: string) => {
+        const id = newId('nd')
+        const externalType = nodeType === 'option' ? 'option' : 'option_group'
+        const link = { integration, externalType, externalId: `pos-${id}` }
+        ops.push(
+          { op: 'createNode', id, nodeType, parent: { id: parent }, status: 'active' },
+          { op: 'linkSource', node: { id }, link },
+          fromPos(id, 'name', names(name)),
+        )
+        return id
+      }
+      for (const group of groups) {
+        const groupId = add('modifier_group', item, 'Размер')
+        for (const name of group) options.push(add('option', groupId, name))
+      }
+      await byPos(ops)
+      return { item, options: options as [NodeId, ...NodeId[]] }
+    }
+    const english = (id: string, en: string) => set(id, 'name', { en_US: en })
+
+    it('hands the planner the options in the POS’s order, with their names and links', async () => {
+      const { item, options } = await withOptions(['Малка', 'Голяма'], ['Лед'])
+      let seen: EnrichmentHeld | undefined
+      const runId = await start([item])
+      await write(runId, item, (held) => {
+        seen = held
+        return []
+      })
+      if (seen === undefined) throw new Error('not planned')
+      expect(
+        itemOptions(seen)
+          .get(item)
+          ?.map(({ id }) => id),
+      ).toEqual(options)
+      expect(seen.values.find((one) => one.nodeId === options[1])?.value).toEqual(names('Голяма'))
+      expect(seen.links.filter((one) => one.nodeId === options[2])).toHaveLength(1)
+    })
+
+    it('are written on the options beside the item’s own fields, listed as one item, and undone', async () => {
+      const { item, options } = await withOptions(['Малка', 'Голяма'])
+      const [small, large] = options as [NodeId, NodeId]
+      await edit([english(small, 'Little')])
+      const runId = await start([item])
+      const ops = [
+        ...text(item, 'Filled'),
+        set(small, 'name', { en_US: 'Small' }, { expected: { en_US: 'Little' } }),
+        english(large, 'Large'),
+      ]
+      const saved = await write(runId, item, ops)
+      expect(saved).toMatchObject({
+        kind: 'saved',
+        changes: [
+          { nodeId: item, fieldKey: 'description' },
+          { nodeId: small, fieldKey: 'name', newValue: { en_US: 'Small' } },
+          { nodeId: large, fieldKey: 'name', newValue: { en_US: 'Large' } },
+        ],
+      })
+      // Sent again, the batch answers the same and writes nothing.
+      expect(await write(runId, item, [english(small, 'Twice')])).toEqual(saved)
+      expect((await stored(small, 'name'))?.value).toEqual({ en_US: 'Small' })
+      expect((await stored(small, 'name', 'till'))?.value).toEqual(names('Малка'))
+
+      const can = seedCan('menu.fill_from_file', tenant, scope.venueId)
+      const listed = async () =>
+        (await listEnrichmentRuns(app, can, scope.menuId)).find((run) => run.runId === runId)
+      expect(await listed()).toMatchObject({ items: 1, sections: 0, undone: false })
+      expect(await undoAll(runId)).toEqual({ restored: 1, left: [] })
+      expect((await stored(small, 'name'))?.value).toEqual({ en_US: 'Little' })
+      expect(await stored(large, 'name')).toBeUndefined()
+      expect(await description(item)).toBeUndefined()
+      expect(await listed()).toMatchObject({ undone: true })
+    })
+
+    it('an upload of option names alone is listed, as the one item it is about', async () => {
+      const { item, options } = await withOptions(['Малка', 'Голяма'])
+      const runId = await start([item])
+      await write(
+        runId,
+        item,
+        options.map((id) => english(id, 'Filled')),
+      )
+      const can = seedCan('menu.fill_from_file', tenant, scope.venueId)
+      const list = await listEnrichmentRuns(app, can, scope.menuId)
+      expect(list.find((run) => run.runId === runId)).toMatchObject({ items: 1, sections: 0 })
+    })
+
+    it('Undo keeps the name somebody gave one of them since, and puts the others back', async () => {
+      const { item, options } = await withOptions(['Малка', 'Голяма'])
+      const [small, large] = options as [NodeId, NodeId]
+      const runId = await start([item])
+      await write(runId, item, [english(small, 'Small'), english(large, 'Large')])
+      await edit([english(small, 'Theirs')])
+      expect(await undoAll(runId)).toEqual({
+        restored: 1,
+        left: [{ itemId: item, fieldKey: 'name', reason: 'changed_since' }],
+      })
+      expect((await stored(small, 'name'))?.value).toEqual({ en_US: 'Theirs' })
+      expect(await stored(large, 'name')).toBeUndefined()
+    })
+
+    it('a name over the POS’s goes, and the POS’s shows again', async () => {
+      const { item, options } = await withOptions(['Малка'])
+      const [small] = options
+      const runId = await start([item])
+      await write(runId, item, [set(small, 'name', names('Малка 0,3 л'), over(names('Малка')))])
+      expect((await stored(small, 'name', 'override'))?.value).toEqual(names('Малка 0,3 л'))
+      expect(await undoAll(runId)).toEqual({ restored: 1, left: [] })
+      expect(await stored(small, 'name', 'override')).toBeUndefined()
+    })
+
+    it('an option of another item, and anything of an option but its name, are never written', async () => {
+      const { item, options } = await withOptions(['Малка'])
+      const other = await withOptions(['Голяма'])
+      const runId = await start([item, options[0]])
+      await expect(write(runId, item, [english(other.options[0], 'Filled')])).rejects.toThrow()
+      const price = { amount_minor: 100, currency: 'EUR' }
+      expect(await write(runId, item, [set(options[0], 'price_delta', price)])).toEqual(
+        left('refused'),
+      )
+      // A row is about an item or a section, never about an option.
+      expect(await write(runId, options[0], [english(options[0], 'Filled')])).toEqual(
+        left('item_gone'),
+      )
+      expect(await stored(options[0], 'name')).toBeUndefined()
     })
   })
 

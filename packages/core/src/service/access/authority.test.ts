@@ -484,6 +484,36 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
       expect(await filling(who, ops, id)).toMatchObject({ outcome: { kind: 'saved' } })
     })
 
+    it('the name of an option asks what it asks by hand, language by language (#1446)', async () => {
+      const [item, group, option] = [newId('nd'), newId('nd'), newId('nd')]
+      await seed([
+        create(item),
+        place(item, section(here), 'a7'),
+        create(group, 'modifier_group', { id: item }),
+        create(option, 'option', { id: group }),
+      ])
+      const fill = ['menu.see', 'menu.fill_from_file'] as const
+      const both = [set(option, 'name', { bg_BG: 'Малка', en_US: 'Small' })]
+      const before = await lines(option)
+      // Who may name and write about the items themselves may not name their options.
+      for (const keys of [
+        [...fill, 'menu.item_name', 'menu.item_text'],
+        ['menu.see', 'menu.item_options', 'menu.item_translate'],
+      ] as const) {
+        const who = await person({ [here]: keys })
+        expect(await filling(who, both, item)).toMatchObject({ outcome: { reason: 'refused' } })
+      }
+      expect(await lines(option)).toBe(before)
+      const translator = await person({ [here]: [...fill, 'menu.item_translate'] })
+      expect(await filling(translator, both, item)).toMatchObject({
+        outcome: { changes: [{ nodeId: option, newValue: { en_US: 'Small' } }], notAllowed: true },
+      })
+      const namer = await person({ [here]: [...fill, 'menu.item_options'] })
+      expect(await filling(namer, both, item)).toMatchObject({
+        outcome: { changes: [{ nodeId: option, newValue: { bg_BG: 'Малка', en_US: 'Small' } }] },
+      })
+    })
+
     it('a picture asks for pictures, though a fill may upload one', async () => {
       const assetId = newId('as')
       await world.owner.query(
@@ -520,7 +550,7 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
           ok: true,
           outcome: {
             kind: 'saved',
-            changes: [{ fieldKey, oldValue: now, newValue: { ...now, en_US: 'Wine' } }],
+            changes: [{ nodeId: id, fieldKey, oldValue: now, newValue: { ...now, en_US: 'Wine' } }],
             notAllowed: true,
           },
         })

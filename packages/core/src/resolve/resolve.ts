@@ -189,7 +189,7 @@ function byId<T extends { readonly id: NodeId }>(a: T, b: T): number {
  * Sibling order (sections, modifier groups, options): by sort key in code-unit order, a node
  * without a key after those with one, then by id so equal keys still give one order.
  */
-function bySiblingOrder(a: DocNode, b: DocNode): number {
+export function bySiblingOrder(a: DocNode, b: DocNode): number {
   if (a.sortKey !== b.sortKey) {
     if (a.sortKey === null) return 1
     if (b.sortKey === null) return -1
