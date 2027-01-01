@@ -3,11 +3,17 @@ import type { FillListName } from '@restro/core'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
-import { optionsNowOf, rowsOfTable, suggestColumns } from './columns'
+import { headingAt, optionsNowOf, rowsOfTable, suggestColumns } from './columns'
 import { FILL_COLUMNS, type FillTable, fillFileName } from './file'
 import { readNames } from './options'
 import { readFillList } from './read'
-import { FILL_LIMITS, type FillList, type FillListItem, type FillRow } from './rows'
+import {
+  FILL_LIMITS,
+  type FillAttribute,
+  type FillList,
+  type FillListItem,
+  type FillRow,
+} from './rows'
 import { type FillWords, writeFillCsv, writeFillJson } from './write'
 
 const LANGUAGES = ['bg_BG', 'en_US'] as const
@@ -146,6 +152,67 @@ describe('a list written and read back', () => {
       'alt.bg_BG',
       'alt.en_US',
     ])
+  })
+
+  describe('the venue’s attributes (#1448)', () => {
+    const [GRAPE, SOIL] = ['g', 's'].map((one) => `attr_${one.repeat(24)}` as const) as [
+      `attr_${string}`,
+      `attr_${string}`,
+    ]
+    const some = (count: number): FillAttribute[] =>
+      Array.from({ length: count }, (_, at) => ({
+        key: `attr_${String(at).padStart(24, '0')}`,
+        label: { bg_BG: `Атрибут ${at}` },
+        guestsSee: true,
+      }))
+    const attributes: FillAttribute[] = [
+      { key: GRAPE, label: { bg_BG: 'Сорт; "грозде"', en_US: 'Grape' }, guestsSee: true },
+      { key: SOIL, label: { bg_BG: 'Почва' }, guestsSee: false },
+    ]
+    const cells = { [`${GRAPE}.bg_BG`]: '=Мавруд', [`${SOIL}.en_US`]: '-Clay; "red"' }
+    const one = item({ name: 'Вино', ...cells })
+    const withThem: FillList = { ...list, items: [one, item({ code: 'nd_two' })], attributes }
+
+    it.each([
+      ['CSV', writeFillCsv],
+      ['JSON', writeFillJson],
+    ])('have a column for each language, last, which a %s reads back', async (_, write) => {
+      const table = await tableOf(write(withThem, WORDS))
+      const meanings = suggestColumns(table.headings, LANGUAGES, 'items', undefined, attributes)
+      expect(meanings.slice(-4)).toEqual([
+        `${GRAPE}.bg_BG`,
+        `${GRAPE}.en_US`,
+        `${SOIL}.bg_BG`,
+        `${SOIL}.en_US`,
+      ])
+      expect(rowsOfTable(table, meanings)).toEqual([
+        { code: 'nd_one', section: 'Несортирани', name: 'Вино', ...cells },
+      ])
+    })
+
+    it('are named once in the JSON, whose columns are their keys', async () => {
+      const bytes = writeFillJson(withThem, WORDS)
+      const names = { [GRAPE]: 'Сорт; "грозде"', [SOIL]: 'Почва' }
+      expect(JSON.parse(new TextDecoder().decode(bytes)).attributes).toEqual(names)
+      const table = await tableOf(bytes)
+      expect(table.named).toEqual(names)
+      expect(headingAt(table, table.headings.indexOf(`${GRAPE}.en_US`))).toBe('Сорт; "грозде", EN')
+    })
+
+    it('may be more than the columns a file may have', async () => {
+      const many: FillList = { ...withThem, attributes: some(FILL_LIMITS.columns) }
+      const filled = { ...many, items: [item({ [`${many.attributes[99]?.key}.en_US`]: 'Last' })] }
+      for (const write of [writeFillCsv, writeFillJson]) {
+        const { headings, rows } = await tableOf(write(filled, WORDS))
+        const at = headings.findIndex((heading) =>
+          heading.includes(`${many.attributes[99]?.key}.en_US`),
+        )
+        expect(rows[0]?.[at]).toBe('Last')
+      }
+      // A person's own columns are still counted.
+      const own = `name${';c'.repeat(FILL_LIMITS.columns)}\na${';b'.repeat(FILL_LIMITS.columns)}`
+      expect(await readFillList(utf8(own))).toMatchObject({ ok: false })
+    })
   })
 
   it('writes the JSON with its guide, every column of every item, and the words', () => {

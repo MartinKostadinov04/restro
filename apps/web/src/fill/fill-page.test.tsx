@@ -120,12 +120,16 @@ function previewOf(current: FillList) {
         return { cell, answer, now, after } as FillAnswer
       })
       const none = { manual: null, override: null, till: null }
+      const attributes = Object.keys(cells).filter((cell) => cell.startsWith('attr_'))
       return {
         kind: 'chosen',
         itemId,
         item: { name: found.name },
         cells: answers,
-        loaded: { description: none, portion: none, image: none },
+        loaded: {
+          ...{ description: none, portion: none, image: none },
+          ...Object.fromEntries(attributes.map((cell) => [cell.split('.')[0], none])),
+        },
       }
     }),
   })
@@ -794,6 +798,171 @@ describe('names, alcohol % and sections', () => {
     expect(screen.getByText('No change, the file has nothing for them: Kitchen.')).toBeTruthy()
     await user.click(button('Save'))
     expect(await screen.findByText('Saved · 1 section')).toBeTruthy()
+  })
+})
+
+describe('a new attribute from a column (#1448)', () => {
+  const FILE = ['Name,Grape,Сорт BG,Portion', 'Lemonade,Mavrud,Мавруд,1 l', 'Cake,Rubin,Рубин,2 l']
+  const SUPPLIER: FillAttribute = {
+    key: `attr_${'s'.repeat(24)}`,
+    label: { en_US: 'Supplier', bg_BG: 'Доставчик' },
+    guestsSee: false,
+  }
+  const fields = (at = 1) => within(screen.getByTestId(`fill-column-${at}-attribute`))
+  const name = (at = 1) => fields(at).getByLabelText('Name of the attribute')
+  const optionsOf = async (user: ReturnType<typeof userEvent.setup>, control: RegExp) => {
+    await user.click(screen.getByRole('combobox', { name: control }))
+    const shown = await screen.findAllByRole('option')
+    const names = shown.map((one) => one.textContent)
+    await user.keyboard('{Escape}')
+    return names
+  }
+
+  it('a column nobody knows is not used, and offers one', async () => {
+    const user = await open(FILE)
+    expect(screen.getByRole('combobox', { name: /^Grape/ }).textContent).toBe('Not used')
+    expect((await optionsOf(user, /^Grape/)).slice(0, 2)).toEqual(['Not used', 'New attribute'])
+    expect(await optionsOf(user, /^Portion/)).not.toContain('New attribute')
+    expect(await optionsOf(user, /^Name/)).not.toContain('New attribute')
+    await toStep3(user)
+    await user.click(button('Save'))
+    await screen.findByText('Saved. Items filled in: 2')
+    expect(actions.startFillRunAction.mock.calls[0]?.[0].attributes ?? []).toEqual([])
+  })
+
+  it('asks its name, its language and who sees it, and says when guests will see it', async () => {
+    const user = await open(FILE)
+    await choose(user, /^Grape/, 'New attribute')
+    expect(name()).toHaveProperty('value', 'Grape')
+    expect(fields().getByLabelText('Language of the column').textContent).toBe('English')
+    const guests = fields().getByRole('button', { name: 'Guests see it' })
+    expect(guests.getAttribute('aria-pressed')).toBe('true')
+    expect(fields().getByText('Guests will see it after you publish the menu.')).toBeTruthy()
+    await user.click(fields().getByRole('button', { name: 'Only staff see it' }))
+    expect(
+      fields().getByText('Only staff will see it. It is never on the guest menu.'),
+    ).toBeTruthy()
+  })
+
+  it('joins two languages, makes them at Save only, and says after Undo that it stays', async () => {
+    actions.undoFillRunAction.mockResolvedValue({
+      ...{ ok: true, restored: 2, restoredSections: 0, left: [], next: null },
+      emptied: ['Grape'],
+    })
+    const user = await open(FILE)
+    await choose(user, /^Grape/, 'New attribute')
+    await choose(user, /^Сорт BG/, 'Grape, Bulgarian')
+    expect(name(2)).toHaveProperty('value', 'Сорт')
+    // Who sees it is asked once.
+    expect(fields(2).queryByRole('button', { name: 'Guests see it' })).toBeNull()
+    await user.click(fields().getByRole('button', { name: 'Only staff see it' }))
+    await toStep3(user)
+    const asked = actions.previewFillAction.mock.calls.at(-1)?.[0]
+    const wanted = [
+      { key: expect.any(String), label: { en_US: 'Grape', bg_BG: 'Сорт' }, guestsSee: false },
+    ]
+    expect(asked.attributes).toEqual(wanted)
+    expect(actions.startFillRunAction).not.toHaveBeenCalled()
+
+    await user.click(button('Save'))
+    await screen.findByText('Saved. Items filled in: 2')
+    expect(actions.startFillRunAction.mock.calls[0]?.[0].attributes).toEqual(wanted)
+    expect(written()).toMatchObject([
+      {
+        itemId: 'nd_lemonade',
+        cells: { [`${MADE[0]}.en_US`]: 'Mavrud', [`${MADE[0]}.bg_BG`]: 'Мавруд' },
+        loaded: { [MADE[0] as string]: { manual: null } },
+      },
+      { itemId: 'nd_cake' },
+    ])
+    expect(JSON.stringify(written())).not.toContain(asked.attributes[0].key)
+    await user.click(button('Undo'))
+    expect(
+      await screen.findByText('The attribute “Grape” stays in your list, without values.'),
+    ).toBeTruthy()
+  })
+
+  it('needs a name no other has, in any language, that is no price', async () => {
+    current = { ...current, attributes: [SUPPLIER] }
+    const user = await open(FILE)
+    await choose(user, /^Grape/, 'New attribute')
+    for (const [typed, said] of [
+      ['доставчик', 'You already have an attribute with this name.'],
+      ['Unit price', "A price can't be an attribute, because guests would see two prices."],
+    ] as const) {
+      await user.clear(name())
+      await user.type(name(), typed)
+      const problem = fields().getByText(said)
+      expect(name().getAttribute('aria-describedby')).toBe(problem.id)
+    }
+    await user.clear(name())
+    expect(name().getAttribute('aria-invalid')).toBe('true')
+    // The rest of the file goes on without it.
+    await toStep3(user)
+    const sent = actions.previewFillAction.mock.calls.at(-1)?.[0]
+    expect(sent.attributes ?? []).toEqual([])
+    expect(sent.rows[0].cells).toEqual({ portion: '1 l' })
+  })
+
+  it('a heading that names one the venue has is that one', async () => {
+    current = { ...current, attributes: [SUPPLIER] }
+    const user = await open(['Name,Доставчик', 'Cake,Made up'])
+    const column = screen.getByRole('combobox', { name: /^Доставчик/ })
+    expect(column.textContent).toBe('Supplier, Bulgarian')
+    expect(screen.getByText('Only staff will see it. It is never on the guest menu.')).toBeTruthy()
+    await toStep3(user)
+    const sent = actions.previewFillAction.mock.calls.at(-1)?.[0]
+    expect(sent.attributes ?? []).toEqual([])
+    expect(sent.rows[0].cells).toMatchObject({ [`${SUPPLIER.key}.bg_BG`]: 'Made up' })
+  })
+
+  it.each(['Price', 'Единична цена', 'Bottle'])(
+    'a column of prices offers none, and says why: %s',
+    async (heading) => {
+      const user = await open([`Name,${heading},Portion`, 'Lemonade,"7,00 €",1 l'])
+      const why = "A price can't be an attribute, because guests would see two prices."
+      expect(screen.getByText(why)).toBeTruthy()
+      expect(await optionsOf(user, new RegExp(`^${heading}`))).not.toContain('New attribute')
+    },
+  )
+
+  it('without the permission it is shown as not allowed, and one that is there still goes in', async () => {
+    current = { ...current, attributes: [SUPPLIER] }
+    const held = HELD.filter((key) => key !== 'menu.attributes_edit')
+    const user = await open(['Name,Grape,Supplier', 'Cake,Rubin,Made up'], { held })
+    await user.click(screen.getByRole('combobox', { name: /^Grape/ }))
+    const option = await screen.findByRole('option', { name: /New attribute/ })
+    expect(option.getAttribute('aria-disabled')).toBe('true')
+    expect(option.textContent).toContain("You don't have permission to make attributes.")
+    await user.keyboard('{Escape}')
+    await toStep3(user)
+    const sent = actions.previewFillAction.mock.calls.at(-1)?.[0]
+    expect(sent.rows[0].cells).toMatchObject({ [`${SUPPLIER.key}.en_US`]: 'Made up' })
+  })
+
+  it.each(['preview', 'Save'] as const)(
+    'a name taken in the meantime sends the %s back to where it is called something',
+    async (when) => {
+      const user = await open(FILE)
+      await choose(user, /^Grape/, 'New attribute')
+      if (when === 'Save') await toStep3(user)
+      current = { ...current, attributes: [{ ...SUPPLIER, label: { en_US: 'grape' } }] }
+      const taken = { ok: false, error: 'name_taken' }
+      if (when === 'Save') actions.startFillRunAction.mockResolvedValueOnce(taken)
+      else actions.previewFillAction.mockResolvedValueOnce(taken)
+      await user.click(button(when === 'Save' ? 'Save' : 'Choose the items'))
+      expect(await screen.findByText('You already have an attribute with this name.')).toBeTruthy()
+      expect(name()).toHaveProperty('value', 'Grape')
+      expect(actions.saveFillRowsAction).not.toHaveBeenCalled()
+    },
+  )
+
+  it('leaving before Save makes nothing', async () => {
+    const user = await open(FILE)
+    await choose(user, /^Grape/, 'New attribute')
+    await toStep3(user)
+    await user.click(button('Cancel'))
+    expect(actions.startFillRunAction).not.toHaveBeenCalled()
   })
 })
 

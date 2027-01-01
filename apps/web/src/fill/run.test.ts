@@ -68,6 +68,30 @@ describe('Save', () => {
     expect(actions.finish).toHaveBeenCalledWith('jb_1')
   })
 
+  it('goes on with the rows as the start answered them: with the keys of what was made', async () => {
+    const made = [{ key: `attr_${'a'.repeat(24)}` as const, name: 'Grape' }]
+    const keyed = rows(30).map(({ itemId }) => ({ itemId: `${itemId}_keyed` }))
+    const actions: SaveActions<Row> = {
+      start: vi.fn(async () => ({ ok: true as const, runId: 'jb_1', rows: keyed, made })),
+      save: vi
+        .fn(async (_runId: string, batch: Row[]) => ({ ok: true as const, rows: savedOf(batch) }))
+        .mockRejectedValueOnce(new Error('offline')),
+      finish: vi.fn(async () => ({ ok: true })),
+    }
+    const stopped = await saveRun(start(rows(30)), actions, () => undefined)
+    expect(stopped.end).toBe('stopped')
+    const { run, end } = await saveRun(stopped.run, actions, () => undefined)
+    expect(end).toBe('finished')
+    // Going on makes nothing again.
+    expect(actions.start).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(actions.save).mock.calls.flatMap(([, batch]) => batch.slice(0, 1))).toEqual([
+      keyed[0],
+      keyed[0],
+      keyed[25],
+    ])
+    expect(run.made).toEqual(made)
+  })
+
   it('counts what the answers say, and stops at a closed run', async () => {
     const answers: FillRowResult[] = [
       {
