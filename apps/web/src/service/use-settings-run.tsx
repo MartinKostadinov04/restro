@@ -43,6 +43,8 @@ export interface RunOptions<R extends Answer> {
   readonly note?: string | ((answer: R) => string)
   /** Puts the change back; the toast then carries "Undo". */
   readonly undo?: () => Promise<R>
+  /** False when putting this one back would only be refused: no "Undo" is offered then. */
+  readonly undoable?: (answer: R) => boolean
   /** Called with the accepted answer. */
   readonly onOk?: (answer: R) => void
   /** Called when the change did not happen (the control returns to its saved value). */
@@ -142,7 +144,7 @@ export function useSettingsRun(email: string) {
         }
         options.onOk?.(answer)
         if (options.done === undefined) return
-        const { undo } = options
+        const undo = options.undoable?.(answer) === false ? undefined : options.undo
         const note =
           typeof options.note === 'function' ? options.note(answer) || undefined : options.note
         toast.success(typeof options.done === 'string' ? options.done : options.done(answer), {

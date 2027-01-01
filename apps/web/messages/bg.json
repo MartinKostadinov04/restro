@@ -4327,6 +4327,7 @@
     "sf_role_default": {
       "staff": "Персонал",
       "manager": "Мениджър",
+      "admin": "Администратор",
       "owner": "Собственик",
       "shared_tablet": "Общ таблет"
     },

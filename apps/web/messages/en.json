@@ -3958,7 +3958,7 @@
       "account_taken": "That account is already linked to someone else.",
       "already_shared": "This browser is already a shared device.",
       "role_in_use": "Move its people to another role first.",
-      "permission_not_held": "You can't give what you don't hold.",
+      "permission_not_held": "You can't give what you don't have.",
       "pins_exhausted": "Couldn't make a new PIN. Try again; if it keeps failing, ask Restro.",
       "telegram_taken": "That Telegram account is already linked to someone else.",
       "invalid_settings": "Those hours don't fit the night. Check the times.",
@@ -4093,7 +4093,7 @@
     "sf_cant_give": "You can't give a permission you don't have.",
     "sf_reset": "Reset to what Restro ships",
     "sf_reset_q": "Reset {role} to what Restro ships?",
-    "sf_reset_body": "{role} will hold exactly what Restro ships: {list}. Your own ticks go, and you can set them again whenever you like.",
+    "sf_reset_body": "{role} will have exactly what Restro ships: {list}. Your own ticks go, and you can set them again whenever you like.",
     "sf_reset_go": "Reset role",
     "sf_reset_keep": "Keep my ticks",
     "sf_owner_fixed": "The Owner role always has every permission.",
@@ -4327,6 +4327,7 @@
     "sf_role_default": {
       "staff": "Staff",
       "manager": "Manager",
+      "admin": "Admin",
       "owner": "Owner",
       "shared_tablet": "Shared tablet"
     },

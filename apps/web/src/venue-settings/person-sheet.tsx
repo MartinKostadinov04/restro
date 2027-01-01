@@ -6,8 +6,10 @@
 // empty list.
 import { PERMISSION_GROUPS, PERMISSION_LIST, type PermissionKey } from '@restro/core'
 import { XIcon } from 'lucide-react'
+import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -38,7 +40,7 @@ import {
 import type { StaffView } from '@/server/settings/staff-view'
 import type { TeamView } from '@/server/settings/team-view'
 import { SectionFailed } from '@/service/section-notices'
-import type { useSettingsRun } from '@/service/use-settings-run'
+import { STAYS, type useSettingsRun } from '@/service/use-settings-run'
 
 import { roleName } from './role-names'
 import { type Lang, searchKeys } from './role-ticks'
@@ -58,7 +60,8 @@ export type OnNewPin = (fresh: {
   undoable: boolean
 }) => void
 
-type Read = PersonRead | 'failed' | null
+/** 'failed': no answer. `refused`: an answer that says no, with its code. */
+type Read = PersonRead | 'failed' | { readonly refused: string } | null
 type PersonRole = PersonRead['roles'][number]
 
 export function PersonSheet({
@@ -77,6 +80,8 @@ export function PersonSheet({
   onClose: () => void
 }) {
   const phone = useIsMobile()
+  const last = useRef<string | null>(null)
+  if (person !== null) last.current = person.id
   return (
     <Sheet open={person !== null} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
@@ -84,6 +89,14 @@ export function PersonSheet({
         className="max-h-[90dvh] overflow-y-auto data-[side=right]:max-h-dvh sm:max-w-lg"
         aria-describedby={undefined}
         onInteractOutside={keepOpenOnToast()}
+        onCloseAutoFocus={(event) => {
+          // Their name, wherever their row is now; ending a role can move it or take it away.
+          const row = document.querySelector<HTMLElement>(`[data-person="${last.current}"]`)
+          const target = row ?? document.getElementById('staff-people')
+          if (target === null) return
+          event.preventDefault()
+          target.focus()
+        }}
       >
         {person === null ? null : (
           <Person
@@ -93,6 +106,7 @@ export function PersonSheet({
             team={team}
             runner={runner}
             onNewPin={onNewPin}
+            onGone={onClose}
           />
         )}
       </SheetContent>
@@ -106,24 +120,36 @@ function Person({
   team,
   runner,
   onNewPin,
+  onGone,
 }: {
   person: Who
   view: StaffView
   team: TeamView
   runner: Runner
   onNewPin: OnNewPin
+  onGone: () => void
 }) {
   const t = useTranslations('ownerSettings')
+  const router = useRouter()
   const { pending, run } = runner
   const [read, setRead] = useState<Read>(null)
   const [giving, setGiving] = useState(false)
 
+  const gone = useRef(onGone)
+  gone.current = onGone
   // A change revalidates the page, which gives a new `view`: the person is then read again.
   useEffect(() => {
     let stale = false
     readPersonAction({ venueId: view.venueId, staffMemberId: person.id }).then(
       (answer) => {
-        if (!stale) setRead(answer.ok && 'person' in answer ? answer.person : 'failed')
+        if (stale) return
+        if (answer.ok && 'person' in answer) return setRead(answer.person)
+        const refused = 'error' in answer ? String(answer.error) : 'failed'
+        if (refused !== 'staff_missing') return setRead({ refused })
+        // Removed meanwhile: said, and the list is read again.
+        toast.error(t('err.staff_missing'), STAYS)
+        router.refresh()
+        gone.current()
       },
       () => {
         if (!stale) setRead('failed')
@@ -132,9 +158,10 @@ function Person({
     return () => {
       stale = true
     }
-  }, [view, person.id])
+  }, [view, person.id, t, router])
 
-  const known = read === null || read === 'failed' ? null : read
+  const known = read === null || read === 'failed' || 'refused' in read ? null : read
+  const refused = read !== null && read !== 'failed' && 'refused' in read ? read.refused : null
   const name = (role: PersonRole) => roleName(t, role.name, role.kind)
   const place = (role: PersonRole) => role.venue?.name ?? t('sf_whole_org')
   const words = (error: string) =>
@@ -174,6 +201,11 @@ function Person({
       </SheetHeader>
       <div className="grid grid-cols-1 gap-6 px-4 pb-6" data-testid="person-sheet">
         {read === 'failed' ? <SectionFailed what="staff" /> : null}
+        {refused === null ? null : (
+          <p className="text-sm text-muted-foreground" data-testid="person-refused">
+            {runner.sentence(refused, words)}
+          </p>
+        )}
         {known === null ? null : (
           <>
             <section className="grid grid-cols-1 gap-2">

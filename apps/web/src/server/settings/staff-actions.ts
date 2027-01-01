@@ -13,6 +13,7 @@ import {
   type PersonPermissions,
   PIN_FALL_ACTIONS,
   readPersonPermissions,
+  readTeamRoles,
   TabletRoleSchema,
   TICKABLE_PERMISSIONS,
 } from '@restro/core/service'
@@ -495,6 +496,33 @@ export const duplicateRoleAction = action(
 )
 
 /**
+ * Whether the person could put a save back: they still may change the role, may add what it took out
+ * and, where it added something, may take that out again. Their own role can end all three.
+ */
+async function mayPutBack(venue: string, details: ResultDetails): Promise<boolean> {
+  const listed = (part: string) =>
+    Object.entries(details)
+      .filter(([key]) => new RegExp(`^${part}\\d*$`).test(key))
+      .flatMap(([, value]) => String(value).split(','))
+      .filter(Boolean)
+  const result = await inSettingsScope(venue, async (scope) => {
+    const read = await readTeamRoles(getPool(), {
+      tenantId: scope.tenantId,
+      venueId: scope.venueId,
+      actor: await signedInActor(scope),
+    })
+    const role = read.ok ? read.team.roles.find(({ ref }) => ref === details.roleId) : undefined
+    const may =
+      role !== undefined &&
+      role.viewer.cantEditAt === null &&
+      listed('removed').every((key) => !role.viewer.cantAdd.has(key as never)) &&
+      (listed('added').length === 0 || !role.viewer.holderHoldsMore)
+    return { ok: true, details: { may } } as const
+  })
+  return result.ok && (result.details as { may?: unknown }).may === true
+}
+
+/**
  * Ticks, unticks and renames a role in one write. The Owner role and the default names are refused
  * by the command itself (`role_read_only`), and a version that isn't the role's any more as
  * `role_changed`: the page is then read again, so the screen shows the role as it is now.
@@ -510,8 +538,12 @@ export const saveRoleAction = action(
   async ({ input }): Promise<SettingsResult> => {
     const { venueId: venue, ...rest } = input
     const result = await change({ venueId: venue }, { type: 'role.save', ...rest })
-    if (!result.ok && result.error === 'role_changed') revalidateVenueScreens(venue)
-    return result
+    if (!result.ok) {
+      if (result.error === 'role_changed') revalidateVenueScreens(venue)
+      return result
+    }
+    const undoable = await mayPutBack(venue, result.details)
+    return { ...result, details: { ...result.details, undoable } }
   },
 )
 

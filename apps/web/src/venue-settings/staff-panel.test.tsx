@@ -109,7 +109,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         name: 'Ana',
         roleRefs: ['staff'],
         hasPin: true,
-        accountId: null,
+        hasAccount: false,
         everywhere: false,
         telegramGroup: false,
         manageable: true,
@@ -119,7 +119,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         name: 'Boris',
         roleRefs: ['owner'],
         hasPin: true,
-        accountId: 'u1',
+        hasAccount: true,
         everywhere: true,
         telegramGroup: false,
         manageable: false,
@@ -250,9 +250,9 @@ describe('Settings › Staff and roles', () => {
     const mila = {
       id: 'sm_0000000000000000000003',
       name: 'Mila',
-      accountId: null,
+      hasAccount: false,
       telegramGroup: false,
-      organizationRole: null,
+      organizationRoles: [],
       manageable: true,
       removable: false,
     }
@@ -361,13 +361,13 @@ describe('Settings › Staff and roles', () => {
       ],
       [
         'their own account and a Telegram group',
-        { accountId: 'u2', telegramGroup: true },
+        { hasAccount: true, telegramGroup: true },
         'Ana is removed from every venue. Their PIN, their access with their own account and the alerts sent to them personally stop at once. A shared device signed in with their account is signed out too. Their past actions stay in the Log.',
         true,
       ],
       [
         'an owner’s account and a Telegram group',
-        { accountId: 'u2', everywhere: true, telegramGroup: true },
+        { hasAccount: true, everywhere: true, telegramGroup: true },
         'Ana is removed from every venue. Their PIN, their access with their own account and the alerts sent to them personally stop at once. A shared device signed in with their account is signed out too. Their past actions stay in the Log.',
         true,
       ],
@@ -384,12 +384,12 @@ describe('Settings › Staff and roles', () => {
       ['a group at another venue alone', { telegramGroup: true }, false, 'Saved', false],
       [
         'their own account and a group here',
-        { accountId: 'u2' },
+        { hasAccount: true },
         true,
         'Ana is removed from Club Nova. Undo brings back only the role. Alerts and shared devices have to be set up again.',
         true,
       ],
-      ['an owner’s account', { accountId: 'u2', everywhere: true }, true, 'Saved', false],
+      ['an owner’s account', { hasAccount: true, everywhere: true }, true, 'Saved', false],
     ])(
       'says what Undo leaves out after removing from one venue: %s',
       async (_who, over, group, words, telegram) => {
@@ -412,7 +412,7 @@ describe('Settings › Staff and roles', () => {
       ['kept', 'Saved'],
     ])('says what unlinking did when the sign-in is %s', async (signIn, words) => {
       vi.mocked(linkAccountAction).mockResolvedValue({ ok: true, details: { signIn } })
-      await choose(view({ people: [ana({ accountId: 'u2' })] }), 'Unlink the account')
+      await choose(view({ people: [ana({ hasAccount: true })] }), 'Unlink the account')
       await waitFor(() => expect(toast.success).toHaveBeenCalled())
       expect(said()?.[0]).toBe(words)
     })
@@ -422,7 +422,7 @@ describe('Settings › Staff and roles', () => {
       vi.mocked(linkAccountAction).mockResolvedValue(last)
       vi.mocked(removeForGoodAction).mockResolvedValue(last)
       const user = await choose(
-        view({ people: [ana({ accountId: 'u2', everywhere: true })] }),
+        view({ people: [ana({ hasAccount: true, everywhere: true })] }),
         'Unlink the account',
       )
       const refused = async (words: string) =>
@@ -452,9 +452,9 @@ describe('Settings › Staff and roles', () => {
               {
                 id: MILA,
                 name: 'Mila',
-                accountId: null,
+                hasAccount: false,
                 telegramGroup: true,
-                organizationRole: null,
+                organizationRoles: [],
                 manageable: true,
                 removable: true,
               },
@@ -486,7 +486,7 @@ describe('Settings › Staff and roles', () => {
     })
 
     it('names the organisation role there, and offers nothing the person may not do', () => {
-      const person = { accountId: null, telegramGroup: false }
+      const person = { hasAccount: false, telegramGroup: false }
       renderWithIntl(
         <StaffPanel
           team={NO_TEAM}
@@ -497,7 +497,7 @@ describe('Settings › Staff and roles', () => {
                 ...person,
                 id: 'sm_0000000000000000000003',
                 name: 'Mila',
-                organizationRole: 'Owner',
+                organizationRoles: [{ name: 'Owner', kind: 'owner' }],
                 manageable: false,
                 removable: false,
               },
@@ -505,7 +505,7 @@ describe('Settings › Staff and roles', () => {
                 ...person,
                 id: 'sm_0000000000000000000004',
                 name: 'Petar',
-                organizationRole: 'Admin',
+                organizationRoles: [{ name: 'Admin', kind: 'admin' }],
                 manageable: true,
                 removable: true,
               },

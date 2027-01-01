@@ -650,15 +650,63 @@ describe.skipIf(!hasDatabase)(
       expect(await listed()).toEqual({
         id: staffMemberId,
         name: 'Waiter',
-        accountId: userId,
+        hasAccount: true,
         telegramGroup: false,
-        organizationRole: null,
+        organizationRoles: [],
         manageable: true,
         removable: true,
       })
       expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })
       expect(await sessionsOf(userId)).toEqual([])
       expect(await as(phone, () => page(a))).toBe('/login')
+    }, 60_000)
+
+    it('serves a reader the accounts and names of only the people they are shown', async () => {
+      const [first, second] = a.venues
+      const rows = roleRows(owner, a.tenantId)
+      const works = async (name: string, venueId: string, roleId: string) => {
+        const userId = await account(a)
+        await rows.holdAtVenue(await rows.personOf(userId, name), venueId, roleId)
+        return userId
+      }
+      const boss = await rows.venueRole({ venueId: first.id, name: 'Boss', kind: 'venue_owner' })
+      const runs = await rows.venueRole({
+        venueId: first.id,
+        name: 'Runs the floor',
+        permissions: ['settings.roles'],
+      })
+      const oneOwner = await works('One Owner', first.id, boss)
+      const manager = await works('The Manager', first.id, runs)
+      const here = await works('Works Here', first.id, first.role)
+      const there = await works('Works Elsewhere', second.id, second.role)
+      const admin = await account(a, 'admin')
+      const read = (userId: string) =>
+        loadStaffView({
+          tenantId: a.tenantId,
+          venueId: first.id,
+          venueName: 'Club',
+          userId,
+          sessionId: 'a-reader',
+          email: 'reader@example.test',
+        })
+      for (const reader of [oneOwner, manager]) {
+        const served = JSON.stringify(await read(reader))
+        expect(served).toContain('Works Here')
+        for (const secret of [there, 'Works Elsewhere']) expect(served).not.toContain(secret)
+      }
+      const theirs = await read(oneOwner)
+      expect(theirs?.accounts.find(({ userId }) => userId === here)?.linkedTo).toBe('Works Here')
+      const whole = await read(admin)
+      expect(whole?.accounts.find(({ userId }) => userId === there)?.linkedTo).toBe(
+        'Works Elsewhere',
+      )
+      // Taking an account somebody unseen has: refused, and nobody is named.
+      const staffMemberId = await rows.personOf(here)
+      const refused = await as(await signIn(oneOwner), () =>
+        linkAccountAction({ venueId: first.id, staffMemberId, userId: there }),
+      )
+      expect(refused).toMatchObject({ ok: false, error: 'account_taken' })
+      expect(JSON.stringify(refused)).not.toContain('Works Elsewhere')
     }, 60_000)
 
     it('asks the database as often however many organisations an account has', async () => {

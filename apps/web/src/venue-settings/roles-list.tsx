@@ -76,7 +76,9 @@ export function RolesList({
                     <span className="block break-words font-medium">{name}</span>
                     <span className="block text-xs text-muted-foreground">
                       {[
-                        t('sf_role_people', { n: role.people }),
+                        view.may.includes('people.see')
+                          ? t('sf_role_people', { n: role.people })
+                          : null,
                         role.kind === null ? null : t('sf_default'),
                         role.newPermissions.length === 0 ? null : t('sf_new'),
                       ]

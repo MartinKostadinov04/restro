@@ -6,6 +6,7 @@ import { shippedRole } from '@restro/core'
 const WORDED = {
   staff: 'staff',
   manager: 'manager',
+  admin: 'admin',
   owner: 'owner',
   venue_owner: 'owner',
   shared_tablet: 'shared_tablet',

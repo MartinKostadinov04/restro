@@ -46,7 +46,7 @@ vi.mock('next/navigation', async (original) => ({
 }))
 vi.mock('@/lib/auth-client', () => ({ authClient: {} }))
 vi.mock('@/server/actions', () => ({ returnToOrganization: vi.fn() }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
 
 const HERE = 'vn_0000000000000000000001'
 const THERE = 'vn_0000000000000000000002'
@@ -110,7 +110,7 @@ const view = (
         name: 'Ana',
         roleRefs: [BAR],
         hasPin: true,
-        accountId: null,
+        hasAccount: false,
         everywhere: false,
         telegramGroup: false,
         manageable: true,
@@ -340,6 +340,145 @@ describe('one role', () => {
     expect(section.textContent).toContain('New')
     await openGroup(user, PERMISSION_LIST[picked].group)
     expect(section.textContent).toContain('Club Nova')
+  })
+})
+
+describe('saving a role', () => {
+  const saved = (version: number, over: Record<string, unknown> = {}) =>
+    ({ ok: true, details: { roleId: BAR, version, ...over } }) as const
+  const three = groupKeys(group)
+    .filter((key) => key !== 'menu.see')
+    .slice(0, 3)
+  const toasts = () =>
+    vi
+      .mocked(toast.success)
+      .mock.calls.map(([, options]) => options as unknown as { action?: { onClick: () => void } })
+
+  it('drops no quick tick: each shows at once and all are stored', async () => {
+    let answer: (done: ReturnType<typeof saved>) => void = () => {}
+    vi.mocked(saveRoleAction)
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve as typeof answer)) as never,
+      )
+      .mockResolvedValue(saved(5))
+    const { user } = await open()
+    await openGroup(user)
+    for (const key of three) {
+      await user.click(box(key))
+      expect(box(key).getAttribute('aria-checked')).toBe('true')
+    }
+    expect(saveRoleAction).toHaveBeenCalledTimes(1)
+    answer(saved(4))
+    await waitFor(() => expect(saveRoleAction).toHaveBeenCalledTimes(2))
+    const sent = vi.mocked(saveRoleAction).mock.calls.map(([input]) => input as { add: string[]; version: number })
+    expect(sent.flatMap((input) => input.add).sort()).toEqual([...three].sort())
+    expect(sent[1]?.version).toBe(4)
+  })
+
+  it('puts back its own tick when the save fails', async () => {
+    vi.mocked(saveRoleAction).mockResolvedValue({ ok: false, error: 'failed' })
+    const { user } = await open()
+    await openGroup(user)
+    const key = three[0] as PermissionKey
+    await user.click(box(key))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    await waitFor(() => expect(box(key).getAttribute('aria-checked')).toBe('false'))
+  })
+
+  it('undoes only its own change from an older toast, after a later tick of one’s own', async () => {
+    const [one, two] = three as [PermissionKey, PermissionKey]
+    vi.mocked(saveRoleAction)
+      .mockResolvedValueOnce(saved(4, { added: one }))
+      .mockResolvedValueOnce(saved(5, { added: two }))
+      .mockResolvedValue(saved(6))
+    const { user } = await open()
+    await openGroup(user)
+    await user.click(box(one))
+    await waitFor(() => expect(toasts()).toHaveLength(1))
+    await user.click(box(two))
+    await waitFor(() => expect(toasts()).toHaveLength(2))
+    toasts()[0]?.action?.onClick()
+    await waitFor(() =>
+      expect(saveRoleAction).toHaveBeenLastCalledWith(
+        expect.objectContaining({ version: 5, remove: [one], add: [], exactly: true }),
+      ),
+    )
+  })
+
+  it('offers no "Undo" that could only be refused', async () => {
+    vi.mocked(saveRoleAction).mockResolvedValue(saved(4, { undoable: false }))
+    const { user } = await open()
+    await openGroup(user)
+    await user.click(box('menu.see'))
+    await waitFor(() => expect(toasts()).toHaveLength(1))
+    expect(toasts()[0]?.action).toBeUndefined()
+  })
+
+  it('saves the name when the field is left, and Escape puts the old one back', async () => {
+    vi.mocked(saveRoleAction).mockResolvedValue(saved(4))
+    const { user } = await open()
+    const name = screen.getByLabelText('Name') as HTMLInputElement
+    await user.type(name, ' two{Escape}')
+    expect(name.value).toBe('Bar lead')
+    await user.clear(name)
+    await user.tab()
+    expect(saveRoleAction).not.toHaveBeenCalled()
+    expect(name.value).toBe('')
+    expect(screen.getByRole('alert').textContent).toContain("That didn't work")
+    await user.type(name, 'Night bar')
+    await user.tab()
+    expect(saveRoleAction).toHaveBeenCalledTimes(1)
+    expect(saveRoleAction).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Night bar', add: [], remove: [] }),
+    )
+  })
+
+  it('counts no people for a reader who may not see them', async () => {
+    await open(team(), ['roles.see', 'roles.edit'])
+    expect(screen.getByTestId('role-used').textContent).toBe('Used at: Club Nova')
+    window.history.replaceState(null, '', '/')
+    window.dispatchEvent(new Event('popstate'))
+    expect((await screen.findByTestId('staff-roles')).textContent).not.toMatch(
+      /\d+ (person|people)/,
+    )
+  })
+})
+
+describe('somebody whose only role is for the whole organisation', () => {
+  const admin = (over: Partial<StaffView> = {}) =>
+    ({
+      ...view(),
+      withoutRole: [
+        {
+          id: ANA,
+          name: 'Ana',
+          hasAccount: true,
+          telegramGroup: false,
+          organizationRoles: [{ name: 'Admin', kind: 'admin' }],
+          manageable: true,
+          removable: false,
+        },
+      ],
+      people: [],
+      ...over,
+    }) as StaffView
+
+  it('opens like anyone else, the role in the page’s language, and gets the focus back', async () => {
+    vi.mocked(readPersonAction).mockResolvedValue({ ok: false, error: 'staff_missing' })
+    const user = userEvent.setup()
+    renderWithIntl(<StaffPanel view={admin()} team={team()} />, { locale: 'bg' })
+    expect(document.body.textContent).toContain('Администратор')
+    expect(document.body.textContent).not.toContain('Admin')
+    const name = screen.getByRole('button', { name: /Ana/ })
+    name.focus()
+    await user.keyboard('{Enter}')
+    // Gone meanwhile: said as that, and the sheet closes back onto the list.
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
+      'Този човек вече го няма. Списъкът се обновява.',
+    )
+    await waitFor(() => expect(screen.queryByTestId('person-sheet')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(name))
   })
 })
 

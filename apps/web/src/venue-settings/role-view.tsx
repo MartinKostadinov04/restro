@@ -13,7 +13,8 @@ import {
 } from '@restro/core'
 import { ChevronDownIcon, ChevronLeftIcon } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
-import { useEffect, useId, useRef, useState } from 'react'
+import { startTransition, useEffect, useId, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -38,6 +39,7 @@ import {
   AREAS,
   blockedBy,
   type Choice,
+  type GroupChoice,
   groupChoices,
   groupKeys,
   type Lang,
@@ -48,6 +50,20 @@ import {
 import { CopyDialog, usedLine } from './roles-list'
 
 type Runner = ReturnType<typeof useSettingsRun>
+
+/** What outlives one opened role: the saves go one after another, each from the version before. */
+export interface Saves {
+  /** The version each role has after this person's own last save. */
+  readonly versions: Map<string, number>
+  chain: Promise<unknown>
+}
+
+/** What one save sends: the ticks gathered while the one before it ran, or a new name. */
+interface Batch {
+  readonly name?: string
+  readonly keys: Map<PermissionKey, boolean>
+  leftLine: string | null
+}
 
 const CHOICE_WORDS = { none: 'sf_none', view: 'sf_view_only', all: 'sf_everything' } as const
 const MODULE_WORDS = {
@@ -61,6 +77,7 @@ export function RoleView({
   team,
   role,
   runner,
+  saves,
   onBack,
   onRef,
 }: {
@@ -68,6 +85,7 @@ export function RoleView({
   team: TeamView
   role: TeamRoleView
   runner: Runner
+  saves: Saves
   onBack: () => void
   /** A default role gets its id with its first save. */
   onRef: (ref: string) => void
@@ -79,9 +97,19 @@ export function RoleView({
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<ReadonlySet<PermissionGroup>>(new Set())
   const [draft, setDraft] = useState<string | null>(null)
+  const [nameless, setNameless] = useState(false)
   const [copying, setCopying] = useState(false)
   const [resetting, setResetting] = useState(false)
   useEffect(() => heading.current?.focus(), [])
+
+  // Each press shows at once and none is dropped: what isn't saved yet lies over the role as read.
+  const [unsaved, setUnsaved] = useState<ReadonlyMap<PermissionKey, boolean>>(new Map())
+  const queue = useRef<Batch[]>([])
+  const sending = useRef<Batch | null>(null)
+  const sentName = useRef<string | null>(null)
+  const roleId = useRef(role.ref)
+  const read = useRef(role.version)
+  read.current = role.version
 
   const name = roleName(t, role.name, role.kind)
   const here = view.venueId
@@ -89,7 +117,9 @@ export function RoleView({
   const edits = view.may.includes('roles.edit')
   const editable = !owner && edits && role.viewer.cantEditAt === null
   const limits: Limits = {
-    held: new Set(role.permissions),
+    held: new Set(
+      [...role.permissions, ...unsaved.keys()].filter((key) => unsaved.get(key) ?? true),
+    ),
     cantAdd: role.viewer.cantAdd,
     holderHoldsMore: role.viewer.holderHoldsMore,
   }
@@ -129,63 +159,129 @@ export function RoleView({
       .join(' ')
   }
 
+  /** What is sent and not answered yet, and what waits, shown over the role as read. */
+  function show() {
+    const batches = [sending.current, ...queue.current].filter((batch) => batch !== null)
+    setUnsaved(new Map(batches.flatMap((batch) => [...batch.keys])))
+  }
+
+  /** Runs a save after every earlier one, from the version this person's last one left. */
+  function after(
+    id: () => string,
+    from: () => number,
+    send: (on: { roleId: string; version: number }) => ReturnType<typeof saveRoleAction>,
+  ) {
+    const answer = saves.chain.then(async () => {
+      const done = await send({ roleId: id(), version: from() })
+      if (done.ok) saves.versions.set(String(done.details.roleId), Number(done.details.version))
+      return done
+    })
+    saves.chain = answer.catch(() => undefined)
+    return answer
+  }
+
+  function pump() {
+    const batch = sending.current === null ? queue.current.shift() : undefined
+    if (batch === undefined) return
+    sending.current = batch
+    let saved: Record<string, unknown> = {}
+    const settled = () => {
+      sending.current = null
+      sentName.current = null
+      // With the page the answer brings, so a tick never flickers back on the way.
+      startTransition(show)
+      pump()
+    }
+    run(
+      () => {
+        sending.current = batch
+        return after(
+          () => roleId.current,
+          () => Math.max(read.current, saves.versions.get(roleId.current) ?? 0),
+          (on) =>
+            saveRoleAction({
+              venueId: here,
+              ...on,
+              ...(batch.name === undefined ? {} : { name: batch.name }),
+              add: [...batch.keys].filter(([, ticked]) => ticked).map(([key]) => key),
+              remove: [...batch.keys].filter(([, ticked]) => !ticked).map(([key]) => key),
+            }),
+        )
+      },
+      {
+        done: t('st_saved'),
+        note: (answer) => (answer.ok ? also(answer.details, batch.leftLine) : ''),
+        words: (error) =>
+          error === 'role_name_taken' ? t('sf_e_taken', { name: batch.name ?? '' }) : undefined,
+        onOk: (answer) => {
+          if (!answer.ok) return
+          saved = answer.details
+          if (saved.roleId !== roleId.current) {
+            roleId.current = String(saved.roleId)
+            onRef(roleId.current)
+          }
+          if (batch.name !== undefined) setDraft(null)
+          settled()
+        },
+        onFail: (error) => {
+          // The password is asked again and this save runs after it, with what was pressed
+          // meanwhile. A role somebody else changed takes nothing that waited for the old one.
+          if (error === 'sign_in_again') {
+            for (const next of queue.current) {
+              for (const [key, ticked] of next.keys) batch.keys.set(key, ticked)
+            }
+          }
+          if (error === 'sign_in_again' || error === 'role_changed') queue.current = []
+          settled()
+        },
+        ...(batch.name !== undefined
+          ? {}
+          : {
+              undoable: (answer) => answer.ok && answer.details.undoable !== false,
+              // From this person's own last save: "somebody else changed it" is then always true.
+              undo: () =>
+                after(
+                  () => String(saved.roleId),
+                  () => saves.versions.get(String(saved.roleId)) ?? Number(saved.version),
+                  (on) =>
+                    saveRoleAction({
+                      venueId: here,
+                      ...on,
+                      add: listedKeys(saved, 'removed'),
+                      remove: listedKeys(saved, 'added'),
+                      exactly: true,
+                    }),
+                ),
+            }),
+      },
+    )
+  }
+
   function save(
     add: readonly PermissionKey[],
     remove: readonly PermissionKey[],
     leftLine: string | null = null,
   ) {
-    if (pending) return
-    let saved: Record<string, unknown> = {}
-    run(
-      () =>
-        saveRoleAction({
-          venueId: here,
-          roleId: role.ref,
-          version: role.version,
-          add: [...add],
-          remove: [...remove],
-        }),
-      {
-        done: t('st_saved'),
-        note: (answer) => (answer.ok ? also(answer.details, leftLine) : ''),
-        onOk: (answer) => {
-          if (!answer.ok) return
-          saved = answer.details
-          if (saved.roleId !== role.ref) onRef(String(saved.roleId))
-        },
-        undo: () =>
-          saveRoleAction({
-            venueId: here,
-            roleId: String(saved.roleId),
-            version: Number(saved.version),
-            add: listedKeys(saved, 'removed'),
-            remove: listedKeys(saved, 'added'),
-            exactly: true,
-          }),
-      },
-    )
+    let batch = queue.current.at(-1)
+    if (batch === undefined || batch.name !== undefined) {
+      batch = { keys: new Map(), leftLine }
+      queue.current.push(batch)
+    }
+    for (const key of add) batch.keys.set(key, true)
+    for (const key of remove) batch.keys.set(key, false)
+    batch.leftLine = leftLine
+    show()
+    pump()
   }
 
   function rename(next: string) {
-    if (pending) return
-    if (next === role.name || next === '') return setDraft(null)
-    run(
-      () =>
-        saveRoleAction({
-          venueId: here,
-          roleId: role.ref,
-          version: role.version,
-          name: next,
-          add: [],
-          remove: [],
-        }),
-      {
-        done: t('st_saved'),
-        onOk: () => setDraft(null),
-        words: (error) =>
-          error === 'role_name_taken' ? t('sf_e_taken', { name: next }) : undefined,
-      },
-    )
+    if (next === '') return setNameless(true)
+    if (next === role.name) return setDraft(null)
+    // Enter and then leaving the field send one save.
+    if (next === sentName.current) return
+    sentName.current = next
+    queue.current.push({ name: next, keys: new Map(), leftLine: null })
+    pump()
   }
 
   const used = usedLine(t, role)
@@ -218,8 +314,10 @@ export function RoleView({
         <h3 ref={heading} tabIndex={-1} className="break-words text-lg font-semibold outline-none">
           {name}
         </h3>
-        <p className="text-sm text-muted-foreground" data-testid="role-used">
-          {[used, t('sf_role_people', { n: role.people })].filter(Boolean).join(' · ')}
+        <p className="text-sm text-muted-foreground empty:hidden" data-testid="role-used">
+          {[used, view.may.includes('people.see') ? t('sf_role_people', { n: role.people }) : null]
+            .filter(Boolean)
+            .join(' · ')}
         </p>
         {role.kind === 'shared_tablet' ? (
           <p className="text-sm text-muted-foreground">{t('sf_tablet_line')}</p>
@@ -240,11 +338,23 @@ export function RoleView({
               aria-label={t('sf_name')}
               value={draft ?? role.name}
               maxLength={40}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') setDraft(null)
+              onChange={(event) => {
+                setDraft(event.target.value)
+                setNameless(false)
               }}
+              onBlur={() => rename((draft ?? role.name).trim())}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape') return
+                setDraft(null)
+                setNameless(false)
+              }}
+              aria-invalid={nameless || undefined}
             />
+            {nameless ? (
+              <p className="text-sm text-destructive" role="alert">
+                {t('err.invalid')}
+              </p>
+            ) : null}
           </form>
         ) : null}
         <div className="flex flex-wrap gap-2">
@@ -326,7 +436,6 @@ export function RoleView({
                 limits={limits}
                 owner={owner}
                 editable={editable}
-                pending={pending}
                 places={places}
                 here={here}
                 onSave={save}
@@ -362,6 +471,9 @@ export function RoleView({
                   disabled={pending}
                   onClick={() => {
                     setResetting(false)
+                    // An older "Undo" would answer to ticks the reset has taken away.
+                    toast.dismiss()
+                    saves.versions.delete(role.ref)
                     run(() => resetRoleAction({ venueId: here, roleId: role.ref }), {
                       done: t('st_saved'),
                     })
@@ -388,7 +500,6 @@ function Group({
   limits,
   owner,
   editable,
-  pending,
   places,
   here,
   onSave,
@@ -403,7 +514,6 @@ function Group({
   limits: Limits
   owner: boolean
   editable: boolean
-  pending: boolean
   places: readonly TeamVenueView[]
   here: string
   onSave: (
@@ -430,6 +540,20 @@ function Group({
         : t(choice === 'all' ? 'sf_left_out' : 'sf_left_as_is', { n: picked.left })
     if (picked.add.length === 0 && picked.remove.length === 0) return
     onSave(picked.add, picked.remove, leftLine)
+  }
+
+  /** What a locked choice says: the places, where the viewer has it here and not there. */
+  function whyLocked(choice: GroupChoice): string {
+    if (choice.locked === 'sf_cant_give') {
+      for (const key of keys) {
+        const blocked = has(key) ? null : blockedBy(limits, key)
+        const at = blocked === null ? undefined : role.viewer.cantAdd[blocked]
+        if (at !== undefined && !onlyHere(at, here)) {
+          return t('sf_missing_there', { places: placesText(t, at) })
+        }
+      }
+    }
+    return choice.locked === null ? '' : t(choice.locked)
   }
 
   /** Why an unticked box can't be ticked. */
@@ -480,7 +604,7 @@ function Group({
                 </span>
                 {choice.locked === null ? null : (
                   <span id={`${id}-${choice.choice}`} className="sr-only">
-                    {t(choice.locked)}
+                    {whyLocked(choice)}
                   </span>
                 )}
               </label>
@@ -524,7 +648,7 @@ function Group({
                     aria-label={entry.label[lang]}
                     className="mt-0.5 aria-disabled:opacity-50"
                     onCheckedChange={(next) => {
-                      if (locked || pending) return
+                      if (locked) return
                       if (next === true) onSave([key], [])
                       else onSave([], [key])
                     }}

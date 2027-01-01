@@ -14,7 +14,7 @@ import type { StaffView } from '@/server/settings/staff-view'
 import type { TeamView } from '@/server/settings/team-view'
 import { useSettingsRun } from '@/service/use-settings-run'
 import { PinFallList } from './pin-fall'
-import { RoleView } from './role-view'
+import { RoleView, type Saves } from './role-view'
 import { RolesList } from './roles-list'
 import { StaffPeople } from './staff-people'
 import { StaffDevices } from './staff-roles'
@@ -32,11 +32,16 @@ function go(ref: string | null, how: 'pushState' | 'replaceState') {
 export function StaffPanel({ view, team }: { view: StaffView; team: TeamView }) {
   const t = useTranslations('ownerSettings')
   const runner = useSettingsRun(view.email)
+  const saves = useRef<Saves>({ versions: new Map(), chain: Promise.resolve() })
   // Said only when nothing on the page can be changed, where the PIN falls included.
   const movesPin = view.mayMovePinFall && view.pinFall.settingsExist
   const looksOnly = !movesPin && view.may.every((key) => key.endsWith('.see'))
   const wanted = useSearchParams().get(ROLE)
-  const opened = team.roles?.find(({ ref }) => ref === wanted)
+  // A default role gets its id with its first save: the opened one stays itself under the new name.
+  const moved = useRef(new Map<string, string>())
+  const before = wanted === null ? undefined : moved.current.get(wanted)
+  const opened =
+    team.roles?.find(({ ref }) => ref === wanted) ?? team.roles?.find(({ ref }) => ref === before)
   // Back from a role, the focus goes to the row it was opened from.
   const last = useRef<string | null>(null)
   useEffect(() => {
@@ -72,13 +77,17 @@ export function StaffPanel({ view, team }: { view: StaffView; team: TeamView }) 
         </>
       ) : (
         <RoleView
-          key={opened.ref}
+          key={before ?? opened.ref}
           view={view}
           team={team}
           role={opened}
           runner={runner}
+          saves={saves.current}
           onBack={() => go(null, 'pushState')}
-          onRef={(ref) => go(ref, 'replaceState')}
+          onRef={(ref) => {
+            moved.current.set(ref, before ?? opened.ref)
+            go(ref, 'replaceState')
+          }}
         />
       )}
       {runner.dialog}

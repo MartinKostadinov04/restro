@@ -37,16 +37,16 @@ export interface StaffRoleView {
 export interface StaffLeavingView {
   readonly id: string
   readonly name: string
-  /** The account linked, or null. */
-  readonly accountId: string | null
+  /** They have their own sign-in. */
+  readonly hasAccount: boolean
   /** A venue they have or had a role at has a Telegram group, which Restro takes nobody out of. */
   readonly telegramGroup: boolean
 }
 
 /** Somebody who works at no venue. */
 export interface StaffWithoutRoleView extends StaffLeavingView {
-  /** Their role for the whole organisation, by name (Owner, Admin), or null when they have none. */
-  readonly organizationRole: string | null
+  /** Their roles for the whole organisation (Owner, Admin); none when they have no role at all. */
+  readonly organizationRoles: readonly { readonly name: string; readonly kind: string | null }[]
   /** Whether the actor holds all they do, so may give them a role here. */
   readonly manageable: boolean
   /** False when the actor may not remove them for good: the row only gives a role. */
@@ -184,16 +184,18 @@ export async function buildStaffView(input: {
   ): StaffLeavingView => ({
     id: person.id,
     name: person.displayName,
-    accountId: person.accountUserId,
+    hasAccount: person.hasAccount,
     telegramGroup: person.telegramGroup,
   })
   const people = settings.staff.map((person): StaffPersonView => {
+    const manageable = input.operator || settings.coveredPeople.has(person.id)
     return {
       ...leaving(person),
       roleRefs: person.roleIds,
       everywhere: settings.everywhere.has(person.id),
-      hasPin: person.hasPin,
-      manageable: input.operator || settings.coveredPeople.has(person.id),
+      // Only the row's PIN and eye read it, and only these have them.
+      hasPin: manageable && settings.may.includes('people.pin') && person.hasPin,
+      manageable,
     }
   })
   return {
@@ -203,18 +205,21 @@ export async function buildStaffView(input: {
     people,
     withoutRole: settings.withoutRole.map((person) => ({
       ...leaving(person),
-      organizationRole: person.organizationRole,
+      organizationRoles: person.organizationRoles,
       manageable: input.operator || settings.coveredPeople.has(person.id),
       removable: person.removable,
     })),
     telegramGroup: settings.telegramGroup,
     // Names and addresses of the accounts are for whoever may add a person's phone.
-    accounts: settings.may.includes('people.phone')
-      ? accounts.map((account) => ({
-          ...account,
-          linkedTo: settings.accountHolders.get(account.userId) ?? null,
-        }))
-      : [],
+    accounts:
+      settings.may.includes('people.phone') && settings.may.includes('people.see')
+        ? accounts
+            .filter((account) => !settings.hiddenAccounts.has(account.userId))
+            .map((account) => ({
+              ...account,
+              linkedTo: settings.accountHolders.get(account.userId) ?? null,
+            }))
+        : [],
     devices: settings.devices.map((device) => ({
       id: device.id,
       name: device.name,

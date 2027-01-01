@@ -52,6 +52,7 @@ import { SectionFailed } from '@/service/section-notices'
 import type { useSettingsRun } from '@/service/use-settings-run'
 
 import { PersonSheet, type Who } from './person-sheet'
+import { roleName as wordedRole } from './role-names'
 
 type Runner = ReturnType<typeof useSettingsRun>
 
@@ -123,9 +124,9 @@ export function StaffPeople({
   const [ask, setAsk] = useState<Ask | null>(null)
   const [fresh, setFresh] = useState<Fresh | null>(null)
   const [opened, setOpened] = useState<Who | null>(null)
-  const [newMany, setNewMany] = useState<readonly { name: string; pin: string | null }[] | null>(
-    null,
-  )
+  const [newMany, setNewMany] = useState<
+    readonly { id: string; name: string; pin: string | null }[] | null
+  >(null)
   const seen = team.seenPins ?? []
   const resettable = seen.filter((person) => person.mayReset)
   const [search, setSearch] = useState('')
@@ -202,6 +203,7 @@ export function StaffPeople({
           for (const { staffMemberId } of answer.pins) pins.hide(staffMemberId)
           setNewMany(
             answer.pins.map(({ staffMemberId, pin }) => ({
+              id: staffMemberId,
               name: resettable.find(({ id }) => id === staffMemberId)?.name ?? '',
               pin,
             })),
@@ -218,7 +220,7 @@ export function StaffPeople({
     const { name, everywhere } = person
     run(() => removeFromVenueAction({ venueId: view.venueId, staffMemberId: person.id }), {
       done:
-        person.accountId === null || everywhere
+        !person.hasAccount || everywhere
           ? t('st_saved')
           : t('sf_removed_here', { name, venue: view.venueName }),
       ...(view.telegramGroup && !everywhere ? { note: t('sf_remove_telegram', { name }) } : {}),
@@ -247,7 +249,7 @@ export function StaffPeople({
   return (
     <section className="grid grid-cols-1 gap-3" aria-labelledby="staff-people">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 id="staff-people" className="text-lg font-medium">
+        <h3 id="staff-people" tabIndex={-1} className="text-lg font-medium">
           {t('sf_people')}
         </h3>
         {view.people.length > 0 && adds ? (
@@ -313,6 +315,7 @@ export function StaffPeople({
                   <div className="min-w-0 flex-1 basis-40">
                     <button
                       type="button"
+                      data-person={person.id}
                       className="block min-h-11 w-full break-words text-left font-medium underline-offset-4 hover:underline"
                       aria-label={t('sf_can_do', { name: person.name })}
                       onClick={() => setOpened(person)}
@@ -326,7 +329,7 @@ export function StaffPeople({
                       <p className="text-xs text-muted-foreground">{t('sf_pin_seen')}</p>
                     ) : null}
                     {person.manageable || !changes ? (
-                      person.accountId === null ? null : (
+                      !person.hasAccount ? null : (
                         <p className="text-xs text-muted-foreground">{t('sf_own_phone')}</p>
                       )
                     ) : (
@@ -374,7 +377,7 @@ export function StaffPeople({
                             {t('sf_newpin')}
                           </DropdownMenuItem>
                         ) : null}
-                        {!may('people.phone') ? null : person.accountId === null ? (
+                        {!may('people.phone') ? null : !person.hasAccount ? (
                           <DropdownMenuItem onSelect={() => setAsk({ kind: 'link', person })}>
                             {t('sf_link')}
                           </DropdownMenuItem>
@@ -434,9 +437,25 @@ export function StaffPeople({
             {view.withoutRole.map((person) => (
               <li key={person.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
                 <div className="min-w-0 flex-1 basis-40 break-words">
-                  <p className="font-medium">{person.name}</p>
-                  {person.organizationRole === null ? null : (
-                    <p className="text-xs text-muted-foreground">{person.organizationRole}</p>
+                  {person.organizationRoles.length === 0 ? (
+                    <p className="font-medium">{person.name}</p>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        data-person={person.id}
+                        className="block min-h-11 w-full break-words text-left font-medium underline-offset-4 hover:underline"
+                        aria-label={t('sf_can_do', { name: person.name })}
+                        onClick={() => setOpened(person)}
+                      >
+                        {person.name}
+                      </button>
+                      <p className="text-xs text-muted-foreground">
+                        {person.organizationRoles
+                          .map((role) => wordedRole(t, role.name, role.kind))
+                          .join(', ')}
+                      </p>
+                    </>
                   )}
                 </div>
                 {person.manageable && may('people.give_role') ? (
@@ -500,9 +519,16 @@ export function StaffPeople({
             <DialogTitle>{t('sf_pins_go')}</DialogTitle>
           </DialogHeader>
           <ul className="grid grid-cols-1 gap-2" data-testid="pins-new">
-            {(newMany ?? []).map(({ name, pin }) => (
-              <li key={name} className="break-words text-sm">
-                {pin === null ? t('sf_pin_hidden') : t('sf_pin_new', { name, pin })}
+            {(newMany ?? []).map(({ id, name, pin }) => (
+              <li key={id} className="break-words text-sm">
+                {pin === null ? (
+                  <>
+                    <span className="block font-medium">{name}</span>
+                    {t('sf_pin_hidden')}
+                  </>
+                ) : (
+                  t('sf_pin_new', { name, pin })
+                )}
               </li>
             ))}
           </ul>
@@ -574,7 +600,7 @@ export function StaffPeople({
 
 /** What removing somebody for good ends depends on the account they sign in with (#1252). */
 function removalWords(person: StaffLeavingView) {
-  return person.accountId === null ? 'sf_remove_all_body' : 'sf_remove_all_account'
+  return person.hasAccount ? 'sf_remove_all_account' : 'sf_remove_all_body'
 }
 
 function AddPersonDialog({
@@ -804,10 +830,11 @@ function LinkDialog({
                 done: t('st_saved'),
                 words: (error) => {
                   if (error === 'account_taken') {
-                    return t('sf_e_account', {
-                      other:
-                        view.accounts.find((account) => account.userId === userId)?.linkedTo ?? '',
-                    })
+                    // Without a name to give, the sentence that names nobody.
+                    const other = view.accounts.find((account) => account.userId === userId)
+                    return other?.linkedTo
+                      ? t('sf_e_account', { other: other.linkedTo })
+                      : undefined
                   }
                   return error === 'last_owner'
                     ? t('sf_e_last_owner_account', { name: person.name })
