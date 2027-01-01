@@ -5,8 +5,10 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { hasDatabase } from '../apply/test-database'
+import { hasDatabase, NO_OPEN_PAYMENTS, testSlug } from '../apply/test-database'
+import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
+import { prepareDeletedVenue, prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import {
@@ -108,6 +110,54 @@ describe.skipIf(!hasDatabase)('the team, one permission at a time (as restro_app
       if (name !== does) expect(result, name).toMatchObject(denied)
       else expect(result, name).not.toMatchObject(denied)
     }
+  })
+
+  /** Somebody who works here and at another venue, which is then deleted. */
+  const worksAlsoAtADeletedVenue = async () => {
+    const { staffMemberId } = await roleWith([])
+    const gone = await prepareVenue(world.app, world.tenantId, {
+      name: 'Gone',
+      slug: testSlug('gone'),
+    })
+    const roleId = newId('rl')
+    await world.owner.query(
+      `insert into restro.roles (id, tenant_id, venue_id, name, permissions, catalogue_seen, source, actor, job_id)
+       values ($2, $1, $3, 'Waiter', '{}', 1, 'restro', 'system', 'test-seed')`,
+      [world.tenantId, roleId, gone.id],
+    )
+    await world.owner.query(
+      `insert into restro.role_assignments
+         (id, tenant_id, staff_member_id, venue_id, role_id, role_holder, source, actor, job_id)
+       values ($2, $1, $3, $4, $5, 'any', 'restro', 'system', 'test-seed')`,
+      [world.tenantId, newId('ra'), staffMemberId, gone.id, roleId],
+    )
+    await prepareDeletedVenue(world.app, world.tenantId, gone.id, NO_OPEN_PAYMENTS)
+    return staffMemberId as `sm_${string}`
+  }
+
+  it('still manages a person who also has a role at a deleted venue', async () => {
+    const staffMemberId = await worksAlsoAtADeletedVenue()
+    for (const command of [
+      { type: 'staff.rename', staffMemberId, displayName: 'Renamed there' },
+      { type: 'staff.assign', staffMemberId, roleId: plainRole },
+      { type: 'pin.reset', staffMemberId },
+      { type: 'pin.reveal', staffMemberIds: [staffMemberId] },
+      { type: 'staff.link_telegram', staffMemberId, telegramUserId: null },
+      { type: 'staff.link_account', staffMemberId, userId: null },
+      { type: 'staff.archive', staffMemberId },
+    ] as const) {
+      expect(await run(command), command.type).toMatchObject({ status: 'accepted' })
+    }
+  })
+
+  it('leaves such a person alone when the actor holds their role at one venue only', async () => {
+    const staffMemberId = await worksAlsoAtADeletedVenue()
+    expect(
+      await run(
+        { type: 'staff.rename', staffMemberId, displayName: 'No' },
+        await holding('people.edit'),
+      ),
+    ).toMatchObject(denied)
   })
 
   it('removes a person only with people.remove', async () => {

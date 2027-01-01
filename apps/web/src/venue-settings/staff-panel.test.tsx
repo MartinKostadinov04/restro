@@ -807,6 +807,27 @@ describe('Settings › Staff and roles', () => {
     expect(screen.getByRole('button', { name: 'Cancel the code' })).toBeTruthy()
   })
 
+  it('lets a paired tablet with no role be given one', () => {
+    renderWithIntl(
+      <StaffPanel
+        view={view({
+          may: TEAM_KEYS,
+          devices: [
+            {
+              id: 'dv_0000000000000000000001',
+              name: 'Bar tablet',
+              since: '2026-12-01T20:00:00.000Z',
+              isThisSession: false,
+              paired: true,
+              role: null,
+            },
+          ],
+        })}
+      />,
+    )
+    expect(screen.getByRole('combobox', { name: 'Role: Bar tablet' })).toBeTruthy()
+  })
+
   it('offers no code without the permission to add tablets', () => {
     renderWithIntl(<StaffPanel view={view()} />)
     expect(screen.queryByRole('button', { name: 'Add a device' })).toBeNull()

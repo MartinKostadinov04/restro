@@ -521,8 +521,11 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
                   })}
                 </p>
               </div>
+              {/* One with no role does nothing until somebody picks another (`roleOfCode`). */}
               {!device.paired ? null : adds &&
-                view.tabletRoles.some((role) => role.ref === device.role?.ref) ? (
+                view.tabletRoles.length > 0 &&
+                (device.role === null ||
+                  view.tabletRoles.some((role) => role.ref === device.role?.ref)) ? (
                 <Select
                   value={device.role?.ref ?? ''}
                   onValueChange={(next) =>
@@ -542,7 +545,7 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
                     className="w-44 max-w-full"
                     aria-label={`${t('sf_role')}: ${device.name}`}
                   >
-                    <SelectValue />
+                    <SelectValue placeholder={t('sf_role')} />
                   </SelectTrigger>
                   <SelectContent>
                     {view.tabletRoles.map((role) => (
