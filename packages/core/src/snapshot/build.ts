@@ -16,7 +16,12 @@
 // menu is left without a name. A tag keeps it too, and the shell then leaves the tag out (D220).
 
 import { ALLERGENS, DIETARY_LABELS } from '../allergens'
-import { isAttributeKey, publishedAttributeKey } from '../attributes'
+import {
+  isAttributeKey,
+  isPublishedAttribute,
+  publishedAttributeKey,
+  withoutPlace,
+} from '../attributes'
 import type { DesignValues } from '../design/contract'
 import { DesignValuesSchema } from '../design/schema'
 import type { FieldDefinition } from '../field-definition'
@@ -213,6 +218,32 @@ const SNAPSHOT_FIELD_TYPE_SET: ReadonlySet<string> = new Set(SNAPSHOT_FIELD_TYPE
 export function snapshotContentHash(snapshot: Omit<MenuSnapshot, 'snapshot'>): string {
   const { snapshot: _header, ...content } = snapshot as MenuSnapshot
   return sha256Hex(canonicalJson(content))
+}
+
+/**
+ * An older file as it may be served again (#1447): without the venue's attributes that guests no
+ * longer see, name and values. The file itself when it has none of them.
+ */
+export function withoutAttributes(
+  body: MenuSnapshot,
+  guestsSee: (attributeKey: string) => boolean,
+): MenuSnapshot {
+  const stays = (key: string) => !isPublishedAttribute(key) || guestsSee(withoutPlace(key))
+  const keep = <T>(fields: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(fields).filter(([key]) => stays(key)))
+  const records = [body.field_types, ...Object.values(body.items).map(({ fields }) => fields)]
+  if (records.every((fields) => Object.keys(fields).every(stays))) return body
+  const content = {
+    ...body,
+    field_types: keep(body.field_types),
+    items: Object.fromEntries(
+      Object.entries(body.items).map(([id, item]) => [id, { ...item, fields: keep(item.fields) }]),
+    ) as MenuSnapshot['items'],
+  }
+  return parseSnapshot({
+    ...content,
+    snapshot: { ...body.snapshot, hash: snapshotContentHash(content) },
+  })
 }
 
 /** The variant path a face loads: `/a/<as_ id>/w<width>.webp`. */

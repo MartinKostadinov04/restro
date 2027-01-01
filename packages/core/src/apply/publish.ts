@@ -55,10 +55,12 @@ import {
   buildSnapshot,
   DEFAULT_THEME,
   type SnapshotAssetInput,
+  withoutAttributes,
 } from '../snapshot/build'
 import { parseSnapshot, SnapshotError, type SnapshotProblem } from '../snapshot/errors'
 import {
   assertSnapshotSafe,
+  attributeTexts,
   collectForbiddenValues,
   lookPublicStrings,
 } from '../snapshot/leak-guard'
@@ -255,7 +257,7 @@ export interface PublishResult {
 export interface RollbackResult {
   /** `rolled_back`: the pointer moved; `unchanged`: the target was already current. */
   readonly status: 'rolled_back' | 'unchanged'
-  /** The snapshot now current (the target). */
+  /** The snapshot now current: the target, or the copy of it that guests may still see (#1447). */
   readonly snapshot: SnapshotWithBody
   readonly previous: SnapshotWithBody
   /** The row that records the rollback (null when nothing changed). */
@@ -729,7 +731,10 @@ async function prepareSnapshot(
   try {
     // The heading is public by design (D92): the guard skips its place and nothing else, so an
     // internal value that reads like the header name is still refused anywhere else.
-    snapshot = assertSnapshotSafe(built, forbidden, { exempt: [['menu', 'title']] })
+    snapshot = assertSnapshotSafe(built, forbidden, {
+      exempt: [['menu', 'title']],
+      attributes: attributeTexts({ template, doc, backendOnly }),
+    })
   } catch (error) {
     if (!(error instanceof SnapshotError)) throw error
     throw new PublishError('unsafe_snapshot', `the snapshot was refused: ${error.message}`, {
@@ -930,6 +935,10 @@ export async function requestPublish(
  * the restored snapshot, so a rollback lasts until the document's content is published again. So
  * that no sync does that by itself, automatic publishing is paused in the same transaction: the two
  * are saved together or not at all. `publish.back` covers both.
+ *
+ * An older file may hold an attribute only staff see now (#1447). Guests never get that file back:
+ * a version of its own is published first, the older one without those attributes, and the pointer
+ * goes to it. A file once made is never changed, and the older version stays in the history.
  */
 export async function rollbackTo(
   pool: DbPool,
@@ -956,10 +965,31 @@ export async function rollbackTo(
       )
     }
     const previous = withBody(current)
-    const restored = withBody(target)
+    const older = withBody(target)
     if (target.id === current.id) {
-      return { status: 'unchanged', snapshot: restored, previous, record: null }
+      return { status: 'unchanged', snapshot: older, previous, record: null }
     }
+    const version = await nextVersion(tx, menuId, venueId)
+    const served = older.body && withoutAttributes(older.body, await seenAttributes(tx, venueId))
+    const asItWas = served === null || served === older.body
+    if (!asItWas && served.snapshot.hash === previous.hash) {
+      return { status: 'unchanged', snapshot: previous, previous, record: null }
+    }
+    const restored = asItWas
+      ? older
+      : await insertPublished(
+          tx,
+          tenantId,
+          {
+            ...served,
+            snapshot: {
+              ...served.snapshot,
+              ...{ id: newId('sn'), version, published_at: now.toISOString() },
+            },
+          },
+          actor,
+          now,
+        )
     const [record] = await tx
       .insert(snapshots)
       .values({
@@ -967,22 +997,49 @@ export async function rollbackTo(
         tenantId,
         menuId,
         venueId,
-        version: await nextVersion(tx, menuId, venueId),
-        hash: target.hash,
+        version: asItWas ? version : version + 1,
+        hash: restored.hash,
         body: null,
         status: 'published',
         reason: 'rollback',
         actor,
-        restoresSnapshotId: target.id,
+        restoresSnapshotId: restored.id,
         publishedAt: now,
       })
       .returning()
     if (record === undefined) throw new Error('the rollback was not recorded')
-    await movePointer(tx, tenantId, menuId, venueId, target.id)
+    await movePointer(tx, tenantId, menuId, venueId, restored.id)
     if (restored.body !== null) await recordFirstPublished(tx, tenantId, restored.body, now)
     await pauseAfterReturnIn(tx, back, venueId)
     return { status: 'rolled_back', snapshot: restored, previous, record: recordOf(record) }
   })
+}
+
+/** Which of the venue's attributes guests may see now, by their stored keys. */
+async function seenAttributes(tx: ReadTx, venueId: string): Promise<(key: string) => boolean> {
+  const seen = new Set<string>()
+  for (const { key, guestsSee } of await readAttributes(tx, venueId)) if (guestsSee) seen.add(key)
+  return (key) => seen.has(key)
+}
+
+/** Writes a file a person published as a version of its own; the pointer is the caller's. */
+async function insertPublished(
+  tx: WriteTx,
+  tenantId: string,
+  snapshot: MenuSnapshot,
+  actor: string,
+  now: Date,
+): Promise<SnapshotWithBody> {
+  const [row] = await tx
+    .insert(snapshots)
+    .values({
+      ...rowValues(tenantId, snapshot, 'manual', actor),
+      status: 'published',
+      publishedAt: now,
+    })
+    .returning()
+  if (row === undefined) throw new Error('the snapshot was not written')
+  return withBody(row)
 }
 
 /** Turns down a held snapshot: it stays in the history as `rejected`; the pointer never moves. */

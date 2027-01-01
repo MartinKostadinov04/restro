@@ -21,7 +21,14 @@ import { loadDraftStamp } from './draft-stamp'
 import { changeVenueLanguages } from './languages'
 import { loadMenuDocument } from './load-document'
 import { importMenu } from './menus'
-import { loadCurrentSnapshot, loadDraft, loadLiveOverlay, publishMenu } from './publish'
+import {
+  loadCurrentSnapshot,
+  loadDraft,
+  loadLiveOverlay,
+  loadSnapshotToServe,
+  publishMenu,
+  rollbackTo,
+} from './publish'
 import { createTag } from './tags'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
@@ -38,6 +45,7 @@ describe.skipIf(!hasDatabase)('attributes against Postgres (as the restro_app ro
   const section = newId('nd')
   const wine = newId('nd')
   const beer = newId('nd')
+  const integration = newId('in')
   const actor = 'user:us_test' as const
 
   const edit = (venueId = venue, tenantId = tenant) =>
@@ -430,6 +438,93 @@ describe.skipIf(!hasDatabase)('attributes against Postgres (as the restro_app ro
       await languages({ kind: 'show', language: 'de_DE', shown: true })
       expect(JSON.stringify((await publish()).snapshot)).toMatch(/Körper.*Voll|Voll.*Körper/)
     })
+  })
+
+  describe('going back to an older version', () => {
+    const goBack = (snapshotId: string) =>
+      rollbackTo(app, edit(), { menuId: menu, venueId: venue, snapshotId, actor })
+    const show = (guestsSee: boolean) =>
+      updateAttribute(app, edit(), { venueId: venue, key: supplier.key, guestsSee })
+    /** What the worker writes to the store for guests, as text. */
+    const served = async () =>
+      JSON.stringify(
+        (await loadSnapshotToServe(app, tenant, { menuId: menu, venueId: venue }))?.body,
+      )
+    const versions = async () =>
+      (
+        await owner.query<{ id: string; reason: string; restores: string | null; body: string }>(
+          `select id, reason, restores_snapshot_id as restores, body::text from restro.snapshots
+            where menu_id = $1 and venue_id = $2 order by version desc`,
+          [menu, venue],
+        )
+      ).rows
+    const secret = 'Друг доставчик'
+
+    it('serves it without an attribute only staff see now, and leaves the older file as it was', async () => {
+      await show(true)
+      const older = (await publish()).result.snapshot
+      expect(await served()).toContain(secret)
+      await show(false)
+      await publish()
+      const before = (await versions()).length
+
+      const result = await goBack(older.id)
+      expect(result.status).toBe('rolled_back')
+      const text = await served()
+      for (const hidden of [secret, 'Доставчик', 'Supplier', supplier.key.slice(5)]) {
+        expect(text).not.toContain(hidden)
+      }
+      // The rest of the older file is there, and the attributes guests see with it.
+      expect(text).toContain('Плътно')
+      expect(JSON.parse(text).snapshot).toMatchObject({
+        id: result.snapshot.id,
+        version: older.version + 2,
+      })
+
+      // Two rows: the version guests have now, and the record of going back to it.
+      const [record, copy, ...rest] = await versions()
+      expect(rest).toHaveLength(before)
+      expect(record).toMatchObject({ reason: 'rollback', restores: copy?.id, body: null })
+      expect(copy).toMatchObject({ id: result.snapshot.id, reason: 'manual' })
+      expect(rest.find(({ id }) => id === older.id)?.body).toContain(secret)
+
+      // Asked again, guests already have it.
+      expect((await goBack(older.id)).status).toBe('unchanged')
+      expect(await versions()).toHaveLength(before + 2)
+    })
+
+    it('serves the older file itself once guests may see all of it again', async () => {
+      const older = (await versions()).find(({ body }) => body?.includes(secret))
+      await show(true)
+      expect((await goBack(older?.id ?? '')).snapshot.id).toBe(older?.id)
+      expect(await served()).toContain(secret)
+      await show(false)
+      expect((await publish()).result.status).toBe('published')
+    })
+  })
+
+  it('a text like a POS id stops no publish where guests see it typed, and does everywhere else', async () => {
+    const vintage = (await list()).find(({ label }) => label.bg_BG === 'Реколта')?.key ?? ''
+    await owner.query(
+      `insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'barsy', 'ids.test')`,
+      [integration, tenant],
+    )
+    await owner.query(
+      `insert into restro.source_links (tenant_id, node_id, integration_id, external_type, external_id)
+       values ($1, $2, $3, 'article', '2019')`,
+      [tenant, wine, integration],
+    )
+    await write([
+      manual(wine, vintage, { bg_BG: '2019' }),
+      // Staff alone see this one; the file's own keys say the same.
+      manual(beer, supplier.key, { bg_BG: 'name', en_US: 'full' }),
+    ])
+    const { result, snapshot } = await publish()
+    expect(result.status).toBe('published')
+    expect(JSON.stringify(snapshot)).toContain('"2019"')
+    await write([manual(wine, 'description', { bg_BG: '2019' })])
+    await expect(publish()).rejects.toMatchObject({ code: 'unsafe_snapshot' })
+    await write([clear(wine, 'description')])
   })
 
   it('a copy of the menu into another venue leaves the values out, as it does the tags', async () => {
