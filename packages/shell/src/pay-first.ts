@@ -46,6 +46,8 @@ export interface PayFirstLine {
   readonly optionIds: readonly NodeId[]
   readonly qty: number
   readonly note: string
+  /** The price of one the phone shows, options included, in minor units: the Send names it (D222). */
+  readonly unitMinor: number
   /** The estimate of the line in minor units (the view's prices; the server prices the hold). */
   readonly amountMinor: number
 }
@@ -83,6 +85,7 @@ export function planPayFirst(
         optionIds: [...line.optionIds],
         qty: line.qty,
         note: line.note,
+        seenUnitMinor: line.unitMinor,
       })),
       tipPercent: tip.kind === 'percent' ? tip.percent : null,
       tipMinor: tip.kind === 'other' && totals.tipMinor > 0 ? totals.tipMinor : null,

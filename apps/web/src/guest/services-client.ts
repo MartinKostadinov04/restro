@@ -1404,6 +1404,9 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
         payFirstRefused: body.result.payFirstRefused,
         // A part of the share refused against what is left now (#987 item 7).
         ...(body.result.leftMinor == null ? {} : { leftMinor: body.result.leftMinor }),
+        ...(body.result.priceChanges === undefined
+          ? {}
+          : { priceChanges: body.result.priceChanges }),
       }),
     )
   }

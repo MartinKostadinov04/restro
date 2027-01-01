@@ -276,6 +276,15 @@ export interface ServiceStrings {
   readonly notesAtStaff: string
   /** Not sent because the POS said items ran out (#80): nothing was sent, the rest can go. */
   readonly sentNotSentOutOfStock: string
+  // A changed price (D222): every changed item at once, before anything is sent.
+  /** The heading: one changed item, or several. */
+  readonly pricesChanged: (count: number) => string
+  /** One changed item: the price of one with its options, before and now. */
+  readonly priceChangedLine: (item: string, was: string, now: string) => string
+  /** The same line for a screen reader. */
+  readonly priceChangedRead: (item: string, was: string, now: string) => string
+  /** Sends the order at the new price of one item, or the new prices of several. */
+  readonly sendNewPrices: (count: number) => string
   /** Why a command was refused, by code; `refusedOther` for any other code. */
   readonly refusals: {
     readonly [C in Exclude<
@@ -1375,6 +1384,10 @@ const EN: Strings = {
     sendOthers: (count) => `Send the other ${count}`,
     notesAtStaff: 'Allergies or special requests? Tell the staff.',
     sentNotSentOutOfStock: 'Nothing was sent: something ran out. Send the rest when you’re ready.',
+    pricesChanged: (count) => (count === 1 ? 'A price has changed' : 'Prices have changed'),
+    priceChangedLine: (item, was, now) => `${item}: ${was} → ${now}`,
+    priceChangedRead: (item, was, now) => `${item}: was ${was}, now ${now}`,
+    sendNewPrices: (count) => (count === 1 ? 'Send at the new price' : 'Send at the new prices'),
     refusals: {
       order_changed: 'Someone at your table changed this. Here is the latest order.',
       line_held: 'This is being paid and can no longer change.',
@@ -1418,6 +1431,9 @@ const EN: Strings = {
         'Splitting the amount isn’t offered here. Pay the whole bill, or ask your waiter.',
       // D180.
       prepayment_reserved: 'Your party has a prepayment. Ask your waiter for the bill.',
+      // D222.
+      price_changed: 'Nothing was sent: a price has changed. Check your order and send it again.',
+      page_outdated: 'This page is out of date. Reload it and send again.',
       share_over: 'Paying together has ended. Open the bill again.',
       share_covered: 'The others’ parts already cover the whole amount. Nothing was charged.',
       not_built: 'This is not available yet.',
@@ -2170,6 +2186,10 @@ const BG: Strings = {
     notesAtStaff: 'Алергии или специални желания? Кажете на персонала.',
     sentNotSentOutOfStock:
       'Нищо не беше изпратено: нещо се изчерпа. Изпратете останалото, когато сте готови.',
+    pricesChanged: (count) => (count === 1 ? 'Променена цена' : 'Променени цени'),
+    priceChangedLine: (item, was, now) => `${item}: ${was} → ${now}`,
+    priceChangedRead: (item, was, now) => `${item}: беше ${was}, сега ${now}`,
+    sendNewPrices: (count) => (count === 1 ? 'Изпрати с новата цена' : 'Изпрати с новите цени'),
     refusals: {
       order_changed: 'Някой на масата промени това. Ето последната поръчка.',
       line_held: 'Това се плаща и вече не може да се променя.',
@@ -2214,6 +2234,10 @@ const BG: Strings = {
         'Тук сумата не може да се разделя. Платете цялата сметка или попитайте сервитьора.',
       // D180.
       prepayment_reserved: 'Компанията ви има предплащане. Помолете сервитьора за сметката.',
+      // D222.
+      price_changed:
+        'Нищо не беше изпратено: има променена цена. Прегледайте поръчката и я изпратете отново.',
+      page_outdated: 'Страницата не е актуална. Презаредете я и изпратете отново.',
       share_over: 'Общото плащане вече приключи. Отворете сметката отново.',
       share_covered: 'Частите на останалите вече покриват цялата сума. Нищо не е таксувано.',
       not_built: 'Това още не е налично.',

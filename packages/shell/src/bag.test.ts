@@ -9,7 +9,9 @@ import {
   bagReducer,
   draftPrice,
   groupValid,
+  learnPrices,
   lineKey,
+  NO_NEWER_PRICES,
   needsChoices,
   orderLines,
   resolveBag,
@@ -187,15 +189,28 @@ describe('bagReducer', () => {
     expect(JSON.stringify(bag)).toBe(copy)
   })
 
-  it('turns the bag into the lines of an order.send command, with no price', () => {
-    const bag = add(
-      add([], draft(nd(1), { qty: 2, optionIds: [nd(5)], note: 'hot' })),
-      draft(nd(2)),
-    )
-    expect(orderLines(bag)).toEqual([
-      { itemId: nd(1), optionIds: [nd(5)], qty: 2, note: 'hot' },
-      { itemId: nd(2), optionIds: [], qty: 1, note: '' },
+  it('turns the bag into the lines of an order.send command, each with the price it shows (D222)', () => {
+    const view = viewOf([
+      { name: en('Bowl'), price: 1000, groups: [group('Extras', 0, 2, [180])] },
+      { name: en('Soup'), price: 700 },
     ])
+    const bowl = itemNamed(view, 'Bowl')
+    const extra = bowl.modifierGroups[0]?.options[0]?.id as `nd_${string}`
+    const soup = itemNamed(view, 'Soup')
+    const bag = add(
+      add([], draft(bowl.id, { qty: 2, optionIds: [extra], note: 'hot' })),
+      draft(soup.id),
+    )
+    // The price of one with its options, never the line's total.
+    expect(orderLines(resolveBag(view, bag).lines)).toEqual([
+      { itemId: bowl.id, optionIds: [extra], qty: 2, note: 'hot', seenUnitMinor: 1180 },
+      { itemId: soup.id, optionIds: [], qty: 1, note: '', seenUnitMinor: 700 },
+    ])
+  })
+
+  it('sends no line it has no price for', () => {
+    const view = viewOf([{ name: en('Soup'), price: 700 }])
+    expect(orderLines(resolveBag(view, add([], draft(nd(999)))).lines)).toEqual([])
   })
 })
 
@@ -288,6 +303,64 @@ describe('the choices of a dish', () => {
       [extras.id]: [extras.options[0]?.id, extras.options[2]?.id],
     })
     expect(selectionOf(bowl.modifierGroups, [nd(999)])).toEqual({})
+  })
+})
+
+describe('a price newer than the menu’s (D222)', () => {
+  const specs = (soup: number): ItemSpec[] => [
+    { name: en('Bowl'), price: 1000, groups: [group('Extras', 0, 2, [180, 120])] },
+    { name: en('Soup'), price: soup },
+  ]
+  const view = viewOf(specs(700))
+  const bowl = itemNamed(view, 'Bowl')
+  const [avocado, egg] = (bowl.modifierGroups[0]?.options ?? []).map((option) => option.id) as [
+    `nd_${string}`,
+    `nd_${string}`,
+  ]
+  const soup = itemNamed(view, 'Soup')
+  const change = (newMinor: number) => ({
+    itemId: soup.id,
+    optionIds: [],
+    oldMinor: 700,
+    newMinor,
+  })
+  const units = (resolved: ReturnType<typeof resolveBag>) =>
+    resolved.lines.map((line) => line.unit?.minor)
+
+  it('shows, adds up and sends the price the host named, up or down', () => {
+    const bag = add([], draft(soup.id, { qty: 3 }))
+    for (const newMinor of [900, 500]) {
+      const resolved = resolveBag(view, bag, learnPrices(view, NO_NEWER_PRICES, [change(newMinor)]))
+      expect(units(resolved)).toEqual([newMinor])
+      expect(resolved.total.minor).toBe(newMinor * 3)
+      expect(orderLines(resolved.lines)[0]?.seenUnitMinor).toBe(newMinor)
+    }
+  })
+
+  it('is for the item with those options only, in any order', () => {
+    const newer = learnPrices(view, NO_NEWER_PRICES, [
+      { itemId: bowl.id, optionIds: [egg, avocado], oldMinor: 1300, newMinor: 1500 },
+    ])
+    const bag = add(
+      add([], draft(bowl.id, { optionIds: [avocado, egg] })),
+      draft(bowl.id, { optionIds: [avocado] }),
+    )
+    expect(units(resolveBag(view, bag, newer))).toEqual([1500, 1180])
+  })
+
+  it('keeps the last price of several, and gives way once the menu itself changes', () => {
+    const first = learnPrices(view, NO_NEWER_PRICES, [change(900)])
+    const second = learnPrices(view, first, [change(950)])
+    const bag = add([], draft(soup.id))
+    expect(units(resolveBag(view, bag, second))).toEqual([950])
+    expect(units(resolveBag(view, bag, first))).toEqual([900])
+    const published = viewOf(specs(1000))
+    const again = add([], draft(itemNamed(published, 'Soup').id))
+    expect(units(resolveBag(published, again, second))).toEqual([1000])
+  })
+
+  it('ignores an item the menu no longer has', () => {
+    expect(learnPrices(view, NO_NEWER_PRICES, [{ ...change(900), itemId: nd(999) }]).size).toBe(0)
   })
 })
 
