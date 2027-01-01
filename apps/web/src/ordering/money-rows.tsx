@@ -112,6 +112,17 @@ const QUESTION_WORDS = {
     okToast: 'm_paid_ok_toast',
     noToast: 'm_paid_till_toast',
   },
+  // The same for a bill that never left the guests' own table (D221).
+  paid_own: {
+    ok: 'receipt_printed',
+    no: 'close_on_till',
+    okLabel: 'm_ok',
+    noLabel: 'm_paid_till',
+    okBody: 'm_paid_ok_b',
+    noBody: 'm_paid_own_b',
+    okToast: 'm_paid_ok_toast',
+    noToast: 'm_paid_till_toast',
+  },
   // The same answers for a payment charged in part (#1290), whose rest is taken first.
   part: {
     ok: 'receipt_printed',
@@ -172,7 +183,8 @@ export function useMoneyRowParts(
   if (m.variant === 'question') {
     const part = m.question === 'paid' && paidInPart(m)
     const left = money(m.toCollectMinor ?? 0, view.currency)
-    const words = QUESTION_WORDS[part ? 'part' : (m.question ?? 'close')]
+    const own = m.question === 'paid' && m.ownTable === true
+    const words = QUESTION_WORDS[part ? 'part' : own ? 'paid_own' : (m.question ?? 'close')]
     // The table first: a manager must know which one the question is about.
     const meta = [
       name,

@@ -295,6 +295,8 @@ export interface MoneyRow {
   readonly provider?: string
   /** A capture that failed before the close (D202): its bill is still open on the POS (#1290). */
   readonly billOpen?: true
+  /** The bill in question is on the guests' own table, not on a payment table (D221). */
+  readonly ownTable?: true
   /** What the table still owes of a group payment only some of whose cards were charged (#1290). */
   readonly toCollectMinor?: number
   /**
@@ -636,6 +638,7 @@ function moneyRowOf(
     ...(variant === 'empty_bill' && details.stopped === true ? { stoppedPayment: true } : {}),
     ...(provider === null ? {} : { provider }),
     ...(variant === 'capture_failed' && details.billClosed === false ? { billOpen: true } : {}),
+    ...(variant === 'question' && details.ownTable === true ? { ownTable: true } : {}),
     ...(details.question === 'paid' && typeof details.toCollectMinor === 'number'
       ? { toCollectMinor: details.toCollectMinor }
       : {}),
