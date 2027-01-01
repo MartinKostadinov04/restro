@@ -1035,6 +1035,37 @@ describe.skipIf(!hasDatabase)(
         waiter().closeBill(billNow())
         expect(await read('1')).toMatchObject({ ended: true })
       })
+      it('a waiter moves the paid bill to another table: nobody pays it again there, until it is given back', async () => {
+        await reset(PROVES)
+        const id = await wholeHeld()
+        fault({ on: 'closeBill', fault: { kind: 'hang' } })
+        expect(await drive(id)).toMatchObject({ state: 'unconfirmed' })
+        await accept({
+          type: 'payment.answer',
+          paymentId: id,
+          answering: 'close',
+          answer: 'close_on_till',
+        } as ServiceCommand)
+        expect(await drive(id)).toMatchObject({ state: 'captured' })
+        waiter().closeBill(openBills(POS_TABLES['2'])[0]?.id as string)
+        const moved = sim.host.engine.state.bills.find((bill) => bill.id === billNow())
+        if (moved === undefined) throw new Error('table 1 has no bill')
+        moved.table = POS_TABLES['2']
+        // The visit it was paid in ends; the lines stand in another visit at the other table.
+        expect(await read('1')).toMatchObject({ ended: true })
+        await read('2')
+        await read('2')
+        const lines = await linesOf('2')
+        expect(lines).toMatchObject([{ beingPaid: true }, { beingPaid: true }])
+        for (const again of [await payStart('2', lines), await payStart('2', lines, true)]) {
+          expect(again.ok && again.result).toMatchObject({ status: 'rejected' })
+        }
+        await query('update restro.payments set refunded_minor = captured_minor where id = $1', [
+          id,
+        ])
+        expect(await linesOf('2')).toMatchObject([{ beingPaid: false }, { beingPaid: false }])
+        expect((await payStart('2', await linesOf('2'), true)).ok).toBe(true)
+      })
     })
 
     describe('a paid line whose quantity a waiter raises after the money', () => {

@@ -5,7 +5,8 @@
 // `whole-bill.ts`.
 
 import { paymentLines, paymentSteps, payments, type ReadTx, sittings } from '@restro/db'
-import { and, asc, eq, exists, gt, isNotNull, isNull, lt } from 'drizzle-orm'
+import { and, asc, eq, exists, gt, gte, isNotNull, isNull, lt, not, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import type { ServiceTx } from './definition'
 import { WHOLE_BILL_STEP } from './whole-bill'
@@ -73,17 +74,55 @@ export const tookWholeBill = (tx: Pick<ReadTx, 'select'>) =>
   )
 
 /**
+ * True for a payment that left the guests' own table and whose close was tried since: its lines are
+ * on the payment table and its close there was asked for, so nothing it paid stands on the guests'
+ * bill any more. Moved and not yet tried, they may still be there. One that found no payment table
+ * never left.
+ */
+const closedElsewhere = (tx: Pick<ReadTx, 'select'>) => {
+  const left = alias(paymentSteps, 'left_step')
+  return exists(
+    tx
+      .select({ seq: paymentSteps.seq })
+      .from(paymentSteps)
+      .innerJoin(left, eq(left.paymentId, paymentSteps.paymentId))
+      .where(
+        and(
+          eq(paymentSteps.paymentId, payments.id),
+          eq(paymentSteps.step, 'payAndClose'),
+          eq(left.step, WHOLE_BILL_STEP),
+          eq(left.outcome, 'refused'),
+          gt(paymentSteps.seq, left.seq),
+        ),
+      ),
+  )
+}
+
+/**
  * The lines, by the POS's own refs (*backend*), that a payment on the guests' own bill has paid and
  * that may still stand there: its bill closes on the guests' table, so a captured payment's lines
  * are still on it until the next reading, and for longer where a manager said they close it on the
  * till. Nobody pays them again. On a payment table they have left the bill, so nothing is asked of
- * those. A payment given back whole takes nothing off the bill.
+ * those, nor of a payment that left the guests' own table and was closed there. A payment given
+ * back whole takes nothing off the bill.
+ *
+ * Asked of every open visit, and of every payment of the last service day whatever its visit: a
+ * waiter who moves the bill to another table takes the lines with it. That holds only where the
+ * POS keeps a line's own id when its bill moves.
  */
 export async function linesPaidOnBill(
   tx: Pick<ReadTx, 'select'>,
   venueId: string,
 ): Promise<Set<string>> {
-  const rows = await tx
+  const paid = and(
+    eq(payments.venueId, venueId),
+    eq(payments.state, 'captured'),
+    lt(payments.refundedMinor, payments.capturedMinor),
+    isNotNull(paymentLines.posLineRef),
+    tookWholeBill(tx),
+    not(closedElsewhere(tx)),
+  )
+  const openVisits = await tx
     .select({ ref: paymentLines.posLineRef })
     .from(sittings)
     .innerJoin(
@@ -91,17 +130,14 @@ export async function linesPaidOnBill(
       and(eq(payments.tableId, sittings.tableId), eq(payments.sittingId, sittings.id)),
     )
     .innerJoin(paymentLines, eq(paymentLines.paymentId, payments.id))
-    .where(
-      and(
-        eq(sittings.venueId, venueId),
-        isNull(sittings.endedAt),
-        eq(payments.state, 'captured'),
-        lt(payments.refundedMinor, payments.capturedMinor),
-        isNotNull(paymentLines.posLineRef),
-        tookWholeBill(tx),
-      ),
-    )
-  return new Set(rows.flatMap(({ ref }) => (ref === null ? [] : [ref])))
+    .where(and(eq(sittings.venueId, venueId), isNull(sittings.endedAt), paid))
+  // In every time zone the running service day is at the earliest yesterday's date in UTC.
+  const lastDay = await tx
+    .select({ ref: paymentLines.posLineRef })
+    .from(payments)
+    .innerJoin(paymentLines, eq(paymentLines.paymentId, payments.id))
+    .where(and(gte(payments.serviceDate, sql`(now() at time zone 'utc')::date - 1`), paid))
+  return new Set([...openVisits, ...lastDay].flatMap(({ ref }) => (ref === null ? [] : [ref])))
 }
 
 /** Records that the payment takes the guests' bill (`done`), or leaves it (`refused`). */
