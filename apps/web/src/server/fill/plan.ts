@@ -39,7 +39,6 @@ import {
   namesIn,
   optionsCell,
   optionsFit,
-  sameOptions,
   tidyName,
   writeNames,
 } from '@/fill/options'
@@ -163,13 +162,13 @@ export interface FillOptionChange {
   readonly option: string | undefined
   readonly group?: string
   readonly now: string | null
-  /** null = no name for it in the file, and it has none. */
+  /** What it is called once saved: with no name for it in the file what it has, null = none. */
   readonly after: string | null
 }
 
 /**
  * What becomes of one filled cell. Texts, portions and numbers as they print; a picture as its asset
- * id; a list in `list`, and in `names` the options that get a name or stay without one.
+ * id; a list in `list`, and in `names` the options that get a name or that the cell leaves as they are.
  */
 export type FillAnswer =
   | {
@@ -667,12 +666,7 @@ function planOptions(
   const used = options.map((): LocalizedText => ({}))
   const called = optionsCalled(options, main)
   const several = new Set(options.map(({ groupId }) => groupId)).size > 1
-  const others =
-    optionsNow !== undefined &&
-    !sameOptions(
-      optionsNow,
-      called.map(({ name }) => name),
-    )
+  const asCalled = options.map(({ groupId }, at) => ({ groupId, name: called[at]?.name }))
   for (const locale of matched === 'leave' ? [] : LOCALES) {
     const cell = optionsCell(locale)
     const text = row[cell]
@@ -690,7 +684,7 @@ function planOptions(
       refuse('too_long')
       continue
     }
-    const said = namesIn(text, options.length, ownNames(options, locale), others)
+    const said = namesIn(text, asCalled, ownNames(options, locale), optionsNow)
     // Nothing but separators: an empty cell.
     if (said.names.every((name) => name === '')) continue
     const answer =
@@ -733,10 +727,10 @@ function planOptions(
       after: null,
       names: names.flatMap((name, at): FillOptionChange[] => {
         const now = nowOf(at)
-        // A name that stays as it is needs no word; an option that is left without one does.
-        if (name === '' ? now !== null : !changes.some((change) => change.at === at)) return []
+        // A name the file gives again needs no word. A place left empty does, with what stays there.
+        if (name !== '' && !changes.some((change) => change.at === at)) return []
         const { name: option, group } = called[at] ?? {}
-        return [{ option, ...(several && group ? { group } : {}), now, after: name || null }]
+        return [{ option, ...(several && group ? { group } : {}), now, after: name || now }]
       }),
     })
     if (some && !replace) continue

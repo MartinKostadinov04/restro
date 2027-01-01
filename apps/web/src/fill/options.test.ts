@@ -37,18 +37,55 @@ describe('a cell of names', () => {
         const cell = writeNames(names)
         if (cell === undefined) return
         // Given back untouched it asks nothing, and every option gets its own name again.
-        const read = namesIn(cell, names.length, cell)
+        const options = names.map((name) => ({ groupId: 'nd_size', name }))
+        const read = namesIn(cell, options, cell)
         expect(read).toMatchObject({ kind: 'placed', names: { length: names.length } })
         expect(writeNames(read.names)).toBe(cell)
       }),
     )
   })
 
-  it('with a place for every option asks nothing, also when those at the end are empty', () => {
-    // Downloaded as "Small; ;" and shortened.
-    expect(namesIn('Tiny; ;', 3, 'Small; ;')).toEqual({ kind: 'placed', names: ['Tiny', '', ''] })
-    expect(namesIn('Tiny;', 3, 'Small; ;')).toMatchObject({ kind: 'differs', places: 1 })
-    expect(namesIn('Tiny; ;', 3, 'Small; ;', true)).toMatchObject({ kind: 'differs' })
+  const sizes = (...names: string[]) => names.map((name) => ({ groupId: 'nd_size', name }))
+
+  it('with fewer names than options asks, whatever stands after the last one', () => {
+    const three = sizes('Малка', 'Голяма', 'Огромна')
+    for (const cell of ['Small; Huge', 'Small; Huge;', 'Small; Huge; ;', 'Small; Huge;\u200b']) {
+      expect(namesIn(cell, three, undefined), cell).toMatchObject({
+        kind: 'differs',
+        names: ['Small', 'Huge'],
+      })
+      expect(namesIn(cell, three, 'Small; ;'), cell).toMatchObject({ kind: 'differs' })
+    }
+    expect(namesIn('Small; ; Huge', three, undefined).kind).toBe('placed')
+  })
+
+  it('goes in order only with as many names and places between them as options', () => {
+    const piece = fc.constantFrom('', ' ', 'a', 'b', 'c')
+    const cells = fc.array(piece, { maxLength: 6 }).map((pieces) => pieces.join(';'))
+    fc.assert(
+      fc.property(cells, cells, fc.integer({ min: 1, max: 5 }), (cell, held, count) => {
+        const options = sizes(...Array.from({ length: count }, (_, at) => `№ ${at}`))
+        const pieces = cell.replace(/[;\s]+$/u, '').split(';').length
+        const untouched = String(readNames(cell)) === String(readNames(held))
+        const { kind } = namesIn(cell, options, held)
+        if (!untouched && pieces !== count) expect(kind).toBe('differs')
+      }),
+    )
+  })
+
+  it('asks where two groups have the same options, and it names them differently', () => {
+    const two = [
+      ...sizes('Със', 'Без'),
+      { groupId: 'nd_ice', name: 'със' },
+      { groupId: 'nd_ice', name: 'Без' },
+    ]
+    // The groups may have changed places since, and nothing would show it.
+    expect(namesIn('With sauce; None; With ice; None', two, undefined).kind).toBe('differs')
+    expect(namesIn('With; None; With; None', two, undefined).kind).toBe('placed')
+    const held = 'With sauce; None; With ice; None'
+    expect(namesIn(held, two, held).kind).toBe('placed')
+    const other = [...two.slice(0, 3), { groupId: 'nd_ice', name: 'Малко' }]
+    expect(namesIn('With sauce; None; With ice; Some', other, undefined).kind).toBe('placed')
   })
 
   it('is not written at all when a name has a semicolon in it, or none has a name', () => {

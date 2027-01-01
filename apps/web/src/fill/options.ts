@@ -32,15 +32,14 @@ export function tidyName(name: string): string {
 /** What stands in each place of a cell. First as a computer writes it: the Greek ";" is one then. */
 const placesOf = (cell: string): string[] => cell.normalize('NFC').split(BETWEEN).map(tidyName)
 
-/** Without the empty places at the end. */
-const withoutEnd = (names: readonly string[]): string[] =>
-  names.slice(0, names.findLastIndex((name) => name !== '') + 1)
-
 /**
  * The names of a cell in their places; '' = a place left empty on purpose, as Restro's own list
  * prints an option without a name. What is empty at the end is nobody's place.
  */
-export const readNames = (cell: string | undefined): string[] => withoutEnd(placesOf(cell ?? ''))
+export function readNames(cell: string | undefined): string[] {
+  const names = placesOf(cell ?? '')
+  return names.slice(0, names.findLastIndex((name) => name !== '') + 1)
+}
 
 /**
  * The names of an item's options as a cell, in the order of the POS; undefined = none has one, or a
@@ -92,25 +91,51 @@ export type FillCellNames =
       readonly places: number
     }
 
+/** An option as the reader of a cell needs it: its group, and what it is called. */
+type CalledOption = Pick<FillListOption, 'groupId' | 'name'>
+
 /**
- * `held`: the cell as Restro would print it today, which given back untouched asks nothing.
- * `others`: the file was made when the item had other options, or had them in another order, so a
- * place in it says nothing of an option today.
+ * Whether two groups have the same options and the cell names them differently. Should the POS have
+ * put one before the other since the file was made, nothing of the file would show it.
+ */
+function groupsAlike(options: readonly CalledOption[], names: readonly string[]): boolean {
+  const groups = new Map<string, { name: string | undefined; given: string | undefined }[]>()
+  for (const [at, { groupId, name }] of options.entries()) {
+    const group = groups.get(groupId) ?? []
+    group.push({ name, given: names[at] })
+    groups.set(groupId, group)
+  }
+  const given = new Map<string, string>()
+  return [...groups.values()].some((group) => {
+    const same = String(placesOf(printOptions(group.map(({ name }) => name)))).toLowerCase()
+    const own = JSON.stringify(group.map((one) => one.given))
+    const before = given.get(same) ?? own
+    given.set(same, before)
+    return before !== own
+  })
+}
+
+/**
+ * The names go by their places only when there are as many as options, and the options are surely
+ * those the file was made with. `held`: the cell as Restro would print it today, which given back
+ * untouched asks nothing. `optionsNow`: the options the file says it was made with, if it does.
  */
 export function namesIn(
   cell: string,
-  options: number,
+  options: readonly CalledOption[],
   held: string | undefined,
-  others = false,
+  optionsNow?: string,
 ): FillCellNames {
-  const places = placesOf(cell)
-  const names = withoutEnd(places)
+  const names = readNames(cell)
   const now = readNames(held)
   const untouched = names.length === now.length && names.every((name, at) => name === now[at])
-  // A place for each option, or a name for each and nothing after them.
-  const each = places.length === options || names.length === options
-  return (each && !others) || (untouched && names.length <= options)
-    ? { kind: 'placed', names: [...names, ...Array(options - names.length).fill('')] }
+  const called = options.map(({ name }) => name)
+  const sure =
+    names.length === options.length &&
+    (optionsNow === undefined || sameOptions(optionsNow, called)) &&
+    !groupsAlike(options, names)
+  return sure || (untouched && names.length <= options.length)
+    ? { kind: 'placed', names: [...names, ...Array(options.length - names.length).fill('')] }
     : { kind: 'differs', names: names.filter((name) => name !== ''), places: names.length }
 }
 
@@ -175,18 +200,12 @@ export function optionsIn(
     // With more than an answer can be about, the preview says that they are left out.
     if (item === undefined || options.length === 0 || options.length > FILL_LIMITS.options)
       return []
-    const others =
-      optionsNow !== undefined &&
-      !sameOptions(
-        optionsNow,
-        options.map(({ name }) => name),
-      )
     const questions = LOCALES.flatMap((language): FillOptionsQuestion[] => {
       const column = optionsCell(language)
       const cell = cells[column]
       if (cell === undefined || !languages.includes(language) || !may(column)) return []
       if (!optionsFit(cell)) return []
-      const said = namesIn(cell, options.length, item[column], others)
+      const said = namesIn(cell, options, item[column], optionsNow)
       if (said.kind === 'placed' || said.names.length === 0) return []
       const { names, places } = said
       return [{ key: JSON.stringify([itemId, language, names]), language, names, places }]

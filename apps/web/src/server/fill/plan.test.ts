@@ -1044,10 +1044,64 @@ describe('the names of options', () => {
       { option: 'Малка', after: null },
       { option: 'Голяма', after: 'A' },
     ])
-    // One that has a name keeps it, so nothing is said of it.
-    expect(names(withOptions(small, big, huge), 'Small;;Large')).toHaveLength(2)
-    // Nor of any when nothing of the cell changes.
+    // One that has a name keeps it, and is there with it: its place in the cell is seen too.
+    expect(names(withOptions(small, big, huge), 'Small;;Large')).toMatchObject([
+      { after: 'Small' },
+      { option: 'Big', now: 'Big', after: 'Big' },
+      { after: 'Large' },
+    ])
+    // None is there when nothing of the cell changes.
     expect(plan(withOptions(big, huge), english('Big;')).cells).toMatchObject([{ answer: 'same' }])
+  })
+
+  it('without an answer go only to the options at their places, each place seen in the preview', () => {
+    const piece = fc.constantFrom('', ' ', 'a', 'b', 'c')
+    const own = fc.option(fc.constantFrom('a', 'x'), { nil: undefined })
+    fc.assert(
+      fc.property(
+        fc.array(piece, { maxLength: 6 }).map((pieces) => pieces.join(';')),
+        fc.array(own, { minLength: 1, maxLength: 5 }),
+        (cell, held) => {
+          const options = held.map((name, at) =>
+            option(`nd_${at}`, {
+              ...pos(`№ ${at}`),
+              ...(name === undefined ? {} : { manual: entry({ en_US: name }) }),
+            }),
+          )
+          const { cells, fields } = plan(withOptions(...options), english(cell), { replace: true })
+          if (fields.length === 0) return
+          const pieces = cell
+            .replace(/[;\s]+$/u, '')
+            .split(';')
+            .map((one) => one.trim())
+          expect(pieces).toHaveLength(held.length)
+          const shown = cells.flatMap((one) => ('names' in one ? (one.names ?? []) : []))
+          for (const [at, one] of pieces.entries()) {
+            const line = shown.find((each) => each.option === `№ ${at}`)
+            if (one !== '' && one === held[at]) expect(line).toBeUndefined()
+            else expect(line?.after).toBe(one || (held[at] ?? null))
+            const written = fields.some(({ optionId }) => optionId === `nd_${at}`)
+            expect(written).toBe(one !== '' && one !== held[at])
+          }
+        },
+      ),
+    )
+  })
+
+  it('of two groups with the same options are asked about when the file tells them apart', () => {
+    const ICE = ['nd_ice', 'Лед'] as [string, string]
+    const on = withOptions(
+      option('nd_a', pos('Със')),
+      option('nd_b', pos('Без')),
+      option('nd_c', pos('Със'), ICE),
+      option('nd_d', pos('Без'), ICE),
+    )
+    const optionsNow = 'Със; Без; Със; Без'
+    expect(reason(on, english('Sauce; None; Ice; None'), { optionsNow })).toEqual([
+      ['options_changed'],
+      [],
+    ])
+    expect(plan(on, english('With; None; With; None'), { optionsNow }).fields).toHaveLength(4)
   })
 
   it('of an item with more options than one upload takes are left out with the reason', () => {
