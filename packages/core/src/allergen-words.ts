@@ -338,13 +338,13 @@ const ABSENT: ReadonlySet<string> = new Set(
     ...['none', 'nor', 'neither', 'never', 'nothing', 'nil', 'zero', 'minus', 'excluding'],
     ...['excludes', 'excluded', 'except', 'absent', 'lacks', 'lacking', 'cannot', 'nope'],
     ...["doesn't", "don't", "isn't", "aren't", "can't", "won't", 'doesnt', 'dont', 'isnt'],
-    ...['sans', 'ohne', 'senza', 'sin', 'fara'],
+    ...['нет', 'кроме', 'sans', 'ohne', 'senza', 'sin', 'fara'],
   ].map(fold),
 )
 /** What a word of absence begins with: "безглутеново", "отсъстват", "excluding". */
 const ABSENT_BEGINS = [
-  ...['без', 'bez', 'няма', 'лиш', 'отсъств', 'липсв', 'изключ', 'премахн', 'отстран'],
-  ...['exclu', 'except', 'absen', 'lack', 'remov', 'avoid', 'devoid'],
+  ...['без', 'bez', 'няма', 'лиш', 'отсъств', 'липс', 'изкл', 'искл', 'премахн', 'отстран'],
+  ...['excl', 'except', 'missing', 'omit', 'absen', 'lack', 'remov', 'avoid', 'devoid'],
 ].map(fold)
 /** And ends with: "glutenfree", "eggless". */
 const ABSENT_ENDS = ['free', 'less'].map(fold)
@@ -416,19 +416,35 @@ const CONTAINS: ReadonlySet<string> = new Set([
   'containing',
 ])
 /**
- * Words that say what an allergen is of, and can never say that it is absent. Beside an allergen they
- * ask nothing; alone they do ("краве"), or what they stand for would be lost unseen.
+ * Words that describe one allergen and can never say that it is absent ("краве мляко"). They ask
+ * nothing where that allergen is named with them. Anywhere else ("краве и яйца") they are unknown
+ * words, or what they stand for would be lost unseen.
  */
-const HARMLESS: ReadonlySet<string> = new Set([
-  ...['прясно', 'прясна', 'пресен', 'пресни', 'краве', 'козе', 'овче', 'биволско', 'пшенично'],
-  ...['fresh', 'cow', 'cows', "cow's", 'goat', 'goats', "goat's", 'sheep', "sheep's", 'buffalo'],
-])
-/** The words of a segment that the reader does not know and that may say anything. */
-const strangers = (tokens: readonly string[]): string[] =>
-  readTokens(tokens).unknown.filter(
-    (token) =>
-      !HARMLESS.has(token.replace(/[’`´]/g, "'")) && !TRACES.has(token) && !CONTAINS.has(token),
-  )
+const DESCRIBES: ReadonlyMap<string, Allergen> = new Map(
+  [
+    ...['прясно', 'краве', 'козе', 'овче', 'биволско'],
+    ...['fresh', 'cow', 'cows', "cow's", 'goat', 'goats', "goat's", 'sheep', "sheep's", 'buffalo'],
+  ].map((word) => [word, 'milk'] as const),
+)
+/**
+ * The words the reader does not know and that may say anything; `named` is what the words they
+ * stand with name.
+ */
+const strangers = (tokens: readonly string[], named: readonly Allergen[] = []): string[] =>
+  readTokens(tokens).unknown.filter((token) => {
+    const describes = DESCRIBES.get(token.replace(/[’`´]/g, "'"))
+    const settled = describes !== undefined && named.includes(describes)
+    return !settled && !TRACES.has(token) && !CONTAINS.has(token)
+  })
+const namedIn = (statement: readonly Segment[]): Allergen[] =>
+  statement.flatMap(({ tokens }) => readTokens(tokens).found)
+
+/** "изкл. глутен", "w.o. nuts": the stop of a short word nobody knows ends no piece. */
+function isAbbreviated(before: string): boolean {
+  const token = words(before.toLowerCase()).at(-1) ?? ''
+  const letters = token.replace(/[^\p{L}]/gu, '').length
+  return letters > 0 && letters <= 5 && readTokens([token]).unknown.length > 0
+}
 
 interface Segment {
   /** Where it stands in the cell. */
@@ -447,7 +463,7 @@ function signOf(tokens: readonly string[]): Segment['sign'] {
     : undefined
 }
 
-/** The segments with a word in them, cut where `parseAllergenText` cuts. */
+/** The segments with a word in them, cut where `parseAllergenText` cuts, but for abbreviations. */
 function segmentsOf(cell: string): Segment[] {
   const segments: Segment[] = []
   let before = ''
@@ -459,6 +475,7 @@ function segmentsOf(cell: string): Segment[] {
   }
   let from = 0
   for (const separator of cell.matchAll(SEPARATORS)) {
+    if (separator[0] === '.' && isAbbreviated(cell.slice(from, separator.index))) continue
     add(from, separator.index)
     before += separator[0]
     from = separator.index + separator[0].length
@@ -524,15 +541,22 @@ const saidOfList = (separator = ''): boolean =>
  * "отсъстват: глутен". Then it may be a "without" nobody listed here, and how far it reaches is not
  * known.
  */
-const inDoubt = (segments: readonly Segment[]): boolean =>
-  segments.some(({ tokens }) => readTokens(tokens).found.length > 0) &&
-  segments.some(
-    ({ tokens, before }, at) =>
-      strangers(tokens).length > 0 &&
-      (readTokens(tokens).found.length > 0 ||
-        saidOfList(before) ||
+function inDoubt(segments: readonly Segment[]): boolean {
+  if (namedIn(segments).length === 0) return false
+  const unknown = new Set(
+    statementsOf(segments).flatMap((statement) => {
+      const named = namedIn(statement)
+      return statement.filter(({ tokens }) => strangers(tokens, named).length > 0)
+    }),
+  )
+  return segments.some(
+    (segment, at) =>
+      unknown.has(segment) &&
+      (namedIn([segment]).length > 0 ||
+        saidOfList(segment.before) ||
         saidOfList(segments[at + 1]?.before)),
   )
+}
 
 /**
  * The statements of a cell that says somewhere that something is absent, or may. Each part of it, cut only
@@ -657,10 +681,10 @@ export function readAllergenCell(text: string): AllergenCell {
   for (const statement of says ? partsOf(segments) : statementsOf(segments)) {
     const from = statement[0]?.from ?? 0
     const to = statement.at(-1)?.to ?? cell.length
-    const named = statement.flatMap((one) => readTokens(one.tokens).found)
+    const named = namedIn(statement)
     const unknown =
       named.length > 0
-        ? statement.flatMap((one) => strangers(one.tokens))
+        ? statement.flatMap((one) => strangers(one.tokens, named))
         : statement.flatMap((one) => readTokens(one.tokens).unknown)
     const signs = statement.map(({ sign }) => sign)
     if (signs.includes('absent')) {

@@ -83,6 +83,13 @@ describe('a cell of allergens', () => {
     'w/out nuts',
     'н/a глутен, мляко',
     'n/а: gluten, milk',
+    'изкл. глутен',
+    'искл. мляко, ядки',
+    'excl. nuts',
+    'Липса на глутен',
+    'кроме глутен, мляко',
+    'nuts: missing',
+    'milk and nuts omitted',
     'глутен (-), мляко (+)',
     'milk (+), gluten (-)',
     'глутен -, мляко +',
@@ -146,6 +153,9 @@ describe('a cell of allergens', () => {
   it.each([
     ['xyzzy мляко, яйца', [['xyzzy мляко, яйца', ['eggs', 'milk']]]],
     ['xyzzy: eggs, milk', [['xyzzy: eggs, milk', ['eggs', 'milk']]]],
+    ['w.o. nuts, milk', [['w.o. nuts, milk', ['milk', 'nuts']]]],
+    ['б.о. глутен', [['б.о. глутен', ['gluten']]]],
+    ['xyz. мляко', [['xyz. мляко', ['milk']]]],
     ['xyzzy:\nглутен\nмляко', [['xyzzy: глутен мляко', ['gluten', 'milk']]]],
     ['глутен, мляко: xyzzy', [['глутен, мляко: xyzzy', ['gluten', 'milk']]]],
     ['глутен, мляко (xyzzy)', [['глутен, мляко (xyzzy)', ['gluten', 'milk']]]],
@@ -167,6 +177,59 @@ describe('a cell of allergens', () => {
       questions: [{ words: 'подправки', suggested: [] }],
     })
   })
+
+  it('a full stop after a longer word, or a known one, ends the piece', () => {
+    expect(readAllergenCell('Подправки. Соя. Мляко')).toStrictEqual({
+      allergens: ['soybeans', 'milk'],
+      questions: [{ words: 'Подправки', suggested: [] }],
+    })
+  })
+
+  it('a word that describes an allergen is taken with it, or asked about (property)', () => {
+    const describes = fc.constantFrom(
+      ...['прясно', 'краве', 'козе', 'овче', 'биволско', 'fresh', 'cow', 'cows', 'cow’s'],
+      ...["cow's", 'goat', 'goats', "goat's", 'sheep', "sheep's", 'buffalo'],
+    )
+    const allergen = fc.constantFrom(...ALLERGENS)
+    const between = fc.constantFrom(
+      ' ',
+      ' и ',
+      '/',
+      ' & ',
+      ', ',
+      '; ',
+      ': ',
+      ' (',
+      '. ',
+      '\n',
+      ' - ',
+    )
+    const names = Object.fromEntries(
+      ALLERGENS.map((code) => [code, code === 'sulphites' ? 'E220' : code]),
+    )
+    fc.assert(
+      fc.property(describes, allergen, between, fc.boolean(), (word, code, by, first) => {
+        const cell = first ? `${word}${by}${names[code]}` : `${names[code]}${by}${word}`
+        const { allergens, questions } = readAllergenCell(cell)
+        const seen = questions.some(({ words }) => words.includes(word))
+        expect(allergens.includes('milk') || seen, cell).toBe(true)
+        // Nor is the allergen beside it lost.
+        expect(parseAllergenText(names[code] ?? '').allergens).toEqual([code])
+        const kept = questions.some(({ words }) => words.includes(names[code] ?? ''))
+        expect(allergens.includes(code) || kept, cell).toBe(true)
+      }),
+      { numRuns: 3000 },
+    )
+  })
+
+  it.each(['краве и яйца', 'козе/ядки', 'goat & eggs', 'fresh eggs', 'овче яйца, соя'])(
+    '"%s": an animal without its milk is an unknown word',
+    (cell) => {
+      const { questions } = readAllergenCell(cell)
+      expect(questions).toHaveLength(1)
+      expect(questions[0]?.words).toBe(cell)
+    },
+  )
 
   it('a harmless word asks nothing beside an allergen, and is not lost when it stands alone', () => {
     const cell = 'Съдържа: прясно краве мляко, козе/овче мляко; Cow’s milk'
@@ -217,13 +280,16 @@ describe('a cell of allergens', () => {
   })
 
   it('a list of known allergens with harmless words beside them never asks (property)', () => {
-    const harmless = fc.constantFrom(
-      ...['', '', '', 'прясно ', 'Краве ', 'козе ', 'овче ', 'пшенично ', 'fresh ', 'cow’s '],
+    // Each with the milk it describes.
+    const part = fc.oneof(
+      known,
+      fc.constantFrom('прясно мляко', 'Краве мляко', 'козе/овче мляко', 'fresh cow’s milk'),
+      fc.constantFrom('goat milk', 'мляко (краве)', 'пшенично', 'биволско мляко и яйца'),
     )
     const heading = fc.constantFrom(
       ...['', 'Съдържа: ', 'съдържа ', 'Алергени: ', 'Алергени:\n', 'Contains ', 'Allergens: '],
     )
-    const list = fc.array(fc.tuple(harmless, known, separator), { minLength: 1, maxLength: 8 })
+    const list = fc.array(fc.tuple(part, separator), { minLength: 1, maxLength: 8 })
     fc.assert(
       fc.property(heading, list, (head, parts) => {
         const cell = head + parts.flat().join('')
