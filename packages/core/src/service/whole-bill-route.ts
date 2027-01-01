@@ -5,7 +5,7 @@
 // worker see one truth. What is decided is in `whole-bill.ts`.
 
 import { paymentLines, paymentSteps, payments, type ReadTx, sittings } from '@restro/db'
-import { and, asc, eq, exists, gt, gte, isNotNull, isNull, lt, not, sql } from 'drizzle-orm'
+import { and, asc, eq, exists, gt, gte, isNotNull, isNull, lt, lte, not, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import type { ServiceTx } from './definition'
@@ -102,6 +102,31 @@ const closedElsewhere = (tx: Pick<ReadTx, 'select'>) => {
 }
 
 /**
+ * How long after a proven close the bill's lines still count as paid in a new visit at any table. A
+ * reading taken before the close can still be saved into a visit opened since, and shows them as
+ * they were. Reading jobs expire after 60 seconds, so none is that late. Not for longer: a POS may
+ * give the same ids to the rows of another bill, as the simulated one does when it starts again.
+ */
+const CLOSED_LINES_STAND_MS = 5 * 60_000
+
+/** That the POS proved this payment's own close, longer ago than `CLOSED_LINES_STAND_MS`. */
+function closedSomeTimeAgo(tx: Pick<ReadTx, 'select'>) {
+  return exists(
+    tx
+      .select({ seq: paymentSteps.seq })
+      .from(paymentSteps)
+      .where(
+        and(
+          eq(paymentSteps.paymentId, payments.id),
+          eq(paymentSteps.step, 'payAndClose'),
+          eq(paymentSteps.outcome, 'done'),
+          lte(paymentSteps.at, sql`now() - ${CLOSED_LINES_STAND_MS} * interval '1 millisecond'`),
+        ),
+      ),
+  )
+}
+
+/**
  * The lines, by the POS's own refs (*backend*), that a payment on the guests' own bill has paid and
  * that may still stand there: its bill closes on the guests' table, so a captured payment's lines
  * are still on it until the next reading, and for longer where a manager said they close it on the
@@ -111,7 +136,8 @@ const closedElsewhere = (tx: Pick<ReadTx, 'select'>) => {
  *
  * Asked of every open visit, and of every payment of the last service day whatever its visit: a
  * waiter who moves the bill to another table takes the lines with it. That holds only where the
- * POS keeps a line's own id when its bill moves.
+ * POS keeps a line's own id when its bill moves. Once the close is proven the bill stands nowhere,
+ * so outside its own visit such a payment counts only for `CLOSED_LINES_STAND_MS`.
  */
 export async function linesPaidOnBill(
   tx: Pick<ReadTx, 'select'>,
@@ -139,7 +165,13 @@ export async function linesPaidOnBill(
     .select({ ref: paymentLines.posLineRef })
     .from(payments)
     .innerJoin(paymentLines, eq(paymentLines.paymentId, payments.id))
-    .where(and(gte(payments.serviceDate, sql`(now() at time zone 'utc')::date - 1`), paid))
+    .where(
+      and(
+        gte(payments.serviceDate, sql`(now() at time zone 'utc')::date - 1`),
+        paid,
+        not(closedSomeTimeAgo(tx)),
+      ),
+    )
   return new Set([...openVisits, ...lastDay].flatMap(({ ref }) => (ref === null ? [] : [ref])))
 }
 
