@@ -171,7 +171,7 @@ describe('the services client', () => {
       // The page knows a night that is not open at all (#1338).
       'X-Restro-Night': 'not_open',
       // And what card payments that stopped mean for a payment (#1290).
-      'X-Restro-Stops': '3',
+      'X-Restro-Stops': '4',
     })
     expect(first?.init.referrerPolicy).toBe('no-referrer')
     expect(h.client.getState().order).toEqual({ lines: [], removed: [], earlier: null })
@@ -1702,10 +1702,27 @@ describe('paying (#110, #114, D127)', () => {
         payment({ ...RELEASING, stopped: 'uncharged_held', next: 10_000 }),
       )
       const read = h.calls.find((call) => call.url.endsWith('/payment'))
-      expect(headerOf(read?.init, 'X-Restro-Stops')).toBe('3')
+      expect(headerOf(read?.init, 'X-Restro-Stops')).toBe('4')
       expect(h.client.getState().payment?.stopped).toBe('uncharged_held')
       // The payment is still open, so it is read on, at the server's slower pace.
       expect(h.nextWait()).toBe(10_000)
+    })
+
+    it('keeps the new prices that ended the payment, for the popup that asks about them (#1479)', async () => {
+      const priceChanged = {
+        changes: [{ itemId: ITEM, optionIds: [], oldMinor: 1000, newMinor: 1200 }],
+        card: 'held',
+      } as const
+      const { h } = await reading(
+        payment({
+          mode: 'pay_first',
+          state: 'released',
+          reason: 'price_changed',
+          form: null,
+          priceChanged,
+        }),
+      )
+      expect(h.client.getState().payment).toMatchObject({ state: 'released', priceChanged })
     })
 
     it('stays away once the guest went back to the bill, and is forgotten when the card is let go', async () => {

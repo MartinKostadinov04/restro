@@ -121,6 +121,7 @@ import { type PayFirstState, type PayingState, payingStateOf } from './pay-first
 import { loadPayingConnection } from './payment-connection'
 import { tablePaymentOnly } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
+import { newPricesOfPayment, type PriceChangedWhilePaying } from './price-while-paying'
 import {
   type GroupRead,
   readTableState,
@@ -693,16 +694,9 @@ export function projectGuestState(
     const state = SENT_ORDER_STATES[sent.state]
     if (state === undefined) return []
     // A pay-first sent order not on the bill (#113): waiting for its payment, Not sent or unconfirmed,
-    // the payment's own screen speaks for it, never a word of a sent order's.
-    // One that ended for a new price asks the guest its question as any other does (D222), once
-    // its card is let go: while the payment is being cancelled, its order still waits.
-    if (
-      sent.kind === 'pay_first' &&
-      PAY_FIRST_UNSHOWN.includes(sent.state) &&
-      (sent.state !== 'not_sent' || sent.priceChanges === undefined)
-    ) {
-      return []
-    }
+    // the payment's own screen speaks for it, never a word of a sent order's. So does it for one that
+    // ended for a new price (D222): `GuestPaymentView.priceChanged`, for the phone that paid.
+    if (sent.kind === 'pay_first' && PAY_FIRST_UNSHOWN.includes(sent.state)) return []
     const ended = sent.state !== 'awaiting_approval' && pastEndedWindow(sent)
     return ended
       ? []
@@ -2138,6 +2132,11 @@ export interface GuestPaymentView {
   readonly refundedInFull?: true
   /** The bill was also paid another way, and this card is still to be refunded (D221). */
   readonly paidTwice?: true
+  /**
+   * A pay-first payment that ended for a new price (D222, #1479): what its guest is asked, and how
+   * far their card had come. Only once it ended: until then the card may still hold the amount.
+   */
+  readonly priceChanged?: PriceChangedWhilePaying
   readonly next: number
 }
 
@@ -2246,6 +2245,7 @@ export async function guestPayment(
       .where(eq(venues.id, target.venueId))
     // What went out is what the worker recorded at the close (`receiptEmail` step): the file was
     // sent by Restro (`file_sent`) or the POS was asked to send it (`pos_sent`).
+    const newPrices = await newPricesOfPayment({ tx, venueId: target.venueId }, payment)
     const [receiptStep] = await tx
       .select({ outcome: paymentSteps.outcome, answer: paymentSteps.answer })
       .from(paymentSteps)
@@ -2257,6 +2257,7 @@ export async function guestPayment(
       payment: tablePaymentOnly(payment),
       lines,
       receiptStep,
+      newPrices,
       stop: await paymentStop({ tx, venueId: target.venueId }, payment),
       now: new Date(),
       bills: reading?.bills,
@@ -2343,6 +2344,7 @@ export async function guestPayment(
     ...(found.stop === undefined ? {} : { stopped: found.stop }),
     ...(moneyTaken(payment) && refundedInFull(payment) ? { refundedInFull: true as const } : {}),
     ...(paidTwice(payment) && !refundedInFull(payment) ? { paidTwice: true as const } : {}),
+    ...(found.newPrices === null ? {} : { priceChanged: found.newPrices }),
     next: found.stop === undefined || found.stop === 'checking' ? PAYMENT_POLL_MS : LET_GO_POLL_MS,
   }
   // Every value of the bill and the payment that is the backend's, the provider's reference and

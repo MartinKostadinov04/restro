@@ -6,7 +6,7 @@
 // its own (D72). Where the phone can't pay (`ordering.payFirst` not `on`) the line stays "Order this
 // from your waiter".
 
-import { stringsFor } from '@restro/shell'
+import { type PaymentView, stringsFor } from '@restro/shell'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -21,7 +21,6 @@ import {
   payingOf,
   paymentOf,
   resetPage,
-  sentOrderOf,
   tableBillOf,
 } from './test-kit'
 
@@ -55,6 +54,24 @@ function payFirstHost(
     },
   })
 }
+
+type PriceChanged = NonNullable<PaymentView['priceChanged']>
+/** The payment of a pay-first order a new price stopped (D222): by default the Mojito's, 10 to 12. */
+const stoppedForPrice = (
+  card: PriceChanged['card'],
+  changes: PriceChanged['changes'] = [
+    { itemId: mojito.id, optionIds: [], oldMinor: 1000, newMinor: 1200 },
+  ],
+  more: Partial<PaymentView> = {},
+): PaymentView =>
+  paymentOf({
+    mode: 'pay_first',
+    state: 'released',
+    reason: 'price_changed',
+    form: null,
+    priceChanged: { changes, card },
+    ...more,
+  })
 
 const openBag = () => {
   fireEvent.click(screen.getByRole('button', { name: /View bag/ }))
@@ -440,32 +457,117 @@ describe('their payment, in the sheet the guest is in', () => {
       payment: paymentOf({ mode: 'pay_first', state: 'held', form: null }),
     })
     expect(sheet.querySelector('[data-pay-screen="waiting"]')).not.toBeNull()
-    // Its own ended payment says whose order it was: the answer to a Send names no pay-first order.
-    face.update({
-      order: orderOf(lines),
-      payment: paymentOf({
-        mode: 'pay_first',
-        state: 'released',
-        reason: 'price_changed',
-        form: null,
-      }),
-      sentOrders: [
-        {
-          ...sentOrderOf('so_1', 'not_sent', [{ item: mojito, qty: 1 }], {
-            reason: 'price_changed',
-          }),
-          mine: false,
-          priceChanges: [{ itemId: mojito.id, optionIds: [], oldMinor: 1000, newMinor: 1200 }],
-        },
-      ],
-    })
+    face.update({ order: orderOf(lines), payment: stoppedForPrice('unopened') })
     await waitFor(() => expect(host.dismissed()).toBe(1))
     face.update({ payment: null })
     const popup = sheet.querySelector('[data-price-check]') as HTMLElement
     expect(popup.textContent).toContain('Mojito: €10.00 → €12.00')
+    // No card form was ever open, so nothing is said of a card.
+    expect(popup.querySelector('[data-slot="price.card"]')).toBeNull()
     fireEvent.click(within(popup).getByRole('button', { name: 'Send and pay €12.00' }))
     await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
     expect(host.of('order.send')[0]?.command.payFirst?.lines[0]?.seenUnitMinor).toBe(1200)
+  })
+
+  it.each([
+    ['opened', 'Nothing was taken from your card.'],
+    ['held', 'Nothing was taken from your card. Any amount your bank reserved will be released.'],
+  ] as const)('says in the popup what became of a card that was %s (#1479)', async (card, said) => {
+    const lines = [orderLine(mojito, 1, { mode: 'pay_first' as const })]
+    const host = payFirstHost({}, lines)
+    const face = drawFace(host)
+    const sheet = openBag()
+    face.update({ order: orderOf(lines), payment: stoppedForPrice(card) })
+    await waitFor(() => expect(host.dismissed()).toBe(1))
+    face.update({ payment: null })
+    expect(sheet.querySelector('[data-price-check] [data-slot="price.card"]')?.textContent).toBe(
+      said,
+    )
+  })
+
+  it('keeps the payment on screen until its card is let go and its lines are free (#1479)', async () => {
+    const line = orderLine(mojito, 1, { mode: 'pay_first' as const })
+    const host = payFirstHost({}, held())
+    const face = drawFace(host)
+    const sheet = openBag()
+    face.update({ payment: paymentOf({ mode: 'pay_first', state: 'cancelling', form: null }) })
+    expect(sheet.querySelector('[data-pay-screen="waiting"]')).not.toBeNull()
+    // The payment's answer comes first: the order read before it still holds the line.
+    face.update({ payment: stoppedForPrice('opened') })
+    expect(host.dismissed()).toBe(0)
+    expect(sheet.querySelector('[data-price-check]')).toBeNull()
+    face.update({ order: orderOf([line]) })
+    await waitFor(() => expect(host.dismissed()).toBe(1))
+    face.update({ payment: null })
+    expect(sheet.querySelector('[data-price-check]')).not.toBeNull()
+  })
+
+  it('asks nothing, and opens nothing, where no changed item is in the order any more (#1479)', async () => {
+    const host = payFirstHost({}, [orderLine(hummus)])
+    host.set({ payment: stoppedForPrice('held') })
+    drawFace(host)
+    await act(async () => {})
+    expect(screen.queryByRole('dialog', { name: 'Your bag' })).toBeNull()
+    expect(host.dismissed()).toBe(0)
+    const sheet = openBag()
+    expect(sheet.querySelector('[data-price-check]')).toBeNull()
+    expect(
+      within(sheet).getByText(
+        'A price has changed, so nothing was sent and nothing was charged. Check your order and send it again.',
+      ),
+    ).toBeTruthy()
+    expect(within(sheet).getByText('Any amount your bank reserved will be released.')).toBeTruthy()
+  })
+
+  it('names only the changed items still in the order (#1479)', async () => {
+    const lines = [orderLine(mojito, 1, { mode: 'pay_first' as const })]
+    const host = payFirstHost({}, lines)
+    host.set({
+      payment: stoppedForPrice('opened', [
+        { itemId: mojito.id, optionIds: [], oldMinor: 1000, newMinor: 1200 },
+        { itemId: hummus.id, optionIds: [], oldMinor: 700, newMinor: 750 },
+      ]),
+    })
+    const face = drawFace(host)
+    await waitFor(() => expect(host.dismissed()).toBe(1))
+    face.update({ payment: null })
+    const popup = document.querySelector('[data-price-check]') as HTMLElement
+    expect(popup.textContent).toContain('Mojito')
+    expect(popup.textContent).not.toContain('Hummus')
+  })
+
+  it('gives the tip back with the order, and the next payment carries it (#1479)', async () => {
+    const lines = [orderLine(mojito, 1, { mode: 'pay_first' as const })]
+    const host = payFirstHost({ tips: true }, lines)
+    const face = drawFace(host)
+    const sheet = openBag()
+    fireEvent.click(sheet.querySelectorAll('[data-slot="pay.tip.preset"]')[1] as Element)
+    fireEvent.click(sendButton(sheet))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
+    await act(async () => host.of('order.send')[0]?.answer())
+    face.update({ order: orderOf([]), payment: paymentOf({ mode: 'pay_first' }) })
+    face.update({
+      order: orderOf(lines),
+      payment: stoppedForPrice('opened', undefined, { tipMinor: 100 }),
+    })
+    await waitFor(() => expect(host.dismissed()).toBe(1))
+    face.update({ payment: null })
+    // 10 % of the new 12.00, not of the old price.
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Send and pay €13.20' }))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(2))
+    expect(host.of('order.send')[1]?.command.payFirst?.tipPercent).toBe(10)
+  })
+
+  it('gives the tip back as an amount after the page was loaded again (#1479)', async () => {
+    const lines = [orderLine(mojito, 1, { mode: 'pay_first' as const })]
+    const host = payFirstHost({ tips: true }, lines)
+    host.set({ payment: stoppedForPrice('opened', undefined, { tipMinor: 150 }) })
+    const face = drawFace(host)
+    await waitFor(() => expect(host.dismissed()).toBe(1))
+    face.update({ payment: null })
+    fireEvent.click(screen.getByRole('button', { name: 'Send and pay €13.50' }))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
+    expect(host.of('order.send')[0]?.command.payFirst?.tipMinor).toBe(150)
   })
 
   it('draws r_pay_first_unpaid for a pay-first sent order that reached the till, never as a failed bill payment', () => {

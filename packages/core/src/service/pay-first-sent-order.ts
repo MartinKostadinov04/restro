@@ -58,7 +58,7 @@ export async function movePayFirstSentOrder(
 }
 
 /**
- * Keeps on a waiting pay-first sent order the prices the POS gave (#1482), beside the ones its guest
+ * Keeps on a waiting pay-first sent order the prices read anew (#1482, #1479), beside the ones its guest
  * agreed to, so the phone can ask about old and new once the order is back in the bag. The order
  * itself ends with its payment. The caller holds its lock (`lockSentOrder`).
  */
@@ -66,6 +66,7 @@ export async function keepNewPrices(
   stx: ServiceTx,
   payment: PayFirstPayment,
   changes: readonly PriceChange[],
+  read: 'pos' | 'menu',
 ): Promise<void> {
   if (payment.sentOrderId === null) return
   const waiting = and(eq(sentOrders.id, payment.sentOrderId), eq(sentOrders.state, 'waiting'))
@@ -73,7 +74,11 @@ export async function keepNewPrices(
   if (sent === undefined) return
   await stx.tx
     .update(sentOrders)
-    .set({ lines: markNewPrices(sent.lines, changes), ...stx.provenance, updatedAt: sql`now()` })
+    .set({
+      lines: markNewPrices(sent.lines, changes, read),
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
     .where(waiting)
 }
 

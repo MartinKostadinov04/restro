@@ -61,6 +61,7 @@ import { runAssetVariants } from '../publish/variants'
 import { venueState } from '../publish/venue-state'
 import { withdrawDeletedVenues } from '../publish/withdraw-sweep'
 import { type RunReport, trackedRun } from '../sync/run'
+import { checkPaymentsAtOldPrices } from './price-while-paying'
 import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from './types'
 
 export interface PublishJobDeps {
@@ -412,6 +413,16 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
               throw error
             }
             const counters = { snapshot_version: result.snapshot.version }
+            // A price that is not the POS's, as of an option made in Restro, is new to guests from here
+            // on (D222, #1479).
+            await checkPaymentsAtOldPrices(
+              {
+                pool: context.pool,
+                log: context.log,
+                enqueue: (name, data, options) => context.queue.send(name, data, options),
+              },
+              { tenantId, venueId },
+            )
 
             // A person's publish (or approval) is the word to resume automatic publishing after a
             // rollback. The publish stands whatever happens here; a failure is said in the run.

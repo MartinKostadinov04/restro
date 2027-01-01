@@ -183,6 +183,7 @@ describe('the reason words of a sent order', () => {
     expect(reasonWordOf('staff_closed')).toEqual({ word: 'closed', unknown: false })
     expect(reasonWordOf('closing_hour')).toEqual({ word: 'hours', unknown: false })
     expect(reasonWordOf('pos_unreachable')).toEqual({ word: 'unreachable', unknown: false })
+    expect(reasonWordOf('price_changed')).toEqual({ word: 'price_changed', unknown: false })
   })
 
   it('words every refusal the POS can give as "refused it", except an item that ran out', () => {

@@ -12,6 +12,7 @@ import {
   type Locale,
   type Money,
   MoneyError,
+  minorToDecimal,
 } from '@restro/core'
 
 import type { Strings } from './strings'
@@ -70,6 +71,11 @@ export function parseMinor(text: string): number | null {
     if (error instanceof MoneyError) return null
     throw error
   }
+}
+
+/** An amount as a guest would type it ("2.5" is "2.50"): what `parseMinor` reads back. */
+export function typedMinor(minor: number): string {
+  return minorToDecimal(minor)
 }
 
 /** An option's price delta, "+3,00 €". A delta of zero shows nothing (R8), and so does none. */

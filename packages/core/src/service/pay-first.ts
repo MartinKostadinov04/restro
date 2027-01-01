@@ -498,12 +498,14 @@ export function paymentEntered() {
 }
 
 /**
- * `payment.prices_changed`: the POS charges another price than the guest saw, found before the order
- * went in (#1482, D222). Nothing is charged: a payment no hold was asked for ends here; a held one is
- * cancelled, and the worker lets the card go before the payment ends. Either way the order ends Not
- * sent with its lines back in the bag and the new prices kept on them, for the guest to answer.
- * Changes nothing once a hold was asked for and the payment is not queued yet, or once the order may
- * be on the POS: there the check after the entry decides.
+ * `payment.prices_changed`: an item costs another price than the guest saw, found before the order
+ * went in (D222): the POS said so itself (#1482), or Restro's newest reading of the menu did while the
+ * card form was open (#1479, `read: 'menu'`). Nothing is charged: a payment no hold was asked for
+ * ends here; one whose card form is open, or a held one waiting for its payment table, is cancelled,
+ * and the worker lets the card go before the payment ends. Either way the order ends Not sent with its
+ * lines back in the bag and the new prices kept on them, for the guest to answer.
+ * Changes nothing while the hold is being made, once the provider has it in hand (`held`), or once the
+ * order may be on the POS: there the check after the entry decides.
  */
 export function paymentPricesChanged() {
   return defineCommand({
@@ -511,6 +513,8 @@ export function paymentPricesChanged() {
       type: z.literal('payment.prices_changed'),
       paymentId,
       priceChanges: z.array(PriceChangeSchema).min(1).max(200),
+      /** Where the new prices were read: the POS, asked itself, or Restro's own copy of the menu. */
+      read: z.enum(['pos', 'menu']).default('pos'),
     }),
     origins: ['worker'],
     permission: null,
@@ -521,17 +525,19 @@ export function paymentPricesChanged() {
       const { payment } = locked
       if (payment.kind !== 'pay_first') return at(payment, payment.state, false)
       if (payment.state === 'priced' && !(await holdAsked(stx, payment.id))) {
-        await keepNewPrices(stx, payment, command.priceChanges)
+        await keepNewPrices(stx, payment, command.priceChanges, command.read)
         await release(stx, payment, PRICE_CHANGED_REASON)
         return at(payment, 'released', true)
       }
       if (
-        payment.state === 'queued' &&
-        payment.paymentTableId !== null &&
-        !(await enterAttempted(stx, payment.id))
+        payment.state === 'awaiting_guest' ||
+        (payment.state === 'queued' &&
+          payment.paymentTableId !== null &&
+          !(await enterAttempted(stx, payment.id)))
       ) {
-        await keepNewPrices(stx, payment, command.priceChanges)
-        await move(stx, locked, 'cancelling', { reason: PRICE_CHANGED_REASON })
+        await keepNewPrices(stx, payment, command.priceChanges, command.read)
+        // The card form closes with it: no phone is given its values again.
+        await move(stx, locked, 'cancelling', { reason: PRICE_CHANGED_REASON, formValues: null })
         return at(payment, 'cancelling', true)
       }
       return at(payment, payment.state, false)

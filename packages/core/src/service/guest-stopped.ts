@@ -90,7 +90,10 @@ const stopSays = (payment: StoppablePayment): boolean =>
   payment.state === 'unconfirmed'
 
 /** The cards the Log says were held at some point (null: the payment's own): the one proof of it. */
-async function heldOnce(reads: Reads, paymentId: string): Promise<ReadonlySet<string | null>> {
+export async function heldOnce(
+  reads: Reads,
+  paymentId: string,
+): Promise<ReadonlySet<string | null>> {
   const rows = await reads.tx
     .select({ kind: logEntries.kind, details: logEntries.details })
     .from(logEntries)

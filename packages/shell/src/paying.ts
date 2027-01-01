@@ -23,9 +23,9 @@ import {
 } from '@restro/core'
 
 import { viewMinor, viewSignedMinor } from './money'
-import { PAY_ENDS, type PayEnd } from './service-vocabulary'
+import { PAY_ENDS, type PayEnd, type PriceStopCard } from './service-vocabulary'
 import { ANSWER_LOST_CODE, OFFLINE_CODE } from './services'
-import type { PayingStrings, ServiceStrings } from './strings'
+import type { PayingStrings, ServiceStrings, Strings } from './strings'
 import { fallbackChain, pickText } from './text'
 
 export { PAY_ENDS, type PayEnd }
@@ -484,7 +484,7 @@ export type PayScreen =
   | { readonly kind: 'checking'; readonly stopped?: true }
   /**
    * Ended with nothing charged; `again` offers "Pay again". `cancelled` is the guest's own. `held`
-   * where a hold was made, which the bank may still show (#1290): `pendingText` says so.
+   * where a hold was made, which the bank may still show (#1290): `endHintText` says so.
    */
   | {
       readonly kind: 'ended'
@@ -501,6 +501,7 @@ const ENDS: Readonly<Record<string, { end: PayEnd; again: boolean }>> = {
   below_minimum: { end: 'below_minimum', again: false },
   enter_refused: { end: 'enter_refused', again: false },
   item_unavailable: { end: 'item_unavailable', again: false },
+  price_changed: { end: 'price_changed', again: false },
   bill_changed: { end: 'check_failed', again: true },
   check_failed: { end: 'check_failed', again: true },
   // D202: the card was refused before the close; the bill did not change. Another card may pay.
@@ -597,7 +598,12 @@ export function payScreen(payment: PaymentView): PayScreen {
         return { kind: 'ended', end: 'pay_first_unpaid', again: false }
       }
       const known = payment.reason === null ? undefined : ENDS[payment.reason]
-      return { kind: 'ended', end: known?.end ?? 'other', again: known?.again ?? false }
+      return {
+        kind: 'ended',
+        end: known?.end ?? 'other',
+        again: known?.again ?? false,
+        ...(payment.priceChanged?.card === 'held' ? { held: true as const } : {}),
+      }
     }
   }
 }
@@ -739,6 +745,28 @@ export function checkingText(
  */
 export function pendingText(words: PayingStrings, screen: { readonly held?: true }): string | null {
   return screen.held === true ? words.stopped.pending : null
+}
+
+/**
+ * The line under this phone's own ended payment, or null for none: `pendingText`, and for one a new
+ * price stopped after the card held the amount (#1479), that the bank lets it go.
+ */
+export function endHintText(
+  strings: Strings,
+  screen: { readonly end: PayEnd; readonly held?: true },
+): string | null {
+  if (screen.end !== 'price_changed') return pendingText(strings.services.paying, screen)
+  return screen.held === true ? strings.songs.mine.moneyNote.bankReleases : null
+}
+
+/**
+ * What the price popup says of the card (#1479), or null where no card form had been open: nothing
+ * was taken, and where the card held the amount, that the bank lets it go.
+ */
+export function priceStopCardText(strings: Strings, card: PriceStopCard | null): string | null {
+  if (card === null || card === 'unopened') return null
+  const { released } = strings.booking.prepayment
+  return card === 'held' ? `${released} ${strings.songs.mine.moneyNote.bankReleases}` : released
 }
 
 /**

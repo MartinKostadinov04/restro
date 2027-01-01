@@ -21,6 +21,7 @@
 import { addMinor, MoneyError, multiplyMinor, type NodeId, subtractMinor } from '@restro/core'
 
 import { viewMinor } from './money'
+import type { PriceStopCard } from './service-vocabulary'
 import {
   type OrderLine,
   type PaymentView,
@@ -357,11 +358,11 @@ export function learnPrices(
   return next
 }
 
-/** The code of an order, and of its payment, that ended because the POS gave a new price (#1482). */
+/** The code of an order, and of its payment, that ended because a price had changed (#1482). */
 export const PRICE_CHANGED_CODE = 'price_changed'
 
 /** True for a payment before ordering that was let go because a price had changed (#1482). */
-export function paymentEndedForPrice(payment: PaymentView | null | undefined): boolean {
+function paymentEndedForPrice(payment: PaymentView | null | undefined): boolean {
   return (
     payment?.mode === 'pay_first' &&
     payment.state === 'released' &&
@@ -369,21 +370,34 @@ export function paymentEndedForPrice(payment: PaymentView | null | undefined): b
   )
 }
 
+/** What a phone asks its guest once an order did not go in for a new price (D222). */
+export interface NewPricesQuestion {
+  /** The sent order it is about, or the payment: a question is asked once. */
+  readonly id: string
+  readonly changes: readonly PriceChangeView[]
+  /** How far the card of the order's payment had come; null for an order on the bill. */
+  readonly card: PriceStopCard | null
+}
+
 /**
- * The sent orders this phone asks its guest about (#1482, D222): they ended Not sent because the POS
- * gave a new price right before they went in. That is this phone's newest sent order, and the order
- * its payment was for, which no Send's answer names. An older one is over: the guest sent again.
+ * What this phone asks its guest about (#1482, #1479, D222): an order of theirs that ended Not sent
+ * because a price had changed. That is this phone's newest sent order, and the order its payment was
+ * for, which only the payment itself names: no other phone's order is ever asked about here. An older
+ * one is over: the guest sent again.
  */
 export function newPricesToAsk(
   sentOrders: readonly SentOrderView[] = [],
   payment: PaymentView | null = null,
-): readonly SentOrderView[] {
-  const ended = (sent: SentOrderView | undefined) =>
-    sent?.state === 'not_sent' && (sent.priceChanges ?? []).length > 0 ? [sent] : []
-  const paidFirst = paymentEndedForPrice(payment)
-    ? sentOrders.find((sent) => !sent.mine && ended(sent).length > 0)
-    : undefined
-  return [...ended(sentOrders.find((sent) => sent.mine)), ...ended(paidFirst)]
+): readonly NewPricesQuestion[] {
+  const newest = sentOrders.find((sent) => sent.mine)
+  const onBill = newest?.state === 'not_sent' ? (newest.priceChanges ?? []) : []
+  const paidFirst = paymentEndedForPrice(payment) ? payment?.priceChanged : undefined
+  return [
+    ...(newest === undefined || onBill.length === 0
+      ? []
+      : [{ id: newest.id, changes: onBill, card: null }]),
+    ...(payment === null || paidFirst === undefined ? [] : [{ id: payment.id, ...paidFirst }]),
+  ]
 }
 
 function resolveLine(

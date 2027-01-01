@@ -248,6 +248,15 @@ export const SHARE_ENDS = [
 /** One way a group payment ended before the bill was paid. */
 export type ShareEnd = (typeof SHARE_ENDS)[number]
 
+/**
+ * How far the card had come when a new price stopped a payment before ordering (#1479): no card form
+ * was open yet; one was; or the card held the amount, which was let go.
+ */
+export const PRICE_STOP_CARDS = ['unopened', 'opened', 'held'] as const
+
+/** One way the card of a payment stopped for a new price stood. */
+export type PriceStopCard = (typeof PRICE_STOP_CARDS)[number]
+
 /** How a payment ended with nothing charged (the words are `strings.services.paying.ended`). */
 export const PAY_ENDS = [
   'busy',
@@ -260,6 +269,8 @@ export const PAY_ENDS = [
   /** Pay-first (#113): the sent order could not be entered, or an item ran out. */
   'enter_refused',
   'item_unavailable',
+  /** Pay-first: an item's price changed before the order went in (#1482, #1479). */
+  'price_changed',
   /** Released after the pricing: below the venue's smallest card payment (words carry the amount). */
   'below_minimum',
   /** Pay-first: the sent order reached the till and the manager ended it "No receipt" (Martin 10-29). */
