@@ -80,3 +80,105 @@ describe('closing the bill of a card that paid', () => {
     expect(screen.queryByText(never)).toBeNull()
   })
 })
+
+const WORDS = {
+  en: {
+    button: 'Paid twice',
+    close:
+      'The card already paid €21.50. Close the bill of Table 12 in the POS and give the guests the receipt.',
+    check:
+      'Check in the POS first how the bill was paid. If the guests also paid another way, for example in cash, they paid twice: refund the card payment through Stripe.',
+    confirm:
+      'Refund the whole €21.50 to the card through Stripe. The printed receipt is for the other payment, so no storno is needed.',
+  },
+  bg: {
+    button: 'Платено е два пъти',
+    close: null,
+    check:
+      'Първо проверете в the POS как е платена сметката. Ако гостите са платили и по друг начин, например в брой, платили са два пъти: върнете плащането с карта през Stripe.',
+    confirm:
+      'Върнете цялата сума от 21,50 € по картата през Stripe. Отпечатаната бележка е за другото плащане, затова не е нужно сторно.',
+  },
+} as const
+/** Numbers are written with non-breaking spaces. */
+const plain = (text: string | null | undefined) => (text ?? '').replaceAll(/[\u00a0\u202f]/g, ' ')
+
+describe('a bill on the guests’ own table that was paid twice (D221)', () => {
+  const draw = (
+    locale: 'en' | 'bg',
+    money: Partial<NonNullable<ActionRow['money']>> = {},
+    over: Partial<ActionRowView> = {},
+  ) => {
+    const base = row(true)
+    return renderWithIntl(
+      <RunProvider>
+        <ul>
+          <ActionRowItem
+            row={{ ...base, money: { ...base.money, ...money } } as ActionRow}
+            view={{ ...view, provider: 'Stripe', ...over }}
+            primary={false}
+            ago="5 min ago"
+          />
+        </ul>
+      </RunProvider>,
+      { locale },
+    )
+  }
+  const nobody = { device: false, can: { ...view.can, answer: false, followUp: false } }
+
+  it.each(['en', 'bg'] as const)('asks it with the wording owner’s words (%s)', async (locale) => {
+    draw(locale)
+    expect(plain(screen.getByTestId('money-paid-twice-check').textContent)).toBe(
+      WORDS[locale].check,
+    )
+    await userEvent.click(screen.getByRole('button', { name: WORDS[locale].button }))
+    const dialog = await screen.findByRole('dialog')
+    expect(plain(dialog.textContent)).toContain(WORDS[locale].confirm)
+  })
+
+  it('keeps the other two answers, each with its own words', async () => {
+    draw('en')
+    expect(screen.getByRole('button', { name: 'Receipt printed' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: "I'll close it in the POS" }))
+    const dialog = await screen.findByRole('dialog')
+    expect(plain(dialog.textContent)).toContain(WORDS.en.close)
+    expect(dialog.textContent).not.toContain('storno')
+  })
+
+  it('tells a person who cannot answer to check too, with no button', () => {
+    draw('en', {}, nobody)
+    expect(screen.getByTestId('money-paid-twice-check')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Paid twice' })).toBeNull()
+  })
+
+  it.each([
+    ['on its payment table', { ownTable: undefined }],
+    ['charged in part', { toCollectMinor: 1_000 }],
+  ] as const)('is not offered for a bill %s', (_, money) => {
+    draw('en', money as never)
+    expect(screen.queryByTestId('money-paid-twice-check')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Paid twice' })).toBeNull()
+  })
+
+  it('once answered asks nothing, and says what is left to refund', () => {
+    draw('en', { question: null, paidTwice: true })
+    expect(screen.queryByRole('button', { name: 'Receipt printed' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Paid twice' })).toBeNull()
+    expect(plain(screen.getByTestId('money-paid-twice').textContent)).toContain(WORDS.en.confirm)
+  })
+
+  it('names no amount to refund where a tip is hidden from who reads it', () => {
+    for (const [money, over] of [
+      [{ question: null, paidTwice: true }, nobody],
+      [{ question: null, paidTwice: true, chargeMinor: 2_350 }, {}],
+    ] as const) {
+      const { unmount } = draw('en', money, over)
+      const text = plain(screen.getByTestId('money-paid-twice').textContent)
+      expect(text).toContain('paid twice, the receipt is for the other payment')
+      expect(text).toContain(WORDS.en.check)
+      expect(text).not.toContain('23.50')
+      expect(text).not.toContain('Refund the whole')
+      unmount()
+    }
+  })
+})

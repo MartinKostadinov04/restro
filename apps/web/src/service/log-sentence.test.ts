@@ -555,6 +555,16 @@ describe("the Log's sentences", () => {
     )
   })
 
+  it('words "Paid twice" (D221)', () => {
+    const answered = line('payment.answered', { paymentAnswer: 'paid_twice' })
+    expect(logSentence(answered, context('en', new Set()))).toBe(
+      'Payment for Table 7: paid twice, the receipt is for the other payment',
+    )
+    expect(logSentence(answered, context('bg', new Set()))).toContain(
+      'платено два пъти, бележката е за другото плащане',
+    )
+  })
+
   // D202: paid by card, the close not confirmed; the manager closes it in the venue's POS.
   it('words "I\'ll close it" with the venue\'s POS by name', () => {
     const answered = line('payment.answered', { paymentAnswer: 'close_on_till' })

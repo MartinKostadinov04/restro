@@ -1261,6 +1261,22 @@ describe('the money rows of "Needs you" (#115)', () => {
     expect(money).toMatchObject({ variant: 'question', question: 'paid' })
   })
 
+  it('asks nothing more about a bill answered "Paid twice" (D221)', () => {
+    const details = { question: 'paid', ownTable: true }
+    const v = view(
+      tonight({
+        alerts: [
+          payAlert('al_own', 'payment_unconfirmed', details),
+          payAlert('al_twice', 'payment_unconfirmed', { ...details, paidTwice: true }),
+        ],
+      }),
+    )
+    const money = (id: string) => v.rows.find((row) => row.id === id)?.money
+    expect(money('al_own')).toMatchObject({ question: 'paid', ownTable: true })
+    expect(money('al_own')).not.toHaveProperty('paidTwice')
+    expect(money('al_twice')).toMatchObject({ question: null, paidTwice: true })
+  })
+
   it("names the hold's end in the venue's zone and a question from an earlier night", () => {
     const v = view(
       tonight({
