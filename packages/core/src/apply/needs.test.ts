@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { PERMISSION_LIST, type VenueKey } from '../access'
 import { NODE_STATUSES, NODE_TYPES, type NodeType } from '../node-types'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
-import { type MenuChange, needsOf, styleNeeds } from './needs'
+import { itemFieldKeys, type MenuChange, needsOf, styleNeeds } from './needs'
 
 const MAIN = 'bg_BG'
 const edit = (change: MenuChange) => needsOf('edit', change, MAIN)
@@ -285,5 +285,15 @@ describe('what belongs to no item', () => {
     for (const purpose of ['fill', 'fill_undo', 'copy'] as const) {
       expect(styleNeeds(purpose, true)).toBeNull()
     }
+  })
+})
+
+describe('what a screen asks before it opens a box', () => {
+  it('answers from the same table as the write', () => {
+    expect(itemFieldKeys('price', MAIN)).toEqual(['menu.item_price'])
+    expect(itemFieldKeys('name', MAIN, 'en_US')).toEqual(['menu.item_translate'])
+    expect(itemFieldKeys('description', MAIN)).toEqual(['menu.item_text'])
+    expect(itemFieldKeys('order_mode', MAIN)).toEqual(['menu.item_options'])
+    expect(itemFieldKeys('constructor', MAIN)).toEqual([])
   })
 })

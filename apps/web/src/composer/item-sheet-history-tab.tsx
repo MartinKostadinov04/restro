@@ -27,7 +27,7 @@ export interface ItemSheetHistoryTabProps {
   /** Changes with every saved change: the history reloads from the first page. */
   revision: number
   /** For tests: replaces the server action. */
-  load?: (venueId: string, itemId: string, before?: number) => Promise<HistoryPage>
+  load?: (venueId: string, itemId: string, before?: number) => Promise<HistoryPage | null>
 }
 
 const ICON = {
@@ -169,11 +169,15 @@ function EntryLine({ entry, last }: { entry: HistoryEntry; last: boolean }) {
   )
 }
 
+/** The server's read, as the tab asks for it. */
+const readHistory = (venueId: string, itemId: string, before?: number) =>
+  loadItemHistoryAction({ target: venueId, itemId, ...(before === undefined ? {} : { before }) })
+
 export function ItemSheetHistoryTab({
   venueId,
   itemId,
   revision,
-  load = loadItemHistoryAction,
+  load = readHistory,
 }: ItemSheetHistoryTabProps) {
   const t = useTranslations('itemSheet.history')
   const [entries, setEntries] = useState<readonly HistoryEntry[]>([])
@@ -189,8 +193,8 @@ export function ItemSheetHistoryTab({
     load(venueId, itemId)
       .then((page) => {
         if (cancelled) return
-        setEntries(page.entries)
-        setNextBefore(page.nextBefore)
+        setEntries(page?.entries ?? [])
+        setNextBefore(page?.nextBefore ?? null)
         setStatus('ready')
       })
       .catch(() => {
@@ -206,8 +210,8 @@ export function ItemSheetHistoryTab({
     setMore(true)
     try {
       const page = await load(venueId, itemId, nextBefore)
-      setEntries((current) => [...current, ...page.entries])
-      setNextBefore(page.nextBefore)
+      setEntries((current) => [...current, ...(page?.entries ?? [])])
+      setNextBefore(page?.nextBefore ?? null)
     } catch {
       setStatus('error')
     } finally {

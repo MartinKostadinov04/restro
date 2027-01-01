@@ -489,14 +489,20 @@ export const ATTACKS: readonly Attack[] = [
     action: 'loadItemSheetAction',
     call: (v) => {
       const x = v.venues[0]
-      return sheet.loadItemSheetAction({ venueId: x.id, menuId: x.menu }, x.item)
+      return sheet.loadItemSheetAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: x.item,
+      })
     },
   },
   {
     action: 'loadItemHistoryAction',
     call: (v) => {
       const x = v.venues[0]
-      return sheet.loadItemHistoryAction({ venueId: x.id, menuId: x.menu }, x.item)
+      return sheet.loadItemHistoryAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: x.item,
+      })
     },
   },
   {
@@ -2462,14 +2468,20 @@ export const MIXED: readonly Attack[] = [
     action: 'loadItemSheetAction',
     call: (v, a) => {
       const m = a.venues[0]
-      return sheet.loadItemSheetAction({ venueId: m.id, menuId: m.menu }, v.venues[0].item)
+      return sheet.loadItemSheetAction({
+        target: { venueId: m.id, menuId: m.menu },
+        itemId: v.venues[0].item,
+      })
     },
   },
   {
     action: 'loadItemHistoryAction',
     call: (v, a) => {
       const m = a.venues[0]
-      return sheet.loadItemHistoryAction({ venueId: m.id, menuId: m.menu }, v.venues[0].item)
+      return sheet.loadItemHistoryAction({
+        target: { venueId: m.id, menuId: m.menu },
+        itemId: v.venues[0].item,
+      })
     },
   },
   {

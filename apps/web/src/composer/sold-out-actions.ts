@@ -1,9 +1,8 @@
 'use server'
 
 // The composer's sold-out writes (brief S3-08, D46). A thin server action over
-// `server/sold-out/service.ts`, in the shape of ./tag-actions.ts: it checks who is asking
-// (`requireTenant`: the tenant is the person's organisation, never the request's), that the venue
-// is theirs and that they may mark items sold out here, parses its input with Zod and calls the
+// `server/sold-out/service.ts`, made with `action()`: it asks for `menu.item_sold_out` at the venue,
+// checks that the venue is theirs and calls the
 // Studio's mark (`server/sold-out/studio.ts`), which writes the tap's one Log entry through
 // applyService, then the change through apply() (rule 1), and queues the job that remakes
 // `live.json`.
@@ -12,18 +11,16 @@
 import { idSchema } from '@restro/core'
 import { itemsOfVenue } from '@restro/core/apply'
 import { z } from 'zod'
+import { action } from '@/server/action'
 import { getPool } from '@/server/db'
 import { enqueueJob } from '@/server/jobs'
-import { logError } from '@/server/log'
 import { personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
-import { requireTenant } from '@/server/session'
 import { markSoldOutInStudio } from '@/server/sold-out/studio'
-import { onSharedDevice } from '@/server/staff/shared-device'
 import { marksSoldOutInStudio, venuePersonOf } from '@/server/venue-viewer'
 import { getVenue } from '@/server/venues'
 
-import type { ActionResult } from './action-result'
+import { type ActionResult, refused } from './action-result'
 
 const SetSoldOutInput = z.strictObject({
   venueId: idSchema('vn'),
@@ -31,19 +28,26 @@ const SetSoldOutInput = z.strictObject({
   soldOut: z.boolean(),
 })
 
-/** Marks items sold out tonight, or takes the mark off again (`marksSoldOutInStudio`). */
-export async function setItemsSoldOutAction(input: unknown): Promise<ActionResult> {
-  const parsed = SetSoldOutInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId, itemIds, soldOut } = parsed.data
-  try {
-    const tenant = await requireTenant()
-    const { organization, user, sessionId } = tenant
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
-    }
+/**
+ * Marks items sold out tonight, or takes the mark off again: whoever holds the permission and opens
+ * the venue's Studio, which a shared tablet never does.
+ */
+export const setItemsSoldOutAction = action(
+  {
+    permission: 'menu.item_sold_out',
+    input: SetSoldOutInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_sold_out_failed',
+  },
+  async ({ input, person }): Promise<ActionResult> => {
+    const { organization, user, sessionId } = person
+    const { venueId, itemIds, soldOut } = input
     const venue = await getVenue(organization.id, venueId)
     if (!venue) return { ok: false, error: 'not_found' }
+    if (!(await marksSoldOutInStudio(venuePersonOf(person), venue))) {
+      return { ok: false, error: 'not_allowed' }
+    }
     // The tenant's rows are all the database hides: another venue's item is refused here (RR-72).
     const ours = await itemsOfVenue(getPool(), organization.id, venue.id, itemIds)
     if (itemIds.some((id) => !ours.has(id))) return { ok: false, error: 'not_found' }
@@ -56,7 +60,7 @@ export async function setItemsSoldOutAction(input: unknown): Promise<ActionResul
         userId: user.id,
         account: actor,
         sessionId,
-        canMark: await marksSoldOutInStudio(venuePersonOf(tenant), venue),
+        canMark: true,
       },
       { enqueue: enqueueJob },
       { itemIds, soldOut },
@@ -64,10 +68,5 @@ export async function setItemsSoldOutAction(input: unknown): Promise<ActionResul
     if (!result.ok) return result
     revalidateVenueScreens(venue.id)
     return result.liveQueued ? { ok: true } : { ok: true, warning: 'live_not_queued' }
-  } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
-    logError('composer_sold_out_failed', error)
-    return { ok: false, error: 'failed' }
-  }
-}
+  },
+)

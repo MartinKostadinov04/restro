@@ -32,7 +32,7 @@ export function SelectionBar() {
   const {
     view,
     selection,
-    canEdit,
+    can,
     selected,
     moveSelectedTo,
     setPaymentMode,
@@ -40,7 +40,8 @@ export function SelectionBar() {
     clearSelection,
   } = useComposer()
   const items = [...selected].filter((id) => view.items[id] !== undefined)
-  if (!canEdit || items.length === 0) return null
+  const places = can('menu.item_place')
+  if ((!places && !can('menu.item_pay_rule')) || items.length === 0) return null
   const from = selection === UNSORTED_KEY ? null : selection
   // The places "Move to…" on one item lists, without the section these items are in.
   const targets = listedSections(view).filter(({ id }) => id !== from)
@@ -56,46 +57,48 @@ export function SelectionBar() {
         {t('count', { count: items.length })}
       </span>
 
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            type="button"
-            size="sm"
-            disabled={targets.length === 0 && from === null}
-            data-testid="move-selected"
-          >
-            {composer('actions.moveTo')}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="center"
-          side="top"
-          className="max-h-80 min-w-52 overflow-y-auto"
-        >
-          {targets.map(({ id, depth }) => (
-            <DropdownMenuItem
-              key={id}
-              className="phone:min-h-11"
-              onSelect={() => moveSelectedTo(id)}
-              data-testid="move-target"
+      {places ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              size="sm"
+              disabled={targets.length === 0 && from === null}
+              data-testid="move-selected"
             >
-              <span style={{ paddingInlineStart: `${Math.max(0, depth - 1) * 0.75}rem` }}>
-                {sectionTitle(view, id, composer('untitledSection'))}
-              </span>
-            </DropdownMenuItem>
-          ))}
-          {from === null ? null : (
-            <>
-              {targets.length > 0 ? <DropdownMenuSeparator /> : null}
-              <DropdownMenuItem className="phone:min-h-11" onSelect={() => moveSelectedTo(null)}>
-                {composer('actions.removeFromSection')}
+              {composer('actions.moveTo')}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="center"
+            side="top"
+            className="max-h-80 min-w-52 overflow-y-auto"
+          >
+            {targets.map(({ id, depth }) => (
+              <DropdownMenuItem
+                key={id}
+                className="phone:min-h-11"
+                onSelect={() => moveSelectedTo(id)}
+                data-testid="move-target"
+              >
+                <span style={{ paddingInlineStart: `${Math.max(0, depth - 1) * 0.75}rem` }}>
+                  {sectionTitle(view, id, composer('untitledSection'))}
+                </span>
               </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+            ))}
+            {from === null ? null : (
+              <>
+                {targets.length > 0 ? <DropdownMenuSeparator /> : null}
+                <DropdownMenuItem className="phone:min-h-11" onSelect={() => moveSelectedTo(null)}>
+                  {composer('actions.removeFromSection')}
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
 
-      {payFirstDefault === null ? null : (
+      {payFirstDefault === null || !can('menu.item_pay_rule') ? null : (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button type="button" size="sm" variant="outline" data-testid="payment-mode">

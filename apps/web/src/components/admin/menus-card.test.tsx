@@ -3,11 +3,11 @@
 // into the composer, rename, move, "Set live" that publishes after a confirmation, and for a
 // hand-made venue add, delete (never the live one), import and the bin; a POS venue has none of
 // the three.
-import { screen, waitFor, within } from '@testing-library/react'
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-
+import type { MenuKey } from '@/lib/held'
 import { renderWithIntl } from '@/test-utils'
 import { composerMenuHref, type MenuRow, MenusCard } from './menus-card'
 
@@ -50,6 +50,7 @@ function render(
   options: {
     hasTill?: boolean
     canManage?: boolean
+    held?: readonly (MenuKey | 'publish.now')[]
     menus?: readonly MenuRow[]
     deleted?: readonly MenuRow[]
     locale?: 'bg'
@@ -61,7 +62,18 @@ function render(
       venueName="Demo Club"
       hasTill={options.hasTill ?? false}
       source={options.hasTill ? 'test POS' : ''}
-      canManage={options.canManage ?? true}
+      held={
+        options.held ??
+        ((options.canManage ?? true)
+          ? [
+              'menu.menu_edit',
+              'menu.menu_delete',
+              'menu.menu_live',
+              'menu.menu_copy',
+              'publish.now',
+            ]
+          : [])
+      }
       menus={options.menus ?? [MAIN, BRUNCH, LATE]}
       deleted={options.deleted ?? [OLD]}
       binDays={30}
@@ -89,6 +101,17 @@ describe('the Menus card', () => {
       composerMenuHref(VENUE, 'nd_brunch'),
     )
     expect(composerMenuHref(VENUE, 'nd_brunch')).toBe(`/venues/${VENUE}/studio?menu=nd_brunch`)
+  })
+
+  it('offers "Make live" only to somebody who may also publish: core asks both', () => {
+    render({ held: ['menu.menu_live'] })
+    expect(screen.queryByTestId('menu-set-live')).toBeNull()
+    cleanup()
+    render({ held: ['publish.now'] })
+    expect(screen.queryByTestId('menu-set-live')).toBeNull()
+    cleanup()
+    render({ held: ['menu.menu_live', 'publish.now'] })
+    expect(screen.getAllByTestId('menu-set-live')).toHaveLength(2)
   })
 
   it('renames a menu in place: the pencil opens the field, Enter saves', async () => {
@@ -330,6 +353,15 @@ describe('the Menus card', () => {
     expect(screen.queryByTestId('menu-more')).toBeNull()
     // The composer stays one click away.
     expect(within(row(0)).getByTestId('menu-open')).toBeTruthy()
+  })
+
+  it('shows a person who may only set the live menu that one button (D212)', () => {
+    render({ held: ['menu.menu_live', 'publish.now'] })
+    expect(within(row(1)).getByTestId('menu-set-live')).toBeTruthy()
+    expect(screen.queryByTestId('menu-rename')).toBeNull()
+    expect(screen.queryByTestId('menu-add')).toBeNull()
+    expect(screen.queryByTestId('menu-delete')).toBeNull()
+    expect(screen.queryByTestId('menu-handle')).toBeNull()
   })
 
   it('speaks Bulgarian', () => {

@@ -53,6 +53,7 @@ import { parseMoneyInput } from '@/fields/money-input'
 import { TillLabelProvider } from '@/fields/till-label'
 import { refreshIfReachable } from '@/hooks/use-timed-refresh'
 import { isAdminLocale, toDataLocale } from '@/i18n/locales'
+import { canOf, type MenuKey, SHEET_KEYS, STRUCTURE_KEYS } from '@/lib/held'
 import { cn } from '@/lib/utils'
 import type { ActionResult } from './action-result'
 import {
@@ -88,6 +89,7 @@ import {
   resolvePointerDrop,
   UNSORTED_KEY,
 } from './dnd'
+import { FieldMayContext, fieldMayOf } from './field-may'
 import { ItemPane } from './item-pane'
 import { ComposerItemSheet } from './item-panel-now'
 import {
@@ -153,16 +155,10 @@ interface ComposerProps {
   readonly shownLocales: readonly Locale[]
   /** The venue's currency: the price of a new item is in it. */
   readonly currency: Currency
-  /** The person may change the menu (owner or admin, RR-70); without it Studio is read-only. */
-  readonly canEdit: boolean
-  /** The person may mark items sold out tonight (owner or admin, D46). */
-  readonly canMarkSoldOut: boolean
-  /** The person may create items by hand (owner or admin, CF-01). */
-  readonly canCreateItem: boolean
+  /** The menu permissions the person holds at the venue (D212); each control asks its own. */
+  readonly held: readonly MenuKey[]
   /** The venue has a till: its items come from the till only, none are made by hand (D66). */
   readonly hasTill: boolean
-  /** The person may delete sections of the venue's own and items made by hand (owner or admin). */
-  readonly canDelete: boolean
   /** The venue's item default where pay first can take effect (D122 §8); null = no such row. */
   readonly payFirstDefault: PaymentMode | null
 }
@@ -188,14 +184,15 @@ export function Composer({
   enabledLocales,
   shownLocales,
   currency,
-  canEdit,
-  canMarkSoldOut,
-  canCreateItem,
+  held,
   hasTill,
-  canDelete,
   payFirstDefault,
 }: ComposerProps) {
   const t = useTranslations('composer')
+  const can = useMemo(() => canOf(held), [held])
+  // A new item or section is refused whole when it carries a name its maker may not write.
+  const namedLocales = can('menu.item_translate') ? enabledLocales : [defaultLocale]
+  const changesSomething = STRUCTURE_KEYS.some(can)
   const itemPanel = useTranslations('itemSheet.panel')
   const owner = useTranslations('ownerSettings')
   const modes = useTranslations('options.payment_mode')
@@ -290,7 +287,7 @@ export function Composer({
     setRequested(at)
     if (!names) {
       setNarrow({ at, kind: `translation:${language}` })
-    } else if (canEdit && at !== null && at !== UNSORTED_KEY) {
+    } else if (can('menu.section_name') && at !== null && at !== UNSORTED_KEY) {
       setNamingIn(language)
       setNaming(at)
     }
@@ -701,7 +698,7 @@ export function Composer({
   }
 
   // Items made by hand are for venues without a till, and for owners and admins.
-  const mayCreateItem = canEdit && canCreateItem && !hasTill
+  const mayCreateItem = can('menu.item_add') && !hasTill
 
   /**
    * Creates an item by hand at the end of a section (or in Unsorted), then opens its sheet so the
@@ -1010,7 +1007,7 @@ export function Composer({
     },
 
     setSoldOut: (itemIds, soldOut) => {
-      if (!canMarkSoldOut) return
+      if (!can('menu.item_sold_out')) return
       // An item the till has off sale is not ours to touch (rule 5): nothing to mark or clear.
       const ids = itemIds.filter(
         (id) => view.items[id] !== undefined && view.items[id]?.offSale === null,
@@ -1240,11 +1237,9 @@ export function Composer({
           narrowed: narrow !== null && narrow.at === selection ? narrow.kind : null,
           languages,
           shownLanguages: shownLocales,
-          canEdit,
-          canMarkSoldOut,
+          can,
           canCreateItem: mayCreateItem,
           hasTill,
-          canDelete: canEdit && canDelete,
           payFirstDefault,
           renaming,
         }}
@@ -1266,8 +1261,8 @@ export function Composer({
             )}
             data-testid="composer"
           >
-            {canEdit ? null : (
-              // Why a member sees no edit control (RR-70): said once, not on every row.
+            {changesSomething ? null : (
+              // Why there is no edit control (RR-70): said once, not on every row.
               <p
                 className="text-sm text-muted-foreground lg:col-span-2"
                 data-testid="composer-read-only"
@@ -1278,7 +1273,7 @@ export function Composer({
             <aside className="grid min-w-0 content-start gap-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-muted-foreground">{t('sections')}</h2>
-                {canEdit ? (
+                {can('menu.section_add') ? (
                   <Button
                     type="button"
                     variant="outline"
@@ -1378,30 +1373,33 @@ export function Composer({
           />
         ) : null}
         {openItemId ? (
-          <ComposerItemSheet
-            key={openItemId}
-            itemId={openItemId}
-            menuId={menuId}
-            readOnly={!canEdit}
-            tags={sheetTags}
-            onCreateTag={createSheetTag}
-            onSaved={() => void refreshIfReachable(router.refresh)}
-            onOpenChange={(open) => {
-              if (open) return
-              showItem(null)
-              // The sheet saves through its own actions; reload the composer's view so names,
-              // badges and issue counts match what was saved. With no connection the screen stays.
-              void refreshIfReachable(router.refresh)
-            }}
-          />
+          <FieldMayContext value={fieldMayOf(can, defaultLocale)}>
+            <ComposerItemSheet
+              key={openItemId}
+              itemId={openItemId}
+              menuId={menuId}
+              readOnly={!SHEET_KEYS.some(can)}
+              tags={sheetTags}
+              {...(can('menu.tags_edit') ? { onCreateTag: createSheetTag } : {})}
+              onSaved={() => void refreshIfReachable(router.refresh)}
+              onOpenChange={(open) => {
+                if (open) return
+                showItem(null)
+                // The sheet saves through its own actions; reload the composer's view so names,
+                // badges and issue counts match what was saved. With no connection the screen stays.
+                void refreshIfReachable(router.refresh)
+              }}
+            />
+          </FieldMayContext>
         ) : null}
 
         <NewItemDialog
           open={itemDialog.open}
           onOpenChange={(open) => setItemDialog((current) => ({ ...current, open }))}
           defaultLocale={defaultLocale}
-          enabledLocales={enabledLocales}
+          enabledLocales={namedLocales}
           currency={currency}
+          withPrice={can('menu.item_price')}
           sectionLabel={
             itemDialog.sectionId === null
               ? t('unsorted')
@@ -1415,7 +1413,7 @@ export function Composer({
           onOpenChange={(open) => setDialog((current) => ({ ...current, open }))}
           view={view}
           defaultLocale={defaultLocale}
-          enabledLocales={enabledLocales}
+          enabledLocales={namedLocales}
           initialParentId={dialog.parentId}
           onCreate={({ parentId, title }) => createSection(parentId, title)}
         />

@@ -41,8 +41,7 @@ export function ItemRow({
   const {
     view,
     locale,
-    canEdit,
-    canMarkSoldOut,
+    can,
     openItem,
     toggleItemHidden,
     setSoldOut,
@@ -75,6 +74,9 @@ export function ItemRow({
   }, [soldOut])
   const item = view.items[itemId]
   if (!item) return null
+  const places = can('menu.item_place')
+  // Ticking leads only to bulk changes: moving and the payment mode.
+  const ticks = places || can('menu.item_pay_rule')
   const name = itemName(view, itemId, t('unnamedItem'))
   const shownSwitch = itemSwitch(item)
   const reason = folded ? null : shownSwitch.reason
@@ -84,7 +86,7 @@ export function ItemRow({
     ? formatMoney(item.price.amount_minor, item.price.currency, locale)
     : t('noPrice')
   // Items made by hand are renamed in place (D89); a till's item is named in its sheet.
-  const renamable = canEdit && !hasTill && item.origin === 'owned'
+  const renamable = can('menu.item_name') && !hasTill && item.origin === 'owned'
   const editing = renamable && renaming?.kind === 'item' && renaming.id === itemId
 
   const reasonLine = reason ? (
@@ -99,7 +101,7 @@ export function ItemRow({
       <span id={reasonId} className="min-w-0">
         {reasonText(reason, item)}
       </span>
-      {reason.kind === 'soldOut' && canMarkSoldOut ? (
+      {reason.kind === 'soldOut' && can('menu.item_sold_out') ? (
         <Button
           type="button"
           variant="outline"
@@ -120,11 +122,11 @@ export function ItemRow({
 
   return (
     // Reordering a narrowed list would compute its places from a partial list: off while narrowed.
-    // A member changes nothing (RR-70): no drag at all.
+    // No drag without `menu.item_place`.
     <Draggable
       draggableId={`item:${itemId}`}
       index={index}
-      isDragDisabled={!canEdit || folded || narrowed !== null}
+      isDragDisabled={!places || folded || narrowed !== null}
     >
       {(drag, snapshot) => (
         <li
@@ -142,7 +144,7 @@ export function ItemRow({
           )}
         >
           {/* Ticking leads only to bulk changes, and dragging is a change: neither for a member. */}
-          {canEdit ? (
+          {ticks ? (
             <>
               {/* Shown on hover and focus (always on a touch screen, and once something is ticked). */}
               {/* A native checkbox takes no pseudo-element, so on a phone its label is the 44 px target (D123). */}
@@ -161,7 +163,7 @@ export function ItemRow({
                   )}
                 />
               </label>
-              {folded ? null : (
+              {folded || !places ? null : (
                 // A div, not a button: the library does not start a drag from an interactive element.
                 // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the handle props add role="button" and tabIndex
                 <div
@@ -257,7 +259,7 @@ export function ItemRow({
           <Switch
             className="shrink-0"
             checked={shownSwitch.on}
-            disabled={!canEdit || shownSwitch.blocked}
+            disabled={!can('menu.item_hide') || shownSwitch.blocked}
             onCheckedChange={() => toggleItemHidden(itemId)}
             aria-label={t('visibility.toggleItem', { name })}
             aria-describedby={reason ? reasonId : undefined}

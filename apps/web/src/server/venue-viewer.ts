@@ -6,12 +6,18 @@
 // (`factsOfSignIn`): an owner or admin of the organisation opens every venue's screens, and so does
 // Restro's team (D211). Anyone else opens what their roles at the venue hold (`venueRoleIn`), and
 // nothing without one. A write is checked again by its own command.
-import { readModules, type VenueScreen } from '@restro/core'
-import { type ActorFacts, holdsAtVenue, readSongAccess, venueRoleIn } from '@restro/core/service'
+import { PICTURE_KEYS, readModules, type VenueKey, type VenueScreen } from '@restro/core'
+import {
+  type ActorFacts,
+  accountHolds,
+  holdsAtVenue,
+  readSongAccess,
+  venueRoleIn,
+} from '@restro/core/service'
 
 import { getPool } from './db'
 import { reservationsOffered } from './reservations/load'
-import { canManageIntegration, canMarkSoldOut } from './roles'
+import { canManageIntegration } from './roles'
 import { isRestroTeam, signedInActor } from './staff/acting'
 import { factsOfSignIn, tabletOfSignIn } from './staff/facts'
 import {
@@ -90,6 +96,23 @@ async function songsOf(person: VenuePerson, venueId: string, moduleOn: boolean):
   return read.ok
 }
 
+/** The person holds `key` at the venue by a role there, or is of Restro's team (D211). */
+export async function holdsOrIsTeam(
+  person: VenuePerson,
+  venueId: string,
+  key: VenueKey,
+): Promise<boolean> {
+  return (await isRestroTeam(person)) || holdsAtVenue(await factsOfSignIn(person), venueId, key)
+}
+
+/**
+ * True when the person's account holds, somewhere, a permission that uses pictures. The account and
+ * not a shared tablet, which the upload refuses next in its own words.
+ */
+export async function mayStorePictures(person: VenuePerson): Promise<boolean> {
+  return (await isRestroTeam(person)) || accountHolds(await factsOfSignIn(person), PICTURE_KEYS)
+}
+
 /**
  * The viewer's facts at `venue`. A fact left out of `read` is not asked and comes back false, so
  * such a viewer answers only for the screens that do not use it (`screenFactsOf`).
@@ -102,18 +125,20 @@ async function viewerReading(
   read: { readonly reservations: () => boolean | Promise<boolean>; readonly songs: boolean },
 ): Promise<VenueViewer> {
   const modules = readModules(venue.settings)
-  const [role, reservations, songs] = await Promise.all([
+  const [role, menu, reservations, songs] = await Promise.all([
     // A shared device is its own venue's and no other's (D122 §7), whoever's account it is. It holds
     // Staff's rights there (core's `resolveGrants`), so it is never a DJ's alone.
     deviceVenueId !== null
       ? { venueRole: deviceVenueId === venue.id, staffOnly: false, songsOnly: false }
       : venueRoleOf(person, venue.id, everyVenue),
+    deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'menu.see'),
     read.reservations(),
     songsOf(person, venue.id, read.songs && modules.song_requests),
   ])
   return {
     sharedDevice: deviceVenueId !== null,
     ...role,
+    menu,
     reservations,
     songs,
     modules,
@@ -207,17 +232,17 @@ export async function mayOpenVenueScreen(
 }
 
 /**
- * True when the signed-in person marks items sold out from the Studio of `venue`: an owner or admin,
- * and since the roles moved (D212) whoever opens the Studio there and may mark from Tonight, a
- * manager say. The command checks the permission again.
+ * True when the signed-in person marks items sold out from the Studio of `venue`: they hold
+ * `menu.item_sold_out` there and open the Studio. The command checks the permission again.
  */
 export async function marksSoldOutInStudio(
   person: VenuePerson,
   venue: { readonly id: string; readonly settings?: unknown },
 ): Promise<boolean> {
-  if (canMarkSoldOut(person.role)) return true
-  if (!holdsAtVenue(await factsOfSignIn(person), venue.id, 'menu.item_sold_out')) return false
-  return opensScreenAt(person, venue, 'studio')
+  return (
+    (await holdsOrIsTeam(person, venue.id, 'menu.item_sold_out')) &&
+    opensScreenAt(person, venue, 'studio')
+  )
 }
 
 /**

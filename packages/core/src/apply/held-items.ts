@@ -7,8 +7,8 @@
 // the actor `system`. A person's hide carries their own `user:<id>`. The composer reads the
 // marker with `loadHeldNewItemIds`; the sync writes it with `heldNewItemOps`.
 
-import { type DbPool, fieldValues, withTenant } from '@restro/db'
-import { and, eq, sql } from 'drizzle-orm'
+import { type DbPool, events, fieldValues, withTenant } from '@restro/db'
+import { and, desc, eq, sql } from 'drizzle-orm'
 
 import type { Actor, ChangeSetOp } from '../change-set'
 import type { NodeId } from '../ids'
@@ -48,4 +48,37 @@ export async function loadHeldNewItemIds(pool: DbPool, tenantId: string): Promis
       ),
   )
   return rows.map((row) => row.nodeId as NodeId)
+}
+
+/**
+ * True when the last change of the item's own hide was `actor` showing an item the sync held: what
+ * the Undo of that show takes back, and the one hide a person may record as held again.
+ */
+export async function showedHeldNew(
+  pool: DbPool,
+  tenantId: string,
+  itemId: NodeId,
+  actor: Actor,
+): Promise<boolean> {
+  const [last, before] = await withTenant(pool, tenantId, (tx) =>
+    tx
+      .select({ actor: events.actor, op: events.op })
+      .from(events)
+      .where(
+        and(
+          eq(events.nodeId, itemId),
+          eq(events.fieldKey, 'visible'),
+          eq(events.layer, 'manual'),
+          eq(events.scope, 'master'),
+        ),
+      )
+      .orderBy(desc(events.seq))
+      .limit(2),
+  )
+  return (
+    last?.op === 'clearField' &&
+    last.actor === actor &&
+    before?.op === 'setField' &&
+    before.actor === HELD_NEW_ACTOR
+  )
 }

@@ -201,7 +201,7 @@
     "loadError": "The item could not be loaded. Close the sheet and try again.",
     "errors": {
       "not_found": "This item or field could not be found.",
-      "not_allowed": "Only an owner or admin can change the menu.",
+      "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
       "read_only": "This value cannot be changed here.",
       "locked": "{source} owns this value. Change it in {source}.",
       "nothing_to_revert": "There is nothing to revert.",
@@ -247,7 +247,7 @@
         "offSaleOtherNote": "Another setting has taken this off sale. This page cannot put it back on sale."
       },
       "conflict": "{source} and this venue disagree. Choose the right value.",
-      "conflictReadOnly": "{source} and this venue disagree. An owner or admin chooses the right value.",
+      "conflictReadOnly": "{source} and this venue disagree. Someone whose role includes changing this chooses the right value.",
       "staleHint": "{source} now says something else:",
       "tillValueHint": "{source}'s value:",
       "keep": "Keep mine",
@@ -737,7 +737,7 @@
     "unsortedHintReadOnly": "Items that are in no section yet.",
     "itemCount": "{count, plural, one {# item} other {# items}}",
     "chooseSection": "Choose a section",
-    "readOnly": "You can look at the menu here. Only an owner or admin can change it.",
+    "readOnly": "You can look at the menu here. Your role doesn't include changing it.",
     "untitledSection": "Section without a title",
     "unnamedItem": "Item without a name",
     "noPrice": "No price",
@@ -747,13 +747,13 @@
       "noMenu": {
         "title": "This venue has no menu yet",
         "description": "Create it to start arranging sections and items.",
-        "descriptionReadOnly": "An owner or admin can create it.",
+        "descriptionReadOnly": "Your role doesn't include creating one. Ask someone whose role does.",
         "action": "Create the menu"
       },
       "noSections": {
         "title": "No sections yet",
         "description": "Create a section to start your menu.",
-        "descriptionReadOnly": "An owner or admin can create one.",
+        "descriptionReadOnly": "Your role doesn't include creating one. Ask someone whose role does.",
         "action": "Create a section"
       },
       "noItems": {
@@ -761,7 +761,7 @@
         "description": "Create an item with New item, or drag items here from another section or from Unsorted.",
         "descriptionTill": "Use “Move to…” on an item in another section.",
         "descriptionReadOnly": "Drag items here from another section or from Unsorted.",
-        "descriptionMember": "An owner or admin puts items in this section."
+        "descriptionMember": "Your role doesn't include putting items in this section. Ask someone whose role does."
       },
       "noUnsorted": {
         "title": "Every item has a section",
@@ -782,7 +782,7 @@
       "nameFromTill": "Menu name missing in {source}: its own name is shown",
       "nameFromTillHelp": "Fill in the public name in {source}, or type a name here.",
       "nameFromTillHelpSection": "Fill in the public name in {source}, or rename the section here.",
-      "nameFromTillHelpReadOnly": "An owner or admin can fill in the public name in {source}, or rename it here.",
+      "nameFromTillHelpReadOnly": "The public name is empty in {source}. It can be filled in there, or someone whose role includes renaming can rename it here.",
       "soldOutTonight": "Sold out tonight",
       "offSaleTill": "Not on sale in {source}",
       "offSaleOther": "Not on sale",
@@ -868,7 +868,7 @@
     "errors": {
       "not_found": "This venue or its menu was not found. Reload the page.",
       "invalid": "This action is not allowed.",
-      "not_allowed": "Only an owner or admin can change the menu.",
+      "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
       "till_venue": "This venue gets its items from {source}: items cannot be created, renamed in the list or deleted here.",
       "rejected": "The change cannot be made. For example, sections can be nested three levels deep at most, and a tag that was archived meanwhile cannot be added.",
       "failed": "Something went wrong. The change was not saved, try again.",
@@ -1430,7 +1430,7 @@
       "menu_live": "The live menu cannot be deleted: make another menu live first.",
       "till_venue": "This venue’s menus come from {source}: they cannot be added, deleted or imported here.",
       "unknown_source": "That menu cannot be imported any more. Choose another one.",
-      "not_allowed": "Only an owner or admin can change the menus.",
+      "not_allowed": "Your role doesn't include this. Ask someone whose role does.",
       "invalid": "That request was not understood. Reload the page and try again.",
       "failed": "Restro couldn't save this. Nothing changed; try again."
     }

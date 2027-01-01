@@ -11,6 +11,7 @@
 // again under the same run: what it wrote answers as saved. An Undo is called until `next` is null.
 
 import {
+  type Access,
   type Actor,
   type AssetId,
   type Can,
@@ -28,8 +29,8 @@ import {
 } from '@restro/core/apply'
 import { z } from 'zod'
 import { FILL_LIMITS, type FillList, FillRowSchema, type FillStoredPicture } from '@/fill/rows'
+import { action, type Person, type Refusal } from '@/server/action'
 import { getAssetStore } from '../assets'
-import { menuReadsOf } from '../composer/access'
 import { getPool } from '../db'
 import { enqueueJob } from '../jobs'
 import { logError } from '../log'
@@ -42,9 +43,6 @@ import {
 import { authPersonNames } from '../publish/load'
 import { personRecord } from '../restro-record'
 import { revalidateVenueScreens } from '../revalidate-venue'
-import { canEditMenu } from '../roles'
-import { requireTenant } from '../session'
-import { onSharedDevice } from '../staff/shared-device'
 import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
 import { type FillRowResult, saveFillRows, startFillRun } from './save'
 import {
@@ -133,29 +131,37 @@ interface Asked {
   readonly fill: Can<'menu.fill_from_file'>
 }
 
-/** A signed-in person who may edit the menu of the venue they ask about. */
+/** The signed-in person who asks, and what they may do. */
 interface Editor {
-  readonly tenantId: string
-  readonly userId: string
-  readonly sessionId: string
-  readonly facts: SignInAt['facts']
+  readonly person: Person
+  readonly access: Access
+  readonly fill: Can<'menu.fill_from_file'>
 }
 
-/** Checks the person, then answers them. */
+function refused(why: readonly Refusal[]): Refused {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return { ok: false, error: 'invalid' }
+  return { ok: false, error: 'not_allowed' }
+}
+
+const signInOf = ({ person: { organization, user, sessionId } }: Editor, venueId: string) => ({
+  tenantId: organization.id,
+  userId: user.id,
+  sessionId,
+  venueId,
+})
+
+/** Answers someone who holds the permission, from the venue's Studio and nowhere else. */
 async function asEditor<T extends { readonly ok: boolean }>(
   venueId: string,
-  answer: (editor: Editor) => Promise<T>,
+  editor: Editor,
+  answer: () => Promise<T>,
 ): Promise<T | Refused> {
   try {
-    const tenant = await requireTenant()
-    const { user, organization, sessionId } = tenant
-    if (!canEditMenu(organization.role)) return { ok: false, error: 'not_allowed' }
-    const tenantId = organization.id
-    if (await onSharedDevice({ tenantId, sessionId })) return { ok: false, error: 'not_allowed' }
-    if (!(await mayOpenVenueScreen(venuePersonOf(tenant), venueId, 'studio'))) {
+    if (!(await mayOpenVenueScreen(venuePersonOf(editor.person), venueId, 'studio'))) {
       return { ok: false, error: 'not_allowed' }
     }
-    return await answer({ tenantId, userId: user.id, sessionId, facts: tenant.facts })
+    return await answer()
   } catch (error) {
     // A redirect (not signed in) must reach Next.js; anything else is logged without its values.
     if (error instanceof Error && 'digest' in error) throw error
@@ -165,23 +171,25 @@ async function asEditor<T extends { readonly ok: boolean }>(
   }
 }
 
-/** Checks the person and reads the menu once, then answers from it. */
+/** Reads the menu once, then answers from it. */
 function withMenu<T extends { readonly ok: true }>(
   { venueId, menuId }: z.output<typeof Scope>,
+  editor: Editor,
   answer: (
     menu: FillMenu,
     asked: Asked,
   ) => T | Promise<T | { readonly ok: false; readonly error: EnrichmentError }>,
 ): Promise<T | Refused> {
-  return asEditor<T | Refused>(venueId, async ({ tenantId, userId, sessionId, facts }) => {
-    const signIn = { tenantId, userId, sessionId, venueId }
-    const { see, fill } = await menuReadsOf({ ...signIn, facts })
-    if (see === null || fill === null) return { ok: false, error: 'not_allowed' }
+  return asEditor<T | Refused>(venueId, editor, async () => {
+    const signIn = signInOf(editor, venueId)
+    const see = editor.access.check('menu.see', { venueId })
+    if (see === null) return { ok: false, error: 'not_allowed' }
+    const { tenantId } = signIn
     const scope = { pool: getPool(), tenantId, venueId, menuId, see }
     const menu = await readFillMenu(scope)
     if (menu === null) return { ok: false, error: 'not_found' }
     const { actor } = await personRecord(signIn)
-    const answered = await answer(menu, { scope, actor, signIn, fill })
+    const answered = await answer(menu, { scope, actor, signIn, fill: editor.fill })
     return answered.ok ? answered : { ok: false, error: REFUSALS[answered.error] }
   })
 }
@@ -190,97 +198,163 @@ function withMenu<T extends { readonly ok: true }>(
  * Which pictures of up to 500 checksums are stored uploads of this organisation, and whether each
  * has its phone sizes. A checksum that is not listed is not stored.
  */
-export async function storedFillPicturesAction(
-  input: unknown,
-): Promise<{ readonly ok: true; readonly stored: readonly FillStoredPicture[] } | Refused> {
-  const parsed = PicturesInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId, checksums, queue } = parsed.data
-  return asEditor(venueId, async (editor) => {
-    const { tenantId } = editor
-    const signIn = { ...editor, venueId }
-    const { actor } = await personRecord(signIn)
-    const authority = await fillAuthorityOf(signIn)
-    const stored = await storedPictures(getPool(), authority, { checksums, actor })
-    for (const { assetId, ready } of queue ? stored : []) {
-      if (ready) continue
-      try {
-        await enqueueJob(JOB_NAMES.assetVariants, {
-          tenantId: tenantId as TenantId,
-          assetId: assetId as AssetId,
-        })
-      } catch (error) {
-        logError('asset_variants_not_queued', error)
+export const storedFillPicturesAction = action(
+  {
+    permission: 'menu.fill_from_file',
+    input: PicturesInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'fill_action_failed',
+  },
+  async ({
+    input,
+    person,
+    access,
+    can,
+  }): Promise<{ readonly ok: true; readonly stored: readonly FillStoredPicture[] } | Refused> => {
+    const editor: Editor = { person, access, fill: can }
+    const { venueId, checksums, queue } = input
+    return asEditor(venueId, editor, async () => {
+      const signIn = signInOf(editor, venueId)
+      const { tenantId } = signIn
+      const { actor } = await personRecord(signIn)
+      const authority = await fillAuthorityOf(signIn)
+      const stored = await storedPictures(getPool(), authority, { checksums, actor })
+      for (const { assetId, ready } of queue ? stored : []) {
+        if (ready) continue
+        try {
+          await enqueueJob(JOB_NAMES.assetVariants, {
+            tenantId: tenantId as TenantId,
+            assetId: assetId as AssetId,
+          })
+        } catch (error) {
+          logError('asset_variants_not_queued', error)
+        }
       }
-    }
-    return { ok: true as const, stored }
-  })
-}
+      return { ok: true as const, stored }
+    })
+  },
+)
 
 /** The list of the open menu: every item once, with what it has now and its picture's address. */
-export async function loadFillListAction(
-  input: unknown,
-): Promise<{ readonly ok: true; readonly list: FillList } | Refused> {
-  const parsed = Scope.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  return withMenu(parsed.data, async (menu, { scope }) => ({
-    ok: true,
-    list: await withPictures(scope, menu, fillListOf(menu), getAssetStore),
-  }))
-}
+export const loadFillListAction = action(
+  {
+    permission: 'menu.fill_from_file',
+    input: Scope,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'fill_action_failed',
+  },
+  async ({
+    input,
+    person,
+    access,
+    can,
+  }): Promise<{ readonly ok: true; readonly list: FillList } | Refused> => {
+    const editor: Editor = { person, access, fill: can }
+    return withMenu(input, editor, async (menu, { scope }) => ({
+      ok: true,
+      list: await withPictures(scope, menu, fillListOf(menu), getAssetStore),
+    }))
+  },
+)
 
 /** What up to 100 rows of a list given back would change, in their order. Nothing is written. */
-export async function previewFillAction(
-  input: unknown,
-): Promise<{ readonly ok: true; readonly rows: readonly FillRowPreview[] } | Refused> {
-  const parsed = PreviewInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { rows, ...scope } = parsed.data
-  return withMenu(scope, (menu) => ({ ok: true, rows: previewRows(menu, rows) }))
-}
+export const previewFillAction = action(
+  {
+    permission: 'menu.fill_from_file',
+    input: PreviewInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'fill_action_failed',
+  },
+  async ({
+    input,
+    person,
+    access,
+    can,
+  }): Promise<{ readonly ok: true; readonly rows: readonly FillRowPreview[] } | Refused> => {
+    const editor: Editor = { person, access, fill: can }
+    const { rows, ...scope } = input
+    return withMenu(scope, editor, (menu) => ({ ok: true, rows: previewRows(menu, rows) }))
+  },
+)
 
 /** Opens the run of a Save, over the items it means to change; those not on the menu are left out. */
-export async function startFillRunAction(
-  input: unknown,
-): Promise<{ readonly ok: true; readonly runId: string } | Refused> {
-  const parsed = StartInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { itemIds, ...target } = parsed.data
-  return withMenu(target, async (menu, { scope, actor, signIn }) =>
-    startFillRun(scope, menu, { itemIds, actor }, await fillAuthorityOf(signIn)),
-  )
-}
+export const startFillRunAction = action(
+  {
+    permission: 'menu.fill_from_file',
+    input: StartInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'fill_action_failed',
+  },
+  async ({
+    input,
+    person,
+    access,
+    can,
+  }): Promise<{ readonly ok: true; readonly runId: string } | Refused> => {
+    const editor: Editor = { person, access, fill: can }
+    const { itemIds, ...target } = input
+    return withMenu(target, editor, async (menu, { scope, actor, signIn }) =>
+      startFillRun(scope, menu, { itemIds, actor }, await fillAuthorityOf(signIn)),
+    )
+  },
+)
 
 /**
  * Saves up to 25 rows of an open run and says, in their order, what was really written of each. A
  * row left out does not stop the others.
  */
-export async function saveFillRowsAction(
-  input: unknown,
-): Promise<{ readonly ok: true; readonly rows: readonly FillRowResult[] } | Refused> {
-  const parsed = SaveInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { rows, runId, ...target } = parsed.data
-  const answer = await withMenu(target, async (menu, { scope, actor, signIn }) =>
-    saveFillRows(scope, menu, { runId, actor, rows }, await fillAuthorityOf(signIn)),
-  )
-  if (answer.ok && answer.rows.some((row) => row.kind === 'saved')) {
-    revalidateVenueScreens(target.venueId)
-  }
-  return answer
-}
+export const saveFillRowsAction = action(
+  {
+    permission: 'menu.fill_from_file',
+    input: SaveInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'fill_action_failed',
+  },
+  async ({
+    input,
+    person,
+    access,
+    can,
+  }): Promise<{ readonly ok: true; readonly rows: readonly FillRowResult[] } | Refused> => {
+    const editor: Editor = { person, access, fill: can }
+    const { rows, runId, ...target } = input
+    const answer = await withMenu(target, editor, async (menu, { scope, actor, signIn }) =>
+      saveFillRows(scope, menu, { runId, actor, rows }, await fillAuthorityOf(signIn)),
+    )
+    if (answer.ok && answer.rows.some((row) => row.kind === 'saved')) {
+      revalidateVenueScreens(target.venueId)
+    }
+    return answer
+  },
+)
 
 /** Closes the run of a Save: nothing more is written under it. */
-export async function finishFillRunAction(
-  input: unknown,
-): Promise<{ readonly ok: true } | Refused> {
-  const parsed = RunInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { runId, ...target } = parsed.data
-  return withMenu(target, async (_menu, { scope: { pool, tenantId }, actor, signIn }) =>
-    finishEnrichmentRun(pool, tenantId, { ...target, runId, actor }, await fillAuthorityOf(signIn)),
-  )
-}
+export const finishFillRunAction = action(
+  {
+    permission: 'menu.fill_from_file',
+    input: RunInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'fill_action_failed',
+  },
+  async ({ input, person, access, can }): Promise<{ readonly ok: true } | Refused> => {
+    const editor: Editor = { person, access, fill: can }
+    const { runId, ...target } = input
+    return withMenu(target, editor, async (_menu, { scope: { pool, tenantId }, actor, signIn }) =>
+      finishEnrichmentRun(
+        pool,
+        tenantId,
+        { ...target, runId, actor },
+        await fillAuthorityOf(signIn),
+      ),
+    )
+  },
+)
 
 /** A batch of an Undo: what it left as it is, with the item's name if it is still on the menu. */
 export interface FillUndoBatch {
@@ -293,22 +367,34 @@ export interface FillUndoBatch {
 }
 
 /** Takes an upload back, 25 items a call; closes its run first. */
-export async function undoFillRunAction(input: unknown): Promise<FillUndoBatch | Refused> {
-  const parsed = UndoInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { runId, from = 0, ...target } = parsed.data
-  const answer = await withMenu<FillUndoBatch>(target, async (menu, { scope, actor, signIn }) => {
-    const { pool, tenantId } = scope
-    const authority = await fillUndoAuthorityOf(signIn)
-    const input = { ...target, runId, actor, from }
-    const batch = await undoEnrichmentRun(pool, tenantId, input, authority)
-    if (!batch.ok) return batch
-    const nameOf = (id: string) => menu.items.find((item) => item.id === id)?.name
-    return { ...batch, left: batch.left.map((one) => ({ ...one, name: nameOf(one.itemId) })) }
-  })
-  if (answer.ok && answer.restored > 0) revalidateVenueScreens(target.venueId)
-  return answer
-}
+export const undoFillRunAction = action(
+  {
+    permission: 'menu.fill_from_file',
+    input: UndoInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'fill_action_failed',
+  },
+  async ({ input, person, access, can }): Promise<FillUndoBatch | Refused> => {
+    const editor: Editor = { person, access, fill: can }
+    const { runId, from = 0, ...target } = input
+    const answer = await withMenu<FillUndoBatch>(
+      target,
+      editor,
+      async (menu, { scope, actor, signIn }) => {
+        const { pool, tenantId } = scope
+        const authority = await fillUndoAuthorityOf(signIn)
+        const input = { ...target, runId, actor, from }
+        const batch = await undoEnrichmentRun(pool, tenantId, input, authority)
+        if (!batch.ok) return batch
+        const nameOf = (id: string) => menu.items.find((item) => item.id === id)?.name
+        return { ...batch, left: batch.left.map((one) => ({ ...one, name: nameOf(one.itemId) })) }
+      },
+    )
+    if (answer.ok && answer.restored > 0) revalidateVenueScreens(target.venueId)
+    return answer
+  },
+)
 
 /** One earlier upload of the menu. */
 export interface FillRunView {
@@ -324,27 +410,38 @@ export interface FillRunView {
 }
 
 /** The menu's uploads of the last 60 days that wrote something, newest first, 20 at most. */
-export async function listFillRunsAction(
-  input: unknown,
-): Promise<{ readonly ok: true; readonly runs: readonly FillRunView[] } | Refused> {
-  const parsed = Scope.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  return withMenu(parsed.data, async (_menu, { scope: { pool, tenantId, menuId }, fill }) => {
-    const runs = await listEnrichmentRuns(pool, fill, menuId)
-    const userOf = (actor: string) => actor.replace(/^user:/, '')
-    const names = await authPersonNames(tenantId, [
-      ...new Set(runs.map((run) => userOf(run.actor))),
-    ])
-    return {
-      ok: true,
-      runs: runs.map(({ runId, startedAt, actor, items, undone }) => ({
-        runId,
-        at: startedAt.toISOString(),
-        by: names.get(userOf(actor)) ?? null,
-        byRestroTeam: actor.startsWith('operator:'),
-        items,
-        undone,
-      })),
-    }
-  })
-}
+export const listFillRunsAction = action(
+  {
+    permission: 'menu.fill_from_file',
+    input: Scope,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'fill_action_failed',
+  },
+  async ({
+    input,
+    person,
+    access,
+    can,
+  }): Promise<{ readonly ok: true; readonly runs: readonly FillRunView[] } | Refused> => {
+    const editor: Editor = { person, access, fill: can }
+    return withMenu(input, editor, async (_menu, { scope: { pool, tenantId, menuId }, fill }) => {
+      const runs = await listEnrichmentRuns(pool, fill, menuId)
+      const userOf = (actor: string) => actor.replace(/^user:/, '')
+      const names = await authPersonNames(tenantId, [
+        ...new Set(runs.map((run) => userOf(run.actor))),
+      ])
+      return {
+        ok: true,
+        runs: runs.map(({ runId, startedAt, actor, items, undone }) => ({
+          runId,
+          at: startedAt.toISOString(),
+          by: names.get(userOf(actor)) ?? null,
+          byRestroTeam: actor.startsWith('operator:'),
+          items,
+          undone,
+        })),
+      }
+    })
+  },
+)
