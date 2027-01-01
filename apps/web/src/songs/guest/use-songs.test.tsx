@@ -349,7 +349,9 @@ describe('useSongs, a lost answer and then a changed choice', () => {
   })
 
   async function send(result: Awaited<ReturnType<typeof open>>, free: boolean) {
-    await act(async () => result.current.ask(free ? { free: true } : undefined))
+    await act(async () =>
+      result.current.ask(free ? { free: true, seenMinor: 0 } : { seenMinor: 500 }),
+    )
     await pass(0)
   }
 
@@ -419,7 +421,7 @@ describe('useSongs, a greeting sent again after a lost answer', () => {
 
   async function order(result: Awaited<ReturnType<typeof open>>, words: string) {
     act(() => result.current.setGreetingWords(words))
-    await act(async () => result.current.orderGreeting(null))
+    await act(async () => result.current.orderGreeting(null, 400))
     await pass(0)
   }
 
@@ -468,7 +470,7 @@ describe('useSongs, the action id of a send', () => {
 
   async function greet(result: Awaited<ReturnType<typeof open>>, attached: string | null) {
     act(() => result.current.setGreetingWords('Words'))
-    await act(async () => result.current.orderGreeting(attached))
+    await act(async () => result.current.orderGreeting(attached, 400))
     await pass(0)
   }
 
@@ -487,7 +489,7 @@ describe('useSongs, the action id of a send', () => {
     const result = await open()
     act(() => result.current.pick(SONG))
     await greet(result, null)
-    await act(async () => result.current.ask())
+    await act(async () => result.current.ask({ seenMinor: 500 }))
     await pass(0)
     expect(sent.map((body) => body.url)).toEqual(['/api/songs/order-greeting', '/api/songs/ask'])
     expect(sent[1]?.actionId).not.toBe(sent[0]?.actionId)
@@ -537,9 +539,9 @@ describe('useSongs, a slow first read', () => {
     // And nothing is sent before a read has answered this page.
     act(() => again.result.current.pick(SONG))
     act(() => again.result.current.setGreetingWords('Words'))
-    await act(async () => again.result.current.ask())
-    await act(async () => again.result.current.orderGreeting(null))
-    await act(async () => again.result.current.support('sq_0000000000000000000001'))
+    await act(async () => again.result.current.ask({ seenMinor: 500 }))
+    await act(async () => again.result.current.orderGreeting(null, 400))
+    await act(async () => again.result.current.support('sq_0000000000000000000001', 500))
     expect(posts).toBe(0)
     await answerNext()
     expect(answer).toHaveLength(1)
@@ -561,5 +563,123 @@ describe('useSongs, a slow first read', () => {
     await answerNext()
     expect(again.result.current.stage).toBe('ready')
     again.unmount()
+  })
+})
+
+// A price that changed after the page read it (D222 point 6): the answer carries both amounts and
+// no sentence, and the next send names the new one.
+describe('useSongs, a changed price', () => {
+  const SONG = { providerRef: 'ref', title: 'Song', artist: 'Artist' }
+  const WAITING = 'sq_0000000000000000000009'
+  const CHANGE = { oldMinor: 500, newMinor: 700, currency: 'EUR' }
+  let sent: { url: string; seenMinor: number; actionId: string }[] = []
+  let answers: (() => Response)[] = []
+  const changed =
+    (change = CHANGE) =>
+    () =>
+      Response.json({ ok: false, refusal: 'price_changed', change }, { status: 409 })
+  const taken = () =>
+    Response.json({
+      ok: true,
+      songRequestId: 'sq_0000000000000000000001',
+      supported: false,
+      withDj: false,
+      payment: null,
+    })
+
+  beforeEach(() => {
+    sent = []
+    answers = []
+    sessionStorage.clear()
+    const reading = fetch
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method !== 'POST') return reading(url)
+        sent.push({ url, ...JSON.parse(String(init.body)) })
+        const answer = answers.shift()
+        if (answer === undefined) throw new Error('the answer was lost')
+        return answer()
+      }),
+    )
+  })
+
+  async function run(send: () => void) {
+    await act(async () => send())
+    await pass(0)
+  }
+
+  it('asks with both amounts, keeps the song, and closes once the new price was taken', async () => {
+    answers = [changed(), changed({ ...CHANGE, oldMinor: 700, newMinor: 800 }), taken]
+    const result = await open()
+    act(() => result.current.pick(SONG))
+    await run(() => result.current.ask({ seenMinor: 500 }))
+    expect(result.current.priceChange).toEqual({ ...CHANGE, send: 'ask', songRequestId: null })
+    expect(result.current.refusal).toBeNull()
+    expect(result.current.picked).toEqual(SONG)
+    await run(() => result.current.ask({ seenMinor: 700 }))
+    expect(result.current.priceChange).toMatchObject({ oldMinor: 700, newMinor: 800 })
+    await run(() => result.current.ask({ seenMinor: 800 }))
+    expect(result.current.priceChange).toBeNull()
+    expect(sent.map((body) => body.seenMinor)).toEqual([500, 700, 800])
+  })
+
+  it('reads the price again, so the form behind the question is right too', async () => {
+    answers = [changed()]
+    const result = await open()
+    act(() => result.current.pick(SONG))
+    const before = reads
+    await run(() => result.current.ask({ seenMinor: 500 }))
+    expect(reads).toBe(before + 1)
+  })
+
+  it('keeps the greeting’s words, and steps back with nothing sent', async () => {
+    answers = [changed({ ...CHANGE, oldMinor: 400, newMinor: 600 })]
+    const result = await open()
+    act(() => result.current.setGreetingWords('Happy birthday'))
+    await run(() => result.current.orderGreeting(null, 400))
+    expect(result.current.priceChange).toMatchObject({ send: 'greeting', newMinor: 600 })
+    act(() => result.current.stepBack())
+    expect(result.current.priceChange).toBeNull()
+    expect(result.current.greetingWords).toBe('Happy birthday')
+    expect(sent).toHaveLength(1)
+  })
+
+  it('asks about a join on that request', async () => {
+    answers = [changed()]
+    const result = await open()
+    await run(() => result.current.support(WAITING, 500))
+    expect(result.current.priceChange).toEqual({
+      ...CHANGE,
+      send: 'support',
+      songRequestId: WAITING,
+    })
+  })
+
+  it('keeps the question over a lost confirmation, and sends that one again as the same', async () => {
+    answers = [changed()]
+    const result = await open()
+    act(() => result.current.pick(SONG))
+    await run(() => result.current.ask({ seenMinor: 500 }))
+    await run(() => result.current.ask({ seenMinor: 700 }))
+    expect(result.current.refusal).toBe('unavailable')
+    expect(result.current.priceChange).toMatchObject({ newMinor: 700 })
+    answers = [taken]
+    await run(() => result.current.ask({ seenMinor: 700 }))
+    expect(sent[2]?.actionId).toBe(sent[1]?.actionId)
+    expect(result.current.priceChange).toBeNull()
+  })
+
+  it('is closed by another song, and by another send', async () => {
+    answers = [changed(), changed()]
+    const result = await open()
+    act(() => result.current.pick(SONG))
+    await run(() => result.current.ask({ seenMinor: 500 }))
+    act(() => result.current.pick({ ...SONG, providerRef: 'other' }))
+    expect(result.current.priceChange).toBeNull()
+    await run(() => result.current.ask({ seenMinor: 500 }))
+    expect(result.current.priceChange).not.toBeNull()
+    await run(() => result.current.support(WAITING, 500))
+    expect(result.current.priceChange).toBeNull()
   })
 })

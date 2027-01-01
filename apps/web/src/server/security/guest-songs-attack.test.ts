@@ -200,9 +200,14 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
   })
 
   const askBody = (over: Record<string, unknown> = {}) =>
-    ids({ actionId: randomUUID(), providerRef: 'attackSongRef', ...over })
+    ids({
+      actionId: randomUUID(),
+      providerRef: 'attackSongRef',
+      seenMinor: REQUEST_MINOR,
+      ...over,
+    })
   const supportBody = (over: Record<string, unknown> = {}) =>
-    ids({ actionId: randomUUID(), songRequestId: request, ...over })
+    ids({ actionId: randomUUID(), songRequestId: request, seenMinor: REQUEST_MINOR, ...over })
   const withdrawBody = (over: Record<string, unknown> = {}) =>
     ids({ songRequestId: request, ...over })
   /**
@@ -215,6 +220,7 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
       actionId: randomUUID(),
       greetingText: WORDS,
       attachedToId: songRequestId ?? request,
+      seenMinor: GREETING_MINOR,
       ...over,
     })
   const reportBody = (over: Record<string, unknown> = {}) =>
@@ -307,6 +313,7 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
           venue: at.id,
           actionId: randomUUID(),
           providerRef,
+          seenMinor: REQUEST_MINOR,
         }),
       }),
       deps(),
@@ -550,6 +557,36 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
       expect(await payments(victim.tenantId)).toBe(mineBefore)
       expect(await payments(other.tenantId)).toBe(theirsBefore)
     }, 60_000)
+  })
+
+  describe('the amount a page shows (D222)', () => {
+    it.each([0, 1])(
+      '%i for a priced send is asked about, and moves nothing',
+      async (seenMinor) => {
+        const before = await fingerprint(owner, victim.tenantId)
+        // The ask and the join come from a phone new to the room: this guest has that request already.
+        for (const [handler, route, body, newMinor, phone] of [
+          [handleSongAsk, 'ask', askBody({ seenMinor }), REQUEST_MINOR, null],
+          [handleSongSupport, 'support', supportBody({ seenMinor }), REQUEST_MINOR, null],
+          [
+            handleSongOrderGreeting,
+            'order-greeting',
+            orderGreetingBody({ seenMinor }),
+            GREETING_MINOR,
+          ],
+        ] as const) {
+          const answer = await answerOf(await post(handler, route, body, phone))
+          expect(answer.status, route).toBe(409)
+          expect(answer.body, route).toEqual({
+            ok: false,
+            refusal: 'price_changed',
+            change: { oldMinor: seenMinor, newMinor, currency: 'EUR' },
+          })
+        }
+        expect(changedTables(before, await fingerprint(owner, victim.tenantId))).toEqual([])
+      },
+      60_000,
+    )
   })
 
   describe('extra fields', () => {
