@@ -33,6 +33,19 @@ vi.mock('./read', async (original) => {
   const real = await original<typeof import('./read')>()
   return { ...real, readFillList: vi.fn(real.readFillList) }
 })
+/** The cells of options whose heading was drawn, each time it was. */
+const drawn = vi.hoisted((): string[] => [])
+vi.mock('./field-name', async (original) => {
+  const real = await original<typeof import('./field-name')>()
+  const useFieldName: typeof real.useFieldName = () => {
+    const name = real.useFieldName()
+    return (key, ...rest) => {
+      if (key.startsWith('options.')) drawn.push(key)
+      return name(key, ...rest)
+    }
+  }
+  return { ...real, useFieldName }
+})
 const upload = vi.hoisted(() => vi.fn())
 vi.mock('@/composer/item-sheet-upload', async (original) => ({
   ...(await original<typeof import('@/composer/item-sheet-upload')>()),
@@ -1417,6 +1430,20 @@ describe('the names of options (#1446)', () => {
     expect(sentRows().map((row: { matched: unknown }) => row.matched)).toEqual(['leave', 'leave'])
   })
 
+  it('a press redraws the item it is about, and no other', async () => {
+    const user = await openOptions(['Name,"Options, English"', 'Tea,Small', 'Burger,Single'])
+    await user.click(button('Words'))
+    drawn.length = 0
+    await choose(user, /^Малка/, 'Small')
+    await user.click(
+      differing().getAllByRole('button', {
+        name: "Leave this item's options as they are",
+      })[0] as HTMLElement,
+    )
+    // Two presses, and the cell of the tea is drawn again for each; that of the burger never.
+    expect(drawn).toHaveLength(2)
+  })
+
   it('on a menu made by hand the options are Restro’s', async () => {
     const user = await openOptions(['Name,"Options, English"', 'Tea,Small'], { source: '' })
     await user.click(button('Words'))
@@ -1441,10 +1468,12 @@ describe('the names of options (#1446)', () => {
       const names = [
         { option: 'Малка', now: 'Tiny', after: 'Small' },
         { option: 'Голяма', now: null, after: 'Large' },
+        { option: 'Огромна', now: null, after: null },
       ]
       const cells: FillAnswer[] = [
         { cell: 'options.en_US', answer: 'replaces', now: null, after: null, names },
         { cell: 'options.bg_BG', answer: 'unusable', reason: 'options_differ' },
+        { cell: 'options.de_DE', answer: 'unusable', reason: 'too_many_options' },
       ]
       return { ...answer, rows: answer.rows.map((row) => ({ ...row, cells, options })) }
     })
@@ -1452,8 +1481,9 @@ describe('the names of options (#1446)', () => {
     await toStep3(user)
     const text = screen.getByTestId('fill-choose').textContent
     expect(text).toContain('Малка: Tiny\nГоляма: No name')
-    expect(text).toContain('Малка: Small\nГоляма: Large')
+    expect(text).toContain('Малка: Small\nГоляма: Large\nОгромна: No name')
     expect(text).toMatch(/Options.*: The numbers differ/)
+    expect(text).toMatch(/Options, German: Left out/)
     await user.click(screen.getByRole('checkbox', { name: 'Tea' }))
     await user.click(button(/^Save/))
     await waitFor(() => expect(written()).toHaveLength(1))

@@ -65,7 +65,7 @@ import { useFieldName } from './field-name'
 import { fillFileName } from './file'
 import { FilesStep, type FillFileError } from './files-step'
 import { MatchStep } from './match-step'
-import { optionsIn } from './options'
+import { type FillOptionsItem, optionsIn } from './options'
 import { PictureWait } from './picture-wait'
 import { isPicture, sameFile, takePictures } from './pictures'
 import { type FillRead, readFillList } from './read'
@@ -198,6 +198,17 @@ export function FillPage(props: FillPageProps) {
 
   // Leaving the page ends a Save that waits.
   useEffect(() => () => waitStop.current?.abort(), [])
+
+  // One and the same over the page's life, so that an answer redraws its own item alone.
+  const onName = useCallback(
+    (itemId: string, key: string, optionId: string, name: number | null) =>
+      setDraft((before) => before && nameOption(before, itemId, key, optionId, name)),
+    [],
+  )
+  const onLeave = useCallback(
+    (item: FillOptionsItem) => setDraft((before) => before && leaveOptions(before, item)),
+    [],
+  )
 
   const { table, columns, candidates, choices, pictures: files, pictureChoices } = draft ?? NONE
   const { sections, refused, answers, options: named, may } = draft ?? NONE
@@ -787,8 +798,8 @@ export function FillPage(props: FillPageProps) {
                   items={differing}
                   named={named}
                   source={props.source}
-                  onName={(...answer) => setDraft(nameOption(draft, ...answer))}
-                  onLeave={(item) => setDraft(leaveOptions(draft, item))}
+                  onName={onName}
+                  onLeave={onLeave}
                 />
               ) : (
                 <fieldset disabled={frozen} className="min-w-0">

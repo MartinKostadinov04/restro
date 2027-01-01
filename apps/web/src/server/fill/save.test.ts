@@ -10,7 +10,7 @@ import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import type { FillRow } from '@/fill/rows'
+import { FILL_LIMITS, type FillRow } from '@/fill/rows'
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
 import { type FillSaveRow, saveFillRows, startFillRun } from './save'
 import { type FillMenu, type FillScope, type MayFill, previewRows, readFillMenu } from './service'
@@ -756,6 +756,29 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
         { kind: 'saved', itemId: id, written: ['options.en_US'] },
       ])
       expect(await own(options)).toEqual(['Small', 'Large'])
+    })
+
+    it('an item with more options than one upload takes leaves out their names alone', async () => {
+      const { id, options } = await itemWith('О8', ['Малка'])
+      const group = await groupOf(options[0] as string)
+      await byPos(
+        Array.from({ length: FILL_LIMITS.options }, () => newId('nd')).map((option) => ({
+          ...node(option, 'option', group),
+          sortKey: 'end',
+        })),
+      )
+      const tea = await newItem('О9')
+      const rows = await rowsFor([
+        row(id, { ...names('Small'), ...en('Tea') }),
+        row(tea, en('Green tea')),
+      ])
+      // Nothing of them goes with the row, which the request's schema would refuse with its batch.
+      expect(rows[0]).not.toHaveProperty('options')
+      expect(await save(await start([id, tea]), rows)).toEqual([
+        { kind: 'saved', itemId: id, written: ['description.en_US'] },
+        { kind: 'saved', itemId: tea, written: ['description.en_US'] },
+      ])
+      expect(await own(options)).toEqual([null])
     })
 
     it('a row without what the preview showed of the options writes none of them', async () => {

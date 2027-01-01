@@ -138,6 +138,8 @@ export type FillRefusal =
    * made with.
    */
   | 'options_changed'
+  /** The item has more options than `FILL_LIMITS.options`. */
+  | 'too_many_options'
 
 /** Why some words of a cell are left out, while the rest of it goes in. */
 export type FillWordsRefusal = 'dietary_not_allowed' | 'tags_not_allowed' | 'new_tags_not_allowed'
@@ -161,10 +163,14 @@ export interface FillOptionChange {
   readonly option: string | undefined
   readonly group?: string
   readonly now: string | null
-  readonly after: string
+  /** null = no name for it in the file, and it has none. */
+  readonly after: string | null
 }
 
-/** What becomes of one filled cell. Texts, portions and numbers as they print; a picture as its asset id; a list in `list`, and the names of options in `names`, those that change alone. */
+/**
+ * What becomes of one filled cell. Texts, portions and numbers as they print; a picture as its asset
+ * id; a list in `list`, and in `names` the options that get a name or stay without one.
+ */
 export type FillAnswer =
   | {
       readonly cell: FillCell
@@ -676,6 +682,10 @@ function planOptions(
       refuse('language_off')
       continue
     }
+    if (options.length > FILL_LIMITS.options) {
+      refuse('too_many_options')
+      continue
+    }
     if (!optionsFit(text)) {
       refuse('too_long')
       continue
@@ -706,8 +716,9 @@ function planOptions(
       refuse('too_long')
       continue
     }
+    const nowOf = (at: number) => shown[at]?.[locale]?.trim() || null
     const changes = names.flatMap((after, at) => {
-      const now = shown[at]?.[locale]?.trim() || null
+      const now = nowOf(at)
       return after === '' || after === tidyName(now ?? '') ? [] : [{ at, now, after }]
     })
     if (changes.length === 0) {
@@ -720,9 +731,12 @@ function planOptions(
       answer: !some ? 'new' : replace ? 'replaces' : 'kept',
       now: null,
       after: null,
-      names: changes.map(({ at, now, after }) => {
-        const { name, group } = called[at] ?? {}
-        return { option: name, ...(several && group ? { group } : {}), now, after }
+      names: names.flatMap((name, at): FillOptionChange[] => {
+        const now = nowOf(at)
+        // A name that stays as it is needs no word; an option that is left without one does.
+        if (name === '' ? now !== null : !changes.some((change) => change.at === at)) return []
+        const { name: option, group } = called[at] ?? {}
+        return [{ option, ...(several && group ? { group } : {}), now, after: name || null }]
       }),
     })
     if (some && !replace) continue

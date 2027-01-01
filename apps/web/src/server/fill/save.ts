@@ -266,7 +266,9 @@ function planRow(
   }
   const options = itemOptions(held).get(itemId as NodeId) ?? []
   // By their place a name goes to an option, so these are still the same ones, in the same order.
-  const named = matched !== 'leave' && namesOptions(cells)
+  // Of an item with too many the preview sent none, and the plan writes none of their names.
+  const tooMany = row.options === undefined && options.length > FILL_LIMITS.options
+  const named = matched !== 'leave' && namesOptions(cells) && !tooMany
   if (named && !sameLoadedOptions(row.options, loadedOptions(held, options))) return null
   const { fields } = planFill(fillItemOf(held, nodeType, itemId, venueScope, options), cells, {
     languages,

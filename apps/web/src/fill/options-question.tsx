@@ -4,6 +4,7 @@
 // options, or whose options are others, or in another order, than when its list was downloaded. Nothing is matched beforehand; the person says which name each option gets, group by group,
 // or leaves the item's options as they are.
 import { useTranslations } from 'next-intl'
+import { memo } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -28,6 +29,9 @@ import {
 import type { FillListOption } from './rows'
 
 const NO_NAME = 'none'
+
+/** The first choice of an item, by its id. */
+const controlOf = (item: FillOptionsItem) => `fill-options-${item.itemId}`
 
 /** The options of an item in their groups, in the POS's order. */
 function grouped(options: readonly FillListOption[]) {
@@ -149,6 +153,85 @@ function Question({
   )
 }
 
+interface Answering {
+  readonly answers: FillOptionsAnswers
+  /** The POS by its name; '' for a menu made by hand, whose options are Restro's own. */
+  readonly source: string
+  readonly onName: (itemId: string, key: string, optionId: string, name: number | null) => void
+  readonly onLeave: (item: FillOptionsItem) => void
+}
+
+/**
+ * One item, drawn again only when something was said of it: with many items and many options the
+ * step holds hundreds of choices.
+ */
+const Item = memo(
+  function Item({
+    item,
+    answers,
+    source,
+    onName,
+    onLeave,
+  }: Answering & { readonly item: FillOptionsItem }) {
+    const t = useTranslations('fill')
+    const id = controlOf(item)
+    const left = answers.left.has(item.itemId)
+    const tag = optionsSettled(item, answers) ? 'chosen' : 'unsure'
+    return (
+      <li className="p-3">
+        <fieldset
+          aria-labelledby={`${id}-item`}
+          aria-describedby={`${id}-tag`}
+          className="min-w-0 space-y-4 [overflow-wrap:anywhere]"
+        >
+          <p id={`${id}-item`} className="font-medium">
+            {item.name}
+          </p>
+          {item.questions.map((question, at) => (
+            <Question
+              key={question.key}
+              id={`${id}-${question.language}`}
+              first={at === 0 ? id : undefined}
+              question={question}
+              options={item.options}
+              said={answers.said.get(question.key)}
+              source={source === '' ? 'Restro' : source}
+              onName={(optionId, name) => onName(item.itemId, question.key, optionId, name)}
+            />
+          ))}
+          <Button
+            type="button"
+            variant={left ? 'secondary' : 'ghost'}
+            className="h-auto min-h-9 scroll-mb-32 whitespace-normal phone:h-auto phone:min-h-11"
+            aria-pressed={left}
+            onClick={() => onLeave(item)}
+          >
+            {t('leaveOptions')}
+          </Button>
+        </fieldset>
+        <p
+          id={`${id}-tag`}
+          className={cn(
+            'mt-1 text-xs',
+            tag === 'unsure' ? 'font-semibold text-warning' : 'text-success',
+          )}
+        >
+          {t(tag)}
+        </p>
+      </li>
+    )
+  },
+  (before, now) =>
+    before.item === now.item &&
+    before.source === now.source &&
+    before.onName === now.onName &&
+    before.onLeave === now.onLeave &&
+    before.answers.left.has(now.item.itemId) === now.answers.left.has(now.item.itemId) &&
+    now.item.questions.every(
+      ({ key }) => before.answers.said.get(key) === now.answers.said.get(key),
+    ),
+)
+
 /** The items whose options a person matches, 20 at first. */
 export function OptionsQuestions({
   items,
@@ -156,17 +239,9 @@ export function OptionsQuestions({
   source,
   onName,
   onLeave,
-}: {
-  items: readonly FillOptionsItem[]
-  answers: FillOptionsAnswers
-  /** The POS by its name; '' for a menu made by hand, whose options are Restro's own. */
-  source: string
-  onName: (itemId: string, key: string, optionId: string, name: number | null) => void
-  onLeave: (item: FillOptionsItem) => void
-}) {
+}: Answering & { readonly items: readonly FillOptionsItem[] }) {
   const t = useTranslations('fill')
-  const itemId = (item: FillOptionsItem) => `fill-options-${item.itemId}`
-  const listed = useShowAll(items, itemId)
+  const listed = useShowAll(items, controlOf)
   if (items.length === 0) return null
   const differ = items.every(({ options, questions }) =>
     questions.every(({ places }) => places !== options.length),
@@ -178,54 +253,16 @@ export function OptionsQuestions({
       waiting={items.filter((item) => !optionsSettled(item, answers)).length}
     >
       <ul className="mt-3 divide-y rounded-lg border bg-card">
-        {listed.shown.map((item) => {
-          const id = itemId(item)
-          const left = answers.left.has(item.itemId)
-          const tag = optionsSettled(item, answers) ? 'chosen' : 'unsure'
-          return (
-            <li key={item.itemId} className="p-3">
-              <fieldset
-                aria-labelledby={`${id}-item`}
-                aria-describedby={`${id}-tag`}
-                className="min-w-0 space-y-4 [overflow-wrap:anywhere]"
-              >
-                <p id={`${id}-item`} className="font-medium">
-                  {item.name}
-                </p>
-                {item.questions.map((question, at) => (
-                  <Question
-                    key={question.key}
-                    id={`${id}-${question.language}`}
-                    first={at === 0 ? id : undefined}
-                    question={question}
-                    options={item.options}
-                    said={answers.said.get(question.key)}
-                    source={source === '' ? 'Restro' : source}
-                    onName={(optionId, name) => onName(item.itemId, question.key, optionId, name)}
-                  />
-                ))}
-                <Button
-                  type="button"
-                  variant={left ? 'secondary' : 'ghost'}
-                  className="h-auto min-h-9 scroll-mb-32 whitespace-normal phone:h-auto phone:min-h-11"
-                  aria-pressed={left}
-                  onClick={() => onLeave(item)}
-                >
-                  {t('leaveOptions')}
-                </Button>
-              </fieldset>
-              <p
-                id={`${id}-tag`}
-                className={cn(
-                  'mt-1 text-xs',
-                  tag === 'unsure' ? 'font-semibold text-warning' : 'text-success',
-                )}
-              >
-                {t(tag)}
-              </p>
-            </li>
-          )
-        })}
+        {listed.shown.map((item) => (
+          <Item
+            key={item.itemId}
+            item={item}
+            answers={answers}
+            source={source}
+            onName={onName}
+            onLeave={onLeave}
+          />
+        ))}
       </ul>
       {listed.hidden > 0 ? <ShowAll count={items.length} onClick={listed.expand} /> : null}
     </Group>

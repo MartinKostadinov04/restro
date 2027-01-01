@@ -46,19 +46,20 @@ import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { pickLocalized } from '@/fields/localized'
 import { type FillCandidate, type FillMatch, matchRow } from '@/fill/match'
 import { namesOptions, optionsCell } from '@/fill/options'
-import type {
-  FillCell,
-  FillKey,
-  FillList,
-  FillListItem,
-  FillListOption,
-  FillListSection,
-  FillMatched,
-  FillRow,
-  FillSettled,
-  FillStoredPicture,
-  FillTag,
-  FillTextKey,
+import {
+  FILL_LIMITS,
+  type FillCell,
+  type FillKey,
+  type FillList,
+  type FillListItem,
+  type FillListOption,
+  type FillListSection,
+  type FillMatched,
+  type FillRow,
+  type FillSettled,
+  type FillStoredPicture,
+  type FillTag,
+  type FillTextKey,
 } from '@/fill/rows'
 import { ALLERGEN_NAMES, BETWEEN_WORDS, DIETARY_NAMES, type MayFill, mayFill } from '@/fill/words'
 import { CDN_BASE } from '@/guest/cdn'
@@ -533,7 +534,10 @@ export type FillRowPreview =
       readonly cells: readonly FillAnswer[]
       /** What each field held: what Apply is based on. */
       readonly loaded: Readonly<Record<string, SheetLoadedValues>>
-      /** Its options, when the row names them: the same ones must be there when it is saved. */
+      /**
+       * Its options, when the row names them: the same ones must be there when it is saved. Without
+       * them when it has more than an upload takes, and no name of them is saved.
+       */
       readonly options?: readonly FillLoadedOption[]
     })
 
@@ -577,7 +581,9 @@ export function previewRows(
       loaded: Object.fromEntries(
         filledFields(nodeType).map((fieldKey) => [fieldKey, loadedValues(doc, itemId, fieldKey)]),
       ),
-      ...(namesOptions(cells) ? { options: loadedOptions(doc, itsOptions) } : {}),
+      ...(namesOptions(cells) && itsOptions.length <= FILL_LIMITS.options
+        ? { options: loadedOptions(doc, itsOptions) }
+        : {}),
     }
   })
 }

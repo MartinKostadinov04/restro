@@ -4,12 +4,18 @@ import { describe, expect, it } from 'vitest'
 
 import { type FillDraft, leaveOptions, nameOption, optionsLeft, withOptions } from './draft'
 import { namesIn, optionsIn, printOptions, readNames, sameOptions, writeNames } from './options'
-import type { FillListItem, FillListOption } from './rows'
+import { FILL_LIMITS, type FillListItem, type FillListOption } from './rows'
 
 describe('a cell of names', () => {
   it('is split at a semicolon only', () => {
     expect(readNames('0,5 L; 1,0 L')).toEqual(['0,5 L', '1,0 L'])
     expect(readNames('Small/Large, with ice\nor not')).toEqual(['Small/Large, with ice or not'])
+  })
+
+  it('is split at a Greek question mark too, which is a semicolon to a computer', () => {
+    expect(readNames('a\u037eb')).toEqual(['a', 'b'])
+    expect(printOptions(['a\u037eb', 'c'])).toBe('a,b; c')
+    expect(sameOptions('a,b\u037e c', ['a\u037eb', 'c'])).toBe(true)
   })
 
   it('keeps an empty place between two names, and none at the end', () => {
@@ -36,6 +42,13 @@ describe('a cell of names', () => {
         expect(writeNames(read.names)).toBe(cell)
       }),
     )
+  })
+
+  it('with a place for every option asks nothing, also when those at the end are empty', () => {
+    // Downloaded as "Small; ;" and shortened.
+    expect(namesIn('Tiny; ;', 3, 'Small; ;')).toEqual({ kind: 'placed', names: ['Tiny', '', ''] })
+    expect(namesIn('Tiny;', 3, 'Small; ;')).toMatchObject({ kind: 'differs', places: 1 })
+    expect(namesIn('Tiny; ;', 3, 'Small; ;', true)).toMatchObject({ kind: 'differs' })
   })
 
   it('is not written at all when a name has a semicolon in it, or none has a name', () => {
@@ -98,6 +111,11 @@ describe('the items whose numbers differ', () => {
     expect(asked({ 'options.en_US': 'Small' })).toEqual([])
     expect(asked({ 'options.bg_BG': 'Малка' }, () => false)).toEqual([])
     expect(asked({ 'options.de_DE': 'Klein' })).toEqual([])
+    const many = Array.from({ length: FILL_LIMITS.options + 1 }, (_, at) => option(`nd_${at}`))
+    const row = { itemId: 'nd_tea', cells: { 'options.en_US': 'S' } }
+    const huge = { ...list, items: [{ ...tea, option_list: many }] }
+    // More options than an answer can be about: the preview says so instead.
+    expect(optionsIn([row], huge, () => true)).toEqual([])
     expect(asked({ 'options.bg_BG': 'Малка', 'options.en_US': 'S;; M; L' })).toMatchObject([
       {
         itemId: 'nd_tea',

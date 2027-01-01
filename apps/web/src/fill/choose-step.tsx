@@ -55,6 +55,7 @@ const SAID = new Set([
   'new_tags_not_allowed',
   'options_differ',
   'options_changed',
+  'too_many_options',
 ])
 
 const saidOf = (cells: readonly FillAnswer[]): FillUnusable[] =>
@@ -103,7 +104,7 @@ function Entry({
       })
       .join(between)
   const nowOf = (one: FillOptionChange) => one.now ?? t('noOptionName')
-  const afterOf = (one: FillOptionChange) => one.after
+  const afterOf = (one: FillOptionChange) => one.after ?? t('noOptionName')
   /** A line about one cell: its field, then what is wrong with it. */
   const about = (cell: FillCell, ...rest: string[]) =>
     `${fieldName(cell, true)}: ${rest.join(' · ')}`
@@ -133,6 +134,8 @@ function Entry({
     if (reason === 'no_own_picture') return t('altAlone')
     if (reason === 'options_differ') return about(cell, t('numbersDiffer'))
     if (reason === 'options_changed') return about(cell, t('changedSince', { item: entry.name }))
+    // Without the reason: that sentence waits for its words (#1446).
+    if (reason === 'too_many_options') return about(cell, t('leftOut'))
     if (fillKindOf(cell)?.kind.cell === 'options') {
       const fits = optionsFit(entry.sent[cell] ?? '')
       const max = fits ? FILL_LIMITS.nameLength : FILL_LIMITS.optionsLength

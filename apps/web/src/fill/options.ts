@@ -29,14 +29,18 @@ export function tidyName(name: string): string {
   return /^[\s\p{C}]*$/u.test(shown) ? '' : shown.replace(/\s+/gu, ' ').trim()
 }
 
+/** What stands in each place of a cell. First as a computer writes it: the Greek ";" is one then. */
+const placesOf = (cell: string): string[] => cell.normalize('NFC').split(BETWEEN).map(tidyName)
+
+/** Without the empty places at the end. */
+const withoutEnd = (names: readonly string[]): string[] =>
+  names.slice(0, names.findLastIndex((name) => name !== '') + 1)
+
 /**
  * The names of a cell in their places; '' = a place left empty on purpose, as Restro's own list
  * prints an option without a name. What is empty at the end is nobody's place.
  */
-export function readNames(cell: string | undefined): string[] {
-  const names = (cell ?? '').split(BETWEEN).map(tidyName)
-  return names.slice(0, names.findLastIndex((name) => name !== '') + 1)
-}
+export const readNames = (cell: string | undefined): string[] => withoutEnd(placesOf(cell ?? ''))
 
 /**
  * The names of an item's options as a cell, in the order of the POS; undefined = none has one, or a
@@ -55,7 +59,7 @@ export function writeNames(names: readonly (string | undefined)[]): string | und
  */
 export const printOptions = (names: readonly (string | undefined)[]): string =>
   names
-    .map((name) => (name ?? '').replaceAll(BETWEEN, ','))
+    .map((name) => (name ?? '').normalize('NFC').replaceAll(BETWEEN, ','))
     .join(`${BETWEEN} `)
     .trim()
 
@@ -64,7 +68,7 @@ export const printOptions = (names: readonly (string | undefined)[]): string =>
  * now. Spaces, capitals and hidden characters, which a spreadsheet may change, say nothing.
  */
 export function sameOptions(printed: string, names: readonly (string | undefined)[]): boolean {
-  const places = (cell: string) => cell.split(BETWEEN).map((name) => tidyName(name).toLowerCase())
+  const places = (cell: string) => placesOf(cell).map((name) => name.toLowerCase())
   const then = places(printed)
   const now = places(printOptions(names))
   return then.length === now.length && then.every((name, at) => name === now[at])
@@ -99,10 +103,13 @@ export function namesIn(
   held: string | undefined,
   others = false,
 ): FillCellNames {
-  const names = readNames(cell)
+  const places = placesOf(cell)
+  const names = withoutEnd(places)
   const now = readNames(held)
   const untouched = names.length === now.length && names.every((name, at) => name === now[at])
-  return (names.length === options && !others) || (untouched && names.length <= options)
+  // A place for each option, or a name for each and nothing after them.
+  const each = places.length === options || names.length === options
+  return (each && !others) || (untouched && names.length <= options)
     ? { kind: 'placed', names: [...names, ...Array(options - names.length).fill('')] }
     : { kind: 'differs', names: names.filter((name) => name !== ''), places: names.length }
 }
@@ -165,7 +172,9 @@ export function optionsIn(
   return rows.flatMap(({ itemId, cells, optionsNow }): FillOptionsItem[] => {
     const item = itemOf.get(itemId)
     const options = item?.option_list ?? []
-    if (item === undefined || options.length === 0) return []
+    // With more than an answer can be about, the preview says that they are left out.
+    if (item === undefined || options.length === 0 || options.length > FILL_LIMITS.options)
+      return []
     const others =
       optionsNow !== undefined &&
       !sameOptions(

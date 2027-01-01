@@ -15,7 +15,7 @@ import {
 import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
-import type { FillRow } from '@/fill/rows'
+import { FILL_LIMITS, type FillRow } from '@/fill/rows'
 import { type LayerEntry, type LayerView, layerMap } from '../item-sheet/layers'
 import type { PlannedWrite } from '../item-sheet/plan'
 import {
@@ -1028,6 +1028,39 @@ describe('the names of options', () => {
       named('nd_huge', 'Huge'),
     ])
     expect(plan(on, english(' ; \u200b; '))).toEqual({ cells: [], fields: [] })
+  })
+
+  it('says of an option without a name that it gets none, beside those that do', () => {
+    const big = option('nd_large', { manual: entry({ en_US: 'Big' }) })
+    const names = (on: FillItem, text: string, options = {}) =>
+      plan(on, english(text), options).cells.flatMap((cell) => ('names' in cell ? cell.names : []))
+    expect(names(withOptions(small, large, huge), 'Small;;Large')).toEqual([
+      { option: 'Малка', now: null, after: 'Small' },
+      { option: 'Голяма', now: null, after: null },
+      { option: 'Огромна', now: null, after: 'Large' },
+    ])
+    const answer = matched(['nd_small', null], ['nd_large', 0])
+    expect(names(withOptions(small, large), 'A; B; C', { matched: answer })).toMatchObject([
+      { option: 'Малка', after: null },
+      { option: 'Голяма', after: 'A' },
+    ])
+    // One that has a name keeps it, so nothing is said of it.
+    expect(names(withOptions(small, big, huge), 'Small;;Large')).toHaveLength(2)
+    // Nor of any when nothing of the cell changes.
+    expect(plan(withOptions(big, huge), english('Big;')).cells).toMatchObject([{ answer: 'same' }])
+  })
+
+  it('of an item with more options than one upload takes are left out with the reason', () => {
+    const many = Array.from({ length: FILL_LIMITS.options + 1 }, (_, at) =>
+      option(`nd_${at}`, pos(`№ ${at}`)),
+    )
+    const all = many.map((_, at) => `n${at}`).join(';')
+    for (const cell of ['Small', all]) {
+      expect(reason(withOptions(...many), english(cell))).toEqual([['too_many_options'], []])
+    }
+    expect(plan(withOptions(...many.slice(1)), english(all.slice(3))).fields).toHaveLength(
+      FILL_LIMITS.options,
+    )
   })
 
   it('goes over the POS’s name only when told to, and never changes the POS’s', () => {
