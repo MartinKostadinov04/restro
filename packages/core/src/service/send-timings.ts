@@ -26,7 +26,9 @@ export const AVAILABILITY_READS = 1
  * The longest the read of the POS's current prices (#1482) waits for its turn, and then the longest
  * it may take to answer. Three seconds each: what a probe gives a healthy POS to answer, and a POS
  * slower than that is not worth a guest's wait for a check that never stops the order. So at worst
- * an order goes in six seconds later than without the check.
+ * an order goes in six seconds later than without the check, and the card form of an order paid in
+ * the app opens nine seconds later: there the check waits up to three seconds more, for the POS to
+ * finish with another order first.
  */
 export const PRICE_READ_LIMIT_MS = 3_000
 

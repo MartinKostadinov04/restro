@@ -130,6 +130,23 @@ async function ensureDemoBar(
   return { venueId: found.id as VenueId, integrationId: instance.id as IntegrationId }
 }
 
+/**
+ * Only the seeded tenant's instance is read from here on; the other fixtures' instances on this
+ * simulator rest, marked removed, until their own seed brings them back. They all sign in with the
+ * simulator's one login, which allows five calls in any second, and the worker keeps reading and
+ * pinging every instance in use. One Send makes five calls, so a single call for a venue whose spec
+ * had already ended got the Send refused, and its order ended Not sent.
+ */
+async function readOnlyThisTenant(owner: pg.Pool, tenantId: string, simHost: string) {
+  await owner.query(
+    `update restro.integrations
+        set removed_at = case when tenant_id = $1 then null else now() end
+      where kind = 'sim' and tenant_id like 'tn\\_E2e%'
+        and (tenant_id = $1 or (host = $2 and removed_at is null))`,
+    [tenantId, simHost],
+  )
+}
+
 /** The venue draws this Style from its next publish: the Style's values through `setDesign`. */
 async function setStyle(pool: Pool, tenantId: string, venueId: VenueId, style: SeedStyle) {
   const [venue] = await withTenant(pool, tenantId, (tx) =>
@@ -182,6 +199,7 @@ export async function seedDemoBarTable(
          on conflict (id) do nothing`,
       [tenantId, organizationName, organizationSlug],
     )
+    await readOnlyThisTenant(owner, tenantId, simHost)
     const demo = await ensureDemoBar(pool, tenantId)
     // The instance points at the test's simulator; most scenarios share Demo Bar's switches.
     await updateIntegration(pool, tenantId, demo.integrationId, {
