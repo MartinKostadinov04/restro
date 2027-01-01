@@ -47,7 +47,10 @@ const draftWith = (headings: string[], cells: string[][] = [], of = list()) =>
     {
       items: {
         headings: ['Име', ...headings],
-        rows: of.items.map(({ name }, at) => [name, ...(cells[at] ?? headings.map(() => 'x'))]),
+        rows: of.items.map(({ names: [name = ''] }, at) => [
+          name,
+          ...(cells[at] ?? headings.map(() => 'x')),
+        ]),
       },
     },
     of,
