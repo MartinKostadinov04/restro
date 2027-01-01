@@ -263,6 +263,12 @@ export interface AutomationView {
   readonly timeZone: string
   readonly sync: VenueSyncSettings
   readonly syncInherited: boolean
+  /**
+   * When nobody set a time, the daily read comes before the opening (D222): the time it works out
+   * to, `HH:mm` in the venue's zone. Null for a venue with no opening hours (12:00 then) and for
+   * a POS that is not read on a schedule.
+   */
+  readonly beforeOpening: string | null
   readonly afterSync: AfterSyncMode
   readonly afterSyncInherited: boolean
 }

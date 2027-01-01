@@ -15,7 +15,14 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { LocalPublishStore } from '@restro/assets'
-import { type ChangeSet, JOB_NAMES, type NodeId, newId, type VenueId } from '@restro/core'
+import {
+  type ChangeSet,
+  DEFAULT_ORDERING_SETTINGS,
+  JOB_NAMES,
+  type NodeId,
+  newId,
+  type VenueId,
+} from '@restro/core'
 import {
   apply,
   createAsset,
@@ -254,6 +261,44 @@ describe.skipIf(!hasDatabase)('the sync settings (D59)', () => {
       await settings({ incremental_enabled: false, full_pull_time: '23:59' })
       expect(await tickAt('2026-10-11T20:58:30Z')).toEqual([])
       expect(await tickAt('2026-10-11T20:59:10Z')).toEqual([FULL])
+    })
+
+    // D222: nobody set a time, so the read comes an hour before the venue opens.
+    const venueSettings = (patch: Record<string, unknown>) =>
+      world.query('update restro.venues set settings = settings || $2::jsonb where id = $1', [
+        world.venueId,
+        JSON.stringify(patch),
+      ])
+    const opensAt = (opens: string) => {
+      const day = { opens, lastOrders: '02:00', closes: '03:00' }
+      const serviceHours = Object.fromEntries(
+        ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((weekday) => [weekday, day]),
+      )
+      return venueSettings({ ordering: { ...DEFAULT_ORDERING_SETTINGS, serviceHours } })
+    }
+
+    it('with no set time the full pull comes before the opening, once, also after the hours move', async () => {
+      await settings({ incremental_enabled: false })
+      await opensAt('09:00')
+      // The tick of 07:59 in Sofia also catches up yesterday's read, which nobody queued.
+      expect(await tickAt('2026-10-10T04:59:00Z')).toEqual([FULL])
+      expect(await tickAt('2026-10-10T05:00:00Z')).toEqual([FULL])
+      expect(await syncState()).toMatchObject({
+        last_full_pull_slot: '2026-10-10T05:00:00.000Z',
+        last_full_pull_day: '2026-10-10',
+      })
+      await opensAt('18:00')
+      expect(await tickAt('2026-10-10T14:00:00Z')).toEqual([])
+      expect(await tickAt('2026-10-11T14:00:00Z')).toEqual([FULL])
+    })
+
+    it('a venue’s own stored 12:00 stays 12:00, whatever its opening hours', async () => {
+      await opensAt('09:00')
+      await venueSettings({
+        sync: { mode: 'auto', incremental_minutes: 30, full_pull_time: '12:00' },
+      })
+      expect(await tickAt('2026-10-10T05:00:00Z')).toEqual([INC])
+      expect(await tickAt('2026-10-10T09:00:00Z')).toEqual([INC, FULL])
     })
 
     it('does not stop the others when one venue’s settings are unreadable', async () => {

@@ -62,6 +62,7 @@ export const barsyServer: ConnectorServer = {
   takesCredentials: true,
   jobNames: { connect: JOB_NAMES.barsyConnect, pull: JOB_NAMES.barsyFullPull },
   // The cached trees, the sync state and the "Not used" marks belong to one installation.
+  readsOnSchedule: true,
   installationConfigKeys: ['catalogue_trees', 'sync', 'not_used'],
 
   parseHost: parseBarsyHost,
