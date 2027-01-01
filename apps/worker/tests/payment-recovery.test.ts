@@ -238,6 +238,19 @@ describe('one pass of the payment recovery', () => {
     }
   })
 
+  it('gives the payment table back after "Paid twice", and not while staff are still asked (#1510)', () => {
+    const held = { state: 'unconfirmed', paymentTableId: 'tb_payment', capturedMinor: 2_150 }
+    const stale = { ...held, idleMs: PAYMENT_STALE_MS }
+    expect(recoveryActions(row({ ...stale, reason: 'paid_twice' }))).toEqual(['free_later'])
+    expect(recoveryActions(row({ ...held, reason: 'paid_twice' }))).toEqual([])
+    expect(recoveryActions(row({ ...stale, reason: 'paid_twice', paymentTableId: null }))).toEqual(
+      [],
+    )
+    for (const reason of ['close_refused', 'close_unknown']) {
+      expect(recoveryActions(row({ ...stale, reason }))).not.toContain('free_later')
+    }
+  })
+
   it('looks again, minutes later, for lines left on a table that was freed since (#1290)', () => {
     const left = row({ state: 'not_charged', idleMs: PAYMENT_STALE_MS, linesAwaited: true })
     expect(recoveryActions(left)).toEqual(['free_later'])
