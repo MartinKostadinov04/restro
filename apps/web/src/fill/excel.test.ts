@@ -14,20 +14,25 @@ import {
   GRAMS,
   ML,
   num,
+  OWN_PERCENT,
+  PERCENT,
   SECTIONS,
+  SIGN,
   sheetXml,
   text,
   workbook,
   workbookFiles,
   zip,
 } from './excel-test-data'
-import { type FillTable, readFillList } from './read'
+import type { FillTable } from './file'
+import { readFillList } from './read'
 import { FILL_LIMITS } from './rows'
 
 async function tableOf(bytes: Uint8Array): Promise<FillTable> {
   const read = await readFillList(bytes)
   if (!read.ok) throw new Error(read.reason)
-  return read.table
+  if (read.items === undefined) throw new Error('no items')
+  return read.items
 }
 
 const reason = async (bytes: Uint8Array) => {
@@ -81,6 +86,40 @@ describe('an Excel list', () => {
     const bytes = workbook([], [[text('  ')]], [HEADINGS, [text('Сок'), text('1 л')]], [HEADINGS])
     expect((await tableOf(bytes)).rows).toEqual([['Сок', '1 л']])
     expect(await reason(workbook([]))).toBe('no_headings')
+  })
+
+  it('takes the sheet of the other list beside the first, in either order, and no other', async () => {
+    const items = [HEADINGS, [text('Сок'), text('1 л')]]
+    const sections = [
+      [text('Секция'), text('Секция EN')],
+      [text('Напитки'), text('Drinks')],
+    ]
+    const both = {
+      ok: true,
+      items: { headings: ['Име', 'Порция'], rows: [['Сок', '1 л']] },
+      sections: { headings: ['Секция', 'Секция EN'], rows: [['Напитки', 'Drinks']] },
+    }
+    expect(await readFillList(workbook(items, sections))).toEqual(both)
+    expect(await readFillList(workbook(sections, [], items, items))).toEqual(both)
+    const { sections: _, ...alone } = both
+    expect(await readFillList(workbook(items, items))).toEqual(alone)
+    expect(await readFillList(workbook(items, [[text('Бележки')], [text('x')]]))).toEqual(alone)
+  })
+
+  it('counts the rows of both sheets against the one limit', async () => {
+    const rows = (count: number) => Array.from({ length: count }, () => [text('a'), text('b')])
+    const sections = (count: number) => [[text('Section'), text('Section name EN')], ...rows(count)]
+    const half = FILL_LIMITS.rows / 2
+    expect(await reason(workbook([HEADINGS, ...rows(half)], sections(half)))).toBe('read')
+    expect(await reason(workbook([HEADINGS, ...rows(half)], sections(half + 1)))).toBe(
+      'too_many_rows',
+    )
+  })
+
+  it('writes a percent as it is shown, 0.048 as 4.8%, and not a sign that is only text', async () => {
+    expect(
+      await shownAs(num('0.048', PERCENT), num('4.8000000000000001E-2', OWN_PERCENT), num(5, SIGN)),
+    ).toEqual(['4.8%', '4.8%', '5%'])
   })
 
   it('writes a number as it is shown, with the text of its format', async () => {

@@ -70,15 +70,19 @@ describe('Save', () => {
 
   it('counts what the answers say, and stops at a closed run', async () => {
     const answers: FillRowResult[] = [
-      { kind: 'saved', itemId: 'nd_0' } as unknown as FillRowResult,
-      { kind: 'unchanged', itemId: 'nd_1' },
+      { kind: 'saved', itemId: 'nd_0', written: [], notAllowed: true },
+      { kind: 'unchanged', itemId: 'nd_1', notAllowed: true },
       { kind: 'left_out', itemId: 'nd_2', reason: 'changed_since' },
       { kind: 'left_out', itemId: 'nd_3', reason: 'item_gone' },
       { kind: 'left_out', itemId: 'nd_4', reason: 'refused' },
+      { kind: 'saved', itemId: 'nd_5', written: [] },
       { kind: 'left_out', itemId: null, reason: 'run_closed' },
     ]
-    expect(summaryOf({ rows: rows(6), runId: 'jb_1', answers })).toEqual({
+    const run = { rows: rows(7), runId: 'jb_1', answers }
+    expect(summaryOf(run, (itemId) => itemId === 'nd_5')).toEqual({
       saved: 1,
+      savedSections: 1,
+      notAllowed: ['nd_0', 'nd_1'],
       changed: ['nd_2'],
       gone: ['nd_3'],
       refused: ['nd_4'],
@@ -92,7 +96,7 @@ describe('Undo', () => {
   it('goes on from the last batch answered when pressed again', async () => {
     const send = vi
       .fn()
-      .mockResolvedValueOnce({ ok: true, restored: 25, left: [], next: 25 })
+      .mockResolvedValueOnce({ ok: true, restored: 25, restoredSections: 0, left: [], next: 25 })
       .mockRejectedValueOnce(new Error('offline'))
     const stopped = await undoRun(undefined, send, () => undefined)
     expect(stopped).toMatchObject({ status: 'failed', handled: 25, restored: 25 })
@@ -100,13 +104,18 @@ describe('Undo', () => {
     send.mockResolvedValueOnce({
       ok: true,
       restored: 4,
-      left: [{ itemId: 'nd_9', fieldKey: 'portion', reason: 'changed_since', name: 'Soup' }],
+      restoredSections: 2,
+      left: [
+        { itemId: 'nd_9', fieldKey: 'portion', reason: 'changed_since', name: 'Soup' },
+        { itemId: 'nd_8', fieldKey: 'name', reason: 'not_allowed', name: 'Cake' },
+      ],
       next: null,
     })
     const done = await undoRun(stopped, send, () => undefined)
     expect(send.mock.calls.map((call) => call[0])).toEqual([0, 25, 25])
-    expect(done).toMatchObject({ status: 'done', restored: 29 })
+    expect(done).toMatchObject({ status: 'done', restored: 29, restoredSections: 2 })
     expect([...done.left.values()]).toEqual(['Soup'])
+    expect([...done.notAllowed.values()]).toEqual(['Cake'])
   })
 
   it('says an upload was already undone', async () => {

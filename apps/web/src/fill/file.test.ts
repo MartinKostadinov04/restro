@@ -1,10 +1,11 @@
 // The files Restro writes and reads, on their real bytes (D208). Everything here is made up (D190).
+import type { FillListName } from '@restro/core'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import { rowsOfTable, suggestColumns } from './columns'
-import { FILL_COLUMNS, fillFileName } from './file'
-import { type FillTable, readFillList } from './read'
+import { FILL_COLUMNS, type FillTable, fillFileName } from './file'
+import { readFillList } from './read'
 import { FILL_LIMITS, type FillList, type FillListItem, type FillRow } from './rows'
 import { type FillWords, writeFillCsv, writeFillJson } from './write'
 
@@ -34,10 +35,13 @@ const utf8 = (text: string) => new TextEncoder().encode(text)
 async function tableOf(bytes: Uint8Array): Promise<FillTable> {
   const read = await readFillList(bytes)
   if (!read.ok) throw new Error(read.reason)
-  return read.table
+  const table = read.items ?? read.sections
+  if (table === undefined) throw new Error('no table')
+  return table
 }
 
-const rowsOf = (table: FillTable) => rowsOfTable(table, suggestColumns(table.headings, LANGUAGES))
+const rowsOf = (table: FillTable, list: FillListName = 'items') =>
+  rowsOfTable(table, suggestColumns(table.headings, LANGUAGES, list))
 
 describe('a list written and read back', () => {
   /** Whatever a spreadsheet or a CSV reader could trip over. */
@@ -64,6 +68,8 @@ describe('a list written and read back', () => {
         section: text,
         name: text,
         price: text,
+        'menu_name.en_US': text,
+        abv: text,
         'description.bg_BG': text,
         'description.en_US': text,
         portion: text,
@@ -77,7 +83,11 @@ describe('a list written and read back', () => {
   it('is the same rows, in both formats', async () => {
     await fc.assert(
       fc.asyncProperty(items, async (rows) => {
-        const list: FillList = { languages: LANGUAGES, items: rows.map((row) => item(row)) }
+        const list: FillList = {
+          languages: LANGUAGES,
+          items: rows.map((row) => item(row)),
+          sections: [],
+        }
         const expected = rows.map(
           (cells): FillRow => ({ ...cells, section: cells.section ?? WORDS.unsorted }),
         )
@@ -91,6 +101,7 @@ describe('a list written and read back', () => {
   const list: FillList = {
     languages: LANGUAGES,
     items: [item({ name: '=1+1', 'description.bg_BG': '\'-не; "да"\r\nред', picture_now: true })],
+    sections: [{ code: 'nd_s', section: 'Напитки', 'section_name.en_US': 'Drinks', names: [] }],
   }
 
   it('writes the CSV as the spec says, and guards what Excel would run', () => {
@@ -100,9 +111,10 @@ describe('a list written and read back', () => {
     const bytes = writeFillCsv(list, { ...WORDS, headings })
     expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
     expect(new TextDecoder().decode(bytes)).toBe(
-      'H [code];H [section];H [name];H [price];H [description.bg_BG];H [description.en_US];' +
+      'H [code];H [section];H [name];H [price];H [menu_name.bg_BG];H [menu_name.en_US];H [abv];' +
+        'H [description.bg_BG];H [description.en_US];' +
         'H [portion];H [picture_now];H [picture];H [alt.bg_BG];H [alt.en_US]\r\n' +
-        'nd_one;Несортирани;\'=1+1;;"\'\'-не; ""да""\r\nред";;;да;;;\r\n',
+        'nd_one;Несортирани;\'=1+1;;;;;"\'\'-не; ""да""\r\nред";;;да;;;\r\n',
     )
   })
 
@@ -112,6 +124,9 @@ describe('a list written and read back', () => {
       'section',
       'name',
       'price',
+      'menu_name.bg_BG',
+      'menu_name.en_US',
+      'abv',
       'description.bg_BG',
       'description.en_US',
       'portion',
@@ -137,6 +152,38 @@ describe('a list written and read back', () => {
       picture: '',
       portion: '',
     })
+    expect(file.sections).toEqual([
+      {
+        code: 'nd_s',
+        section: 'Напитки',
+        'section_name.bg_BG': '',
+        'section_name.en_US': 'Drinks',
+      },
+    ])
+  })
+
+  it('reads the sections of a JSON list back, with the items or alone', async () => {
+    const both = await readFillList(writeFillJson(list, WORDS))
+    if (!both.ok || both.sections === undefined) throw new Error('no sections')
+    expect(rowsOf(both.sections, 'sections')).toEqual([
+      { code: 'nd_s', section: 'Напитки', 'section_name.en_US': 'Drinks' },
+    ])
+    const alone = { format: 'restro-fill', version: 1, sections: [{ section: 'a' }] }
+    expect(await readFillList(utf8(JSON.stringify(alone)))).toEqual({
+      ok: true,
+      sections: { headings: ['section'], rows: [['a']] },
+    })
+    const none = { format: 'restro-fill', version: 1 }
+    expect(await readFillList(utf8(JSON.stringify(none)))).toEqual({
+      ok: false,
+      reason: 'unreadable',
+    })
+  })
+
+  it('prints the POS’s name as the name that finds the item, and ours in its own column', async () => {
+    const named = item({ name: 'Кола', pos_name: 'КОЛА 0.33', 'menu_name.bg_BG': 'Кола' })
+    const table = await tableOf(writeFillCsv({ ...list, items: [named] }, WORDS))
+    expect(rowsOf(table)).toMatchObject([{ name: 'КОЛА 0.33', 'menu_name.bg_BG': 'Кола' }])
   })
 
   it('takes the mark off in our own list only, however Excel saved it again', async () => {
@@ -226,6 +273,20 @@ describe('a CSV as it comes', () => {
     expect(await reason(rows(FILL_LIMITS.rows))).toBe('read')
     expect(await reason(rows(FILL_LIMITS.rows + 1))).toBe('too_many_rows')
     expect(await reason(new Uint8Array(FILL_LIMITS.listBytes + 1))).toBe('too_big')
+    const wide = (count: number) => Array.from({ length: count }, (_, at) => `c${at}`)
+    const csv = (count: number) => utf8(`${wide(count).join(';')}\n${wide(count).join(';')}\n`)
+    const json = (count: number) => {
+      const items = [Object.fromEntries(wide(count).map((key) => [key, 'a']))]
+      return utf8(JSON.stringify({ format: 'restro-fill', version: 1, items }))
+    }
+    for (const list of [csv, json]) {
+      expect(await reason(list(FILL_LIMITS.columns))).toBe('read')
+      expect(await reason(list(FILL_LIMITS.columns + 1))).toBe('too_many_columns')
+    }
+    // Columns with nothing in them are none, however many a spreadsheet kept.
+    expect(await reason(utf8(`name;portion${';'.repeat(500)}\na;b${';'.repeat(500)}\n`))).toBe(
+      'read',
+    )
     expect(await reason(utf8(''))).toBe('no_headings')
     expect(await reason(utf8(';;\r\n \r\n'))).toBe('no_headings')
     for (const broken of [

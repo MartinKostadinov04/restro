@@ -1,18 +1,22 @@
 // A list as a person gives it back, from its bytes to a table of headings and cells (D208; spec
 // "The file"). Runs in the browser. A file is read whole or refused: never a part of its rows.
-import { FILL_COLUMNS, JsonList } from './file'
+import type { FillListName } from '@restro/core'
+import type { z } from 'zod'
+
+import { listOf } from './columns'
+import { FILL_COLUMNS, type FillTable, JsonList } from './file'
 import { FILL_LIMITS } from './rows'
 
-export interface FillTable {
-  readonly headings: readonly string[]
-  /** The rows under the headings that hold text, each as long as `headings`. */
-  readonly rows: readonly (readonly string[])[]
-}
-
-export type FillRefusal = 'too_big' | 'too_many_rows' | 'unreadable' | 'no_headings'
+export type FillRefusal =
+  | 'too_big'
+  | 'too_many_rows'
+  | 'too_many_columns'
+  | 'unreadable'
+  | 'no_headings'
 
 export type FillRead =
-  | { readonly ok: true; readonly table: FillTable }
+  /** A list of items, of sections, or both: one at least. */
+  | { readonly ok: true; readonly items?: FillTable; readonly sections?: FillTable }
   | { readonly ok: false; readonly reason: FillRefusal }
 
 const refused = (reason: FillRefusal): FillRead => ({ ok: false, reason })
@@ -24,8 +28,9 @@ export async function readFillList(bytes: Uint8Array): Promise<FillRead> {
   const text = decode(bytes)
   // A NUL is in no text file: an old .xls workbook, a picture, UTF-16 without its mark.
   if (text === null || text.includes('\0')) return refused('unreadable')
-  const grid = text.trimStart().startsWith('{') ? jsonGrid(text) : csvGrid(text)
-  return grid === null ? refused('unreadable') : tableOf(grid)
+  if (text.trimStart().startsWith('{')) return readJson(text)
+  const grid = csvGrid(text)
+  return grid === null ? refused('unreadable') : listsOf([grid])
 }
 
 /** How a ZIP begins, and so an .xlsx workbook. */
@@ -35,9 +40,9 @@ const isZip = (bytes: Uint8Array) =>
 async function readWorkbook(bytes: Uint8Array): Promise<FillRead> {
   // Loaded only now, so the library is in no page until a workbook is chosen. A load that fails
   // (offline, a new deploy) says nothing about the file: it is left to reject.
-  const { excelGrid } = await import('./excel')
+  const { excelGrids } = await import('./excel')
   try {
-    return tableOf(await excelGrid(bytes))
+    return listsOf(await excelGrids(bytes, 2))
   } catch {
     return refused('unreadable')
   }
@@ -62,18 +67,22 @@ function decode(bytes: Uint8Array): string | null {
   }
 }
 
-function jsonGrid(text: string): string[][] | null {
+function readJson(text: string): FillRead {
   let json: unknown
   try {
     json = JSON.parse(text)
   } catch {
-    return null
+    return refused('unreadable')
   }
   const list = JsonList.safeParse(json)
-  if (!list.success) return null
-  const { items } = list.data
-  const keys = [...new Set(items.flatMap((item) => Object.keys(item)))]
-  return [keys, ...items.map((item) => keys.map((key) => String(item[key] ?? '')))]
+  if (!list.success) return refused('unreadable')
+  const tableIn = (rows: z.output<typeof JsonList>['items'] = []) => {
+    // One over the limit is enough to refuse it, and "" is no heading.
+    const all = new Set(rows.flatMap((row) => Object.keys(row)).filter((key) => key.trim() !== ''))
+    const keys = [...all].slice(0, FILL_LIMITS.columns + 1)
+    return tableOf([keys, ...rows.map((row) => keys.map((key) => String(row[key] ?? '')))])
+  }
+  return within({ items: tableIn(list.data.items), sections: tableIn(list.data.sections) })
 }
 
 interface Parsed {
@@ -145,20 +154,50 @@ function csvGrid(text: string): string[][] | null {
 
 /**
  * The headings are the first row with text in two cells or more; in a list of one column, the
- * first row with text. A column with no heading and no text is not one.
+ * first row with text. A column with no heading and no text is not one. Of a list with too many
+ * columns only one over the limit is kept, for `within` to refuse it.
  */
-function tableOf(grid: readonly (readonly string[])[]): FillRead {
+function tableOf(grid: readonly (readonly string[])[]): FillTable | undefined {
   const filled = (row: readonly string[]) => row.filter((cell) => cell.trim() !== '').length
   let at = grid.findIndex((row) => filled(row) > 1)
   if (at < 0) at = grid.findIndex((row) => filled(row) > 0)
   const headings = grid[at]
-  if (headings === undefined) return refused('no_headings')
+  if (headings === undefined) return undefined
   const rows = grid.slice(at + 1).filter((row) => filled(row) > 0)
-  if (rows.length > FILL_LIMITS.rows) return refused('too_many_rows')
-  const width = rows.reduce((most, row) => Math.max(most, row.length), headings.length)
-  const columns = Array.from({ length: width }, (_, column) => column).filter((column) =>
-    [headings, ...rows].some((row) => (row[column] ?? '').trim() !== ''),
-  )
+  const withText = new Set<number>()
+  for (const row of [headings, ...rows]) {
+    row.forEach((cell, column) => {
+      if (cell.trim() !== '') withText.add(column)
+    })
+  }
+  const columns = [...withText].sort((a, b) => a - b).slice(0, FILL_LIMITS.columns + 1)
   const cut = (row: readonly string[]) => columns.map((column) => row[column] ?? '')
-  return { ok: true, table: { headings: cut(headings), rows: rows.map(cut) } }
+  return { headings: cut(headings), rows: rows.map(cut) }
+}
+
+/**
+ * The lists of a file, by their headings: one that doesn't say is about items. A second sheet counts
+ * only when it is the other list; any other is not read, as before there were two.
+ */
+function listsOf(grids: readonly (readonly (readonly string[])[])[]): FillRead {
+  const [first, second] = grids.map(tableOf)
+  if (first === undefined) return refused('no_headings')
+  const list = listOf(first.headings)
+  const other = second && listOf(second.headings)
+  const tables: Partial<Record<FillListName, FillTable>> = { [list ?? 'items']: first }
+  if (other !== undefined && other !== (list ?? 'items')) tables[other] = second
+  return within(tables)
+}
+
+/** The lists, unless there is none or they are too long together. */
+function within(tables: { [list in FillListName]?: FillTable | undefined }): FillRead {
+  const found = Object.entries(tables).filter(([, table]) => table !== undefined)
+  if (found.length === 0) return refused('no_headings')
+  if (found.some(([, table]) => (table?.headings.length ?? 0) > FILL_LIMITS.columns)) {
+    return refused('too_many_columns')
+  }
+  const rows = found.reduce((sum, [, table]) => sum + (table?.rows.length ?? 0), 0)
+  return rows > FILL_LIMITS.rows
+    ? refused('too_many_rows')
+    : { ok: true, ...Object.fromEntries(found) }
 }

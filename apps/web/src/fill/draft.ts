@@ -4,15 +4,16 @@
 // Only what a person chose is stored. What Restro suggests is worked out again from it after every
 // choice (`rowViews`), so a choice never leaves a stale suggestion behind. One item takes one row
 // and one field one column, over the whole list: choosing something taken swaps the two.
-import type { Locale } from '@restro/core'
+import { type FillListName, fillColumnNeeds, fillKindOf, fillsIn, type Locale } from '@restro/core'
 
 import type { FillAnswer } from '@/server/fill/plan'
-import { parsePortion, portionText } from '@/server/fill/portion'
+import { parsePercent, parsePortion, percentText, portionText } from '@/server/fill/portion'
 
-import { type FillColumnSuggestion, rowsOfTable, suggestColumns } from './columns'
+import { type FillColumnSuggestion, guessColumn, rowsOfTable, suggestColumns } from './columns'
+import type { FillTable } from './file'
 import { type FillCandidate, matchRow, rowsOnOneItem } from './match'
 import { sameFile, suggestPictures } from './pictures'
-import type { FillTable } from './read'
+import type { FillRead } from './read'
 import {
   FILL_LIMITS,
   type FillCell,
@@ -37,16 +38,25 @@ export interface FillTick {
   readonly about: string
 }
 
-export interface FillDraft {
-  /** The list's file; undefined = pictures alone, and the table is empty. */
-  readonly fileName: string | undefined
+/** One table of the file, with what it is compared with and what the person chose in it. */
+export interface FillPart {
   readonly table: FillTable
-  /** The menu as it was when the list was read. */
-  readonly list: FillList
   /** The same array for the life of the draft: the matching keeps its index with it. */
   readonly candidates: readonly FillCandidate[]
   readonly columns: readonly FillColumnState[]
   readonly choices: ReadonlyMap<number, FillRowChoice>
+}
+
+/** The draft itself holds the table of items, empty when the file has none. */
+export interface FillDraft extends FillPart {
+  /** The list's file; undefined = pictures alone. */
+  readonly fileName: string | undefined
+  /** The table of sections, when the file has one. */
+  readonly sections: FillPart | undefined
+  /** The menu as it was when the list was read. */
+  readonly list: FillList
+  /** The columns this person may not fill in: shown, never used. */
+  readonly refused: ReadonlySet<FillKey>
   /** The picture files, only ever added to: a picture is known by its place here. */
   readonly pictures: readonly File[]
   readonly pictureChoices: ReadonlyMap<number, FillRowChoice>
@@ -56,25 +66,77 @@ export interface FillDraft {
   readonly menuLanguage: Locale
 }
 
-const textLanguage = (meaning: FillColumnSuggestion): Locale | undefined =>
-  meaning?.startsWith('description.') ? (meaning.slice('description.'.length) as Locale) : undefined
+/** The language the example shows for a column: that of a text it can show. */
+const textLanguage = (meaning: FillColumnSuggestion): Locale | undefined => {
+  const { kind, locale } = fillKindOf(meaning ?? '') ?? {}
+  return kind?.key === 'description' || kind?.key === 'menu_name' ? locale : undefined
+}
 
-export function draftOf(fileName: string | undefined, table: FillTable, list: FillList): FillDraft {
-  const meanings = suggestColumns(table.headings, list.languages)
-  const described = meanings.map(textLanguage).filter((language) => language !== undefined)
-  const [main = 'bg_BG'] = list.languages
+const NO_TABLE: FillTable = { headings: [], rows: [] }
+
+/** The columns of a list somebody who holds `held` at the venue may not fill in (D220). */
+export function refusedColumns(
+  columns: readonly FillKey[],
+  held: readonly string[],
+  main: Locale,
+): Set<FillKey> {
+  return new Set(
+    columns.filter((column) => fillColumnNeeds(column, main).some((key) => !held.includes(key))),
+  )
+}
+
+function partOf(
+  list: FillListName,
+  table: FillTable,
+  candidates: readonly FillCandidate[],
+  languages: readonly Locale[],
+): FillPart {
+  const meanings = suggestColumns(table.headings, languages, list, (at) =>
+    guessColumn(
+      table.rows.map((row) => row[at] ?? ''),
+      list,
+      candidates,
+    ),
+  )
   return {
-    fileName,
     table,
-    list,
-    candidates: list.items.map(({ code, names, sections, price }) => ({
-      id: code,
-      names,
-      sections,
-      price,
-    })),
+    candidates,
     columns: meanings.map((meaning) => ({ meaning, chosen: false })),
     choices: new Map(),
+  }
+}
+
+/** `read`: the tables of the file; none = pictures alone. */
+export function draftOf(
+  fileName: string | undefined,
+  read: Pick<Extract<FillRead, { ok: true }>, 'items' | 'sections'>,
+  list: FillList,
+  refused: ReadonlySet<FillKey> = new Set(),
+): FillDraft {
+  const { languages } = list
+  const [main = 'bg_BG'] = languages
+  const items = list.items.map(({ code, names, sections, price }) => ({
+    id: code,
+    names,
+    sections,
+    price,
+  }))
+  const sections = list.sections.map(({ code, names }) => ({
+    id: code,
+    names,
+    sections: [],
+    price: undefined,
+  }))
+  const part = partOf('items', read.items ?? NO_TABLE, items, languages)
+  const described = part.columns
+    .map((column) => textLanguage(column.meaning))
+    .filter((language) => language !== undefined)
+  return {
+    ...part,
+    fileName,
+    sections: read.sections && partOf('sections', read.sections, sections, languages),
+    list,
+    refused,
     pictures: [],
     pictureChoices: new Map(),
     ticks: new Map(),
@@ -84,9 +146,17 @@ export function draftOf(fileName: string | undefined, table: FillTable, list: Fi
   }
 }
 
-/** Each row of the table with the columns as they stand; undefined = it fills in nothing. */
-export function filledRows({ table, columns }: Pick<FillDraft, 'table' | 'columns'>) {
-  const meanings = columns.map((column) => column.meaning)
+/**
+ * Each row of the table with the columns as they stand; undefined = it fills in nothing. A column
+ * the person may not fill in is not used.
+ */
+export function filledRows(
+  { table, columns }: Pick<FillPart, 'table' | 'columns'>,
+  refused: ReadonlySet<FillKey> = new Set(),
+) {
+  const meanings = columns.map(({ meaning }) =>
+    meaning !== null && meaning !== 'ask' && refused.has(meaning) ? null : meaning,
+  )
   return table.rows.map((row): FillRow | undefined => {
     const [filled] = rowsOfTable({ headings: table.headings, rows: [row] }, meanings)
     return filled
@@ -118,6 +188,7 @@ export function rowViews(
   rows: readonly (FillRow | undefined)[],
   candidates: readonly FillCandidate[],
   choices: ReadonlyMap<number, FillRowChoice>,
+  list: FillListName = 'items',
 ): FillRowView[] {
   const onMenu = new Set(candidates.map((candidate) => candidate.id))
   const taken = new Set([...choices.values()].filter((choice) => choice !== null))
@@ -127,7 +198,7 @@ export function rowViews(
     const choice = choices.get(index)
     if (choice === 'ask') return [{ ...row, itemId: null, tag: 'unsure' }]
     if (choice !== undefined) return [{ ...row, itemId: choice, tag: 'chosen' }]
-    const match = matchRow(cells, candidates)
+    const match = matchRow(cells, candidates, list)
     if (match.kind === 'left_out') {
       const tag = match.reason === 'several_matches' ? 'unsure' : 'unknown'
       return [{ ...row, itemId: null, tag }]
@@ -210,14 +281,42 @@ export interface FillChosen {
   readonly swapped: boolean
 }
 
+/** The draft with one of its tables changed. */
+const withPart = (draft: FillDraft, list: FillListName, change: Partial<FillPart>): FillDraft =>
+  list === 'items'
+    ? { ...draft, ...change }
+    : { ...draft, sections: draft.sections && { ...draft.sections, ...change } }
+
+const partIn = (draft: FillDraft, list: FillListName): FillPart =>
+  list === 'sections' && draft.sections !== undefined ? draft.sections : draft
+
+/** Whether the file fills something in that this person may not change, and nothing that they may. */
+export function nothingAllowed(draft: FillDraft): boolean {
+  const meanings = [draft, draft.sections].flatMap(
+    (part) => part?.columns.map((column) => column.meaning) ?? [],
+  )
+  const fills = meanings.filter(
+    (meaning): meaning is FillKey => meaning !== null && meaning !== 'ask' && fillsIn(meaning),
+  )
+  const picture = draft.pictures.length > 0 ? (['picture'] as const) : []
+  const all = [...fills, ...picture]
+  return all.length > 0 && all.every((key) => draft.refused.has(key))
+}
+
 /** The person says what a column means; null = not used. */
-export function chooseColumn(draft: FillDraft, at: number, meaning: FillKey | null): FillChosen {
-  const before = draft.columns[at]?.meaning ?? null
+export function chooseColumn(
+  draft: FillDraft,
+  at: number,
+  meaning: FillKey | null,
+  list: FillListName = 'items',
+): FillChosen {
+  const part = partIn(draft, list)
+  const before = part.columns[at]?.meaning ?? null
   const other =
     meaning === null
       ? -1
-      : draft.columns.findIndex((column, one) => one !== at && column.meaning === meaning)
-  const columns = draft.columns.map((column, one): FillColumnState => {
+      : part.columns.findIndex((column, one) => one !== at && column.meaning === meaning)
+  const columns = part.columns.map((column, one): FillColumnState => {
     if (one === at) return { meaning, chosen: true }
     if (one !== other) return column
     return before === null || before === 'ask'
@@ -225,22 +324,29 @@ export function chooseColumn(draft: FillDraft, at: number, meaning: FillKey | nu
       : { meaning: before, chosen: true }
   })
   const menuLanguage = textLanguage(meaning) ?? draft.menuLanguage
-  return { draft: { ...draft, columns, menuLanguage }, swapped: other >= 0 }
+  return {
+    draft: { ...withPart(draft, list, { columns }), menuLanguage },
+    swapped: other >= 0,
+  }
 }
 
-/** The person says which item a row is about; null = not used. `views` are the rows as shown. */
+/**
+ * The person says which item, or which section, a row is about; null = not used. `views` are the
+ * rows of that table as shown.
+ */
 export function chooseRow(
   draft: FillDraft,
   views: readonly FillRowView[],
   index: number,
   itemId: string | null,
+  list: FillListName = 'items',
 ): FillChosen {
   const before = views.find((view) => view.index === index)?.itemId ?? null
   const other =
     itemId === null
       ? undefined
       : views.find((view) => view.index !== index && view.itemId === itemId)
-  const choices = new Map(draft.choices)
+  const choices = new Map(partIn(draft, list).choices)
   choices.set(index, itemId)
   if (other !== undefined) choices.set(other.index, before ?? 'ask')
   // A row that fills nothing as the columns stand, and was given the item earlier, lets it go.
@@ -251,7 +357,11 @@ export function chooseRow(
     }
   }
   return {
-    draft: { ...draft, choices, shown: itemId ?? draft.shown },
+    draft: {
+      ...withPart(draft, list, { choices }),
+      // The example shows an item, never a section.
+      shown: (list === 'items' ? itemId : null) ?? draft.shown,
+    },
     swapped: other !== undefined,
   }
 }
@@ -279,7 +389,7 @@ export function choosePicture(
 
 // --- step 3 --------------------------------------------------------------------------------------
 
-/** What is sent about one item: its id and the cells that fill it in. */
+/** What is sent about one item or section: its id and the cells that fill it in. */
 export interface FillSentRow {
   readonly itemId: string
   readonly cells: FillRow
@@ -287,20 +397,22 @@ export interface FillSentRow {
   readonly replace: true
 }
 
-const FILLS = /^(description\.|alt\.|portion$)/
-
 /**
  * A cell over its limit is cut to one character over: its answer stays "cannot be used", and a
  * very long one does not make a batch too big to send.
  */
 function cut(key: string, text: string): string {
-  const max = key.startsWith('alt.')
-    ? FILL_LIMITS.altLength
-    : key === 'portion'
-      ? 100
-      : key === 'picture'
-        ? 300
-        : FILL_LIMITS.descriptionLength
+  const { kind } = fillKindOf(key) ?? {}
+  const max =
+    kind?.key === 'alt'
+      ? FILL_LIMITS.altLength
+      : kind?.cell === 'line'
+        ? FILL_LIMITS.nameLength
+        : kind?.cell === 'portion' || kind?.cell === 'number'
+          ? 100
+          : kind?.cell === 'picture'
+            ? 300
+            : FILL_LIMITS.descriptionLength
   const tidy = text.trim()
   return tidy.length > max ? `${tidy.slice(0, max)}…` : text
 }
@@ -328,7 +440,10 @@ export function sentRows(
       file !== undefined && row.picture !== undefined && sameFile(row.picture) !== sameFile(file)
     const cells: Record<string, string> = Object.fromEntries(
       Object.entries(row).flatMap(([key, text]) =>
-        FILLS.test(key) && text !== undefined && !(other && key.startsWith('alt.'))
+        key !== 'picture' &&
+        fillsIn(key) &&
+        text !== undefined &&
+        !(other && key.startsWith('alt.'))
           ? [[key, cut(key, text)]]
           : [],
       ),
@@ -385,7 +500,9 @@ export function withTicks(
 // --- the example ---------------------------------------------------------------------------------
 
 export interface FillExample {
-  readonly name: string
+  readonly name: { readonly text: string | undefined; readonly fromFile: boolean }
+  /** The alcohol, as the guest reads it. */
+  readonly abv: { readonly text: string | undefined; readonly fromFile: boolean }
   readonly price: string | undefined
   readonly picture: string | undefined
   readonly portion: { readonly text: string | undefined; readonly fromFile: boolean }
@@ -399,7 +516,7 @@ export type FillNames = Readonly<Record<string, Partial<Record<Locale, string>>>
 
 /**
  * The item as a guest sees it, with what its row brings. `blocked`: cells the preview says cannot
- * be used.
+ * be used; `main`: the venue's main language, which the list prints its numbers in.
  */
 export function exampleOf(
   item: FillListItem,
@@ -407,6 +524,7 @@ export function exampleOf(
   language: Locale,
   names: FillNames,
   blocked: ReadonlySet<FillCell> = new Set(),
+  main: Locale = language,
 ): FillExample {
   const shown = (cell: FillCell, now: string | undefined, file: string | undefined) => {
     const used = file !== undefined && file !== now && !blocked.has(cell)
@@ -415,8 +533,16 @@ export function exampleOf(
   const description = `description.${language}` as const
   const written = tidy(cells?.[description])
   const portion = parsePortion(cells?.portion ?? '')
+  const abv = parsePercent(cells?.abv ?? '')
+  const name = `menu_name.${language}` as const
+  const called = tidy(cells?.[name])?.replace(/\s+/g, ' ')
   return {
-    name: names[item.code]?.[language]?.trim() || item.name || '',
+    name: shown(
+      name,
+      names[item.code]?.[language]?.trim() || item.name,
+      called !== undefined && called.length > FILL_LIMITS.nameLength ? undefined : called,
+    ),
+    abv: shown('abv', item.abv, abv === null ? undefined : percentText(abv, main)),
     price: item.price,
     picture: item.picture_url,
     portion: shown('portion', item.portion, portion === null ? undefined : portionText(portion)),

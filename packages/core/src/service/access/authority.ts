@@ -88,7 +88,7 @@ export function putBackAsNewAuthority(person: MenuPerson): Authority<'edit'> {
   return personAuthority('edit', person, { asRestro: true })
 }
 
-/** Filling in from a file: core lets it write a description, a portion and a picture. */
+/** Filling in from a file: core lets it write the fields of the list of kinds (`fill-kinds.ts`). */
 export function fillAuthority(person: MenuPerson): Authority<'fill'> {
   return personAuthority('fill', person)
 }
