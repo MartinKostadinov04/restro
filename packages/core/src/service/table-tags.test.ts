@@ -254,7 +254,7 @@ describe.skipIf(!hasDatabase)('table tags (as the restro_app role)', () => {
       await accepted({ type: 'table.close', tableId })
     })
 
-    it('tags tables whatever the venue’s modules, where the payment mark is ordering’s (D155, D194)', async () => {
+    it('tags a table Guest and Not assigned whatever the venue’s modules, Payment only with Ordering (D155, D194)', async () => {
       const tableId = table(3)
       const switchOrdering = (ordering: boolean) =>
         world.owner.query(
@@ -268,9 +268,14 @@ describe.skipIf(!hasDatabase)('table tags (as the restro_app role)', () => {
             changed: true,
           })
         }
-        expect(
-          await run({ type: 'table.set_tag', tableId, tag: 'payment' }, user(managerId)),
-        ).toMatchObject({ code: 'permission_denied' })
+        // As the owner, who holds everything: a code stays, and the table with it.
+        const before = await rowOf(tableId)
+        expect(before).toMatchObject({ tag: 'guest', code: expect.any(String) })
+        expect(await run({ type: 'table.set_tag', tableId, tag: 'payment' })).toMatchObject({
+          status: 'refused',
+          code: 'module_off',
+        })
+        expect(await rowOf(tableId)).toEqual(before)
         expect(
           await run({ type: 'table.mark_payment', tableId, isPaymentTable: true }),
         ).toMatchObject({ code: 'module_off' })

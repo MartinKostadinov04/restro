@@ -1295,8 +1295,11 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
         ok: false,
         error: 'not_found',
       })
-      // Nor is a table of another venue.
+      // Nor is a table of another venue, with a code or without.
       const tillTable = await rowByNumber('2')
+      const codeless = await rowByNumber('VIP')
+      expect([tillTable.hasCode, codeless.hasCode]).toEqual([true, false])
+      const before = [await hashOf(tillTable.id), await hashOf(codeless.id)]
       sent.length = 0
       for (const result of [
         await hideTable(handScope(), services, tillTable.id, true),
@@ -1305,12 +1308,17 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
         await removeTable(handScope(), services, tillTable.id),
         await renameAreaOf(handScope(), tillArea, 'Mine'),
         await hideArea(handScope(), services, tillArea, true),
+        await turnOffCode(handScope(), services, tillTable.id),
+        await renameTable(handScope(), services, tillTable.id, 'Mine'),
+        await issueCode(handScope(), services, tillTable.id),
+        await issueCode(handScope(), services, codeless.id),
         await moveAreaOf(handScope(), tillArea, 0),
         await removeArea(handScope(), services, tillArea),
       ]) {
         expect(result).toEqual({ ok: false, error: 'not_found' })
       }
-      expect((await rowByNumber('2')).isPublic).toBe(true)
+      expect(await rowByNumber('2')).toMatchObject({ isPublic: true, label: tillTable.label })
+      expect([await hashOf(tillTable.id), await hashOf(codeless.id)]).toEqual(before)
       expect(sent).toEqual([])
 
       // Areas: renamed and reordered without a job.

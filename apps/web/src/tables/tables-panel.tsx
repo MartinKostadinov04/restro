@@ -31,7 +31,7 @@ import {
 import { TillLabelProvider } from '@/fields/till-label'
 import { canOf } from '@/lib/held'
 import { createAllCodesAction } from '@/server/tables/actions'
-import { type TablesView, withRevealed } from '@/server/tables/view'
+import { type TablesKey, type TablesView, withRevealed } from '@/server/tables/view'
 import { PayingFlag } from '@/service/paying-flag'
 import { useSignInAgain } from '@/service/use-settings-run'
 
@@ -41,6 +41,24 @@ import { QrAddressCard } from './qr-address-card'
 import { TableManager } from './table-manager'
 import { useFailureText } from './use-failure-text'
 import { useRevealedCodes } from './use-revealed-codes'
+
+/** Whether a permission changes something on this tab, at a venue a POS serves or one made by hand. */
+function changesTables(key: TablesKey, tagged: boolean): boolean {
+  switch (key) {
+    case 'codes.see':
+    case 'account.connect':
+      return false
+    case 'tables.pos_tables':
+      return tagged
+    // The POS's own areas and tables are never deleted here, and a tag makes the code.
+    case 'tables.area_delete':
+    case 'tables.table_delete':
+    case 'codes.create':
+      return !tagged
+    default:
+      return true
+  }
+}
 
 export function TablesPanel({ view }: { view: TablesView }) {
   return (
@@ -209,12 +227,13 @@ function Panel({ view: given }: { view: TablesView }) {
   }))
   const live = view.menus.find((menu) => menu.live)
   const can = canOf(view.held)
+  // At a POS venue the tag gives a table its code, so "Create the missing codes" is not offered.
+  const tagged = view.tags !== null
+  const canChange = view.held.some((key) => changesTables(key, tagged))
   const canAddAreas = can('tables.area_edit') && !view.fromTill
   // Codes are drawn only for somebody who may see them (#70): everyone else gets no code, no print
   // sheet and no address card, and one line that says so (S25).
   const seesCodes = can('codes.see')
-  // At a POS venue the tag gives a table its code, so "Create the missing codes" is not offered.
-  const tagged = view.tags !== null
   const missing = tagged || !can('codes.create') ? 0 : missingCodes(view)
   // One primary action: the missing codes while there are any, else the print sheet (R1).
   const printPrimary = seesCodes && missing === 0
@@ -238,6 +257,11 @@ function Panel({ view: given }: { view: TablesView }) {
           <p className="mt-2 text-sm font-medium" data-testid="tables-summary">
             {t('summary', { total: view.guestTotal, coded: view.coded })}
           </p>
+          {canChange ? null : (
+            <p className="mt-2 text-sm text-muted-foreground" data-testid="tables-read-only">
+              {t('readOnly')}
+            </p>
+          )}
           {seesCodes ? null : (
             <p className="mt-2 text-sm text-muted-foreground" data-testid="tables-codes-hidden">
               {t('codesOwnersOnly')}

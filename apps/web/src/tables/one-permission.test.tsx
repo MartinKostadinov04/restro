@@ -148,6 +148,26 @@ describe('the Table manager for one fine permission', () => {
     expect(await itemsOf(plain, 'table-menu')).toEqual(['create-code'])
   })
 
+  it.each([
+    ['made by hand', false, ['tables.pos_tables']],
+    ['with a till', true, ['tables.area_delete', 'tables.table_delete', 'codes.create']],
+  ] as const)(
+    'says the role includes no change only to somebody who can change nothing, on a venue %s',
+    (_, fromTill, idle) => {
+      const silent = TABLES_KEYS.filter((key) => {
+        const { unmount } = show(fromTill, [key])
+        const said = screen.queryByTestId('tables-read-only')?.textContent
+        unmount()
+        if (said === undefined) return false
+        expect(said).toBe(
+          "You can look at the tables here. Your role doesn't include changing them.",
+        )
+        return true
+      })
+      expect(silent.sort()).toEqual([...idle, 'codes.see', 'account.connect'].sort())
+    },
+  )
+
   it('says the codes are not in the role only without codes.see', () => {
     const { unmount } = show(false, ['codes.see'])
     expect(screen.queryByTestId('tables-codes-hidden')).toBeNull()

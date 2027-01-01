@@ -1847,6 +1847,7 @@
     "title": "Table manager",
     "intro": "Each table can have a QR code: a guest scans it and sees the menu.",
     "summary": "{total, plural, one {# table} other {# tables}}, {coded} with a code",
+    "readOnly": "You can look at the tables here. Your role doesn't include changing them.",
     "codesOwnersOnly": "Your role doesn't include seeing the codes. Ask someone whose role does.",
     "venueMenuNone": "This venue has no menu yet. An area or a table shows the live menu once the venue has one.",
     "empty": {
