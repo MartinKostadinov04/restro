@@ -12,6 +12,8 @@ import type {
   AddLinesRequest,
   AddLinesResult,
   Availability,
+  CurrentPrices,
+  CurrentPricesRequest,
   ClosedBill,
   CloseEmptyBillRequest,
   EmptyResult,
@@ -72,6 +74,15 @@ export interface ServiceReader {
   readTable(ctx: ServiceContext, table: PosRef): Promise<Reading<TableBills>>
   /** Item availability right before an order; present only where `itemAvailability` is declared. */
   readAvailability?(ctx: ServiceContext, items: readonly PosRef[]): Promise<Reading<Availability>>
+  /**
+   * What the POS charges now for these items and options (D222 point 5, #1482); present only where
+   * `currentPrices` is declared. A complete answer prices every one asked, once; one that can't is
+   * incomplete (rule 6). Used for that check alone, never written to the menu (rule 1).
+   */
+  readCurrentPrices?(
+    ctx: ServiceContext,
+    asked: CurrentPricesRequest,
+  ): Promise<Reading<CurrentPrices>>
   /**
    * The bill on this table if it is closed, else null; present only where `readClosedBills` is
    * declared. Never a guess: a bill that can't be found is null, and null proves nothing.

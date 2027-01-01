@@ -5,8 +5,12 @@
 import { isDeepStrictEqual } from 'node:util'
 import { ServiceCapabilitiesSchema } from '../capabilities'
 import type { ServiceConnector, ServiceContext } from '../connector'
+import { posRef } from '../pos-ref'
 import {
   AvailabilitySchema,
+  type CurrentPrices,
+  type CurrentPricesRequest,
+  CurrentPricesSchema,
   FloorSchema,
   ProbeResultSchema,
   type Reading,
@@ -47,6 +51,7 @@ function schemaProblems(
 const FloorReadingSchema = readingSchema(FloorSchema)
 const TableReadingSchema = readingSchema(TableBillsSchema)
 const AvailabilityReadingSchema = readingSchema(AvailabilitySchema)
+const CurrentPricesReadingSchema = readingSchema(CurrentPricesSchema)
 
 /** The declaration is complete, and the optional read exists exactly where it is declared. */
 export const capabilitiesCheck: Check<ReadHarness> = async ({ connector }) => {
@@ -57,6 +62,14 @@ export const capabilitiesCheck: Check<ReadHarness> = async ({ connector }) => {
       offers
         ? 'readAvailability is offered but itemAvailability is not declared'
         : 'itemAvailability is declared but readAvailability is missing',
+    )
+  }
+  const prices = typeof connector.readCurrentPrices === 'function'
+  if (prices !== connector.capabilities.currentPrices) {
+    problems.push(
+      prices
+        ? 'readCurrentPrices is offered but currentPrices is not declared'
+        : 'currentPrices is declared but readCurrentPrices is missing',
     )
   }
   const readsClosed = typeof connector.readClosedBill === 'function'
@@ -291,5 +304,78 @@ export const availabilityCheck: Check<ReadHarness> = async (harness) => {
   problems.push(
     ...writesIn(harness).map((name) => `reading availability wrote to the POS: ${name}`),
   )
+  return problems
+}
+
+/** The harness's prices scenario with the read, or why there is none. */
+function pricesScenario(harness: ReadHarness) {
+  const read = harness.connector.readCurrentPrices
+  if (read === undefined) return 'currentPrices is declared but readCurrentPrices is missing'
+  if (harness.prices === undefined) return 'currentPrices is declared but the harness has no prices'
+  const ask = (asked: CurrentPricesRequest): Promise<Reading<CurrentPrices>> =>
+    read.call(harness.connector, kitContext(harness), asked)
+  return { ...harness.prices, ask }
+}
+
+/** One line per price, in one order, so an answer can be compared whatever order it came in. */
+function priceLines(prices: CurrentPrices): string[] {
+  return [
+    ...prices.items.map((entry) => `item ${entry.item.pos} = ${entry.priceMinor}`),
+    ...prices.options.map((entry) => `option ${entry.option.pos} = ${entry.priceMinor}`),
+  ].sort()
+}
+
+/** Where declared, every asked item and option is priced once as the POS holds it; nothing is written. */
+export const currentPricesCheck: Check<ReadHarness> = async (harness) => {
+  const scenario = pricesScenario(harness)
+  if (typeof scenario === 'string') return [scenario]
+  await harness.pos.reset()
+  const reading = await scenario.ask(scenario.asked)
+  const problems = schemaProblems('the prices reading', CurrentPricesReadingSchema, reading)
+  if (!reading.complete) return [...problems, `prices read incomplete: ${reading.reason}`]
+  const expected = priceLines(scenario.expected)
+  const answered = priceLines(reading.value)
+  if (!isDeepStrictEqual(expected, answered)) {
+    problems.push(`prices answered ${answered.join(', ')}, the POS holds ${expected.join(', ')}`)
+  }
+  problems.push(...writesIn(harness).map((name) => `reading prices wrote to the POS: ${name}`))
+  return problems
+}
+
+/** A failed part: the prices read incomplete, never the ones that did answer (rule 6). */
+export const currentPricesFailedPartCheck: Check<ReadHarness> = async (harness) => {
+  const scenario = pricesScenario(harness)
+  if (typeof scenario === 'string') return [scenario]
+  return failedPartProblems(harness, 'prices', CurrentPricesReadingSchema, () =>
+    scenario.ask(scenario.asked),
+  )
+}
+
+/** One item the POS has never heard of: incomplete, never the others alone or a price of 0. */
+export const currentPricesUnknownItemCheck: Check<ReadHarness> = async (harness) => {
+  const scenario = pricesScenario(harness)
+  if (typeof scenario === 'string') return [scenario]
+  await harness.pos.reset()
+  const reading = await scenario.ask({
+    ...scenario.asked,
+    items: [...scenario.asked.items, posRef('no-such-item')],
+  })
+  const problems = schemaProblems('the prices reading', CurrentPricesReadingSchema, reading)
+  if (reading.complete) problems.push('prices of an item the POS does not know came back complete')
+  return problems
+}
+
+/** A stalled POS: the prices read incomplete within the read timeout. */
+export const currentPricesTimeoutCheck: Check<ReadHarness> = async (harness) => {
+  const scenario = pricesScenario(harness)
+  if (typeof scenario === 'string') return [scenario]
+  await harness.pos.reset()
+  harness.faults.stall()
+  const { value, ms } = await timed(() => scenario.ask(scenario.asked))
+  const problems = schemaProblems('the prices reading', CurrentPricesReadingSchema, value)
+  if (value.complete) problems.push('a stalled prices read came back complete')
+  if (ms > KIT_TIMINGS.readTimeoutMs + KIT_MARGIN_MS) {
+    problems.push(`a stalled prices read took ${Math.round(ms)} ms: it ignores the read timeout`)
+  }
   return problems
 }

@@ -41,6 +41,7 @@ export const SERVICE_READ_STEPS = [
   'readTable',
   'readIsolated',
   'readAvailability',
+  'readCurrentPrices',
   'readClosedBill',
 ] as const
 
