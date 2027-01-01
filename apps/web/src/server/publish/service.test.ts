@@ -23,7 +23,7 @@ import {
   publishMenu,
   setVenueAutoPublishPaused,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -59,6 +59,7 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
       sent.push({ name, data })
       return answer
     },
+    enqueueIn: (_queue, name, data) => services.enqueue(name, data),
   }
   const scope = (overrides: Partial<PublishScope> = {}): PublishScope => ({
     pool: app,
@@ -66,6 +67,7 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
     venueId,
     actor: 'user:us_publisher',
     canPublish: true,
+    authority: seedAuthority(overrides.tenantId ?? tenant),
     ...overrides,
   })
 
@@ -90,7 +92,7 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
   const publish = (minutes: number) =>
     publishMenu(
       app,
-      tenant,
+      seedAuthority(tenant, 'publish'),
       { menuId: menu.id, venueId, reason: 'manual', actor: 'user:us_publisher' },
       { now: new Date(Date.parse('2026-10-09T18:00:00Z') + minutes * 60_000) },
     )
@@ -275,9 +277,13 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
   describe('rollback', () => {
     it('moves the pointer back and queues the files', async () => {
       sent.length = 0
-      expect((await loadCurrentSnapshot(app, tenant, { menuId: menu.id, venueId }))?.id).toBe(v2)
+      expect(
+        (await loadCurrentSnapshot(app, seedCan('publish.see', tenant, venueId), menu.id))?.id,
+      ).toBe(v2)
       expect(await rollback(scope(), services, v1)).toEqual({ ok: true, queued: true })
-      expect((await loadCurrentSnapshot(app, tenant, { menuId: menu.id, venueId }))?.id).toBe(v1)
+      expect(
+        (await loadCurrentSnapshot(app, seedCan('publish.see', tenant, venueId), menu.id))?.id,
+      ).toBe(v1)
       expect(sent).toEqual([
         { name: JOB_NAMES.publishFiles, data: { tenantId: tenant, menuId: menu.id, venueId } },
       ])
@@ -304,7 +310,9 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
         error: 'invalid',
       })
       expect(sent).toEqual([])
-      expect((await loadCurrentSnapshot(app, tenant, { menuId: menu.id, venueId }))?.id).toBe(v1)
+      expect(
+        (await loadCurrentSnapshot(app, seedCan('publish.see', tenant, venueId), menu.id))?.id,
+      ).toBe(v1)
     })
 
     it('is for owners and admins only', async () => {
@@ -312,7 +320,9 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
         ok: false,
         error: 'not_allowed',
       })
-      expect((await loadCurrentSnapshot(app, tenant, { menuId: menu.id, venueId }))?.id).toBe(v1)
+      expect(
+        (await loadCurrentSnapshot(app, seedCan('publish.see', tenant, venueId), menu.id))?.id,
+      ).toBe(v1)
     })
 
     it('says so when nothing was ever published, or the venue has no menu', async () => {
@@ -338,7 +348,9 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
         failQueue = false
       }
       // The pointer did move: the repair is the same publish-files job, queued again later.
-      expect((await loadCurrentSnapshot(app, tenant, { menuId: menu.id, venueId }))?.id).toBe(v2)
+      expect(
+        (await loadCurrentSnapshot(app, seedCan('publish.see', tenant, venueId), menu.id))?.id,
+      ).toBe(v2)
     })
   })
 

@@ -230,6 +230,7 @@ export function needsOf(
     // Restro's own jobs write no menu.
     case 'floor':
     case 'upkeep':
+    case 'publish':
       return null
     default:
       return purpose satisfies never

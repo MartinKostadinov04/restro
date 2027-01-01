@@ -7,7 +7,7 @@ import { withTenantWrite } from '@restro/db/write'
 import { eq, sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -76,7 +76,7 @@ describe.skipIf(!hasDatabase)('the draft of a menu (as the restro_app role)', ()
   const publish = (minutes: number) =>
     publishMenu(
       app,
-      tenant,
+      seedAuthority(tenant, 'publish'),
       { ...scope(), reason: 'manual', actor: 'user:us_test' },
       { now: at(minutes) },
     )
@@ -148,27 +148,57 @@ describe.skipIf(!hasDatabase)('the draft of a menu (as the restro_app role)', ()
   })
 
   it('builds the first snapshot in memory and writes nothing', async () => {
-    const draft = await loadDraft(app, tenant, scope(), { now: at(0) })
+    const draft = await loadDraft(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      scope().menuId,
+      { now: at(0) },
+    )
     expect(draft.snapshot.snapshot).toMatchObject({ version: 1, menu_id: menu.id })
     expect(Object.keys(draft.snapshot.items).sort()).toEqual([cocktail, barsyItem].sort())
     expect(draft.overlay).toEqual({ version: 1, items: {} })
     expect(draft.staleOverrides).toEqual([])
     expect(await rowCount()).toBe(0)
-    expect(await loadCurrentSnapshot(app, tenant, scope())).toBeNull()
+    expect(
+      await loadCurrentSnapshot(
+        app,
+        seedCan('publish.see', tenant, scope().venueId),
+        scope().menuId,
+      ),
+    ).toBeNull()
     // Every look at it is a fresh id that nothing keeps.
-    const again = await loadDraft(app, tenant, scope(), { now: at(0) })
+    const again = await loadDraft(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      scope().menuId,
+      { now: at(0) },
+    )
     expect(again.snapshot.snapshot.id).not.toBe(draft.snapshot.snapshot.id)
     expect(again.snapshot.snapshot.hash).toBe(draft.snapshot.snapshot.hash)
   })
 
   it('has the content a publish writes: the same hash, so there is nothing waiting afterwards', async () => {
-    const draft = await loadDraft(app, tenant, scope(), { now: at(1) })
+    const draft = await loadDraft(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      scope().menuId,
+      { now: at(1) },
+    )
     const published = await publish(1)
     expect(published.status).toBe('published')
     expect(published.snapshot.hash).toBe(draft.snapshot.snapshot.hash)
 
-    const current = await loadCurrentSnapshot(app, tenant, scope())
-    const after = await loadDraft(app, tenant, scope(), { now: at(2) })
+    const current = await loadCurrentSnapshot(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      scope().menuId,
+    )
+    const after = await loadDraft(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      scope().menuId,
+      { now: at(2) },
+    )
     expect(after.snapshot.snapshot.version).toBe(2)
     expect(diffSnapshots(current?.body ?? null, after.snapshot).total).toBe(0)
     expect(await rowCount()).toBe(1)
@@ -176,13 +206,30 @@ describe.skipIf(!hasDatabase)('the draft of a menu (as the restro_app role)', ()
 
   it('shows a change as waiting, without publishing it', async () => {
     await run([manual(cocktail, 'price', eur(1100))])
-    const current = await loadCurrentSnapshot(app, tenant, scope())
-    const draft = await loadDraft(app, tenant, scope(), { now: at(3) })
+    const current = await loadCurrentSnapshot(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      scope().menuId,
+    )
+    const draft = await loadDraft(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      scope().menuId,
+      { now: at(3) },
+    )
     const diff = diffSnapshots(current?.body ?? null, draft.snapshot)
     expect(diff.total).toBe(1)
     expect(diff.priceChanged).toMatchObject([{ id: cocktail, from: eur(900), to: eur(1100) }])
     expect(await rowCount()).toBe(1)
-    expect((await loadCurrentSnapshot(app, tenant, scope()))?.id).toBe(current?.id)
+    expect(
+      (
+        await loadCurrentSnapshot(
+          app,
+          seedCan('publish.see', tenant, scope().venueId),
+          scope().menuId,
+        )
+      )?.id,
+    ).toBe(current?.id)
   })
 
   it('lists a stale override (V12) with the item name', async () => {
@@ -199,7 +246,12 @@ describe.skipIf(!hasDatabase)('the draft of a menu (as the restro_app role)', ()
       },
     ])
     await run([barsy('portion', { value: 120, unit: 'ml' })], `till:${integration}`)
-    const draft = await loadDraft(app, tenant, scope(), { now: at(4) })
+    const draft = await loadDraft(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      scope().menuId,
+      { now: at(4) },
+    )
     expect(draft.staleOverrides).toEqual([
       {
         nodeId: barsyItem,
@@ -212,7 +264,12 @@ describe.skipIf(!hasDatabase)('the draft of a menu (as the restro_app role)', ()
 
   it('carries the sold-out marks of the day, as the live overlay would', async () => {
     await run([barsy('for_sale', false, `venue:${venueId}`)], `till:${integration}`)
-    const draft = await loadDraft(app, tenant, scope(), { now: at(5) })
+    const draft = await loadDraft(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      scope().menuId,
+      { now: at(5) },
+    )
     expect(draft.overlay.items).toEqual({ [barsyItem]: { sold_out: true } })
     await run([barsy('for_sale', true, `venue:${venueId}`)], `till:${integration}`)
   })
@@ -221,15 +278,19 @@ describe.skipIf(!hasDatabase)('the draft of a menu (as the restro_app role)', ()
     const empty = await provisionVenue(app, tenant, { name: 'Empty', slug: testSlug('empty') })
     const emptyMenu = await provisionMenu(app, tenant, empty.id)
     await expect(
-      loadDraft(app, tenant, { menuId: emptyMenu.id, venueId: empty.id }),
+      loadDraft(app, seedCan('publish.see', tenant, empty.id), emptyMenu.id),
     ).rejects.toMatchObject({ name: 'PublishError', code: 'no_visible_items' })
     await expect(
-      loadDraft(app, tenant, { menuId: menu.id, venueId: empty.id }),
+      loadDraft(app, seedCan('publish.see', tenant, empty.id), menu.id),
     ).rejects.toMatchObject({ code: 'menu_not_found' })
-    await expect(loadDraft(app, otherTenant, scope())).rejects.toMatchObject({
+    await expect(
+      loadDraft(app, seedCan('publish.see', otherTenant, scope().venueId), scope().menuId),
+    ).rejects.toMatchObject({
       code: 'menu_not_found',
     })
-    await expect(loadDraft(app, tenant, { menuId: 'nope', venueId })).rejects.toMatchObject({
+    await expect(
+      loadDraft(app, seedCan('publish.see', tenant, venueId), 'nope'),
+    ).rejects.toMatchObject({
       code: 'invalid_input',
     })
   })

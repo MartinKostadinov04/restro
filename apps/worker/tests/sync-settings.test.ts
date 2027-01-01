@@ -23,7 +23,7 @@ import {
   loadHeldNewItemIds,
   setVenuePublishRules,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import type { Job } from 'pg-boss'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -364,7 +364,13 @@ describe.skipIf(!hasDatabase)('the sync settings (D59)', () => {
     }
     const scope = () => ({ menuId: world.menuId as NodeId, venueId: world.venueId as VenueId })
     const currentBody = async () =>
-      (await loadCurrentSnapshot(world.pool, world.tenantId, scope()))?.body
+      (
+        await loadCurrentSnapshot(
+          world.pool,
+          seedCan('publish.see', world.tenantId, scope().venueId),
+          scope().menuId,
+        )
+      )?.body
 
     /** The picture of article 11, served as a real PNG; returns the job a pull would queue for it. */
     const servePicture = () => {

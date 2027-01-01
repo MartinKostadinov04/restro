@@ -6,7 +6,8 @@
 // menu's published version; a draft that cannot be built reports why (`blocked`), it never throws
 // the whole summary away. `loadVenuePublishState` also reads what the warnings under the venue
 // header need (held publishes, the pause, the address) in the same pass, and the page reads it
-// once per request (`venuePublishState`).
+// once per request (`venuePublishState`). Every read takes the proof that the person may see how
+// the menus stand (access.ts), and the venue is the proof's own.
 import { guestMenuPath, type NodeId, serviceDate } from '@restro/core'
 import {
   areaNamesByMenu,
@@ -14,6 +15,8 @@ import {
   loadCurrentSnapshot,
   loadDraftStamp,
   organizationAddress,
+  type PublishStateProof,
+  placeOfPublishing,
 } from '@restro/core/apply'
 import { type DbPool, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
@@ -85,14 +88,14 @@ const comparisons = comparisonMemory<Comparison>()
 /** Builds the draft as a publish would and compares it: reads the whole menu and both bodies. */
 async function compare(
   pool: DbPool,
-  tenantId: string,
-  target: { readonly menuId: NodeId; readonly venueId: string },
+  can: PublishStateProof,
+  menuId: NodeId,
   deps: ViewDeps,
 ): Promise<Comparison> {
   const [current, outcome, heldRows] = await Promise.all([
-    loadCurrentSnapshot(pool, tenantId, target),
-    buildDraft(pool, tenantId, target, deps),
-    loadHeldRows(pool, tenantId, target),
+    loadCurrentSnapshot(pool, can, menuId),
+    buildDraft(pool, can, menuId, deps),
+    loadHeldRows(pool, can, menuId),
   ])
   const live = current?.body ?? null
   const list = outcome.kind === 'built' ? changesOf(live, outcome.draft.snapshot) : null
@@ -114,22 +117,22 @@ async function compare(
  */
 async function comparisonOf(
   pool: DbPool,
-  tenantId: string,
-  target: { readonly menuId: NodeId; readonly venueId: string },
+  can: PublishStateProof,
+  menuId: NodeId,
   day: string,
   deps: ViewDeps,
 ): Promise<Comparison> {
-  const stamp = await loadDraftStamp(pool, tenantId, target).then(
+  const stamp = await loadDraftStamp(pool, can, menuId).then(
     (read) => JSON.stringify([read.published, read.held, day, read.inputs]),
     (error: unknown) => {
       logError('draft_stamp_failed', error)
       return null
     },
   )
-  const menu = { tenantId, ...target }
+  const menu = { ...placeOfPublishing(can), menuId }
   const kept = stamp === null ? undefined : comparisons.kept(menu, stamp)
   if (kept !== undefined) return kept
-  const made = await compare(pool, tenantId, target, deps)
+  const made = await compare(pool, can, menuId, deps)
   if (stamp !== null && made.blocked !== 'other') comparisons.keep(menu, stamp, made)
   return made
 }
@@ -137,17 +140,15 @@ async function comparisonOf(
 /** One menu: its draft against its published version, its held publish and its jobs. */
 async function menuState(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: PublishStateProof,
   menu: { readonly id: NodeId; readonly name: string; readonly live: boolean },
   areas: readonly string[],
   day: string,
   deps: ViewDeps,
 ): Promise<MenuPublishState> {
-  const target = { menuId: menu.id, venueId }
   const [{ list, blocked, published, held }, busy] = await Promise.all([
-    comparisonOf(pool, tenantId, target, day, deps),
-    readBusy(pool, tenantId, menu.id),
+    comparisonOf(pool, can, menu.id, day, deps),
+    readBusy(pool, can, menu.id),
   ])
   return {
     menuId: menu.id,
@@ -171,10 +172,10 @@ async function menuState(
  */
 export async function loadVenuePublishState(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: PublishStateProof,
   deps: ViewDeps = {},
 ): Promise<VenuePublishState> {
+  const { tenantId, venueId } = placeOfPublishing(can)
   const [venue] = await withTenant(pool, tenantId, (tx) =>
     tx
       .select({
@@ -190,18 +191,17 @@ export async function loadVenuePublishState(
     return { venueId, menus: [], paused: false, addressServed: true, lastRun: null }
   }
   const [menus, areas, paused, lastRun] = await Promise.all([
-    listMenusForPublishing(pool, tenantId, venueId),
-    areaNamesByMenu(pool, tenantId, venueId),
+    listMenusForPublishing(pool, can),
+    areaNamesByMenu(pool, can),
     readPaused(pool, tenantId, venueId),
-    readLastRun(pool, tenantId),
+    readLastRun(pool, can),
   ])
   const day = serviceDate(deps.now ?? new Date(), venue.timezone, venue.dayEndsAt)
   const states = await Promise.all(
     menus.map((menu) =>
       menuState(
         pool,
-        tenantId,
-        venueId,
+        can,
         { id: menu.id, name: menu.name ?? venue.name, live: menu.live },
         areas.get(menu.id) ?? [],
         day,
@@ -257,20 +257,18 @@ export function summaryOf(state: VenuePublishState): PublishSummary {
  */
 export async function loadPublishSummary(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: PublishStateProof,
   deps: ViewDeps = {},
 ): Promise<PublishSummary> {
-  return summaryOf(await loadVenuePublishState(pool, tenantId, venueId, deps))
+  return summaryOf(await loadVenuePublishState(pool, can, deps))
 }
 
 /**
  * The page's read of `loadVenuePublishState`, once per request: the header's bar and the warnings
- * under it share it.
+ * under it share it, by the one proof the request holds (`publishStateToShow`).
  */
 export const venuePublishState = cache(
-  (tenantId: string, venueId: string): Promise<VenuePublishState> =>
-    loadVenuePublishState(getPool(), tenantId, venueId),
+  (can: PublishStateProof): Promise<VenuePublishState> => loadVenuePublishState(getPool(), can),
 )
 
 /**

@@ -716,7 +716,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       [
         'publishMenu',
         (venueId, menuId) =>
-          applyEntry.publishMenu(app, tenant, {
+          applyEntry.publishMenu(app, seedAuthority(tenant, 'publish'), {
             menuId: menuId as never,
             venueId: venueId as never,
             reason: 'manual',
@@ -726,9 +726,18 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         'menu_not_found',
       ],
       [
+        'requestPublish',
+        (venueId, menuId) =>
+          applyEntry.requestPublish(app, seedAuthority(tenant), { menuId, venueId }, async () => {
+            throw new Error('nothing may be queued')
+          }),
+        'venue_archived',
+        'menu_not_found',
+      ],
+      [
         'rollbackTo',
         (venueId, menuId) =>
-          applyEntry.rollbackTo(app, tenant, {
+          applyEntry.rollbackTo(app, seedAuthority(tenant), {
             menuId: menuId as never,
             venueId: venueId as never,
             snapshotId,
@@ -740,7 +749,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       [
         'rejectHeld',
         (venueId, menuId) =>
-          applyEntry.rejectHeld(app, tenant, {
+          applyEntry.rejectHeld(app, seedAuthority(tenant), {
             menuId: menuId as never,
             venueId: venueId as never,
             snapshotId,
@@ -751,7 +760,8 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       ],
       [
         'loadDraft',
-        (venueId, menuId) => applyEntry.loadDraft(app, tenant, { menuId, venueId }),
+        (venueId, menuId) =>
+          applyEntry.loadDraft(app, seedCan('publish.see', tenant, venueId), menuId),
         'venue_archived',
         'menu_not_found',
       ],

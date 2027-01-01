@@ -108,7 +108,12 @@ describe.skipIf(!hasDatabase)('unpublishVenue (as the restro_app role)', () => {
       seedAuthority(tenant),
     )
     expect(result.rejected).toEqual([])
-    await publishMenu(app, tenant, { menuId, venueId, reason: 'manual', actor: 'user:us_test' })
+    await publishMenu(app, seedAuthority(tenant, 'publish'), {
+      menuId,
+      venueId,
+      reason: 'manual',
+      actor: 'user:us_test',
+    })
     return { venueId, menuId }
   }
   const unpublishedAt = async (venueId: string) =>
@@ -136,7 +141,7 @@ describe.skipIf(!hasDatabase)('unpublishVenue (as the restro_app role)', () => {
     })
 
     // Publishing (even "nothing changed") is the word to serve the venue again.
-    const published = await publishMenu(app, tenant, {
+    const published = await publishMenu(app, seedAuthority(tenant, 'publish'), {
       menuId,
       venueId,
       reason: 'manual',

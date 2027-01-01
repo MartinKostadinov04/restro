@@ -971,7 +971,8 @@ describe('ItemSheet', () => {
       const pending = await unanswered()
       act(() => end(pending))
       await waitFor(() => expect(toast.error).toHaveBeenCalled())
-      expect(refused()).toBe(false)
+      // The message is shown before the panel has drawn itself without its saving state.
+      await waitFor(() => expect(refused()).toBe(false))
       act(() => window.history.back())
       await screen.findByTestId('item-panel-leave')
     })

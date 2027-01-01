@@ -16,7 +16,7 @@ import {
   renameVenue,
   setAssetVariants,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -67,7 +67,12 @@ describe.skipIf(!hasDatabase)('the header’s kept comparison (as restro_app)', 
   const price = (amount: number) =>
     run([manual(item, 'price', { amount_minor: amount, currency: 'EUR' })])
   const publish = () =>
-    publishMenu(app, tenant, { menuId, venueId, reason: 'manual', actor: 'user:us_kept' })
+    publishMenu(app, seedAuthority(tenant, 'publish'), {
+      menuId,
+      venueId,
+      reason: 'manual',
+      actor: 'user:us_kept',
+    })
 
   /** The header's read, and whether it read the menu's document or a published body. */
   async function draw() {
@@ -82,7 +87,11 @@ describe.skipIf(!hasDatabase)('the header’s kept comparison (as restro_app)', 
       return (original as (...rest: unknown[]) => unknown).apply(this, args)
     } as never)
     try {
-      const state = await loadVenuePublishState(app, tenant, venueId, served)
+      const state = await loadVenuePublishState(
+        app,
+        seedCan('publish.see', tenant, venueId),
+        served,
+      )
       const menu = state.menus[0]
       if (menu === undefined) throw new Error('the venue has no menu')
       return {

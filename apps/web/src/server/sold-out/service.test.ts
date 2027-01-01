@@ -114,7 +114,7 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
     expect(result.rejected).toEqual([])
     await publishMenu(
       app,
-      tenant,
+      seedAuthority(tenant, 'publish'),
       { menuId: menu.id, venueId, reason: 'manual', actor: 'user:us_manager' },
       { now: night },
     )

@@ -28,7 +28,6 @@
     "provisionVenueIn",
     "renameVenueSlug"
   ],
-  "apply/publish.ts": ["publishMenu", "rejectHeld", "rollbackTo"],
   "apply/sources.ts": [
     "appendSourceRecords",
     "createIntegration",

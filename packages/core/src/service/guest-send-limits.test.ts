@@ -238,7 +238,7 @@ describe.skipIf(!hasDatabase)('the Send limits count Sends that go out (RR-26)',
         ]),
       )
     }
-    await publishMenu(world.app, world.tenantId, {
+    await publishMenu(world.app, seedAuthority(world.tenantId, 'publish'), {
       menuId: menu.id,
       venueId: world.venueId,
       reason: 'manual',

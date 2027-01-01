@@ -11,7 +11,7 @@ import { type DbPool, fieldValues, withTenant } from '@restro/db'
 import { and, eq, inArray } from 'drizzle-orm'
 
 import { resolveRoutesIn } from '../apply/menu-routes'
-import { loadCurrentSnapshot, loadLiveOverlay } from '../apply/publish'
+import { loadLiveOverlay, loadSnapshotToServe } from '../apply/publish'
 import type { LocalizedText } from '../locales'
 import { addMinor, type Currency, multiplyMinor } from '../money'
 import type { PaymentMode } from '../templates/venue-menu'
@@ -65,7 +65,7 @@ export async function loadSendMenu(
   const menuId = routes.tables.get(target.tableId as never) ?? routes.live
   if (menuId === null) return null
   const scope = { menuId, venueId: target.venueId }
-  const snapshot = await loadCurrentSnapshot(pool, target.tenantId, scope)
+  const snapshot = await loadSnapshotToServe(pool, target.tenantId, scope)
   if (snapshot === null || snapshot.body === null) return null
   const live = await loadLiveOverlay(pool, target.tenantId, scope)
   const soldOut = new Set(Object.keys(live?.overlay.items ?? {}))

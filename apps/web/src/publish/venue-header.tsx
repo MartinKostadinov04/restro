@@ -7,6 +7,7 @@ import { venueStateOf } from '@restro/core'
 import { type ReactNode, Suspense } from 'react'
 
 import { Skeleton } from '@/components/ui/skeleton'
+import { publishStateToShow } from '@/server/publish/access'
 import { venuePublishState } from '@/server/publish/summary'
 import { busyOfMenus, type PublishBarView } from '@/server/publish/view'
 import { getVenue } from '@/server/venues'
@@ -30,7 +31,7 @@ async function HeaderBar({
   onlyWhatWorks?: boolean
 }) {
   const [state, venue] = await Promise.all([
-    venuePublishState(tenantId, venueId),
+    publishStateToShow(venueId).then(venuePublishState),
     getVenue(tenantId, venueId),
   ])
   // Live as the All venues card says it: not unpublished, and the live menu has a published version.
@@ -128,7 +129,7 @@ export function TonightPublish({
         </Suspense>
         <PublishOutcome />
         <Suspense fallback={null}>
-          <VenueWarnings tenantId={tenantId} venueId={venueId} canPublish />
+          <VenueWarnings venueId={venueId} canPublish />
         </Suspense>
       </section>
     </PublisherProvider>
@@ -180,7 +181,7 @@ export function VenueHeader({
         <PublishOutcome />
         {offerPublish ? (
           <Suspense fallback={null}>
-            <VenueWarnings tenantId={tenantId} venueId={venueId} canPublish={canPublish} />
+            <VenueWarnings venueId={venueId} canPublish={canPublish} />
           </Suspense>
         ) : null}
       </div>

@@ -8,7 +8,7 @@ import { eq } from 'drizzle-orm'
 import * as fc from 'fast-check'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { DESIGN_PAGES, type DesignValues } from '../design/contract'
@@ -150,7 +150,7 @@ describe.skipIf(!hasDatabase)('the design record (as the restro_app role)', () =
     minutes += 1
     return publishMenu(
       app,
-      tenant,
+      seedAuthority(tenant, 'publish'),
       { menuId: menu.id, venueId, reason, actor: 'user:us_test' },
       { now: new Date(Date.parse('2026-10-30T18:00:00Z') + minutes * 60_000) },
     )
@@ -279,7 +279,7 @@ describe.skipIf(!hasDatabase)('the design record (as the restro_app role)', () =
       const settings = await storedSettings(venueId)
       expect(readDesign(settings)).toEqual({ revision: 1, design })
       expect(readDesignRecord(settings)?.provenance.actor).toBe('operator:us_test')
-      const draft = await loadDraft(app, tenant, { menuId: menu.id, venueId })
+      const draft = await loadDraft(app, seedCan('publish.see', tenant, venueId), menu.id)
       expect(draft.snapshot.design).toEqual(values)
       expect(draft.snapshot.theme.radius).toBe(24)
       // The publish after a sync too: nobody is there to see that one refused.
@@ -481,7 +481,7 @@ describe.skipIf(!hasDatabase)('the design record (as the restro_app role)', () =
         `update restro.venues set settings = jsonb_set(settings, '{design}', $2::jsonb) where id = $1`,
         [venueId, JSON.stringify(offContract)],
       )
-      const draft = await loadDraft(app, tenant, { menuId: menu.id, venueId })
+      const draft = await loadDraft(app, seedCan('publish.see', tenant, venueId), menu.id)
       expect(draft.snapshot.design).toEqual(BASIC_DESIGN_VALUES)
       const { result } = await save(venueId, 1, { ...DEFAULT_DESIGN, colors: COLOURS })
       expect(result.applied).toBe(1)

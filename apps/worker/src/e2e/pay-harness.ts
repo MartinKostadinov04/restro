@@ -535,7 +535,7 @@ async function publishPayFirstMenu(
     },
   })
   // A publish is never held (D191).
-  await publishMenu(pool, tenantId, {
+  await publishMenu(pool, seedAuthority(tenantId, 'publish'), {
     menuId: menu.id,
     venueId,
     reason: 'manual',

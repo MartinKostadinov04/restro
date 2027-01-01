@@ -22,6 +22,7 @@ import {
   setLiveMenu,
 } from './menus'
 import { provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { QueueExecutor } from './queue-executor'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 describe.skipIf(!hasDatabase)('menus of a venue (as the restro_app role)', () => {
@@ -224,6 +225,46 @@ describe.skipIf(!hasDatabase)('menus of a venue (as the restro_app role)', () =>
       ok: false,
       error: 'unknown_menu',
     })
+  })
+
+  it('queues the publish of a newly live menu with the switch, and only when it moved', async () => {
+    // The queue's insert is stood in for by a write that shows whether it was saved with the switch.
+    const names = async () =>
+      (await listMenus(app, seedCan('menu.see', tenant, handA))).map((menu) => menu.name)
+    const calls: string[] = []
+    const queuing = (name: string) => async (queue: QueueExecutor) => {
+      calls.push(name)
+      await queue.executeSql('update restro.menus set name = $1 where id = $2', [name, firstA])
+    }
+    const to = { venueId: handA, menuId: firstA }
+    const by = seedAuthority(tenant)
+
+    expect(await setLiveMenu(app, by, to, undefined, queuing('Queued'))).toMatchObject({
+      ok: true,
+      changed: true,
+      queued: true,
+    })
+    expect(await setLiveMenu(app, by, to, undefined, queuing('Again'))).toMatchObject({
+      ok: true,
+      changed: false,
+      queued: false,
+    })
+    expect(calls).toEqual(['Queued'])
+    expect(await names()).toContain('Queued')
+
+    // A queue that fails takes back its own write, not the switch.
+    const back = { venueId: handA, menuId: second }
+    const failing = async (queue: QueueExecutor) => {
+      await queuing('Half queued')(queue)
+      throw new Error('the queue is down')
+    }
+    expect(await setLiveMenu(app, by, back, undefined, failing)).toMatchObject({
+      ok: true,
+      changed: true,
+      queued: false,
+      menu: { live: true },
+    })
+    expect(await names()).not.toContain('Half queued')
   })
 
   it('copies a hand-made menu into another hand-made venue, once, without the tags', async () => {
