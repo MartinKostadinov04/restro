@@ -33,6 +33,12 @@ const actions = vi.hoisted(() => ({
 }))
 vi.mock('@/server/fill/actions', () => actions)
 const toast = vi.hoisted(() => vi.fn())
+// jsdom has no workers: the writer runs here instead.
+vi.mock('./excel-file', async () => {
+  const { writeFillExcel } = await import('./write-excel')
+  return { excelFile: writeFillExcel }
+})
+
 vi.mock('sonner', () => ({ toast }))
 // The real reader, which one test makes fail as when its Excel part does not load.
 vi.mock('./read', async (original) => {
@@ -347,11 +353,14 @@ describe('step 1', () => {
     URL.revokeObjectURL = vi.fn()
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
-    await user.click(button('Download for Excel (CSV)'))
+    await user.click(button('Download for Excel'))
+    await waitFor(() => expect(names).toHaveLength(1))
+    await user.click(button('Download as CSV'))
     await user.click(button('Download for an AI (JSON)'))
-    await waitFor(() => expect(names).toHaveLength(2))
-    expect(names[0]).toMatch(/^restro-menu-club-\d{4}-\d{2}-\d{2}\.csv$/)
-    expect(names[1]).toMatch(/\.json$/)
+    await waitFor(() => expect(names).toHaveLength(3))
+    expect(names[0]).toMatch(/^restro-menu-club-\d{4}-\d{2}-\d{2}\.xlsx$/)
+    expect(names[1]).toMatch(/\.csv$/)
+    expect(names[2]).toMatch(/\.json$/)
     click.mockRestore()
   })
 
@@ -359,8 +368,37 @@ describe('step 1', () => {
     actions.loadFillListAction.mockResolvedValueOnce({ ok: false, error: 'failed' })
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
-    await user.click(button('Download for Excel (CSV)'))
+    await user.click(button('Download as CSV'))
     expect((await screen.findByRole('alert')).textContent).toMatch(/wasn't downloaded/)
+  })
+
+  it('says it is getting the Excel file ready, and offers to try again when it could not', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    URL.createObjectURL = vi.fn(() => 'blob:list')
+    URL.revokeObjectURL = vi.fn()
+    let answer: (value: unknown) => void = () => {}
+    actions.loadFillListAction.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    const user = userEvent.setup()
+    renderWithIntl(<FillPage {...PROPS} />)
+    await user.click(button('Download for Excel'))
+    const busy = button('Getting the file ready…') as HTMLButtonElement
+    // Held back without `disabled`, which would drop the keyboard focus.
+    expect([busy.disabled, busy.getAttribute('aria-disabled')]).toEqual([false, 'true'])
+    expect(document.activeElement).toBe(busy)
+    await user.click(busy)
+    answer({ ok: false, error: 'failed' })
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "The file couldn't be made. Try again, or download it as CSV.",
+    )
+    expect(click).not.toHaveBeenCalled()
+    await user.click(button('Try again'))
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('alert')).toBeNull()
+    click.mockRestore()
   })
 })
 
@@ -988,6 +1026,96 @@ describe('a new attribute from a column (#1448)', () => {
     await user.click(button('Cancel'))
     await waitFor(() => expect(actions.loadFillListAction.mock.calls.length).toBe(asked + 1))
     await waitFor(() => expect(toast.mock.calls).toEqual(made ? [[STAYS]] : []))
+  })
+
+  /** Somebody else's "Grape", with a value on an item of the menu. */
+  const theirs = () => ({
+    ...current,
+    attributes: [grape()],
+    items: current.items.map((item, at) =>
+      at === 0 ? { ...item, [`${grape().key}.en_US`]: 'Mavrud' } : item,
+    ),
+  })
+
+  it('Cancel does not say it of a filled attribute that somebody else made', async () => {
+    actions.startFillRunAction.mockRejectedValueOnce(new Error('offline'))
+    const user = await toSave()
+    await user.click(button('Save'))
+    await screen.findByText(/Saving stopped at 0 of 2/)
+    current = theirs()
+    const asked = actions.loadFillListAction.mock.calls.length
+    await user.click(button('Cancel'))
+    await waitFor(() => expect(actions.loadFillListAction.mock.calls.length).toBe(asked + 1))
+    expect(toast.mock.calls).toEqual([])
+  })
+
+  it.each([
+    ['is refused', () => Promise.resolve({ ok: false, error: 'failed' })],
+    ['never arrives', () => Promise.reject(new Error('offline'))],
+  ])('Cancel says that nothing could be checked when the list %s', async (_, answer) => {
+    actions.startFillRunAction.mockRejectedValueOnce(new Error('offline'))
+    const user = await toSave()
+    await user.click(button('Save'))
+    await screen.findByText(/Saving stopped at 0 of 2/)
+    actions.loadFillListAction.mockImplementationOnce(answer)
+    await user.click(button('Cancel'))
+    await waitFor(() =>
+      expect(toast.mock.calls).toEqual([
+        ['Restro could not check whether an attribute was made. Look in Studio › Tags.'],
+      ]),
+    )
+  })
+
+  it('the next try does not say it of a filled attribute that somebody else made', async () => {
+    actions.startFillRunAction
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(async ({ attributes }) => ({
+        ok: true,
+        runId: 'jb_1',
+        attributes: [{ asked: attributes[0].key, key: grape().key, made: false }],
+      }))
+    actions.saveFillRowsAction.mockImplementation(async ({ rows }) => ({
+      ok: true,
+      rows: (rows as { itemId: string }[]).map(({ itemId }) => ({
+        kind: 'left_out',
+        itemId,
+        reason: 'changed_since',
+      })),
+    }))
+    const user = await toSave()
+    await user.click(button('Save'))
+    await screen.findByText(/Saving stopped at 0 of 2/)
+    current = theirs()
+    await user.click(button('Save'))
+    await screen.findByText(/Saved. Items filled in: 0/)
+    expect(screen.queryByText(STAYS)).toBeNull()
+  })
+
+  it('says nothing could be checked when the next try starts and the list cannot be read', async () => {
+    actions.startFillRunAction
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(async ({ attributes }) => ({
+        ok: true,
+        runId: 'jb_1',
+        attributes: [{ asked: attributes[0].key, key: MADE[0], made: false }],
+      }))
+    actions.saveFillRowsAction.mockImplementation(async ({ rows }) => ({
+      ok: true,
+      rows: (rows as { itemId: string }[]).map(({ itemId }) => ({
+        kind: 'left_out',
+        itemId,
+        reason: 'changed_since',
+      })),
+    }))
+    const user = await toSave()
+    await user.click(button('Save'))
+    await screen.findByText(/Saving stopped at 0 of 2/)
+    actions.loadFillListAction.mockRejectedValueOnce(new Error('offline'))
+    await user.click(button('Save'))
+    await screen.findByText(/Saved. Items filled in: 0/)
+    expect(toast.mock.calls).toContainEqual([
+      'Restro could not check whether an attribute was made. Look in Studio › Tags.',
+    ])
   })
 
   it('says of an attribute an earlier try made that it stays, if nothing went under it', async () => {

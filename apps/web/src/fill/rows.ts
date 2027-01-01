@@ -21,7 +21,7 @@ import {
 } from '@restro/core'
 import { z } from 'zod'
 
-/** What one upload may hold, the rows of both its lists together. A preview and a Save take rows in batches: an action's body is 1 MB. */
+/** What one upload may hold, `rows` of each of its lists. A preview and a Save take rows in batches: an action's body is 1 MB. */
 export const FILL_LIMITS = {
   rows: 2000,
   /**

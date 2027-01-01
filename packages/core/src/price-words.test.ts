@@ -10,7 +10,20 @@ describe('a name that says it is a price', () => {
     ...['лева', 'Евро', 'в лева', 'Себестойност', 'Ценоразпис', 'tsena', 'Cena'],
     ...['Price', 'PRICE EUR', 'Unit price', 'unitPrice', 'price_2', 'Prices', 'Cost', 'RRP'],
     ...['ЦеНа', 'pRiCe', 'Евроцена', 'ценалв', 'Левове', 'stoinost', 'lv', 'Lv.', 'Price lv'],
-    ...['€', '$', 'EUR', 'BGN', 'Bottle €', 'Glass (EUR)', 'Euro', 'Value', 'Preis', 'Preț'],
+    ...[
+      '€',
+      '$',
+      'EUR',
+      'BGN',
+      'RON',
+      'Сума в RON',
+      'Bottle €',
+      'Glass (EUR)',
+      'Euro',
+      'Value',
+      'Preis',
+      'Preț',
+    ],
   ])('%s', (name) => {
     expect(namesPrice(name)).toBe(true)
   })
@@ -29,7 +42,7 @@ describe('a name that says it is a price', () => {
     ...['Държава', 'Регион', 'Сорт', 'Производител', 'Реколта', 'Център', 'Централен склад'],
     ...['Хранителна стойност', 'Лева страна', 'Ценност', 'Брой', 'На', ''],
     ...['Country', 'Region', 'Supplier', 'Vintage', 'Distillery', 'Europe', 'Nutritional value'],
-    ...['Ron añejo', 'Bottles per case', 'Coast', 'Precision'],
+    ...['Ron añejo', 'Ron', 'ron', 'Bottles per case', 'Coast', 'Precision'],
   ])('not %s', (name) => {
     expect(namesPrice(name)).toBe(false)
   })
@@ -40,8 +53,9 @@ describe('a value that is a price', () => {
     ...['12,50 лв.', '12.50лв', '5 €', '€5', '€ 5.00', '5,- €', 'BGN 12', '12.50 EUR', '3 лева'],
     ...['5,00 € / 9,78 лв.', '12 лв за 50 мл', 'от 5 лв.', '1 234,50 лв', 'цена 12 лв', '2 евро'],
     ...['12,50 \u043Bв', '12.50\u00A0€', '-5 €', '$7', '12.50 lv', '12,50lv.', 'lv 12.50'],
-    ...['12.50 €/порция', 'чаша 12.50 €', '12.50 лв./порция', '12 лв 50 ст', '5 левове', '12 ron'],
+    ...['12.50 €/порция', 'чаша 12.50 €', '12.50 лв./порция', '12 лв 50 ст', '5 левове', '12 RON'],
     ...['Депозит за чашата 2 лв.', 'Водка 5 €', '12.50 (EUR)', 'EUR: 12', '12,50 RON за чаша'],
+    ...['12.50 RON', '12,50 RON / 50 мл', 'Ron 12,50 RON'],
     ...['RON 12,50', 'euro 5', 'Евро 12,50', '2024 €', 'euro 2024,50', 'US$5', 'cena 5 lv/бр'],
   ])('%s', (text) => {
     expect(isPriceText(text)).toBe(true)
@@ -50,7 +64,11 @@ describe('a value that is a price', () => {
   it.each([
     ...['България', '2019', '12,50', '700 мл', '€', '', '0,50 л', '12,5 %', 'Левски', 'BG', 'LV'],
     ...['Europallet 5', '5 звезди', '12 ст.', '4.8%', 'лв.', 'Euro 2024', 'Евро 2024 г.'],
-    ...['Ron 12', 'Ron 23 añejo', 'Мавруд 2019, EUR', 'Левски 1914', '5 eurовина', '12 levels'],
+    ...['Ron 12', 'Ron 23 añejo', 'Zacapa 23 Ron', 'ZACAPA 23 RON', 'Ron 37.5% vol'],
+    ...['RON 37.5% VOL', 'Zacapa 23 RON', 'ron 12,50', '12,50 ron', 'Ron 1,5 L', 'Ron 12 años'],
+    // A unit of volume after the number says what it is a number of.
+    ...['RON 0,7 L', 'RON 1.5 л', 'RON 0,70 Л', 'RON 1,5 ml', 'RON 0.7 литра', 'RON 70,0 cl'],
+    ...['Мавруд 2019, EUR', 'Левски 1914', '5 eurовина', '12 levels'],
   ])('not %s', (text) => {
     expect(isPriceText(text)).toBe(false)
   })

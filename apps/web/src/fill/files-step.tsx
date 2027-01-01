@@ -30,6 +30,7 @@ export function FilesStep({
   reading,
   error,
   downloadFailed,
+  preparing,
   onFiles,
   onRetry,
   onDownload,
@@ -40,10 +41,13 @@ export function FilesStep({
   pictures: number
   reading: boolean
   error: FillFileError | null
-  downloadFailed: boolean
+  /** Which download failed: the Excel file has its own sentence. */
+  downloadFailed: 'excel' | 'other' | null
+  /** The Excel file is being made. */
+  preparing: boolean
   onFiles: (files: File[]) => void
   onRetry: () => void
-  onDownload: (format: 'csv' | 'json') => void
+  onDownload: (format: 'xlsx' | 'csv' | 'json') => void
 }) {
   const t = useTranslations('fill')
   const input = useRef<HTMLInputElement>(null)
@@ -154,24 +158,41 @@ export function FilesStep({
         </h2>
         <p className="text-sm text-muted-foreground">{t('downloadHint')}</p>
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-          {(['csv', 'json'] as const).map((format) => (
+          {(['xlsx', 'csv', 'json'] as const).map((format) => (
             <Button
               key={format}
               type="button"
               variant="outline"
               className="h-auto min-h-9 whitespace-normal phone:h-auto phone:min-h-11"
-              onClick={() => onDownload(format)}
+              // Not `disabled`, which drops the focus: a press while the file is made does nothing.
+              aria-disabled={(format === 'xlsx' && preparing) || undefined}
+              onClick={format === 'xlsx' && preparing ? undefined : () => onDownload(format)}
             >
               <DownloadIcon aria-hidden />
-              {t(format === 'csv' ? 'downloadCsv' : 'downloadJson')}
+              {t(
+                format === 'xlsx'
+                  ? preparing
+                    ? 'downloadExcelBusy'
+                    : 'downloadExcel'
+                  : format === 'csv'
+                    ? 'downloadCsv'
+                    : 'downloadJson',
+              )}
             </Button>
           ))}
         </div>
-        {downloadFailed ? (
-          <p role="alert" className="text-sm text-destructive">
-            {t('downloadFailed')}
-          </p>
-        ) : null}
+        {downloadFailed === null ? null : (
+          <div className="space-y-2">
+            <p role="alert" className="text-sm text-destructive">
+              {t(downloadFailed === 'excel' ? 'downloadExcelFailed' : 'downloadFailed')}
+            </p>
+            {downloadFailed === 'excel' ? (
+              <Button type="button" variant="outline" onClick={() => onDownload('xlsx')}>
+                {t('tryAgain')}
+              </Button>
+            ) : null}
+          </div>
+        )}
       </section>
     </div>
   )

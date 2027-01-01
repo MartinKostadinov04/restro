@@ -111,7 +111,11 @@ const LoadedFields = z.partialRecord(
   Loaded,
 )
 const StartInput = Scope.extend({
-  itemIds: z.array(idSchema('nd')).min(1).max(MAX_ENRICHMENT_ITEMS),
+  /** The items and the sections, each up to the limit. */
+  itemIds: z
+    .array(idSchema('nd'))
+    .min(1)
+    .max(2 * MAX_ENRICHMENT_ITEMS),
   /** The attributes to make: the same as the preview was asked with. */
   attributes: NewAttributesSchema.optional(),
 })

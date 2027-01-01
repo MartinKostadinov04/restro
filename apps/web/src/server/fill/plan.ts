@@ -70,6 +70,7 @@ import {
   tagTooLong,
   wordsFit,
 } from '@/fill/words'
+import { xmlText } from '@/fill/xml-text'
 import { type LayerView, layerMap, layerView } from '../item-sheet/layers'
 import { ourText, type Plan, type PlannedWrite, planFieldSave, shownText } from '../item-sheet/plan'
 import { parsePercent, parsePortion, percentText, portionText } from './portion'
@@ -358,6 +359,7 @@ function planTexts(
   const oneLine = read === 'line' || read === 'attribute'
   const own = (text: string | undefined) =>
     (oneLine ? text?.replace(/\s+/g, ' ') : text) || undefined
+  const asReturned = (text: string) => own(tidy(xmlText(text)))
   const answers: FillAnswer[] = []
   const used: [Locale, string][] = []
   for (const locale of LOCALES) {
@@ -367,7 +369,9 @@ function planTexts(
     const now = own(tidy(shown[locale] ?? '')) ?? null
     const refuse = (reason: FillRefusal) => answers.push({ cell, answer: 'unusable', reason })
     if (!options.languages.includes(locale)) refuse('language_off')
-    else if (after === now) answers.push({ cell, answer: 'same', now, after })
+    // A character no workbook holds, lost on the way here, changes nothing.
+    else if (after === now || (now !== null && asReturned(after) === asReturned(now)))
+      answers.push({ cell, answer: 'same', now, after })
     else if (after.length > max) refuse('too_long')
     else {
       const reason = refusal(after)

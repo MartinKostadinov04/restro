@@ -23,13 +23,17 @@ import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { rowsOfTable, suggestColumns } from '@/fill/columns'
 import { keyed } from '@/fill/new-attributes'
+import { readFillList } from '@/fill/read'
 import { FILL_LIMITS, type FillAttribute, type FillRow } from '@/fill/rows'
+import { writeFillExcel } from '@/fill/write-excel'
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
 import { type FillSaveRow, saveFillRows, startFillRun } from './save'
 import {
   type FillMenu,
   type FillScope,
+  fillListOf,
   type MayFill,
   previewRows,
   readFillMenu,
@@ -51,16 +55,17 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
   let otherVenue: FillScope
   const sections = new Map<string, string>()
 
-  const edit = async (ops: unknown[], source = 'manual') => {
-    const changeSet = {
+  const manual = (ops: unknown[], source = 'manual') =>
+    ({
       id: newId('cs'),
       source,
       jobId: newId('jb'),
       actor: source === 'manual' ? 'user:us_somebody' : `integration:${integration}`,
       observedAt: new Date().toISOString(),
       ops,
-    } as ChangeSet
-    await apply(app, tenant, changeSet, seedAuthority(tenant), { atomic: true })
+    }) as ChangeSet
+  const edit = async (ops: unknown[], source = 'manual') => {
+    await apply(app, tenant, manual(ops, source), seedAuthority(tenant), { atomic: true })
   }
   const byPos = (ops: unknown[]) => edit(ops, `till:${integration}`)
   const set = (id: string, fieldKey: string, value: unknown, more: object = {}) => ({
@@ -866,6 +871,32 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
         seedAuthority(tenant, 'fill_undo', { venueId: scope.venueId }),
       )
 
+    it('starts over 2,000 items and their sections, each kind up to its own limit', async () => {
+      const ids = (count: number) => Array.from({ length: count }, () => newId('nd'))
+      const startOver = async (items: number, sections: number) => {
+        const [itemIds, sectionIds] = [ids(items), ids(sections)]
+        const menu = {
+          ...(await menuOf()),
+          items: itemIds.map((id) => ({ id })),
+          menuSections: sectionIds.map((id) => ({ id })),
+        } as unknown as Awaited<ReturnType<typeof menuOf>>
+        const all = [...itemIds, ...sectionIds]
+        return startFillRun(
+          scope,
+          menu,
+          { itemIds: all, actor, attributes: [], may, makeAttribute },
+          seedAuthority(tenant, 'fill', { venueId: scope.venueId }),
+        )
+      }
+      expect(await startOver(2000, 30)).toMatchObject({ ok: true })
+      for (const [items, sections] of [
+        [2001, 1],
+        [1, 2001],
+      ] as const) {
+        expect(await startOver(items, sections)).toEqual({ ok: false, error: 'invalid_input' })
+      }
+    })
+
     it('is made when the upload starts, its values go in, and Undo leaves it empty', async () => {
       const item = await newItem('Н1')
       const grape = upload('Сорт', { en: 'Grape' })
@@ -1186,5 +1217,126 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       [tenant],
     )
     expect(rows).toEqual([])
+  })
+
+  it('gets its own Excel file back untouched and changes nothing, whatever it holds', async () => {
+    const item = await newItem('Всичко', { portion: ml(330) }, otherVenue)
+    const [group, small, large] = [newId('nd'), newId('nd'), newId('nd')]
+    const at = { ...otherVenue }
+    const both = (bg: string, en: string) => ({ bg_BG: bg, en_US: en })
+    const attribute = async (bg: string, en: string, guestsSee: boolean) => {
+      const made = await findOrCreateAttribute(app, seedAuthority(tenant), {
+        venueId: at.venueId,
+        label: both(bg, en),
+        guestsSee,
+      })
+      if (!made.ok) throw new Error(made.error)
+      return made.attribute.key
+    }
+    // What a spreadsheet could take for something else, or can't hold at all.
+    const awkward = ['007', '1234567890123456789', '1/2', '01.02.2027', 'TRUE', '40%', '=1+1', '-5']
+    const keys: AttributeKey[] = []
+    for (const [place] of awkward.entries()) {
+      keys.push(await attribute(`Поле ${place}`, `Field ${place}`, place % 2 === 0))
+    }
+    const made = await findOrCreateTags(app, seedAuthority(tenant), {
+      venueId: at.venueId,
+      names: ['Домашно', 'Ново'],
+    })
+    if (!made.ok) throw new Error(made.error)
+    await byPos([
+      { ...node(group, 'modifier_group', item), sortKey: 'end' },
+      { ...node(small, 'option', group), sortKey: 'end' },
+      { ...node(large, 'option', group), sortKey: 'end' },
+      ...(
+        [
+          [group, 'option_group'],
+          [small, 'option'],
+          [large, 'option'],
+        ] as const
+      ).map(([id, externalType]) => ({
+        op: 'linkSource',
+        node: { id },
+        link: { integration, externalType, externalId: `pos-${id}` },
+      })),
+      fromPos(group, 'name', { bg_BG: 'Размер' }),
+      fromPos(small, 'name', { bg_BG: 'Малка' }),
+      fromPos(large, 'name', { bg_BG: 'Голяма' }),
+    ])
+    await apply(
+      app,
+      tenant,
+      manual([
+        set(item, 'name', both(`${'Дълго име '.repeat(11)}край`, 'A _x0041_ name'), {
+          layer: 'override',
+          basis: { bg_BG: 'Всичко' },
+        }),
+        set(item, 'description', both('Два\nреда\u0001', '=HYPERLINK("x")')),
+        set(item, 'abv', 4.8),
+        set(item, 'image', { asset_id: newId('as'), alt: both('Чаша', 'A glass'), focal: null }),
+        set(item, 'allergens', ['milk', 'sulphites']),
+        set(item, 'dietary', ['vegan']),
+        set(
+          item,
+          'tags',
+          made.tags.map(({ id }) => id),
+        ),
+        ...keys.map((key, place) => set(item, key, both(awkward[place] ?? '', 'two\nlines'))),
+        set(small, 'name', both('Малка 0,3 л', 'Small')),
+        set(large, 'name', both('Голяма', 'Large')),
+        set(sections.get(at.menuId) ?? '', 'title', both('Раздел', 'Section')),
+        // The venue's own attributes are fields only for a writer who says which venue.
+      ]),
+      seedAuthority(tenant, 'edit', { venueId: at.venueId }),
+      { atomic: true },
+    )
+
+    const menu = await menuOf(at)
+    const list = fillListOf(menu)
+    const columns = Object.keys(list.items.find((one) => one.code === item) ?? {})
+    const filled = [
+      ...['menu_name', 'description', 'alt', 'options'].flatMap((kind) => [
+        `${kind}.bg_BG`,
+        `${kind}.en_US`,
+      ]),
+      ...['abv', 'portion', 'allergens', 'labels'],
+      ...keys.flatMap((key) => [`${key}.bg_BG`, `${key}.en_US`]),
+    ]
+    expect(columns).toEqual(expect.arrayContaining(filled))
+
+    const blob = await writeFillExcel(list, {
+      headings: {},
+      unsorted: 'Несортирани',
+      yes: 'да',
+      no: 'не',
+      staffOnly: 'Вижда го само персоналът',
+      sheets: { items: 'Артикули', sections: 'Секции', help: 'Как се попълва' },
+      help: ['Празна клетка не променя нищо.'],
+    })
+    const read = await readFillList(new Uint8Array(await blob.arrayBuffer()))
+    if (!read.ok) throw new Error(read.reason)
+    const rows = (['items', 'sections'] as const).flatMap((of) => {
+      const table = read[of]
+      if (table === undefined) throw new Error(`no ${of}`)
+      const meant = suggestColumns(table.headings, menu.languages, of, undefined, list.attributes)
+      return rowsOfTable(table, meant).map((cells) => ({ cells, replace: true }))
+    })
+    const answers = previewRows(menu, rows, may)
+    const ofSection = answers.find(
+      (answer) =>
+        answer.kind !== 'left_out' &&
+        answer.cells.some(({ cell }) => cell === 'section_name.en_US'),
+    )
+    expect(ofSection).toBeDefined()
+    // Every filled cell of the item came back to be compared.
+    const ofItem = answers.find((answer) => 'itemId' in answer && answer.itemId === item)
+    expect(ofItem?.kind === 'matched' && ofItem.cells.map(({ cell }) => cell)).toEqual(
+      expect.arrayContaining(filled),
+    )
+    for (const answer of answers) {
+      expect(answer.kind).toBe('matched')
+      if (answer.kind === 'left_out') continue
+      expect(answer.cells.filter((cell) => cell.answer !== 'same')).toEqual([])
+    }
   })
 })

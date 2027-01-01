@@ -67,6 +67,15 @@ const over = (basis: unknown, value: unknown): PlannedWrite => ({
   basis,
 })
 
+describe('the sign of a broken letter', () => {
+  it('taken out of a text is a change', () => {
+    const on = item({ description: { manual: entry({ bg_BG: 'b\uFFFDc' }) } })
+    expect(plan(on, { 'description.bg_BG': 'bc' }, { replace: true }).cells).toMatchObject([
+      { answer: 'replaces', now: 'b\uFFFDc', after: 'bc' },
+    ])
+  })
+})
+
 describe('an attribute of the venue (#1448)', () => {
   const GRAPE = `attr_${'g'.repeat(24)}` as const
   const UNIT_PRICE = `attr_${'p'.repeat(24)}` as const
