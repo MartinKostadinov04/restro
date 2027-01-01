@@ -46,6 +46,7 @@ import { type LeaseKey, releaseLease, takeLease } from './leases'
 import { accepted, refused } from './results'
 import { closeLeaseSeconds } from './send-timings'
 import { ORDER_UNCONFIRMED_CAUSE } from './sent-order'
+import { tookWholeBill } from './whole-bill-route'
 
 /** What became of a try, as `bill.close_ended` records it. */
 export const BILL_CLOSE_OUTCOMES = ['done', 'refused', 'unknown'] as const
@@ -203,7 +204,20 @@ async function triesOf(
     .where(
       and(
         eq(paymentSteps.venueId, stx.venueId),
-        eq(paymentSteps.step, CLOSE_EMPTY_BILL_STEP),
+        or(
+          eq(paymentSteps.step, CLOSE_EMPTY_BILL_STEP),
+          // A payment that closed the guests' whole bill on their own table (D221).
+          and(
+            eq(paymentSteps.step, 'payAndClose'),
+            inArray(
+              paymentSteps.paymentId,
+              stx.tx
+                .select({ id: payments.id })
+                .from(payments)
+                .where(and(eq(payments.tableId, tableId), tookWholeBill(stx.tx))),
+            ),
+          ),
+        ),
         gte(paymentSteps.at, visit.openedAt),
         inArray(
           paymentSteps.paymentId,

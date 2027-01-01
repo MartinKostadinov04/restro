@@ -84,7 +84,7 @@ import { type Advance, advanceOf, deductionOn } from './reservations/prepayment-
 import { accepted, refused, type ServiceResult } from './results'
 import { whyEnded } from './stop-cause'
 import { readTableCapabilities } from './table-capabilities'
-import { closeTried } from './whole-bill-route'
+import { closeTried, linesPaidOnBill } from './whole-bill-route'
 
 export {
   billClosedUntaken,
@@ -855,6 +855,9 @@ async function startPayment(
       ),
     )
   if (greyed.length > 0) return refuse('being_paid')
+  // And one a payment took on this very bill, until the bill is gone (D221).
+  const paidHere = await linesPaidOnBill(stx.tx, stx.venueId)
+  if (refs.some((ref) => paidHere.has(ref))) return refuse('being_paid')
   // At most three payments that aren't final on each table the payment covers: one over
   // several tables counts once on each of them (#542).
   const covered = [...new Set([command.tableId, ...lines.map((entry) => entry.tableId)])]

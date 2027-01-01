@@ -2081,8 +2081,12 @@ export function paymentStuck() {
           payment.state === 'awaiting_guest' ||
           // A group payment waiting for one guest's new card (D202, `share_short`).
           (payment.sharedMinor !== null && payment.reason === 'share_short') ||
-          ((payment.state === 'held' || payment.state === 'queued') &&
-            payment.paymentTableId === null)
+          isQueuing(payment) ||
+          // Paid on the guests' own bill, which changed: it waits for a payment table, and its own
+          // wait runs out (D221).
+          (payment.state === 'checked' &&
+            payment.paymentTableId === null &&
+            (await wholeBillRoute(stx, payment.id)).route === 'left')
       // A refund's own alert says nothing about the payment.
       if (waits || (await toldStuck(stx, payment.id))) {
         return at(payment, payment.state, false)

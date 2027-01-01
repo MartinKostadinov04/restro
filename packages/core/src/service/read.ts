@@ -145,6 +145,7 @@ import { withoutTipMinor } from './staff-amount'
 import { staffNames } from './staff-names'
 import { readTableCapabilities } from './table-capabilities'
 import { orderedKinds } from './waiter-call'
+import { linesPaidOnBill } from './whole-bill-route'
 
 /** The sent order states that still hold the table's attention (D116). */
 export const OPEN_SENT_ORDER_STATES = [
@@ -463,6 +464,8 @@ async function linesBeingPaid(tx: ReadTx, venueId: string): Promise<Set<string>>
       ),
     )
   const beingPaid = new Set(greyed.flatMap((line) => (line.ref === null ? [] : [line.ref])))
+  // And the lines a payment took on the guests' own bill, until that bill is gone (D221).
+  for (const ref of await linesPaidOnBill(tx, venueId)) beingPaid.add(ref)
   return beingPaid
 }
 

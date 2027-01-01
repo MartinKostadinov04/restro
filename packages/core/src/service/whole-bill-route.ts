@@ -4,8 +4,8 @@
 // payment's lock, so a run that died and an old worker see one truth. What is decided is in
 // `whole-bill.ts`.
 
-import { paymentSteps, type ReadTx } from '@restro/db'
-import { and, asc, eq, gt } from 'drizzle-orm'
+import { paymentLines, payments, paymentSteps, type ReadTx, sittings } from '@restro/db'
+import { and, asc, eq, exists, gt, isNotNull, isNull, lt } from 'drizzle-orm'
 
 import type { ServiceTx } from './definition'
 import { WHOLE_BILL_STEP } from './whole-bill'
@@ -61,6 +61,44 @@ export async function closeTried(stx: StepReads, paymentId: string): Promise<boo
     )
     .limit(1)
   return step !== undefined
+}
+
+/** True for a payment that took the guests' whole bill at some time, as a condition on its row. */
+export const tookWholeBill = (tx: Pick<ReadTx, 'select'>) =>
+  exists(
+    tx
+      .select({ seq: paymentSteps.seq })
+      .from(paymentSteps)
+      .where(and(eq(paymentSteps.paymentId, payments.id), eq(paymentSteps.step, WHOLE_BILL_STEP))),
+  )
+
+/**
+ * The lines, by the POS's own refs (*backend*), that a payment on the guests' own bill has paid and
+ * that may still stand there: its bill closes on the guests' table, so a captured payment's lines
+ * are still on it until the next reading, and for longer where a manager said they close it on the
+ * till. Nobody pays them again. On a payment table they have left the bill, so nothing is asked of
+ * those. A payment given back whole takes nothing off the bill.
+ */
+export async function linesPaidOnBill(
+  tx: Pick<ReadTx, 'select'>,
+  venueId: string,
+): Promise<Set<string>> {
+  const rows = await tx
+    .select({ ref: paymentLines.posLineRef })
+    .from(sittings)
+    .innerJoin(payments, and(eq(payments.tableId, sittings.tableId), eq(payments.sittingId, sittings.id)))
+    .innerJoin(paymentLines, eq(paymentLines.paymentId, payments.id))
+    .where(
+      and(
+        eq(sittings.venueId, venueId),
+        isNull(sittings.endedAt),
+        eq(payments.state, 'captured'),
+        lt(payments.refundedMinor, payments.capturedMinor),
+        isNotNull(paymentLines.posLineRef),
+        tookWholeBill(tx),
+      ),
+    )
+  return new Set(rows.flatMap(({ ref }) => (ref === null ? [] : [ref])))
 }
 
 /** Records that the payment takes the guests' bill (`done`), or leaves it (`refused`). */
