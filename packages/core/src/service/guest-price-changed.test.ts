@@ -264,6 +264,34 @@ describe.skipIf(!hasDatabase)('the price the guest agreed to (D222)', () => {
     expect(await sentOrders()).toEqual([{ totalMinor: 1600 }])
   })
 
+  it('asks about an item the draft no longer holds while the published menu still shows it', async () => {
+    const place = (id: string) => ({
+      op: 'setPlacement',
+      item: { id },
+      section: { id: section },
+      sortKey: 'end',
+    })
+    const take = (id: string) => ({ op: 'removePlacement', item: { id }, section: { id: section } })
+    await act({ type: 'order.add', ...line(beer) })
+    await act({ type: 'order.add', ...line(gin, [tonic]) })
+    // Out of every section, not published: the phones still offer both.
+    await byHand([take(beer), take(gin)])
+    try {
+      await read([price(beer, 550), delta(tonic, 250)])
+      expect(await sendAt([line(beer), 500], [line(gin, [tonic]), 1100])).toMatchObject({
+        status: 'rejected',
+        code: 'price_changed',
+        priceChanges: [
+          { itemId: beer, optionIds: [], oldMinor: 500, newMinor: 550 },
+          { itemId: gin, optionIds: [tonic], oldMinor: 1100, newMinor: 1150 },
+        ],
+      })
+      expect(await sentOrders()).toEqual([])
+    } finally {
+      await byHand([place(beer), place(gin)])
+    }
+  })
+
   it('never stores a price the phone made up, and takes no Send that names none', async () => {
     await act({ type: 'order.add', ...line(beer) })
     expect(await sendAt([line(beer), 1])).toMatchObject({

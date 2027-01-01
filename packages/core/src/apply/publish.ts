@@ -61,7 +61,7 @@ import {
   collectForbiddenValues,
   lookPublicStrings,
 } from '../snapshot/leak-guard'
-import { buildLiveOverlay, newestPosPrices } from '../snapshot/overlay'
+import { buildLiveOverlay } from '../snapshot/overlay'
 import type { LiveOverlay, MenuSnapshot, SnapshotTheme } from '../snapshot/schema'
 import { absenceHold } from '../sync/absence-hold'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
@@ -1042,8 +1042,6 @@ export interface LiveOverlayResult {
   /** The current snapshot the overlay was made for. */
   readonly snapshotId: SnapshotId
   readonly overlay: LiveOverlay
-  /** The newest prices read from the POS (D222): for Restro's own check, never in a file. */
-  readonly posPrices: ReadonlyMap<NodeId, number | null>
 }
 
 /**
@@ -1067,12 +1065,7 @@ export async function loadLiveOverlay(
     const snapshot = withBody(current)
     if (snapshot.body === null) return null
     const { resolveTonight } = await resolveForVenue(tx, { menuId, venueId }, now)
-    const tonight = resolveTonight()
-    return {
-      snapshotId: snapshot.id,
-      overlay: buildLiveOverlay(tonight, snapshot.body),
-      posPrices: newestPosPrices(tonight),
-    }
+    return { snapshotId: snapshot.id, overlay: buildLiveOverlay(resolveTonight(), snapshot.body) }
   })
 }
 

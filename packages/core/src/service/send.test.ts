@@ -380,6 +380,27 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
     ]),
   }
 
+  it('answers a repeated Send with its first answer also after the price changed (D222)', async () => {
+    await add(beer, 1)
+    const actionId = randomUUID()
+    const first = await send({ actionId })
+    expect(first.result.status).toBe('accepted')
+    const again = await applyService(
+      world.app,
+      {
+        type: 'order.send',
+        tableId,
+        actionId,
+        ageMs: 50,
+        lines: shownAt(menu, [{ itemId: beer, optionIds: [], qty: 1, note: '' }]),
+      },
+      guest(),
+      { sendMenu: changedMenu },
+    )
+    expect(again.result).toEqual(first.result)
+    expect(await sentOrders()).toHaveLength(1)
+  })
+
   it('refuses a Send whose prices changed with every changed item, and writes nothing (D222)', async () => {
     await add(beer, 2)
     await add(gin, 1, '', [lime])

@@ -11,14 +11,16 @@
 // (its till-layer `name`), else the menu's name in its default language: staff read it against
 // the POS (D116's alert "items by the POS's names"). Never shown to a guest.
 
-import { type DbPool, fieldValues, withTenant } from '@restro/db'
+import { type DbPool, fieldValues, sourceLinks, withTenant } from '@restro/db'
 import { and, eq, inArray } from 'drizzle-orm'
 
 import { resolveRoutesIn } from '../apply/menu-routes'
 import { loadLiveOverlay, loadSnapshotToServe } from '../apply/publish'
+import type { Layer, Scope, Source } from '../change-set'
 import type { NodeId } from '../ids'
 import type { LocalizedText } from '../locales'
 import { addMinor, type Currency, multiplyMinor } from '../money'
+import { newestPosPrices, POS_PRICE_FIELDS } from '../resolve/pos-prices'
 import type { PaymentMode } from '../templates/venue-menu'
 
 /** One option of an item, as a Send prices it. */
@@ -77,33 +79,57 @@ export async function loadSendMenu(
   if (snapshot === null || snapshot.body === null) return null
   const live = await loadLiveOverlay(pool, target.tenantId, scope)
   const soldOut = new Set(Object.keys(live?.overlay.items ?? {}))
-  const newest = (id: string, published: number | null): number | null => {
-    const read = live?.posPrices.get(id as NodeId)
-    return read === undefined ? published : read
-  }
   const body = snapshot.body
   const locale = body.locales.default
 
   const nodeIds = [...Object.keys(body.items), ...Object.keys(body.options)]
   const tillNames = new Map<string, string>()
+  // By the published ids: the draft may no longer hold an item this menu still offers.
+  let posPrices: ReadonlyMap<NodeId, number | null> = new Map()
   if (nodeIds.length > 0) {
-    const rows = await withTenant(pool, target.tenantId, (tx) =>
-      tx
-        .select({ nodeId: fieldValues.nodeId, value: fieldValues.value })
+    const venueScope: Scope = `venue:${target.venueId}`
+    const { rows, links } = await withTenant(pool, target.tenantId, async (tx) => ({
+      rows: await tx
+        .select()
         .from(fieldValues)
         .where(
           and(
             inArray(fieldValues.nodeId, nodeIds),
-            eq(fieldValues.fieldKey, 'name'),
+            inArray(fieldValues.fieldKey, ['name', ...POS_PRICE_FIELDS]),
             eq(fieldValues.layer, 'till'),
-            eq(fieldValues.scope, 'master'),
+            inArray(fieldValues.scope, ['master', venueScope]),
           ),
         ),
+      links: await tx
+        .selectDistinct({ nodeId: sourceLinks.nodeId })
+        .from(sourceLinks)
+        .where(inArray(sourceLinks.nodeId, nodeIds)),
+    }))
+    posPrices = newestPosPrices(
+      rows.map((row) => ({
+        nodeId: row.nodeId as NodeId,
+        fieldKey: row.fieldKey,
+        layer: row.layer as Layer,
+        scope: row.scope as Scope,
+        value: row.value,
+        valueHash: row.valueHash,
+        source: row.source as Source,
+        observedAt: row.observedAt.toISOString(),
+        basis: row.basis ?? null,
+        valid: row.valid,
+      })),
+      links.map((link) => link.nodeId as NodeId),
+      venueScope,
     )
     for (const row of rows) {
+      if (row.fieldKey !== 'name' || row.scope !== 'master') continue
       const name = typeof row.value === 'object' ? textOf(row.value as LocalizedText, locale) : ''
       if (name !== '') tillNames.set(row.nodeId, name)
     }
+  }
+  const newest = (id: string, published: number | null): number | null => {
+    const read = posPrices.get(id as NodeId)
+    return read === undefined ? published : read
   }
   const nameOf = (id: string, text: LocalizedText) =>
     (tillNames.get(id) ?? textOf(text, locale)).slice(0, 200)

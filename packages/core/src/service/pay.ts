@@ -1164,8 +1164,8 @@ export function paymentPrice() {
         .from(paymentLines)
         .where(eq(paymentLines.paymentId, payment.id))
       const fresh = new Map(command.lines.map((line) => [line.pos, line]))
-      // A pay-first payment's lines are not on the POS yet: priced from the published menu at
-      // Send (on a POS venue, the POS's own prices; rule 5), never from a reading.
+      // A pay-first payment's lines are not on the POS yet: priced at Send from its menu (the
+      // newest price read from the POS; rule 5), never from a reading.
       const changed =
         payment.kind === 'on_bill' &&
         picked.some((line) => {
