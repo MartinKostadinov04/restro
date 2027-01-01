@@ -46,8 +46,8 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { suggestSlug } from '@/lib/slug'
 import { action, type Refusal, type RefusalDetail } from '@/server/action'
-import { requireTenant } from '@/server/session'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
+import { requireTenant } from '@/server/session'
 
 import { getPool } from './db'
 import {
