@@ -1,6 +1,7 @@
 // "Card payment needs a look" (#1290): which card payments a person has to look at. Read from the
 // payment's own rows at each read, never kept as a flag. `paymentLook` is the one rule, for a table,
-// a song request and a booking; the reads below only gather its facts, in one query for the venue.
+// a song request and a booking; the reads below only gather its facts, in a fixed number of queries
+// for the venue.
 //
 // A payment that is only slow is not marked: with no recorded stop and no refusal it goes on by
 // itself. The mark says no amount, name or reason, so whoever may see the thing may see it.
@@ -23,8 +24,9 @@ import { isAccountRefusal } from '../account-refusals'
 import { placeOf } from '../apply/place-check'
 import { CAPTURE_STOPPED_STEP, isFinalPaymentState } from './capture-state'
 import type { AccountRow } from './capture-stop-rule'
+import { endedMoneyOf } from './ended-money'
 import { accountStopOf, BEFORE_THE_CARD, billClosed } from './guest-stopped'
-import { lateAnswersOf, lateChargesOf } from './late-answer'
+import { lateChargesOf } from './late-answer'
 import { type CardsStopped, readPayingNow } from './paying-problem'
 import type { PrepaymentLife } from './reservations/prepayment-life'
 import type { KeptAt } from './stop-cause'
@@ -32,8 +34,9 @@ import type { KeptAt } from './stop-cause'
 /**
  * What is true of a marked payment, so the screen can say the one line that fits:
  * - `open`: it is not over, and it cannot go on because of the provider;
- * - `unknown`: it is over, and nobody knows if the card was charged;
- * - `unknown_answered`: it ended that way, and the provider has said since if it was charged;
+ * - `unknown`: it is over, and nobody knows if the card was charged, or one of a shared bill's;
+ * - `unknown_answered`: it ended that way, and the provider has said since of every card of it if
+ *   it was charged;
  * - `locked`: the card was not charged, and its items are still set aside for it;
  * - `locked_charged`: the same items, but a card was charged: one of a shared bill's, or any that
  *   the provider said later it charged;
@@ -84,7 +87,7 @@ interface CardPaymentFacts {
   readonly accessRefused: boolean
   /** A card was charged: one of a shared bill's, or any that the provider said later it charged. */
   readonly cardCharged: boolean
-  /** The provider said, after it had ended, if the card was charged. */
+  /** It ended not known, and the provider has said since, of every card of it, if it was charged. */
   readonly answeredLate: boolean
 }
 
@@ -123,16 +126,13 @@ export function paymentLook(
   return recorded || stopped || payment.accessRefused ? 'open' : null
 }
 
-/** `answeredLate` in a query that joins `payments`. */
-export const answeredLate = sql<boolean>`exists (select 1 from ${logEntries}
-  where ${lateAnswersOf(payments)})`
-
-/** The payments `paymentLook` could mark, with its facts: one statement however many there are. */
+/** The payments `paymentLook` could mark, with its facts: a fixed number of statements. */
 async function looksWhere(tx: Pick<ReadTx, 'select'>, venueId: string, which: SQL | undefined) {
   const step = sql`${paymentSteps.tenantId} = ${payments.tenantId} and ${paymentSteps.paymentId} = ${payments.id}`
   const hold = sql`${paymentHolds.tenantId} = ${payments.tenantId} and ${paymentHolds.paymentId} = ${payments.id}`
   const rows = await tx
     .select({
+      id: payments.id,
       kind: payments.kind,
       tableId: payments.tableId,
       songRequestId: payments.songRequestId,
@@ -161,7 +161,6 @@ async function looksWhere(tx: Pick<ReadTx, 'select'>, venueId: string, which: SQ
       cardCharged: sql<boolean>`(exists (select 1 from ${paymentHolds}
           where ${hold} and ${paymentHolds.state} = 'captured')
         or exists (select 1 from ${logEntries} where ${lateChargesOf(payments)}))`,
-      answeredLate,
       openCards: sql<readonly KeptAt[] | null>`(select json_agg(distinct jsonb_build_object(
           'providerKind', ${paymentHolds.providerKind},
           'providerAccountRef', ${paymentHolds.providerAccountRef})) from ${paymentHolds}
@@ -170,6 +169,13 @@ async function looksWhere(tx: Pick<ReadTx, 'select'>, venueId: string, which: SQ
     .from(payments)
     .leftJoin(paymentAccounts, eq(paymentAccounts.venueId, payments.venueId))
     .where(and(eq(payments.venueId, venueId), which))
+  const money = await endedMoneyOf(
+    tx,
+    venueId,
+    rows
+      .filter((row) => row.state === 'outcome_unknown')
+      .map((row) => ({ id: row.id, state: row.state, shared: row.sharedMinor !== null })),
+  )
   return rows.flatMap((row) => {
     const account: AccountRow | null = row.account
     const kept: readonly KeptAt[] = [row, ...(row.openCards ?? [])]
@@ -178,6 +184,7 @@ async function looksWhere(tx: Pick<ReadTx, 'select'>, venueId: string, which: SQ
       kind: row.songRequestId !== null ? 'song' : row.kind === 'pay_first' ? 'order' : 'table',
       accountStopped: kept.some((at) => accountStopOf(account, at) !== 'works'),
       accessRefused: row.refusedWith !== null && isAccountRefusal(row.refusedWith),
+      answeredLate: (money.get(row.id) ?? 'unknown') !== 'unknown',
     })
     return look === null ? [] : [{ row, look: { look, providerKind: row.providerKind } }]
   })
@@ -207,9 +214,9 @@ function byThing(
 }
 
 /**
- * The guests' tables of the venue whose card payment needs a look, one query for all of them. An
- * open payment marks its table on any day; one that ended marks it only during its own service day
- * (`today`), and stays on the end of that night.
+ * The guests' tables of the venue whose card payment needs a look. An open payment marks its table
+ * on any day; one that ended marks it only during its own service day (`today`), and stays on the end
+ * of that night.
  */
 export async function readTableLooks(
   tx: Pick<ReadTx, 'select'>,
@@ -234,7 +241,7 @@ export async function readTableLooks(
   return byThing(found.map(({ row, look }) => ({ id: row.tableId, look })))
 }
 
-/** The same for the song requests a screen lists, one query for all of them. */
+/** The same for the song requests a screen lists. */
 export async function readSongLooks(
   tx: Pick<ReadTx, 'select'>,
   venueId: string,
@@ -258,7 +265,7 @@ export interface TablesPaying {
   readonly looks: ReadonlyMap<string, readonly PaymentLook[]>
 }
 
-/** What Tables reads of the proof's venue where it has a payment account: two statements, whatever its size. */
+/** What Tables reads of the proof's venue where it has a payment account. */
 export async function readTablesPaying(
   pool: DbPool,
   can: Can<'tables.see'>,

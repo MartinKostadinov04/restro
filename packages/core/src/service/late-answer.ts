@@ -4,8 +4,14 @@
  * payment and answer, and for each card of a group payment found charged. Money taken is the last
  * word: nothing says "not charged" after it.
  */
-import { logEntries, PAYMENT_HOLD_FINAL_STATES, paymentHolds, payments } from '@restro/db'
-import { and, type Column, eq, gt, type SQL, sql } from 'drizzle-orm'
+import {
+  logEntries,
+  PAYMENT_HOLD_FINAL_STATES,
+  paymentHolds,
+  payments,
+  type ReadTx,
+} from '@restro/db'
+import { and, type Column, eq, gt, inArray, type SQL, sql } from 'drizzle-orm'
 
 import { billClosedUntaken, captureAnswers, isFinalPaymentState } from './capture-state'
 import type { ServiceTx } from './definition'
@@ -20,18 +26,57 @@ interface PaymentRef {
   readonly id: string | Column
 }
 
-/** The Log entries of a payment's late answers. */
-export function lateAnswersOf(payment: PaymentRef): SQL | undefined {
+/** The Log entries that say a card of the payment was charged after it had ended. */
+export function lateChargesOf(payment: PaymentRef): SQL | undefined {
   return and(
     eq(logEntries.venueId, payment.venueId),
     eq(logEntries.paymentId, payment.id),
     eq(logEntries.kind, LATE_ANSWER_KIND),
+    eq(logEntries.toState, 'charged'),
   )
 }
 
-/** Those of them that say a card of it was charged. */
-export function lateChargesOf(payment: PaymentRef): SQL | undefined {
-  return and(lateAnswersOf(payment), eq(logEntries.toState, 'charged'))
+export interface LateAnswer {
+  readonly answer: string | null
+  /** The card of a group payment it is about, where it was charged. */
+  readonly holdId: string | null
+}
+
+/** The rows by the payment they are of. */
+export function byPayment<Row extends { readonly paymentId: string | null }>(
+  rows: readonly Row[],
+): ReadonlyMap<string | null, readonly Row[]> {
+  const grouped = new Map<string | null, Row[]>()
+  for (const row of rows) {
+    const its = grouped.get(row.paymentId)
+    if (its === undefined) grouped.set(row.paymentId, [row])
+    else its.push(row)
+  }
+  return grouped
+}
+
+/** What the provider answered of these payments after they had ended (`logLateAnswer`). */
+export async function lateAnswersOf(
+  tx: Pick<ReadTx, 'select'>,
+  venueId: string,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string | null, readonly LateAnswer[]>> {
+  if (ids.length === 0) return new Map()
+  const rows = await tx
+    .select({
+      paymentId: logEntries.paymentId,
+      answer: logEntries.toState,
+      holdId: sql<string | null>`${logEntries.details} ->> ${LATE_HOLD_DETAIL}`,
+    })
+    .from(logEntries)
+    .where(
+      and(
+        eq(logEntries.venueId, venueId),
+        inArray(logEntries.paymentId, [...ids]),
+        eq(logEntries.kind, LATE_ANSWER_KIND),
+      ),
+    )
+  return byPayment(rows)
 }
 
 /** One step's outcome as `payment.step` records it, once its row is written. */
@@ -94,13 +139,7 @@ export async function logLateAnswer(
     if ((await captureAnswers(stx, payment)).unanswered.size > 0) return
     if (await cardTaken(stx, id)) return
   }
-  const said = await stx.tx
-    .select({
-      answer: logEntries.toState,
-      holdId: sql<string | null>`${logEntries.details} ->> ${LATE_HOLD_DETAIL}`,
-    })
-    .from(logEntries)
-    .where(lateAnswersOf({ venueId: stx.venueId, id }))
+  const said = (await lateAnswersOf(stx.tx, stx.venueId, [id])).get(id) ?? []
   const already = said.some((entry) =>
     answer === 'charged'
       ? entry.answer === 'charged' && entry.holdId === holdId

@@ -284,6 +284,29 @@ const captureCalls: MarkTable = {
   take: sql`jsonb_build_array(t.payment_id, t.step, t.outcome, t.answer)`,
 }
 
+/**
+ * The same mark of a shared bill that ended not known: what the provider has said of its cards. The
+ * mark goes once every card is answered (`answersIn`), and an answer may leave no other trace: the
+ * Log says nothing of a card that was not charged where another was. Once a card is charged, let go
+ * or gone, that is its answer for good, so only the first such step is taken. Each refused capture
+ * is taken, as it answers its own try: a card tried twice has its answer only with the second. A
+ * refused release answers nothing, and is asked again for as long as it is refused, so it is left
+ * out.
+ */
+const sharedCardAnswers: MarkTable = {
+  table: db.paymentSteps,
+  rows: ({ venueId, day }) =>
+    sql`t.seq = any(array(select min(s.seq) from restro.payment_steps s
+      where s.payment_id = any(array(select p.id from restro.payments p
+          where p.venue_id = ${venueId} and p.service_date = ${day}
+            and p.state = 'outcome_unknown' and p.shared_minor is not null))
+        and s.step in ('capture', 'release')
+        and (s.outcome = 'done' or s.answer in ('landed', 'gone')
+          or (s.step = 'capture' and s.outcome = 'refused'))
+      group by s.payment_id, s.hold_id, case when s.outcome = 'refused' then s.seq end))`,
+  take: sql`t.seq`,
+}
+
 const pauses: MarkTable = {
   table: db.pauses,
   // The rows `pausesOfVenue` takes: the venue's own, and a connection pause stored under
@@ -338,6 +361,7 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     paymentRefunds,
     refundCalls,
     captureCalls,
+    sharedCardAnswers,
     paymentLines,
     paymentHolds,
     paymentAccounts,

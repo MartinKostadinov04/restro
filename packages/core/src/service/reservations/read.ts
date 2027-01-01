@@ -36,7 +36,7 @@ import { PERMISSION_KEYS, PERMISSION_LIST, type VenueKey } from '../../access'
 import type { PayRule } from '../../pay-first-settings'
 import { readPayFirstSettings } from '../../pay-first-settings'
 import { actorText } from '../context'
-import { lateAnswersOf } from '../late-answer'
+import { endedMoneyOf } from '../ended-money'
 import {
   open,
   type Reader,
@@ -47,7 +47,7 @@ import {
 } from '../night-read'
 import { type CardsStopped, hasPaymentAccount, readPayingNow } from '../paying-problem'
 import { becauseOf, type PaymentBecause } from '../payment-because'
-import { answeredLate, type PaymentLookKind, paymentLook } from '../payment-look'
+import { type PaymentLookKind, paymentLook } from '../payment-look'
 import { NOT_ENDED_KIND, TEAM_TOLD_KIND } from '../payment-trace'
 import { type ReservationMoneyRead, readMoney } from './money'
 import { readOnlineSettings } from './online-settings'
@@ -583,10 +583,10 @@ const nightColumns = {
   updatedAt: reservations.updatedAt,
   prepayState: reservations.prepayState,
   prepayMethod: reservations.prepayMethod,
+  paymentId: payments.id,
   paymentState: payments.state,
   paymentReason: payments.reason,
   paymentCaptureBefore: payments.captureBefore,
-  paymentAnsweredLate: answeredLate,
 } as const
 
 /** The Area an online request asked for (#580), joined by name for the list and the sheet. */
@@ -601,6 +601,19 @@ const ownPrepayment = and(
   eq(payments.id, reservations.prepayPaymentId),
   eq(payments.kind, 'prepayment'),
 )
+
+/** Those of these prepayments that ended not known, and the provider has said since if charged. */
+async function answeredLateOf(
+  tx: ReadTx,
+  venueId: string,
+  prepayments: readonly { readonly id: string | null; readonly state: string | null }[],
+): Promise<ReadonlySet<string>> {
+  const unknown = prepayments.flatMap(({ id, state }) =>
+    id !== null && state === 'outcome_unknown' ? [{ id, state, shared: false }] : [],
+  )
+  const money = await endedMoneyOf(tx, venueId, unknown)
+  return new Set(unknown.filter(({ id }) => money.get(id) !== 'unknown').map(({ id }) => id))
+}
 
 /** Where a listed row's prepayment stands, from the columns `nightColumns` joins (#583). */
 function lifeOfListed(
@@ -699,11 +712,10 @@ export async function readReservationNight(
         kind: 'prepayment',
         life: party.prepayment,
         state: row.paymentState,
-        answeredLate: row.paymentAnsweredLate,
+        answeredLate: row.paymentId !== null && answeredLate.has(row.paymentId),
       })
       return { ...party, paymentLook: look, late: isLate(party, now) }
     }
-    const rows: ReservationRow[] = page.map((row) => toRow(row))
 
     // The bin (D135: Delete is a real button, and a manager brings a line back): the night's lines
     // that were taken out of the book, for whoever can bring one back. A shared device is offered
@@ -731,6 +743,12 @@ export async function readReservationNight(
       tx,
       binned.map((row) => row.id),
     )
+    const answeredLate = await answeredLateOf(
+      tx,
+      reader.venue.id,
+      [...page, ...binned].map((row) => ({ id: row.paymentId, state: row.paymentState })),
+    )
+    const rows: ReservationRow[] = page.map((row) => toRow(row))
 
     const byStatus = emptyByStatus()
     let late = 0
@@ -975,14 +993,9 @@ export async function readReservationDetail(
     })
     const prepayment = await prepaymentOfRow(tx, reader.venue.id, row, now)
     const life: PrepaymentLife = prepayment?.life ?? 'none'
-    const late =
-      prepayment === null || row.prepayPaymentId === null
-        ? []
-        : await tx
-            .select({ seq: logEntries.seq })
-            .from(logEntries)
-            .where(lateAnswersOf({ venueId: reader.venue.id, id: row.prepayPaymentId }))
-            .limit(1)
+    const answeredLate = await answeredLateOf(tx, reader.venue.id, [
+      { id: row.prepayPaymentId, state: prepayment?.state ?? null },
+    ])
     // The link asks the booking's own amount, else the venue's online one; none where the venue
     // asks no prepayment (the command refuses `prepayment_off` the same way).
     const [asked] = await tx
@@ -1006,7 +1019,7 @@ export async function readReservationDetail(
             kind: 'prepayment',
             life,
             state: prepayment?.state ?? null,
-            answeredLate: late.length > 0,
+            answeredLate: answeredLate.size > 0,
           }),
           late: isLate(party, now),
         },

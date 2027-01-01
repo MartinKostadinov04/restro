@@ -3,7 +3,7 @@
 // request, and what does not. Skipped without a database.
 
 import { createHash, randomUUID } from 'node:crypto'
-import { PAYMENT_FINAL_STATES } from '@restro/db'
+import { PAYMENT_FINAL_STATES, withTenant } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { seedAuthority, seedCan } from '../access/seed-authority'
@@ -14,6 +14,7 @@ import { prepareModules, prepareOpenedModules, prepareVenue } from '../testing/p
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceActor } from './context'
+import { endedMoneyOf } from './ended-money'
 import {
   readFloorPlan,
   readGuestList,
@@ -145,20 +146,28 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     return id
   }
 
-  async function addStep(paymentId: string, step: string, outcome: string, answer?: string) {
+  async function addStep(
+    paymentId: string,
+    step: string,
+    outcome: string,
+    answer: string | null = null,
+    /** The card of a group payment it is of, and the venue where it is not the world's own. */
+    of: { readonly holdId?: string; readonly at?: ServiceWorld } = {},
+  ) {
     await run(
       `insert into restro.payment_steps
-         (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
+         (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key, hold_id,
           source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, $7, ${SEED})`,
+       values ($1, $2, $3, $4, $5, $6, $7, $8, ${SEED})`,
       [
         world.tenantId,
-        world.venueId,
+        (of.at ?? world).venueId,
         paymentId,
         step,
         outcome,
-        answer ?? null,
+        answer,
         `${paymentId}:${randomUUID()}`,
+        of.holdId ?? null,
       ],
     )
   }
@@ -169,6 +178,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     state: string,
     chargedMinor: number | null = null,
     madeAt = account,
+    at: ServiceWorld = world,
   ) {
     const id = newId('ph')
     await run(
@@ -180,7 +190,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       [
         id,
         world.tenantId,
-        world.venueId,
+        at.venueId,
         paymentId,
         state,
         sha(id),
@@ -192,39 +202,48 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     return id
   }
 
-  /**
-   * The provider's answer to asking for the money, recorded as the worker does once it comes. For a
-   * payment that has ended it is a late one: the payment stays as it is and the Log says it.
-   */
-  async function answers(
+  /** One step of asking for the money, recorded as the worker records it: the real command. */
+  async function asks(
     paymentId: string,
-    answer: 'charged' | 'not_charged',
+    said: 'attempting' | 'charged' | 'not_charged',
     /** The card of a group payment it is of. */
     holdId?: string,
+    at: ServiceWorld = world,
   ) {
     const command = {
       type: 'payment.step',
       paymentId,
       ...(holdId === undefined ? {} : { holdId }),
       step: 'capture',
-      outcome: answer === 'charged' ? 'done' : 'refused',
-      answer: answer === 'charged' ? null : 'gone',
+      outcome: { attempting: 'attempting', charged: 'done', not_charged: 'refused' }[said],
+      answer: said === 'not_charged' ? 'gone' : null,
       idempotencyKey: `restro:${holdId ?? paymentId}:capture`,
     } as ServiceCommand
     const { result } = await applyService(world.app, command, {
       tenantId: world.tenantId,
-      venueId: world.venueId,
+      venueId: at.venueId,
       origin: 'worker',
       actor: { kind: 'system' },
       jobId: `jb-${randomUUID()}`,
     })
     if (result.status !== 'accepted') throw new Error(`refused: ${result.code}`)
+  }
+  /** What the Log says the provider answered after the payment had ended. */
+  async function lateInLog(paymentId: string): Promise<readonly string[]> {
     const { rows } = await run(
       `select to_state from restro.log_entries
         where payment_id = $1 and kind = 'payment.late_answer' order by seq`,
       [paymentId],
     )
-    expect(rows.at(-1)?.to_state).toBe(answer)
+    return rows.map((row) => row.to_state)
+  }
+  /**
+   * The provider's answer to asking for the money. For a payment that has ended it is a late one: the
+   * payment stays as it is and the Log says it.
+   */
+  async function answers(paymentId: string, answer: 'charged' | 'not_charged', holdId?: string) {
+    await asks(paymentId, answer, holdId)
+    expect((await lateInLog(paymentId)).at(-1)).toBe(answer)
   }
   const LATE = ['charged', 'not_charged'] as const
 
@@ -257,6 +276,17 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     const looks = (onTonight?.paymentLooks ?? []).map((one) => one.look)
     expect((onTables.looks.get(table(number)) ?? []).map((one) => one.look)).toEqual(looks)
     return looks
+  }
+
+  /** How many statements a read sends to Postgres. */
+  async function statementsOf(read: () => Promise<unknown>) {
+    const spy = vi.spyOn(pg.Client.prototype, 'query')
+    try {
+      await read()
+      return spy.mock.calls.length
+    } finally {
+      spy.mockRestore()
+    }
   }
 
   /** Another venue of the same organisation, with one table and guests at it. */
@@ -424,6 +454,100 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       expect(await looksOf(1)).toEqual(['unknown'])
       await answers(id, answer)
       expect(await looksOf(1)).toEqual(['unknown_answered'])
+    })
+
+    describe('with a shared bill that ended not known', () => {
+      /** Its cards: each is charged, or was asked for and has not answered. */
+      async function endedBill(cards: readonly ('charged' | 'unanswered')[], number = 1) {
+        const id = await addPayment({
+          state: 'outcome_unknown',
+          table: number,
+          shared: true,
+          ...(cards.includes('charged') ? { chargedMinor: 2000 } : {}),
+        })
+        const ids: string[] = []
+        for (const card of cards) {
+          if (card === 'charged') ids.push(await addCard(id, 'captured', 2000))
+          else {
+            const asked = await addCard(id, 'outcome_unknown')
+            await asks(id, 'attempting', asked)
+            ids.push(asked)
+          }
+        }
+        return { id, cards: ids as [string, string] }
+      }
+
+      it('no longer says "not known" once its last card is not charged, another charged', async () => {
+        const { id, cards } = await endedBill(['charged', 'unanswered'])
+        expect(await looksOf(1)).toEqual(['unknown'])
+        await asks(id, 'not_charged', cards[1])
+        // The Log never says "not charged" of a bill a card of which was charged.
+        expect(await lateInLog(id)).toEqual([])
+        expect(await looksOf(1)).toEqual(['unknown_answered'])
+      })
+
+      it.each(LATE)(
+        'says "not known" while a card has not answered, until that one is %s',
+        async (answer) => {
+          const { id, cards } = await endedBill(['unanswered', 'unanswered'])
+          await answers(id, 'charged', cards[0])
+          expect(await looksOf(1)).toEqual(['unknown'])
+          await asks(id, answer, cards[1])
+          expect(await looksOf(1)).toEqual(['unknown_answered'])
+        },
+      )
+
+      it('says "not known" while no card has answered, and while only one has', async () => {
+        const { id, cards } = await endedBill(['unanswered', 'unanswered'])
+        expect(await looksOf(1)).toEqual(['unknown'])
+        await asks(id, 'not_charged', cards[0])
+        expect(await looksOf(1)).toEqual(['unknown'])
+        await answers(id, 'not_charged', cards[1])
+        expect(await looksOf(1)).toEqual(['unknown_answered'])
+      })
+
+      it.each([
+        ['done', null, 'unknown_answered'],
+        ['unknown', 'landed', 'unknown_answered'],
+        ['refused', 'access_lost', 'unknown'],
+      ])(
+        'reads a card let go as answered, and not one it could not let go: %s %s',
+        async (outcome, answer, look) => {
+          const { id, cards } = await endedBill(['charged', 'unanswered'])
+          await addStep(id, 'release', outcome, answer, { holdId: cards[1] })
+          expect(await looksOf(1)).toEqual([look])
+        },
+      )
+
+      it("is never read with the cards, steps or Log of the organisation's other venue", async () => {
+        const at = await secondVenue()
+        const bill = () => addPayment({ state: 'not_charged', shared: true, at })
+        const [card, step, entry] = [await bill(), await bill(), await bill()]
+        await addCard(card, 'captured', 2000, account, at)
+        const asked = await addCard(step, 'outcome_unknown', null, account, at)
+        await addStep(step, 'capture', 'attempting', null, { holdId: asked, at })
+        await asks(entry, 'charged', await addCard(entry, 'outcome_unknown', null, account, at), at)
+        const moneyAt = async (venueId: string) => {
+          const ended = [card, step, entry].map((id) => ({
+            id,
+            state: 'not_charged',
+            shared: true,
+          }))
+          const money = await withTenant(world.app, world.tenantId, (tx) =>
+            endedMoneyOf(tx, venueId, ended),
+          )
+          return ended.map(({ id }) => money.get(id))
+        }
+        expect(await moneyAt(at.venueId)).toEqual(['charged', 'unknown', 'charged'])
+        expect(await moneyAt(world.venueId)).toEqual(Array(3).fill('not_charged'))
+      })
+
+      it('is read in the same number of statements, however many there are', async () => {
+        await endedBill(['charged', 'unanswered'])
+        const one = await statementsOf(tonight)
+        for (const number of [2, 3, 4]) await endedBill(['unanswered', 'unanswered'], number)
+        expect(await statementsOf(tonight)).toBe(one)
+      })
     })
 
     it('keeps what it says of a payment when the late answer is of another one there', async () => {
@@ -644,6 +768,27 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
         expect(await lookOf(other)).toBe('unknown')
       },
     )
+
+    it('is told as answered in the bin too', async () => {
+      const id = await addBooking({ state: 'outcome_unknown' })
+      await run('update restro.reservations set deleted_at = now() where id = $1', [id])
+      const binned = async () => {
+        const list = await readReservationNight(world.app, input())
+        if (!list.ok) throw new Error('refused')
+        return list.night.deleted.find((one) => one.id === id)?.paymentLook
+      }
+      expect(await binned()).toBe('unknown')
+      await answers(paymentOf.get(id) as string, 'not_charged')
+      expect(await binned()).toBe('unknown_answered')
+    })
+
+    it('is listed in the same number of statements, however many are not known', async () => {
+      const list = () => readReservationNight(world.app, input())
+      await addBooking({ state: 'outcome_unknown' })
+      const one = await statementsOf(list)
+      for (const _ of [2, 3]) await addBooking({ state: 'outcome_unknown' })
+      expect(await statementsOf(list)).toBe(one)
+    })
   })
 
   describe('a song request', () => {
@@ -852,15 +997,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
   })
 
   it('reads Tonight in the same number of statements, however many tables are marked', async () => {
-    const counted = async () => {
-      const spy = vi.spyOn(pg.Client.prototype, 'query')
-      try {
-        await tonight()
-        return spy.mock.calls.length
-      } finally {
-        spy.mockRestore()
-      }
-    }
+    const counted = () => statementsOf(tonight)
     await addPayment({ state: 'held', table: 1 })
     const none = await counted()
     await pausePaying()
