@@ -1,7 +1,8 @@
-// Every writer of a venue's life, modules and guest services, and of the organisation, refuses a call without its permission, by itself and
-// whoever calls it (the permissions plan, §4): against Postgres as restro_app, generated cases for
-// each writer. The lists below must name each of them, so a new writer in these files fails here
-// until it has a case. `place-writers.test.ts` does the same for what is inside a venue.
+// Every writer of a venue's life, modules and guest services, and of the organisation, refuses a
+// call without its permission, by itself and whoever calls it (the permissions plan, §4): against
+// Postgres as restro_app, generated cases for each writer. The lists below must name each of them,
+// so a new writer in these files fails here until it has a case. `place-writers.test.ts` does the
+// same for what is inside a venue, `settings-writers.test.ts` for the settings of its services.
 
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -115,7 +116,13 @@ const RESTRO = {
 } as const satisfies Record<string, readonly [PermissionKey, Write]>
 
 const JOBS: readonly JobReason[] = [
-  ...(['sync', 'catalogue_upload', 'stock', 'floor', 'upkeep', 'publish'] as const),
+  'sync',
+  'catalogue_upload',
+  'stock',
+  'floor',
+  'upkeep',
+  'publish',
+  'telegram',
 ]
 
 // It reads the types of the whole package: slow beside other test files.

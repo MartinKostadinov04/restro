@@ -231,6 +231,7 @@ export function needsOf(
     case 'floor':
     case 'upkeep':
     case 'publish':
+    case 'telegram':
       return null
     default:
       return purpose satisfies never

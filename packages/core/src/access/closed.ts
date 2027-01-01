@@ -61,6 +61,8 @@ export type Who =
  * - `upkeep`: Restro's own housekeeping of what is stored, such as sealing old table codes.
  * - `publish`: the queued publish of one menu. Whoever tapped it was asked when it was queued; an
  *   automatic one is Restro's own.
+ * - `telegram`: a Telegram group linked with a signed link, or the bot removed from it. Whoever made
+ *   the link was asked then. It opens the group's one field of the venue's settings and nothing else.
  * - `seed`: seed and demo scripts and tests, never the app or the worker
  *   (`seed-authority-only-from-tests-and-seeds`).
  */
@@ -71,6 +73,7 @@ export type SystemReason =
   | 'floor'
   | 'upkeep'
   | 'publish'
+  | 'telegram'
   | 'seed'
 
 /** One role a person has, and where. */
@@ -401,14 +404,14 @@ export function makeNoAccess(tenantId: string): Access {
 
 /**
  * What an authority may be used for. `edit` asks the permission of each change; the others are the
- * bulk writers, each with a permission of its own, and core limits what each may write. The last three
+ * bulk writers, each with a permission of its own, and core limits what each may write. The others
  * are Restro's own jobs, named as their reasons are: no person has one, and only the writers of that
  * job take it.
  */
 export type Purpose = 'edit' | 'fill' | 'fill_undo' | 'copy' | JobPurpose
 
 /** The purposes only a job has. */
-export type JobPurpose = Extract<SystemReason, 'floor' | 'upkeep' | 'publish'>
+export type JobPurpose = Extract<SystemReason, 'floor' | 'upkeep' | 'publish' | 'telegram'>
 
 /** What a change set says about itself. */
 export interface Stated {

@@ -397,7 +397,13 @@ const JOBS: Readonly<Record<string, 'floor' | 'upkeep' | 'publish'>> = {
   publishMenu: 'publish',
 }
 const REASONS: readonly JobReason[] = [
-  ...(['sync', 'catalogue_upload', 'stock', 'floor', 'upkeep', 'publish'] as const),
+  'sync',
+  'catalogue_upload',
+  'stock',
+  'floor',
+  'upkeep',
+  'publish',
+  'telegram',
 ]
 
 // It reads the types of the whole package: slow beside other test files.

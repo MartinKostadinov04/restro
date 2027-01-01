@@ -1,7 +1,8 @@
 // A read of a venue's tables, areas, codes, menu routes, menu list, tags, languages, fill runs,
-// publishing, modules or the organisation's address name, and a writer of them, do not compile without their proof (D212; the
-// permissions plan, §4). Each function below is never called: `tsc` is what tests it, because an
-// `@ts-expect-error` above a line that compiles is itself an error.
+// publishing, modules, pay-first choices or the organisation's address name, and a writer of them, do
+// not compile without their proof (D212; the permissions plan, §4). Each function below is never
+// called: `tsc` is what tests it, because an `@ts-expect-error` above a line that compiles is itself
+// an error.
 
 import type { DbPool } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
@@ -35,7 +36,7 @@ import {
   sealPlainTableCodes,
 } from '../../apply/tables'
 import { listTags } from '../../apply/tags'
-import { readPayFirstTablesBoard } from '../pay-first-settings'
+import { readPayFirstOverview, readPayFirstTablesBoard } from '../pay-first-settings'
 import { readTablesPaying } from '../payment-look'
 
 declare const pool: DbPool
@@ -99,6 +100,8 @@ const neverCalled = [
   // @ts-expect-error the proof is missing
   () => readModulesView(pool, at),
   // @ts-expect-error the proof is missing
+  () => readPayFirstOverview(pool, at, {}),
+  // @ts-expect-error the proof is missing
   () => organizationSlugIsFree(pool, 'tn_x', 'night-group'),
 
   // A proof is of its own permission only.
@@ -132,6 +135,8 @@ const neverCalled = [
   () => loadSnapshot(pool, bookings, 'sn_x'),
   // @ts-expect-error seeing tables is not seeing the venue's settings
   () => readModulesView(pool, see),
+  // @ts-expect-error seeing tables is not seeing how the venue is paid
+  () => readPayFirstOverview(pool, see, {}),
   // @ts-expect-error seeing tables is not renaming the organisation
   () => organizationSlugIsFree(pool, see, 'night-group'),
   // @ts-expect-error a person's edit is not the publish job
@@ -159,5 +164,5 @@ const neverCalled = [
 ]
 
 it('a read or a writer of a venue without its proof does not compile', () => {
-  expect(neverCalled).toHaveLength(47)
+  expect(neverCalled).toHaveLength(49)
 })

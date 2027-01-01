@@ -8,8 +8,10 @@ import type { WriteTx } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Can, VenueKey } from '../access'
 import { type LegalDetails, LegalDetailsSchema, readLegalDetails } from '../legal-details'
 import { PayingSettingsSchema, readPayingSettings } from '../paying-settings'
+import { requireProofs } from './place-check'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why `patchPayingSettingsIn` refused. */
@@ -40,6 +42,22 @@ export interface PayingPatch {
   readonly legalDetails?: LegalDetails | null
 }
 
+/** The permission each of them needs. */
+const KEY_OF = {
+  minCardMinor: 'account.minimum',
+  legalDetails: 'account.legal',
+} as const satisfies Record<keyof PayingPatch, VenueKey>
+
+/** The permissions the paying settings fall under. */
+export type PayingKey = (typeof KEY_OF)[keyof PayingPatch]
+
+/** The permissions a change needs: one for each of the two it names. */
+export function payingKeysOf(patch: PayingPatch): PayingKey[] {
+  return (Object.keys(KEY_OF) as (keyof PayingPatch)[])
+    .filter((name) => patch[name] !== undefined)
+    .map((name) => KEY_OF[name])
+}
+
 /** What `patchPayingSettingsIn` changed. */
 export interface PayingPatched {
   /** The keys whose value changed (`minCardMinor`, `legalDetails`). */
@@ -52,10 +70,11 @@ export interface PayingPatched {
  * minimum, `providerMinMinor`) and the legal details (`venues.settings.legalDetails`). The service
  * write path's `settings.paying_set` calls it and writes the Log entry beside it; nothing else
  * does. Throws `PayingSettingsError` for a value that does not pass its checks or a venue that is
- * gone; nothing is written then.
+ * gone; nothing is written then. `given` holds a proof for each of `payingKeysOf(patch)`.
  */
 export async function patchPayingSettingsIn(
   tx: WriteTx,
+  given: { readonly can: Can<PayingKey>; readonly more?: readonly Can<PayingKey>[] },
   venueId: string,
   patch: PayingPatch,
   providerMinMinor: number,
@@ -67,7 +86,8 @@ export async function patchPayingSettingsIn(
       venueRefusalText(venueId, locked.refused),
     )
   }
-  const { settings } = locked.venue
+  const { settings, tenantId } = locked.venue
+  requireProofs(given, payingKeysOf(patch), Object.values(KEY_OF), { tenantId, venueId })
   const changed: (keyof PayingPatch)[] = []
   const next: Record<string, unknown> = { ...settings }
 

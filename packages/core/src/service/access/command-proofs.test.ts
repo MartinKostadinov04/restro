@@ -17,24 +17,48 @@ import type { CommandDefinition, CommandRegistry } from '../definition'
 import { executeCommand } from '../engine'
 import { accepted } from '../results'
 import { readStanding } from './index'
+import { provenKeys } from './passed'
 
 /** The commands a person can send that hand a proof on. */
-const PROVING = Object.entries(SERVICE_COMMANDS as CommandRegistry).flatMap(([type, definition]) =>
-  definition.proves !== undefined && definition.origins.includes('staff')
-    ? [{ type, key: definition.proves.key, definition }]
-    : [],
+const PROVING = Object.entries(SERVICE_COMMANDS as CommandRegistry).filter(
+  ([, { proves, origins }]) => proves !== undefined && origins.includes('staff'),
 )
 
-/** The same commands and their checks, doing nothing but hand their proof out. */
+/** Where the proof depends on the command (`provesOf`): one of each kind it tells apart. */
+const KINDS: Readonly<Record<string, readonly object[]>> = {
+  'pay_first.set': [
+    { change: { applies: true } },
+    { change: { itemMode: 'direct' } },
+    { change: { group: null, value: true } },
+    { change: { table: 'tb_1', value: true } },
+  ],
+}
+
+const CASES = PROVING.flatMap(([type, definition]) =>
+  (KINDS[type] ?? [{}]).map((rest) => {
+    const command = { type, ...rest }
+    const proof = definition.provesOf?.(command) ?? definition.proves
+    return { command, keys: proof === undefined ? [] : provenKeys(proof) }
+  }),
+)
+
+/** The same commands and their checks, doing nothing but hand their proofs out. */
 const handingOut: CommandRegistry = Object.fromEntries(
-  PROVING.map(({ type, key, definition }) => [
+  PROVING.map(([type, definition]) => [
     type,
     {
       ...definition,
-      schema: z.strictObject({ type: z.literal(type) }),
-      handle: async (stx) => {
-        const { tenantId, venueId } = stx.proof(key)
-        return accepted(null, { details: { proved: `${key} ${tenantId} ${venueId}` } })
+      schema: z.looseObject({ type: z.literal(type) }),
+      handle: async (stx, command: object) => {
+        const proof = definition.provesOf?.(command) ?? definition.proves
+        const proved = proof === undefined ? [] : provenKeys(proof).map((key) => stx.proof(key))
+        return accepted(null, {
+          details: {
+            proved: proved
+              .map(({ key, tenantId, venueId }) => `${key} ${tenantId} ${venueId}`)
+              .join(),
+          },
+        })
       },
     } satisfies CommandDefinition,
   ]),
@@ -71,31 +95,40 @@ describe.skipIf(!hasDatabase)('a command that hands a proof on', () => {
     await world?.close()
   })
 
-  it.each(PROVING)('$type checked $key for everybody it lets through', async ({ type, key }) => {
-    const { app, tenantId, venueId } = world
-    const passed: string[] = []
-    const holding: string[] = []
-    const tries = actors.flatMap(({ name, actor }) => [
-      { name, actor, signedInAt: new Date() },
-      { name: `${name}, signed in long ago`, actor, signedInAt: new Date(0) },
-    ])
-    for (const { name, actor, signedInAt } of tries) {
-      const { access } = await readStanding(app, { tenantId, actor, signedInAt })
-      if (access.holds(key, { venueId })) holding.push(name)
-      const result = await executeCommand(
-        app,
-        handingOut,
-        { type },
-        { tenantId, venueId, origin: 'staff', actor, jobId: 'req-proofs', signedInAt },
-        {},
-        COMMAND_MODULES,
-      )
-      if (result.status !== 'accepted') continue
-      expect(result.details).toEqual({ proved: `${key} ${tenantId} ${venueId}` })
-      passed.push(name)
-    }
-    // Whoever a command lets through holds the permission its proof names.
-    expect(passed.filter((name) => !holding.includes(name))).toEqual([])
-    expect(passed).toEqual(expect.arrayContaining(['owner', 'admin', 'restro']))
+  it('has one of each kind of every command whose proof depends on it', () => {
+    const depending = PROVING.filter(([, { provesOf }]) => provesOf !== undefined)
+    expect(Object.keys(KINDS)).toEqual(depending.map(([type]) => type))
   })
+
+  it.each(CASES)(
+    '$command checked $keys for everybody it lets through',
+    async ({ command, keys }) => {
+      const { app, tenantId, venueId } = world
+      const passed: string[] = []
+      const holding: string[] = []
+      const tries = actors.flatMap(({ name, actor }) => [
+        { name, actor, signedInAt: new Date() },
+        { name: `${name}, signed in long ago`, actor, signedInAt: new Date(0) },
+      ])
+      for (const { name, actor, signedInAt } of tries) {
+        const { access } = await readStanding(app, { tenantId, actor, signedInAt })
+        if (keys.every((key) => access.holds(key, { venueId }))) holding.push(name)
+        const result = await executeCommand(
+          app,
+          handingOut,
+          command,
+          { tenantId, venueId, origin: 'staff', actor, jobId: 'req-proofs', signedInAt },
+          {},
+          COMMAND_MODULES,
+        )
+        if (result.status !== 'accepted') continue
+        const proved = keys.map((key) => `${key} ${tenantId} ${venueId}`).join()
+        expect(result.details).toEqual({ proved })
+        passed.push(name)
+      }
+      // Whoever a command lets through holds every permission its proofs name.
+      expect(passed.filter((name) => !holding.includes(name))).toEqual([])
+      expect(passed).toEqual(expect.arrayContaining(['owner', 'admin', 'restro']))
+    },
+  )
 })

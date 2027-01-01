@@ -10,13 +10,6 @@
     "upsertPlaces"
   ],
   "apply/job-runs.ts": ["failStuckJobRuns", "finishJobRun", "startJobRun"],
-  "apply/ordering-settings.ts": [
-    "dropAlertRecipientIn",
-    "patchOrderingSettingsIn",
-    "setOrderingSettings"
-  ],
-  "apply/pay-first-settings.ts": ["patchPayFirstSettingsIn"],
-  "apply/paying-settings.ts": ["patchPayingSettingsIn"],
   "apply/provision.ts": [
     "provisionMenu",
     "provisionMenuIn",

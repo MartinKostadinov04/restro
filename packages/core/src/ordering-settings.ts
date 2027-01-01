@@ -1,5 +1,5 @@
 // A venue's ordering settings (spec #64 Implementation Decisions 3; D118, D122 §4, §7; ticket #66):
-// `venues.settings.ordering`, Zod-checked, written only by `setOrderingSettings` (core/apply). No
+// `venues.settings.ordering`, Zod-checked, written only by `core/apply/ordering-settings`. No
 // table of its own. Every key has a default, so a venue that never saved them orders under the
 // cautious defaults: the guards on, the cap €150, the pace 6 per 15 minutes, and every weekday
 // closed until the owner sets service hours.

@@ -23,6 +23,7 @@ import {
   proves,
   type RestroKey,
   type Signed,
+  type SystemReason,
   type VenueKey,
   type Where,
 } from '../access'
@@ -71,6 +72,33 @@ export function requireProof<K extends VenueKey>(
   row: { readonly tenantId: string; readonly venueId: string },
 ): void {
   if (!proves(can, key, row as Parameters<typeof proves<K>>[2])) throw notAllowed(`it needs ${key}`)
+}
+
+/**
+ * The same, for a writer whose change may touch what several permissions cover: a proof for each of
+ * `needs`. A change that touches nothing still shows one of `any`, all this writer may need.
+ * One of Restro's own jobs is refused, except for a change that needs only the permission `jobs`
+ * gives it here.
+ */
+export function requireProofs<K extends VenueKey>(
+  given: { readonly can: Can<K>; readonly more?: readonly Can<K>[] },
+  needs: readonly K[],
+  any: readonly K[],
+  row: { readonly tenantId: string; readonly venueId: string },
+  jobs: { readonly [R in SystemReason]?: K } = {},
+): void {
+  const proofs = [given.can, ...(given.more ?? [])]
+  const shown = (key: K) =>
+    proofs.some((can) => proves(can, key, row as Parameters<typeof proves<K>>[2]))
+  const unshown = needs.length === 0 && !any.some(shown) ? any : needs.filter((key) => !shown(key))
+  if (unshown.length > 0) throw notAllowed(`it needs ${unshown.join(', ')}`)
+  for (const { who, key } of proofs) {
+    if (who.kind !== 'system' || who.reason === 'seed') continue
+    const opens = jobs[who.reason]
+    if (key !== opens || needs.some((needed) => needed !== opens)) {
+      throw notAllowed(`the ${who.reason} job may not`)
+    }
+  }
 }
 
 /**

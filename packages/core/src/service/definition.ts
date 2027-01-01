@@ -50,7 +50,7 @@ export interface ServiceTx extends LeaseTx {
   readonly permissions: ReadonlySet<Permission>
   /**
    * The proof that the engine's check of this command passed, for a writer of `core/apply` that asks
-   * for one. Only for the permission the definition names in `proves`; any other throws.
+   * for one. Only for a permission the definition names in `proves`; any other throws.
    */
   proof<K extends VenueKey>(key: K): Can<K>
   /** The worker's public seal key, when the caller passed one (a new table code is sealed). */
@@ -168,6 +168,11 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
    * module off, though its key `tables.payment_table` belongs to that module, and has no `asked`.
    */
   readonly proves?: CommandProof
+  /**
+   * What this command proves where its parts need different rights (`pay_first.set`): it goes with
+   * `permissionOf` and replaces `proves` (kept as the command's usual one). Left out: `proves`.
+   */
+  provesOf?(command: z.infer<S>): CommandProof
   /**
    * How hard the engine locks the venue row for the command. `update` is for a command that
    * rewrites `venues.settings` (a read-modify-write): two of them queue instead of both holding

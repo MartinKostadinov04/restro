@@ -88,7 +88,12 @@ import {
   TipSchema,
 } from './pay'
 import { PAY_FIRST_COMMANDS } from './pay-first'
-import { payFirstPermissionOf, SetPayFirstSchema, setPayFirst } from './pay-first-settings'
+import {
+  payFirstPermissionOf,
+  payFirstProofOf,
+  SetPayFirstSchema,
+  setPayFirst,
+} from './pay-first-settings'
 import { PAY_ROUTE_COMMANDS } from './pay-route'
 import { payingBreaker, payingPermissionMissing } from './paying-pause'
 import { SetPayingSchema, setPayingChoices } from './paying-settings'
@@ -301,18 +306,25 @@ function rolesChange<T extends string, F extends z.ZodRawShape>(
   type: T,
   fields: F,
   handle: CommandHandler<z.infer<z.ZodObject<F & { type: z.ZodLiteral<T> }>>>,
-  venueLock: 'share' | 'update' = 'share',
+  more: Pick<CommandDefinition, 'venueLock' | 'proves'> = {},
 ) {
   return defineCommand({
     schema: z.strictObject({ type: z.literal(type), ...fields }),
     origins: ['staff'],
     permission: 'settings.roles',
-    venueLock,
+    venueLock: 'share',
+    ...more,
     freshSignIn: true,
     idempotency: 'by_nature',
     handle,
   })
 }
+
+/**
+ * For a command that may end with somebody off the team: it also takes them off the alerts in
+ * `venues.settings` (#1252), so it queues on the row and hands that writer its proof.
+ */
+const LEAVING = { venueLock: 'update', proves: { key: 'people.remove' } } as const
 
 /** Every service command by type, with the ticket that builds it. */
 export const SERVICE_COMMANDS = {
@@ -613,6 +625,7 @@ export const SERVICE_COMMANDS = {
     }),
     origins: ['staff'],
     permission: 'settings.guards',
+    proves: { key: 'venue.order_rules', also: ['venue.hours'] },
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
     venueLock: 'update',
     freshSignIn: true,
@@ -626,6 +639,7 @@ export const SERVICE_COMMANDS = {
     }),
     origins: ['staff'],
     permission: 'settings.alerts',
+    proves: { key: 'venue.alerts', also: ['venue.telegram'] },
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
     venueLock: 'update',
     freshSignIn: true,
@@ -667,6 +681,7 @@ export const SERVICE_COMMANDS = {
     schema: SetPayingSchema,
     origins: ['staff'],
     permission: CONNECT_PERMISSION,
+    proves: { key: 'account.minimum', also: ['account.legal'] },
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
     venueLock: 'update',
     freshSignIn: true,
@@ -682,6 +697,8 @@ export const SERVICE_COMMANDS = {
     origins: ['staff'],
     permission: CONNECT_PERMISSION,
     permissionOf: payFirstPermissionOf,
+    proves: { key: 'account.pay_first' },
+    provesOf: payFirstProofOf,
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
     venueLock: 'update',
 
@@ -736,8 +753,8 @@ export const SERVICE_COMMANDS = {
   ),
   // #1252: these two and `staff.link_account` also rewrite the alert recipients in
   // `venues.settings`, so they queue on the row.
-  'staff.unassign': rolesChange('staff.unassign', { staffMemberId }, unassignStaff, 'update'),
-  'staff.archive': rolesChange('staff.archive', { staffMemberId }, archiveStaff, 'update'),
+  'staff.unassign': rolesChange('staff.unassign', { staffMemberId }, unassignStaff, LEAVING),
+  'staff.archive': rolesChange('staff.archive', { staffMemberId }, archiveStaff, LEAVING),
   'staff.link_account': rolesChange(
     'staff.link_account',
     {
@@ -748,7 +765,7 @@ export const SERVICE_COMMANDS = {
         .nullable(),
     },
     linkStaffAccount,
-    'update',
+    LEAVING,
   ),
   // #87: a person's Telegram id (who may press Done in the venue's group); the owner can only
   // unlink here (`null`). Only the worker's `telegram.link` sets an id, once the person pressed Start
@@ -898,6 +915,8 @@ export const SERVICE_COMMANDS = {
     schema: TelegramLinkSchema,
     origins: ['worker'],
     permission: null,
+    // The permission of whoever made the link: they were asked before it was signed.
+    proves: { key: 'venue.telegram', reason: 'telegram' },
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
     venueLock: 'update',
     idempotency: 'by_state',

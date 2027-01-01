@@ -29,7 +29,7 @@ describe('the service commands', () => {
     }
   })
 
-  it('hands a writer the proof of the permission it checked, and of no other (D212)', () => {
+  it('hands a writer the proof of what it checked, and of nothing else (D212)', () => {
     // Which permission of the new list each command's own check stands for. A new line is a decision:
     // the two must open the same thing, or the command asks for the second one too (`asked`).
     // `access/command-proofs.test.ts` tries them on every role.
@@ -42,8 +42,42 @@ describe('the service commands', () => {
       ['tables.remove_gone', 'settings.payment_tables', { key: 'tables.pos_tables' }],
       ['table.link', 'settings.payment_tables', { key: 'tables.pos_tables' }],
       ['table_code.reissue', 'settings.codes', { key: 'codes.replace', asked: true }],
+      [
+        'settings.ordering_set',
+        'settings.guards',
+        { key: 'venue.order_rules', also: ['venue.hours'] },
+      ],
+      ['settings.alerts_set', 'settings.alerts', { key: 'venue.alerts', also: ['venue.telegram'] }],
+      [
+        'settings.paying_set',
+        'settings.connect_payments',
+        { key: 'account.minimum', also: ['account.legal'] },
+      ],
+      ['pay_first.set', 'settings.connect_payments', { key: 'account.pay_first' }],
+      ['staff.unassign', 'settings.roles', { key: 'people.remove' }],
+      ['staff.archive', 'settings.roles', { key: 'people.remove' }],
+      ['staff.link_account', 'settings.roles', { key: 'people.remove' }],
       ['floor.archive_gone', null, { key: 'tables.pos_tables', reason: 'floor' }],
+      ['telegram.link', null, { key: 'venue.telegram', reason: 'telegram' }],
     ])
+  })
+
+  it('reads which permission it checked from what was asked only where the check does too', () => {
+    const reading = Object.entries(SERVICE_COMMANDS).filter(
+      ([, definition]) => 'provesOf' in definition,
+    )
+    expect(reading.map(([type]) => type)).toEqual(['pay_first.set'])
+    const { permissionOf, provesOf } = SERVICE_COMMANDS['pay_first.set']
+    const asked = (change: unknown) => {
+      const command = { type: 'pay_first.set', change } as never
+      return [permissionOf?.(command), provesOf?.(command)]
+    }
+    const tables = ['settings.payment_tables', { key: 'tables.pay_first' }]
+    const account = ['settings.connect_payments', { key: 'account.pay_first' }]
+    expect(asked({ group: 'ar_x', value: true })).toEqual(tables)
+    expect(asked({ table: TABLE, value: null })).toEqual(tables)
+    expect(asked({ applies: true })).toEqual(account)
+    expect(asked({ itemMode: 'on_bill' })).toEqual(account)
   })
 
   it('lets the booking book’s key edit and cancel, and widens no other command (S20)', () => {

@@ -2,8 +2,9 @@
 // menu, and may fill it in from a file. Each answer is a proof for that one venue, which the reads
 // themselves need (`listMenus`, `listTags`, `listEnrichmentRuns`), so a screen that skips the
 // question does not compile. `venueToShow` asks the same of the venue's own settings
-// (`readModulesView`). The writes ask again, inside their own transaction
-// (`../menu-authority`).
+// (`readModulesView`, `loadOrderingView`, `loadAlertsView`), `accountToShow` of its payment
+// account (`readPayFirstOverview`, `loadPayingView`). The writes ask again, inside their own
+// transaction (`../menu-authority`).
 import type { Access, Can } from '@restro/core'
 import { readStanding } from '@restro/core/service'
 import { notFound } from 'next/navigation'
@@ -54,9 +55,19 @@ export const menuToShow = cache(async (venueId: string): Promise<Can<'menu.see'>
   return see ?? notFound()
 })
 
-/** As `menuToShow`, for the venue's settings. */
-export const venueToShow = cache(async (venueId: string): Promise<Can<'venue.see'>> => {
+async function accessToShow(): Promise<Access> {
   const { organization, user, sessionId, facts } = await requireTenant()
-  const access = await accessOf({ tenantId: organization.id, userId: user.id, sessionId, facts })
-  return access.check('venue.see', { venueId }) ?? notFound()
-})
+  return accessOf({ tenantId: organization.id, userId: user.id, sessionId, facts })
+}
+
+/** As `menuToShow`, for the venue's settings. */
+export const venueToShow = cache(
+  async (venueId: string): Promise<Can<'venue.see'>> =>
+    (await accessToShow()).check('venue.see', { venueId }) ?? notFound(),
+)
+
+/** As `menuToShow`, for the venue's payment account. */
+export const accountToShow = cache(
+  async (venueId: string): Promise<Can<'account.see'>> =>
+    (await accessToShow()).check('account.see', { venueId }) ?? notFound(),
+)
