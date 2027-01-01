@@ -133,13 +133,16 @@ export type StoredBillLine = z.output<typeof StoredBillLineSchema>
 
 /**
  * *Backend*: what closing an emptied bill needs to remember of it between two readings (#1465,
- * `emptied-bill.ts`): which lines of this very bill payments took, and how often it was tried.
+ * `emptied-bill.ts`): which lines of this very bill payments took, how often it was
+ * tried, and whether staff were asked. The last two start over when the bill holds a line again.
  */
 export const StoredBillClosingSchema = z.strictObject({
   /** The POS's references of the lines payments took from this bill in this visit. */
   taken: z.array(PosIdSchema),
   /** Tries to close it since it last held a line, or readings that still showed it open. */
   tries: z.int().nonnegative(),
+  /** Staff were asked to close it since it last held a line. */
+  asked: z.boolean(),
 })
 
 /** One POS bill as `bill_readings.bills` keeps it. */

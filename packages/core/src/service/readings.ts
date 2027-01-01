@@ -62,7 +62,7 @@ import {
 import {
   askStaffToClose,
   decideBills,
-  orderOpen,
+  openOrders,
   ownCloses,
   recordTry,
   type StartedClose,
@@ -416,10 +416,12 @@ export function recordReading() {
       const own =
         lines === 0 || gone.length > 0 ? await ownCloses(stx, command.tableId, sitting) : null
       const emptied = touched.some((one) => one.closing !== undefined) || own?.any === true
-      const openOrder = emptied && (await orderOpen(stx, command.tableId, sitting.id))
-      const decided = await decideBills(stx, touched, {
+      const orders = emptied
+        ? await openOrders(stx, command.tableId, sitting.id)
+        : { orderOpen: false, orderUnconfirmed: false }
+      const decided = decideBills(touched, {
         closes: command.emptied?.closes ?? 'staff',
-        orderOpen: openOrder,
+        ...orders,
         slotFree: slotHolder === null,
       })
       let started: StartedClose | null = null
@@ -438,14 +440,19 @@ export function recordReading() {
             ? one.bill
             : {
                 ...one.bill,
-                closing: { ...one.closing, tries: one.closing.tries + (tried ? 1 : 0) },
+                closing: {
+                  ...one.closing,
+                  tries: one.closing.tries + (tried ? 1 : 0),
+                  asked: one.closing.asked || one.decision.do === 'staff',
+                },
               },
         )
       }
       // After Restro's own close an order of this visit still opens a bill in it: the visit waits
       // for that order. Where the POS closes the bill itself, or a waiter does, it ends as ever.
       const held =
-        decided.some((one) => holdsVisit(one.decision)) || (own?.any === true && openOrder)
+        decided.some((one) => holdsVisit(one.decision)) ||
+        (own?.any === true && (orders.orderOpen || orders.orderUnconfirmed))
 
       const after = { complete: true, bills }
       await stx.tx

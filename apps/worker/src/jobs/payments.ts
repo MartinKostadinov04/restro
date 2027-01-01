@@ -136,6 +136,7 @@ import {
   isFinalPaymentState,
   LEASE_MARGIN_MS,
   matchSentOrder,
+  NO_TRY_ANSWERS,
   PAYMENT_CONFIRM_MS,
   PAYMENT_LONG_WAIT_MS,
   type PAYMENT_STEP_NAMES,
@@ -3967,8 +3968,9 @@ const freeStep: RouteStep = async (env, target, payment, deps) => {
  * - a complete reading of the guests' tables, made now, shows every line moved back.
  *
  * The next run reads the payment table again and frees it, or tries again; after `EMPTIED_BILL_TRIES`
- * tries, or where the POS has no such close, staff are asked once (`payment.bill_left`). A POS that
- * says it closes an emptied bill itself is given the read-back window first.
+ * tries, or where the POS has no such close, staff are asked once (`payment.bill_left`). A busy POS's
+ * answer is no try (`NO_TRY_ANSWERS`): it is asked again after the same pause as after a refusal. A
+ * POS that says it closes an emptied bill itself is given the read-back window first.
  *
  * The payment holds its payment table all the while, so no other payment can use it.
  */
@@ -4002,8 +4004,8 @@ async function closeOwnBill(
       return 'wait'
     }
   }
-  const tries = await closeTries(env, target)
-  if (closes !== 'by_call' || tries >= EMPTIED_BILL_TRIES) {
+  const calls = await closeCalls(env, target)
+  if (closes !== 'by_call' || calls.tries >= EMPTIED_BILL_TRIES) {
     if (deps.billIdKey === null || deps.billIdKey === undefined) return 'wait'
     await route(env, target, {
       type: 'payment.bill_left',
@@ -4011,7 +4013,7 @@ async function closeOwnBill(
     })
     return 'wait'
   }
-  const ref = `${payment.id}-close-empty-${tries + 1}`
+  const ref = `${payment.id}-close-empty-${calls.made + 1}`
   const close = pos.connector.closeEmptyBill
   if (close === undefined) return 'wait'
   const outcome = await writePos(
@@ -4049,21 +4051,27 @@ async function movedBackFrom(env: PaymentEnvironment, target: PaymentJob, bill: 
   return rows.length > 0
 }
 
-/** How many times the POS was asked to close the payment table's emptied bill. */
-async function closeTries(env: PaymentEnvironment, target: PaymentJob): Promise<number> {
+/** How often the POS was asked to close the payment table's emptied bill, and how many were tries. */
+async function closeCalls(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+): Promise<{ readonly made: number; readonly tries: number }> {
   const rows = await withTenant(env.pool, target.tenantId, (tx) =>
     tx
-      .select({ seq: paymentSteps.seq })
+      .select({ outcome: paymentSteps.outcome, answer: paymentSteps.answer })
       .from(paymentSteps)
       .where(
         and(
           eq(paymentSteps.paymentId, target.paymentId),
           eq(paymentSteps.step, CLOSE_PAYMENT_BILL_STEP),
-          eq(paymentSteps.outcome, 'attempting'),
         ),
       ),
   )
-  return rows.length
+  const made = rows.filter((row) => row.outcome === 'attempting').length
+  const none = rows.filter(
+    (row) => row.outcome !== 'attempting' && NO_TRY_ANSWERS.includes(row.answer ?? ''),
+  ).length
+  return { made, tries: made - none }
 }
 
 /**

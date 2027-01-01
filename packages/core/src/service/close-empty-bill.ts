@@ -4,9 +4,10 @@
 //
 // - `close`: takes the table's `order_slot` lease, counts the try in the stored bill and records the
 //   attempt as a step of the last payment that emptied it. The worker then makes the call outside
-//   any transaction and `bill.close_ended` records the answer and gives the lease back.
-// - `staff`: one alert per bill, for good: its subject is the bill's own id. It goes away when a
-//   person presses Done, as a stranded payment's does.
+//   any transaction and `bill.close_ended` records the answer and gives the lease back. A call that
+//   never left, or met a busy POS, gives its try back too.
+// - `staff`: one alert each time the bill was emptied, and never two open ones: its subject is the
+//   bill's own id. It goes away when a person presses Done, as a stranded payment's does.
 //
 // The lease is the one a Send and a payment's turn take, so no order and no payment of Restro's
 // writes to the table while the call is in the air. Its holder is a payment that is over
@@ -16,12 +17,20 @@
 // order has joined meanwhile: that is safe only because the POS never closes a bill that holds a line
 // (`closeEmptyBill` in the connector contract).
 
-import { alerts, pauses, paymentLines, paymentSteps, payments, sentOrders } from '@restro/db'
+import {
+  alerts,
+  billReadings,
+  pauses,
+  paymentLines,
+  paymentSteps,
+  payments,
+  sentOrders,
+} from '@restro/db'
 import { and, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { type BillId, idSchema, newId, type PaymentId } from '../ids'
+import { idSchema, newId, type PaymentId } from '../ids'
 import { BILL_TO_CLOSE_KIND } from './alert-rules'
-import type { StoredBill } from './bill'
+import { parseStoredBills, type StoredBill } from './bill'
 import { isFinalPaymentState } from './capture-state'
 import { defineCommand, type ServiceTx } from './definition'
 import {
@@ -29,6 +38,7 @@ import {
   decideEmptiedBill,
   type EmptiedBillCloses,
   type EmptiedBillDecision,
+  NO_TRY_ANSWERS,
   type PaymentStanding,
   paymentStanding,
 } from './emptied-bill'
@@ -112,6 +122,8 @@ export async function touchedBills(
           )
           .orderBy(payments.settledAt, payments.id)
   return bills.map((bill) => {
+    // A bill that holds a line again starts over: it is another emptying.
+    const kept = bill.lines.length > 0 ? undefined : known.get(bill.id)?.closing
     const refs = new Set(refsOf(bill))
     const mine = rows.filter((row) => row.ref !== null && refs.has(row.ref))
     if (mine.length === 0) return { bill, closing: undefined, takenBy: [], paidBy: null }
@@ -121,8 +133,8 @@ export async function touchedBills(
       bill,
       closing: {
         taken: [...new Set(mine.flatMap((row) => (row.ref === null ? [] : [row.ref])))].sort(),
-        // A bill that holds a line again starts over: it is another emptying.
-        tries: bill.lines.length > 0 ? 0 : (known.get(bill.id)?.closing?.tries ?? 0),
+        tries: kept?.tries ?? 0,
+        asked: kept?.asked ?? false,
       },
       takenBy: [...standings.values()],
       paidBy: (paid.at(-1)?.id as PaymentId | undefined) ?? null,
@@ -130,19 +142,27 @@ export async function touchedBills(
   })
 }
 
+/** What the visit's orders say about closing its bills. */
+export interface OpenOrders {
+  /** One waits or is on its way. */
+  readonly orderOpen: boolean
+  /** One is unconfirmed and nobody has dealt with it. */
+  readonly orderUnconfirmed: boolean
+}
+
 /**
- * True while an order of this visit waits, is on its way, or is unconfirmed and nobody has dealt with
- * it (its pause still stands and no reading has shown it on a bill). One the POS holds for a waiter's
- * approval is not among them: it reached the POS, its state never changes again, and the POS refuses to
- * close a bill that holds it.
+ * The orders of this visit that are not settled: one that waits or is on its way, and one that is
+ * unconfirmed and nobody has dealt with (its pause still stands and no reading has shown it on a
+ * bill). One the POS holds for a waiter's approval is not among them: it reached the POS, its state
+ * never changes again, and the POS refuses to close a bill that holds it.
  */
-export async function orderOpen(
+export async function openOrders(
   stx: ServiceTx,
   tableId: string,
   sittingId: string,
-): Promise<boolean> {
-  const [open] = await stx.tx
-    .select({ id: sentOrders.id })
+): Promise<OpenOrders> {
+  const rows = await stx.tx
+    .selectDistinct({ unconfirmed: sql<boolean>`${sentOrders.state} = 'unconfirmed'` })
     .from(sentOrders)
     .where(
       and(
@@ -159,8 +179,10 @@ export async function orderOpen(
         ),
       ),
     )
-    .limit(1)
-  return open !== undefined
+  return {
+    orderOpen: rows.some((row) => !row.unconfirmed),
+    orderUnconfirmed: rows.some((row) => row.unconfirmed),
+  }
 }
 
 /** The tries at closing guests' bills of this table since the visit opened, oldest first. */
@@ -239,17 +261,10 @@ export interface DecidedBill extends TouchedBill {
 }
 
 /** Asks `decideEmptiedBill` for each bill. Only one call is made at a time: the slot is the table's. */
-export async function decideBills(
-  stx: ServiceTx,
+export function decideBills(
   touched: readonly TouchedBill[],
-  facts: {
-    readonly closes: EmptiedBillCloses
-    readonly orderOpen: boolean
-    readonly slotFree: boolean
-  },
-): Promise<DecidedBill[]> {
-  const ids = touched.filter((one) => one.takenBy.length > 0).map((one) => one.bill.id)
-  const told = ids.length === 0 ? new Set<string>() : await askedFor(stx, ids)
+  facts: OpenOrders & { readonly closes: EmptiedBillCloses; readonly slotFree: boolean },
+): DecidedBill[] {
   let slotFree = facts.slotFree
   return touched.map((one) => {
     const decision = decideEmptiedBill({
@@ -257,7 +272,8 @@ export async function decideBills(
       lines: one.bill.lines.length,
       takenBy: one.takenBy,
       orderOpen: facts.orderOpen,
-      asked: told.has(one.bill.id),
+      orderUnconfirmed: facts.orderUnconfirmed,
+      asked: one.closing?.asked ?? false,
       slotFree,
       closes: facts.closes,
       tries: one.closing?.tries ?? 0,
@@ -265,20 +281,6 @@ export async function decideBills(
     if (decision.do === 'close') slotFree = false
     return { ...one, decision }
   })
-}
-
-async function askedFor(stx: ServiceTx, bills: readonly BillId[]): Promise<Set<string>> {
-  const rows = await stx.tx
-    .select({ subjectId: alerts.subjectId })
-    .from(alerts)
-    .where(
-      and(
-        eq(alerts.venueId, stx.venueId),
-        eq(alerts.kind, BILL_TO_CLOSE_KIND),
-        inArray(alerts.subjectId, [...bills]),
-      ),
-    )
-  return new Set(rows.map((row) => row.subjectId))
 }
 
 /** A try the worker is to make now, holding the table's slot. */
@@ -309,6 +311,30 @@ export async function recordTry(stx: ServiceTx, started: StartedClose): Promise<
   await recordStep(stx, started.paymentId, 'attempting', started.billId)
 }
 
+/** Uncounts the try the last reading counted for this bill: it was none (`NO_TRY_ANSWERS`). */
+async function giveTryBack(stx: ServiceTx, tableId: string, billId: string | null): Promise<void> {
+  stx.rows.claim('bill_reading', [tableId])
+  const [row] = await stx.tx
+    .select({ bills: billReadings.bills })
+    .from(billReadings)
+    .where(eq(billReadings.tableId, tableId))
+    .for('update')
+  const bills = parseStoredBills(row?.bills ?? [])
+  const counted = (bill: StoredBill) => bill.id === billId && (bill.closing?.tries ?? 0) > 0
+  if (!bills.some(counted)) return
+  await stx.tx
+    .update(billReadings)
+    .set({
+      bills: bills.map((bill) =>
+        bill.closing !== undefined && counted(bill)
+          ? { ...bill, closing: { ...bill.closing, tries: bill.closing.tries - 1 } }
+          : bill,
+      ),
+      ...stx.provenance,
+    })
+    .where(eq(billReadings.tableId, tableId))
+}
+
 async function recordStep(
   stx: ServiceTx,
   paymentId: string,
@@ -331,8 +357,10 @@ async function recordStep(
 }
 
 /**
- * Asks staff, once for this bill, to close it at the till. `stopped`: it is the empty bill a stopped
- * payment left on its payment table, which has its own words.
+ * Asks staff to close this bill at the till. An open task for it stands: there are never two. Whether
+ * they were asked before is the caller's to know for a guests' bill (`closing.asked`). `stopped`: it
+ * is the empty bill a stopped payment left on its payment table, which has its own words; nothing
+ * fills that bill again, so a task of any age means they were asked.
  */
 export async function askStaffToClose(
   stx: ServiceTx,
@@ -353,6 +381,7 @@ export async function askStaffToClose(
         eq(alerts.venueId, stx.venueId),
         eq(alerts.kind, BILL_TO_CLOSE_KIND),
         eq(alerts.subjectId, bill.id),
+        bill.stopped ? undefined : isNull(alerts.doneAt),
       ),
     )
     .limit(1)
@@ -434,7 +463,7 @@ export function paymentBillLeft() {
 /**
  * `bill.close_ended`: what the POS said to the try `reading.record` started, and the table's slot is
  * free again. It says nothing about the bill itself: only a reading does. Run after the lease ran out
- * it still records the answer, and leaves whoever holds the slot now alone.
+ * it still records the answer, and leaves whoever holds the slot now, and the count of tries, alone.
  */
 export function billCloseEnded() {
   return defineCommand({
@@ -460,7 +489,7 @@ export function billCloseEnded() {
         fence: command.fence,
       })
       const [last] = await stx.tx
-        .select({ outcome: paymentSteps.outcome })
+        .select({ outcome: paymentSteps.outcome, billId: paymentSteps.answer })
         .from(paymentSteps)
         .where(
           and(
@@ -472,6 +501,9 @@ export function billCloseEnded() {
         .limit(1)
       // Only an open try gets an answer, once.
       if (last?.outcome === 'attempting') {
+        if (freed.released && NO_TRY_ANSWERS.includes(command.answer ?? '')) {
+          await giveTryBack(stx, command.tableId, last.billId)
+        }
         await recordStep(stx, command.paymentId, command.outcome, command.answer)
       }
       return accepted(null, { details: { freed: freed.released } })

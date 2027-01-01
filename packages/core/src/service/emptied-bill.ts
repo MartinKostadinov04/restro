@@ -7,7 +7,8 @@
 // - `nothing`: not Restro's to close. The table goes on as it always did.
 // - `wait`: it is Restro's to close, but not now. The visit stays open and the next reading decides.
 // - `close`: ask the POS to close it now. The visit stays open until a reading shows the bill gone.
-// - `staff`: Restro can't close it, so a person is asked to, once. The visit ends as it always did.
+// - `staff`: Restro can't close it, so a person is asked to, once for each time it was emptied. The
+//   visit ends as it always did.
 //
 // Only a bill a payment took items from is ever looked at: one a waiter emptied, or opened for the
 // next guests, was touched by no payment. An item whose money was not taken and which is not proven
@@ -33,6 +34,11 @@ export type EmptiedBillCloses = (typeof EMPTIED_BILL_CLOSES)[number]
 
 /** Tries at the POS, or readings that still show a bill it should have closed, before staff are asked. */
 export const EMPTIED_BILL_TRIES = ADD_TRIES
+/**
+ * Answers that make a call no try: it never left Restro, or the POS was busy and looked at nothing.
+ * The bill is asked about again at the next reading (on a payment table, after the usual pause).
+ */
+export const NO_TRY_ANSWERS: readonly string[] = ['no_turn', 'busy']
 
 /** The connector's two declared facts as the one word the decision needs. */
 export function emptiedBillCloses(capabilities: {
@@ -82,9 +88,11 @@ export interface EmptiedBillFacts {
   readonly lines: number
   /** Every payment that took lines from this very bill in this visit. Empty: Restro never touched it. */
   readonly takenBy: readonly PaymentStanding[]
-  /** An order of this visit waits, is on its way, or is unconfirmed and nobody has dealt with it. */
+  /** An order of this visit waits or is on its way. */
   readonly orderOpen: boolean
-  /** Staff were already asked to close this bill: never a second time. */
+  /** An order of this visit is unconfirmed and nobody has dealt with it. */
+  readonly orderUnconfirmed: boolean
+  /** Staff were already asked to close this bill since it last held a line: never twice for that. */
   readonly asked: boolean
   /** Nothing of Restro's is writing to the table now (its slot). */
   readonly slotFree: boolean
@@ -122,7 +130,11 @@ export function decideEmptiedBill(facts: EmptiedBillFacts): EmptiedBillDecision 
   if (!has('paid')) return { do: 'nothing', because: 'not_paid' }
   if (facts.asked) return { do: 'nothing', because: 'staff_asked' }
   if (has('starting')) return { do: 'wait', because: 'payment_open' }
-  if (facts.orderOpen) return { do: 'wait', because: 'order_open' }
+  // An unconfirmed order may be on this bill after all, so Restro does not close it, nor count on the
+  // POS to. Where only a person can, waiting wins nothing: they see the bill when they close it.
+  if (facts.orderOpen || (facts.orderUnconfirmed && facts.closes !== 'staff')) {
+    return { do: 'wait', because: 'order_open' }
+  }
   if (!facts.slotFree) return { do: 'wait', because: 'table_busy' }
   if (facts.closes === 'staff') return { do: 'staff' }
   if (facts.tries >= EMPTIED_BILL_TRIES) return { do: 'staff' }

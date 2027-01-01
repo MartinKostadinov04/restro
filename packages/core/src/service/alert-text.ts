@@ -424,7 +424,7 @@ const EN: Strings = {
   paymentStrandedUnknownBody: (source) =>
     `The card may already have been charged. Ask a manager before taking payment for these items again. If they’re still on the payment table in ${source}, clear it.`,
   billToClose: (table, source) => `${table}: close the empty bill in ${source}`,
-  billToCloseBody: 'Everything that was on it is paid. Restro can’t close it itself.',
+  billToCloseBody: 'Nothing is left on it, but Restro can’t close it itself.',
   billToCloseStoppedBody:
     'A payment was stopped and its items are back on the guests’ table. Restro can’t close this bill itself. Until it’s closed, this payment table can’t take another payment.',
   paymentCaptureFailed: (venue, table) =>
@@ -722,7 +722,7 @@ const BG: Strings = {
   paymentStrandedUnknownBody: (source) =>
     `Картата може вече да е таксувана. Попитайте мениджър, преди да вземете отново плащане за тези артикули. Ако още са на масата за плащане в ${source}, освободете я.`,
   billToClose: (table, source) => `${table}: приключете празната сметка в ${source}`,
-  billToCloseBody: 'Всичко, което беше в нея, е платено. Restro не може да я приключи.',
+  billToCloseBody: 'В нея не остана нищо, но Restro не може да я приключи.',
   billToCloseStoppedBody:
     'Плащане беше спряно и артикулите му са върнати на масата на гостите. Restro не може да приключи тази сметка. Докато е отворена, тази маса за плащане не може да приеме друго плащане.',
   paymentCaptureFailed: (venue, table) =>

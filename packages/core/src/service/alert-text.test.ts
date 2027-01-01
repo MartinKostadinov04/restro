@@ -239,13 +239,11 @@ describe('alertMessage, in both languages, for every kind', () => {
     expect(body('bg')).toBe('Ако не са на масата на гостите в barsy, върнете ги там.')
   })
 
-  it('says why an empty bill is staff’s to close: paid, or left by a stopped payment (#1465)', () => {
+  it('says why an empty bill is staff’s to close: nothing is left on it, or a payment was stopped (#1465)', () => {
     const body = (locale: AlertLocale, details: Record<string, unknown>) =>
       alertMessage({ kind: 'bill_to_close', details }, context(locale), 'new').body
-    expect(body('en', {})).toBe('Everything that was on it is paid. Restro can’t close it itself.')
-    expect(body('bg', {})).toBe(
-      'Всичко, което беше в нея, е платено. Restro не може да я приключи.',
-    )
+    expect(body('en', {})).toBe('Nothing is left on it, but Restro can’t close it itself.')
+    expect(body('bg', {})).toBe('В нея не остана нищо, но Restro не може да я приключи.')
     expect(body('en', { stopped: true })).toBe(
       'A payment was stopped and its items are back on the guests’ table. Restro can’t close this bill itself. Until it’s closed, this payment table can’t take another payment.',
     )

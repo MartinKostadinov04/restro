@@ -29,6 +29,7 @@ import {
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
+  BUDGET_WAIT_MS,
   forgetGuestCodes,
   GUEST_LIMITS,
   type GuestLimit,
@@ -59,8 +60,9 @@ import {
   type SimServer,
   type SimSwitches,
 } from '@restro/sim-pos'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ConnectionBreakers } from '../src/jobs/breaker'
 import { readFloorOf } from '../src/jobs/floor'
 import { createSendJobs, type SendJobDeps, sendTableOrders } from '../src/jobs/order-send'
 import {
@@ -69,7 +71,12 @@ import {
   PaymentStepRetry,
   preparePayment,
 } from '../src/jobs/payments'
-import { ReadingBudgets, readTableOf, TABLE_READ_MIN_GAP_MS } from '../src/jobs/readings'
+import {
+  ReadingBudgets,
+  type ReadingJobDeps,
+  readTableOf,
+  TABLE_READ_MIN_GAP_MS,
+} from '../src/jobs/readings'
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import { serviceConnectorFor } from '../src/service-connectors'
@@ -357,7 +364,7 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     for (const number of NUMBERS) expect(await read(number)).toMatchObject({ complete: true })
   }
 
-  function read(number: TableNumber, on: DbPool = pool) {
+  function read(number: TableNumber, on: DbPool = pool, more: Partial<ReadingJobDeps> = {}) {
     simClock.advance(1100)
     clock = new Date(clock.getTime() + TABLE_READ_MIN_GAP_MS + 1)
     return readTableOf(
@@ -370,6 +377,7 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
         readingBudgets: new ReadingBudgets(),
         connectorFor,
         timings: TIMINGS,
+        ...more,
       },
     )
   }
@@ -584,6 +592,13 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
         [tableId(number)],
       )
     )[0]?.bills.map((bill) => bill.closing?.tries ?? null)
+  /** The next guests sit down at table 1. */
+  const nextVisit = () =>
+    query(
+      `insert into restro.sittings (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, 'one', 'staff', 'system', 'test')`,
+      [newId('st'), tenantId, demo.venueId, tableId('1'), new Date().toISOString().slice(0, 10)],
+    )
   let references = 0
   /** An order of table 1's open visit, in the given state. */
   async function order(state: string): Promise<string> {
@@ -688,9 +703,9 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     },
   )
 
-  it('an unconfirmed order keeps the bill until somebody has dealt with it', async () => {
-    await emptied()
-    await order('unconfirmed')
+  /** An unconfirmed order of table 1 with the pause it put on the table. */
+  async function unconfirmed(): Promise<{ order: string; pause: string }> {
+    const id = await order('unconfirmed')
     const pause = newId('pa')
     await query(
       `insert into restro.pauses (id, tenant_id, venue_id, service_date, scope, target_id, cause,
@@ -698,11 +713,49 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
        values ($1, $2, $3, $4, 'table', $5, 'order_unconfirmed', true, '{}'::jsonb, 'restro', 'system', 'test-seed')`,
       [pause, tenantId, demo.venueId, new Date().toISOString().slice(0, 10), tableId('1')],
     )
-    expect(await read('1')).toMatchObject({ ended: false })
+    return { order: id, pause }
+  }
+  const lifted = async (pause: string) =>
+    (
+      await query<{ lifted: boolean }>(
+        'select lifted_at is not null as lifted from restro.pauses where id = $1',
+        [pause],
+      )
+    )[0]?.lifted
+
+  it('an unconfirmed order keeps the bill until somebody has dealt with it', async () => {
+    await emptied()
+    const { pause } = await unconfirmed()
+    for (const _reading of [1, 2]) {
+      expect(await read('1')).toMatchObject({ ended: false })
+      // The empty bill does not answer for the order: ordering stays paused while the visit waits.
+      expect(await lifted(pause)).toBe(false)
+    }
     expect(calls('closeEmptyBill')).toBe(0)
     await query('update restro.pauses set lifted_at = now() where id = $1', [pause])
     expect(await read('1')).toMatchObject({ ended: true })
     expect(calls('closeEmptyBill')).toBe(1)
+  })
+
+  it('an unconfirmed order a reading has already found on a bill keeps nothing', async () => {
+    await emptied()
+    const { order: id } = await unconfirmed()
+    await query(`update restro.sent_orders set matched_lines = '[]'::jsonb where id = $1`, [id])
+    expect(await read('1')).toMatchObject({ ended: true })
+    expect(calls('closeEmptyBill')).toBe(1)
+  })
+
+  it('where only staff can close the bill, an unconfirmed order does not keep the visit', async () => {
+    await emptied({ emptiedBill: 'staysOpen' })
+    const { pause } = await unconfirmed()
+    // An order that is still on its way does.
+    const id = await order('waiting')
+    expect(await read('1')).toMatchObject({ ended: false })
+    expect([await askedStaff(), await lifted(pause)]).toEqual([[], false])
+    await orderIs(id, 'not_sent')
+    expect(await read('1')).toMatchObject({ ended: true })
+    expect(await askedStaff()).toMatchObject([{ details: { tableId: tableId('1') }, done: false }])
+    expect(await lifted(pause)).toBe(true)
   })
 
   it('an order sent while the close is in the air waits, and opens a new bill in the same visit', async () => {
@@ -822,6 +875,96 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     expect(calls('closeEmptyBill')).toBe(2)
   })
 
+  it('a close without an answer: a probe that fails keeps Restro from asking again', async () => {
+    await emptied()
+    const breakers = new ConnectionBreakers()
+    const connection = { tenantId, integrationId: demo.integrationId }
+    fault({ on: 'closeEmptyBill', fault: { kind: 'hang' } })
+    expect(await read('1', pool, { breakers })).toMatchObject({ ended: false })
+    expect(await breakers.gate(env(), connection)).toBe('hold')
+    sim.host.engine.faults.clear()
+    fault({ on: 'ping', fault: { kind: 'fail' } })
+    expect(await read('1', pool, { breakers })).toMatchObject({ ended: false })
+    expect([calls('ping'), calls('closeEmptyBill')]).toEqual([1, 1])
+    sim.host.engine.faults.clear()
+    expect(await read('1', pool, { breakers })).toMatchObject({ ended: true })
+    expect([calls('ping'), calls('closeEmptyBill')]).toEqual([2, 2])
+    expect(await breakers.gate(env(), connection)).toBe('open')
+  })
+
+  it.each([
+    ['an answer that says nothing', () => fault({ on: 'closeEmptyBill', fault: { kind: 'fail' } })],
+    [
+      'a call that broke off',
+      () => {
+        beforeCall = (method) => {
+          if (method === 'closeEmptyBill') throw new Error('broke off')
+        }
+      },
+    ],
+  ])('%s holds the connection back, as no answer does', async (_name, arrange) => {
+    await emptied()
+    const breakers = new ConnectionBreakers()
+    arrange()
+    expect(await read('1', pool, { breakers })).toMatchObject({ ended: false })
+    expect(await breakers.gate(env(), { tenantId, integrationId: demo.integrationId })).toBe('hold')
+  })
+
+  it('a close refused for the login itself pauses the connection', async () => {
+    await emptied()
+    const breakers = new ConnectionBreakers()
+    fault({ on: 'closeEmptyBill', fault: { kind: 'refuse', code: 'credentials' } })
+    await read('1', pool, { breakers })
+    const paused = await query<{ cause: string }>(
+      `select cause from restro.pauses
+        where scope = 'connection' and target_id = $1 and lifted_at is null`,
+      [demo.integrationId],
+    )
+    expect(paused).toEqual([{ cause: 'credentials' }])
+    await query(
+      `update restro.pauses set lifted_at = now(), lift_reason = 'probe_ok'
+        where scope = 'connection' and target_id = $1`,
+      [demo.integrationId],
+    )
+  })
+
+  it('an answer that is recorded twice is written once', async () => {
+    await emptied()
+    fault({ on: 'closeEmptyBill', fault: { kind: 'refuse', code: 'bill_locked' } })
+    await read('1')
+    const written = () =>
+      query<{ payment_id: string; outcome: string }>(
+        `select s.payment_id, s.outcome from restro.payment_steps s
+           join restro.payments p on p.id = s.payment_id
+          where p.venue_id = $1 and s.step = 'closeEmptyBill' order by s.seq`,
+        [demo.venueId],
+      )
+    const before = await written()
+    const tried = before.slice(-2)
+    expect(tried.map((step) => step.outcome)).toEqual(['attempting', 'refused'])
+    const again = await applyService(
+      pool,
+      {
+        type: 'bill.close_ended',
+        tableId: tableId('1'),
+        paymentId: tried[0]?.payment_id,
+        fence: 1,
+        outcome: 'refused',
+        answer: 'busy',
+      } as ServiceCommand,
+      {
+        tenantId,
+        venueId: demo.venueId,
+        origin: 'worker',
+        actor: { kind: 'integration', integrationId: demo.integrationId },
+        jobId: 'close-again',
+      },
+    )
+    expect(again.result.status).toBe('accepted')
+    expect(await written()).toEqual(before)
+    expect(await closing('1')).toEqual([1])
+  })
+
   it('a close that lands after an order joined the bill closes nothing', async () => {
     const bill = await emptied()
     fault({ on: 'closeEmptyBill', fault: { kind: 'landsLate' } })
@@ -852,6 +995,152 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     expect(calls('closeEmptyBill')).toBe(3)
     expect(await askedStaff()).toHaveLength(1)
     expect(await billLog('1')).toEqual(['bill.left_open'])
+  })
+
+  /** Table 1 with a second bill, which keeps the visit open; the first bill's lines are paid. */
+  async function besideAnother(switches: Partial<SimSwitches>) {
+    await reset(switches)
+    const other = secondBill(POS_TABLES['1'], ['2001'])
+    await read('1')
+    const parts = (await stateAt('1')).bill?.parts ?? []
+    const mine = parts.find((part) => part.lines.length === 2)?.lines ?? []
+    const theirs = parts.find((part) => part.lines.length === 1)?.lines[0]?.id
+    expect(await drive(await held('1', mine))).toMatchObject({ state: 'captured' })
+    const bill = openBills(POS_TABLES['1']).find((one) => one.lines === 0)?.id as string
+    /** A waiter adds an item to the emptied bill and a phone pays it: it is emptied again. */
+    const again = async () => {
+      sim.host.engine.waiter.addRound(POS_TABLES['1'], [{ article: '2002' }], { bill })
+      expect(await read('1')).toMatchObject({ ended: false })
+      const line = (await linesOf('1')).find((one) => one.id !== theirs) as Line
+      expect(await drive(await held('1', [line]))).toMatchObject({ state: 'captured' })
+    }
+    return { bill, other, again }
+  }
+
+  it('asked about once, then emptied again: Restro tries again, and the open task stays the one', async () => {
+    const { other, again } = await besideAnother(STAYS)
+    fault({ on: 'closeEmptyBill', times: 9, fault: { kind: 'refuse', code: 'bill_locked' } })
+    for (const _reading of [1, 2, 3, 4, 5]) expect(await read('1')).toMatchObject({ ended: false })
+    expect([calls('closeEmptyBill'), (await askedStaff()).length]).toEqual([3, 1])
+    await again()
+    // Refused again three times: staff still have their task, so there is no second one.
+    for (const _reading of [1, 2, 3, 4, 5]) expect(await read('1')).toMatchObject({ ended: false })
+    expect(calls('closeEmptyBill')).toBe(6)
+    expect((await askedStaff()).map((alert) => alert.done)).toEqual([false])
+    await again()
+    sim.host.engine.faults.clear()
+    await read('1')
+    expect(calls('closeEmptyBill')).toBe(7)
+    expect(openBills(POS_TABLES['1'])).toEqual([{ id: other, lines: 1 }])
+  })
+
+  it('asked about, Done, then emptied again: staff are asked again, never twice for one emptying', async () => {
+    const { again } = await besideAnother({ emptiedBill: 'staysOpen' })
+    const done = async () => (await askedStaff()).map((alert) => alert.done)
+    await read('1')
+    const [first] = await askedStaff()
+    await accept({ type: 'alert.done', alertId: first?.id as string } as ServiceCommand)
+    await read('1')
+    expect(await done()).toEqual([true])
+    await again()
+    await read('1')
+    await read('1')
+    expect(await done()).toEqual([true, false])
+    await again()
+    await read('1')
+    expect(await done()).toEqual([true, false])
+  })
+
+  it('a bill nobody closed, used and emptied again by the next guests: staff are asked again', async () => {
+    const bill = await emptied({ emptiedBill: 'staysOpen' })
+    expect(await read('1')).toMatchObject({ ended: true })
+    const [first] = await askedStaff()
+    await accept({ type: 'alert.done', alertId: first?.id as string } as ServiceCommand)
+    await nextVisit()
+    sim.host.engine.waiter.addRound(POS_TABLES['1'], [{ article: '2001' }], { bill })
+    expect(await read('1')).toMatchObject({ ended: false })
+    await payEachLine()
+    expect(await read('1')).toMatchObject({ ended: true })
+    const asked = await askedStaff()
+    expect(asked.map((alert) => alert.done)).toEqual([true, false])
+    expect(asked[1]?.subject_id).toBe(first?.subject_id)
+  })
+
+  it('a busy POS has refused nothing: it is no try, and each reading asks once', async () => {
+    await emptied()
+    fault({ on: 'closeEmptyBill', times: 5, fault: { kind: 'refuse', code: 'busy' } })
+    for (const asked of [1, 2, 3, 4, 5]) {
+      expect(await read('1')).toMatchObject({ ended: false })
+      expect([calls('closeEmptyBill'), await closing('1')]).toEqual([asked, [0]])
+    }
+    expect(await askedStaff()).toEqual([])
+    expect(await read('1')).toMatchObject({ ended: true })
+    expect(await billLog('1')).toEqual(['bill.closed'])
+  })
+
+  it('a busy answer takes back its own try only', async () => {
+    await emptied()
+    for (const [code, tries] of [
+      ['bill_locked', 1],
+      ['busy', 1],
+      ['bill_locked', 2],
+    ] as const) {
+      fault({ on: 'closeEmptyBill', fault: { kind: 'refuse', code } })
+      await read('1')
+      expect(await closing('1')).toEqual([tries])
+    }
+  })
+
+  it('a busy answer that comes after the slot was lost leaves the count alone', async () => {
+    await emptied()
+    fault({ on: 'closeEmptyBill', fault: { kind: 'refuse', code: 'busy' } })
+    beforeCall = async (method) => {
+      if (method !== 'closeEmptyBill') return
+      await query(`update restro.locks set fence = fence + 1 where key = $1`, [tableId('1')])
+    }
+    expect(await read('1')).toMatchObject({ ended: false })
+    expect(await closing('1')).toEqual([1])
+  })
+
+  it('a call that never got its turn is no try, and the next reading decides again', async () => {
+    await emptied()
+    const answers = async () =>
+      (
+        await query<{ n: number }>(
+          `select count(*)::int as n from restro.payment_steps s join restro.payments p on p.id = s.payment_id
+            where p.venue_id = $1 and s.step = 'closeEmptyBill' and s.answer = 'no_turn'`,
+          [demo.venueId],
+        )
+      )[0]?.n ?? 0
+    const real = globalThis.setTimeout
+    const quick = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+      run: () => void,
+      ms?: number,
+      ...rest: []
+    ) => real(run, ms === BUDGET_WAIT_MS ? 50 : ms, ...rest)) as typeof setTimeout)
+    try {
+      for (let reading = 1; reading <= 4; reading += 1) {
+        const budgets = simBudgets(simClock)
+        const before = await answers()
+        // Another table's work takes the connection right after the reading and holds it past the wait.
+        let busy = false
+        beforeCall = (method) => {
+          if (method !== 'readTable' || busy) return
+          busy = true
+          void budgets.forInstance(demo.integrationId).run(async () => {
+            while ((await answers()) === before) await new Promise((next) => real(next, 20))
+          })
+        }
+        expect(await read('1', pool, { budgets })).toMatchObject({ ended: false })
+        expect([await answers(), await closing('1')]).toEqual([before + 1, [0]])
+      }
+    } finally {
+      quick.mockRestore()
+      beforeCall = () => {}
+    }
+    expect([calls('closeEmptyBill'), await askedStaff()]).toEqual([0, []])
+    expect(await read('1')).toMatchObject({ ended: true })
+    expect(calls('closeEmptyBill')).toBe(1)
   })
 
   it('refused, and then a waiter closes it: the Log does not say Restro closed it', async () => {
@@ -927,11 +1216,7 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
        where table_id = $1 and ended_at is null`,
       [tableId('1')],
     )
-    await query(
-      `insert into restro.sittings (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, 'one', 'staff', 'system', 'test')`,
-      [newId('st'), tenantId, demo.venueId, tableId('1'), new Date().toISOString().slice(0, 10)],
-    )
+    await nextVisit()
     expect(await read('1')).toMatchObject({ ended: false })
     expect(openBills(POS_TABLES['1'])).toHaveLength(1)
     expect([calls('closeEmptyBill'), await askedStaff()]).toEqual([0, []])
@@ -1054,6 +1339,11 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     expect(calls('closeEmptyBill')).toBe(3)
     expect(await stopped()).toBe(1)
     expect((await stored(id))?.payment_table_id).not.toBeNull()
+    // Done pressed while the bill still stands there: nobody is asked about it a second time.
+    const [asked] = await askedStaff()
+    await accept({ type: 'alert.done', alertId: asked?.id as string } as ServiceCommand)
+    await drive(id, 3)
+    expect(await stopped()).toBe(1)
     for (const table of PAYMENT_TABLES) {
       for (const bill of openBills(table)) {
         const row = sim.host.engine.state.bills.find((one) => one.id === bill.id)
@@ -1065,10 +1355,43 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     expect(await stopped()).toBe(1)
   })
 
+  it('a busy POS is no try there either: nobody is asked, and the bill is closed after it', async () => {
+    await reset(STAYS)
+    const id = await undone()
+    fault({ on: 'closeEmptyBill', times: 5, fault: { kind: 'refuse', code: 'busy' } })
+    const refs: string[] = []
+    beforeCall = (method, args) => {
+      if (method === 'closeEmptyBill') refs.push((args[1] as { ref: string }).ref)
+    }
+    await drive(id, 20)
+    expect([calls('closeEmptyBill'), new Set(refs).size, await stopped()]).toEqual([6, 6, 0])
+    expect((await stored(id))?.payment_table_id).toBeNull()
+  })
+
   it('where this POS offers no such close, staff are asked for the payment table’s bill', async () => {
     await reset({ emptiedBill: 'staysOpen' })
     const id = await undone()
     await drive(id, 8)
+    expect([calls('closeEmptyBill'), await stopped()]).toEqual([0, 1])
+  })
+
+  it('a POS that says it closes that bill itself is given time to, before staff are asked', async () => {
+    await reset({ emptiedBill: 'staysOpen' })
+    claims = { emptiedBillClosesItself: true }
+    const id = await undone()
+    const leftEmpty = () => PAYMENT_TABLES.flatMap(openBills).some((bill) => bill.lines === 0)
+    for (let run = 0; run < 40 && !leftEmpty(); run += 1) {
+      await pass(id, 1_000)
+      await drive(id, 1)
+    }
+    expect(leftEmpty()).toBe(true)
+    for (let run = 0; run < 5; run += 1) {
+      await pass(id, 1_000)
+      await drive(id, 1)
+    }
+    expect([(await stored(id))?.state, await stopped()]).toEqual(['released', 0])
+    await pass(id, TIMINGS.readBackWindowMs)
+    await drive(id, 1)
     expect([calls('closeEmptyBill'), await stopped()]).toEqual([0, 1])
   })
 
