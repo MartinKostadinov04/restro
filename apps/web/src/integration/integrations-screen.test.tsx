@@ -148,7 +148,9 @@ describe('Settings -> Integrations, source-agnostic', () => {
   })
 
   it('is read-only for someone who cannot manage: it shows everything and offers no change', () => {
-    screenOf(integrationsView({ canManage: false }))
+    screenOf(
+      integrationsView({ may: { connect: false, edit: false, remove: false, syncAll: false } }),
+    )
     expect(screen.getByTestId('read-only').textContent).toContain("Your role doesn't include")
     expect(screen.queryByRole('button', { name: 'Save systems' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add barsy' })).toBeNull()
@@ -158,10 +160,36 @@ describe('Settings -> Integrations, source-agnostic', () => {
     expect(screen.getByTestId('status-badge').textContent).toBe('Connected')
   })
 
+  const NOTHING = { connect: false, edit: false, remove: false, syncAll: false }
+
+  it.each([
+    ['connect', ['Save systems', 'Add barsy', 'Change credentials']],
+    ['edit', ['Rename', 'Check again', 'Save settings']],
+    ['remove', ['Remove']],
+    ['syncAll', ['Sync everything now']],
+  ] as const)('shows only its own controls to someone who holds only %s', (one, controls) => {
+    screenOf(integrationsView({ may: { ...NOTHING, [one]: true } }))
+    expect(screen.queryByTestId('read-only')).toBeNull()
+    const all = [
+      'Save systems',
+      'Add barsy',
+      'Change credentials',
+      'Rename',
+      'Check again',
+      'Save settings',
+      'Remove',
+      'Sync everything now',
+    ]
+    for (const name of all) {
+      const drawn = screen.queryByRole('button', { name }) !== null
+      expect([name, drawn]).toEqual([name, (controls as readonly string[]).includes(name)])
+    }
+  })
+
   it('says to ask an owner when a read-only person looks at a system with no instance', () => {
     screenOf(
       integrationsView({
-        canManage: false,
+        may: { connect: false, edit: false, remove: false, syncAll: false },
         systems: [{ kind: 'barsy', label: 'barsy', instances: 0 }],
         instances: [],
       }),

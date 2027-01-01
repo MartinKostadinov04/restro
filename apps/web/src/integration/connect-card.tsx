@@ -26,7 +26,10 @@ import { useClearWhenIdle } from './use-clear-when-idle'
 
 interface ConnectCardProps {
   readonly instance: InstanceView
-  readonly canManage: boolean
+  /** The name (`pos.edit`). */
+  readonly canRename: boolean
+  /** The address and the sign-in (`pos.connect`). */
+  readonly canConnect: boolean
   /** The web has a usable sealing key; without one credentials cannot be saved. */
   readonly sealReady: boolean
 }
@@ -109,7 +112,7 @@ function NameRow({ instance, canManage }: { instance: InstanceView; canManage: b
   )
 }
 
-export function ConnectCard({ instance, canManage, sealReady }: ConnectCardProps) {
+export function ConnectCard({ instance, canRename, canConnect, sealReady }: ConnectCardProps) {
   const t = useTranslations('integration.connect')
   const connectors = useTranslations('connectors')
   const formId = useId()
@@ -165,14 +168,14 @@ export function ConnectCard({ instance, canManage, sealReady }: ConnectCardProps
     setHost(instance.host)
   }
 
-  const showForm = canManage && sealReady && (!saved || editing)
+  const showForm = canConnect && sealReady && (!saved || editing)
 
   return (
     <FormSection title={t('title')} description={t('description', { source: instance.source })}>
       {again.dialog}
-      <NameRow instance={instance} canManage={canManage} />
+      <NameRow instance={instance} canManage={canRename} />
 
-      {canManage && !sealReady ? (
+      {canConnect && !sealReady ? (
         <Alert data-testid="seal-keys-missing">
           <KeyRoundIcon aria-hidden />
           <AlertTitle>{t('keysMissing.title')}</AlertTitle>
@@ -187,7 +190,7 @@ export function ConnectCard({ instance, canManage, sealReady }: ConnectCardProps
             {t('saved')}
           </p>
           <p className="text-sm text-muted-foreground">{t('savedHost', { host: instance.host })}</p>
-          {canManage && sealReady ? (
+          {canConnect && sealReady ? (
             <div>
               <Button
                 type="button"

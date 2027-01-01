@@ -22,10 +22,12 @@ import {
   deleteArea,
   deleteMenu,
   deleteTable,
+  findOrCreateAttribute,
   importMenu,
   issueAllTableTokens,
   issueTableToken,
   moveArea,
+  moveAttribute,
   moveMenu,
   moveTable,
   moveTag,
@@ -56,6 +58,7 @@ import {
   setVenueSyncSettings,
   type TracedChange,
   unpublishVenue,
+  updateAttribute,
   updateIntegration,
   updateTag,
 } from '../apply'
@@ -74,6 +77,7 @@ const FAILS: ChangeTrace = async () => {
 /** Everything the writers below touch, and the Log. */
 const WRITTEN = [
   'areas',
+  'attributes',
   'integrations',
   'log_entries',
   'menu_routes',
@@ -151,7 +155,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     return answer as Extract<T, { ok: true }>
   }
 
-  it('records each menu, tag and menu choice with its venue', async () => {
+  it('records each menu, tag, attribute and menu choice with its venue', async () => {
     const { app, tenantId, venueId } = world
     const menus = [{ venueId, what: 'menus' }]
     const first = await change((t) =>
@@ -207,6 +211,27 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     expect(
       (await change((t) => restoreTag(app, seedAuthority(tenantId), { venueId, id: tag }, t))).told,
     ).toEqual(menus)
+
+    const attribute = (t: ChangeTrace) =>
+      findOrCreateAttribute(
+        app,
+        seedAuthority(tenantId),
+        { venueId, label: { bg_BG: 'Регион' }, guestsSee: true },
+        t,
+      )
+    const makes = await change(attribute)
+    expect(makes.told).toEqual(menus)
+    await silent(attribute)
+    const { key } = made(makes.answer).attribute
+    const staffOnly = (t: ChangeTrace) =>
+      updateAttribute(app, seedAuthority(tenantId), { venueId, key, guestsSee: false }, t)
+    expect((await change(staffOnly)).told).toEqual(menus)
+    await silent(staffOnly)
+    const after = { venueId, label: { bg_BG: 'Друг' }, guestsSee: true }
+    made(await findOrCreateAttribute(app, seedAuthority(tenantId), after))
+    const last = (t: ChangeTrace) =>
+      moveAttribute(app, seedAuthority(tenantId), { venueId, key, position: 'end' }, t)
+    expect((await change(last)).told).toEqual(menus)
 
     // Which menu a table or an area shows is said under the table or the area.
     const tableId = world.tables[0] as string

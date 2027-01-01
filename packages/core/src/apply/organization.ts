@@ -237,7 +237,12 @@ function canonicalSystems(kinds: Iterable<string>): IntegrationKind[] {
  * What reading the chosen systems asks for: setting a connection up, connecting one (the system
  * must be chosen first), or seeing the POS of one of the organisation's venues.
  */
-export type OrganizationSystemsProof = Can<'pos.edit'> | Can<'pos.connect'> | Can<'venue_pos.see'>
+export type OrganizationSystemsProof =
+  | Can<'pos.edit'>
+  | Can<'pos.connect'>
+  | Can<'pos.remove'>
+  | Can<'pos.sync_all'>
+  | Can<'venue_pos.see'>
 
 /**
  * The systems the organisation chose, in core's order, inside a transaction the caller owns. A stored list that is not an array, or

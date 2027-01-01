@@ -9,7 +9,7 @@ interface Element {
 
 /** A prop that says what somebody may do or see. */
 const RIGHT =
-  /^(can|may|is|has|shows?|offers?|staff|songs)[A-Z]|^(can|rights|screens|sections|offer|modules|canManage|organizationSettings|testCatalogue|reservations|venueRole)$/
+  /^(can|may|is|has|shows?|offers?|staff|songs)[A-Z]|^(can|rights|screens|sections|offer|modules|canManage|organizationSettings|testCatalogue|reservations|venueRole|may|held|shown)$/
 
 const isElement = (value: unknown): value is Element =>
   typeof value === 'object' && value !== null && '$$typeof' in value && 'props' in value
@@ -36,7 +36,9 @@ export async function shownIn(drawn: unknown): Promise<Record<string, unknown>> 
       for (const entry of value) rightsIn(entry, path, depth + 1)
       return
     }
-    for (const [key, entry] of Object.entries(value)) {
+    for (const [key, raw] of Object.entries(value)) {
+      // A set of what is held reads like a list of it.
+      const entry = raw instanceof Set ? [...raw] : raw
       if (!RIGHT.test(key)) rightsIn(entry, `${path}.${key}`, depth + 1)
       else if (typeof entry === 'boolean') note(`${path}.${key}`, entry)
       else if (Array.isArray(entry) && entry.every((one) => typeof one === 'string')) {

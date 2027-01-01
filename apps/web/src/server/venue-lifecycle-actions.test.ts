@@ -28,6 +28,7 @@ import { getVenue, getVenueInAnyState, listArchivedVenues, listVenues } from './
 import {
   deleteVenueAction,
   renameVenueAction,
+  renameVenueSlugAction,
   restoreVenueAction,
   unpublishVenueAction,
 } from './venues-actions'
@@ -263,6 +264,17 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
       // 120 characters is fine.
       expect(await renameVenueAction({ venueId: venue.id, name: 'y'.repeat(120) })).toMatchObject({
         ok: true,
+      })
+    })
+  })
+
+  describe('renameVenueSlugAction on a deleted venue', () => {
+    it('answers that the address could not be changed, not that it is unusable', async () => {
+      const { venue } = await makeVenue(tenant, 'Gone address')
+      await owner.query('update restro.venues set archived_at = now() where id = $1', [venue.id])
+      expect(await renameVenueSlugAction({ venueId: venue.id, slug: 'new-address' })).toEqual({
+        ok: false,
+        error: 'failed',
       })
     })
   })

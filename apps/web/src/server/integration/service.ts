@@ -68,6 +68,7 @@ import type {
   InstanceView,
   IntegrationActionResult,
   IntegrationErrorCode,
+  IntegrationRights,
   IntegrationStatus,
   IntegrationsView,
   LinkedMenuSource,
@@ -80,6 +81,8 @@ import type {
 
 /** Who is asking, for the organisation. `canManage` comes from the organisation role, never the request. */
 export interface IntegrationScope {
+  /** The controls Settings draws; absent, `canManage` answers for all four. */
+  readonly may?: IntegrationRights
   readonly pool: DbPool
   readonly tenantId: string
   readonly canManage: boolean
@@ -316,7 +319,7 @@ async function instanceView(
     venues: links.map((link) => ({ id: idOf(link), name: live.get(idOf(link)) ?? '' })),
     heldSyncs: heldSyncsWithVenues(read.held, live, links.map(idOf)),
     gate: syncAllGate({
-      canManage: scope.canManage,
+      canManage: scope.may?.syncAll ?? scope.canManage,
       integration: { hasCredentials, takesCredentials: connector.takesCredentials, status },
       linkedVenues: links.length,
       pullableVenues: links.filter((link) => connector.canPull(link)).length,
@@ -395,7 +398,12 @@ export function orderingPauseOf(
  * What the lists of the organisation's connections ask for: whoever sets them up, and whoever sees
  * the POS of one of its venues.
  */
-export type ConnectionsProof = Can<'pos.edit'> | Can<'venue_pos.see'>
+export type ConnectionsProof =
+  | Can<'pos.edit'>
+  | Can<'pos.connect'>
+  | Can<'pos.remove'>
+  | Can<'pos.sync_all'>
+  | Can<'venue_pos.see'>
 
 /** Refuses a read whose proof is for another organisation, or another venue of it. */
 function requireProofOf(
@@ -435,8 +443,9 @@ export async function loadIntegrationsView(
     label: connectorLabel(kind),
     instances: instances.filter((instance) => instance.kind === kind).length,
   }))
+  const all = scope.canManage
   return {
-    canManage: scope.canManage,
+    may: scope.may ?? { connect: all, edit: all, remove: all, syncAll: all },
     sealReady: isSealKeyUsable(services.sealPublicKey),
     systems,
     chosen,
@@ -446,7 +455,7 @@ export async function loadIntegrationsView(
 
 /** Everything a venue's Menu source card shows, in one read: nothing for a venue made by hand. */
 export async function loadMenuSourceView(
-  scope: VenueScope,
+  scope: VenueScope & { readonly canSync?: boolean },
   can: Can<'venue_pos.see'>,
 ): Promise<MenuSourceView> {
   requireProofOf(scope, can, scope.venue.id)
@@ -498,6 +507,7 @@ export async function loadMenuSourceView(
   const view: LinkedMenuSource = {
     state: 'linked',
     canManage: scope.canManage,
+    canSync: scope.canSync ?? scope.canManage,
     timeZone: scope.venue.timezone,
     source: connectorLabel(connector.kind),
     instanceName: integration.name,
@@ -506,7 +516,7 @@ export async function loadMenuSourceView(
     heldSync,
     activeJob,
     gate: syncGate({
-      canManage: scope.canManage,
+      canManage: scope.canSync ?? scope.canManage,
       integration: info,
       venueLinked: true,
       menuKnown: connector.canPull(link),

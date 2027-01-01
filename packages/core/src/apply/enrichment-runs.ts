@@ -443,6 +443,10 @@ const isText = (fieldKey: string): boolean =>
     (type) => findField(VENUE_MENU_TEMPLATE, type, fieldKey)?.type === 'localized_text',
   )
 
+/** Allergens, dietary labels: the value is a whole list. */
+const isList = (fieldKey: string): boolean =>
+  FILLED_TYPES.some((type) => findField(VENUE_MENU_TEMPLATE, type, fieldKey)?.type === 'enum_set')
+
 /** The languages a write changes a text in; none for a value that is no text. */
 function languagesOf(op: SlotWrite, held: EnrichmentHeld): Locale[] {
   if (!isText(op.fieldKey)) return []
@@ -828,15 +832,11 @@ async function undoItem(
     }
     // No op, so apply() does not compare it.
     const same = canonicalJson(heldBy('override') ?? null) === canonicalJson(slot.expected)
-    if (same && isText(fieldKey)) {
-      // A text the run took out of the override goes back beside it, and shows as it did: without
-      // the POS's own there is nothing to lay it over. Without this the name would be lost.
-      const [was, is] = [value, slot.expected ?? {}] as [LocalizedText, LocalizedText]
-      const texts: Partial<Record<Locale, string>> = {}
-      for (const locale of LOCALES) {
-        const text = was[locale]
-        if (text !== undefined && is[locale] === undefined) texts[locale] = text
-      }
+    const list = isList(fieldKey) && slot.expected === null
+    if (same && (isText(fieldKey) || list)) {
+      // A text or a list the run took out of the override goes back beside it, and shows as it did:
+      // without the POS's own there is nothing to lay it over. Without this the name would be lost,
+      // or the allergens.
       // What lay beside it when the run took it: the first change there since says what it was.
       const [since] = await tx
         .select({ before: events.oldValue })
@@ -854,6 +854,16 @@ async function undoItem(
         .limit(1)
       const lay = since === undefined ? heldBy('manual') : since.before
       const expected = (lay ?? null) as FieldWrite['value']
+      if (list) {
+        beside.push({ op: 'setField', ...slot, layer: 'manual', value, expected })
+        continue
+      }
+      const [was, is] = [value, slot.expected ?? {}] as [LocalizedText, LocalizedText]
+      const texts: Partial<Record<Locale, string>> = {}
+      for (const locale of LOCALES) {
+        const text = was[locale]
+        if (text !== undefined && is[locale] === undefined) texts[locale] = text
+      }
       if (Object.keys(texts).length > 0) {
         beside.push({ op: 'setField', ...slot, layer: 'manual', value: texts, expected })
       }
@@ -871,6 +881,10 @@ async function undoItem(
     )
     const [own] = at < 0 ? [] : ops.splice(at, 1)
     const { expected = null } = own ?? write
+    if (!isText(fieldKey)) {
+      ops.push({ ...write, expected })
+      continue
+    }
     const under = (own === undefined ? expected : textsAfter(own)) as LocalizedText | null
     const value = { ...under, ...(write.value as LocalizedText) }
     ops.push({ ...write, expected, value })

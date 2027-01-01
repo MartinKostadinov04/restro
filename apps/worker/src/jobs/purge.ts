@@ -441,6 +441,8 @@ const VENUE_TABLES_ELSEWHERE: Readonly<Record<string, string>> = {
   item_first_published: 'purgeVenue, by venue',
   snapshots: 'deleteSnapshots: the venue versions read before the service step',
   tags: 'purgeVenue, by venue',
+  attributes: 'purgeVenue, by venue, after the values stored under them',
+  option_headings: 'purgeVenue, by venue',
   menu_routes: 'purgeVenue, by venue',
   tables: 'purgeVenue, after the service step (a spot and a place name a table)',
   shared_devices:
@@ -737,6 +739,15 @@ export async function purgeVenue(
       'tags',
       await tx.delete(tags).where(eq(tags.venueId, venueId)).returning({ id: tags.id }),
     )
+    // What the venue wrote under its own attributes, and the change log of it, also on an item
+    // another venue keeps (#1447): no venue but this one can read them.
+    const ofItsAttributes = sql`field_key in
+      (select key from restro.attributes where venue_id = ${venueId})`
+    count(counts, 'field_values', await deleteRows(tx, 'field_values', ofItsAttributes))
+    count(counts, 'events', await deleteRows(tx, 'events', ofItsAttributes))
+    const ofTheVenue = sql`venue_id = ${venueId}`
+    count(counts, 'attributes', await deleteRows(tx, 'attributes', ofTheVenue))
+    count(counts, 'option_headings', await deleteRows(tx, 'option_headings', ofTheVenue))
     // The venue's own values and change log on any node (shared items included: the till's
     // price for this venue is nobody else's).
     const scope = `venue:${venueId}`

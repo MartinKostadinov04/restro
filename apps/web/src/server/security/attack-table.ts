@@ -8,6 +8,7 @@
 import { DEFAULT_DESIGN, newId, styleValuesOf } from '@restro/core'
 
 import * as composer from '@/composer/actions'
+import * as attributes from '@/composer/attribute-actions'
 import * as paymentMode from '@/composer/payment-mode-actions'
 import * as soldOut from '@/composer/sold-out-actions'
 import * as tags from '@/composer/tag-actions'
@@ -340,6 +341,26 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) => {
       const x = v.venues[0]
       return tags.moveTagAction({ venueId: x.id, id: x.tag, beforeId: null })
+    },
+  },
+  {
+    action: 'updateAttributeAction',
+    call: (v) => {
+      const x = v.venues[0]
+      // Seen by guests from now on: what only staff saw is the worst thing to change.
+      return attributes.updateAttributeAction({
+        venueId: x.id,
+        key: x.attribute,
+        label: { bg_BG: 'attack' },
+        guestsSee: true,
+      })
+    },
+  },
+  {
+    action: 'moveAttributeAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return attributes.moveAttributeAction({ venueId: x.id, key: x.attribute, beforeKey: null })
     },
   },
   {
@@ -766,6 +787,14 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) =>
       ordering.saveOrderingAction({ venueId: v.venues[0].id, changes: { locationCheck: false } }),
   },
+  {
+    action: 'saveHoursAction',
+    call: (v) =>
+      ordering.saveHoursAction({
+        venueId: v.venues[0].id,
+        changes: { closedDayHours: { mon: null } },
+      }),
+  },
   // Reservation settings (#325): B may not change a rule, a closed date or a spot's seats at A's
   // venue, and A's settings and spot must read exactly as they did.
   {
@@ -932,7 +961,7 @@ export const ATTACKS: readonly Attack[] = [
       const before = process.env.PAYMENTS_ENV
       process.env.PAYMENTS_ENV = 'test'
       try {
-        return await simPay.finishSimPayFormAction(null, form)
+        return await simPay.finishSimPayFormAction(form)
       } finally {
         if (before === undefined) delete process.env.PAYMENTS_ENV
         else process.env.PAYMENTS_ENV = before
@@ -962,8 +991,20 @@ export const ATTACKS: readonly Attack[] = [
       paying.savePayingAction({ venueId: v.venues[0].id, changes: { minCardMinor: 100 } }),
   },
   {
+    action: 'saveLegalDetailsAction',
+    call: (v) => paying.saveLegalDetailsAction({ venueId: v.venues[0].id, legalDetails: null }),
+  },
+  {
     action: 'savePayFirstAction',
     call: (v) => paying.savePayFirstAction({ venueId: v.venues[0].id, change: { applies: true } }),
+  },
+  {
+    action: 'saveTablePayFirstAction',
+    call: (v) =>
+      paying.saveTablePayFirstAction({
+        venueId: v.venues[0].id,
+        change: { group: v.venues[0].area, value: true },
+      }),
   },
 
   // People, roles, devices.
@@ -1942,7 +1983,7 @@ export const ATTACKS: readonly Attack[] = [
   {
     action: 'loadNewVenueSourcesAction',
     ownOrganisation: true,
-    call: () => venues.loadNewVenueSourcesAction(),
+    call: () => venues.loadNewVenueSourcesAction({ organizationId: attackersOwn() }),
   },
   {
     action: 'renameVenueSlugAction',
@@ -2467,6 +2508,44 @@ export const MIXED: readonly Attack[] = [
     call: (v, a) => {
       const m = a.venues[0]
       return tags.moveTagAction({ venueId: m.id, id: m.tag, beforeId: v.venues[0].tag })
+    },
+  },
+  {
+    action: 'updateAttributeAction',
+    call: (v, a) =>
+      attributes.updateAttributeAction({
+        venueId: a.venues[0].id,
+        key: v.venues[0].attribute,
+        label: { bg_BG: 'attack' },
+        guestsSee: true,
+      }),
+  },
+  {
+    action: 'moveAttributeAction',
+    call: (v, a) => {
+      const m = a.venues[0]
+      return attributes.moveAttributeAction({
+        venueId: m.id,
+        key: m.attribute,
+        beforeKey: v.venues[0].attribute,
+      })
+    },
+  },
+  {
+    action: 'saveItemAction',
+    how: "my item, victim's attribute",
+    call: (v, a) => {
+      const m = a.venues[0]
+      return sheet.saveItemAction({
+        target: { venueId: m.id, menuId: m.menu },
+        itemId: m.item,
+        input: {
+          edits: [
+            { kind: 'text', fieldKey: v.venues[0].attribute, locale: 'bg_BG', text: 'attack' },
+          ],
+          loaded: {},
+        },
+      })
     },
   },
   {
@@ -3002,19 +3081,19 @@ export const MIXED: readonly Attack[] = [
     },
   },
   {
-    action: 'savePayFirstAction',
+    action: 'saveTablePayFirstAction',
     how: "the victim's table",
     call: (v, a) =>
-      paying.savePayFirstAction({
+      paying.saveTablePayFirstAction({
         venueId: a.venues[0].id,
         change: { table: v.venues[0].table, value: true },
       }),
   },
   {
-    action: 'savePayFirstAction',
+    action: 'saveTablePayFirstAction',
     how: "the victim's area",
     call: (v, a) =>
-      paying.savePayFirstAction({
+      paying.saveTablePayFirstAction({
         venueId: a.venues[0].id,
         change: { group: v.venues[0].area, value: true },
       }),

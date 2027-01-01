@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   disconnectPayingAction,
   finishConnectionAction,
+  saveLegalDetailsAction,
   savePayFirstAction,
   savePayingAction,
   startConnectionAction,
@@ -23,6 +24,7 @@ vi.mock('@/server/settings/paying-actions', () => ({
   disconnectPayingAction: vi.fn(),
   finishConnectionAction: vi.fn(),
   savePayFirstAction: vi.fn(),
+  saveLegalDetailsAction: vi.fn(),
   savePayingAction: vi.fn(),
   startConnectionAction: vi.fn(),
   tickPayingCheckAction: vi.fn(),
@@ -68,6 +70,9 @@ function view(overrides: Partial<PayingView> = {}): PayingView {
     payingOn: false,
     lostReason: null,
     canConnect: true,
+    canMinimum: overrides.canConnect ?? true,
+    canLegal: overrides.canConnect ?? true,
+    canPayFirst: overrides.canConnect ?? true,
     minCardMinor: null,
     providerMinimumMinor: 50,
     currency: 'EUR',
@@ -92,6 +97,7 @@ beforeEach(() => {
     disconnectPayingAction,
     finishConnectionAction,
     savePayFirstAction,
+    saveLegalDetailsAction,
     savePayingAction,
     startConnectionAction,
     tickPayingCheckAction,
@@ -100,6 +106,7 @@ beforeEach(() => {
   }
   vi.mocked(disconnectPayingAction).mockResolvedValue(OK)
   vi.mocked(savePayingAction).mockResolvedValue(OK)
+  vi.mocked(saveLegalDetailsAction).mockResolvedValue(OK)
   vi.mocked(savePayFirstAction).mockResolvedValue(OK)
   vi.mocked(tickPayingCheckAction).mockResolvedValue(OK)
   vi.mocked(finishConnectionAction).mockResolvedValue({ ...OK, ready: false })
@@ -321,9 +328,9 @@ describe('Settings › Paying', () => {
     await user.type(screen.getByLabelText('Privacy notice link'), LEGAL.privacyUrl)
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(savePayingAction).toHaveBeenCalledWith({
+      expect(saveLegalDetailsAction).toHaveBeenCalledWith({
         venueId: VENUE,
-        changes: { legalDetails: LEGAL },
+        legalDetails: LEGAL,
       }),
     )
   })
@@ -493,7 +500,7 @@ describe('Settings › Paying', () => {
     await user.type(screen.getByLabelText('ЕИК (company number)'), '12345')
     await user.type(screen.getByLabelText('Privacy notice link'), 'http://club.example')
     await user.click(save)
-    expect(savePayingAction).not.toHaveBeenCalled()
+    expect(saveLegalDetailsAction).not.toHaveBeenCalled()
     expect(screen.getByText('ЕИК is 9 or 13 digits.')).toBeTruthy()
     expect(screen.getByText('Enter a full link starting with https://.')).toBeTruthy()
     expect(screen.getByText('Fill this in to turn card payments on.')).toBeTruthy()
@@ -504,11 +511,27 @@ describe('Settings › Paying', () => {
     await user.type(screen.getByLabelText('Privacy notice link'), LEGAL.privacyUrl)
     await user.click(save)
     await waitFor(() =>
-      expect(savePayingAction).toHaveBeenCalledWith({
+      expect(saveLegalDetailsAction).toHaveBeenCalledWith({
         venueId: VENUE,
-        changes: { legalDetails: LEGAL },
+        legalDetails: LEGAL,
       }),
     )
+  })
+
+  it.each([
+    ['canMinimum', ['paying-min-edit']],
+    ['canLegal', []],
+  ] as const)('with only %s shows no line saying it is read-only', (one, present) => {
+    renderWithIntl(
+      <PayingPanel
+        view={view({ canConnect: false, [one]: true, legal: LEGAL })}
+        connection={undefined}
+      />,
+    )
+    expect(screen.queryByTestId('paying-readonly')).toBeNull()
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+    expect(screen.queryByTestId('paying-min-edit') !== null).toBe(present.length > 0)
+    expect(screen.queryAllByRole('button').length).toBe(1)
   })
 
   it('is read-only without the right: no buttons, ticks or inputs, and says so', () => {
@@ -516,7 +539,7 @@ describe('Settings › Paying', () => {
       <PayingPanel view={view({ canConnect: false, legal: LEGAL })} connection={undefined} />,
     )
     expect(screen.getByTestId('paying-readonly').textContent).toBe(
-      'Only someone allowed to connect payments can change these.',
+      "Your role doesn't include changing these. Ask someone whose role does.",
     )
     expect(screen.queryAllByRole('button')).toHaveLength(0)
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0)

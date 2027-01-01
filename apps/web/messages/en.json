@@ -941,8 +941,18 @@
       "diet": "Diet",
       "dietAll": "an item must match all you pick",
       "noMatches": "Nothing on the menu matches these filters.",
-      "noneOffered": "No item guests can see has a tag or a diet.",
+      "noneOffered": "No item guests can see has a tag or a diet to filter by in this language.",
       "clear": "Clear filters"
+    },
+    "attributes": {
+      "title": "Attributes",
+      "empty": "To make an attribute, fill in the menu from a file and choose “New attribute” for a column.",
+      "whoSees": "Who sees it",
+      "guestsSee": "Guests see it",
+      "staffSee": "Only staff see it",
+      "afterPublish": "Guests will see the change after you publish.",
+      "onItems": "{count, plural, one {On # item} other {On # items}}",
+      "notSeen": "Guests who read in {languages} don't see this attribute."
     },
     "menuFilters": {
       "allergensAlways": "Allergen information is always shown",
@@ -3847,7 +3857,7 @@
     "st_save": "Save",
     "st_cancel": "Cancel",
     "st_saved": "Saved",
-    "st_readonly": "Only someone with the right to change settings can change these.",
+    "st_readonly": "Your role doesn't include changing these. Ask someone whose role does.",
     "st_fail": "Couldn't load the settings. Check the connection; it tries again by itself.",
     "st_password_title": "Enter your password to change settings",
     "st_password_line": "You're signed in as {email}. Settings ask for the password again after 15 minutes.",
@@ -4019,6 +4029,7 @@
     "sf_remove_all_go": "Remove {name}",
     "sf_keep": "Keep",
     "sf_cant_manage": "You can't change this person: they have permissions you don't.",
+    "sf_read_only": "You can look at the team here. Your role doesn't include changing it.",
     "sf_no_role_title": "No role at any venue",
     "sf_role_people": "{n, plural, one {# person} other {# people}}",
     "sf_default": "Default",
@@ -4237,7 +4248,7 @@
     "pa_eik_err": "ЕИК is 9 or 13 digits.",
     "pa_privacy_err": "Enter a full link starting with https://.",
     "pa_unsaved": "Unsaved",
-    "pa_readonly": "Only someone allowed to connect payments can change these.",
+    "pa_readonly": "Your role doesn't include changing these. Ask someone whose role does.",
     "pf_title": "Pay first",
     "pf_lede": "Guests pay for “Pay first” items by card when they send them, before they reach the bar. Everything else goes on the table's bill.",
     "pf_default_t": "Items without their own choice",
@@ -4315,7 +4326,8 @@
     "sf_role_default": {
       "staff": "Staff",
       "manager": "Manager",
-      "owner": "Owner"
+      "owner": "Owner",
+      "shared_tablet": "Shared tablet"
     },
     "al_money_line": "Payment alerts ring only for people who may follow up payments; if none of them is switched on, they ring for all of them.",
     "st_legal_d": "Guests see the privacy notice link before they share their location or order, and these details behind a link on the pay screen. Write them as in the Commercial Register.",
@@ -4644,9 +4656,9 @@
     "button": "Fill in from a file",
     "title": "Fill in from a file",
     "intro": "Add names, descriptions, translations, alcohol %, portions and pictures to many items at once, and name your sections. Prices stay as they are, and nothing is moved.",
-    "stepFiles": "1. Files",
-    "stepMatch": "2. What is what",
-    "stepChoose": "3. Which items",
+    "stepFiles": "Files",
+    "stepMatch": "What is what",
+    "stepChoose": "Which items",
     "drop": "Drop the list and the pictures here",
     "dropHint": "An Excel file with your own headings, a list from Restro, or only pictures. List: Excel (.xlsx), CSV or JSON, up to 5 MB. Pictures: JPEG, PNG or WebP, up to 10 MB each.",
     "chooseFiles": "Choose files",
@@ -4689,7 +4701,9 @@
       "menu_name": "Name on the menu, {language}",
       "abv": "Alcohol, %",
       "section_name": "Section name, {language}",
-      "sectionFinds": "Section (finds the section)"
+      "sectionFinds": "Section (finds the section)",
+      "allergens": "Allergens",
+      "labels": "Labels and tags"
     },
     "swapped": "The two swapped places.",
     "showAll": "Show all {count}",
@@ -4774,6 +4788,26 @@
     "notAllowed": "You don't have permission to change this, so it is left out.",
     "nothingAllowed": "Nothing in this file is something you may change. Ask the person who manages permissions.",
     "percentHint": "A number from 0 to 100",
-    "sections": "{count, plural, one {# section} other {# sections}}"
+    "sections": "{count, plural, one {# section} other {# sections}}",
+    "stepWords": "Words",
+    "wordsTitle": "Words Restro doesn't know",
+    "didYouMean": "Did you mean {allergen}?",
+    "yesAllergen": "Yes, {allergen}",
+    "otherAllergen": "Another allergen…",
+    "leaveOut": "Leave it out",
+    "leftOut": "Left out",
+    "wordItems": "{count, plural, one {On # item} other {On # items}}",
+    "wordsLeft": "{count, plural, one {# word left to settle} other {# words left to settle}}",
+    "newTags": "New tags",
+    "newTagsHint": "These will be added to your list of tags.",
+    "tooManyNewTags": "The file would add {count} new tags. The most is 100 at a time. Check which column is “Labels and tags”.",
+    "tagArchived": "This tag is archived. Restore it in the Studio to use it.",
+    "newTagsNotAllowed": "You don't have permission to add tags, so these are left out.",
+    "dietaryNotAllowed": "You don't have permission to change dietary labels, so these are left out.",
+    "tagsNotAllowed": "You don't have permission to change an item's tags, so these are left out.",
+    "goesAway": "Goes away: {list}",
+    "undonePart": "Partly undone",
+    "sectionRowsHint": "Which section of the menu each row is about.",
+    "noSection": "No section is called that."
   }
 }

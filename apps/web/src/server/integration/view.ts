@@ -193,10 +193,22 @@ export interface OrderingPauseView {
   readonly recent: readonly ProbeLineView[]
 }
 
+/** The four permissions of the organisation's POS, one for each group of controls. */
+export interface IntegrationRights {
+  /** `pos.connect`: the systems, a new connection, its address and sign-in. */
+  readonly connect: boolean
+  /** `pos.edit`: the name, "Check again", the system's settings. */
+  readonly edit: boolean
+  /** `pos.remove`. */
+  readonly remove: boolean
+  /** `pos.sync_all`. */
+  readonly syncAll: boolean
+}
+
 /** Settings -> Integrations: the chosen systems and their instances. */
 export interface IntegrationsView {
-  /** The person may change things (organisation owner or admin). */
-  readonly canManage: boolean
+  /** Which controls the person is shown. */
+  readonly may: IntegrationRights
   /** The web has a usable sealing key; without one credentials cannot be saved. */
   readonly sealReady: boolean
   /** Every system we support, in the connectors folder's order. */
@@ -212,7 +224,10 @@ export type MenuSourceView = { readonly state: 'none' } | LinkedMenuSource
 
 export interface LinkedMenuSource {
   readonly state: 'linked'
+  /** The POS settings of this venue. */
   readonly canManage: boolean
+  /** "Sync now". */
+  readonly canSync: boolean
   /** The venue's time zone, for the last sync and its history. */
   readonly timeZone: string
   /** The connector's name for the system (`{source}`). */

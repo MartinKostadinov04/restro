@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { PERMISSION_LIST, type VenueKey } from '../access'
+import { newAttributeKey } from '../attributes'
 import { NODE_STATUSES, NODE_TYPES, type NodeType } from '../node-types'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
 import { fillColumnNeeds, itemFieldKeys, type MenuChange, needsOf, styleNeeds } from './needs'
@@ -229,6 +230,25 @@ describe('a new item or section', () => {
   })
 })
 
+describe('a venue’s own attribute (#1447)', () => {
+  const key = newAttributeKey()
+
+  it('asks on an item what its description asks, and is nobody’s anywhere else', () => {
+    expect(edit(field('item', key))).toEqual(['menu.item_text'])
+    for (const nodeType of ['menu', 'section', 'modifier_group', 'option'] as const) {
+      expect(edit(field(nodeType, key))).toBeNull()
+    }
+    expect(itemFieldKeys(key, MAIN)).toEqual(['menu.item_text'])
+    expect(itemFieldKeys(key, MAIN, 'en_US')).toEqual(['menu.item_translate'])
+  })
+
+  it('is left out of a copy, and no file fills it yet', () => {
+    for (const purpose of ['copy', 'fill', 'fill_undo'] as const) {
+      expect(needsOf(purpose, field('item', key, { isNew: purpose === 'copy' }), MAIN)).toBeNull()
+    }
+  })
+})
+
 describe('the bulk writers', () => {
   const OTHERS: readonly MenuChange[] = [
     { kind: 'add', nodeType: 'item' },
@@ -248,10 +268,13 @@ describe('the bulk writers', () => {
       ).map(({ nodeType, key }) => `${nodeType}.${key}`)
       expect(written.sort()).toEqual([
         'item.abv',
+        'item.allergens',
         'item.description',
+        'item.dietary',
         'item.image',
         'item.name',
         'item.portion',
+        'item.tags',
         'section.title',
       ])
       for (const key of written) {
@@ -286,16 +309,21 @@ describe('the bulk writers', () => {
   )
 
   it('a column asks what its field asks, and one that only finds its row asks nothing', () => {
-    expect(fillColumnNeeds('menu_name.en_US', MAIN)).toEqual([
-      'menu.fill_from_file',
-      'menu.item_translate',
-    ])
-    expect(fillColumnNeeds('section_name.bg_BG', MAIN)).toEqual([
+    const needsOfColumn = (column: string) =>
+      fillColumnNeeds(column, MAIN).flatMap(({ needs }) => needs)
+    expect(needsOfColumn('menu_name.en_US')).toEqual(['menu.fill_from_file', 'menu.item_translate'])
+    expect(needsOfColumn('section_name.bg_BG')).toEqual([
       'menu.fill_from_file',
       'menu.section_name',
     ])
-    expect(fillColumnNeeds('alt.en_US', MAIN)).toEqual(['menu.fill_from_file', 'menu.item_photo'])
-    expect(fillColumnNeeds('abv', MAIN)).toEqual(['menu.fill_from_file', 'menu.item_text'])
+    expect(needsOfColumn('alt.en_US')).toEqual(['menu.fill_from_file', 'menu.item_photo'])
+    expect(needsOfColumn('abv')).toEqual(['menu.fill_from_file', 'menu.item_text'])
+    expect(needsOfColumn('allergens')).toEqual(['menu.fill_from_file', 'menu.item_diet'])
+    // One column, two fields, each with a permission of its own.
+    expect(fillColumnNeeds('labels', MAIN)).toEqual([
+      { field: 'dietary', needs: ['menu.fill_from_file', 'menu.item_diet'] },
+      { field: 'tags', needs: ['menu.fill_from_file', 'menu.item_tags'] },
+    ])
     for (const column of ['code', 'section', 'name', 'price', 'for_sale', 'constructor']) {
       expect(fillColumnNeeds(column, MAIN)).toEqual([])
     }

@@ -123,7 +123,11 @@ describe('the try-it sheet and the guest page', () => {
       overlay,
     })
     const { sheet } = await inSheet([])
-    expect(within(sheet).getByText('No item guests can see has a tag or a diet.')).toBeTruthy()
+    expect(
+      within(sheet).getByText(
+        'No item guests can see has a tag or a diet to filter by in this language.',
+      ),
+    ).toBeTruthy()
   })
 
   it('offers to try again when the menu cannot be built', async () => {

@@ -126,7 +126,7 @@ export function AlertsPanel({ view, mark }: { view: AlertsView; mark: string | n
                 </div>
                 <Switch
                   checked={person.ticked}
-                  disabled={pending}
+                  disabled={pending || !view.canRecipients}
                   aria-label={person.name}
                   onCheckedChange={(on) => setTicked(person, on)}
                 />
@@ -215,23 +215,27 @@ function TelegramGroup({
           <p className="min-w-0 flex-1 basis-48 font-medium" data-testid="alerts-tg-linked">
             {t('al_tg_linked', { group })}
           </p>
-          <Button variant="outline" size="sm" disabled={pending} onClick={test}>
-            {t('al_tg_test')}
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label={t('al_tg')}>
-                <EllipsisIcon aria-hidden />
+          {view.canTelegram ? (
+            <>
+              <Button variant="outline" size="sm" disabled={pending} onClick={test}>
+                {t('al_tg_test')}
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setUnlinking(true)}>
-                {t('al_tg_unlink')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label={t('al_tg')}>
+                    <EllipsisIcon aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => setUnlinking(true)}>
+                    {t('al_tg_unlink')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          ) : null}
         </div>
-      ) : waiting !== null ? (
+      ) : !view.canTelegram ? null : waiting !== null ? (
         <div className="flex flex-wrap items-center gap-3" data-testid="alerts-tg-waiting">
           <p className="min-w-0 flex-1 basis-48 text-sm">{t('al_tg_wait')}</p>
           <Button variant="outline" size="sm" asChild>
@@ -376,11 +380,11 @@ function DoneFromTelegram({
                   </DropdownMenu>
                 ) : null}
               </>
-            ) : (
+            ) : view.canTelegram ? (
               <Button variant="outline" size="sm" disabled={pending} onClick={() => start(p)}>
                 {t('al_link')}
               </Button>
-            )}
+            ) : null}
           </li>
         ))}
       </ul>

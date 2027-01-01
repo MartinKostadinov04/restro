@@ -4,7 +4,6 @@ import { getTranslations } from 'next-intl/server'
 import { FormSection } from '@/components/ui/form-section'
 import { venueToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
-import { canManageIntegration } from '@/server/roles'
 
 import { VenueAddress } from './venue-address'
 import { VenueName } from './venue-name'
@@ -20,10 +19,11 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 /**
  * The venue's settings. The name (CF-18, D76) and the menu address (D84: the organisation's address
- * name as a fixed prefix, the venue's own as the field) can be changed by an owner or admin; the
+ * name as a fixed prefix, the venue's own as the field) can be changed by whoever holds
+ * `venue.name`; the
  * rest is read-only: editing it arrives with the composer (Stage 2).
  */
-export async function VenueSettings({ venue, role }: { venue: Venue; role: string }) {
+export async function VenueSettings({ venue, canRename }: { venue: Venue; canRename: boolean }) {
   const t = await getTranslations('workspace.settings')
   const organization = await organizationAddress(getPool(), await venueToShow(venue.id))
 
@@ -32,12 +32,7 @@ export async function VenueSettings({ venue, role }: { venue: Venue; role: strin
       <dl className="grid grid-cols-1 gap-4">
         <Row label={t('name')}>
           {/* A new key when the name changes elsewhere, so the field starts from the saved name. */}
-          <VenueName
-            key={venue.name}
-            venueId={venue.id}
-            name={venue.name}
-            canEdit={canManageIntegration(role)}
-          />
+          <VenueName key={venue.name} venueId={venue.id} name={venue.name} canEdit={canRename} />
         </Row>
         <Row label={t('address')}>
           <VenueAddress
@@ -45,7 +40,7 @@ export async function VenueSettings({ venue, role }: { venue: Venue; role: strin
             venueName={venue.name}
             slug={venue.slug}
             organizationSlug={organization?.slug ?? null}
-            canEdit={canManageIntegration(role)}
+            canEdit={canRename}
           />
         </Row>
         <Row label={t('timezone')}>{venue.timezone}</Row>

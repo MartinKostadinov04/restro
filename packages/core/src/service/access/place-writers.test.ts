@@ -1,5 +1,5 @@
-// Every writer of tables, areas, codes, menu routes, the floor, the menu list, tags, languages,
-// stored pictures, fill runs and publishing refuses a call without its permission, by itself and whoever calls it
+// Every writer of tables, areas, codes, menu routes, the floor, the menu list, tags, attributes,
+// languages, stored pictures, fill runs and publishing refuses a call without its permission, by itself and whoever calls it
 // (the permissions plan, §4): against Postgres as restro_app, generated cases for each writer. The
 // lists below must name each of them, so a new writer in these files fails here until it has a case.
 
@@ -18,6 +18,7 @@ import {
 import { seedAuthority, seedCan } from '../../access/seed-authority'
 import { type JobReason, systemAuthority } from '../../access/system-authority'
 import { apply } from '../../apply/apply'
+import { findOrCreateAttribute, moveAttribute, updateAttribute } from '../../apply/attributes'
 import { mapBarsyVenue, upsertBarsyVenues } from '../../apply/barsy-venues'
 import { claimStoredAssets, createAsset, setAssetVariants } from '../../apply/create-asset'
 import {
@@ -64,6 +65,7 @@ import {
 import {
   archiveTag,
   createTag,
+  findOrCreateTags,
   moveTag,
   restoreTag,
   setItemTags,
@@ -89,7 +91,7 @@ import {
 
 const FILES = [
   ...['tables', 'till-tables', 'pos-tables', 'menu-routes', 'floor', 'menus', 'menu-rows'],
-  ...['tags', 'languages', 'create-asset', 'enrichment-runs', 'publish'],
+  ...['tags', 'attributes', 'languages', 'create-asset', 'enrichment-runs', 'publish'],
 ]
 /** These have their own cases in `authority.test.ts`. */
 const ELSEWHERE = ['importMenu', 'writeEnrichment']
@@ -117,6 +119,8 @@ interface MenuRows {
   /** A tag with another after it, and an archived one. */
   readonly tagId: TagId
   readonly archivedTagId: TagId
+  /** An attribute with another after it. */
+  readonly attributeKey: string
   /** On `menuId`. */
   readonly itemId: NodeId
   /** An upload of that item, still open. */
@@ -219,6 +223,10 @@ const MENU_LIST: Readonly<Record<string, Asking<Authority<'edit'>, MenuRows>>> =
     'menu.tags_edit',
     (by, { venueId }) => createTag(world.app, by, { venueId, label: { bg_BG: 'Ново' } }),
   ],
+  findOrCreateTags: [
+    'menu.tags_edit',
+    (by, { venueId }) => findOrCreateTags(world.app, by, { venueId, names: ['От файл'] }),
+  ],
   updateTag: [
     'menu.tags_edit',
     (by, { venueId, tagId: id }) =>
@@ -235,6 +243,21 @@ const MENU_LIST: Readonly<Record<string, Asking<Authority<'edit'>, MenuRows>>> =
   restoreTag: [
     'menu.tags_edit',
     (by, { venueId, archivedTagId: id }) => restoreTag(world.app, by, { venueId, id }),
+  ],
+  findOrCreateAttribute: [
+    'menu.attributes_edit',
+    (by, { venueId }) =>
+      findOrCreateAttribute(world.app, by, { venueId, label: { bg_BG: 'Ново' }, guestsSee: true }),
+  ],
+  updateAttribute: [
+    'menu.attributes_edit',
+    (by, { venueId, attributeKey: key }) =>
+      updateAttribute(world.app, by, { venueId, key, guestsSee: false }),
+  ],
+  moveAttribute: [
+    'menu.attributes_edit',
+    (by, { venueId, attributeKey: key }) =>
+      moveAttribute(world.app, by, { venueId, key, position: 'end' }),
   ],
   changeVenueLanguages: [
     'venue.features',
@@ -320,7 +343,8 @@ const PUBLISHING: Readonly<Record<string, Asking<Authority<'edit'>, PublishRows>
 /** They make something new at the venue they name, or change the venue itself. */
 const NAMES_NO_ROW = [
   ...['createArea', 'issueAllTableTokens', 'setFloorSource'],
-  ...['createMenu', 'createTag', 'changeVenueLanguages'],
+  ...['createMenu', 'createTag', 'findOrCreateTags', 'findOrCreateAttribute'],
+  'changeVenueLanguages',
 ]
 
 /** A picture belongs to no venue: any one of these, at any venue, is enough. */
@@ -489,12 +513,20 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
       if (!made.ok) throw new Error(made.reason)
       return made.tag.id
     }
+    const attribute = async (label: string) => {
+      const input = { venueId, label: { bg_BG: label }, guestsSee: true }
+      const made = await findOrCreateAttribute(app, by, input)
+      if (!made.ok) throw new Error(made.reason)
+      return made.attribute.key
+    }
     const menuId = await menu(`Menu ${n}`)
     const binnedId = await menu(`Bin ${n}`)
     expect(await deleteMenu(app, by, { venueId, menuId: binnedId })).toMatchObject({ ok: true })
     const tagId = await tag(`Tag ${n}`)
     const archivedTagId = await tag(`Old ${n}`)
     await tag(`Last ${n}`)
+    const attributeKey = await attribute(`Attribute ${n}`)
+    await attribute(`Last attribute ${n}`)
     expect(await archiveTag(app, by, { venueId, id: archivedTagId })).toMatchObject({ ok: true })
 
     const [sectionId, itemId] = [newId('nd'), newId('nd')]
@@ -538,6 +570,7 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
       binnedId,
       tagId,
       archivedTagId,
+      attributeKey,
       itemId,
       runId: run.runId,
     }

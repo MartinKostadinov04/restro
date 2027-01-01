@@ -23,7 +23,11 @@ beforeEach(() => {
 
 const panel = (change: Partial<InstanceView> = {}, canManage = true, locale: 'en' | 'bg' = 'en') =>
   renderWithIntl(
-    <InstancePanel instance={instanceView(change)} canManage={canManage} sealReady />,
+    <InstancePanel
+      instance={instanceView(change)}
+      may={{ connect: canManage, edit: canManage, remove: canManage, syncAll: canManage }}
+      sealReady
+    />,
     { locale },
   )
 
@@ -87,7 +91,13 @@ describe('an instance panel', () => {
   })
 
   it('names a new instance that has no credentials yet and shows its form', () => {
-    renderWithIntl(<InstancePanel instance={newInstanceView()} canManage sealReady />)
+    renderWithIntl(
+      <InstancePanel
+        instance={newInstanceView()}
+        may={{ connect: true, edit: true, remove: true, syncAll: true }}
+        sealReady
+      />,
+    )
     expect(screen.getByTestId('connect-form')).toBeTruthy()
     expect(screen.getByTestId('instance-status').getAttribute('data-status')).toBe('new')
   })

@@ -32,9 +32,11 @@ export function sheetField(key: string, overrides: Partial<SheetField> = {}): Sh
 export function sheetData(
   overrides: Partial<Omit<ItemSheetData, 'fields'>> & {
     fields?: Readonly<Record<string, Partial<SheetField>>>
+    /** The fields of the venue's own attributes, after the fixed ones. */
+    attributeFields?: readonly SheetField[]
   } = {},
 ): ItemSheetData {
-  const { fields: fieldOverrides = {}, ...rest } = overrides
+  const { fields: fieldOverrides = {}, attributeFields = [], ...rest } = overrides
   return {
     itemId: 'nd_0123456789ABCDEFGHIJKL',
     venueId: 'vn_0123456789ABCDEFGHIJKL',
@@ -45,18 +47,23 @@ export function sheetData(
     revision: 3,
     defaultLocale: 'bg_BG',
     enabledLocales: ['bg_BG', 'en_US'],
+    shownLocales: ['bg_BG', 'en_US'],
     currency: 'EUR',
     timezone: 'Europe/Sofia',
     visible: true,
     sale: { soldOutTonight: false, offSale: null, canMark: true },
     nameFromTill: false,
     payFirstDefault: null,
+    attributes: [],
     issues: [],
     translations: [],
     image: null,
     ...rest,
-    fields: ITEM_DEFINITIONS.map((definition) =>
-      sheetField(definition.key, fieldOverrides[definition.key]),
-    ),
+    fields: [
+      ...ITEM_DEFINITIONS.map((definition) =>
+        sheetField(definition.key, fieldOverrides[definition.key]),
+      ),
+      ...attributeFields,
+    ],
   }
 }

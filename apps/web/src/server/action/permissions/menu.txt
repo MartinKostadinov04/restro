@@ -13,6 +13,7 @@ listImportSourcesAction | menu.menu_copy | src/server/menus-actions.ts
 loadFillListAction | menu.fill_from_file | src/server/fill/actions.ts
 loadItemHistoryAction | menu.see | src/server/item-sheet/actions.ts
 loadItemSheetAction | menu.see | src/server/item-sheet/actions.ts
+moveAttributeAction | menu.attributes_edit | src/composer/attribute-actions.ts
 moveItemsAction | menu.item_place | src/composer/actions.ts
 moveMenuAction | menu.menu_edit | src/server/menus-actions.ts
 moveSectionAction | menu.section_move | src/composer/actions.ts
@@ -47,4 +48,5 @@ storedFillPicturesAction | menu.fill_from_file | src/server/fill/actions.ts
 undoFillRunAction | menu.fill_from_file | src/server/fill/actions.ts
 undoItemSaveAction | menu.see | src/server/item-sheet/actions.ts
 undoSectionNamesAction | menu.section_name | src/composer/actions.ts
+updateAttributeAction | menu.attributes_edit | src/composer/attribute-actions.ts
 updateTagAction | menu.tags_edit | src/composer/tag-actions.ts

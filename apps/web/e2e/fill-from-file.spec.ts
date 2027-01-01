@@ -20,6 +20,7 @@ test.describe.configure({ mode: 'serial' })
 const OWNER_EMAIL = 'fill-owner@demo-club.test'
 const NEW_TARATOR = 'Студен таратор с орехи'
 const AS_BEFORE = 'Както си беше'
+const TRACES = 'може да съдържа следи от черупкови ядки'
 const TARATOR = 'nd_E2eFillTarator'.padEnd(25, '0')
 const LEMONADE = 'nd_E2eFillLemonade'.padEnd(25, '0')
 const CAKE = 'nd_E2eFillCake'.padEnd(25, '0')
@@ -270,10 +271,10 @@ test('fits a phone, the example above the lists', async ({ page }) => {
   await expectNoSidewaysScroll(page)
 
   const lines = [
-    'Напитка;Описание;Колич.',
-    `Лимонада;${'много'.repeat(60)};330 ml`,
-    'Дядова супа с много дълго име, което не се побира на един ред;x;1 чаша',
-    'Торта;Шоколадова;1 парче',
+    'Напитка;Описание;Колич.;Алергени',
+    `Лимонада;${'много'.repeat(60)};330 ml;`,
+    'Дядова супа с много дълго име, което не се побира на един ред;x;1 чаша;',
+    `Торта;Шоколадова;1 парче;${TRACES}`,
   ]
   const long = png(`${'snimka-s-mnogo-dalgo-ime-'.repeat(6)}torta.png`, 90)
   await addFiles(page, () => chooseFiles(page).click(), lines, [long])
@@ -284,6 +285,12 @@ test('fits a phone, the example above the lists', async ({ page }) => {
   const lists = await columns.boundingBox()
   expect(example?.y).toBeLessThan(lists?.y ?? 0)
 
+  // The longest words of allergens, on the narrowest phone.
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.getByRole('button', { name: 'Думи', exact: true }).click()
+  await expect(page.getByText(TRACES)).toBeVisible()
+  await expectNoSidewaysScroll(page)
+  await page.getByRole('button', { name: 'Да, Ядки' }).click()
   await page.getByRole('button', { name: 'Избери артикулите' }).click()
   await expect(page.getByRole('checkbox', { name: 'Лимонада' })).toBeVisible()
   await expectNoSidewaysScroll(page)
@@ -339,7 +346,8 @@ async function listOfMenu(page: Page) {
   return JSON.parse(list) as Record<'items' | 'sections', Record<string, string>[]>
 }
 
-// The next kinds of information add their columns here (#1444 and on).
+// Allergens, labels and tags with one unknown allergen and one new tag (#1444). The next kinds of
+// information add their columns here.
 test('the whole way: a list is filled in, saved, published, read by a guest and taken back', async ({
   page,
   browser,
@@ -358,7 +366,9 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
   // Filled in on the person's own computer, under their own headings; the sections on a second sheet.
   const filledIn = workbook(
     [
-      ['Напитка', 'Ново име', 'Име EN', 'Алкохол %', 'Цена'].map(text),
+      ['Напитка', 'Ново име', 'Име EN', 'Алкохол %', 'Цена', 'Алергени', 'Диети и тагове'].map(
+        text,
+      ),
       [
         nameOf(before.items, 'name', 'Сайдер'),
         text('Ябълков сайдер'),
@@ -366,8 +376,18 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
         num('0.048', OWN_PERCENT),
         // Somebody's own price: it changes nothing.
         text('0,01'),
+        text('сулфити, ядкки'),
+        text('Веган; Домашно'),
       ],
-      [nameOf(before.items, 'name', 'Айрян'), text(''), text('Ayran'), text('0'), text('')],
+      [
+        nameOf(before.items, 'name', 'Айрян'),
+        text(''),
+        text('Ayran'),
+        text('0'),
+        text(''),
+        text(''),
+        text(''),
+      ],
     ],
     [
       ['Секция', 'Секция EN'].map(text),
@@ -385,8 +405,17 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
   await expect(page.getByTestId('fill-section-columns')).toContainText('Име на секцията, английски')
   await expect(page.getByTestId('fill-section-rows')).toContainText('Кухня')
 
+  // One word of an allergen is unknown, and the way on is closed until the person settles it.
+  await page.getByRole('button', { name: 'Думи', exact: true }).click()
+  const goOn = page.getByRole('button', { name: 'Избери артикулите' })
+  await expect(goOn).toBeDisabled()
+  await expect(page.getByText('Остава 1 дума')).toBeVisible()
+  await expect(page.getByText('Домашно')).toBeVisible()
+  await expect(page.getByText('Имахте предвид Ядки?')).toBeVisible()
+  await page.getByRole('button', { name: 'Да, Ядки' }).click()
+
   // The cider's name would be replaced, so it waits for its tick.
-  await page.getByRole('button', { name: 'Избери артикулите' }).click()
+  await goOn.click()
   const cider = page.getByRole('checkbox', { name: 'Сайдер' })
   await expect(cider).not.toBeChecked()
   await cider.click()
@@ -421,6 +450,11 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
     await guest.goto(`${path}?lang=bg`)
     await expect(card('Ябълков сайдер')).toContainText('4,8')
     await expect(card('Ябълков сайдер')).toContainText(/8,00\s?€/)
+    await expect(card('Ябълков сайдер')).toContainText('Веган')
+    await expect(card('Ябълков сайдер')).toContainText('Домашно')
+    await expect(
+      card('Ябълков сайдер').getByRole('button', { name: 'Алергени: Ядки, Сулфити' }),
+    ).toBeVisible()
     await expect(section('Кухня')).toBeVisible()
 
     await guest.goto(`${path}?lang=en`)

@@ -33,6 +33,7 @@ import {
   createTable,
   deleteMenu,
   deleteTable,
+  findOrCreateAttribute,
   issueAllTableTokens,
   listVenueTables,
   publishMenu,
@@ -96,7 +97,7 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     scope: 'master',
     value,
   })
-  async function change(ops: unknown[]) {
+  async function change(ops: unknown[], authority = seedAuthority(world.tenantId)) {
     const result = await apply(
       world.pool,
       world.tenantId,
@@ -108,9 +109,26 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
         observedAt: new Date().toISOString(),
         ops,
       } as ChangeSet,
-      seedAuthority(world.tenantId),
+      authority,
     )
     expect(result.rejected).toEqual([])
+  }
+  /** An attribute of a venue (#1447), with a value on the item both venues place. */
+  async function describeSharedItem(venueId: string, name: string) {
+    const authority = seedAuthority(world.tenantId, 'edit', { venueId })
+    const made = await findOrCreateAttribute(world.pool, authority, {
+      venueId,
+      label: { bg_BG: name },
+      guestsSee: false,
+    })
+    if (!made.ok) throw new Error(made.reason)
+    await change([manual(sharedItem, made.attribute.key, { bg_BG: name })], authority)
+    await world.query(
+      `insert into restro.option_headings (tenant_id, venue_id, words, label)
+       values ($1, $2, 'Gin', '{}'::jsonb)`,
+      [world.tenantId, venueId],
+    )
+    return made.attribute.key
   }
   /** A section with `items` in `menuId`, `create` made here (name, price); returns the section. */
   async function fill(menuId: string, items: NodeId[], create: NodeId[]) {
@@ -233,6 +251,8 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     const secondMenu = (await prepareMenu(world.pool, world.tenantId, second)).id
     await fill(world.menuId, [sharedItem, ownItem], [sharedItem, ownItem])
     await fill(secondMenu, [sharedItem], [])
+    const itsAttribute = await describeSharedItem(world.venueId, 'Доставчик')
+    const secondAttribute = await describeSharedItem(second, 'Регион')
     await upsertPlaces(
       world.pool,
       seedAuthority(world.tenantId),
@@ -301,6 +321,16 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     expect(await countOf('nodes', 'id = $1', [ownItem])).toBe(0)
     expect(await countOf('nodes', 'id = $1', [sharedItem])).toBe(1)
     expect(await countOf('placements', 'item_id = $1', [sharedItem])).toBe(1)
+    // What it wrote under its own attributes goes too, and the second venue's stays.
+    for (const [venueId, key, left] of [
+      [world.venueId, itsAttribute, 0],
+      [second, secondAttribute, 1],
+    ] as const) {
+      expect(await countOf('attributes', 'venue_id = $1', [venueId])).toBe(left)
+      expect(await countOf('option_headings', 'venue_id = $1', [venueId])).toBe(left)
+      expect(await countOf('field_values', 'field_key = $1', [key])).toBe(left)
+      expect(await countOf('events', 'field_key = $1', [key])).toBe(left)
+    }
     expect(await countOf('tables', 'venue_id = $1', [world.venueId])).toBe(0)
     expect(
       await countOf('places', 'integration_id = $1 and bid = $2 and table_id is null', [

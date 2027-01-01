@@ -49,8 +49,11 @@ function mapLink(lat: number, lng: number): string {
 export function OrderingPanel({
   view,
   guests,
+  guestsEditable = false,
 }: {
   view: OrderingView
+  /** The person may change the "For guests" card. */
+  guestsEditable?: boolean
   /** The "For guests" card (#462), drawn under the lede: Ordering's own switches come first. */
   guests?: ReactNode
 }) {
@@ -149,7 +152,8 @@ export function OrderingPanel({
         <h2 className="text-xl font-semibold tracking-tight">{t('st_ordering')}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{t('st_ordering_lede')}</p>
       </div>
-      {can ? null : <ReadOnlyLine />}
+      {/* Only where the person can change nothing on this screen. */}
+      {can || view.canEditLegal || guestsEditable ? null : <ReadOnlyLine />}
       {view.orderingOn && !view.privacyNotice ? (
         <PrivacyLine state="ordering" href={privacyLink} testId="ord-privacy-ordering" />
       ) : null}

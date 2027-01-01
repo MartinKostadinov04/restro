@@ -11,6 +11,7 @@ vi.mock('../../server/reveal', () => ({
   revealConfig: () => ({ url: 'http://worker', token: 't' }),
 }))
 vi.mock('../../server/settings/scope', () => ({
+  refusedSettings: () => ({ ok: false, error: 'invalid' }),
   inSettingsScope: async (
     _venue: string,
     work: (scope: Record<string, unknown>) => Promise<unknown>,
@@ -35,10 +36,26 @@ vi.mock('next/navigation', () => ({
   },
 }))
 
+// The door is not under test here: who may press is the access record's and the attacks' job.
+vi.mock('../../server/action', () => ({
+  action:
+    (
+      spec: {
+        input: { safeParse: (input: unknown) => { success: boolean; data?: unknown } }
+        refused: (why: string[]) => unknown
+      },
+      work: (allowed: { input: unknown }) => unknown,
+    ) =>
+    async (input: unknown) => {
+      const parsed = spec.input.safeParse(input)
+      return parsed.success ? work({ input: parsed.data }) : spec.refused(['invalid'])
+    },
+}))
+
 import { finishSimPayFormAction } from './onboarding-actions'
 
 const INVALID = { ok: false, error: 'invalid' }
-const done = (data: FormData) => finishSimPayFormAction(null, data)
+const done = (data: FormData) => finishSimPayFormAction(data)
 
 const VENUE = 'vn_abcdefghij0123456789AB'
 const RETURN = `https://restro.test/venues/${VENUE}/ordering/settings?section=paying&connection=return`

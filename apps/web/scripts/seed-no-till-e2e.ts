@@ -57,6 +57,8 @@ const TENANT_TABLES = [
   'snapshots',
   'job_runs',
   'tags',
+  'attributes',
+  'option_headings',
   'events',
   'placement_removals',
   'placements',

@@ -19,7 +19,7 @@ What a guest can do in a menu. The `template-design` skill reads this file first
 ### Read an item
 - **Shell key:** none (the `item.*` slots)
 - **Status:** supported
-- **Drawn means:** name, price, description (cut only with a way to read the rest), photo, portion, dietary labels, tags, badges, extra fields and the choices an item offers; a tag comes only with a name in the language the guest reads (D220: the shell leaves the others out); an empty optional slot collapses; the dish page opens at `#item-<id>`, from a control marked `item.open` (a template without a dish page draws none).
+- **Drawn means:** name, price, description (cut only with a way to read the rest), photo, portion, dietary labels, tags, badges, extra fields and the choices an item offers; a tag comes only with a name in the language the guest reads (D220: the shell leaves the others out); the extra fields are the fixed ones (such as abv) and then the venue's own attributes in the venue's order, and an attribute comes only with its name and its text in the language the guest reads (#1447: the shell leaves the others out); an empty optional slot collapses; the dish page opens at `#item-<id>`, from a control marked `item.open` (a template without a dish page draws none).
 - **Where:** §7.2, §7.3, §5.2 R7 to R10 and R12, §9.5; D69, D220
 
 ### See only what can be had

@@ -2,6 +2,8 @@
 // server share it. The browser turns a CSV or JSON file into these rows; the server accepts only
 // them. Runs in the browser too: nothing here may import server code.
 import {
+  ALLERGENS,
+  type Allergen,
   type FillColumnKey,
   type FillFinderKey,
   type FillTextKind,
@@ -23,6 +25,10 @@ export const FILL_LIMITS = {
   descriptionLength: 5000,
   /** The most characters of an alternative text, as the Media tab takes. */
   altLength: 300,
+  /** The most characters of a cell of allergens, or of labels and tags. */
+  wordsLength: 2000,
+  /** The most tags one file adds to the venue's. `fill.tooManyNewTags` says the number. */
+  newTags: 100,
   previewRows: 100,
   /** The most items one batch of Save writes. */
   saveRows: 25,
@@ -59,6 +65,31 @@ export const FillRowSchema = Cells.transform(
       Object.entries(cells).filter(([, text]) => text !== undefined && text.trim() !== ''),
     ),
 )
+
+/** What a person said words of a cell of allergens mean; no allergens = the words are left out. */
+export interface FillSettled {
+  readonly words: string
+  readonly allergens: readonly Allergen[]
+}
+
+/** The answers that go with a row: one for each word of its allergens Restro doesn't know. */
+export const FillSettledSchema = z
+  .array(
+    z.strictObject({
+      words: z.string().max(FILL_LIMITS.wordsLength + 1),
+      allergens: z.array(z.enum(ALLERGENS)).max(ALLERGENS.length),
+    }),
+  )
+  .max(FILL_LIMITS.wordsLength)
+
+/** A tag of the venue, with its names in every language. */
+export interface FillTag {
+  readonly id: string
+  /** What the Studio calls it: its name in the venue's main language, else one it has. */
+  readonly name: string
+  readonly names: readonly string[]
+  readonly archived: boolean
+}
 
 /**
  * One item as the list prints it: a row that, given back untouched, changes nothing. No `section`
@@ -103,4 +134,6 @@ export interface FillList {
   readonly languages: readonly Locale[]
   readonly items: readonly FillListItem[]
   readonly sections: readonly FillListSection[]
+  /** The venue's tags, the archived ones too: what the words of a file are compared with. */
+  readonly tags: readonly FillTag[]
 }

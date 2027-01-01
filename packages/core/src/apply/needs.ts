@@ -7,6 +7,7 @@
 // until it has a line here, and `needs.test.ts` goes through every one there is.
 
 import type { OrgKey, Purpose, VenueKey } from '../access'
+import { isAttributeKey } from '../attributes'
 import type { Layer } from '../change-set'
 import { fillKindOf, isFilled } from '../fill-kinds'
 import type { Locale } from '../locales'
@@ -116,6 +117,9 @@ const FIELDS: Readonly<Partial<Record<NodeType, Readonly<Record<string, KeysOfFi
   },
 }
 
+/** A value under one of the venue's own attributes asks what the item's description does (#1447). */
+const ATTRIBUTE: KeysOfField = text('menu.item_text')
+
 /** The words a new item or section comes with: adding it already says it may have them. */
 const COMES_WITH: Readonly<Partial<Record<NodeType, string>>> = { item: 'name', section: 'title' }
 
@@ -168,7 +172,10 @@ function editNeeds(change: MenuChange, main: Locale): readonly VenueKey[] | null
     }
     case 'field': {
       const fields = ownEntry(FIELDS, change.nodeType)
-      const keysOf = fields && ownEntry(fields, change.fieldKey)
+      const keysOf =
+        change.nodeType === 'item' && isAttributeKey(change.fieldKey)
+          ? ATTRIBUTE
+          : fields && ownEntry(fields, change.fieldKey)
       if (keysOf === undefined) return null
       const keys = keysOf(change, main)
       const comesWith = change.isNew && ownEntry(COMES_WITH, change.nodeType) === change.fieldKey
@@ -207,18 +214,21 @@ const typed = (nodeType: NodeType, fieldKey: string, locale: Locale): MenuChange
 })
 
 /**
- * What a column of a file asks, by Restro's own key of it, at a venue whose main language is
- * `main`: every one of them. Empty for a column that only finds its row, or that is none of ours.
+ * The fields a column of a file fills in, by Restro's own key of it, and what each asks at a venue
+ * whose main language is `main`: every one of its permissions. Empty for a column that only finds
+ * its row, or that is none of ours.
  */
-export function fillColumnNeeds(column: string, main: Locale): readonly VenueKey[] {
+export function fillColumnNeeds(
+  column: string,
+  main: Locale,
+): readonly { readonly field: string; readonly needs: readonly VenueKey[] }[] {
   const found = fillKindOf(column)
   if (found === undefined) return []
   const { kind, locale = main } = found
-  return [
-    ...new Set(
-      kind.fields.flatMap((field) => fillNeeds(typed(kind.of, field, locale), main) ?? []),
-    ),
-  ]
+  return kind.fields.flatMap((field) => {
+    const needs = fillNeeds(typed(kind.of, field, locale), main)
+    return needs === null ? [] : [{ field, needs }]
+  })
 }
 
 /** The permissions that use pictures: a picture belongs to no venue, so one at any venue is enough. */
@@ -230,8 +240,9 @@ export const PICTURE_KEYS = [
   'menu.fill_from_file',
 ] as const
 
-/** The fields a copy leaves out: a venue's own vocabulary (tags are per venue, D60). */
-export const NOT_COPIED_FIELDS: ReadonlySet<string> = new Set(['tags'])
+/** True for a field a copy leaves out: a venue's own vocabulary, its tags (D60) and attributes. */
+export const isNotCopied = (fieldKey: string): boolean =>
+  fieldKey === 'tags' || isAttributeKey(fieldKey)
 
 /**
  * A file fills in only what the list of kinds has (`fill-kinds.ts`), and each value asks what it asks
@@ -255,7 +266,7 @@ function copyNeeds(change: MenuChange): readonly VenueKey[] | null {
     (change.kind === 'field' &&
       change.isNew &&
       change.layer === 'manual' &&
-      !NOT_COPIED_FIELDS.has(change.fieldKey))
+      !isNotCopied(change.fieldKey))
   return copied ? ['menu.menu_copy'] : null
 }
 

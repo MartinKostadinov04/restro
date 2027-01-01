@@ -36,13 +36,16 @@ export function Undo({
   const names = named(state?.left).map(([, name]) => name)
   const notAllowed = named(state?.notAllowed)
   const { restored = 0, restoredSections = 0 } = state ?? {}
+  const stays = (state?.left.size ?? 0) + (state?.notAllowed.size ?? 0) > 0
   // The sections after the items, or alone when no item came back.
-  const done = [
+  const all = [
     ...(restored > 0 || restoredSections === 0 ? [t('undone', { count: restored })] : []),
     ...(restoredSections > 0
       ? [`${t('uploadUndone')} · ${t('sections', { count: restoredSections })}`]
       : []),
   ].join(' ')
+  // Numbers would promise too much: an item that came back may have kept something of the upload.
+  const done = stays && restored + restoredSections > 0 ? t('undonePart') : all
 
   return (
     <div className="flex flex-col items-start gap-2" data-testid="fill-undo">

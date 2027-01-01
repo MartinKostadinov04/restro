@@ -120,7 +120,7 @@ export function PayingPanel({
     run(() => finishConnectionAction({ venueId }), {
       words,
       onOk: (answer) => {
-        const ready = answer.ok && answer.ready
+        const ready = answer.ok && 'ready' in answer && answer.ready === true
         toast.success(ready ? t('pa_back_ok', provider) : t('pa_back_more', provider))
         router.replace(payingPath)
         router.refresh()
@@ -227,7 +227,8 @@ export function PayingPanel({
           <p className="mt-1 text-sm text-muted-foreground">{t('pa_lede', provider)}</p>
         ) : null}
       </div>
-      {can ? null : (
+      {/* Only where the person can change nothing on this screen. */}
+      {can || view.canMinimum || view.canLegal || view.canPayFirst ? null : (
         <p className="text-sm text-muted-foreground" data-testid="paying-readonly">
           {t('pa_readonly')}
         </p>
@@ -480,7 +481,7 @@ export function PayingPanel({
                       })
                     : money(view.minCardMinor, view.currency)}
                 </span>
-                {can ? (
+                {view.canMinimum ? (
                   <Button
                     variant="ghost"
                     size="icon"
@@ -508,7 +509,7 @@ export function PayingPanel({
             </p>
           ) : null}
           <p className="text-sm text-muted-foreground">{t('pa_min_d')}</p>
-          {can && view.minCardMinor !== null && !editingMin ? (
+          {view.canMinimum && view.minCardMinor !== null && !editingMin ? (
             <div>
               <Button
                 className={WRAPS_FORM}
@@ -540,7 +541,7 @@ export function PayingPanel({
         place="paying"
         venueId={view.venueId}
         legal={view.legal}
-        canEdit={view.canConnect}
+        canEdit={view.canLegal}
         runner={runner}
       />
 

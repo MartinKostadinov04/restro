@@ -15,6 +15,8 @@ export async function AlertsSection({
   venue,
   email,
   canUnlinkPerson,
+  canRecipients,
+  canTelegram,
   viewer,
 }: {
   /** The page guard's facts about the person, for the screen's mark (#1203). */
@@ -23,13 +25,21 @@ export async function AlertsSection({
   venue: Venue
   email: string
   canUnlinkPerson: boolean
+  canRecipients: boolean
+  canTelegram: boolean
 }) {
   const can = await venueToShow(venue.id)
   // Before the read, so a change that lands between the two is asked about again.
   const mark = await drawnMark({ tenantId, venue, screen: 'alerts', viewer })
-  const view = await loadAlertsView({ tenantId, can, venue, email, canUnlinkPerson }).catch(
-    () => null,
-  )
+  const view = await loadAlertsView({
+    tenantId,
+    can,
+    venue,
+    email,
+    canUnlinkPerson,
+    canRecipients,
+    canTelegram,
+  }).catch(() => null)
   if (view === null) return <SectionFailed what="alerts" />
   return <AlertsPanel view={view} mark={mark} />
 }

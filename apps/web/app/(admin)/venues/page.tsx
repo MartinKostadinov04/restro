@@ -16,8 +16,8 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { venueListFor } from '@/server/opening-venue'
-import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
+import { organizationKeysShown, venueKeysShown } from '@/server/settings/rights'
 import { tabletOfSignIn } from '@/server/staff/facts'
 import { staffLanding } from '@/server/tonight/landing'
 import { venuePersonOf } from '@/server/venue-viewer'
@@ -44,8 +44,13 @@ export default async function VenuesPage() {
   }
   const { cards: venues, empty } = await venueListFor(person)
   const t = await getTranslations('venues')
-  // Owners and admins add and unpublish venues (the actions check the role again).
-  const canCreate = canManageIntegration(organization.role)
+  // Each button for its own permission (the actions ask it again).
+  const canCreate = (await organizationKeysShown(['venues.create'])).length > 0
+  const offline = new Set<string>()
+  for (const venue of venues) {
+    const held = await venueKeysShown(venue.id, ['venue.offline'])
+    if (held.length > 0) offline.add(venue.id)
+  }
   // Whoever opens no venue of an organisation that has some is told why (#1305): their roles open
   // nothing, or they have none.
   const nothing =
@@ -105,7 +110,7 @@ export default async function VenuesPage() {
           <ul className="grid grid-cols-1 gap-x-6 gap-y-8 md:grid-cols-2 xl:grid-cols-3">
             {venues.map((venue) => (
               <li key={venue.id}>
-                <VenueCard venue={venue} canManage={canCreate} />
+                <VenueCard venue={venue} canManage={offline.has(venue.id)} />
               </li>
             ))}
           </ul>

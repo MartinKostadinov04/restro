@@ -36,6 +36,7 @@ import { and, desc, eq, getTableColumns, inArray, isNotNull, isNull, lt, sql } f
 import { z } from 'zod'
 import type { Authority, Can } from '../access'
 import { parseAssetVariants } from '../asset-variants'
+import { venueTemplate } from '../attributes'
 import type { DesignValues } from '../design/contract'
 import { designThemeOf, hasInvalidDesign, readDesign } from '../design/record'
 import { mergeDocumentParts } from '../document/merge'
@@ -54,17 +55,19 @@ import {
   buildSnapshot,
   DEFAULT_THEME,
   type SnapshotAssetInput,
+  withoutAttributes,
 } from '../snapshot/build'
 import { parseSnapshot, SnapshotError, type SnapshotProblem } from '../snapshot/errors'
 import {
   assertSnapshotSafe,
+  attributeTexts,
   collectForbiddenValues,
   lookPublicStrings,
 } from '../snapshot/leak-guard'
 import { buildLiveOverlay } from '../snapshot/overlay'
 import type { LiveOverlay, MenuSnapshot, SnapshotTheme } from '../snapshot/schema'
 import { absenceHold } from '../sync/absence-hold'
-import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
+import type { Template } from '../template'
 import {
   fontFamilyOf,
   type GuestFeatures,
@@ -74,6 +77,7 @@ import {
   themeRolesOf,
   type VenueTheme,
 } from '../theme'
+import { readAttributes } from './attribute-rows'
 import { readMenuDocument } from './load-document'
 import { placeOf, requireAt, requireJob } from './place-check'
 import { type DraftProof, type PublishStateProof, placeOfPublishing } from './publish-proof'
@@ -253,7 +257,7 @@ export interface PublishResult {
 export interface RollbackResult {
   /** `rolled_back`: the pointer moved; `unchanged`: the target was already current. */
   readonly status: 'rolled_back' | 'unchanged'
-  /** The snapshot now current (the target). */
+  /** The snapshot now current: the target, or the copy of it that guests may still see (#1447). */
   readonly snapshot: SnapshotWithBody
   readonly previous: SnapshotWithBody
   /** The row that records the rollback (null when nothing changed). */
@@ -460,9 +464,6 @@ function snapshotThemeOf(
   }
 }
 
-/** The template a menu is resolved with. Only `venue-menu@1` exists so far. */
-const TEMPLATE = VENUE_MENU_TEMPLATE
-
 interface Prepared {
   readonly snapshot: MenuSnapshot
   readonly resolved: ResolvedMenu
@@ -472,6 +473,8 @@ interface Prepared {
 
 /** A menu loaded and resolved for one venue at one moment. */
 interface Resolution {
+  /** The fields every venue has and the attributes of this one (#1447). */
+  readonly template: Template
   readonly doc: Awaited<ReturnType<typeof readMenuDocument>>
   /** Resolved with the venue edition only: what a snapshot is built from. */
   readonly resolved: ResolvedMenu
@@ -525,6 +528,7 @@ async function resolveForVenue(
     throw new PublishError('venue_archived', venueRefusalText(venueId, 'venue_archived'))
   }
   const doc = await readMenuDocument(tx, menuId)
+  const template = venueTemplate(await readAttributes(tx, venueId))
   // The venue's look (D129): one design for every menu of the venue, Basic until it saves one.
   const { design } = readDesign(venue.settings)
 
@@ -541,13 +545,14 @@ async function resolveForVenue(
   const nowIso = isoInTimeZone(now, venue.timezone)
 
   const resolveWith = (edition: readonly string[], document: MenuDocument = doc) =>
-    resolve(TEMPLATE, document, {
+    resolve(template, document, {
       venueScope: `venue:${venueId}`,
       edition,
       locales,
       now: nowIso,
     })
   return {
+    template,
     doc,
     resolved: resolveWith(snapshotEditions(venueId)),
     resolveTonight: () => resolveWith(liveEditions(venueId, day)),
@@ -608,6 +613,7 @@ async function prepareSnapshot(
 ): Promise<Prepared> {
   const { menuId, venueId } = scope
   const {
+    template,
     doc,
     resolved,
     resolveTonight,
@@ -638,7 +644,7 @@ async function prepareSnapshot(
 
   // Images: the stored assets the document's public image fields name.
   const imageKeys = new Set<string>()
-  for (const [type, spec] of Object.entries(TEMPLATE.nodeTypes)) {
+  for (const [type, spec] of Object.entries(template.nodeTypes)) {
     for (const def of spec?.fields ?? []) {
       if (def.type === 'image' && def.visibility === 'public') imageKeys.add(`${type}:${def.key}`)
     }
@@ -693,7 +699,7 @@ async function prepareSnapshot(
   // The venue's non-archived tags, in order (D60); items carry only ids that are in it.
   const tagVocabulary = await loadTagVocabulary(tx, venueId)
   const built = buildSnapshot(resolved, {
-    template: TEMPLATE,
+    template,
     snapshotId,
     version,
     publishedAt: nowIso,
@@ -711,17 +717,24 @@ async function prepareSnapshot(
     venueName,
   })
   const forbidden = collectForbiddenValues({
-    template: TEMPLATE,
+    template,
     doc,
     externalIds,
     backendOnly,
-    publicStrings: lookPublicStrings(theme),
+    // A tag's name is public too: a staff-only attribute that says the same must not stop the menu.
+    publicStrings: [
+      ...lookPublicStrings(theme),
+      ...Object.values(tagVocabulary).flatMap(({ label }) => Object.values(label)),
+    ],
   })
   let snapshot: MenuSnapshot
   try {
     // The heading is public by design (D92): the guard skips its place and nothing else, so an
     // internal value that reads like the header name is still refused anywhere else.
-    snapshot = assertSnapshotSafe(built, forbidden, { exempt: [['menu', 'title']] })
+    snapshot = assertSnapshotSafe(built, forbidden, {
+      exempt: [['menu', 'title']],
+      attributes: attributeTexts({ template, doc, backendOnly }),
+    })
   } catch (error) {
     if (!(error instanceof SnapshotError)) throw error
     throw new PublishError('unsafe_snapshot', `the snapshot was refused: ${error.message}`, {
@@ -922,6 +935,10 @@ export async function requestPublish(
  * the restored snapshot, so a rollback lasts until the document's content is published again. So
  * that no sync does that by itself, automatic publishing is paused in the same transaction: the two
  * are saved together or not at all. `publish.back` covers both.
+ *
+ * An older file may hold an attribute only staff see now (#1447). Guests never get that file back:
+ * a version of its own is published first, the older one without those attributes, and the pointer
+ * goes to it. A file once made is never changed, and the older version stays in the history.
  */
 export async function rollbackTo(
   pool: DbPool,
@@ -948,10 +965,31 @@ export async function rollbackTo(
       )
     }
     const previous = withBody(current)
-    const restored = withBody(target)
+    const older = withBody(target)
     if (target.id === current.id) {
-      return { status: 'unchanged', snapshot: restored, previous, record: null }
+      return { status: 'unchanged', snapshot: older, previous, record: null }
     }
+    const version = await nextVersion(tx, menuId, venueId)
+    const served = older.body && withoutAttributes(older.body, await seenAttributes(tx, venueId))
+    const asItWas = served === null || served === older.body
+    if (!asItWas && served.snapshot.hash === previous.hash) {
+      return { status: 'unchanged', snapshot: previous, previous, record: null }
+    }
+    const restored = asItWas
+      ? older
+      : await insertPublished(
+          tx,
+          tenantId,
+          {
+            ...served,
+            snapshot: {
+              ...served.snapshot,
+              ...{ id: newId('sn'), version, published_at: now.toISOString() },
+            },
+          },
+          actor,
+          now,
+        )
     const [record] = await tx
       .insert(snapshots)
       .values({
@@ -959,22 +997,49 @@ export async function rollbackTo(
         tenantId,
         menuId,
         venueId,
-        version: await nextVersion(tx, menuId, venueId),
-        hash: target.hash,
+        version: asItWas ? version : version + 1,
+        hash: restored.hash,
         body: null,
         status: 'published',
         reason: 'rollback',
         actor,
-        restoresSnapshotId: target.id,
+        restoresSnapshotId: restored.id,
         publishedAt: now,
       })
       .returning()
     if (record === undefined) throw new Error('the rollback was not recorded')
-    await movePointer(tx, tenantId, menuId, venueId, target.id)
+    await movePointer(tx, tenantId, menuId, venueId, restored.id)
     if (restored.body !== null) await recordFirstPublished(tx, tenantId, restored.body, now)
     await pauseAfterReturnIn(tx, back, venueId)
     return { status: 'rolled_back', snapshot: restored, previous, record: recordOf(record) }
   })
+}
+
+/** Which of the venue's attributes guests may see now, by their stored keys. */
+async function seenAttributes(tx: ReadTx, venueId: string): Promise<(key: string) => boolean> {
+  const seen = new Set<string>()
+  for (const { key, guestsSee } of await readAttributes(tx, venueId)) if (guestsSee) seen.add(key)
+  return (key) => seen.has(key)
+}
+
+/** Writes a file a person published as a version of its own; the pointer is the caller's. */
+async function insertPublished(
+  tx: WriteTx,
+  tenantId: string,
+  snapshot: MenuSnapshot,
+  actor: string,
+  now: Date,
+): Promise<SnapshotWithBody> {
+  const [row] = await tx
+    .insert(snapshots)
+    .values({
+      ...rowValues(tenantId, snapshot, 'manual', actor),
+      status: 'published',
+      publishedAt: now,
+    })
+    .returning()
+  if (row === undefined) throw new Error('the snapshot was not written')
+  return withBody(row)
 }
 
 /** Turns down a held snapshot: it stays in the history as `rejected`; the pointer never moves. */

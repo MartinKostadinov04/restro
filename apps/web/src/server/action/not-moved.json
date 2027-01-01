@@ -1,35 +1,4 @@
 {
-  "src/connectors/sim-pay/onboarding-actions.ts": ["finishSimPayFormAction"],
-  "src/server/integration/actions.ts": [
-    "saveSystemsAction",
-    "addInstanceAction",
-    "saveConnectionAction",
-    "renameInstanceAction",
-    "removeInstanceAction",
-    "checkConnectionAction",
-    "saveInstanceSettingsAction",
-    "syncAllAction",
-    "saveVenueSourceAction",
-    "syncNowAction"
-  ],
-  "src/server/settings/alerts-actions.ts": [
-    "setRecipientsAction",
-    "unlinkGroupAction",
-    "unlinkPersonAction",
-    "linkGroupAction",
-    "linkPersonAction",
-    "testTelegramAction"
-  ],
-  "src/server/settings/modules-actions.ts": ["switchModuleAction"],
-  "src/server/settings/ordering-actions.ts": ["saveOrderingAction"],
-  "src/server/settings/paying-actions.ts": [
-    "startConnectionAction",
-    "finishConnectionAction",
-    "disconnectPayingAction",
-    "tickPayingCheckAction",
-    "savePayingAction",
-    "savePayFirstAction"
-  ],
   "src/server/settings/staff-actions.ts": ["markSharedDeviceAction"],
   "src/server/tonight/actions.ts": [
     "openTableAction",
@@ -72,16 +41,6 @@
     "nightPaymentsAction",
     "paymentEvidenceAction",
     "paymentDetailAction"
-  ],
-  "src/server/venues-actions.ts": [
-    "createVenueAction",
-    "loadNewVenueSourcesAction",
-    "renameVenueSlugAction",
-    "renameVenueAction",
-    "deleteVenueAction",
-    "restoreVenueAction",
-    "unpublishVenueAction",
-    "purgeVenueAction"
   ],
   "app/api/assets/file/[...key]/route.ts": ["GET /api/assets/file/[...key]"],
   "app/api/assets/route.ts": ["POST /api/assets"],

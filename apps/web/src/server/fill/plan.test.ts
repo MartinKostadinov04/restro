@@ -41,7 +41,14 @@ const item = (
   linkedToTill = true,
   nodeType: FillNodeType = 'item',
 ): FillItem => ({ nodeType, linkedToTill, layers })
-const OPTIONS: FillOptions = { languages: ['bg_BG', 'en_US'], replace: false, asset: null }
+const OPTIONS: FillOptions = {
+  languages: ['bg_BG', 'en_US'],
+  replace: false,
+  asset: null,
+  tags: [],
+  settled: [],
+  may: () => true,
+}
 const plan = (on: FillItem, row: FillRow, options: Partial<FillOptions> = {}) =>
   planFill(on, row, { ...OPTIONS, ...options })
 const manual = (value: unknown): PlannedWrite => ({ kind: 'set', layer: 'manual', value })
@@ -541,6 +548,9 @@ describe('whatever the item and the row hold', () => {
       languages: fc.constantFrom(['bg_BG'], ['bg_BG', 'en_US', 'de_DE'] as const),
       replace,
       asset: fc.constantFrom(null, 'pending' as const, ASSET, OTHER_ASSET),
+      tags: fc.constant(OPTIONS.tags),
+      settled: fc.constant(OPTIONS.settled),
+      may: fc.constant(OPTIONS.may),
     })
   const definitionOf = (key: string): FieldDefinition => {
     const found = findField(VENUE_MENU_TEMPLATE, 'item', key)
@@ -697,5 +707,180 @@ describe('whatever the item and the row hold', () => {
       }),
       { numRuns: 500 },
     )
+  })
+})
+
+describe('allergens', () => {
+  const codes = (...words: string[]) => words.map((word) => ({ of: 'allergens', word }))
+  const answer = (row: FillRow, on: FillItem, options: Partial<FillOptions> = {}) =>
+    plan(on, row, options).cells[0]
+
+  it('fill an item that has none; one that would lose some waits, and names them', () => {
+    expect(plan(item(), { allergens: 'Мляко; eggs' })).toEqual({
+      cells: [
+        {
+          cell: 'allergens',
+          answer: 'new',
+          now: null,
+          after: null,
+          list: { now: [], after: codes('eggs', 'milk'), goes: [] },
+        },
+      ],
+      fields: [{ fieldKey: 'allergens', writes: [manual(['eggs', 'milk'])] }],
+    })
+    const on = item({ allergens: { manual: entry(['milk', 'nuts']) } })
+    expect(plan(on, { allergens: 'мляко, соя' })).toEqual({
+      cells: [
+        expect.objectContaining({
+          answer: 'kept',
+          list: expect.objectContaining({ goes: codes('nuts') }),
+        }),
+      ],
+      fields: [],
+    })
+    expect(plan(on, { allergens: 'мляко, соя' }, { replace: true }).fields).toEqual([
+      { fieldKey: 'allergens', writes: [manual(['soybeans', 'milk'])] },
+    ])
+    expect(answer({ allergens: 'ядки, мляко' }, on)).toMatchObject({ answer: 'same' })
+    expect(answer({ allergens: 'ядки, мляко, соя' }, on)).toMatchObject({ answer: 'new' })
+  })
+
+  it('words nobody settled are never written; once settled, what was left out is not', () => {
+    const row = { allergens: 'мляко, чиния' }
+    expect(plan(item(), row)).toEqual({
+      cells: [{ cell: 'allergens', answer: 'unusable', reason: 'not_settled' }],
+      fields: [],
+    })
+    const settled = [{ words: 'чиния', allergens: [] }]
+    expect(plan(item(), row, { settled }).fields).toEqual([
+      { fieldKey: 'allergens', writes: [manual(['milk'])] },
+    ])
+  })
+
+  it('a cell with every word left out empties no list', () => {
+    const on = item({ allergens: { manual: entry(['milk']) } })
+    const settled = [{ words: 'продукти', allergens: [] }]
+    const options = { settled, replace: true }
+    expect(plan(on, { allergens: 'продукти' }, options)).toEqual({ cells: [], fields: [] })
+  })
+
+  it('go over those of the POS, which are shown before they give way', () => {
+    const on = item({ allergens: { till: entry(['milk']) } })
+    expect(answer({ allergens: 'мляко, ядки' }, on)).toMatchObject({
+      answer: 'kept',
+      list: { now: codes('milk'), goes: [] },
+    })
+    expect(plan(on, { allergens: 'мляко, ядки' }, { replace: true }).fields).toEqual([
+      { fieldKey: 'allergens', writes: [over(['milk'], ['milk', 'nuts'])] },
+    ])
+  })
+
+  it('take the place of a choice made over a value the POS no longer has', () => {
+    const on = item({ allergens: { override: entry(['milk'], ['fish']) } })
+    expect(plan(on, { allergens: 'мляко, ядки' }, { replace: true }).fields).toEqual([
+      {
+        fieldKey: 'allergens',
+        writes: [{ kind: 'clear', layer: 'override' }, manual(['milk', 'nuts'])],
+      },
+    ])
+  })
+})
+
+describe('labels and tags', () => {
+  const SPICY = { id: 'tg_spicy', name: 'Люто', names: ['Люто', 'Spicy'], archived: false }
+  const FRESH = { id: 'tg_fresh', name: 'Свежо', names: ['Свежо'], archived: false }
+  const OLD = { id: 'tg_old', name: 'Старо', names: ['Старо'], archived: true }
+  const tags = [SPICY, FRESH, OLD]
+  const has = item({
+    dietary: { manual: entry(['vegan']) },
+    tags: { manual: entry([FRESH.id, OLD.id, 'tg_elsewhere']) },
+  })
+  const only =
+    (...allowed: string[]): FillOptions['may'] =>
+    (asked) =>
+      allowed.includes(asked)
+
+  it('are two lists from one cell, with one answer', () => {
+    const { cells, fields } = plan(item(), { labels: 'Vegan; spicy' }, { tags })
+    expect(cells).toEqual([
+      expect.objectContaining({
+        cell: 'labels',
+        answer: 'new',
+        list: {
+          now: [],
+          after: [
+            { of: 'dietary', word: 'vegan' },
+            { of: 'tags', word: 'Люто' },
+          ],
+          goes: [],
+        },
+      }),
+    ])
+    expect(fields).toEqual([
+      { fieldKey: 'dietary', writes: [manual(['vegan'])] },
+      { fieldKey: 'tags', writes: [manual([SPICY.id])] },
+    ])
+  })
+
+  it('a filled cell is the full list; an archived tag and another venue’s stay on the item', () => {
+    const waits = plan(has, { labels: 'Люто' }, { tags })
+    expect(waits.cells).toMatchObject([
+      {
+        answer: 'kept',
+        list: {
+          goes: [
+            { of: 'dietary', word: 'vegan' },
+            { of: 'tags', word: 'Свежо' },
+          ],
+        },
+      },
+    ])
+    expect(waits.fields).toEqual([])
+    expect(plan(has, { labels: 'Люто' }, { tags, replace: true }).fields).toEqual([
+      { fieldKey: 'dietary', writes: [manual([])] },
+      { fieldKey: 'tags', writes: [manual([OLD.id, 'tg_elsewhere', SPICY.id])] },
+    ])
+  })
+
+  it('whoever holds one of the two fills it in, and the item’s other list stays', () => {
+    const row = { labels: 'Халал; Люто; Старо; Ново' }
+    const diet = plan(has, row, { tags, replace: true, may: only('labels', 'dietary') })
+    expect(diet.fields).toEqual([{ fieldKey: 'dietary', writes: [manual(['halal'])] }])
+    expect(diet.cells).toMatchObject([
+      { answer: 'replaces', list: { goes: [{ of: 'dietary', word: 'vegan' }] } },
+      {
+        reason: 'tags_not_allowed',
+        words: [{ word: 'Люто' }, { word: 'Старо' }, { word: 'Ново' }],
+      },
+    ])
+    const tagger = plan(has, row, { tags, replace: true, may: only('labels', 'tags') })
+    expect(tagger.fields).toEqual([
+      { fieldKey: 'tags', writes: [manual([OLD.id, 'tg_elsewhere', SPICY.id])] },
+    ])
+    // The label they may not change is no new tag; the new tag is one they may not add.
+    expect(tagger.cells).toMatchObject([
+      { answer: 'replaces' },
+      { reason: 'dietary_not_allowed', words: [{ of: 'dietary', word: 'halal' }] },
+      { reason: 'new_tags_not_allowed', words: [{ of: 'tags', word: 'Ново' }] },
+    ])
+  })
+
+  it('a cell of which nothing may go in, or only an archived tag, empties nothing', () => {
+    const options = { tags, replace: true }
+    for (const [labels, may] of [
+      ['Старо', () => true],
+      ['Халал', only('labels', 'tags')],
+      ['Ново', only('labels', 'tags')],
+      ['Люто', only('labels', 'dietary')],
+      [' ; , ', () => true],
+    ] as const) {
+      expect(plan(has, { labels }, { ...options, may }).fields, labels).toEqual([])
+    }
+  })
+
+  it('a word that is too long for a tag leaves its cell out, and says so', () => {
+    const { cells, fields } = plan(has, { labels: `Люто; ${'а'.repeat(41)}` }, { tags })
+    expect(cells).toEqual([{ cell: 'labels', answer: 'unusable', reason: 'too_long' }])
+    expect(fields).toEqual([])
   })
 })

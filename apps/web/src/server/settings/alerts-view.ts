@@ -47,6 +47,10 @@ export interface AlertsView {
   readonly recipientIds: readonly string[]
   /** What the signed-in person holds that the section needs beyond `settings.alerts`. */
   readonly canUnlinkPerson: boolean
+  /** Who gets the alerts (`venue.alerts`). */
+  readonly canRecipients: boolean
+  /** The Telegram group, links and test (`venue.telegram`). */
+  readonly canTelegram: boolean
   /** The signed-in person's email, for the password again. */
   readonly email: string
 }
@@ -64,6 +68,8 @@ export async function loadAlertsView(input: {
   readonly venue: Venue
   readonly email: string
   readonly canUnlinkPerson: boolean
+  readonly canRecipients: boolean
+  readonly canTelegram: boolean
 }): Promise<AlertsView> {
   const here = { tenantId: input.tenantId, venueId: input.venue.id }
   if (!proves(input.can, 'venue.see', here)) throw new Error('the proof is for another venue')
@@ -156,6 +162,8 @@ export async function loadAlertsView(input: {
     telegram,
     recipientIds: settings.alertRecipientUserIds,
     canUnlinkPerson: input.canUnlinkPerson,
+    canRecipients: input.canRecipients,
+    canTelegram: input.canTelegram,
     email: input.email,
   }
 }

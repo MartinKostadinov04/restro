@@ -2,7 +2,7 @@
 // holds there decides the sections they see (#87), and every command checks it again. Only the open
 // section reads its data; the others are skeletons until chosen (`?section=`, D97).
 
-import { hoursConfigured, readOrderingSettings } from '@restro/core'
+import { hoursConfigured, type PermissionKey, readOrderingSettings } from '@restro/core'
 import { Suspense } from 'react'
 
 import { VenueSettingsGeneral } from '@/components/admin/venue-settings-general'
@@ -15,9 +15,9 @@ import {
   VersioningSection,
 } from '@/publish/settings-sections'
 import { ReservationsSection } from '@/reservations/settings/reservations-section'
-import { canManageIntegration } from '@/server/roles'
 import { loadSettingsAccess, type SettingsAccess } from '@/server/settings/access'
 import { payingOffered } from '@/server/settings/paying-offer'
+import { organizationKeysShown, venueKeysShown } from '@/server/settings/rights'
 import { keepScreenAddress, type VenuePageContext } from '@/server/venue-page-guard'
 import { venueHasTill } from '@/server/venues'
 import { SongsSection } from '@/songs/settings/songs-section'
@@ -35,6 +35,29 @@ import {
 } from './workspace-tab-defs'
 import { SettingsSections } from './workspace-tabs'
 
+/** The keys of a venue these screens draw a control for. */
+const CONTROLS = [
+  'people.see',
+  'people.edit',
+  'roles.see',
+  'devices.see',
+  'account.see',
+  'account.connect',
+  'account.legal',
+  'account.minimum',
+  'account.pay_first',
+  'venue.alerts',
+  'venue.telegram',
+  'venue.order_rules',
+  'venue.hours',
+  'venue.features',
+  'venue.name',
+  'venue.modules',
+  'venue_pos.rules',
+  'venue_pos.now',
+  'publish.see',
+] as const satisfies readonly PermissionKey[]
+
 /** What a Settings screen was opened with. */
 export interface SettingsScreen {
   readonly module: SettingsModule
@@ -42,6 +65,8 @@ export interface SettingsScreen {
   readonly hasTill: boolean
   readonly held: SettingsAccess['held']
   readonly rights: SettingsRights
+  /** The keys whose controls are drawn for this person (`server/settings/rights`). */
+  readonly shown: ReadonlySet<PermissionKey>
 }
 
 /**
@@ -59,7 +84,7 @@ export async function openSettingsScreen(
   const { organization, venue, user, sessionId } = context
   // All three reads go out together. Paying is listed only where a POS serving the venue can take
   // card payments (D122 §3, #116).
-  const [hasTill, access, payingHere] = await Promise.all([
+  const [hasTill, access, payingHere, here, whole] = await Promise.all([
     venueHasTill(organization.id, venue.id),
     loadSettingsAccess({
       tenantId: organization.id,
@@ -68,12 +93,16 @@ export async function openSettingsScreen(
       sessionId,
     }),
     payingOffered(organization.id, venue.id),
+    venueKeysShown(venue.id, CONTROLS),
+    organizationKeysShown(['owner.venue_delete']),
   ])
+  const shown = new Set<PermissionKey>([...here, ...whole])
   const held = access.held
   const rights: SettingsRights = {
-    roles: held.includes('settings.roles'),
-    alerts: held.includes('settings.alerts'),
-    paying: !access.sharedDevice && payingHere,
+    roles: shown.has('people.see') || shown.has('roles.see') || shown.has('devices.see'),
+    alerts: shown.has('venue.alerts') || shown.has('venue.telegram'),
+    versions: shown.has('publish.see'),
+    paying: !access.sharedDevice && payingHere && shown.has('account.see'),
     // Where Hours is shown follows the modules that are on (D155, #461).
     modules: context.viewer.modules,
     // Hours are optional: with no day opened, Ordering's Settings opens on Ordering (#1137).
@@ -88,6 +117,7 @@ export async function openSettingsScreen(
     hasTill,
     held,
     rights,
+    shown,
   }
 }
 
@@ -103,7 +133,7 @@ export function VenueSettingsScreen({
   query: VenueQuery
 }) {
   const { organization, venue, user, sessionId, restroTeam } = context
-  const { module, section, hasTill, held, rights } = settings
+  const { module, section, hasTill, held, rights, shown } = settings
   const open = (one: SettingsSectionValue) => section === one
   const skeleton = <SettingsSectionSkeleton />
 
@@ -119,6 +149,7 @@ export function VenueSettingsScreen({
               <VenueSettingsGeneral
                 tenantId={organization.id}
                 role={organization.role}
+                shown={shown}
                 email={user.email}
                 venue={venue}
                 hasTill={hasTill}
@@ -135,9 +166,9 @@ export function VenueSettingsScreen({
                 venue={venue}
                 part="hours"
                 hasPos={hasTill}
-                canChange={held.includes('settings.guards')}
-                canEditLegal={held.includes('settings.connect_payments')}
-                canEditGuests={canManageIntegration(organization.role)}
+                canChange={shown.has('venue.hours')}
+                canEditLegal={shown.has('account.legal')}
+                canEditGuests={shown.has('venue.features')}
                 email={user.email}
               />
             </Suspense>
@@ -151,9 +182,9 @@ export function VenueSettingsScreen({
                 venue={venue}
                 part="ordering"
                 hasPos={hasTill}
-                canChange={held.includes('settings.guards')}
-                canEditLegal={held.includes('settings.connect_payments')}
-                canEditGuests={canManageIntegration(organization.role)}
+                canChange={shown.has('venue.order_rules')}
+                canEditLegal={shown.has('account.legal')}
+                canEditGuests={shown.has('venue.features')}
                 email={user.email}
               />
             </Suspense>
@@ -185,7 +216,10 @@ export function VenueSettingsScreen({
                     <PayingSection
                       tenantId={organization.id}
                       venue={venue}
-                      canConnect={held.includes('settings.connect_payments')}
+                      canConnect={shown.has('account.connect')}
+                      canMinimum={shown.has('account.minimum')}
+                      canLegal={shown.has('account.legal')}
+                      canPayFirst={shown.has('account.pay_first')}
                       email={user.email}
                       connection={
                         query.connection === 'return' || query.connection === 'refresh'
@@ -207,7 +241,9 @@ export function VenueSettingsScreen({
                       tenantId={organization.id}
                       venue={venue}
                       email={user.email}
-                      canUnlinkPerson={rights.roles}
+                      canUnlinkPerson={shown.has('people.edit')}
+                      canRecipients={shown.has('venue.alerts')}
+                      canTelegram={shown.has('venue.telegram')}
                       viewer={context.viewer}
                     />
                   </Suspense>
@@ -234,7 +270,7 @@ export function VenueSettingsScreen({
                 ),
               }
             : {}),
-          ...(hasTill
+          ...(hasTill && rights.versions === true
             ? {
                 publish: open('publish') ? (
                   <Suspense fallback={skeleton}>
@@ -245,13 +281,17 @@ export function VenueSettingsScreen({
                 ),
               }
             : {}),
-          versioning: open('versioning') ? (
-            <Suspense fallback={skeleton}>
-              <VersioningSection venue={venue} />
-            </Suspense>
-          ) : (
-            skeleton
-          ),
+          ...(rights.versions === true
+            ? {
+                versioning: open('versioning') ? (
+                  <Suspense fallback={skeleton}>
+                    <VersioningSection venue={venue} />
+                  </Suspense>
+                ) : (
+                  skeleton
+                ),
+              }
+            : {}),
         }}
       />
     </VenueScreenFrame>
