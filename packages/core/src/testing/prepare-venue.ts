@@ -5,8 +5,11 @@
 // file (dependency-cruiser: `prepare-venue-only-from-tests-and-seeds`,
 // `set-up-never-reached-from-the-app`).
 import type { DbPool, Venue } from '@restro/db'
+import { withTenantWrite } from '@restro/db/write'
+import { sql } from 'drizzle-orm'
 import { seedAuthority } from '../access/seed-authority'
 import { signUpAuthority } from '../access/sign-up'
+import { apply } from '../apply/apply'
 import {
   type SetModulesInput,
   type SetOpenedModulesInput,
@@ -22,6 +25,9 @@ import {
   provisionVenue,
 } from '../apply/provision'
 import { type ArchiveChecks, type ArchivedVenue, archiveVenue } from '../apply/venue-lifecycle'
+import { type ChangeSet, ChangeSetSchema } from '../change-set'
+import { sha256Hex } from '../hash'
+import { type NodeId, newId } from '../ids'
 import type { VenueModules } from '../modules'
 
 /** The organisation, made if it is not there yet. */
@@ -76,4 +82,61 @@ export function prepareDeletedVenue(
   checks: ArchiveChecks,
 ): Promise<ArchivedVenue> {
   return archiveVenue(pool, seedAuthority(tenantId), venueId, checks)
+}
+
+/**
+ * An item of a POS in a section of its own, with one group of options whose heading is
+ * `words` in the venue's Bulgarian. A connection of its own each time.
+ */
+export async function preparePosHeading(
+  pool: DbPool,
+  tenantId: string,
+  input: { readonly menuId: string; readonly words: string },
+): Promise<{ readonly itemId: NodeId; readonly groupId: NodeId }> {
+  const [integration, record] = [newId('in'), newId('sr')]
+  const [sectionId, itemId, groupId] = [newId('nd'), newId('nd'), newId('nd')]
+  await withTenantWrite(pool, tenantId, async (tx) => {
+    await tx.execute(sql`
+      insert into restro.integrations (id, tenant_id, kind, host)
+      values (${integration}, ${tenantId}, 'sim', ${`${integration.toLowerCase()}.example`})`)
+    await tx.execute(sql`
+      insert into restro.source_records
+        (id, tenant_id, integration_id, external_type, external_id, scope, content_hash, raw,
+         payload)
+      values (${record}, ${tenantId}, ${integration}, 'article', ${record}, 'master',
+              ${sha256Hex(record)}, '{}', '{}'::jsonb)`)
+  })
+  const node = (id: NodeId, nodeType: string, externalType: string, parent: string | null) => [
+    {
+      ...{ op: 'createNode', id, nodeType, status: 'active' },
+      parent: parent === null ? null : { id: parent },
+    },
+    {
+      ...{ op: 'linkSource', node: { id } },
+      link: { integration, externalType, externalId: `pos-${id}` },
+    },
+  ]
+  const named = (id: NodeId, fieldKey: string, text: string) => ({
+    ...{ op: 'setField', node: { id }, fieldKey, layer: 'till', scope: 'master' },
+    ...{ value: { bg_BG: text }, sourceRecordId: record, mappingVersion: 1 },
+  })
+  const changeSet = ChangeSetSchema.parse({
+    ...{ id: newId('cs'), source: `till:${integration}`, jobId: newId('jb') },
+    ...{ actor: `integration:${integration}`, observedAt: new Date().toISOString() },
+    ops: [
+      ...node(sectionId, 'section', 'category', input.menuId),
+      ...node(itemId, 'item', 'article', null),
+      ...node(groupId, 'modifier_group', 'option_group', itemId),
+      named(sectionId, 'title', 'Бургери'),
+      named(itemId, 'name', 'Бургер'),
+      named(groupId, 'name', input.words),
+      {
+        ...{ op: 'setPlacement', item: { id: itemId }, section: { id: sectionId } },
+        sortKey: 'end',
+      },
+    ],
+  }) as ChangeSet
+  const { rejected } = await apply(pool, tenantId, changeSet, seedAuthority(tenantId))
+  if (rejected.length > 0) throw new Error(`the heading was refused: ${JSON.stringify(rejected)}`)
+  return { itemId, groupId }
 }

@@ -232,13 +232,14 @@ export function diffSnapshots(live: MenuSnapshot | null, next: MenuSnapshot): Sn
   for (const id of common) {
     const before = was.items[id]
     const after = will.items[id]
-    if (before === undefined || after === undefined || same(before, after)) continue
+    if (before === undefined || after === undefined) continue
     const from = live.items[id]?.name ?? {}
     const to = next.items[id]?.name ?? {}
     if (!same(before.price, after.price) || !same(before.price_from, after.price_from)) {
       priceChanged.push({ id, name: to, from: before.price, to: after.price })
     }
     if (!same(before.name, after.name)) renamed.push({ id, from, to })
+    // Its choices are in the menu, not in the item: a heading or an option changed is its change.
     if (!same(restOf(was, before), restOf(will, after))) otherChanged.push({ id, name: to })
   }
   priceChanged.sort(sorted)

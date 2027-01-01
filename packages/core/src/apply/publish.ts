@@ -46,6 +46,7 @@ import { type AssetId, idSchema, type NodeId, newId, type SnapshotId, type Venue
 import { venueLanguages } from '../languages'
 import { isLocale, type Locale, type LocalizedText, LocalizedTextSchema } from '../locales'
 import { CURRENCIES, type Currency } from '../money'
+import { type OptionHeading, posHeadings, withHeadingTranslations } from '../option-headings'
 import { compareVisibility } from '../resolve/compare-visibility'
 import { resolve } from '../resolve/resolve'
 import type { IssueCode, ResolvedMenu } from '../resolve/types'
@@ -79,6 +80,7 @@ import {
 } from '../theme'
 import { readAttributes } from './attribute-rows'
 import { readMenuDocument } from './load-document'
+import { readOptionHeadings } from './option-headings'
 import { placeOf, requireAt, requireJob } from './place-check'
 import { type DraftProof, type PublishStateProof, placeOfPublishing } from './publish-proof'
 import { type QueueExecutor, queueExecutorOf } from './queue-executor'
@@ -476,6 +478,8 @@ interface Resolution {
   /** The fields every venue has and the attributes of this one (#1447). */
   readonly template: Template
   readonly doc: Awaited<ReturnType<typeof readMenuDocument>>
+  /** The venue's translations of the headings of options its POS sends (#1447). */
+  readonly optionHeadings: readonly OptionHeading[]
   /** Resolved with the venue edition only: what a snapshot is built from. */
   readonly resolved: ResolvedMenu
   /**
@@ -529,6 +533,7 @@ async function resolveForVenue(
   }
   const doc = await readMenuDocument(tx, menuId)
   const template = venueTemplate(await readAttributes(tx, venueId))
+  const optionHeadings = await readOptionHeadings(tx, venueId)
   // The venue's look (D129): one design for every menu of the venue, Basic until it saves one.
   const { design } = readDesign(venue.settings)
 
@@ -545,15 +550,21 @@ async function resolveForVenue(
   const nowIso = isoInTimeZone(now, venue.timezone)
 
   const resolveWith = (edition: readonly string[], document: MenuDocument = doc) =>
-    resolve(template, document, {
-      venueScope: `venue:${venueId}`,
-      edition,
+    withHeadingTranslations(
+      resolve(template, document, {
+        venueScope: `venue:${venueId}`,
+        edition,
+        locales,
+        now: nowIso,
+      }),
+      posHeadings(document),
+      optionHeadings,
       locales,
-      now: nowIso,
-    })
+    )
   return {
     template,
     doc,
+    optionHeadings,
     resolved: resolveWith(snapshotEditions(venueId)),
     resolveTonight: () => resolveWith(liveEditions(venueId, day)),
     resolveDocument: (document) => resolveWith(snapshotEditions(venueId), document),
@@ -615,6 +626,7 @@ async function prepareSnapshot(
   const {
     template,
     doc,
+    optionHeadings,
     resolved,
     resolveTonight,
     resolveDocument,
@@ -721,10 +733,12 @@ async function prepareSnapshot(
     doc,
     externalIds,
     backendOnly,
-    // A tag's name is public too: a staff-only attribute that says the same must not stop the menu.
+    // A tag's name and a translated heading are public too: a staff-only attribute that says the
+    // same must not stop the menu.
     publicStrings: [
       ...lookPublicStrings(theme),
       ...Object.values(tagVocabulary).flatMap(({ label }) => Object.values(label)),
+      ...optionHeadings.flatMap(({ label }) => Object.values(label)),
     ],
   })
   let snapshot: MenuSnapshot
