@@ -3,13 +3,8 @@
 // races are core's (`packages/core/src/apply/enrichment-runs.test.ts`). All made up (D190).
 
 import { type ChangeSet, newId } from '@restro/core'
-import {
-  apply,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
-  undoEnrichmentRun,
-} from '@restro/core/apply'
+import { apply, undoEnrichmentRun } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -157,10 +152,10 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-fill-save-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Fill save club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Fill save club' })
     const venueAt = async (name: string): Promise<FillScope> => {
-      const venue = await provisionVenue(app, tenant, { name, slug: testSlug('fill-save') })
-      const menu = await provisionMenu(app, tenant, venue.id)
+      const venue = await prepareVenue(app, tenant, { name, slug: testSlug('fill-save') })
+      const menu = await prepareMenu(app, tenant, venue.id)
       const section = newId('nd')
       sections.set(menu.id, section)
       await edit([node(section, 'section', menu.id), set(section, 'title', { bg_BG: 'Раздел' })])
@@ -192,6 +187,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       for (const table of [
         'events',
         'field_values',
+        'placement_removals',
         'placements',
         'source_links',
         'menus',

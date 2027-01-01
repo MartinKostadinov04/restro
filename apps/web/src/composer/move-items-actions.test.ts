@@ -4,7 +4,8 @@
 // asking; the roles themselves are real rows, because core reads them again (D212).
 
 import { type ChangeSet, newId } from '@restro/core'
-import { apply, provisionMenu, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { apply } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
@@ -99,6 +100,15 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
         [tenant],
       )
     ).rows
+  /** The items the next read of the till must leave out of the menu (#824). */
+  const takenOut = async () =>
+    (
+      await owner.query<{ item_id: string }>(
+        `select item_id from restro.placement_removals
+           where tenant_id = $1 and cleared_at is null`,
+        [tenant],
+      )
+    ).rows.map((row) => row.item_id)
   const changeSets = async () =>
     (
       await owner.query<{ change_set_id: string }>(
@@ -125,7 +135,7 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
     useTestServerEnvironment()
     owner = openOwnerPool()
     const pool = getPool()
-    await provisionTenant(pool, { tenantId: tenant, name: 'Move club' })
+    await prepareTenant(pool, { tenantId: tenant, name: 'Move club' })
     asked.tenantId = tenant
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
       tenant,
@@ -147,8 +157,8 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
       )
     }
     await roleRows(owner, tenant).holdEverywhere(asked.ids.get('owner'), 'owner')
-    venueId = (await provisionVenue(pool, tenant, { name: 'Main', slug: testSlug('move') })).id
-    menuId = (await provisionMenu(pool, tenant, venueId)).id
+    venueId = (await prepareVenue(pool, tenant, { name: 'Main', slug: testSlug('move') })).id
+    menuId = (await prepareMenu(pool, tenant, venueId)).id
   })
 
   // Each test starts from the same three sections.
@@ -196,6 +206,7 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
       for (const table of [
         'events',
         'field_values',
+        'placement_removals',
         'placements',
         'role_assignments',
         'staff_members',
@@ -225,6 +236,8 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
     expect(await itemsIn(ids.also)).toEqual([ids.first])
     expect(await changeSets()).toBe(before + 1)
     expect(await fieldValues()).toEqual(values)
+    // Moved is not taken out: no record.
+    expect(await takenOut()).toEqual([])
   })
 
   it('takes the move back to the old places in the order', async () => {
@@ -268,6 +281,11 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
 
     expect(await itemsIn(ids.from)).toEqual([ids.second])
     expect(await itemsIn(ids.to)).toEqual([ids.there])
+    // The third is out of the menu now; the first still stands in another section of it.
+    expect(await takenOut()).toEqual([ids.third])
+
+    expect(await moveItemsAction(move({ remove: [] }))).toEqual({ ok: true })
+    expect(await takenOut()).toEqual([])
   })
 
   it('moves nothing when one part of the move is refused', async () => {

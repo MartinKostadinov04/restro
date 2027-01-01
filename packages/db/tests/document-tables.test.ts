@@ -20,6 +20,7 @@ import {
   menuRoutes,
   menus,
   nodes,
+  placementRemovals,
   placements,
   places,
   sourceLinks,
@@ -113,6 +114,16 @@ async function writeSample(tx: WriteTx, s: Sample): Promise<void> {
   await tx
     .insert(placements)
     .values({ tenantId: t, itemId: s.item, sectionId: s.section, sortKey: 'a0' })
+  await tx.insert(placementRemovals).values({
+    tenantId: t,
+    itemId: s.item,
+    menuId: s.menu,
+    layer: 'manual',
+    source: 'manual',
+    actor: 'system',
+    jobId: s.job,
+    changeSetId: testId('cs'),
+  })
   await tx.insert(sourceRecords).values({
     id: s.sourceRecord,
     tenantId: t,
@@ -222,6 +233,7 @@ describe.skipIf(!hasDatabase)('document tables', () => {
         'menu_routes',
         'menus',
         'nodes',
+        'placement_removals',
         'placements',
         'places',
         'source_links',
@@ -276,6 +288,17 @@ describe.skipIf(!hasDatabase)('document tables', () => {
         tx
           .insert(placements)
           .values({ tenantId: a.tenant, itemId: a.item, sectionId: a.section, sortKey: 'a1' }),
+      placement_removals: (tx) =>
+        tx.insert(placementRemovals).values({
+          tenantId: a.tenant,
+          itemId: a.item,
+          menuId: a.section,
+          layer: 'manual',
+          source: 'manual',
+          actor: 'system',
+          jobId: a.job,
+          changeSetId: testId('cs'),
+        }),
       source_records: (tx) =>
         tx.insert(sourceRecords).values({
           id: intruder.sourceRecord,

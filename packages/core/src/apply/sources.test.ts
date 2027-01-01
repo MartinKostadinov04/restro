@@ -9,8 +9,8 @@ import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { newId } from '../ids'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
-import { provisionMenu, provisionTenant, provisionVenue } from './provision'
 import { appendSourceRecords, createIntegration, updateIntegration } from './sources'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
@@ -23,8 +23,8 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-sources-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Sources test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Sources test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
   })
 
   afterAll(async () => {
@@ -266,8 +266,8 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
   })
 
   it('a barsy change set can cite the record it recorded', async () => {
-    const venue = await provisionVenue(app, tenant, { name: 'Seeded', slug: testSlug('seeded') })
-    const menu = await provisionMenu(app, tenant, venue.id)
+    const venue = await prepareVenue(app, tenant, { name: 'Seeded', slug: testSlug('seeded') })
+    const menu = await prepareMenu(app, tenant, venue.id)
     const integration = await createIntegration(app, tenant, {
       kind: 'barsy',
       host: 'cite.test',

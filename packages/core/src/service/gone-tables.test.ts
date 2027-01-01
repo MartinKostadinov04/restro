@@ -10,9 +10,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
 
 import { archivedCodeFiles } from '../apply/pos-tables'
-import { provisionVenue } from '../apply/provision'
 import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
+import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import { applyService, type ServiceCommand } from './index'
@@ -310,7 +310,7 @@ describe.skipIf(!hasDatabase)('gone tables and the link (as the restro_app role)
 
     it('never waits for another venue’s table, which it does not have', async () => {
       const authority = seedAuthority(world.tenantId)
-      const venue = await provisionVenue(world.app, world.tenantId, {
+      const venue = await prepareVenue(world.app, world.tenantId, {
         name: 'Terrace',
         slug: testSlug('gone-tables-other'),
       })

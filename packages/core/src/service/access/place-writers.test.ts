@@ -38,7 +38,6 @@ import {
   setLiveMenu,
 } from '../../apply/menus'
 import { archiveTablesIn, linkPosTableIn } from '../../apply/pos-tables'
-import { provisionMenu, provisionVenue } from '../../apply/provision'
 import { publishMenu, rejectHeld, requestPublish, rollbackTo } from '../../apply/publish'
 import type { QueueExecutor } from '../../apply/queue-executor'
 import { createIntegration } from '../../apply/sources'
@@ -76,6 +75,7 @@ import { hasDatabase, testSlug } from '../../apply/test-database'
 import { archiveEmptyZonesIn } from '../../apply/till-tables'
 import type { PersonActor } from '../../change-set'
 import { type AssetId, type NodeId, newId, type TagId } from '../../ids'
+import { prepareMenu, prepareVenue } from '../../testing/prepare-venue'
 import { roleRows } from '../../testing/role-rows'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { writersOf } from '../../testing/writers'
@@ -617,9 +617,9 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
     world = await openServiceWorld('place-writers')
     here = world.venueId
     const other = { name: 'Bar', slug: testSlug('place-writers-bar') }
-    there = (await provisionVenue(world.app, world.tenantId, other)).id
+    there = (await prepareVenue(world.app, world.tenantId, other)).id
     for (const venueId of [here, there]) {
-      menuOf[venueId] = (await provisionMenu(world.app, world.tenantId, venueId)).id
+      menuOf[venueId] = (await prepareMenu(world.app, world.tenantId, venueId)).id
     }
     const { rows } = await world.owner.query<{ name: string }>(
       `select c.table_name as name from information_schema.columns c

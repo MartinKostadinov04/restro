@@ -6,10 +6,10 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { PERMISSION_LIST_VERSION, SHIPPED_ROLES, type ShippedRole, shippedRole } from '../../access'
-import { provisionVenue } from '../../apply/provision'
 import { hasDatabase, testSlug } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { withoutTimeLimits } from '../../testing/overlap'
+import { prepareVenue } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { newPermissionsOfRole } from '../access'
 import type { ServiceActor, ServiceContext } from '../context'
@@ -110,7 +110,7 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
 
   it('makes the person, the Owner role as shipped, and the assignment, with their Log', async () => {
     const ana = await member()
-    const second = await provisionVenue(world.app, world.tenantId, {
+    const second = await prepareVenue(world.app, world.tenantId, {
       name: 'Bar',
       slug: testSlug('bar'),
     })
@@ -535,7 +535,7 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
 
   it('leaves a person whose role holds more, at any place, to somebody who holds it too', async () => {
     const maria = await manager()
-    const second = await provisionVenue(world.app, world.tenantId, {
+    const second = await prepareVenue(world.app, world.tenantId, {
       name: 'Bar',
       slug: testSlug('bar'),
     })
@@ -589,7 +589,7 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
 
   it('writes every role that ends with the person in the Logs it reaches', async () => {
     const { ana, borisId } = await twoOwners()
-    const second = await provisionVenue(world.app, world.tenantId, {
+    const second = await prepareVenue(world.app, world.tenantId, {
       name: 'Bar',
       slug: testSlug('bar'),
     })
@@ -676,7 +676,7 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
 
   it('refuses one of two owners whose sign-ins are taken together at two venues', async () => {
     const { anaId, borisId } = await twoOwners()
-    const second = await provisionVenue(world.app, world.tenantId, {
+    const second = await prepareVenue(world.app, world.tenantId, {
       name: 'Bar',
       slug: testSlug('bar'),
     })
@@ -726,7 +726,7 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
         () => remove(anaId, team),
         async () => {
           await untilTheyMeet(organizationIsHeld)
-          const added = await provisionVenue(world.app, world.tenantId, {
+          const added = await prepareVenue(world.app, world.tenantId, {
             name: 'Bar',
             slug: testSlug('bar'),
           })

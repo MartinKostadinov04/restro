@@ -8,11 +8,11 @@ import { writeFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
 
-import { provisionVenue } from '../apply/provision'
 import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { hashTableCode } from '../qr'
+import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { newPermissionsOfRole } from './access'
 import { applyService } from './apply-service'
@@ -362,7 +362,7 @@ describe.skipIf(!hasDatabase)('a command naming another venue of the organisatio
 
   beforeAll(async () => {
     world = await openServiceWorld('cross-venue')
-    const venue = await provisionVenue(world.app, world.tenantId, {
+    const venue = await prepareVenue(world.app, world.tenantId, {
       name: 'Second club',
       slug: testSlug('cross-venue-2'),
     })

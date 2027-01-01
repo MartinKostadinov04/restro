@@ -11,14 +11,12 @@ import {
   archiveVenue,
   createIntegration,
   mapBarsyVenue,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
   publishMenu,
   unpublishVenue,
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import pg from 'pg'
@@ -65,8 +63,8 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
   /** A venue with its menu; `publish` also puts one section and one priced item on guests' phones. */
   async function makeVenue(name: string, publish: boolean, tenantId = tenant) {
     const slug = testSlug(name.toLowerCase().replace(/[^a-z0-9]+/g, '-'))
-    const venue = await provisionVenue(getPool(), tenantId, { name, slug })
-    const menu = await provisionMenu(getPool(), tenantId, venue.id)
+    const venue = await prepareVenue(getPool(), tenantId, { name, slug })
+    const menu = await prepareMenu(getPool(), tenantId, venue.id)
     if (publish) {
       const section = newId('nd')
       const item = newId('nd')
@@ -122,8 +120,8 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
   beforeAll(async () => {
     useTestServerEnvironment()
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId: tenant, name: 'S2 cards' })
-    await provisionTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(getPool(), { tenantId: tenant, name: 'S2 cards' })
+    await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
       tenant,
       'S2 cards',
@@ -183,7 +181,7 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
 
   it('has no address when the organisation’s own is not known', async () => {
     const lonely = newId('tn')
-    await provisionTenant(getPool(), { tenantId: lonely, name: 'No slug' })
+    await prepareTenant(getPool(), { tenantId: lonely, name: 'No slug' })
     await makeVenue('Cards Lonely', false, lonely)
     expect((await listVenueCards(getPool(), lonely)).map((card) => card.guestPath)).toEqual([null])
     await owner.query('delete from restro.menus where tenant_id = $1', [lonely])

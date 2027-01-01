@@ -17,9 +17,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { newId } from '../ids'
 import { venueHoldsNewItems, venueOwnPublishRules, venuePublishesAfterSync } from '../sync-settings'
+import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { addVenueFromTillVenue, mapBarsyVenue, upsertBarsyVenues } from './barsy-venues'
 import { finishJobRun, startJobRun } from './job-runs'
-import { provisionTenant, provisionVenue } from './provision'
 import { createIntegration, updateIntegration } from './sources'
 import { readNotUsedVenues, setTillVenueNotUsed } from './sync-config'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
@@ -59,8 +59,8 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-cf09b-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'CF-09b club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'CF-09b club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
     integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 'cf09b.test' })).id
     await upsertBarsyVenues(app, tenant, integrationId, [
       { bid: 1, name: 'Main bar' },
@@ -68,10 +68,10 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
       { bid: 3, name: 'Shop' },
       { bid: 4, name: 'Cellar' },
     ])
-    venueA = (await provisionVenue(app, tenant, { name: 'Venue A', slug: testSlug('a') })).id
-    venueB = (await provisionVenue(app, tenant, { name: 'Venue B', slug: testSlug('b') })).id
+    venueA = (await prepareVenue(app, tenant, { name: 'Venue A', slug: testSlug('a') })).id
+    venueB = (await prepareVenue(app, tenant, { name: 'Venue B', slug: testSlug('b') })).id
     otherTenantVenue = (
-      await provisionVenue(app, otherTenant, { name: 'Other venue', slug: testSlug('other') })
+      await prepareVenue(app, otherTenant, { name: 'Other venue', slug: testSlug('other') })
     ).id
   })
 

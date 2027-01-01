@@ -11,12 +11,12 @@ import { randomUUID } from 'node:crypto'
 import { withTenant } from '@restro/db'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { provisionVenue } from '../../apply/provision'
 import { hasDatabase, testSlug } from '../../apply/test-database'
 import { type Id, newId } from '../../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../../ordering-settings'
 import { hashTableCode } from '../../qr'
 import { serviceDate as serviceDateOf } from '../../service-day'
+import { prepareVenue } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceActor, ServiceContext } from '../context'
@@ -382,7 +382,7 @@ describe.skipIf(!hasDatabase)("a prepaid party's reserve (as the restro_app role
   })
 
   it('lets no other venue log a deduction on this party, nor lend its credit to this table', async () => {
-    const other = await provisionVenue(world.app, world.tenantId, {
+    const other = await prepareVenue(world.app, world.tenantId, {
       name: 'Second club',
       slug: testSlug('prepaid-second'),
     })

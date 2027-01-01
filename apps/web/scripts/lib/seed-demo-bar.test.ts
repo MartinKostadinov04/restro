@@ -4,7 +4,7 @@
 // options, and no bars or tables yet (they come from the simulator through the worker's floor
 // reading). Runs when DATABASE_URL_OWNER is set, like the other database tests.
 import { newId } from '@restro/core'
-import { provisionTenant } from '@restro/core/apply'
+import { prepareTenant } from '@restro/core/prepare-venue'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -16,6 +16,7 @@ import { seedDemoBar } from './seed-demo-bar'
 const TABLES = [
   'events',
   'field_values',
+  'placement_removals',
   'placements',
   'source_links',
   'menus',
@@ -44,7 +45,7 @@ describe.skipIf(!hasDatabase)('Demo Bar against Postgres (as the restro_app role
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-demo-bar-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Demo Bar test club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Demo Bar test club' })
   })
 
   afterAll(async () => {

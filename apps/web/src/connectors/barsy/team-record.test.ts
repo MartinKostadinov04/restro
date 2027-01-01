@@ -8,13 +8,8 @@
 import { generateKeyPairSync } from 'node:crypto'
 
 import { newId } from '@restro/core'
-import {
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
-  upsertBarsyVenues,
-  upsertPlaces,
-} from '@restro/core/apply'
+import { upsertBarsyVenues, upsertPlaces } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -91,11 +86,11 @@ describe.skipIf(!hasDatabase)('what Restro’s team changes on a barsy organisat
       .publicKey.export({ type: 'spki', format: 'der' })
       .toString('base64url')
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId: tenant, name: 'Team record club' })
+    await prepareTenant(getPool(), { tenantId: tenant, name: 'Team record club' })
     otherVenue = (
-      await provisionVenue(getPool(), tenant, { name: 'By hand', slug: testSlug('team') })
+      await prepareVenue(getPool(), tenant, { name: 'By hand', slug: testSlug('team') })
     ).id
-    await provisionMenu(getPool(), tenant, otherVenue)
+    await prepareMenu(getPool(), tenant, otherVenue)
     await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
       person,
       'Team person',

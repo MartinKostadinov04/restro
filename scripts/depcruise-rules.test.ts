@@ -1080,6 +1080,41 @@ describe('who may write a menu without a person being asked (#1272)', () => {
   })
 })
 
+describe('who may make a venue as set-up (#1273)', () => {
+  const kit: Files = {
+    ...base,
+    'packages/core/src/testing/prepare-venue.ts': 'export const prepareVenue = 1',
+  }
+
+  it('rejects it from the web app, the worker and core, by name and by path', async () => {
+    const lines = await expectRules(
+      {
+        ...kit,
+        'apps/web/src/server/venues-actions.ts': "import '@restro/core/prepare-venue'",
+        'apps/worker/src/jobs/upload.ts':
+          "import '../../../../packages/core/src/testing/prepare-venue'",
+        'packages/core/src/apply/provision.ts': "import '../testing/prepare-venue'",
+      },
+      ['prepare-venue-only-from-tests-and-seeds'],
+    )
+    expect(lines).toHaveLength(3)
+  })
+
+  it('allows it in tests, their helpers and the seed scripts', async () => {
+    await expectRules(
+      {
+        ...kit,
+        'apps/web/scripts/seed-club.ts': "import '@restro/core/prepare-venue'",
+        'apps/worker/src/e2e/harness.ts': "import '@restro/core/prepare-venue'",
+        'apps/worker/tests/world.ts': "import '@restro/core/prepare-venue'",
+        'packages/core/src/testing/world.ts': "import './prepare-venue'",
+        'packages/core/src/apply/tags.test.ts': "import '../testing/prepare-venue'",
+      },
+      [],
+    )
+  })
+})
+
 describe('access made out of nothing is for tests only (#1269)', () => {
   const kit: Files = {
     ...base,

@@ -24,9 +24,10 @@ import { type NodeId, newId } from '../ids'
 import { resolve } from '../resolve'
 import { sortKeyBetween } from '../sort-keys'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { type ApplyResult, apply } from './apply'
 import { loadMenuDocument } from './load-document'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 import { itemsOfVenue, loadUnplacedItems } from './unplaced'
 
@@ -126,23 +127,22 @@ describe.skipIf(!hasDatabase)('structure: moveNode, structural events, atomic, u
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-structure-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Structure test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
-    secondVenueId = (
-      await provisionVenue(app, tenant, { name: 'Second', slug: testSlug('second') })
-    ).id
+    await prepareTenant(app, { tenantId: tenant, name: 'Structure test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
+    secondVenueId = (await prepareVenue(app, tenant, { name: 'Second', slug: testSlug('second') }))
+      .id
     const otherVenueId = (
-      await provisionVenue(app, otherTenant, { name: 'Other', slug: testSlug('main') })
+      await prepareVenue(app, otherTenant, { name: 'Other', slug: testSlug('main') })
     ).id
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`
         insert into restro.integrations (id, tenant_id, kind, host)
         values (${integration}, ${tenant}, 'barsy', 'demo.example')`),
     )
-    menu = await provisionMenu(app, tenant, venueId)
-    secondMenu = await provisionMenu(app, tenant, secondVenueId)
-    otherMenu = await provisionMenu(app, otherTenant, otherVenueId)
+    menu = await prepareMenu(app, tenant, venueId)
+    secondMenu = await prepareMenu(app, tenant, secondVenueId)
+    otherMenu = await prepareMenu(app, otherTenant, otherVenueId)
   })
 
   afterAll(async () => {
@@ -569,14 +569,14 @@ describe.skipIf(!hasDatabase)('structure: moveNode, structural events, atomic, u
 
     it('never lists a hand-made item in a POS venue, nor counts it as that venue’s (S14, D87)', async () => {
       // A POS venue: a till venue of the integration serves it (the integration layer's link).
-      const posVenueId = (await provisionVenue(app, tenant, { name: 'POS', slug: testSlug('pos') }))
+      const posVenueId = (await prepareVenue(app, tenant, { name: 'POS', slug: testSlug('pos') }))
         .id
       await owner.query(
         'insert into restro.barsy_venues (tenant_id, integration_id, bid, name, venue_id) values ($1, $2, 7, $3, $4)',
         [tenant, integration, 'Till', posVenueId],
       )
       try {
-        const posMenu = await provisionMenu(app, tenant, posVenueId)
+        const posMenu = await prepareMenu(app, tenant, posVenueId)
         const item = await makeItem('Лимонада на къщата')
         // A hand-made venue may take it; the POS venue's menu comes from its POS only.
         expect((await loadUnplacedItems(app, tenant, menu.id)).itemIds).toContain(item)
@@ -679,7 +679,7 @@ describe.skipIf(!hasDatabase)('structure: moveNode, structural events, atomic, u
       const nested = await makeSection(top)
       const inNested = await makeItem('Вложен')
       // Placed in a menu of the venue that is not live.
-      const notLive = await provisionMenu(app, tenant, venueId)
+      const notLive = await prepareMenu(app, tenant, venueId)
       const inNotLive = await makeItem('Не е активно')
       const notLiveSection = await makeSection(notLive.id)
       // Placed at the other venue, and only there.

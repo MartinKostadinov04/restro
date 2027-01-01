@@ -7,7 +7,8 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { newId } from '../ids'
-import { provisionTenant, provisionVenue, renameVenueSlug } from './provision'
+import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
+import { provisionVenue, renameVenueSlug } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 describe.skipIf(!hasDatabase)(
@@ -21,8 +22,8 @@ describe.skipIf(!hasDatabase)(
     beforeAll(async () => {
       owner = openOwnerPool()
       app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-address-tests' })
-      await provisionTenant(app, { tenantId: tenant, name: 'Address club' })
-      await provisionTenant(app, { tenantId: other, name: 'Other address club' })
+      await prepareTenant(app, { tenantId: tenant, name: 'Address club' })
+      await prepareTenant(app, { tenantId: other, name: 'Other address club' })
     })
 
     afterAll(async () => {
@@ -43,7 +44,7 @@ describe.skipIf(!hasDatabase)(
     it('a rename remembers the old name; the old name is reserved for that venue', async () => {
       const first = testSlug('first-name')
       const second = testSlug('second-name')
-      const venue = (await provisionVenue(app, tenant, { name: 'Renamed', slug: first })).id
+      const venue = (await prepareVenue(app, tenant, { name: 'Renamed', slug: first })).id
       expect(await renameVenueSlug(app, tenant, venue, second)).toMatchObject({
         slug: second,
         changed: true,
@@ -57,7 +58,7 @@ describe.skipIf(!hasDatabase)(
         provisionVenue(app, tenant, { name: 'Squatter', slug: first }),
       ).rejects.toMatchObject({ code: 'slug_taken' })
       const neighbour = (
-        await provisionVenue(app, tenant, { name: 'Neighbour', slug: testSlug('neighbour') })
+        await prepareVenue(app, tenant, { name: 'Neighbour', slug: testSlug('neighbour') })
       ).id
       await expect(renameVenueSlug(app, tenant, neighbour, first)).rejects.toMatchObject({
         code: 'slug_taken',

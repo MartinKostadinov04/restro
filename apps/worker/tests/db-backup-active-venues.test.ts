@@ -3,7 +3,8 @@
 // itself is in db-backup.test.ts, which needs the PostgreSQL client tools; this file does not.
 
 import { DEFAULT_ORDERING_SETTINGS, newId } from '@restro/core'
-import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { createArea, createTable } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -39,7 +40,7 @@ describe.skipIf(!hasDatabase)('a venue with a table staff opened by hand (#1346)
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-backup-hours-tests', max: 2 })
-    await provisionTenant(pool, { tenantId, name: 'Backup hours club' })
+    await prepareTenant(pool, { tenantId, name: 'Backup hours club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Backup hours club', $2)`,
       [tenantId, `backup-hours-${newId('tn').slice(3, 11)}`],
@@ -54,7 +55,7 @@ describe.skipIf(!hasDatabase)('a venue with a table staff opened by hand (#1346)
 
   /** A venue with those hours and one table with an open sitting opened at `openedAt`. */
   async function venueWithTable(openedAt: Date, hours: unknown = HOURS, mark = true) {
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Hours Bar',
       slug: testSlug('backup'),
     })

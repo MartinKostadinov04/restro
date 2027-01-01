@@ -14,8 +14,8 @@ import { seedAuthority } from '../access/seed-authority'
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
 import { type NodeId, newId } from '../ids'
+import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
-import { provisionTenant, provisionVenue } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 describe.skipIf(!hasDatabase)('a save based on a value changed since (as restro_app)', () => {
@@ -76,8 +76,8 @@ describe.skipIf(!hasDatabase)('a save based on a value changed since (as restro_
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-stale-value-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Stale save club' })
-    await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('stale') })
+    await prepareTenant(app, { tenantId: tenant, name: 'Stale save club' })
+    await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('stale') })
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`
         insert into restro.integrations (id, tenant_id, kind, host)

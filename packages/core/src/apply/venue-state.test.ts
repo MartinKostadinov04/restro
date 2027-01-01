@@ -10,9 +10,9 @@ import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { newId } from '../ids'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { venueIsServed, venueStateOf } from '../venue-state'
 import { apply } from './apply'
-import { provisionMenu, provisionTenant, provisionVenue } from './provision'
 import { publishMenu } from './publish'
 import {
   appDatabaseUrl,
@@ -53,7 +53,7 @@ describe.skipIf(!hasDatabase)('unpublishVenue (as the restro_app role)', () => {
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-venue-state-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'State club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'State club' })
   })
 
   afterAll(async () => {
@@ -67,8 +67,8 @@ describe.skipIf(!hasDatabase)('unpublishVenue (as the restro_app role)', () => {
   /** A venue with a published live menu (one section, one priced item). */
   async function publishedVenue(name: string): Promise<{ venueId: string; menuId: string }> {
     const slug = testSlug(name.toLowerCase().replace(/[^a-z0-9]+/g, '-'))
-    const venueId = (await provisionVenue(app, tenant, { name, slug })).id
-    const menuId = (await provisionMenu(app, tenant, venueId)).id
+    const venueId = (await prepareVenue(app, tenant, { name, slug })).id
+    const menuId = (await prepareMenu(app, tenant, venueId)).id
     const section = newId('nd')
     const item = newId('nd')
     const manual = (node: string, fieldKey: string, value: unknown) => ({

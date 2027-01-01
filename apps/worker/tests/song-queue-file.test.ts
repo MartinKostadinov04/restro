@@ -26,13 +26,8 @@ import {
   SongQueueFileSchema,
   type VenueId,
 } from '@restro/core'
-import {
-  archiveVenue,
-  provisionTenant,
-  provisionVenue,
-  setModules,
-  setOpenedModules,
-} from '@restro/core/apply'
+import { archiveVenue, setModules, setOpenedModules } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import {
   applyService,
   forbiddenPaths,
@@ -235,7 +230,7 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
       queue,
     }
 
-    await provisionTenant(pool, { tenantId, name: 'Song club' })
+    await prepareTenant(pool, { tenantId, name: 'Song club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Song club', $2)`,
       [tenantId, `songs-${newId('tn').slice(3, 11)}`],
@@ -250,7 +245,7 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
       [`mb-${ownerId}`, tenantId, ownerId, 'member'],
     )
     await roleRowsBy(query, tenantId).holdEverywhere(ownerId, 'owner')
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Клуб Нощ',
       slug: testSlug('song-queue'),
     })

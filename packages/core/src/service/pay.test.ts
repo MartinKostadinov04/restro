@@ -11,11 +11,11 @@ import { withTenantWrite } from '@restro/db/write'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { provisionVenue } from '../apply/provision'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { hashTableCode } from '../qr'
+import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import {
@@ -371,7 +371,7 @@ describe.skipIf(!hasDatabase)('paying on the bill (as the restro_app role)', () 
   })
 
   it('does not touch a payment of another venue of the same organisation', async () => {
-    const venue = await provisionVenue(world.app, world.tenantId, {
+    const venue = await prepareVenue(world.app, world.tenantId, {
       name: 'Second club',
       slug: testSlug('pay-second'),
     })

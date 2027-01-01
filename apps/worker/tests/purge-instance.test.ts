@@ -17,12 +17,11 @@ import {
   apply,
   createIntegration,
   createMenu,
-  provisionMenu,
-  provisionVenue,
   removeIntegration,
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type { Job } from 'pg-boss'
@@ -149,9 +148,9 @@ describe.skipIf(!hasPurge)('the purge of a removed POS instance (as the restro_p
   /** A live hand-made venue with its menu. */
   async function liveVenue(name: string): Promise<{ venueId: string; menuId: string }> {
     const venueId = (
-      await provisionVenue(world.pool, world.tenantId, { name, slug: testSlug('live') })
+      await prepareVenue(world.pool, world.tenantId, { name, slug: testSlug('live') })
     ).id
-    const menuId = (await provisionMenu(world.pool, world.tenantId, venueId)).id
+    const menuId = (await prepareMenu(world.pool, world.tenantId, venueId)).id
     return { venueId, menuId }
   }
   async function runJob(name: string, data: object) {

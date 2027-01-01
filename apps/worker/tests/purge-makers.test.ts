@@ -10,7 +10,7 @@
 //
 // Skipped without a database or the purge role.
 import { newId } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -89,14 +89,13 @@ describe.skipIf(!hasPurge)("clearing an archived maker's name off their bookings
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-purge-makers-tests', max: 4 })
     purgePool = createPool(db.purgeUrl ?? '', { applicationName: 'restro-worker-purge-makers' })
-    await provisionTenant(pool, { tenantId, name: 'Makers club' })
+    await prepareTenant(pool, { tenantId, name: 'Makers club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Makers club', $2)`,
       [tenantId, `makers-${newId('tn').slice(3, 11).toLowerCase()}`],
     )
-    venueId = (
-      await provisionVenue(pool, tenantId, { name: 'Makers Bar', slug: testSlug('makers') })
-    ).id
+    venueId = (await prepareVenue(pool, tenantId, { name: 'Makers Bar', slug: testSlug('makers') }))
+      .id
 
     staff.active = await member(null)
     staff.seventeen = await member(new Date(NOW.getTime() + 30 * DAY_MS))

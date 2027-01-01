@@ -756,6 +756,57 @@ export const placements = restro.table(
 )
 
 /**
+ * A person took this item out of this menu (#824): while the record is open (`cleared_at` null), a
+ * POS read does not place the item in that menu again, however long ago it was. `placements` can
+ * only say where an item is, and the change log forgets after two months (D96).
+ *
+ * One row per item and menu, written only by `apply()`, in the change set that takes the item's last
+ * placement in the menu away. Placing the item there again, whoever does it, sets `cleared_at`; a
+ * later removal opens the same row again. So nothing here is deleted by app code, only by the purge
+ * (D83). The provenance (rule 2) is the removal's own, and always a person's.
+ */
+export const placementRemovals = restro.table(
+  'placement_removals',
+  {
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    itemId: text('item_id').notNull(),
+    /** The root of the section's tree: the menu's own node. */
+    menuId: text('menu_id').notNull(),
+    removedAt: timestamp('removed_at', { withTimezone: true }).notNull().defaultNow(),
+    /** When the item was placed in the menu again; null while it is out. */
+    clearedAt: timestamp('cleared_at', { withTimezone: true }),
+    layer: text('layer').notNull(),
+    source: text('source').notNull(),
+    actor: text('actor').notNull(),
+    jobId: text('job_id').notNull(),
+    changeSetId: text('change_set_id').notNull(),
+    /** Kept current by the `placement_removals_touch_updated_at` trigger. */
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'placement_removals_pkey', columns: [t.itemId, t.menuId] }),
+    index('placement_removals_menu_id_idx').on(t.menuId),
+    foreignKey({
+      name: 'placement_removals_item_fk',
+      columns: [t.tenantId, t.itemId],
+      foreignColumns: [nodes.tenantId, nodes.id],
+    }),
+    foreignKey({
+      name: 'placement_removals_menu_fk',
+      columns: [t.tenantId, t.menuId],
+      foreignColumns: [nodes.tenantId, nodes.id],
+    }),
+    check('placement_removals_layer', sql`${t.layer} = 'manual'`),
+    check('placement_removals_source', sql`${t.source} = 'manual'`),
+    check('placement_removals_actor', sql`${t.actor} = 'system' or ${t.actor} ~ ${ACTOR_PATTERN}`),
+    check('placement_removals_job_id', sql`length(${t.jobId}) between 1 and 128`),
+    check('placement_removals_change_set_id', sql`${t.changeSetId} ~ '^cs_[0-9A-Za-z]+$'`),
+  ],
+)
+
+/**
  * Tier 1: one object exactly as a source returned it. `raw` is the exact body slice (lossless:
  * barsy prices are JSON floats), `payload` its parsed form. Append-only: a new row only when the
  * content hash changes.

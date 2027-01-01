@@ -9,7 +9,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
 
 import { apply } from '../apply/apply'
-import { provisionMenu, provisionVenue } from '../apply/provision'
 import { publishMenu } from '../apply/publish'
 import { setSoldOutTonight } from '../apply/sold-out'
 import { hasDatabase, testSlug } from '../apply/test-database'
@@ -18,6 +17,7 @@ import { type NodeId, newId, type VenueId } from '../ids'
 import { LOCATION_CONSENT_VERSION } from '../location-check'
 import { DEFAULT_ORDERING_SETTINGS, type OrderingSettings } from '../ordering-settings'
 import { hashTableCode } from '../qr'
+import { prepareMenu, prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { forgetGuestCodes, type GuestActInput, guestAct } from './guest'
 import { GUEST_LIMITS, GuestLimiter } from './guest-limits'
@@ -155,12 +155,12 @@ describe.skipIf(!hasDatabase)('the order takes only the items of its venue (#134
     elsewhere = await openServiceWorld('guest-venue-items-b')
     await elsewhere.addItem(foreign)
     tableId = world.tables[0] as string
-    const other = await provisionVenue(world.app, world.tenantId, {
+    const other = await prepareVenue(world.app, world.tenantId, {
       name: 'Other club',
       slug: testSlug('guest-venue-items-2'),
     })
-    menuId = (await provisionMenu(world.app, world.tenantId, world.venueId)).id
-    const otherMenu = await provisionMenu(world.app, world.tenantId, other.id as VenueId)
+    menuId = (await prepareMenu(world.app, world.tenantId, world.venueId)).id
+    const otherMenu = await prepareMenu(world.app, world.tenantId, other.id as VenueId)
     await run([
       node(section, 'section', menuId),
       manual(section, 'title', { bg_BG: 'Бар', en_US: 'Bar' }),

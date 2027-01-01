@@ -24,9 +24,10 @@ import { type NodeId, newId } from '../ids'
 import { resolve } from '../resolve'
 import { sortKeyBetween } from '../sort-keys'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { type ApplyResult, apply } from './apply'
 import { loadMenuDocument } from './load-document'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
@@ -178,18 +179,17 @@ describe.skipIf(!hasDatabase)('setLinkState and onlyIfUnplaced (as the restro_ap
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-link-state-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Link state test club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
-    secondVenueId = (
-      await provisionVenue(app, tenant, { name: 'Second', slug: testSlug('second') })
-    ).id
+    await prepareTenant(app, { tenantId: tenant, name: 'Link state test club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
+    secondVenueId = (await prepareVenue(app, tenant, { name: 'Second', slug: testSlug('second') }))
+      .id
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`
         insert into restro.integrations (id, tenant_id, kind, host)
         values (${integration}, ${tenant}, 'barsy', 'demo.example')`),
     )
-    menu = await provisionMenu(app, tenant, venueId)
-    secondMenu = await provisionMenu(app, tenant, secondVenueId)
+    menu = await prepareMenu(app, tenant, venueId)
+    secondMenu = await prepareMenu(app, tenant, secondVenueId)
     record = newId('sr')
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`
@@ -685,6 +685,147 @@ describe.skipIf(!hasDatabase)('setLinkState and onlyIfUnplaced (as the restro_ap
       // Placed in the other menu, it is still remembered as taken out of this one.
       await read()
       expect(await sectionsOf(item)).toEqual([elsewhere])
+    })
+
+    describe('the lasting record: the same, once the purge erased the change log (D96)', () => {
+      /** What the purge does two months on: the item's rows leave the change log. */
+      async function forget(item: NodeId) {
+        const erased = await owner.query('delete from restro.events where node_id = $1', [item])
+        expect(erased.rowCount).toBeGreaterThan(0)
+      }
+      /** The records of an item, with whether each is still open. */
+      const recordsOf = async (item: NodeId) => {
+        const found = await owner.query(
+          `select menu_id, layer, source, actor, job_id, change_set_id, cleared_at is null as open
+           from restro.placement_removals where item_id = $1 order by menu_id`,
+          [item],
+        )
+        return found.rows
+      }
+      const openMenus = async (item: NodeId) =>
+        (await recordsOf(item)).filter((row) => row.open).map((row) => row.menu_id)
+
+      it('an item a person took out stays in Unsorted after the next read, and after several', async () => {
+        const { item, section, read } = await pulled()
+        await person(take(item, section))
+        await forget(item)
+        for (let time = 0; time < 3; time += 1) {
+          expect(await read()).toMatchObject({ applied: 0, rejected: [], skipped: 1 })
+          expect(await sectionsOf(item)).toEqual([])
+        }
+      })
+
+      it('put back by hand or with Undo the record is cleared, and a later removal is remembered again', async () => {
+        const { item, section, read } = await pulled()
+        const own = await ownSection()
+        for (const back of [own, section]) {
+          await person(take(item, back === own ? section : own))
+          expect(await openMenus(item)).toEqual([menu.id])
+          await person(put(item, back))
+          expect(await openMenus(item)).toEqual([])
+          // Nothing of the person's is left: an item the till itself takes out comes back.
+          expect(await barsy([take(item, back)])).toMatchObject({ applied: 1, rejected: [] })
+          await forget(item)
+          expect(await read()).toMatchObject({ rejected: [], skipped: 0 })
+          expect(await sectionsOf(item)).toEqual([section])
+          if (back === own) await person(put(item, own), take(item, section))
+        }
+        await person(take(item, section))
+        await forget(item)
+        await read()
+        expect(await sectionsOf(item)).toEqual([])
+      })
+
+      it('deleting a section Restro made returns its items to their section of the till', async () => {
+        const { item, section, read } = await pulled()
+        const own = await ownSection()
+        // A move leaves no record: the item never left the menu.
+        await person(put(item, own), take(item, section))
+        expect(await recordsOf(item)).toEqual([])
+        await person(take(item, own), status(own, 'archived'))
+        expect(await recordsOf(item)).toEqual([])
+        await forget(item)
+        expect(await read()).toMatchObject({ rejected: [], skipped: 0 })
+        expect(await sectionsOf(item)).toEqual([section])
+      })
+
+      it('an item put back into a section that is deleted later returns too', async () => {
+        const { item, section, read } = await pulled()
+        const own = await ownSection()
+        await person(take(item, section))
+        await person(put(item, own))
+        await person(take(item, own), status(own, 'archived'))
+        await forget(item)
+        await read()
+        expect(await sectionsOf(item)).toEqual([section])
+      })
+
+      it('an item taken out before its section was deleted stays in Unsorted', async () => {
+        const { item, section, read } = await pulled()
+        const own = await ownSection()
+        await person(put(item, own), take(item, section))
+        await person(take(item, own))
+        await person(status(own, 'archived'))
+        await forget(item)
+        await read()
+        expect(await sectionsOf(item)).toEqual([])
+      })
+
+      it('taken out of one of its two sections, the item is still in the menu: no record', async () => {
+        const { item, section } = await pulled()
+        const own = await ownSection()
+        await person(put(item, own))
+        await person(take(item, section))
+        expect(await recordsOf(item)).toEqual([])
+        await person(take(item, own))
+        expect(await openMenus(item)).toEqual([menu.id])
+      })
+
+      it('a removal by the till leaves no record', async () => {
+        const { item, section, read } = await pulled()
+        await barsy([take(item, section)])
+        expect(await recordsOf(item)).toEqual([])
+        await forget(item)
+        await read()
+        expect(await sectionsOf(item)).toEqual([section])
+      })
+
+      it('each menu has its own record', async () => {
+        const { item, section, read } = await pulled()
+        const elsewhere = await ownSection(secondMenu.id)
+        await person(put(item, elsewhere))
+        await person(take(item, section))
+        expect(await openMenus(item)).toEqual([menu.id])
+        await forget(item)
+        await read()
+        expect(await sectionsOf(item)).toEqual([elsewhere])
+        await person(take(item, elsewhere))
+        expect(await openMenus(item)).toEqual([menu.id, secondMenu.id].sort())
+        // Placed again in the one, still out of the other.
+        await person(put(item, elsewhere))
+        expect(await openMenus(item)).toEqual([menu.id])
+      })
+
+      it('says who took the item out, and in which change', async () => {
+        const { item, section } = await pulled()
+        await person(take(item, section))
+        const logged = await owner.query(
+          `select layer, source, actor, job_id, change_set_id from restro.events
+           where node_id = $1 and op = 'removePlacement'`,
+          [item],
+        )
+        expect(logged.rows).toHaveLength(1)
+        expect(await recordsOf(item)).toEqual([{ menu_id: menu.id, ...logged.rows[0], open: true }])
+      })
+
+      it('a refused change leaves no record', async () => {
+        const { item, section } = await pulled()
+        await expect(
+          person(take(item, section), status(newId('nd'), 'archived')),
+        ).rejects.toMatchObject({ code: 'change_set_rejected' })
+        expect(await sectionsOf(item)).toEqual([section])
+        expect(await recordsOf(item)).toEqual([])
+      })
     })
   })
 })

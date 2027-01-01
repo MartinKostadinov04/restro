@@ -12,11 +12,11 @@ import fc from 'fast-check'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
 
-import { provisionVenue } from '../apply/provision'
 import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { STAFF_UNDO_WINDOW_MS } from '../table-order'
+import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { alertMessage } from './alert-text'
 import type { ServiceActor, ServiceContext } from './context'
@@ -953,7 +953,7 @@ describe.skipIf(!hasDatabase)('refunds and disputes (as the restro_app role)', (
 
     it("RR-59 b: another venue's real refund and real token do nothing here", async () => {
       // A second venue of the same organisation, with a real "Got it" on a refund there.
-      const venue = await provisionVenue(world.app, world.tenantId, {
+      const venue = await prepareVenue(world.app, world.tenantId, {
         name: 'Second club',
         slug: testSlug('refunds-2'),
       })

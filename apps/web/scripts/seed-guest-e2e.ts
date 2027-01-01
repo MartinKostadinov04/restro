@@ -43,7 +43,8 @@ import {
   type SnapshotId,
   type VenueId,
 } from '@restro/core'
-import { apply, createAsset, provisionMenu, publishMenu } from '@restro/core/apply'
+import { apply, createAsset, publishMenu } from '@restro/core/apply'
+import { prepareMenu } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, sourceLinks, venues, withTenant } from '@restro/db'
 import { fixture } from '@restro/shell/testing'
@@ -113,7 +114,7 @@ async function main(): Promise<void> {
       .limit(1),
   )
   if (!venue) throw new Error('Run `pnpm db:seed:dev` first: there is no demo venue.')
-  const menu = await provisionMenu(pool, tenantId, venue.id)
+  const menu = await prepareMenu(pool, tenantId, venue.id)
 
   const assetStore = await createAssetStore(
     assetStoreConfig(process.env),

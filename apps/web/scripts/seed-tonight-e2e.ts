@@ -29,7 +29,8 @@
 
 import { createHmac } from 'node:crypto'
 import { DEFAULT_ORDERING_SETTINGS, newId, serviceDate } from '@restro/core'
-import { createArea, createTable, provisionVenue } from '@restro/core/apply'
+import { createArea, createTable } from '@restro/core/apply'
+import { prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, venues, withTenant } from '@restro/db'
@@ -161,7 +162,7 @@ async function seed(): Promise<void> {
         .limit(1),
     )
     if (!venue) {
-      await provisionVenue(pool, tenantId, { name: VENUE.name, slug: VENUE.slug })
+      await prepareVenue(pool, tenantId, { name: VENUE.name, slug: VENUE.slug })
       ;[venue] = await withTenant(pool, tenantId, (tx) =>
         tx
           .select({ id: venues.id, timezone: venues.timezone })

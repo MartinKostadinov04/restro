@@ -11,12 +11,10 @@ import {
   issueTableToken,
   listVenueTables,
   mapBarsyVenue,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 
 import type pg from 'pg'
@@ -87,8 +85,8 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
     ).rows[0]?.bid
   /** A venue of `tenantId` with its menu, made the way the app makes it. */
   const makeVenue = async (tenantId: string, name = 'Club Neon') => {
-    const venue = await provisionVenue(getPool(), tenantId, { name, slug: testSlug('cf18') })
-    const menu = await provisionMenu(getPool(), tenantId, venue.id)
+    const venue = await prepareVenue(getPool(), tenantId, { name, slug: testSlug('cf18') })
+    const menu = await prepareMenu(getPool(), tenantId, venue.id)
     return { venue, menu }
   }
   /** A venue linked to a till venue with two tables that have codes. */
@@ -126,8 +124,8 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
   beforeAll(async () => {
     useTestServerEnvironment()
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId: tenant, name: 'CF-18 club' })
-    await provisionTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(getPool(), { tenantId: tenant, name: 'CF-18 club' })
+    await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     integrationId = (
       await createIntegration(getPool(), tenant, { kind: 'barsy', host: 'cf18-web.test' })
     ).id

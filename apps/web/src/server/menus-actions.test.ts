@@ -12,11 +12,9 @@ import {
   createMenu,
   listMenus,
   mapBarsyVenue,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import type pg from 'pg'
@@ -81,8 +79,8 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
   beforeAll(async () => {
     useTestServerEnvironment()
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId: tenant, name: 'S4 club' })
-    await provisionTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(getPool(), { tenantId: tenant, name: 'S4 club' })
+    await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     asked.tenantId = tenant
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
       tenant,
@@ -103,13 +101,12 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
       )
       if (role !== 'member') await roleRows(owner, tenant).holdEverywhere(userId, role)
     }
-    handMade = (await provisionVenue(getPool(), tenant, { name: 'By hand', slug: testSlug('s4') }))
-      .id
-    liveMenu = (await provisionMenu(getPool(), tenant, handMade)).id
+    handMade = (await prepareVenue(getPool(), tenant, { name: 'By hand', slug: testSlug('s4') })).id
+    liveMenu = (await prepareMenu(getPool(), tenant, handMade)).id
     tillVenue = (
-      await provisionVenue(getPool(), tenant, { name: 'Till club', slug: testSlug('s4-till') })
+      await prepareVenue(getPool(), tenant, { name: 'Till club', slug: testSlug('s4-till') })
     ).id
-    tillMenu = (await provisionMenu(getPool(), tenant, tillVenue)).id
+    tillMenu = (await prepareMenu(getPool(), tenant, tillVenue)).id
     // A second menu, made while the venue was still by hand (a till venue's menus are the till's).
     const second = await createMenu(getPool(), seedAuthority(tenant), {
       venueId: tillVenue,
@@ -353,9 +350,9 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
   describe('Import from another venue (D88)', () => {
     it('lists the other hand-made venues with their menus, never a venue fed by a till', async () => {
       const other = (
-        await provisionVenue(getPool(), tenant, { name: 'Sister bar', slug: testSlug('s4-sis') })
+        await prepareVenue(getPool(), tenant, { name: 'Sister bar', slug: testSlug('s4-sis') })
       ).id
-      await provisionMenu(getPool(), tenant, other)
+      await prepareMenu(getPool(), tenant, other)
       const result = await listImportSourcesAction(handMade)
       if (!result.ok) throw new Error(result.error)
       const names = result.venues.map((venue) => venue.name)
@@ -371,9 +368,9 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
 
     it('copies a hand-made venue’s menu into another, once; refuses a venue fed by a till', async () => {
       const source = (
-        await provisionVenue(getPool(), tenant, { name: 'Source bar', slug: testSlug('s4-src') })
+        await prepareVenue(getPool(), tenant, { name: 'Source bar', slug: testSlug('s4-src') })
       ).id
-      const sourceMenu = (await provisionMenu(getPool(), tenant, source)).id
+      const sourceMenu = (await prepareMenu(getPool(), tenant, source)).id
       const section = newId('nd')
       const item = newId('nd')
       const changeSet = {

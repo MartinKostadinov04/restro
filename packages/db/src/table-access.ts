@@ -95,6 +95,9 @@ export const TABLE_ACCESS = {
   // Status and revision change; nodes are archived, never deleted by the app.
   nodes: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   placements: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], purge: PURGED },
+  // An item a person took out of a menu (#824): placed there again, the row is closed
+  // (`cleared_at`), never deleted by the app.
+  placement_removals: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   field_values: {
     tenancy: 'tenant',
     app: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],

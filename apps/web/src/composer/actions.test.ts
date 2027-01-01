@@ -5,7 +5,8 @@
 // are in structure-actions.test.ts.
 
 import { type ChangeSet, newId } from '@restro/core'
-import { apply, provisionMenu, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { apply } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
@@ -137,8 +138,8 @@ describe.skipIf(!hasDatabase)('createItemAction (as the restro_app role)', () =>
     useTestServerEnvironment()
     owner = openOwnerPool()
     const pool = getPool()
-    await provisionTenant(pool, { tenantId: tenant, name: 'CF-01 club' })
-    await provisionTenant(pool, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(pool, { tenantId: tenant, name: 'CF-01 club' })
+    await prepareTenant(pool, { tenantId: otherTenant, name: 'Another club' })
     asked.tenantId = tenant
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
       tenant,
@@ -159,23 +160,22 @@ describe.skipIf(!hasDatabase)('createItemAction (as the restro_app role)', () =>
       )
       if (role !== 'member') await roleRows(owner, tenant).holdEverywhere(userId, role)
     }
-    venueId = (await provisionVenue(pool, tenant, { name: 'Main', slug: testSlug('main') })).id
-    menuId = (await provisionMenu(pool, tenant, venueId)).id
+    venueId = (await prepareVenue(pool, tenant, { name: 'Main', slug: testSlug('main') })).id
+    menuId = (await prepareMenu(pool, tenant, venueId)).id
     const secondVenue = (
-      await provisionVenue(pool, tenant, { name: 'Second', slug: testSlug('second') })
+      await prepareVenue(pool, tenant, { name: 'Second', slug: testSlug('second') })
     ).id
-    const secondMenu = (await provisionMenu(pool, tenant, secondVenue)).id
-    noMenuVenueId = (
-      await provisionVenue(pool, tenant, { name: 'No menu', slug: testSlug('none') })
-    ).id
+    const secondMenu = (await prepareMenu(pool, tenant, secondVenue)).id
+    noMenuVenueId = (await prepareVenue(pool, tenant, { name: 'No menu', slug: testSlug('none') }))
+      .id
     const otherVenue = (
-      await provisionVenue(pool, otherTenant, { name: 'Else', slug: testSlug('else') })
+      await prepareVenue(pool, otherTenant, { name: 'Else', slug: testSlug('else') })
     ).id
-    const otherMenu = (await provisionMenu(pool, otherTenant, otherVenue)).id
+    const otherMenu = (await prepareMenu(pool, otherTenant, otherVenue)).id
 
     // A venue with a till: a barsy venue is mapped to it (D66).
-    tillVenueId = (await provisionVenue(pool, tenant, { name: 'Till', slug: testSlug('till') })).id
-    const tillMenu = (await provisionMenu(pool, tenant, tillVenueId)).id
+    tillVenueId = (await prepareVenue(pool, tenant, { name: 'Till', slug: testSlug('till') })).id
+    const tillMenu = (await prepareMenu(pool, tenant, tillVenueId)).id
     tillMenuId = tillMenu
     const integration = newId('in')
     await owner.query(
@@ -223,6 +223,7 @@ describe.skipIf(!hasDatabase)('createItemAction (as the restro_app role)', () =>
         'integrations',
         'events',
         'field_values',
+        'placement_removals',
         'placements',
         'role_assignments',
         'staff_members',

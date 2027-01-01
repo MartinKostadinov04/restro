@@ -36,11 +36,10 @@ import {
   deleteTable,
   issueAllTableTokens,
   listVenueTables,
-  provisionMenu,
-  provisionVenue,
   publishMenu,
   upsertPlaces,
 } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
@@ -114,7 +113,7 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     )
     expect(result.rejected).toEqual([])
   }
-  /** A section with `items` in `menuId`; items not given are made here (name, price). */
+  /** A section with `items` in `menuId`, `create` made here (name, price); returns the section. */
   async function fill(menuId: string, items: NodeId[], create: NodeId[]) {
     const section = newId('nd')
     await change([
@@ -140,6 +139,7 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
         sortKey: 'end',
       })),
     ])
+    return section
   }
   async function runJob(name: string, data: object) {
     const job = jobs.get(name)
@@ -229,9 +229,9 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     // The world's venue (a till venue): one menu with a shared and an own item, two tables with
     // codes (from the till's places), published.
     const second = (
-      await provisionVenue(world.pool, world.tenantId, { name: 'Second', slug: testSlug('second') })
+      await prepareVenue(world.pool, world.tenantId, { name: 'Second', slug: testSlug('second') })
     ).id
-    const secondMenu = (await provisionMenu(world.pool, world.tenantId, second)).id
+    const secondMenu = (await prepareMenu(world.pool, world.tenantId, second)).id
     await fill(world.menuId, [sharedItem, ownItem], [sharedItem, ownItem])
     await fill(secondMenu, [sharedItem], [])
     await upsertPlaces(
@@ -352,7 +352,7 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     expect(run?.error_summary).toContain('missing')
 
     // A new venue never gets the tombstoned code (the draw is random; the tombstone is checked).
-    const another = await provisionVenue(world.pool, world.tenantId, {
+    const another = await prepareVenue(world.pool, world.tenantId, {
       name: 'Another',
       slug: testSlug('another'),
     })
@@ -361,12 +361,12 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
 
   it('purges versions by the rule (D96): the live one and the two newest young ones stay', async () => {
     const venueId = (
-      await provisionVenue(world.pool, world.tenantId, {
+      await prepareVenue(world.pool, world.tenantId, {
         name: 'Versions',
         slug: testSlug('versions'),
       })
     ).id
-    const menuId = (await provisionMenu(world.pool, world.tenantId, venueId)).id
+    const menuId = (await prepareMenu(world.pool, world.tenantId, venueId)).id
     const item = newId('nd')
     await fill(menuId, [item], [item])
     const ids: string[] = []
@@ -409,9 +409,9 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
 
   it('purges a binned menu, deleted tables after their time, and the change log past two months', async () => {
     const venueId = (
-      await provisionVenue(world.pool, world.tenantId, { name: 'Bins', slug: testSlug('bins') })
+      await prepareVenue(world.pool, world.tenantId, { name: 'Bins', slug: testSlug('bins') })
     ).id
-    const live = (await provisionMenu(world.pool, world.tenantId, venueId)).id
+    const live = (await prepareMenu(world.pool, world.tenantId, venueId)).id
     const created = await createMenu(world.pool, seedAuthority(world.tenantId), {
       venueId,
       name: 'Late',
@@ -419,7 +419,28 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     if (!created.ok) throw new Error('no second menu')
     const binned = created.menu.id
     const item = newId('nd')
-    await fill(binned, [item], [item])
+    // Two items a person takes out of the menu: one the live menu shows too, one only Unsorted has.
+    const elsewhere = newId('nd')
+    const unsorted = newId('nd')
+    const section = await fill(binned, [item, elsewhere, unsorted], [item, elsewhere, unsorted])
+    await fill(live, [elsewhere], [])
+    await change(
+      [elsewhere, unsorted].map((id) => ({
+        op: 'removePlacement',
+        item: { id },
+        section: { id: section },
+      })),
+    )
+    const removals = () => countOf('placement_removals', 'menu_id = $1', [binned])
+    expect(await removals()).toBe(2)
+    // The change log forgets the removals after two months; the records stay (#824).
+    await asOwner(
+      "update restro.events set at = now() - interval '70 days' where node_id = any($1)",
+      [[elsewhere, unsorted]],
+    )
+    await purgeChangeLog(scoped(), { tenantId: world.tenantId, now: new Date() })
+    expect(await countOf('events', 'node_id = any($1)', [[elsewhere, unsorted]])).toBe(0)
+    expect(await removals()).toBe(2)
     expect(
       await deleteMenu(world.pool, seedAuthority(world.tenantId), { venueId, menuId: binned }),
     ).toMatchObject({ ok: true })
@@ -434,6 +455,9 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     expect(await countOf('menus', 'id = $1', [binned])).toBe(0)
     expect(await countOf('nodes', 'id = $1', [item])).toBe(0)
     expect(await countOf('menus', 'id = $1', [live])).toBe(1)
+    // The records go with the menu, whichever items stay.
+    expect(await removals()).toBe(0)
+    expect(await countOf('nodes', 'id = $1', [elsewhere])).toBe(1)
 
     // A hand-made table, coded, deleted: purged once it waited 30 days; its code is tombstoned.
     const area = await createArea(world.pool, seedAuthority(world.tenantId), venueId, 'Garden')

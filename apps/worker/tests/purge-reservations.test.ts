@@ -17,7 +17,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { LocalPublishStore } from '@restro/assets'
 import { newId } from '@restro/core'
-import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { createArea, createTable } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -100,12 +101,12 @@ describe.skipIf(!hasPurge)(
       db = await createTestDatabase()
       pool = createPool(db.appUrl, { applicationName: 'restro-worker-purge-reservations', max: 4 })
       purgePool = createPool(db.purgeUrl ?? '', { applicationName: 'restro-worker-purge-rv' })
-      await provisionTenant(pool, { tenantId, name: 'Reservations club' })
+      await prepareTenant(pool, { tenantId, name: 'Reservations club' })
       await query(
         `insert into restro.auth_organization (id, name, slug) values ($1, 'Reservations club', $2)`,
         [tenantId, `reservations-${newId('tn').slice(3, 11).toLowerCase()}`],
       )
-      const venue = await provisionVenue(pool, tenantId, {
+      const venue = await prepareVenue(pool, tenantId, {
         name: 'Booking Bar',
         slug: testSlug('purge-reservations'),
       })

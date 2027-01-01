@@ -10,11 +10,9 @@ import {
   createMenu,
   deleteMenu,
   loadHeldNewItemIds,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
   recordLanguageReport,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
@@ -152,7 +150,7 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
     useTestServerEnvironment()
     owner = openOwnerPool()
     const pool = getPool()
-    await provisionTenant(pool, { tenantId: tenant, name: 'S6 club' })
+    await prepareTenant(pool, { tenantId: tenant, name: 'S6 club' })
     asked.tenantId = tenant
     // The wrapped action asks the database who the person is, not the session's word.
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
@@ -171,8 +169,8 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
     )
     await roleRows(owner, tenant).holdEverywhere(asked.userId, 'owner')
 
-    hand = (await provisionVenue(pool, tenant, { name: 'By hand', slug: testSlug('hand') })).id
-    menu = (await provisionMenu(pool, tenant, hand)).id
+    hand = (await prepareVenue(pool, tenant, { name: 'By hand', slug: testSlug('hand') })).id
+    menu = (await prepareMenu(pool, tenant, hand)).id
     const made = await createMenu(pool, seedAuthority(tenant), { venueId: hand, name: 'Brunch' })
     const toBin = await createMenu(pool, seedAuthority(tenant), { venueId: hand, name: 'Old' })
     if (!made.ok || !toBin.ok) throw new Error('the menus could not be made')
@@ -195,8 +193,8 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
 
     // The venue with a till: a barsy venue is mapped to it (D66), its category is a section of
     // the till, and the venue made a section of its own with a till item moved into it.
-    till = (await provisionVenue(pool, tenant, { name: 'Till', slug: testSlug('till') })).id
-    tillMenu = (await provisionMenu(pool, tenant, till)).id
+    till = (await prepareVenue(pool, tenant, { name: 'Till', slug: testSlug('till') })).id
+    tillMenu = (await prepareMenu(pool, tenant, till)).id
     await owner.query(
       `insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'barsy', $3)`,
       [integration, tenant, 's6.test'],
@@ -274,6 +272,7 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
         'barsy_venues',
         'events',
         'field_values',
+        'placement_removals',
         'placements',
         'source_links',
         'source_records',

@@ -12,7 +12,7 @@ import {
   providerRef,
   serviceDate,
 } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import {
   applyService,
   closedBreaker,
@@ -138,7 +138,7 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
   /** A venue whose bookings ask for a prepayment, connected to an account of its own. */
   async function club(tenantId: string = tenants[0]): Promise<Club> {
     const name = `Club ${newId('vn').slice(3, 9)}`
-    const venue = await provisionVenue(pool, tenantId, { name, slug: testSlug('access') })
+    const venue = await prepareVenue(pool, tenantId, { name, slug: testSlug('access') })
     await query(
       // Midday whenever the test runs: `listening` moves its clock on, and past an opening those who
       // were told of a pause are told that it still stands.
@@ -497,7 +497,7 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
       `${userId}@example.test`,
     ])
     for (const [index, tenantId] of tenants.entries()) {
-      await provisionTenant(pool, { tenantId, name: `Access group ${index}` })
+      await prepareTenant(pool, { tenantId, name: `Access group ${index}` })
       await query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
         tenantId,
         `Access group ${index}`,
@@ -1272,7 +1272,7 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
   it('more venues than the alert can name: it names thirty and says how many there are', async () => {
     const at = await club()
     for (let n = 0; n < 31; n += 1) {
-      const venue = await provisionVenue(pool, at.tenantId, {
+      const venue = await prepareVenue(pool, at.tenantId, {
         name: `Many ${n}`,
         slug: testSlug('access'),
       })

@@ -8,8 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { provisionVenue } from '../apply/provision'
 import { hasDatabase, testSlug } from '../apply/test-database'
+import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import { resolveGrants } from './grants'
@@ -24,7 +24,7 @@ describe.skipIf(!hasDatabase)('a tablet at another venue of the organisation (RR
 
   beforeAll(async () => {
     world = await openServiceWorld('device-venues')
-    const venue = await provisionVenue(world.app, world.tenantId, {
+    const venue = await prepareVenue(world.app, world.tenantId, {
       name: 'Second club',
       slug: testSlug('device-venues-2'),
     })

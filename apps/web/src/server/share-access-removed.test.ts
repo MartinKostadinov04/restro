@@ -5,7 +5,8 @@
 
 import { randomBytes, randomUUID } from 'node:crypto'
 import { hashTableCode, newId, serviceDate } from '@restro/core'
-import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { createArea, createTable } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, guestShare, hashPaymentHandle } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
@@ -31,8 +32,8 @@ describe.skipIf(!hasDatabase)('a group payment whose account the venue removed R
     app = createPool(appDatabaseUrl(), { max: 3 })
     const slug = testSlug('share-removed')
     tenantId = newId('tn')
-    await provisionTenant(app, { tenantId, name: slug })
-    const venue = await provisionVenue(app, tenantId, { name: slug, slug })
+    await prepareTenant(app, { tenantId, name: slug })
+    const venue = await prepareVenue(app, tenantId, { name: slug, slug })
     venueId = venue.id
     night = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
     const area = await createArea(app, seedAuthority(tenantId), venueId, 'Hall')

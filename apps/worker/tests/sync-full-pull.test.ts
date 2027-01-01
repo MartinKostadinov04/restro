@@ -11,7 +11,8 @@ import {
   resolve,
   VENUE_MENU_TEMPLATE,
 } from '@restro/core'
-import { apply, loadMenuDocument, provisionVenue, upsertBarsyVenues } from '@restro/core/apply'
+import { apply, loadMenuDocument, upsertBarsyVenues } from '@restro/core/apply'
+import { prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -489,7 +490,7 @@ describe.skipIf(!hasDatabase)('barsy-full-pull', () => {
       // Before CF-16 a second mapped venue switched the deletion check off for every venue. Now
       // each full pull reads the whole catalogue and concludes for it.
       await pull()
-      const second = await provisionVenue(world.pool, world.tenantId, {
+      const second = await prepareVenue(world.pool, world.tenantId, {
         name: 'Second club',
         slug: testSlug('second-club'),
       })

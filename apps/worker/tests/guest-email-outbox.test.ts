@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { JOB_NAMES, newId, prepareJob, serviceDate, type VenueId } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import {
   applyService,
   guestEmailJobOf,
@@ -147,7 +147,7 @@ describe.skipIf(!hasDatabase)('a cancel and its guest email, in one transaction 
     })
     await boss.start()
     await boss.createQueue(JOB_NAMES.guestEmail)
-    await provisionTenant(pool, { tenantId, name: 'Outbox club' })
+    await prepareTenant(pool, { tenantId, name: 'Outbox club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Outbox club', $2)`,
       [tenantId, `outbox-${newId('tn').slice(3, 11)}`],
@@ -162,7 +162,7 @@ describe.skipIf(!hasDatabase)('a cancel and its guest email, in one transaction 
       [`mb-${ownerId}`, tenantId, ownerId, 'member'],
     )
     await roleRowsBy(query, tenantId).holdEverywhere(ownerId, 'owner')
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Club Опашка',
       slug: testSlug('guest-outbox'),
     })

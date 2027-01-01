@@ -10,7 +10,7 @@ import {
   type StyleValues,
   styleValuesOf,
 } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -41,11 +41,11 @@ describe.skipIf(!hasDatabase)('the Design page’s server side under races (as r
   beforeAll(async () => {
     useTestServerEnvironment()
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId: tenant, name: 'Races club' })
-    await provisionTenant(getPool(), { tenantId: otherTenant, name: 'Other club' })
-    venueId = (await provisionVenue(getPool(), tenant, { name: 'Main', slug: testSlug('rc') })).id
+    await prepareTenant(getPool(), { tenantId: tenant, name: 'Races club' })
+    await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Other club' })
+    venueId = (await prepareVenue(getPool(), tenant, { name: 'Main', slug: testSlug('rc') })).id
     otherVenueId = (
-      await provisionVenue(getPool(), tenant, { name: 'Second', slug: testSlug('rc2') })
+      await prepareVenue(getPool(), tenant, { name: 'Second', slug: testSlug('rc2') })
     ).id
   }, 60_000)
 

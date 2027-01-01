@@ -202,6 +202,7 @@ export const ORDERING_TABLES_CHILDREN_FIRST = [
 export const DOCUMENT_TABLES_CHILDREN_FIRST = [
   'events',
   'field_values',
+  'placement_removals',
   'placements',
   'source_links',
   'menu_routes',

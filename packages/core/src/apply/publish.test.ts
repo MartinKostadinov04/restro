@@ -15,10 +15,11 @@ import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
 import { type NodeId, newId, type SnapshotId } from '../ids'
 import * as core from '../index'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import { createAsset, setAssetVariants } from './create-asset'
 import * as applyEntry from './index'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import {
   listSnapshots,
   loadCurrentSnapshot,
@@ -202,11 +203,11 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-publish-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Publish test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Publish test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
       .id as `vn_${string}`
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`
         insert into restro.integrations (id, tenant_id, kind, host)
@@ -719,11 +720,11 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     )
 
     // Before the first publish there is nothing to overlay; other tenants see nothing.
-    const secondVenue = await provisionVenue(app, tenant, {
+    const secondVenue = await prepareVenue(app, tenant, {
       name: 'Unpublished',
       slug: testSlug('unpub'),
     })
-    const fresh = await provisionMenu(app, tenant, secondVenue.id)
+    const fresh = await prepareMenu(app, tenant, secondVenue.id)
     expect(
       await loadLiveOverlay(app, tenant, { menuId: fresh.id, venueId: secondVenue.id }),
     ).toBeNull()
@@ -731,11 +732,11 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
   })
 
   it('V10: refuses to publish a menu with no visible item, writing nothing', async () => {
-    const secondVenue = await provisionVenue(app, tenant, {
+    const secondVenue = await prepareVenue(app, tenant, {
       name: 'Empty',
       slug: testSlug('empty'),
     })
-    const empty = await provisionMenu(app, tenant, secondVenue.id)
+    const empty = await prepareMenu(app, tenant, secondVenue.id)
     await expect(
       publishMenu(app, seedAuthority(tenant, 'publish'), {
         menuId: empty.id,
@@ -902,10 +903,10 @@ describe.skipIf(!hasDatabase)('V10 names its cause (#25, #1039)', () => {
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-publish-v10-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'V10 test club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Loose', slug: testSlug('loose') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'V10 test club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Loose', slug: testSlug('loose') }))
       .id as `vn_${string}`
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     await run([
       {
         op: 'createNode',

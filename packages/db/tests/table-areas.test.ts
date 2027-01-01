@@ -64,6 +64,7 @@ const PINNED_AREAS: Readonly<Record<string, TableArea>> = {
   barsy_venues: 'core',
   menus: 'core',
   nodes: 'core',
+  placement_removals: 'core',
   placements: 'core',
   field_values: 'core',
   source_records: 'core',
