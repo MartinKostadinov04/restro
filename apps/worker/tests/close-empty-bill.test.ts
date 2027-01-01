@@ -1113,11 +1113,10 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
         )
       )[0]?.n ?? 0
     const real = globalThis.setTimeout
-    const quick = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
-      run: () => void,
-      ms?: number,
-      ...rest: []
-    ) => real(run, ms === BUDGET_WAIT_MS ? 50 : ms, ...rest)) as typeof setTimeout)
+    const quick = vi
+      .spyOn(globalThis, 'setTimeout')
+      .mockImplementation(((run: () => void, ms?: number, ...rest: []) =>
+        real(run, ms === BUDGET_WAIT_MS ? 50 : ms, ...rest)) as typeof setTimeout)
     try {
       for (let reading = 1; reading <= 4; reading += 1) {
         const budgets = simBudgets(simClock)
