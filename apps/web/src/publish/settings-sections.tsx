@@ -1,37 +1,40 @@
 // Settings › Publish and Settings › Versioning (D97), server components (U4): each reads what its
 // card shows in one go and hands it plain data. Nothing here writes; the writes are the server
-// actions in server/publish/actions.ts. Who may act is decided from the role here for what to draw
-// and again in every action for what to allow.
+// actions in server/publish/actions.ts. What to draw is decided by the permission here, and asked again
+// in every action.
 import type { Venue } from '@restro/db'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { getPool } from '@/server/db'
-import { versionsToShow } from '@/server/publish/access'
+import { publishKeysToShow, versionsToShow } from '@/server/publish/access'
 import { loadVersioningView, readAutomation } from '@/server/publish/load'
-import { canManageIntegration, canPublishMenu } from '@/server/roles'
 
 import { AutomationSettings } from './automation-settings'
 import { VersioningCard } from './versioning-card'
 
 /** Settings › Publish: the Automation settings of a venue with a till (D96). */
-export async function PublishSettingsSection({ role, venue }: { role: string; venue: Venue }) {
+export async function PublishSettingsSection({ venue }: { venue: Venue }) {
   const view = await readAutomation(getPool(), await versionsToShow(venue.id), venue)
   if (view === null) return null
   return (
     <div className="grid gap-8" data-testid="settings-publish">
-      <AutomationSettings venueId={venue.id} canManage={canManageIntegration(role)} view={view} />
+      <AutomationSettings
+        venueId={venue.id}
+        canManage={(await publishKeysToShow(venue.id)).includes('publish.auto')}
+        view={view}
+      />
     </div>
   )
 }
 
 /** Settings › Versioning: every menu's live version and the ones it can return to (D96). */
-export async function VersioningSection({ role, venue }: { role: string; venue: Venue }) {
+export async function VersioningSection({ venue }: { venue: Venue }) {
   const view = await loadVersioningView({
     pool: getPool(),
     can: await versionsToShow(venue.id),
     venue: { id: venue.id, slug: venue.slug, publicId: venue.publicId, timezone: venue.timezone },
     venueName: venue.name,
-    canPublish: canPublishMenu(role),
+    canPublish: (await publishKeysToShow(venue.id)).includes('publish.back'),
   })
   return (
     <div className="grid gap-8" data-testid="settings-versioning">

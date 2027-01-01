@@ -7,7 +7,7 @@
 // shares; its buttons press through the header's publisher.
 import { getTranslations } from 'next-intl/server'
 
-import { publishStateToShow } from '@/server/publish/access'
+import { publishKeysToShow, publishStateToShow } from '@/server/publish/access'
 import { venuePublishState } from '@/server/publish/summary'
 import { publishBlock, targetOf } from '@/server/publish/view'
 
@@ -15,15 +15,12 @@ import { AddressOffBanner } from './address-off-banner'
 import { HeldBanner } from './held-banner'
 import { PausedBanner } from './paused-banner'
 
-export async function VenueWarnings({
-  venueId,
-  canPublish,
-}: {
-  venueId: string
-  /** Owner or admin: the banners' buttons are theirs. */
-  canPublish: boolean
-}) {
-  const state = await venuePublishState(await publishStateToShow(venueId))
+export async function VenueWarnings({ venueId }: { venueId: string }) {
+  const [state, keys] = await Promise.all([
+    publishStateToShow(venueId).then(venuePublishState),
+    publishKeysToShow(venueId),
+  ])
+  const canPublish = keys.includes('publish.now')
   const several = state.menus.length > 1
   const held = state.menus.flatMap((menu) =>
     menu.held === null ? [] : [{ menu, held: menu.held }],
@@ -47,6 +44,7 @@ export async function VenueWarnings({
           held={hold}
           menuId={menu.menuId}
           menu={several ? menu.name : null}
+          canDecide={keys.includes('publish.held')}
           canPublish={canPublish}
           canPublishNow={
             publishBlock(
@@ -60,7 +58,9 @@ export async function VenueWarnings({
           }
         />
       ))}
-      {state.paused ? <PausedBanner venueId={venueId} canPublish={canPublish} /> : null}
+      {state.paused ? (
+        <PausedBanner venueId={venueId} canResume={keys.includes('publish.auto')} />
+      ) : null}
       {state.addressServed ? null : <AddressOffBanner />}
     </div>
   )

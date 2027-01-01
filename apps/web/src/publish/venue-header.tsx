@@ -7,7 +7,7 @@ import { venueStateOf } from '@restro/core'
 import { type ReactNode, Suspense } from 'react'
 
 import { Skeleton } from '@/components/ui/skeleton'
-import { publishStateToShow } from '@/server/publish/access'
+import { publishKeysToShow, publishStateToShow } from '@/server/publish/access'
 import { venuePublishState } from '@/server/publish/summary'
 import { busyOfMenus, type PublishBarView } from '@/server/publish/view'
 import { getVenue } from '@/server/venues'
@@ -30,9 +30,10 @@ async function HeaderBar({
   canPublish: boolean
   onlyWhatWorks?: boolean
 }) {
-  const [state, venue] = await Promise.all([
+  const [state, venue, keys] = await Promise.all([
     publishStateToShow(venueId).then(venuePublishState),
     getVenue(tenantId, venueId),
+    publishKeysToShow(venueId),
   ])
   // Live as the All venues card says it: not unpublished, and the live menu has a published version.
   const venueLive =
@@ -47,6 +48,7 @@ async function HeaderBar({
     venueName: venue?.name ?? '',
     venueLive,
     canPublish,
+    unpublishes: keys.includes('venue.offline'),
     addressServed: state.addressServed,
     paused: state.paused,
     guestPath,
@@ -110,10 +112,13 @@ export function TonightPublish({
   tenantId,
   venueId,
   guestPath,
+  canPublish,
 }: {
   tenantId: string
   venueId: string
   guestPath: string | null
+  /** `publish.now`. */
+  canPublish: boolean
 }) {
   return (
     <PublisherProvider venueId={venueId}>
@@ -123,13 +128,13 @@ export function TonightPublish({
             tenantId={tenantId}
             venueId={venueId}
             guestPath={guestPath}
-            canPublish
+            canPublish={canPublish}
             onlyWhatWorks
           />
         </Suspense>
         <PublishOutcome />
         <Suspense fallback={null}>
-          <VenueWarnings venueId={venueId} canPublish />
+          <VenueWarnings venueId={venueId} />
         </Suspense>
       </section>
     </PublisherProvider>
@@ -148,7 +153,7 @@ export function VenueHeader({
   venueId: string
   /** The guest address `/m/<organisation>/<venue>` (D84), or null. */
   guestPath: string | null
-  /** Owner or admin. */
+  /** `publish.now`. */
   canPublish: boolean
   /**
    * False on a shared device (RR-83) and on Tonight (RR-80): no bar and no publish warnings, only
@@ -181,7 +186,7 @@ export function VenueHeader({
         <PublishOutcome />
         {offerPublish ? (
           <Suspense fallback={null}>
-            <VenueWarnings venueId={venueId} canPublish={canPublish} />
+            <VenueWarnings venueId={venueId} />
           </Suspense>
         ) : null}
       </div>

@@ -21,12 +21,14 @@ const actions = vi.hoisted(() => ({
   saveDesignAction: vi.fn(),
   previewDraftAction: vi.fn(),
   saveStyleAction: vi.fn(),
+  updateStyleAction: vi.fn(),
   setStyleStatusAction: vi.fn(),
 }))
 const refresh = vi.hoisted(() => vi.fn())
 vi.mock('@/server/design/actions', () => ({
   saveDesignAction: actions.saveDesignAction,
   saveStyleAction: actions.saveStyleAction,
+  updateStyleAction: actions.updateStyleAction,
   setStyleStatusAction: actions.setStyleStatusAction,
 }))
 vi.mock('@/server/publish/actions', () => ({ previewDraftAction: actions.previewDraftAction }))
@@ -74,13 +76,20 @@ const MINE: MyStyles = {
   ],
 }
 
-function setup(myStyles: MyStyles = MINE, initial: Partial<DesignView> = {}) {
+function setup(
+  myStyles: MyStyles = MINE,
+  initial: Partial<DesignView> = {},
+  styleKeys: readonly ('styles.save' | 'styles.delete')[] = initial.canEdit === false
+    ? []
+    : ['styles.save', 'styles.delete'],
+) {
   return renderWithIntl(
     <DesignPage
       venueId={VENUE}
       venueName="Demo Club"
       initial={{ ...SAVED, ...initial }}
       myStyles={myStyles}
+      styleKeys={styleKeys}
       menuId={MENU}
     />,
     { locale: 'en' },
@@ -102,6 +111,7 @@ const done = () => screen.getByTestId('design-done') as HTMLButtonElement
 beforeEach(() => {
   actions.saveDesignAction.mockReset().mockResolvedValue({ ok: true, revision: 4 })
   actions.saveStyleAction.mockReset().mockResolvedValue({ ok: true, styleId: STYLE_ID })
+  actions.updateStyleAction.mockReset().mockResolvedValue({ ok: true, styleId: STYLE_ID })
   actions.setStyleStatusAction.mockReset().mockResolvedValue({ ok: true, styleId: STYLE_ID })
   actions.previewDraftAction.mockReset().mockResolvedValue({
     ok: true,
@@ -223,8 +233,8 @@ describe('My styles', () => {
     await userEvent.click(premade('classic'))
     await userEvent.click(screen.getByTestId('design-my-style-menu'))
     await userEvent.click(screen.getByTestId('design-my-style-update'))
-    await waitFor(() => expect(actions.saveStyleAction).toHaveBeenCalledTimes(1))
-    expect(actions.saveStyleAction.mock.lastCall?.[0]).toMatchObject({
+    await waitFor(() => expect(actions.updateStyleAction).toHaveBeenCalledTimes(1))
+    expect(actions.updateStyleAction.mock.lastCall?.[0]).toMatchObject({
       organizationId: DRAWN_IN,
       styleId: STYLE_ID,
       name: 'Club night',
@@ -271,5 +281,15 @@ describe('My styles', () => {
     expect(tiles()).toHaveLength(1)
     expect(screen.queryByTestId('design-my-style-menu')).toBeNull()
     expect(screen.getByTestId('design-save-style')).toBeTruthy()
+  })
+
+  it.each([
+    ['styles.save', true, false],
+    ['styles.delete', false, true],
+  ] as const)('shows only what %s presses, and no read-only line', (key, save, menu) => {
+    setup(MINE, { canEdit: false }, [key])
+    expect(screen.queryByTestId('design-save-style') !== null).toBe(save)
+    expect(screen.queryByTestId('design-my-style-menu') !== null).toBe(menu)
+    expect(screen.queryByTestId('design-read-only')).toBeNull()
   })
 })

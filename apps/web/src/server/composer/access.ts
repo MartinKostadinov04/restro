@@ -61,7 +61,8 @@ export const menuToShow = cache(async (venueId: string): Promise<Can<'menu.see'>
   return see ?? notFound()
 })
 
-async function accessToShow(): Promise<Access> {
+/** The signed-in person's rights in the organisation, for what a page draws. */
+export async function accessToShow(): Promise<Access> {
   const { organization, user, sessionId, facts } = await requireTenant()
   return accessOf({ tenantId: organization.id, userId: user.id, sessionId, facts })
 }

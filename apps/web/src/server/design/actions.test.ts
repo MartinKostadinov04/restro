@@ -342,7 +342,7 @@ describe.skipIf(!hasDatabase)('the Design page’s action (as the restro_app rol
 
     it('gives Basic at revision 0 for a venue with no record', async () => {
       const row = { settings: (await settingsOf(venueId)) ?? {} }
-      const view = await loadDesign(getPool(), tenant, row, noStore, 'owner')
+      const view = await loadDesign(getPool(), tenant, row, noStore, true)
       expect(view).toEqual({
         revision: 0,
         design: designContentOf(DEFAULT_DESIGN),
@@ -352,16 +352,16 @@ describe.skipIf(!hasDatabase)('the Design page’s action (as the restro_app rol
       })
     })
 
-    it('gives the saved design and its revision, and read-only for a member', async () => {
+    it('gives the saved design and its revision, and read-only without design.edit', async () => {
       await saveNow()
       const row = { settings: (await settingsOf(venueId)) ?? {} }
-      const view = await loadDesign(getPool(), tenant, row, noStore, 'member')
+      const view = await loadDesign(getPool(), tenant, row, noStore, false)
       expect(view.revision).toBe(1)
       expect((view.design as DesignContent).values.general.body_font).toBe('lora')
       expect(view.theme.font).toBe('lora')
       expect(view.theme.colors).toEqual(midnight.colours)
       expect(view.canEdit).toBe(false)
-      expect((await loadDesign(getPool(), tenant, row, noStore, 'admin')).canEdit).toBe(true)
+      expect((await loadDesign(getPool(), tenant, row, noStore, true)).canEdit).toBe(true)
     })
   })
 })

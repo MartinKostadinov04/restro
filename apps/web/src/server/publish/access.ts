@@ -10,7 +10,9 @@ import { readStanding } from '@restro/core/service'
 import { notFound } from 'next/navigation'
 import { cache } from 'react'
 
+import { accessToShow } from '../composer/access'
 import { getPool } from '../db'
+import { heldAt } from '../held-keys'
 import type { SignInAt } from '../menu-authority'
 import { requireTenant } from '../session'
 import { signedInActor } from '../staff/acting'
@@ -55,3 +57,17 @@ export async function publishStateToShow(venueId: string): Promise<PublishStateP
 export async function versionsToShow(venueId: string): Promise<Can<'publish.see'>> {
   return (await pageReads(venueId)).see ?? notFound()
 }
+
+/** What publishing's buttons ask; `venue.offline` is the "…" menu's Unpublish. */
+const PUBLISH_KEYS = [
+  'publish.now',
+  'publish.held',
+  'publish.back',
+  'publish.auto',
+  'venue.offline',
+] as const
+
+/** The keys out of those the person holds at the venue. Server components only. */
+export const publishKeysToShow = cache(async (venueId: string) =>
+  heldAt(await accessToShow(), venueId, PUBLISH_KEYS),
+)

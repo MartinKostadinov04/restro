@@ -76,6 +76,7 @@ function setup(initial: Partial<DesignView> = {}, locale: 'en' | 'bg' = 'en') {
       venueName="Demo Club"
       initial={{ ...SAVED, ...initial }}
       myStyles={{ saved: [], venues: [] }}
+      styleKeys={initial.canEdit === false ? [] : ['styles.save', 'styles.delete']}
       menuId={MENU}
     />,
     { locale },

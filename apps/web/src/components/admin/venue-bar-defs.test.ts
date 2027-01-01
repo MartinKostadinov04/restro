@@ -13,6 +13,7 @@ const OWNER: VenueViewer = {
   sharedDevice: false,
   venueRole: true,
   menu: true,
+  design: true,
   staffOnly: false,
   reservations: true,
   songs: false,
