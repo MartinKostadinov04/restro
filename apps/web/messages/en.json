@@ -1341,6 +1341,7 @@
         "interval": "Sync the changes every",
         "minutes": "{count, plural, one {# minute} other {# minutes}}",
         "fullRead": "Full read daily at",
+        "beforeOpening": "Before opening (now {time})",
         "timeInvalid": "Enter a time as HH:MM, for example 12:00."
       },
       "afterSync": {

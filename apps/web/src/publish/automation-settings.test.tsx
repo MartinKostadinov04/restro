@@ -30,6 +30,7 @@ const own: AutomationView = {
   timeZone: 'Europe/Sofia',
   sync: { mode: 'auto', incremental_minutes: 5, full_pull_time: '12:00' },
   syncInherited: false,
+  beforeOpening: null,
   afterSync: 'auto',
   afterSyncInherited: false,
 }
@@ -197,5 +198,71 @@ describe('the Automation settings', () => {
     render(own, true, 'bg')
     expect(screen.getByText('Синхронизиране от TillOne')).toBeTruthy()
     expect(screen.getByText('Публикувай автоматично')).toBeTruthy()
+  })
+})
+
+describe('the daily read when nobody set a time (D222)', () => {
+  const unset: AutomationView = {
+    ...own,
+    sync: { mode: 'auto', incremental_minutes: 5 },
+    beforeOpening: '08:00',
+  }
+  const time = () => screen.getByTestId('automation-time') as HTMLInputElement
+  const sent = () => actions.saveAutomationAction.mock.lastCall?.[0].sync
+
+  it('says before opening with the time it works out to, in English and Bulgarian', () => {
+    const { unmount } = render(unset)
+    expect(screen.getByTestId('automation-before').textContent).toBe('Before opening (now 08:00)')
+    expect(time().value).toBe('')
+    unmount()
+    render(unset, true, 'bg')
+    expect(screen.getByTestId('automation-before').textContent).toBe('Преди отваряне (сега 08:00)')
+  })
+
+  it('shows a set time, 12:00 too, and no “before opening”', () => {
+    render({ ...own, beforeOpening: '08:00' })
+    expect(time().value).toBe('12:00')
+    expect(screen.queryByTestId('automation-before')).toBeNull()
+  })
+
+  it('saving something else sets no time', async () => {
+    const user = userEvent.setup()
+    render(unset)
+    await user.click(radio('automation-after-manual'))
+    await user.click(save())
+    await waitFor(() => expect(toasts.success).toHaveBeenCalled())
+    expect(sent()).toStrictEqual({ mode: 'auto', incremental_minutes: 5 })
+    expect(screen.getByTestId('automation-before')).toBeTruthy()
+  })
+
+  it('a venue with no opening hours shows 12:00 and does not set it by saving', async () => {
+    const user = userEvent.setup()
+    render({ ...unset, beforeOpening: null })
+    expect(time().value).toBe('12:00')
+    await user.click(radio('automation-after-manual'))
+    await user.click(save())
+    expect(sent()).toStrictEqual({ mode: 'auto', incremental_minutes: 5 })
+  })
+
+  it('a person’s 12:00 is set, also when the field already showed 12:00', async () => {
+    const user = userEvent.setup()
+    render({ ...unset, beforeOpening: null })
+    await user.clear(time())
+    await user.type(time(), '12:00')
+    await user.click(save())
+    expect(sent()).toStrictEqual({ mode: 'auto', incremental_minutes: 5, full_pull_time: '12:00' })
+  })
+
+  it('a typed time is saved, “before opening” goes and it cannot be cleared', async () => {
+    const user = userEvent.setup()
+    render(unset)
+    await user.type(time(), '06:30')
+    await user.click(save())
+    expect(sent()).toStrictEqual({ mode: 'auto', incremental_minutes: 5, full_pull_time: '06:30' })
+    await waitFor(() => expect(screen.queryByTestId('automation-before')).toBeNull())
+    await user.clear(time())
+    await user.click(save())
+    expect(toasts.error).toHaveBeenCalledWith('Enter a time as HH:MM, for example 12:00.', STAYS)
+    expect(actions.saveAutomationAction).toHaveBeenCalledTimes(1)
   })
 })

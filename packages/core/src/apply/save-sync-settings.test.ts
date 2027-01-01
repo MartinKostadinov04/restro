@@ -159,12 +159,14 @@ describe.skipIf(!hasDatabase)('saving the sync settings (as the restro_app role)
     await updateIntegration(app, tenant, integrationId, {
       config: { publish: null, publish_after_sync: null },
     })
+    // The old form always sends a time.
+    const schedule = { ...SYNC_DEFAULTS.schedule, full_pull_time: '12:00' }
     expect(
       await saveSyncSettingsConfig(app, tenant, integrationId, {
-        schedule: SYNC_DEFAULTS.schedule,
+        schedule,
       }),
     ).toBe(true)
-    expect(parseSyncSettings(await configOf())).toEqual(SYNC_DEFAULTS)
+    expect(parseSyncSettings(await configOf())).toEqual({ ...SYNC_DEFAULTS, schedule })
   })
 
   it('does nothing for an unknown integration or another tenant, and checks its input', async () => {

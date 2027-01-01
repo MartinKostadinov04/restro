@@ -100,7 +100,7 @@ export type SetVenueSyncSettingsInput = z.input<typeof SyncInputSchema>
 /**
  * Saves the venue's sync mode (D82, D96: Settings › Publish, "Automation settings"): `auto` with
  * the change-check interval and the daily full-read time in the venue's own time zone, or
- * `manual`. `settings.sync` is replaced by exactly these three keys. Refuses malformed input
+ * `manual`. `settings.sync` is replaced by exactly these keys (the time only when one was set, D222). Refuses malformed input
  * (`invalid_input`), a venue the tenant does not have (`venue_missing`) and a deleted one
  * (`venue_archived`). The worker's tick reads it on its next minute.
  */

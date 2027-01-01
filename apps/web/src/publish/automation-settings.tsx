@@ -16,6 +16,7 @@ import {
   AFTER_SYNC_MODES,
   type AfterSyncMode,
   CLOCK_TIME_PATTERN,
+  FULL_PULL_TIME_WITHOUT_OPENING,
   INCREMENTAL_MINUTES,
   type IncrementalMinutes,
   SYNC_MODES,
@@ -99,7 +100,14 @@ export function AutomationSettings({
   const source = view.source
   const [mode, setMode] = useState<SyncMode>(view.sync.mode)
   const [minutes, setMinutes] = useState<IncrementalMinutes>(view.sync.incremental_minutes)
-  const [time, setTime] = useState(view.sync.full_pull_time)
+  // A time is the venue's own only when one is stored, or when a person types one here (D222):
+  // without one the field is empty, "Before opening" saying when the read is, and with no opening
+  // hours it shows the 12:00 the read keeps. Neither is sent with a save.
+  const stored = view.sync.full_pull_time
+  const [time, setTime] = useState(
+    stored ?? (view.beforeOpening === null ? FULL_PULL_TIME_WITHOUT_OPENING : ''),
+  )
+  const [chosen, setChosen] = useState(stored !== undefined)
   const [afterSync, setAfterSync] = useState<AfterSyncMode>(view.afterSync)
   const [pending, startTransition] = useTransition()
   // The time field commits what is typed only when it is left, so text still being typed (or left
@@ -111,16 +119,21 @@ export function AutomationSettings({
     mode,
     minutes,
     time,
+    // The time a save would send: the venue's own, or none.
+    ownTime: stored,
     afterSync,
     inherited: view.syncInherited || view.afterSyncInherited,
   })
 
   const inherited = base.inherited
-  const timeValid = CLOCK_TIME_PATTERN.test(time)
+  // Empty is fine while no time is stored; a stored one cannot be cleared.
+  const timeValid = CLOCK_TIME_PATTERN.test(time) || (time === '' && base.ownTime === undefined)
+  const ownTime = chosen && CLOCK_TIME_PATTERN.test(time) ? time : base.ownTime
   const dirty =
     mode !== base.mode ||
     minutes !== base.minutes ||
     time !== base.time ||
+    ownTime !== base.ownTime ||
     afterSync !== base.afterSync ||
     typing ||
     halfTyped
@@ -136,15 +149,18 @@ export function AutomationSettings({
       if (!typing) document.getElementById(`${formId}-time`)?.focus()
       return
     }
-    const fullPullTime = timeValid ? time : view.sync.full_pull_time
     startTransition(async () => {
       const result = await saveAutomationAction({
         venueId,
-        sync: { mode, incremental_minutes: minutes, full_pull_time: fullPullTime },
+        sync: {
+          mode,
+          incremental_minutes: minutes,
+          ...(ownTime === undefined ? {} : { full_pull_time: ownTime }),
+        },
         afterSync,
       })
       if (result.ok) {
-        setBase({ mode, minutes, time, afterSync, inherited: false })
+        setBase({ mode, minutes, time, ownTime, afterSync, inherited: false })
         toast.success(t('saved'))
       } else {
         toast.error(errors(result.error), STAYS)
@@ -204,8 +220,15 @@ export function AutomationSettings({
                     id={`${formId}-time`}
                     className="w-32"
                     value={time}
-                    onChange={setTime}
-                    onInput={() => setTyping(true)}
+                    onChange={(value) => {
+                      setTime(value)
+                      // The arrow keys change the time without an input event.
+                      if (value !== '') setChosen(true)
+                    }}
+                    onInput={() => {
+                      setTyping(true)
+                      setChosen(true)
+                    }}
                     onBlur={() => setTyping(false)}
                     onValidityChange={(invalid, id) => {
                       validity.onValidityChange(invalid, id)
@@ -219,6 +242,11 @@ export function AutomationSettings({
                     {view.timeZone}
                   </span>
                 </div>
+                {ownTime === undefined && view.beforeOpening !== null ? (
+                  <p className="text-xs text-muted-foreground" data-testid="automation-before">
+                    {t('sync.beforeOpening', { time: view.beforeOpening })}
+                  </p>
+                ) : null}
               </div>
             </div>
           ) : null}
