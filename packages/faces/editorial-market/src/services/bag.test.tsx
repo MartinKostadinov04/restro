@@ -1438,6 +1438,16 @@ describe('the price popup (D222)', () => {
     )
   })
 
+  it('asks nothing, and opens nothing, where the order has no changed item any more (#1479)', () => {
+    const host = orderHost({
+      order: orderOf([orderLine(itemNamed(view, 'Mojito'))]),
+      sentOrders: [endedAtPos('so_1', [changed(hummus, 700, 850)])],
+    })
+    drawFace(host)
+    expect(screen.queryByRole('dialog', { name: 'Your bag' })).toBeNull()
+    expect(popupOf(openBag())).toBeNull()
+  })
+
   it('asks nothing on a phone that did not send the order (#1482)', () => {
     const host = orderHost({ order: orderOf([]) })
     const face = drawFace(host)

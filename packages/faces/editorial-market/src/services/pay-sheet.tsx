@@ -23,6 +23,7 @@ import {
   checkingText,
   choosePay,
   confirmationOf,
+  endHintText,
   endText,
   freeLines,
   type GroupTableView,
@@ -50,7 +51,6 @@ import {
   payScreen,
   paySignedMoney,
   payStartCommand,
-  pendingText,
   pickTable,
   pickWhole,
   prepareConfirmation,
@@ -1084,7 +1084,7 @@ export function PaymentScreen({
               screen.end,
               o.state.paying == null ? null : money(o.state.paying.minCardMinor),
             )}
-            hint={pendingText(w, screen) ?? undefined}
+            hint={endHintText(stringsFor(o.locale), screen) ?? undefined}
           >
             {screen.again ? (
               <button

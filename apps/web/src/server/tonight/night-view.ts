@@ -83,7 +83,14 @@ export function stateWord(state: string | null): StateWord | null {
 }
 
 /** The reason words (plan §8, `rs_*`). */
-export type ReasonWord = 'soldout' | 'refused' | 'paused' | 'closed' | 'hours' | 'unreachable'
+export type ReasonWord =
+  | 'soldout'
+  | 'refused'
+  | 'paused'
+  | 'closed'
+  | 'hours'
+  | 'unreachable'
+  | 'price_changed'
 
 const REASON_WORDS: Readonly<Record<string, ReasonWord>> = {
   // The POS says an item ran out, or the item isn't on the POS: the guest sees "sold out".
@@ -95,6 +102,8 @@ const REASON_WORDS: Readonly<Record<string, ReasonWord>> = {
   closing_hour: 'hours',
   pos_unreachable: 'unreachable',
   pos_unavailable: 'unreachable',
+  // A price changed before it went in (#1482, #1479).
+  price_changed: 'price_changed',
   // The POS can't place it: no POS table for it.
   pos_table_missing: 'refused',
   // Every other refusal the POS can give (`REFUSAL_CODES`).
@@ -106,14 +115,13 @@ const REASON_WORDS: Readonly<Record<string, ReasonWord>> = {
 /**
  * Codes that sit on a sent order and are rightly worded elsewhere or not at all: the staff
  * answers (shown as the answer), and why an order ended Unconfirmed (the row says "Check the
- * bill" and nothing more). `price_changed` (#1482) has no approved word yet: the row says Not sent.
+ * bill" and nothing more).
  */
 const SILENT_REASONS: ReadonlySet<string> = new Set([
   'staff_found',
   'staff_not_found',
   'check_timed_out',
   'check_ambiguous',
-  'price_changed',
 ])
 
 /** The reason's word and whether the code has no word at all (reported, never shown raw). */

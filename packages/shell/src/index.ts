@@ -18,11 +18,11 @@ export {
   learnPrices,
   lineKey,
   type NewerPrices,
+  type NewPricesQuestion,
   NO_NEWER_PRICES,
   needsChoices,
   newPricesToAsk,
   orderLines,
-  paymentEndedForPrice,
   priceKey,
   type ResolvedBag,
   type ResolvedBagLine,
@@ -247,7 +247,7 @@ export {
   TOKEN_NAMES,
   validateManifest,
 } from './manifest'
-export { parseMinor } from './money'
+export { parseMinor, typedMinor } from './money'
 export {
   contrastRatio,
   FALLBACK_BRAND,
@@ -281,6 +281,7 @@ export {
   billTotal,
   checkingText,
   choosePay,
+  endHintText,
   endText,
   freeLines,
   lineNameText,
@@ -311,6 +312,7 @@ export {
   pickTable,
   pickWhole,
   prepaidOffOf,
+  priceStopCardText,
   receiptEmailOf,
   reconcilePicks,
   refusalText,

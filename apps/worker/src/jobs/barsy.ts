@@ -90,6 +90,7 @@ import { SYNC_NOTE } from '../sync/note-codes'
 import { fetchPhoto, type ObsoleteReason, PhotoRefused } from '../sync/photos'
 import { PULL_LOCK_POLL_MS, PULL_LOCK_WAIT_MS, withPullLock } from '../sync/pull-lock'
 import { trackedRun } from '../sync/run'
+import { checkPaymentsAtOldPrices } from './price-while-paying'
 import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from './types'
 
 /** What the sync jobs need from the process besides the job context. */
@@ -137,7 +138,8 @@ function parsePayload<S extends z.ZodType>(schema: S, job: Job<object>, name: st
 }
 
 /**
- * Queues the automatic publish after a pull that changed something: of the venue the pull read,
+ * Queues a check of the open card payments and the automatic publish after a pull that changed
+ * something: of the venue the pull read,
  * and of every other venue on the same catalogue (CF-16), since the items they share changed for
  * them too. A menu that did not change publishes nothing.
  */
@@ -164,6 +166,8 @@ async function publishAfterPull(
     }
   }
   for (const venueId of venueIds) {
+    // A guest at the card form is asked about a new price now, published or not (D222, #1479).
+    await checkPaymentsAtOldPrices(env, { tenantId: payload.tenantId, venueId })
     await queuePublishAfterSync(
       env,
       {

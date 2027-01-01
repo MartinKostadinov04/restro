@@ -19,7 +19,14 @@
 // phone is offline Send is greyed with the weak-connection line (D121). While ordering is paused
 // (D120) Send is drawn and greyed under the pause's own line; the lines stay editable.
 
-import { payFirstWords, payMoney, refusalText, sentWords } from '@restro/shell'
+import {
+  payFirstWords,
+  payMoney,
+  priceStopCardText,
+  refusalText,
+  sentWords,
+  stringsFor,
+} from '@restro/shell'
 import { useEffect, useId, useRef, useState } from 'react'
 
 import { Photo, Text } from '../parts'
@@ -205,8 +212,9 @@ function PayFirstBelowMinimum({ o }: { readonly o: Services }) {
 }
 
 /**
- * The price popup (D222): Send was refused because a price is no longer the one this phone showed.
- * Every changed item at once; the guest sends at the new prices, takes an item off, or goes back.
+ * The price popup (D222): Send was refused, or the order's payment was stopped, because a price is
+ * no longer the one this phone showed. Every changed item at once, and what became of the card where
+ * its form had been open (#1479); the guest sends at the new prices, takes an item off, or goes back.
  */
 function PriceCheck({
   o,
@@ -226,6 +234,7 @@ function PriceCheck({
   const box = useRef<HTMLDivElement>(null)
   const heading = useId()
   const count = items.length
+  const card = priceStopCardText(stringsFor(locale), o.priceCheckCard)
   // It opens where Send was and is taller, and a removed item takes its button with it: the focus
   // brings the popup into view and a screen reader to it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: again whenever the number of items changes
@@ -276,6 +285,7 @@ function PriceCheck({
           )
         })}
       </ul>
+      {card === null ? null : <p data-slot="price.card">{card}</p>}
       {send === null ? null : (
         <button
           type="button"

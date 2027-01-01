@@ -5,7 +5,7 @@
 // releases it on its own (a lower POS total is captured, a higher one or an unknown entry is
 // `unconfirmed` for a manager, whose answer settles the sent order's sent order). Skipped without a
 // database.
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
 import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -17,7 +17,8 @@ import { hashTableCode } from '../qr'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
-import { paymentWorkerJob, projectGuestState } from './guest'
+import { guestPayment, paymentWorkerJob, projectGuestState } from './guest'
+import { GuestLimiter } from './guest-limits'
 import { payFirstPossibleAt } from './pay-first'
 import { DEFAULT_ROLE_PERMISSIONS } from './permissions'
 import { readTableState } from './read'
@@ -30,6 +31,9 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
   let paymentTableId: string
   let sittingId: string
   let codeHash: string
+  let tableCode: string
+  /** The handle only the phone of the latest Send holds. */
+  let handle: string
   let managerId: string
   const beer = newId('nd')
   const gin = newId('nd')
@@ -120,7 +124,10 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     note: '',
   })
   /** A fresh handle's hash, as the guest API makes one for each Send that pays. */
-  const handleHash = () => createHash('sha256').update(randomUUID()).digest('hex')
+  const handleHash = () => {
+    handle = randomBytes(16).toString('base64url')
+    return createHash('sha256').update(handle).digest('hex')
+  }
 
   /** A Send of `lines` on the bill and `payFirst` paid first. */
   const send = (
@@ -258,12 +265,12 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
       { type: 'payment.answer', paymentId: id, answering: 'close', answer: given },
       manager(),
     )
-  const recordStep = (id: string, name: string, outcome: string) =>
+  const recordStep = (id: string, name: string, outcome: string, answered: string | null = null) =>
     world.owner.query(
       `insert into restro.payment_steps
          (tenant_id, venue_id, payment_id, step, outcome, answer, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, null, 'worker', 'system', 'test-seed')`,
-      [world.tenantId, world.venueId, id, name, outcome],
+       values ($1, $2, $3, $4, $5, $6, 'worker', 'system', 'test-seed')`,
+      [world.tenantId, world.venueId, id, name, outcome, answered],
     )
 
   beforeAll(async () => {
@@ -301,6 +308,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     ])
     const code = `code${randomUUID().replaceAll('-', '')}`
     codeHash = await hashTableCode(code)
+    tableCode = code
     await world.owner.query(
       'update restro.tables set qr_token = $2, qr_code_hash = $3 where id = $1',
       [tableId, code, codeHash],
@@ -693,7 +701,8 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     const change = { itemId: gin, optionIds: [], oldMinor: 700, newMinor: 800 }
     const pricesChanged = (id: string, more: Record<string, unknown> = {}) =>
       step({ type: 'payment.prices_changed', paymentId: id, priceChanges: [change], ...more })
-    const told = async () => {
+    /** What every phone of the table is told of its sent orders. */
+    const tableIsTold = async () => {
       const read = await readTableState(world.app, {
         tenantId: world.tenantId,
         tableId,
@@ -702,6 +711,48 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
       if (read === null || read.unchanged) throw new Error('no state')
       return projectGuestState(read, 'order').sentOrders
     }
+    /** What the phone that holds `of` is told of its own payment. */
+    const told = async (of = handle) => {
+      const read = await guestPayment(world.app, {
+        code: tableCode,
+        handle: of,
+        limiter: new GuestLimiter(),
+      })
+      return read.ok ? read.answer : null
+    }
+    /** The provider made the payment, and the card form is open on the phone. */
+    async function formOpen(): Promise<string> {
+      const id = await priced()
+      await recordStep(id, 'createHold', 'done')
+      expect(
+        await step({
+          type: 'payment.hold_created',
+          paymentId: id,
+          providerPaymentRef: `simpay_${id}`,
+          formValues: { clientSecret: `secret_${id}` },
+        }),
+      ).toMatchObject({ details: { state: 'awaiting_guest' } })
+      return id
+    }
+    /** The provider's reading of it, as the worker hands it over. */
+    const reading = (id: string, status: 'awaiting_guest' | 'held') =>
+      step({
+        type: 'payment.check',
+        paymentId: id,
+        reading: {
+          ref: `simpay_${id}`,
+          status,
+          needsGuestAction: false,
+          currency: 'EUR',
+          amountMinor: 1400,
+          heldMinor: status === 'held' ? 1400 : 0,
+          captureBefore: null,
+          threeDs: null,
+          authorisationCode: null,
+        },
+      })
+    const letGo = (id: string) =>
+      step({ type: 'payment.settle', paymentId: id, from: 'cancelling', reason: 'cancelled' })
     /** The payment priced: no hold was asked for yet. */
     async function priced(): Promise<string> {
       const id = await split()
@@ -732,10 +783,10 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
         total_minor: '1400',
       })
       expect(await orderLines()).toEqual([['gin', 2, null]])
-      expect((await told()).find((one) => one.id === sentOrderId)).toMatchObject({
-        state: 'not_sent',
+      expect(await told()).toMatchObject({
+        state: 'released',
         reason: 'price_changed',
-        priceChanges: [change],
+        priceChanged: { changes: [change], card: 'unopened' },
       })
       // A job that runs again changes nothing.
       expect(await pricesChanged(id)).toMatchObject({
@@ -752,7 +803,8 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
       const sentOrderId = (await payment(id))?.sent_order_id
       expect(await payment(id)).toMatchObject({ state: 'cancelling', reason: 'price_changed' })
       expect(await orderLines()).toEqual([['gin', 2, id]])
-      expect((await told()).filter((one) => one.id === sentOrderId)).toEqual([])
+      expect(await told()).toMatchObject({ state: 'cancelling' })
+      expect(await told()).not.toHaveProperty('priceChanged')
       expect(await pricesChanged(id)).toMatchObject({
         details: { state: 'cancelling', changed: false },
       })
@@ -769,9 +821,83 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
         reason: 'price_changed',
       })
       expect(await orderLines()).toEqual([['gin', 2, null]])
-      expect((await told()).find((one) => one.id === sentOrderId)).toMatchObject({
-        priceChanges: [change],
+      expect(await told()).toMatchObject({ priceChanged: { changes: [change] } })
+    })
+
+    it('while the card form is open: the form closes, and nothing can be paid on it any more', async () => {
+      const id = await formOpen()
+      expect(await told()).toMatchObject({
+        state: 'awaiting_guest',
+        form: { provider: 'sim-pay' },
       })
+      expect(await pricesChanged(id)).toMatchObject({
+        details: { state: 'cancelling', changed: true },
+      })
+      expect(await payment(id)).toMatchObject({ state: 'cancelling', reason: 'price_changed' })
+      // The provider has still to let it go: no form, and the guest is not asked yet (D72).
+      expect(await told()).toMatchObject({ state: 'cancelling', form: null })
+      expect(await told()).not.toHaveProperty('priceChanged')
+      expect(await orderLines()).toEqual([['gin', 2, id]])
+      // A late notice of a hold changes nothing: the worker lets it go.
+      expect(await reading(id, 'held')).toMatchObject({
+        details: { state: 'cancelling', changed: false },
+      })
+      expect(await letGo(id)).toMatchObject({ details: { state: 'released' } })
+      expect(await told()).toMatchObject({
+        state: 'released',
+        form: null,
+        priceChanged: { changes: [change], card: 'opened' },
+      })
+      expect(await orderLines()).toEqual([['gin', 2, null]])
+      // And one later still: the ended payment stays ended.
+      for (const status of ['held', 'awaiting_guest'] as const) {
+        expect(await reading(id, status)).toMatchObject({
+          details: { state: 'released', changed: false },
+        })
+      }
+      expect(await payment(id)).toMatchObject({ state: 'released', reason: 'price_changed' })
+    })
+
+    it('a card that already holds the amount is not stopped by a price read after it', async () => {
+      const id = await formOpen()
+      expect(await reading(id, 'held')).toMatchObject({ details: { state: 'held' } })
+      expect(await pricesChanged(id)).toMatchObject({
+        details: { state: 'held', changed: false },
+      })
+      expect(await sentOrder((await payment(id))?.sent_order_id)).toMatchObject({
+        state: 'waiting',
+      })
+    })
+
+    it('says that an amount was held where the payment was held', async () => {
+      const id = await formOpen()
+      await reading(id, 'held')
+      await queued(id)
+      await pricesChanged(id)
+      await letGo(id)
+      expect(await told()).toMatchObject({ priceChanged: { card: 'held' } })
+    })
+
+    it('says it too where the worker found the hold only as it let it go', async () => {
+      const id = await formOpen()
+      await pricesChanged(id)
+      await recordStep(id, 'release', 'attempting')
+      await recordStep(id, 'release', 'done', 'held')
+      await letGo(id)
+      expect(await told()).toMatchObject({ priceChanged: { card: 'held' } })
+    })
+
+    it('tells the phone that paid and no other phone at the table', async () => {
+      const id = await formOpen()
+      const sentOrderId = (await payment(id))?.sent_order_id
+      const own = handle
+      await pricesChanged(id)
+      await letGo(id)
+      expect((await told(own))?.priceChanged).toEqual({ changes: [change], card: 'opened' })
+      const table = await tableIsTold()
+      expect(table.filter((one) => one.id === sentOrderId)).toEqual([])
+      expect(JSON.stringify(table)).not.toContain('priceChanges')
+      expect(await told(randomBytes(16).toString('base64url'))).toBeNull()
     })
 
     it('changes nothing once a hold was asked for', async () => {

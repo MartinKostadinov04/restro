@@ -3,8 +3,8 @@
 // carries one and stops reading its own payment. Such a page sends no `X-Restro-Stops`: the facts
 // are left out for it, and it reads as it always did until it is loaded again. A page that sends the
 // first version of that header knows the stops, and not yet that a payment was refunded in full
-// (#1388): that fact is left out for it, and so is a bill that was paid twice (D221) for a page that
-// sends the second.
+// (#1388): that fact is left out for it, and so are a bill that was paid twice (D221) for a page that
+// sends the second and the new prices that ended a payment (#1479) for one that sends the third.
 
 import {
   GUEST_STOPS_HEADER,
@@ -20,6 +20,9 @@ const STOPS_ALONE = '1'
 /** What a page sends that knows the stops and the refunds (#1388). */
 const STOPS_AND_REFUNDS = '2'
 
+/** What a page sends that knows those and a bill paid twice (D221). */
+const STOPS_TO_PAID_TWICE = '3'
+
 /** The page that asked knows how a payment stands once card payments stopped. */
 export function knowsStops(request: Request): boolean {
   return request.headers.get(GUEST_STOPS_HEADER) === STOPS_ALONE || knowsRefunds(request)
@@ -32,6 +35,11 @@ export function knowsRefunds(request: Request): boolean {
 
 /** The page that asked knows a bill that was paid twice too (D221). */
 function knowsPaidTwice(request: Request): boolean {
+  return request.headers.get(GUEST_STOPS_HEADER) === STOPS_TO_PAID_TWICE || knowsNewPrices(request)
+}
+
+/** The page that asked knows the new prices that ended its payment too (#1479). */
+function knowsNewPrices(request: Request): boolean {
   return request.headers.get(GUEST_STOPS_HEADER) === GUEST_STOPS_KNOWN
 }
 
@@ -41,14 +49,19 @@ export function readableBy<
     readonly stopped?: unknown
     readonly refundedInFull?: unknown
     readonly paidTwice?: unknown
+    readonly priceChanged?: unknown
   },
->(request: Request, answer: T): Omit<T, 'stopped' | 'refundedInFull' | 'paidTwice'> {
-  const { stopped, refundedInFull, paidTwice, ...rest } = answer
+>(
+  request: Request,
+  answer: T,
+): Omit<T, 'stopped' | 'refundedInFull' | 'paidTwice' | 'priceChanged'> {
+  const { stopped, refundedInFull, paidTwice, priceChanged, ...rest } = answer
   return {
     ...rest,
     ...(stopped !== undefined && knowsStops(request) ? { stopped } : {}),
     ...(refundedInFull !== undefined && knowsRefunds(request) ? { refundedInFull } : {}),
     ...(paidTwice !== undefined && knowsPaidTwice(request) ? { paidTwice } : {}),
+    ...(priceChanged !== undefined && knowsNewPrices(request) ? { priceChanged } : {}),
   }
 }
 

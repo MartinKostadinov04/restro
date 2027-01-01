@@ -154,6 +154,7 @@ import {
   type PaymentEndReason,
   type PaymentStepLines,
   PaymentStepLinesSchema,
+  PRICE_CHANGED_REASON,
   PRICE_READ_LIMIT_MS,
   type PriceChange,
   payFirstTableNote,
@@ -161,6 +162,7 @@ import {
   prepaymentReceiptAsk,
   quantityKey,
   READ_BACK_EVERY_MS,
+  RELEASED_HOLD_ANSWER,
   refundResultColumns,
   type ServiceOptions,
   SHARE_CAPTURE_TRIES,
@@ -235,6 +237,7 @@ import {
 import { type PaymentBreakers, SHARED_PAYMENT_BREAKERS, watchedProvider } from './payment-breaker'
 import type { PrepaymentReceiptKit } from './prepayment-receipt'
 import { checkPrepayment, type PrepaymentKit, preparePrepayment } from './prepayments'
+import { pricesChangedSinceSend } from './price-while-paying'
 import { TABLE_READ_MIN_GAP_MS } from './readings'
 import { checkSongHold, prepareSongHold, type SongHoldKit } from './song-holds'
 import { queueSongQueueJobs } from './song-nights'
@@ -1157,6 +1160,7 @@ async function hold(
   // The POS's prices before any card is held (#1482), and before the account is looked at, so
   // what that says is still fresh when the hold is asked for.
   if (payment.kind === 'pay_first' && (await endedBeforeHold(env, target, payment, deps))) return
+  if (await endedAtNewPrice(env, target, payment)) return
   const account = await accountOf(env, target)
   if (
     account === null ||
@@ -1226,7 +1230,31 @@ async function hold(
   if (made.state === 'awaiting_guest') {
     // The confirm deadline's check (design §6): the guest's own return or a notice comes sooner.
     await queueDeadlineCheck(env, target, PAYMENT_CONFIRM_MS)
+    // A price read while the hold was made found no open form to end: looked at again here. This
+    // run's next step then lets the payment go.
+    await endedAtNewPrice(env, target, payment)
   }
+}
+
+/**
+ * True when Restro has read another price for the order than its guest agreed to (D222, #1479), so
+ * the payment ends: nothing is charged and the guest is asked. Only before the card holds anything as
+ * far as Restro knows; a hold that lands meanwhile is let go with the payment.
+ */
+async function endedAtNewPrice(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+): Promise<boolean> {
+  if (payment.kind !== 'pay_first') return false
+  const priceChanges = await pricesChangedSinceSend(env, target)
+  if (priceChanges.length === 0) return false
+  const ended = await route(env, target, {
+    type: 'payment.prices_changed',
+    priceChanges,
+    read: 'menu',
+  })
+  return ended.state === 'cancelling' || ended.state === 'released'
 }
 
 /**
@@ -1293,6 +1321,28 @@ function changedPrices(
     lines,
     log: env.log.child({ paymentId: target.paymentId, sentOrderId: payment.sentOrderId }),
   })
+}
+
+/**
+ * `RELEASED_HOLD_ANSWER` where a payment ended for a new price while its card form was open turns out
+ * to hold the amount (#1479): its guest confirmed meanwhile, and is told that the bank may show it.
+ * Null otherwise. A reading that fails never holds the release back.
+ */
+async function heldAfterAll(
+  env: PaymentEnvironment,
+  payment: PaymentRow,
+  asked: Pick<Extract<AccountToAsk, { kind: 'ask' }>, 'provider' | 'accountRef'>,
+  paymentRef: ProviderRef,
+): Promise<string | null> {
+  // `queueEndsAt` is set once a hold is recorded: that one is known already.
+  if (payment.reason !== PRICE_CHANGED_REASON || payment.queueEndsAt !== null) return null
+  try {
+    const read = await asked.provider.readPayment(asked.accountRef, paymentRef)
+    return read.complete && read.value.status === 'held' ? RELEASED_HOLD_ANSWER : null
+  } catch (err) {
+    env.log.warn({ paymentId: payment.id, err }, 'a payment could not be read before its release')
+    return null
+  }
 }
 
 /** Asks the provider to let a hold go: an answer that never came, or a call that threw, is unknown. */
@@ -1425,7 +1475,7 @@ async function cancel(
   }
   const idempotencyKey = await providerKey(env, target, 'release')
   const step = recordStep(env, target, 'release', idempotencyKey)
-  await step('attempting')
+  await step('attempting', await heldAfterAll(env, payment, asked, providerRef(paymentRef)))
   const outcome = await askRelease(env, target, asked, providerRef(paymentRef), idempotencyKey)
   if (outcome.kind === 'unknown') {
     // Read back (#111): released is done; still held, or open for a card, is tried again with a new
@@ -6289,6 +6339,11 @@ async function checkStored(
   if (checked.state === 'awaiting_guest') {
     // Never to be charged (#1290): its card form is ended now, not at its deadline.
     if (await captureIsStopped(env, target)) await queuePrepare(env, target)
+    // Nor at a price that is no longer the item's (D222, #1479): the guest is asked first.
+    else if (await endedAtNewPrice(env, target, payment)) {
+      await queuePrepare(env, target)
+      return { kind: 'at', state: 'cancelling' }
+    }
     const now = await paymentOf(env, target)
     const deadline = now?.confirmBy ?? now?.sessionEndsAt ?? null
     if (deadline !== null) {

@@ -264,6 +264,7 @@ export {
   PAYMENT_END_REASONS,
   type PaymentEndReason,
   PREPAYMENT_END_REASONS,
+  PRICE_CHANGED_REASON,
   PROVIDER_REFUSAL_REASONS,
   type PrepaymentEndReason,
 } from './end-reasons'
@@ -610,6 +611,12 @@ export {
 } from './permissions'
 export { checkPinPepper, MIN_PIN_PEPPER_LENGTH } from './pins'
 export { changedPrices, priceChangesOf, type SeenPriceLine } from './price-check'
+export {
+  openPaymentsAtOldPrices,
+  type PriceChangedWhilePaying,
+  pricesReadSinceSend,
+  RELEASED_HOLD_ANSWER,
+} from './price-while-paying'
 export {
   type AccountVenue,
   markProviderNoticeHandled,
