@@ -344,7 +344,8 @@ export const PERMISSION_LIST = {
     group: 'menus',
     module: null,
     signIn: 'own',
-    needs: ['menu.see'],
+    // Chosen on the Tables screen.
+    needs: ['menu.see', 'tables.see'],
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Which menu each area and table shows', bg: 'Кое меню вижда всяка зона и маса' },
@@ -534,7 +535,8 @@ export const PERMISSION_LIST = {
     place: 'venue',
     area: 'tables',
     group: 'tables',
-    module: 'ordering',
+    // The tags of a POS venue's tables are this permission's too, and every venue has those.
+    module: null,
     signIn: 'fresh',
     needs: ['tables.see'],
     roles: ['owner', 'admin', 'venue_owner'],
@@ -577,7 +579,7 @@ export const PERMISSION_LIST = {
     group: 'codes',
     module: null,
     signIn: 'own',
-    needs: [],
+    needs: ['tables.see'],
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'See and print codes', bg: 'Вижда и печата кодове' },

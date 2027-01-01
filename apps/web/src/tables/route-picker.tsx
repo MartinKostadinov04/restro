@@ -4,7 +4,7 @@
 // the code opens. The venue's live menu is the default; an area's choice overrides the venue's
 // and a table's overrides its area's; the first item of the list takes the choice away
 // ("The venue's menu" on an area, "Same as the area" on a table). A binned menu is not offered
-// (the view lists only menus in use). Owners and admins choose; everyone else reads.
+// (the view lists only menus in use). Without `canManage` it is read only.
 import { useTranslations } from 'next-intl'
 import { useId } from 'react'
 

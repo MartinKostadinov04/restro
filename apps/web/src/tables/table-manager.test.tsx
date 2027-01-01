@@ -16,7 +16,7 @@ import { renderOpen } from './open-folds'
 
 import { changeCandidates, groupByBar } from './table-manager'
 import { TablesPanel } from './tables-panel'
-import { hall, row, VENUE_ID, view } from './test-view'
+import { allBut, hall, row, VENUE_ID, view } from './test-view'
 
 // The Table manager at a POS venue (#961; D194, D195): a list grouped by bar, with each table's
 // tag, the New badge, Tick all, Change, and the line for the tables gone from the POS.
@@ -86,9 +86,9 @@ function managerView(over: Partial<TablesView> = {}, gone: string[] = []): Table
     table(NOBAR, 'X', { bar: null }),
   ]
   return {
-    ...view({ canManage: true }),
+    ...view(),
     halls: [hall({ id: 'ar_0000000000000000000001', name: 'Main hall', tables: rows })],
-    tags: { canTag: true, email: SIGN_IN, goneIds: gone },
+    tags: { email: SIGN_IN, goneIds: gone },
     total: rows.length,
     guestTotal: 2,
     coded: 1,
@@ -249,9 +249,10 @@ describe('each row state', () => {
   })
 
   it('reads as text, with no control, for a person who may not tag', () => {
-    const base = managerView()
     renderGroups(
-      <TablesPanel view={{ ...base, tags: base.tags && { ...base.tags, canTag: false } }} />,
+      <TablesPanel
+        view={managerView({ held: allBut('tables.payment_table', 'tables.pos_tables') })}
+      />,
     )
     expect(screen.queryByTestId('tag-control')).toBeNull()
     expect(screen.queryByTestId('tick-all')).toBeNull()
@@ -620,11 +621,8 @@ describe('the tables gone from the POS', () => {
     )
   })
 
-  it('leaves Remove now to a person who may tag, and still says the tables are gone', () => {
-    const base = managerView({}, GONE)
-    renderGroups(
-      <TablesPanel view={{ ...base, tags: base.tags && { ...base.tags, canTag: false } }} />,
-    )
+  it('leaves Remove now to a person who may link tables, and still says the tables are gone', () => {
+    renderGroups(<TablesPanel view={managerView({ held: allBut('tables.pos_tables') }, GONE)} />)
     expect(screen.getByTestId('gone-line')).toBeTruthy()
     expect(screen.queryByTestId('remove-gone')).toBeNull()
   })

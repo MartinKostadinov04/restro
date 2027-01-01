@@ -6,7 +6,7 @@
 // (`pay_first.set`, one change at a time), the Select showing it before the server answers and
 // returning to the saved value when the save fails. A change is a settings change: the person's own
 // sign-in of the last 15 minutes, asked again by the owner-settings runner. A person without
-// `settings.payment_tables` reads the line as text.
+// `tables.pay_first` reads the line as text.
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
@@ -45,7 +45,7 @@ export function PayFirstPicker({
   /** What the row is for, in the sentence "Pay first for {target}": "the area Terrace", "table 12". */
   targetName: string
   payFirst: PayFirstShown
-  /** The person may change it (`settings.payment_tables`, on their own sign-in). */
+  /** The person may change it (`tables.pay_first`, on their own sign-in). */
   canSet: boolean
   /** The signed-in person's email, for the password again. */
   email: string

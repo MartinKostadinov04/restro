@@ -41,7 +41,7 @@ const MEMBER_EMAIL = 'tables-member@demo-club.test'
 //   6. the print sheet has six cards on an A4 page (counted when printed and in a real PDF), leaves
 //      a hidden table out, is named after the venue, and fits a phone's screen;
 //   7. downloads, turning a code off, and the picture in both languages and themes;
-//   8. a plain member reads the areas and tables but is told the codes are for owners and admins
+//   8. a plain member reads the areas and tables but is told their role does not include the codes
 //      (no codes, no "create", no print sheet), on the tab and on the print page (screen review
 //      11-18, S25).
 //
@@ -989,7 +989,7 @@ test('on a phone every area starts folded, the "…" sits on the area name, Prin
   }
 })
 
-test('a plain member reads the tables, is told the codes are for owners and admins, and gets none', async ({
+test('a plain member reads the tables, is told their role does not include the codes, and gets none', async ({
   browser,
 }) => {
   runScript('./scripts/seed-tables-e2e.ts', 'member')
@@ -1007,7 +1007,7 @@ test('a plain member reads the tables, is told the codes are for owners and admi
     // The areas and tables are there to read; the codes are not, and the tab says why (S25).
     await expect(member.getByTestId('table-card')).toHaveCount(7)
     await expect(member.getByTestId('tables-codes-hidden')).toHaveText(
-      'Само собственици и администратори виждат кодовете.',
+      'Ролята ви не включва преглед на кодовете. Обърнете се към човек, чиято роля го позволява.',
     )
     await expect(member.getByTestId('create-all')).toHaveCount(0)
     await expect(member.getByTestId('print-sheet-link')).toHaveCount(0)
@@ -1028,7 +1028,7 @@ test('a plain member reads the tables, is told the codes are for owners and admi
     // The print page, opened by its address, says the same and prints nothing.
     await member.goto(`${venueUrl}/tables/print`)
     await expect(member.getByTestId('print-codes-hidden')).toHaveText(
-      'Само собственици и администратори виждат кодовете.',
+      'Ролята ви не включва преглед на кодовете. Обърнете се към човек, чиято роля го позволява.',
     )
     await expect(member.getByTestId('print-card')).toHaveCount(0)
   } finally {

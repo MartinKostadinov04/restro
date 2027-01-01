@@ -44,7 +44,7 @@ describe('the flag for one person (#1290)', () => {
     const offered = (device: boolean) =>
       payingFlagOf(
         { problem: 'lost', providerKind: 'sim-pay' },
-        { source: null, held: ['settings.connect_payments'], device },
+        { source: null, canReconnect: !device },
       ).canReconnect
     expect(offered(false)).toBe(true)
     expect(offered(true)).toBe(false)
@@ -76,12 +76,8 @@ describe.skipIf(!hasDatabase)('card payments that stopped, on each staff panel (
         tenantId,
         see: seedCan('tables.see', tenantId, venue.id),
         venue,
-        canManage: true,
-        person: {
-          canMarkPaymentTables: false,
-          canConnectPayments: canConnect,
-          email: 'owner@example.test',
-        },
+        held: canConnect ? ['account.connect'] : [],
+        email: 'owner@example.test',
       },
       null,
     )

@@ -7,9 +7,9 @@ import { createTranslator } from 'next-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { revealFor } from '@/server/reveal'
-import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { sharedDeviceOf } from '@/server/staff/shared-device'
+import { tablesReadsOf } from '@/server/tables/access'
 import { loadTablesView } from '@/server/tables/service'
 import type { TablesView } from '@/server/tables/view'
 import { SVG, TOKEN_A, VENUE_ID, view } from '@/tables/test-view'
@@ -37,8 +37,8 @@ vi.mock('@/server/reservations/load', () => ({ reservationsOffered: vi.fn(async 
 vi.mock('@/server/tonight/landing', () => ({ staffLandingVenue: vi.fn(async () => null) }))
 vi.mock('@/server/assets', () => ({ getAssetStore: vi.fn() }))
 vi.mock('@/server/db', () => ({ getPool: vi.fn(() => ({})) }))
-// Who opens the page at the venue (D157): someone with a role there, not staff-only, so a person who
-// is not an owner or admin is a manager at the venue; a shared device is still a shared device.
+// Who opens the page at the venue (D157, D212): somebody who may open Tables there; a shared device
+// is still a shared device.
 vi.mock('@/server/venue-viewer', async (original) => {
   const actual = await original<typeof import('@/server/venue-viewer')>()
   const { readModules } = await import('@restro/core')
@@ -50,6 +50,7 @@ vi.mock('@/server/venue-viewer', async (original) => {
         sharedDevice: (await devices.sharedDeviceOf(person.tenantId, person.sessionId)) !== null,
         venueRole: true,
         staffOnly: false,
+        tables: true,
         reservations: true,
         modules: readModules(venue.settings),
       }),
@@ -62,7 +63,6 @@ vi.mock('@/server/reveal', () => ({
   revealConfig: vi.fn(() => ({ url: undefined, token: undefined })),
   revealFor: vi.fn(() => async () => new Map()),
 }))
-vi.mock('@/server/roles', () => ({ canManageIntegration: vi.fn(() => true) }))
 vi.mock('@/server/session', () => ({
   requireTenant: vi.fn(async () => ({
     organization: { id: 'org_1', role: 'owner' },
@@ -128,7 +128,6 @@ function unrevealed(): TablesView {
 
 beforeEach(() => {
   vi.mocked(loadTablesView).mockReset()
-  vi.mocked(canManageIntegration).mockReturnValue(true)
   vi.mocked(sharedDeviceOf).mockResolvedValue(null)
 })
 
@@ -151,7 +150,6 @@ describe('who the print page asks for the codes as (D211)', () => {
     vi.mocked(requireTenant).mockResolvedValue(access)
     const actor = { userId: 'us_1', sessionId: 'se_1', operator: restroTeam }
     expect(vi.mocked(revealFor).mock.calls.map(([, target]) => target.actor)).toEqual([actor])
-    expect(vi.mocked(loadTablesView).mock.calls[0]?.[0].actor).toEqual(actor)
   })
 })
 
@@ -172,7 +170,7 @@ describe('the print page when it has nothing to print (#441)', () => {
   it('prints the cards when the codes were revealed', async () => {
     await renderPage(revealed())
     expect(loadTablesView).toHaveBeenCalledWith(
-      expect.objectContaining({ canManage: true }),
+      expect.objectContaining({ held: ['codes.see'] }),
       expect.anything(),
       undefined,
       expect.anything(),
@@ -185,12 +183,17 @@ describe('the print page when it has nothing to print (#441)', () => {
 })
 
 describe('the print page for someone who may not see the codes (S25)', () => {
-  it('says the codes are for owners and admins, not that none exist or that they failed', async () => {
-    vi.mocked(canManageIntegration).mockReturnValue(false)
-    await renderPage({ ...unrevealed(), canManage: false })
-    // The page asks for the view as someone who may not manage: the reveal is refused upstream.
+  it('says their role does not include the codes, not that none exist or that they failed', async () => {
+    const reads = await tablesReadsOf({
+      tenantId: 'org_1',
+      venueId: VENUE_ID,
+      userId: 'us_1',
+      sessionId: 'se_1',
+    })
+    vi.mocked(tablesReadsOf).mockResolvedValueOnce({ ...reads, codes: null })
+    await renderPage({ ...unrevealed(), held: [] })
     expect(loadTablesView).toHaveBeenCalledWith(
-      expect.objectContaining({ canManage: false }),
+      expect.objectContaining({ held: [] }),
       expect.anything(),
       undefined,
       expect.anything(),
@@ -198,7 +201,7 @@ describe('the print page for someone who may not see the codes (S25)', () => {
     // No sheet and no Print button, so no "click Print" either.
     expect(screen.queryByText(/Click Print \/ Save as PDF/)).toBeNull()
     expect(screen.getByTestId('print-codes-hidden').textContent).toBe(
-      'Only owners and admins can see the codes.',
+      "Your role doesn't include seeing the codes. Ask someone whose role does.",
     )
     expect(screen.queryByText(LINE)).toBeNull()
     expect(screen.queryByText(EMPTY)).toBeNull()

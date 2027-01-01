@@ -4,7 +4,7 @@
 // action is Remove now). Counts and the instance only, never a table: the words name none.
 //
 // The worker sends them after the reading's transaction. One alert per kind per job, so a retried
-// run adds none. They go to the people who may tag tables (`settings.payment_tables`).
+// run adds none. They go to the people who may tag tables (`tables.payment_table`).
 
 import { alerts } from '@restro/db'
 import { and, eq, sql } from 'drizzle-orm'

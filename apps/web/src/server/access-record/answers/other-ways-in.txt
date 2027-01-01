@@ -13,29 +13,29 @@ alert.done | from staff | alerts.answer
 alert.suppressed | from worker | no permission
 alerts.sync_pauses | from worker | no permission
 bill.close_ended | from worker | no permission
-block.remove | from staff | reservations.block
-block.save | from staff | reservations.block
+block.remove | from staff | bookings.block
+block.save | from staff | bookings.block
 connection.pause | from worker | no permission
 connections.paused_together | from worker | no permission
-device.code_cancel | from staff | settings.roles; a fresh sign-in
-device.code_issue | from staff | settings.roles; a fresh sign-in
+device.code_cancel | from staff | devices.add; a fresh sign-in
+device.code_issue | from staff | devices.add; a fresh sign-in
 device.code_try | from guest | no permission
 device.mark_shared | from staff | night.view; a fresh sign-in
 device.pair | from guest | no permission
-device.revoke | from staff | settings.roles; a fresh sign-in
-device.set_role | from staff | settings.roles; a fresh sign-in
+device.revoke | from staff | devices.remove; a fresh sign-in
+device.set_role | from staff | devices.add; a fresh sign-in
 floor.archive_gone | from worker | no permission
 floor.table_returned | from worker | no permission
 floor.table_vanished | from worker | no permission
 floor.tables_gone | from worker | no permission
 floor.tables_new | from worker | no permission
-guest.erase | from staff | settings.guests; a fresh sign-in
-guest.private_note | from staff | settings.guests
-guest.save | from staff | reservations.tonight
+guest.erase | from staff | guests.erase; a fresh sign-in
+guest.private_note | from staff | guests.notes_edit
+guest.save | from staff | guests.edit
 hours.close_tables | from worker | no permission
 hours.pre_opening_alert | from worker | no permission
 menu.changed_a_lot | from worker | no permission
-night.end | from staff | reservations.end_night
+night.end | from staff | bookings.end_night
 notice.record | from worker | no permission
 order.add | from guest | no permission
 order.change | from guest | no permission
@@ -51,7 +51,7 @@ pause.transition | from worker | no permission
 pay.cancel | from guest | no permission
 pay.returned | from guest | no permission
 pay.start | from guest | no permission
-pay_first.set | from staff | settings.connect_payments, or another by its content; a fresh sign-in
+pay_first.set | from staff | by what it changes; a fresh sign-in
 paying.breaker | from worker | no permission
 paying.call_refused | from worker | no permission
 paying.permission_missing | from worker | no permission
@@ -99,23 +99,23 @@ payment.table_freed | from worker | no permission
 payment.turn | from worker | no permission
 payment.undone | from worker | no permission
 payment.whole_bill | from worker | no permission
-payment_account.connect | from staff | settings.connect_payments; a fresh sign-in
-payment_account.disconnect | from staff | settings.connect_payments; a fresh sign-in
+payment_account.connect | from staff | account.connect; a fresh sign-in
+payment_account.disconnect | from staff | account.connect; a fresh sign-in
 payment_account.domain | from worker | no permission
 payment_account.lost | from worker | no permission
 payment_account.observed | from worker | no permission
 payment_account.platform | from worker | no permission
 payment_account.refund_route_on | from staff | settings.connect_payments
-payment_account.return | from staff | settings.connect_payments
+payment_account.return | from staff | the right to do account.return
 payment_account.started | from worker | no permission
-payment_account.tick | from staff | settings.connect_payments; a fresh sign-in
+payment_account.tick | from staff | account.connect; a fresh sign-in
 payment_account.watched | from worker | no permission
 payment_recovery.failing | from worker | no permission
 payment_recovery.recovered | from worker | no permission
-pin.reset | from staff | settings.roles; a fresh sign-in
-pin.reveal | from staff | settings.roles; a fresh sign-in
-plan.remove | from staff | settings.reservations
-plan.save | from staff | settings.reservations
+pin.reset | from staff | people.pin; a fresh sign-in
+pin.reveal | from staff | people.pin; a fresh sign-in
+plan.remove | from staff | booking_settings.plan
+plan.save | from staff | booking_settings.plan
 prepayment.account_gone | from worker | no permission
 prepayment.cancel | from worker | no permission
 prepayment.captured | from worker | no permission
@@ -133,58 +133,58 @@ push.subscribe | from staff | alerts.answer; no PIN on a tablet
 reading.record | from worker | no permission
 receipt.brought | from staff | alerts.answer; no PIN on a tablet
 receipt.unbrought | from staff | alerts.answer; no PIN on a tablet
-reservation.arrive | from staff | reservations.tonight; no PIN on a tablet
-reservation.cancel | from staff | reservations.tonight; or reservations.manage
-reservation.change_tables | from staff | reservations.tonight; no PIN on a tablet
-reservation.confirm | from staff | reservations.tonight
-reservation.copy | from staff | reservations.tonight
-reservation.create | from staff | reservations.tonight
-reservation.decline | from staff | reservations.tonight
-reservation.deducted_at_pos | from staff | reservations.tonight
-reservation.delete | from staff | reservations.tonight
-reservation.edit | from staff | reservations.tonight; or reservations.manage
+reservation.arrive | from staff | bookings.arrive; no PIN on a tablet
+reservation.cancel | from staff | bookings.cancel
+reservation.change_tables | from staff | bookings.tables; no PIN on a tablet
+reservation.confirm | from staff | bookings.online
+reservation.copy | from staff | bookings.take
+reservation.create | from staff | by what it changes
+reservation.decline | from staff | bookings.online
+reservation.deducted_at_pos | from staff | booking_money.till
+reservation.delete | from staff | bookings.take or bookings.delete_any
+reservation.edit | from staff | bookings.edit
 reservation.guest_cancel | from guest | no permission
 reservation.guest_pay | from guest | no permission
-reservation.hold_spots | from staff | reservations.tonight; no PIN on a tablet
-reservation.paid_in_cash | from staff | reservations.manage
-reservation.prepayment_amount | from staff | reservations.pay_rule
-reservation.prepayment_close_unresolved | from staff | settings.connect_payments; a fresh sign-in
-reservation.put_back | from staff | reservations.tonight
-reservation.record_money | from staff | reservations.pay_rule
-reservation.release_spots | from staff | reservations.tonight; no PIN on a tablet
+reservation.hold_spots | from staff | bookings.tables; no PIN on a tablet
+reservation.paid_in_cash | from staff | booking_money.cash
+reservation.prepayment_amount | from staff | booking_money.rule
+reservation.prepayment_close_unresolved | from staff | booking_money.close; a fresh sign-in
+reservation.put_back | from staff | bookings.no_show or bookings.put_back
+reservation.record_money | from staff | booking_money.record
+reservation.release_spots | from staff | bookings.tables; no PIN on a tablet
 reservation.request | from guest | no permission
-reservation.restore | from staff | reservations.manage; and reservations.tonight
-reservation.seat_walk_in | from staff | reservations.tonight; no PIN on a tablet
-reservation.send_payment_link | from staff | reservations.manage
-reservation.set_guests | from staff | reservations.tonight; no PIN on a tablet
-reservation.set_pay_rule | from staff | reservations.pay_rule
-reservation.set_status | from staff | reservations.tonight; no PIN on a tablet
-reservation.undo_arrival | from staff | reservations.tonight; no PIN on a tablet
-reservation.undo_put_back | from staff | reservations.manage; and reservations.tonight
-reservation_closed_date.add | from staff | settings.reservations; a fresh sign-in
-reservation_closed_date.remove | from staff | settings.reservations; a fresh sign-in
+reservation.restore | from staff | bookings.delete_any
+reservation.seat_walk_in | from staff | bookings.arrive; no PIN on a tablet
+reservation.send_payment_link | from staff | booking_money.link
+reservation.set_guests | from staff | bookings.arrive; no PIN on a tablet
+reservation.set_pay_rule | from staff | booking_money.rule
+reservation.set_status | from staff | by what it changes; no PIN on a tablet
+reservation.undo_arrival | from staff | bookings.arrive; no PIN on a tablet
+reservation.undo_put_back | from staff | bookings.put_back
+reservation_closed_date.add | from staff | booking_settings.closed; a fresh sign-in
+reservation_closed_date.remove | from staff | booking_settings.closed; a fresh sign-in
 reservation_makers.clear | from worker | no permission
 reservation_night.sweep | from worker | no permission
-reservation_online.set | from staff | settings.reservations; a fresh sign-in
-reservation_online_guests.set | from staff | settings.reservations; a fresh sign-in
-reservation_online_prepayment.set | from staff | settings.reservations; a fresh sign-in
-reservation_prepayment_off_bill.set | from staff | settings.reservations; a fresh sign-in
-reservation_settings.set | from staff | settings.reservations; a fresh sign-in
-reservation_website.add | from staff | settings.reservations; a fresh sign-in
-reservation_website.remove | from staff | settings.reservations; a fresh sign-in
-role.archive | from staff | settings.roles; a fresh sign-in
-role.copy | from staff | settings.roles; a fresh sign-in
-role.reset | from staff | settings.roles; a fresh sign-in
-role.update | from staff | settings.roles; a fresh sign-in
+reservation_online.set | from staff | booking_settings.online; a fresh sign-in
+reservation_online_guests.set | from staff | booking_settings.online; a fresh sign-in
+reservation_online_prepayment.set | from staff | booking_settings.prepay; a fresh sign-in
+reservation_prepayment_off_bill.set | from staff | booking_settings.prepay; a fresh sign-in
+reservation_settings.set | from staff | by what it changes; a fresh sign-in
+reservation_website.add | from staff | booking_settings.online; a fresh sign-in
+reservation_website.remove | from staff | booking_settings.online; a fresh sign-in
+role.archive | from staff | roles.edit; a fresh sign-in
+role.copy | from staff | roles.edit; a fresh sign-in
+role.reset | from staff | roles.edit; a fresh sign-in
+role.update | from staff | roles.edit; a fresh sign-in
 sent_order.answer | from staff | alerts.answer
 sent_order.expire | from worker | no permission
 sent_order.start | from worker | no permission
 sent_order.transition | from worker | no permission
 service_day.close | from worker | no permission
 service_day.report_sent | from worker | no permission
-settings.alerts_set | from staff | settings.alerts; a fresh sign-in
-settings.ordering_set | from staff | settings.guards; a fresh sign-in
-settings.paying_set | from staff | settings.connect_payments; a fresh sign-in
+settings.alerts_set | from staff | by what it changes; a fresh sign-in
+settings.ordering_set | from staff | by what it changes; a fresh sign-in
+settings.paying_set | from staff | by what it changes; a fresh sign-in
 share.bill_check | from worker | no permission
 share.cancel | from staff | tables.open_close; no PIN on a tablet
 share.end_before_close | from worker | no permission
@@ -201,65 +201,65 @@ share.start | from guest | no permission
 share.withdraw | from guest | no permission
 sold_out.mark | from staff | sold_out
 song_night.sweep | from worker | no permission
-song_prices.clear | from staff | settings.songs; a fresh sign-in
-song_prices.set | from staff | settings.songs; a fresh sign-in
+song_prices.clear | from staff | songs.prices; a fresh sign-in
+song_prices.set | from staff | songs.prices; a fresh sign-in
 song_request.ask | from guest | no permission
 song_request.order_greeting | from guest | no permission
 song_request.report | from guest | no permission
 song_request.support | from guest | no permission
 song_request.withdraw | from guest | no permission
-song_settings.set | from staff | settings.songs; a fresh sign-in
+song_settings.set | from staff | songs.settings; a fresh sign-in
 songs.account_gone | from worker | no permission
 songs.auto_stop | from worker | no permission
 songs.capture_hold | from worker | no permission
-songs.close_door | from staff | ordering.pause; and songs.queue; no PIN on a tablet
+songs.close_door | from staff | songs.door; no PIN on a tablet
 songs.hold_checked | from worker | no permission
 songs.hold_created | from worker | no permission
 songs.hold_due | from worker | no permission
 songs.hold_email_refused | from worker | no permission
 songs.hold_stuck | from worker | no permission
 songs.hold_unknown | from worker | no permission
-songs.mark_not_played | from staff | songs.queue; no PIN on a tablet
-songs.mark_played | from staff | songs.queue; no PIN on a tablet
-songs.open_door | from staff | ordering.pause; and songs.queue; no PIN on a tablet
+songs.mark_not_played | from staff | songs.refuse or songs.greeting; no PIN on a tablet
+songs.mark_played | from staff | songs.play or songs.greeting; no PIN on a tablet
+songs.open_door | from staff | songs.door; no PIN on a tablet
 songs.release_expired | from worker | no permission
 songs.release_hold | from worker | no permission
 songs.reply_report | from staff | songs.queue
-songs.set_awaiting_size | from staff | songs.queue; no PIN on a tablet
-songs.undo_mark | from staff | songs.queue; no PIN on a tablet
-spot.remove | from staff | settings.reservations
-spot.save | from staff | settings.reservations
-spot.set_seats | from staff | settings.reservations; a fresh sign-in
-spot_kind.remove | from staff | settings.reservations
-spot_kind.save | from staff | settings.reservations
-staff.add | from staff | settings.roles; a fresh sign-in
-staff.archive | from staff | settings.roles; a fresh sign-in
-staff.assign | from staff | settings.roles; a fresh sign-in
-staff.link_account | from staff | settings.roles; a fresh sign-in
-staff.link_telegram | from staff | settings.roles; a fresh sign-in
-staff.rename | from staff | settings.roles; a fresh sign-in
-staff.unassign | from staff | settings.roles; a fresh sign-in
+songs.set_awaiting_size | from staff | songs.waiting_size; no PIN on a tablet
+songs.undo_mark | from staff | songs.play or songs.greeting; no PIN on a tablet
+spot.remove | from staff | booking_settings.plan
+spot.save | from staff | booking_settings.plan
+spot.set_seats | from staff | booking_settings.plan; a fresh sign-in
+spot_kind.remove | from staff | booking_settings.plan
+spot_kind.save | from staff | booking_settings.plan
+staff.add | from staff | people.edit; a fresh sign-in
+staff.archive | from staff | people.remove; a fresh sign-in
+staff.assign | from staff | people.give_role; a fresh sign-in
+staff.link_account | from staff | people.phone; a fresh sign-in
+staff.link_telegram | from staff | people.edit; a fresh sign-in
+staff.rename | from staff | people.edit; a fresh sign-in
+staff.unassign | from staff | people.remove; a fresh sign-in
 sweep | from worker | no permission
 table.close | from staff | tables.open_close; no PIN on a tablet
-table.link | from staff | settings.payment_tables; a fresh sign-in
-table.mark_payment | from staff | settings.payment_tables; a fresh sign-in
+table.link | from staff | tables.pos_tables; a fresh sign-in
+table.mark_payment | from staff | tables.payment_table; a fresh sign-in
 table.new_guests | from staff | tables.open_close; no PIN on a tablet
 table.open | from staff | tables.open_close; no PIN on a tablet
 table.resume | from staff | tables.resume
-table.set_tag | from staff | settings.payment_tables; a fresh sign-in
-table_code.reissue | from staff | settings.codes
-table_code.reveal | from staff | settings.codes
+table.set_tag | from staff | tables.payment_table; a fresh sign-in
+table_code.reissue | from staff | codes.replace; a fresh sign-in
+table_code.reveal | from staff | codes.see
 tables.close_all | from staff | tables.open_close
 tables.open_all | from staff | tables.open_close
-tables.remove_gone | from staff | settings.payment_tables; a fresh sign-in
+tables.remove_gone | from staff | tables.pos_tables; a fresh sign-in
 tables.undo_open_all | from staff | tables.open_close
 telegram.link | from worker | no permission
 waiter.call | from guest | no permission
 waiter_call.done | from staff | alerts.answer; no PIN on a tablet
 waiter_call.lapse | from worker | no permission
 waiter_call.undone | from staff | alerts.answer; no PIN on a tablet
-waiting.add | from staff | reservations.tonight; no PIN on a tablet
-waiting.reorder | from staff | reservations.tonight; no PIN on a tablet
+waiting.add | from staff | bookings.waiting; no PIN on a tablet
+waiting.reorder | from staff | bookings.waiting; no PIN on a tablet
 
 ## Done on an alert, pressed in Telegram
 own sign-in | owner, admin, venue owner, manager, staff, staff and log | ok
