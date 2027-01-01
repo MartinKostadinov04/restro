@@ -100,6 +100,10 @@ export interface RvCan {
   readonly pastNight: boolean
   /** `bookings.end_night`: close the night's book. */
   readonly endNight: boolean
+  /** `bookings.see`: the night's list and the floor plan. */
+  readonly bookingsSee: boolean
+  /** `guests.see`: the guest list and a guest's card. */
+  readonly guestsSee: boolean
   /** `guests.edit`: add, change and archive a guest. */
   readonly guestsEdit: boolean
   /** `guests.erase`: own sign-in only. */
@@ -177,6 +181,8 @@ export function rvFrameOf(
       block: keys.has('bookings.block'),
       pastNight: keys.has('bookings.past_night'),
       endNight: keys.has('bookings.end_night'),
+      bookingsSee: keys.has('bookings.see'),
+      guestsSee: keys.has('guests.see'),
       guestsEdit: pinned('guests.edit'),
       erase: keys.has('guests.erase'),
       notesEdit: keys.has('guests.notes_edit'),

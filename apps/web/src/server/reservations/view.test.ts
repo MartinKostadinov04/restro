@@ -312,6 +312,8 @@ describe('one reservation’s sheet', () => {
 
 describe('what the actor holds', () => {
   const NOTHING = {
+    bookingsSee: false,
+    guestsSee: false,
     take: false,
     edit: false,
     cancel: false,
@@ -351,6 +353,8 @@ describe('what the actor holds', () => {
       ['bookings.block', 'block'],
       ['bookings.past_night', 'pastNight'],
       ['bookings.end_night', 'endNight'],
+      ['bookings.see', 'bookingsSee'],
+      ['guests.see', 'guestsSee'],
       ['guests.edit', 'guestsEdit'],
       ['guests.erase', 'erase'],
       ['guests.notes_edit', 'notesEdit'],

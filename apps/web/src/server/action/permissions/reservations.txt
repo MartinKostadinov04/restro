@@ -1,7 +1,7 @@
 addClosedDateAction | booking_settings.closed | src/server/settings/reservations-actions.ts
 addWaitingAction | bookings.waiting | src/server/reservations/actions.ts
 addWebsiteAction | booking_settings.online | src/server/settings/reservations-actions.ts
-arrivalChecksAction | bookings.see or tonight.table_open | src/server/reservations/actions.ts
+arrivalChecksAction | bookings.see | src/server/reservations/actions.ts
 arriveAction | bookings.arrive | src/server/reservations/actions.ts
 blockSpotAction | bookings.block | src/server/reservations/actions.ts
 bookingChecksAction | bookings.see | src/server/reservations/actions.ts

@@ -414,6 +414,8 @@ export function isLate(
 export async function openReservations(
   tx: ReadTx,
   input: ReadInput,
+  /** Any one of these opens the read: the guests' own reads ask for `guests.see`. */
+  needs: readonly VenueKey[] = ['bookings.see'],
 ): Promise<
   | {
       readonly ok: true
@@ -427,7 +429,7 @@ export async function openReservations(
 > {
   const opened = await open(tx, input)
   if (!opened.ok) return opened
-  if (!opened.reader.may('bookings.see')) {
+  if (!needs.some((key) => opened.reader.may(key))) {
     return { ok: false, code: 'permission_denied' }
   }
   const [settings] = await tx
@@ -448,6 +450,9 @@ export async function openReservations(
     takesCards: settings?.takesCards ?? false,
   }
 }
+
+/** Holding either opens the Reservations screen: the book and the plan, or the guest list. */
+const OPENS_RESERVATIONS: readonly VenueKey[] = ['bookings.see', 'guests.see']
 
 /** The flag of a view (#1290): one read, and none at a venue that takes no cards through Restro. */
 export async function cardsStoppedNow(
@@ -487,7 +492,7 @@ export async function readReservationAccess(
   | { readonly ok: false; readonly code: ReservationReadRefusal }
 > {
   return withTenant(pool, input.tenantId, async (tx) => {
-    const opened = await openReservations(tx, input)
+    const opened = await openReservations(tx, input, OPENS_RESERVATIONS)
     return opened.ok
       ? ({
           ok: true,
@@ -512,7 +517,8 @@ export async function readReservationsOfferedAt(
     const offered = new Set<string>()
     // One transaction carries one statement at a time, so the venues are asked in turn.
     for (const venueId of venueIds) {
-      if ((await openReservations(tx, { ...rest, venueId })).ok) offered.add(venueId)
+      if ((await openReservations(tx, { ...rest, venueId }, OPENS_RESERVATIONS)).ok)
+        offered.add(venueId)
     }
     return offered
   })

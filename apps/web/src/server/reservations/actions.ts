@@ -833,7 +833,6 @@ const DoorChecks = z.strictObject({
 export const arrivalChecksAction = action(
   {
     permission: 'bookings.see',
-    alternative: 'tonight.table_open',
     input: DoorChecks,
     venue: (input) => input.venueId,
     refused: unchecked,

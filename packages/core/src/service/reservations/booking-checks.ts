@@ -216,7 +216,7 @@ export async function readBookingChecks(
 
     // A phone already on the venue's list: the booking will join that guest's record.
     let listed: BookingChecks['listed'] = null
-    if (phoneKey !== null && input.reservationId === undefined) {
+    if (phoneKey !== null && input.reservationId === undefined && reader.may('guests.see')) {
       const [known] = await tx
         .select({ id: guests.id, name: guests.name })
         .from(guests)
