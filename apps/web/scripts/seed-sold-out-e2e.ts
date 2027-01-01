@@ -1,9 +1,10 @@
 // Fixtures for the sold-out end-to-end test (brief S3-08). Run by the test itself (`seed`):
 //
 //   seed        an organisation "Sold Out Club" with its venue (slug `sold-out-club`), an owner and a
-//               plain member, and a small menu: four hand-made drinks and one barsy-linked drink
+//               plain member, and a small menu: four hand-made drinks, one barsy-linked drink
 //               that barsy has OFF SALE (`for_sale = false` in the barsy layer, so rule 5 has
-//               something to protect). The menu is PUBLISHED into the e2e publish folder the
+//               something to protect) and one on sale, with a group of options whose heading
+//               the POS sends in Bulgarian only (#1447). The menu is PUBLISHED into the e2e publish folder the
 //               real way (`publishMenu`, then the worker's `writePublishFiles` / `writeLiveOverlay`),
 //               so `/m/sold-out-club` shows it at once. Every earlier sold-out mark and the
 //               venue's service-day setting are put back to a clean slate. Idempotent.
@@ -39,6 +40,14 @@ const OWNER_EMAIL = 'sold-out-owner@demo-club.test'
 const MEMBER_EMAIL = 'sold-out-member@demo-club.test'
 const HOST = 'e2e.sold-out.test'
 const ARTICLE = 'e2e-sold-out-campari'
+const DRAUGHT = 'e2e-sold-out-draught'
+/** The POS's records the fixture's values come from: type and id. */
+const RECORDS = [
+  ['article', ARTICLE],
+  ['article', DRAUGHT],
+  ['supplement_group', `${DRAUGHT}-glass`],
+  ['modificator', `${DRAUGHT}-glass-small`],
+] as const
 
 /** Fixed node ids, so running the seed again finds the same document. */
 const nodeId = (name: string) => `nd_${name.padEnd(22, '0')}` as NodeId
@@ -50,6 +59,8 @@ const HAND_MADE = [
   { id: nodeId('E2eSoSpritz'), bg: 'Шприц', en: 'Spritz', price: 1000, section: COCKTAILS },
   { id: nodeId('E2eSoLager'), bg: 'Светла бира', en: 'Lager', price: 450, section: BEER },
 ] as const
+
+type Link = { integration: string; externalType: string; externalId: string }
 
 const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
 const manual = (node: string, fieldKey: string, value: unknown) => ({
@@ -148,7 +159,7 @@ async function seed(): Promise<void> {
 
   const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 })
   try {
-    // --- the barsy side: an integration and the source record of one article -----------------
+    // --- the barsy side: an integration and the source records of what it sends ---------------
     const integrationRows = await owner.query<{ id: string }>(
       `select id from restro.integrations where tenant_id = $1 and host = $2`,
       [organizationId, HOST],
@@ -160,22 +171,26 @@ async function seed(): Promise<void> {
         [integration, organizationId, HOST],
       )
     }
-    const recordRows = await owner.query<{ id: string }>(
-      `select id from restro.source_records where integration_id = $1 and external_id = $2`,
-      [integration, ARTICLE],
-    )
-    const record = recordRows.rows[0]?.id ?? newId('sr')
-    if (!recordRows.rows[0]) {
+    const records = new Map<string, string>()
+    for (const [externalType, externalId] of RECORDS) {
+      const recordRows = await owner.query<{ id: string }>(
+        `select id from restro.source_records where integration_id = $1 and external_id = $2`,
+        [integration, externalId],
+      )
+      const record = recordRows.rows[0]?.id ?? newId('sr')
+      records.set(externalId, record)
+      if (recordRows.rows[0]) continue
       await owner.query(
         `insert into restro.source_records
            (id, tenant_id, integration_id, external_type, external_id, scope, content_hash, raw, payload)
-         values ($1, $2, $3, 'article', $4, 'master', $5, '{}', '{}'::jsonb)`,
+         values ($1, $2, $3, $4, $5, 'master', $6, '{}', '{}'::jsonb)`,
         [
           record,
           organizationId,
           integration,
-          ARTICLE,
-          createHash('sha256').update(ARTICLE).digest('hex'),
+          externalType,
+          externalId,
+          createHash('sha256').update(externalId).digest('hex'),
         ],
       )
     }
@@ -234,20 +249,37 @@ async function seed(): Promise<void> {
     )
     if (made.rejected.length > 0) throw new Error('the sold-out e2e fixtures were refused')
 
-    // --- the barsy-linked drink that barsy has OFF SALE ---------------------------------------
-    const article = { integration, externalType: 'article', externalId: ARTICLE }
+    // --- the barsy-linked drinks: one OFF SALE, one on sale with a group of options -----------
+    const [article, draught, glass, small] = RECORDS.map(([externalType, externalId]) => ({
+      integration,
+      externalType,
+      externalId,
+    })) as [Link, Link, Link, Link]
     const barsyItem = nodeId('E2eSoCampari')
-    const field = (fieldKey: string, value: unknown, scope = 'master'): ChangeSetOp =>
+    const fieldOf = (link: Link, fieldKey: string, value: unknown, scope = 'master'): ChangeSetOp =>
       ({
         op: 'setField',
-        node: { link: article },
+        node: { link },
         fieldKey,
         layer: 'till',
         scope,
         value,
-        sourceRecordId: record,
+        sourceRecordId: records.get(link.externalId),
         mappingVersion: 1,
       }) as ChangeSetOp
+    const field = (fieldKey: string, value: unknown, scope?: string) =>
+      fieldOf(article, fieldKey, value, scope)
+    const linkedNode = (name: string, nodeType: string, link: Link, parent: Link | null) => [
+      {
+        op: 'createNode',
+        id: nodeId(name),
+        nodeType,
+        parent: parent === null ? null : { link: parent },
+        status: 'active',
+        ...(parent === null ? {} : { sortKey: 'end' }),
+      },
+      { op: 'linkSource', node: { id: nodeId(name) }, link },
+    ]
     const linked = await apply(
       pool,
       organizationId,
@@ -265,12 +297,32 @@ async function seed(): Promise<void> {
           section: { id: COCKTAILS },
           sortKey: 'end',
         },
+        ...linkedNode('E2eSoDraught', 'item', draught, null),
+        fieldOf(draught, 'name', { bg_BG: 'Наливна бира', en_US: 'Draught beer' }),
+        fieldOf(draught, 'price', eur(500), `venue:${venueId}`),
+        fieldOf(draught, 'for_sale', true, `venue:${venueId}`),
+        fieldOf(draught, 'visible', true),
+        fieldOf(draught, 'allergens', []),
+        {
+          op: 'setPlacement',
+          item: { link: draught },
+          section: { id: BEER },
+          sortKey: 'end',
+        },
+        ...linkedNode('E2eSoGlass', 'modifier_group', glass, draught),
+        fieldOf(glass, 'name', { bg_BG: 'Избери чаша' }),
+        fieldOf(glass, 'min', 0),
+        fieldOf(glass, 'max', 1),
+        ...linkedNode('E2eSoGlassSmall', 'option', small, glass),
+        fieldOf(small, 'name', { bg_BG: 'Малка', en_US: 'Small' }),
+        fieldOf(small, 'price_delta', eur(0)),
       ] as ChangeSetOp[]),
       seedAuthority(organizationId),
     )
-    if (linked.rejected.length > 0) throw new Error('the barsy-linked fixture was refused')
+    if (linked.rejected.length > 0) throw new Error('the barsy-linked fixtures were refused')
 
-    // --- a clean slate: no marks of an earlier run, a normal service day, nothing published -----
+    // --- a clean slate: no marks or translations of an earlier run, a normal service day, nothing
+    // published ----------------------------------------------------------------------------------
     await owner.query(
       `delete from restro.field_values where tenant_id = $1 and layer like 'edition:%'`,
       [organizationId],
@@ -278,7 +330,13 @@ async function seed(): Promise<void> {
     await owner.query(`update restro.venues set service_day_ends_at = '07:00' where id = $1`, [
       venueId,
     ])
-    for (const table of ['job_runs', 'item_first_published', 'publish_pointers', 'snapshots']) {
+    for (const table of [
+      'job_runs',
+      'item_first_published',
+      'publish_pointers',
+      'snapshots',
+      'option_headings',
+    ]) {
       await owner.query(`delete from restro.${table} where tenant_id = $1`, [organizationId])
     }
     await owner.query(`delete from pgboss.job where data ->> 'tenantId' = $1`, [organizationId])
