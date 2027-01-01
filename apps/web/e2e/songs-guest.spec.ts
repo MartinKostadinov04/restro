@@ -844,30 +844,15 @@ test('a free ask refused because the song went paid-live shows the paid form in 
   expect(read().requests).toHaveLength(0)
 })
 
-// A song's price that changed after the phone read it (D222 point 6, #1480). The page reads the
-// night again every few seconds, which would show the new price before the tap: its reads are
-// answered with the last one it had until the send has gone.
+// A song's price that changed after the phone read it (D222 point 6, #1480). A guest with no request
+// of their own has no timer reading the night, so the page shows the old price until the refusal
+// makes it read again.
 test('a song whose price changed since the page was read is confirmed first, and taken at the price confirmed', async ({
   page,
 }) => {
   const words = stringsFor('en_US').songs
   const price = (minor: number) => songAmountText(minor, 'EUR', 'en_US')
   runScript('./scripts/e2e/songs-guest.ts', 'night')
-  let held: { status: number; body: string } | null = null
-  let holding = false
-  await page.route(
-    (url) => url.pathname === '/api/songs',
-    async (route) => {
-      if (holding && held !== null) {
-        await route.fulfill({ ...held, contentType: 'application/json' })
-        return
-      }
-      const response = await route.fetch()
-      const body = await response.text()
-      if (response.ok()) held = { status: response.status(), body }
-      await route.fulfill({ response, body })
-    },
-  )
   await page.goto(`${path}?lang=en`)
   await songPageLoaded(page)
   await page.getByRole('searchbox').fill('Mid')
@@ -883,7 +868,6 @@ test('a song whose price changed since the page was read is confirmed first, and
   await expect(send(500)).toBeVisible()
 
   // Up: both prices, the same button at the new one, and nothing written.
-  holding = true
   runScript('./scripts/e2e/songs-guest.ts', 'price', '700')
   await send(500).click()
   await expect(question).toContainText(words.priceChanged.title, { timeout: ROUND_TRIP })
@@ -894,14 +878,12 @@ test('a song whose price changed since the page was read is confirmed first, and
   expect(read().payments).toHaveLength(0)
 
   // Back: the song and the name are still there, at the price the page now reads.
-  holding = false
   await question.getByRole('button', { name: words.priceChanged.back, exact: true }).click()
   await expect(question).toHaveCount(0)
   await expect(send(700)).toBeVisible({ timeout: ROUND_TRIP })
   await expect(decide.getByLabel(/your name/i)).toHaveValue('Ana')
 
   // Down, and confirmed: one request and one payment, both at the last price.
-  holding = true
   runScript('./scripts/e2e/songs-guest.ts', 'price', '600')
   await send(700).click()
   await expect(question).toContainText(asked(700, 600), { timeout: ROUND_TRIP })

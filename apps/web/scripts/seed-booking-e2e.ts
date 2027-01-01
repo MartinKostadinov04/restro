@@ -30,7 +30,7 @@
 //
 //   prepay <provider kind> <account>   connects Booking Club's venue to that test account of the
 //                       provider (the spec names both: this script names no provider), gives the
-//                       club an owner for the hostess's Confirm, and asks every booking for a
+//                       club an admin for the hostess's Confirm, and asks every booking for a
 //                       prepayment of 20.00 with the club's own wording (#582); then writes the
 //                       booking file again with the platform's prepayment gate open. It prints the
 //                       club's and the venue's ids (`seed_booking_e2e_prepay`). The `seed` step after
@@ -246,7 +246,7 @@ async function connectAndAskPrepayment(
       .where(and(eq(integrations.kind, 'sim'), isNull(integrations.removedAt))),
   )
   if (instance === undefined) throw new Error('Demo Bar has no simulated till: run `seed` first')
-  const scope = await prepayOwner(venueId)
+  const scope = await prepayAdmin(venueId)
   const by = { integrationId: instance.id }
   const connected = await runSettingsCommand(scope, {
     type: 'payment_account.connect',
@@ -285,19 +285,22 @@ function accepted(step: string, result: { ok: boolean; error?: string }): void {
   if (!result.ok) throw new Error(`${step} was refused: ${result.error}`)
 }
 
-/** The owner who sets it up, and whose Confirm the spec's worker harness sends. */
-async function prepayOwner(venueId: string): Promise<Parameters<typeof runSettingsCommand>[0]> {
+/**
+ * The admin who sets it up, and whose Confirm the spec's worker harness sends. Not an owner: an
+ * organisation has one, and the booking link's spec makes it (`owner <email>`).
+ */
+async function prepayAdmin(venueId: string): Promise<Parameters<typeof runSettingsCommand>[0]> {
   const context = await createAuth({ scripts: true }).$context
-  const email = 'booking-prepay-owner@example.test'
+  const email = 'booking-prepay-admin@example.test'
   const userId =
     (await context.internalAdapter.findUserByEmail(email))?.user.id ??
     (
       await context.internalAdapter.createUser(
-        { email, name: 'Booking Owner', emailVerified: true },
+        { email, name: 'Booking Admin', emailVerified: true },
         { method: 'admin' },
       )
     ).id
-  await ownerMembership(userId)
+  await memberAs(TENANT_ID, userId, 'admin')
   return {
     pool: getPool(),
     tenantId: TENANT_ID,
@@ -332,7 +335,7 @@ async function changePrepayment(minor: number): Promise<void> {
     tx.select({ id: venues.id }).from(venues).where(eq(venues.slug, DEMO_BAR_VENUE.slug)),
   )
   if (venue === undefined) throw new Error('Demo Bar went missing: run `seed` first')
-  await askPrepayment(await prepayOwner(venue.id), minor)
+  await askPrepayment(await prepayAdmin(venue.id), minor)
   console.log(JSON.stringify({ level: 'info', event: 'seed_booking_e2e_prepayment', minor }))
 }
 

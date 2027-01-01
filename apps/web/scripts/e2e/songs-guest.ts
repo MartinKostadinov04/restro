@@ -38,6 +38,8 @@
 //           it is used with the free-greetings venue, where a greeting holds none).
 //   play-songs  the same for the songs: every song a story's guests asked for is marked played and
 //           leaves the DJ's set, as it does when it plays between the guest's pick and their order.
+//   price <minor>  **additive, clears nothing**: the club's price for a song becomes this one, while
+//           a page already open still shows the old one (#1480). A priced night must be written.
 //   read    prints one JSON line: this night's requests (status, whether it carries a table, its
 //           greeting), their payments' states, and the song_requests table's column names (so a test
 //           can assert that none of them is a table), then the `song_supports` rows' payments.
