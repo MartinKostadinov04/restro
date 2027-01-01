@@ -1027,6 +1027,77 @@ describe.skipIf(!hasDatabase)(
         expect(await drive(id)).toMatchObject({ state: 'captured' })
         await refused()
       })
+      /**
+       * Table 1's visit ends and a new one opens, and a reading that shows the bill just as it was
+       * before the close, with the same row ids, is saved into the new visit.
+       */
+      const sameLinesInANewVisit = async (before: Record<string, unknown>) => {
+        const bill = sim.host.engine.state.bills.find(({ id }) => id === before.id)
+        if (bill === undefined) throw new Error('the bill is gone')
+        await query(
+          `update restro.sittings set ended_at = now(), end_reason = 'new_guests'
+            where table_id = $1 and ended_at is null`,
+          [tableId('1')],
+        )
+        await query(
+          `insert into restro.sittings
+             (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+           values ($1, $2, $3, $4, (now() at time zone 'utc')::date, 'one', 'staff', 'system', 'test')`,
+          [newId('st'), tenantId, demo.venueId, tableId('1')],
+        )
+        Object.assign(bill, before)
+        await read('1')
+      }
+      const billBefore = () =>
+        structuredClone(
+          sim.host.engine.state.bills.find(({ id }) => id === billNow()),
+        ) as unknown as Record<string, unknown>
+      const minutesPass = (id: string, minutes: number) =>
+        query(
+          `update restro.payment_steps set at = at - make_interval(mins => $2) where payment_id = $1`,
+          [id, minutes],
+        )
+
+      it('a reading from before the close is saved into a new visit: nobody pays the lines again', async () => {
+        await reset(OWN)
+        const id = await wholeHeld()
+        const before = billBefore()
+        expect(await drive(id)).toMatchObject({ state: 'captured' })
+        await minutesPass(id, 4)
+        await sameLinesInANewVisit(before)
+        await refused()
+        expect(await payStart('1', await linesOf('1'), true)).toMatchObject({
+          result: { code: 'being_paid' },
+        })
+      })
+      it('the same row ids come back minutes after a proven close: the new guests can pay', async () => {
+        await reset(OWN)
+        const id = await wholeHeld()
+        const before = billBefore()
+        expect(await drive(id)).toMatchObject({ state: 'captured' })
+        await minutesPass(id, 6)
+        await sameLinesInANewVisit(before)
+        const lines = await linesOf('1')
+        expect(lines).toMatchObject([{ beingPaid: false }, { beingPaid: false }])
+        expect(await payStart('1', lines, true)).toMatchObject({ result: { status: 'accepted' } })
+      })
+      it('the close was never proven: the same row ids are still not paid again minutes later', async () => {
+        await reset(PROVES)
+        const id = await wholeHeld()
+        const before = billBefore()
+        fault({ on: 'closeBill', fault: { kind: 'hang' } })
+        expect(await drive(id)).toMatchObject({ state: 'unconfirmed' })
+        await accept({
+          type: 'payment.answer',
+          paymentId: id,
+          answering: 'close',
+          answer: 'close_on_till',
+        } as ServiceCommand)
+        expect(await drive(id)).toMatchObject({ state: 'captured' })
+        await minutesPass(id, 6)
+        await sameLinesInANewVisit(before)
+        await refused()
+      })
       it('the staff close it on the till: nobody pays them again until that is read', async () => {
         await reset(PROVES)
         const id = await wholeHeld()
