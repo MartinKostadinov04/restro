@@ -225,8 +225,8 @@ function dueUnsetSlot(now: Date, clock: ServiceClock, state: SyncScheduleState):
 }
 
 /**
- * The wall-clock time (`HH:mm`) the read before the next opening starts at, for "Before opening
- * (now 08:00)"; null for a venue with no opening hours.
+ * The wall-clock time (`HH:mm`) the read before the next opening starts at, as the Automation
+ * settings name it; null for a venue with no opening hours.
  */
 export function beforeOpeningReadTime(now: Date, clock: ServiceClock): string | null {
   const next = nextOpening(now, clock)

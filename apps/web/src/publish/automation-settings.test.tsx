@@ -212,16 +212,37 @@ describe('the daily read when nobody set a time (D222)', () => {
 
   it('says before opening with the time it works out to, in English and Bulgarian', () => {
     const { unmount } = render(unset)
-    expect(screen.getByTestId('automation-before').textContent).toBe('Before opening (now 08:00)')
+    expect(screen.getByTestId('automation-before').textContent).toBe(
+      'No time set: starts at 08:00, before the next opening.',
+    )
     expect(time().value).toBe('')
     unmount()
     render(unset, true, 'bg')
-    expect(screen.getByTestId('automation-before').textContent).toBe('Преди отваряне (сега 08:00)')
+    expect(screen.getByTestId('automation-before').textContent).toBe(
+      'Няма зададен час: започва в 08:00, преди следващото отваряне.',
+    )
   })
 
-  it('shows a set time, 12:00 too, and no “before opening”', () => {
-    render({ ...own, beforeOpening: '08:00' })
+  it('shows a set time, 12:00 too, with the hint that clearing it works, in both languages', () => {
+    const { unmount } = render({ ...own, beforeOpening: '08:00' })
     expect(time().value).toBe('12:00')
+    expect(screen.queryByTestId('automation-before')).toBeNull()
+    expect(screen.getByTestId('automation-clear-hint').textContent).toBe(
+      'Clear the time and the full read starts before opening.',
+    )
+    unmount()
+    render({ ...own, beforeOpening: '08:00' }, true, 'bg')
+    expect(screen.getByTestId('automation-clear-hint').textContent).toBe(
+      'Изчистете часа и пълното четене ще започва преди отваряне.',
+    )
+  })
+
+  it.each([
+    ['no opening hours, or a POS not read on a schedule', { ...own, beforeOpening: null }, true],
+    ['a person who may not change the settings', { ...own, beforeOpening: '08:00' }, false],
+  ])('gives no hint to clear: %s', (_what, view, canManage) => {
+    render(view, canManage)
+    expect(screen.queryByTestId('automation-clear-hint')).toBeNull()
     expect(screen.queryByTestId('automation-before')).toBeNull()
   })
 
@@ -253,16 +274,49 @@ describe('the daily read when nobody set a time (D222)', () => {
     expect(sent()).toStrictEqual({ mode: 'auto', incremental_minutes: 5, full_pull_time: '12:00' })
   })
 
-  it('a typed time is saved, “before opening” goes and it cannot be cleared', async () => {
+  it('a typed time is saved and “before opening” goes', async () => {
     const user = userEvent.setup()
     render(unset)
     await user.type(time(), '06:30')
     await user.click(save())
     expect(sent()).toStrictEqual({ mode: 'auto', incremental_minutes: 5, full_pull_time: '06:30' })
     await waitFor(() => expect(screen.queryByTestId('automation-before')).toBeNull())
+  })
+
+  it('clearing a set time goes back to “before opening” and saves no time', async () => {
+    const user = userEvent.setup()
+    render({ ...own, beforeOpening: '08:00' })
+    await user.clear(time())
+    await user.tab()
+    // One line at a time: the cleared field takes the hint away.
+    expect(screen.queryByTestId('automation-clear-hint')).toBeNull()
+    expect(screen.getByTestId('automation-before')).toBeTruthy()
+    await user.click(save())
+    expect(toasts.error).not.toHaveBeenCalled()
+    expect(sent()).toStrictEqual({ mode: 'auto', incremental_minutes: 5 })
+    await waitFor(() =>
+      expect(screen.getByTestId('automation-before').textContent).toBe(
+        'No time set: starts at 08:00, before the next opening.',
+      ),
+    )
+  })
+
+  it('a half-typed time is refused, never read as cleared', async () => {
+    const user = userEvent.setup()
+    render({ ...own, beforeOpening: '08:00' })
+    await user.clear(time())
+    await user.type(time(), '99:')
+    await user.click(save())
+    expect(toasts.error).toHaveBeenCalledWith('Enter a time as HH:MM, for example 12:00.', STAYS)
+    expect(actions.saveAutomationAction).not.toHaveBeenCalled()
+  })
+
+  it('without opening hours a set time cannot be cleared', async () => {
+    const user = userEvent.setup()
+    render(own)
     await user.clear(time())
     await user.click(save())
     expect(toasts.error).toHaveBeenCalledWith('Enter a time as HH:MM, for example 12:00.', STAYS)
-    expect(actions.saveAutomationAction).toHaveBeenCalledTimes(1)
+    expect(actions.saveAutomationAction).not.toHaveBeenCalled()
   })
 })

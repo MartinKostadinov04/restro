@@ -432,6 +432,7 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
           afterSync: 'auto',
         }),
       ).toEqual({ ok: true, queued: true })
+      // The key left out wins over the venue's saved time and the connection's old 06:30.
       const view = await readAutomation(app, tenant, { id: venueId, timezone: 'Europe/Sofia' })
       expect(view?.sync).toStrictEqual({ mode: 'auto', incremental_minutes: 5 })
       expect(view?.beforeOpening).toBe('08:00')

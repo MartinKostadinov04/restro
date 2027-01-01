@@ -101,8 +101,9 @@ export function AutomationSettings({
   const [mode, setMode] = useState<SyncMode>(view.sync.mode)
   const [minutes, setMinutes] = useState<IncrementalMinutes>(view.sync.incremental_minutes)
   // A time is the venue's own only when one is stored, or when a person types one here (D222):
-  // without one the field is empty, "Before opening" saying when the read is, and with no opening
-  // hours it shows the 12:00 the read keeps. Neither is sent with a save.
+  // without one the field is empty, a line under it saying when the read starts, and with no opening
+  // hours it shows the 12:00 the read keeps. Neither is sent with a save. Where there is a
+  // "before opening" to go back to, clearing the field unsets a stored time.
   const stored = view.sync.full_pull_time
   const [time, setTime] = useState(
     stored ?? (view.beforeOpening === null ? FULL_PULL_TIME_WITHOUT_OPENING : ''),
@@ -126,9 +127,13 @@ export function AutomationSettings({
   })
 
   const inherited = base.inherited
-  // Empty is fine while no time is stored; a stored one cannot be cleared.
-  const timeValid = CLOCK_TIME_PATTERN.test(time) || (time === '' && base.ownTime === undefined)
-  const ownTime = chosen && CLOCK_TIME_PATTERN.test(time) ? time : base.ownTime
+  // Empty is fine while no time is stored, or where clearing means "before opening"; half-typed
+  // text is refused either way (`validity`).
+  const cleared = time === '' && view.beforeOpening !== null
+  const timeValid =
+    CLOCK_TIME_PATTERN.test(time) || cleared || (time === '' && base.ownTime === undefined)
+  const typedTime = chosen && CLOCK_TIME_PATTERN.test(time) ? time : base.ownTime
+  const ownTime = cleared ? undefined : typedTime
   const dirty =
     mode !== base.mode ||
     minutes !== base.minutes ||
@@ -242,9 +247,13 @@ export function AutomationSettings({
                     {view.timeZone}
                   </span>
                 </div>
-                {ownTime === undefined && view.beforeOpening !== null ? (
+                {view.beforeOpening === null ? null : ownTime === undefined ? (
                   <p className="text-xs text-muted-foreground" data-testid="automation-before">
                     {t('sync.beforeOpening', { time: view.beforeOpening })}
+                  </p>
+                ) : canManage ? (
+                  <p className="text-xs text-muted-foreground" data-testid="automation-clear-hint">
+                    {t('sync.clearHint')}
                   </p>
                 ) : null}
               </div>
