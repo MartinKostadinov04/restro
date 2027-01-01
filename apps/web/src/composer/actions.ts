@@ -72,6 +72,7 @@ import type { ActionResult } from './action-result'
 import {
   createItemOps,
   createSectionOps,
+  moveItemsOps,
   moveSectionOps,
   placeItemOps,
   restoreItemOps,
@@ -98,6 +99,13 @@ const PlaceItemInput = z.strictObject({
   fromSectionId: nodeId.nullable(),
   toSectionId: nodeId.nullable(),
   keys: Keys,
+})
+const MoveItemsInput = z.strictObject({
+  ...Scope,
+  fromSectionId: nodeId.nullable(),
+  toSectionId: nodeId.nullable(),
+  place: Keys,
+  remove: z.array(nodeId).max(2000),
 })
 const MoveSectionInput = z.strictObject({
   ...Scope,
@@ -575,6 +583,30 @@ export const undoSectionNamesAction = action(
         if (!(await liveSection(context, sectionId))) return null
         const doc = await loadMenuDocument(getPool(), context.tenantId, context.menuId)
         return sectionUndoOps(doc, sectionId, `venue:${context.venueId}`, steps)
+      },
+      { access },
+    )
+  },
+)
+
+/** Moves several items from one section to another, or back: all of them or none (#1450). */
+export const moveItemsAction = action(
+  {
+    permission: 'menu.item_place',
+    input: MoveItemsInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input, access }): Promise<ActionResult> => {
+    const { venueId, menuId, ...move } = input
+    return perform(
+      { venueId, menuId },
+      async (context) => {
+        if (!(await inMenu(context, move.fromSectionId, move.toSectionId))) return null
+        const itemIds = [...move.place.map((entry) => entry.id), ...move.remove]
+        if (!(await allOfVenue(context, itemIds))) return NOT_FOUND
+        return moveItemsOps(move)
       },
       { access },
     )

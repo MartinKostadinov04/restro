@@ -121,8 +121,8 @@ test('the Tags view creates a tag, names it in the other language and recolours 
 test('"Add items" gives the tag to five items at once; one is taken off and put back', async () => {
   await openSection('Коктейли')
   await expect(page.getByTestId('item-row')).toHaveCount(7)
-  // Where how items are paid cannot be set, nothing is ticked (D217).
-  await expect(page.getByTestId('item-select')).toHaveCount(0)
+  // Ticks are there for "Move to…" (#1450), whether or not paying can be set.
+  await expect(page.getByTestId('item-select')).toHaveCount(7)
   const five = (await itemNames()).slice(0, 5)
 
   await openTags()

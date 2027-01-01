@@ -392,6 +392,7 @@ export function ItemPane() {
         aria-label={t('listLabel', { section: t('unsorted') })}
         data-testid="item-pane"
         data-pane="unsorted"
+        tabIndex={-1}
       >
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="grid gap-1.5">
@@ -418,6 +419,7 @@ export function ItemPane() {
       aria-label={t('listLabel', { section: sectionTitle(view, selection, t('untitledSection')) })}
       data-testid="item-pane"
       data-pane={selection}
+      tabIndex={-1}
     >
       <SectionHeader sectionId={selection} />
       <ItemList

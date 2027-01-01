@@ -11,10 +11,13 @@ import {
   deletedSectionOf,
   hiddenByUs,
   inverseItemMove,
+  inverseItemsMove,
   inverseSectionMove,
   itemHiddenIs,
   itemMoveKind,
   itemMoveStands,
+  itemsMoveStands,
+  planItemsMove,
   restoredSections,
   sectionMoveStands,
 } from './undo'
@@ -388,5 +391,27 @@ describe('delete', () => {
       placements: water.placements,
     })
     expect(waterBack.unsortedIds).toEqual([ids.water])
+  })
+})
+
+describe('moving several items at once (#1450)', () => {
+  it('puts them after what is in the target, in their order, and back in their old places', () => {
+    const { view, ids } = makeTestView()
+    const listed = (view.placements[ids.cocktails] ?? []).map((placement) => placement.itemId)
+    const move = planItemsMove(view, listed, ids.cocktails, ids.beer)
+    const after = reduceView(view, { type: 'moveItems', ...move })
+    const inBeer = (seen: typeof view) =>
+      (seen.placements[ids.beer] ?? []).map((placement) => placement.itemId)
+
+    expect(listed.length).toBeGreaterThan(1)
+    expect(inBeer(after)).toEqual([...inBeer(view), ...listed])
+    expect(after.placements[ids.cocktails]).toEqual([])
+    expect(itemsMoveStands(after, move)).toBe(true)
+    expect(itemsMoveStands(view, move)).toBe(false)
+
+    const inverse = inverseItemsMove(view, move)
+    if (inverse === null) throw new Error('no inverse')
+    const back = reduceView(after, { type: 'moveItems', ...inverse })
+    expect(back.placements).toEqual(view.placements)
   })
 })
