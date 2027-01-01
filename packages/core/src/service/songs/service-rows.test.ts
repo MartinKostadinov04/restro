@@ -33,6 +33,7 @@ import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { prepareModules } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { seenNow } from '../../testing/song-seen'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
@@ -99,7 +100,7 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
   })
 
   const run = async (command: Record<string, unknown>, context: ServiceContext) =>
-    (await applyService(world.app, command, context)).result
+    (await applyService(world.app, await seenNow(world, command), context)).result
 
   const accepted = async (command: Record<string, unknown>, context: ServiceContext) => {
     const result = await run(command, context)

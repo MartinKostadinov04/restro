@@ -5,6 +5,8 @@
 //     and frame hosts, Turnstile) and the page's frame-ancestors together (#613): two headers would
 //     each be enforced, and the stricter one would block the card form or the club's own site;
 //   - always: a page opened before the club set its prepayment still shows the pay step (#1283);
+//   - always: a prepayment the club changed after the page read its file is confirmed first, with
+//     both amounts and nothing booked before it (D222, #1480);
 //   - in the provider's test mode only: the form shows the amount and the club's own prepayment
 //     and refund wording; Send opens the card form, inside a frame from an origin the policy allows;
 //     a test card holds the amount ("Your card holds …"), and the club's Confirm takes it.
@@ -26,8 +28,9 @@ import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import { expect, type Page, test } from '@playwright/test'
+import { stringsFor } from '@restro/shell'
 
-import { fillGuest, openBooking, PHONE_390 } from './booking-guest'
+import { expectNoSidewaysScroll, fillGuest, openBooking, PHONE_390 } from './booking-guest'
 import { runScript } from './global-setup'
 
 test.use(PHONE_390)
@@ -150,6 +153,57 @@ test('a page opened before the club set its prepayment shows the pay step with n
   await expect(paying).toContainText('It comes back if you cancel the day before.')
   await expect(paying).toContainText('Getting the card form ready…')
   await expect(page.getByRole('button', { name: 'Send the request' })).toHaveCount(0)
+})
+
+test('a prepayment that changed since the page was read is confirmed first (#1480)', async ({
+  page,
+}) => {
+  test.skip(SANDBOX, 'the test-mode half connects the provider’s own account to this venue')
+  const words = stringsFor('en_US').booking
+  const { path, open } = seed()
+  runScript('./scripts/seed-booking-e2e.ts', 'prepay', 'sim-pay', 'simpay_booking_e2e')
+  const requests = () =>
+    lastLine<{ rows: unknown[] }>(
+      runScript('./scripts/seed-booking-e2e.ts', 'requested', open),
+      'seed_booking_e2e_requested',
+    ).rows.length
+  const before = requests()
+
+  try {
+    await openBooking(page, path)
+    await expect(page.locator('[data-part="booking.prepayment"]')).toContainText('20.00')
+    await page.getByLabel('Night').selectOption(open)
+    await fillGuest(page, 'Mira Ivanova')
+    runScript('./scripts/seed-booking-e2e.ts', 'prepayment', '3000')
+
+    // Up: both amounts, and nothing in the club's book.
+    const send = page.getByRole('button', { name: words.send, exact: true })
+    const question = page.locator('[data-price-check]')
+    await send.click()
+    await expect(question).toContainText(words.prepaymentChanged.title, { timeout: 20_000 })
+    await expect(question).toContainText(/20\.00 → .*30\.00/)
+    await expect(question).toBeInViewport()
+    await expectNoSidewaysScroll(page)
+    expect(requests()).toBe(before)
+
+    // Back: the form, as the guest left it.
+    await question.getByRole('button', { name: words.prepaymentChanged.back }).click()
+    await expect(question).toHaveCount(0)
+    await expect(page.getByLabel('Name')).toHaveValue('Mira Ivanova')
+    await expect(page.locator('[data-part="booking.prepayment"]')).toContainText('30.00')
+
+    // Down, once more, and confirmed: one booking, at the last amount.
+    runScript('./scripts/seed-booking-e2e.ts', 'prepayment', '2500')
+    await send.click()
+    await expect(question).toContainText(/30\.00 → .*25\.00/, { timeout: 20_000 })
+    expect(requests()).toBe(before)
+    await question.getByRole('button', { name: words.send, exact: true }).click()
+    await expect(page.getByRole('status')).toContainText('25.00', { timeout: 20_000 })
+    expect(requests()).toBe(before + 1)
+  } finally {
+    // The other booking specs share this venue: no prepayment is left on.
+    seed()
+  }
 })
 
 test.describe('in the provider’s test mode', () => {

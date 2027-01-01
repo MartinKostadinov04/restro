@@ -286,6 +286,7 @@ describe.skipIf(!hasDatabase)("a prepayment's receipt (#585, D175)", () => {
       phone: somePhone(),
       email: EMAIL,
       note: null,
+      seenPrepaymentMinor: AMOUNT_MINOR,
       humanToken: 'token',
       humanCheck: async () => 'passed',
       now: new Date(),

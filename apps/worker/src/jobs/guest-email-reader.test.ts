@@ -83,6 +83,7 @@ describe.skipIf(!hasDatabase)("the guest email's reader (as restro_app)", () => 
       phone: `+35988${Math.floor(1_000_000 + Math.random() * 8_999_999)}`,
       email: 'reader@example.com',
       note: null,
+      seenPrepaymentMinor: 0,
       humanToken: 'token',
       humanCheck: async () => 'passed' as const,
       now: NOW,

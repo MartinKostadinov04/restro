@@ -263,4 +263,35 @@ describe('POST /api/songs/order-greeting (D203)', () => {
     expect(await response.json()).toEqual({ ok: false, refusal: 'invalid_request' })
     expect(orderGreeting).not.toHaveBeenCalled()
   })
+
+  it('hands on what the button showed, and answers a changed price with both amounts (D222)', async () => {
+    const change = { oldMinor: 500, newMinor: 700, currency: 'EUR' }
+    orderGreeting.mockResolvedValue({
+      status: 'refused',
+      actionId: null,
+      code: 'price_changed',
+      details: change,
+    })
+    const response = await handleSongOrderGreeting(post(body({ seenMinor: 500 })), { pool })
+    expect(orderGreeting.mock.calls[0]?.[1]).toMatchObject({ seenMinor: 500 })
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ ok: false, refusal: 'price_changed', change })
+  })
+
+  it('leaves a page that sends no amount to the command, and refuses one that is no amount', async () => {
+    orderGreeting.mockResolvedValue({
+      status: 'refused',
+      actionId: null,
+      code: 'page_outdated',
+      details: {},
+    })
+    const response = await handleSongOrderGreeting(post(body()), { pool })
+    expect(orderGreeting.mock.calls[0]?.[1]).toMatchObject({ seenMinor: undefined })
+    expect(await response.json()).toEqual({ ok: false, refusal: 'page_outdated' })
+    for (const seenMinor of [-1, 4.5, '500', null]) {
+      const wrong = await handleSongOrderGreeting(post(body({ seenMinor })), { pool })
+      expect(wrong.status).toBe(400)
+    }
+    expect(orderGreeting).toHaveBeenCalledTimes(1)
+  })
 })

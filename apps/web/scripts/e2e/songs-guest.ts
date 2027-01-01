@@ -38,6 +38,8 @@
 //           it is used with the free-greetings venue, where a greeting holds none).
 //   play-songs  the same for the songs: every song a story's guests asked for is marked played and
 //           leaves the DJ's set, as it does when it plays between the guest's pick and their order.
+//   price <minor>  **additive, clears nothing**: the club's price for a song becomes this one, while
+//           a page already open still shows the old one (#1480). A priced night must be written.
 //   read    prints one JSON line: this night's requests (status, whether it carries a table, its
 //           greeting), their payments' states, and the song_requests table's column names (so a test
 //           can assert that none of them is a table), then the `song_supports` rows' payments.
@@ -67,6 +69,7 @@ if (
   state !== 'closed' &&
   state !== 'free-door' &&
   state !== 'pay-live' &&
+  state !== 'price' &&
   state !== 'free' &&
   state !== 'free-greetings' &&
   state !== 'refuse-greetings' &&
@@ -74,7 +77,7 @@ if (
   state !== 'read'
 ) {
   console.error(
-    'songs-guest <night|closed|free-door|free|free-greetings|refuse-greetings|play-songs|read|pay-live <title>>',
+    'songs-guest <night|closed|free-door|free|free-greetings|refuse-greetings|play-songs|read|pay-live <title>|price <minor>>',
   )
   process.exit(1)
 }
@@ -128,6 +131,12 @@ try {
     )
   } else if (state === 'pay-live') {
     await plantLivePaidRequest(venue.tenant_id, venue.id, night, songTitle)
+  } else if (state === 'price') {
+    // The club's new price for a song, while a page already open still shows the old one (#1480).
+    await owner.query(`update restro.song_prices set request_minor = $2 where venue_id = $1`, [
+      venue.id,
+      Number(songTitle),
+    ])
   } else if (state === 'refuse-greetings' || state === 'play-songs') {
     await answer(venue.id, night, state === 'refuse-greetings' ? 'greeting' : 'song')
   } else {

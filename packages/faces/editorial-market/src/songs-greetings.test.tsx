@@ -97,6 +97,8 @@ const binding = (over: Partial<SongsBinding> = {}): SongsBinding => ({
   queue: null,
   support: vi.fn(),
   supporting: null,
+  priceChange: null,
+  stepBack: vi.fn(),
   report: vi.fn(),
   reporting: null,
   reportRefusal: null,
@@ -122,7 +124,7 @@ describe.each(LANGUAGES)('the greeting panel in %s', (_name, locale) => {
     const button = screen.getByRole('button', { name: /4/ })
     fireEvent.click(button)
     // With no song of theirs to pick, the order carries no attachment (D203).
-    expect(orderGreeting).toHaveBeenCalledWith(null)
+    expect(orderGreeting).toHaveBeenCalledWith(null, 400)
   })
 
   it('names its own price in the hint and the button, not the song’s', () => {

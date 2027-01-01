@@ -359,6 +359,15 @@ export const SONGS_CSS = `${TOKENS}
   color: var(--rm-text);
   overflow-wrap: anywhere;
 }
+/* The question about a changed price, where the send button was (D222). */
+.sg-changed {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--rm-accent-text);
+  border-radius: var(--rm-radius);
+  color: var(--rm-text);
+  overflow-wrap: anywhere;
+}
 /* ".rm .sg-btn", not ".sg-btn" alone: the menu's ".rm button { color: inherit }" outranks one class, and
    the text then took the page's colour over the button's fill (unreadable on an ink button, #730). */
 .rm .sg-btn {

@@ -6,6 +6,7 @@
 export type { Locale, ThemeFont } from '@restro/core'
 // The six fonts and their families, so a face can draw the heading font beside the body font (D130).
 export { fontFamilyOf, THEME_FONTS } from '@restro/core'
+export { type AmountChange, AmountChangeSchema, amountChangeOf } from './amount-change'
 export {
   type BagAction,
   type BagDraft,
@@ -52,6 +53,7 @@ export {
   type BookingPaymentReply,
   BookingPaymentReplySchema,
   type BookingPlanView,
+  type BookingPrepaymentChange,
   type BookingPrepaymentState,
   type BookingPrepaymentView,
   type BookingRefusal,
@@ -89,7 +91,10 @@ export {
   GuestPayRequestSchema,
   guestLinkPrepaymentAmount,
   guestLinkRefusalOf,
+  prepaymentChangeViewOf,
   prepaymentStopText,
+  prepaymentViewAfter,
+  shownPrepaymentMinor,
 } from './booking'
 export { buildViewModel } from './build'
 export {
@@ -442,6 +447,7 @@ export {
   SongOrderGreetingRequestSchema,
   type SongPaymentReply,
   SongPaymentReplySchema,
+  type SongPriceChange,
   SongProviderRefSchema,
   type SongQueueItem,
   type SongQueueView,
@@ -474,6 +480,7 @@ export {
 } from './songs'
 export { isOutOfStock, refusedOutOfStock } from './stock'
 export {
+  type AmountChangedStrings,
   type BookingLinkStrings,
   type BookingStrings,
   type GuestStrings,

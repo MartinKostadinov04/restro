@@ -603,6 +603,17 @@ export interface PayingStrings {
  * here promises a time: the one number of minutes is the venue's own release rule, inside the hold's
  * wording.
  */
+/** What the page says when a price changed before the send (D222 point 6). */
+export interface AmountChangedStrings {
+  readonly title: string
+  /** Both amounts on one line: what the page showed, and what it costs now. */
+  readonly line: (was: string, now: string) => string
+  /** The same line for a screen reader. */
+  readonly read: (was: string, now: string) => string
+  /** Goes back to the form, which keeps what the guest typed. */
+  readonly back: string
+}
+
 export interface SongStrings {
   /** The menu's entry to the screen (a venue-level link, with or without a table). */
   readonly entry: string
@@ -973,10 +984,14 @@ export interface SongStrings {
     readonly termsAfter: string
   }
   readonly refusal: { readonly [R in GuestSongRefusal]: string }
+  /** A song's, a greeting's or a join's price changed; `decide.kindFree` stands for free. */
+  readonly priceChanged: AmountChangedStrings
 }
 
 /** The words of the booking page (#577): the form, the answer screen and the refusals. */
 export interface BookingStrings {
+  /** The prepayment changed before the request was sent; `none` stands for no prepayment. */
+  readonly prepaymentChanged: AmountChangedStrings & { readonly none: string }
   readonly title: string
   readonly intro: string
   readonly night: string
@@ -1063,6 +1078,7 @@ export interface BookingStrings {
     readonly spot_taken: string
     /** The guest asked for this night before, with another choice: the first request stands. */
     readonly already_requested: string
+    readonly page_outdated: string
   }
 }
 
@@ -1614,6 +1630,13 @@ const EN: Strings = {
     },
   },
   booking: {
+    prepaymentChanged: {
+      title: 'The prepayment has changed',
+      line: (was, now) => `${was} → ${now}`,
+      read: (was, now) => `Was ${was}, now ${now}`,
+      back: 'Back',
+      none: 'No prepayment',
+    },
     title: 'Book a table',
     intro: 'Ask for a table for one night. The club looks at your request and answers by email.',
     night: 'Night',
@@ -1684,6 +1707,7 @@ const EN: Strings = {
       unavailable: 'The request did not go through. Try again in a moment.',
       spot_taken: 'Someone just took that spot. Pick another one on the plan.',
       already_requested: 'You already asked for this night. The club will write to you.',
+      page_outdated: 'This page is out of date. Reload it and send again.',
     },
   },
   bookingLink: {
@@ -1728,6 +1752,12 @@ const EN: Strings = {
     },
   },
   songs: {
+    priceChanged: {
+      title: 'The price has changed',
+      line: (was, now) => `${was} → ${now}`,
+      read: (was, now) => `Was ${was}, now ${now}`,
+      back: 'Back',
+    },
     entry: 'Ask for a song',
     title: 'Song requests',
     intro: 'Ask the DJ to play a song.',
@@ -1938,6 +1968,7 @@ const EN: Strings = {
       greeting_limit_reached:
         'You already have as many greetings waiting as you can. Send another once one of them is over.',
       no_price: 'This venue hasn’t set a price for this yet.',
+      page_outdated: 'This page is out of date. Reload it and send again.',
       paying_unavailable: 'Paying isn’t available here right now, so paid requests can’t be taken.',
       unknown_song: 'We couldn’t find that song. Search again.',
       already_with_dj: 'It is with the DJ now, so it can’t be taken back.',
@@ -2422,6 +2453,13 @@ const BG: Strings = {
     },
   },
   booking: {
+    prepaymentChanged: {
+      title: 'Предплащането е променено',
+      line: (was, now) => `${was} → ${now}`,
+      read: (was, now) => `Беше ${was}, сега ${now}`,
+      back: 'Назад',
+      none: 'Без предплащане',
+    },
     title: 'Резервирайте маса',
     intro: 'Заявете маса за една вечер. Клубът ще прегледа заявката и ще ви отговори по имейл.',
     night: 'Вечер',
@@ -2495,6 +2533,7 @@ const BG: Strings = {
       unavailable: 'Заявката не беше изпратена. Опитайте отново след малко.',
       spot_taken: 'Някой току-що зае това място. Изберете друго от плана.',
       already_requested: 'Вече сте заявили тази вечер. Клубът ще ви пише.',
+      page_outdated: 'Страницата не е актуална. Презаредете я и изпратете отново.',
     },
   },
   bookingLink: {
@@ -2540,6 +2579,12 @@ const BG: Strings = {
     },
   },
   songs: {
+    priceChanged: {
+      title: 'Цената е променена',
+      line: (was, now) => `${was} → ${now}`,
+      read: (was, now) => `Беше ${was}, сега ${now}`,
+      back: 'Назад',
+    },
     entry: 'Поискай песен',
     title: 'Заявки за песни',
     intro: 'Поискайте от диджея да пусне песен.',
@@ -2750,6 +2795,7 @@ const BG: Strings = {
       greeting_limit_reached:
         'Вече имате максималния брой чакащи поздрави. Изпратете нов, щом някой от тях приключи.',
       no_price: 'Заведението още не е определило цена за това.',
+      page_outdated: 'Страницата не е актуална. Презаредете я и изпратете отново.',
       paying_unavailable:
         'В момента плащането не е налично, затова не могат да се приемат платени заявки.',
       unknown_song: 'Не намерихме тази песен. Потърсете отново.',

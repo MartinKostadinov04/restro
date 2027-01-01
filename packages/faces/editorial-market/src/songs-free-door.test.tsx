@@ -82,6 +82,8 @@ function bind(over: Partial<SongsBinding> = {}): SongsBinding {
     queue: null,
     support: vi.fn(),
     supporting: null,
+    priceChange: null,
+    stepBack: vi.fn(),
     report: vi.fn(),
     reporting: null,
     reportRefusal: null,
@@ -109,7 +111,7 @@ describe.each(LANGUAGES)('the free door on the decide screen, in %s', (_name, lo
     expect(screen.queryAllByRole('radio')).toHaveLength(0)
     expect(document.querySelector('.sg-price')?.textContent).toMatch(FIVE)
     fireEvent.click(send())
-    expect(songs.ask).toHaveBeenCalledWith()
+    expect(songs.ask).toHaveBeenCalledWith({ seenMinor: 500 })
   })
 
   it('offers a legend and two native radios with Pay preselected, each hint tied to its radio', () => {
@@ -144,7 +146,7 @@ describe.each(LANGUAGES)('the free door on the decide screen, in %s', (_name, lo
     expect(send().textContent?.startsWith(words.decide.send(''))).toBe(true)
     expect(send().textContent).toMatch(FIVE)
     fireEvent.click(send())
-    expect(songs.ask).toHaveBeenCalledWith()
+    expect(songs.ask).toHaveBeenCalledWith({ seenMinor: 500 })
   })
 
   it('on Free drops the amount, the card step, the hold rule and the address, and sends it free', () => {
@@ -162,7 +164,7 @@ describe.each(LANGUAGES)('the free door on the decide screen, in %s', (_name, lo
     expect((panel.textContent ?? '').replace(payLabel, '')).not.toMatch(MONEY)
     expect(send().textContent).toBe(words.decide.sendFree)
     fireEvent.click(send())
-    expect(songs.ask).toHaveBeenCalledWith({ free: true })
+    expect(songs.ask).toHaveBeenCalledWith({ free: true, seenMinor: 0 })
   })
 
   it('goes back to the paid form when Pay is chosen again', () => {
@@ -171,7 +173,7 @@ describe.each(LANGUAGES)('the free door on the decide screen, in %s', (_name, lo
     fireEvent.click(radios()[0] as HTMLElement)
     expect(screen.getByLabelText(words.decide.emailLabel)).toBeTruthy()
     fireEvent.click(send())
-    expect(songs.ask).toHaveBeenCalledWith()
+    expect(songs.ask).toHaveBeenCalledWith({ seenMinor: 500 })
   })
 
   // A greeting is its own order with its own price (D203), so neither kind of request carries one
@@ -199,7 +201,7 @@ describe.each(LANGUAGES)('the free door on the decide screen, in %s', (_name, lo
     expect(screen.queryByRole('alert')).toBeNull()
     expect(panel.textContent).not.toContain(words.decide.kindFree)
     fireEvent.click(send())
-    expect(live.ask).toHaveBeenCalledWith()
+    expect(live.ask).toHaveBeenCalledWith({ seenMinor: 500 })
   })
 
   // A refused free ask says to ask at the price, which is only true if the screen then reads the
@@ -251,7 +253,7 @@ describe.each(LANGUAGES)(
       expect(screen.queryByTestId('hold-rule')).toBeNull()
       expect(send().textContent).toBe(words.decide.sendFree)
       fireEvent.click(send())
-      expect(songs.ask).toHaveBeenCalledWith({ free: true })
+      expect(songs.ask).toHaveBeenCalledWith({ free: true, seenMinor: 0 })
     })
 
     it('offers no send on a song with a live paid request, which can be neither paid nor free', () => {
