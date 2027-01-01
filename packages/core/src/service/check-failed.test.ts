@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { quietReceivers } from './alert-rules'
 import { applyService } from './apply-service'
 import { paymentsWithChargedCard } from './check-failed'
 import type { ServiceActor } from './context'
@@ -193,6 +194,15 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       expect(await read([asked])).toEqual(new Set([asked]))
       expect(await read([asked, other])).toEqual(new Set([asked, other]))
     })
+
+    // As the owner role, which no row rule of the database narrows: the venue is the read's own.
+    it('reads nothing of a payment of another venue', async () => {
+      const asked = await addStopped({ cards: [2000] })
+      const another = newId('vn')
+      expect(await paymentsWithChargedCard(drizzle(world.owner), another, [asked])).toEqual(
+        new Set(),
+      )
+    })
   })
 
   describe('the provider refuses to release the hold', () => {
@@ -218,6 +228,16 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
           [paymentId],
         )
       ).rows.map((row) => row.kind)
+    /** Every alert about the refused release, the earlier first. */
+    const releaseRefusedOf = async (paymentId: string) =>
+      (
+        await run(
+          `select id, details->>'code' as code, details, raised_at, done_at, done_by
+             from restro.alerts where subject_id = $1 and kind = $2
+            order by done_at nulls last`,
+          [paymentId, RELEASE_REFUSED],
+        )
+      ).rows
     const closeReleaseRefused = (paymentId: string) =>
       run(
         `update restro.alerts set done_at = now(), done_by = 'system'
@@ -256,8 +276,59 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       await refuses(id, 'not_supported')
       await refuses(id, 'already_captured')
       expect(await openOf(id)).toEqual([RELEASE_REFUSED])
+      const replaced = await releaseRefusedOf(id)
       await refuses(id, 'already_captured')
       expect(await openOf(id)).toEqual([RELEASE_REFUSED])
+      expect(await releaseRefusedOf(id)).toEqual(replaced)
+    })
+
+    // Its words say that the card was not charged, so they may not stay open beside a charged card.
+    it.each([
+      ['with the alert of the stopped payment open', true],
+      ['with no such alert', false],
+    ])('a charged card replaces the refused release told before, %s', async (_, stopped) => {
+      const id = await addStopped({ state: 'cancelling' })
+      if (!stopped) await run('delete from restro.alerts where subject_id = $1', [id])
+      const [last] = (await run('select max(seq) as seq from restro.log_entries')).rows
+      await refuses(id, 'not_supported')
+      await refuses(id, 'already_captured')
+      const [first, second, ...more] = await releaseRefusedOf(id)
+      expect(more).toEqual([])
+      expect(first).toMatchObject({ code: 'not_supported', done_by: 'system' })
+      expect(second).toMatchObject({ code: 'already_captured', done_at: null })
+      // In one transaction: one of the two is open at every moment.
+      expect(first?.done_at).toEqual(second?.raised_at)
+      // The Log says once that the release was refused, and keeps both codes.
+      const entries = await run(
+        `select kind, details ->> 'code' as code from restro.log_entries
+          where seq > $1 and reason in ('release_refused', $2) order by seq`,
+        [last.seq, RELEASE_REFUSED],
+      )
+      expect(entries.rows).toEqual([
+        { kind: 'alert.raised', code: 'not_supported' },
+        { kind: 'payment.state', code: 'not_supported' },
+        { kind: 'alert.raised', code: 'already_captured' },
+      ])
+      // The closed one sends no word that the payment is cancelled at the provider after all.
+      expect(quietReceivers(RELEASE_REFUSED, first?.details, { ordering: true })).toEqual([
+        'push',
+        'venueTelegram',
+        'team',
+      ])
+      expect(quietReceivers(RELEASE_REFUSED, second?.details, { ordering: true })).toEqual([])
+    })
+
+    it.each([
+      ['the same reason again', 'not_supported', 'not_supported'],
+      ['another reason that charges nothing', 'not_supported', 'key_reused'],
+      ['another reason after a charged card', 'already_captured', 'not_supported'],
+    ])('told once: %s', async (_, code, next) => {
+      const id = await addStopped({ state: 'cancelling' })
+      await refuses(id, code)
+      const before = await releaseRefusedOf(id)
+      await refuses(id, next)
+      expect(await releaseRefusedOf(id)).toEqual(before)
+      expect(before).toMatchObject([{ code, done_at: null }])
     })
 
     it('stays where the refused release is done with, so one of the two is always open', async () => {

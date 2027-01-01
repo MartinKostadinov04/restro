@@ -97,6 +97,7 @@ import {
 import fc from 'fast-check'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { deliverAlerts } from '../src/alerts/deliver'
 import { readFloorOf } from '../src/jobs/floor'
 import { recoverPayments } from '../src/jobs/payment-recovery'
 import {
@@ -5855,7 +5856,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     const alertRows = (id: string) =>
       query(
         `select kind, done_at is null as open, details->>'code' as code, done_by as "doneBy"
-           from restro.alerts where subject_id = $1 order by kind`,
+           from restro.alerts where subject_id = $1 order by kind, done_at nulls last`,
         [id],
       )
     /** One run of the worker, with `then` right after it records `step` `outcome`. */
@@ -6009,6 +6010,86 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           { kind: 'payment_release_refused', open: true, code: 'not_supported' },
         ])
         expect(await told(id)).toEqual(toldEverywhere('not_charged'))
+      })
+
+      it('for another reason, then the card is charged by hand: told as charged, once', async () => {
+        /** What one pass of the worker's delivery sends Restro's team about a refused release. */
+        const teamTold = async (minutes: number) => {
+          const texts: string[] = []
+          await deliverAlerts({
+            pool,
+            log: { warn: console.warn, error: console.error },
+            now: () => new Date(Date.now() + minutes * 60_000),
+            push: null,
+            telegram: {
+              async sendMessage(chatId, text) {
+                texts.push(text)
+                return { chatId, messageId: texts.length }
+              },
+              async editMessage() {},
+              async answerCallback() {},
+              async getMe() {
+                return { username: 'restro_bot' }
+              },
+              async getUpdates() {
+                return []
+              },
+            },
+            teamChatId: '-1001517',
+          })
+          return texts.filter((text) => text.includes('при доставчика на плащания'))
+        }
+        /** Every row that holds money, or a step that moves it. */
+        const money = async (id: string) => ({
+          payment: await query(
+            `select state, reason, amount_minor, captured_minor, refunded_minor, settled_at
+               from restro.payments where id = $1`,
+            [id],
+          ),
+          refunds: await query('select * from restro.payment_refunds where payment_id = $1', [id]),
+          holds: await query('select * from restro.payment_holds where payment_id = $1', [id]),
+          steps: await query(
+            'select step, outcome, answer from restro.payment_steps where payment_id = $1 order by seq',
+            [id],
+          ),
+          moved: engine.movedMinor(own()),
+        })
+        const logged = (id: string) =>
+          query(
+            `select l.kind, l.reason from restro.log_entries l
+               join restro.payments p on p.sitting_id = l.sitting_id and l.at >= p.created_at
+              where p.id = $1 order by l.seq`,
+            [id],
+          )
+        await teamTold(5)
+
+        const id = await held(1)
+        slipSentOrderOntoPaymentTable()
+        engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+        await drive(id)
+        expect(await teamTold(10)).toEqual([expect.stringContaining('Картата не е таксувана')])
+
+        await chargedByHand(id)
+        const before = await money(id)
+        expect(before.payment).toMatchObject([{ state: 'cancelling', captured_minor: null }])
+        await drive(id, 1)
+        expect(await alertRows(id)).toEqual([
+          { kind: 'payment_check_failed', open: false, code: null, doneBy: 'system' },
+          { kind: 'payment_release_refused', open: false, code: 'not_supported', doneBy: 'system' },
+          { kind: 'payment_release_refused', open: true, code: 'already_captured', doneBy: null },
+        ])
+        // Restro moves no money for it, as before: the payment waits for the provider.
+        expect(await money(id)).toEqual(before)
+        // Told of the charge, and never that the payment is cancelled at the provider after all.
+        expect(await teamTold(15)).toEqual([expect.stringContaining('Картата е таксувана.')])
+
+        const entries = await logged(id)
+        const rows = await alertRows(id)
+        await drive(id, 3)
+        expect(await alertRows(id)).toEqual(rows)
+        expect(await logged(id)).toEqual(entries)
+        expect(await money(id)).toEqual(before)
+        expect(await teamTold(16)).toEqual([])
       })
     })
   })
