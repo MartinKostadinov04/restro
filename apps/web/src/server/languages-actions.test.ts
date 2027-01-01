@@ -150,6 +150,7 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
         'roles',
         'events',
         'field_values',
+        'placement_removals',
         'placements',
         'menus',
         'nodes',

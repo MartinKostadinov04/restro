@@ -111,7 +111,7 @@ The template is the contract for what a menu can hold, and every menu document i
 | Option | many | Modifier group | One choice inside a group, with an optional price delta | supplement article, or modificator |
 | Special | series | Menu or Section | Dated entries ("today's fish"), each pointing to an Item and a date range | none, or a Barsy category marked as specials |
 
-Nesting rules, enforced on every write: a `series` never sits under a `many`; an Item never contains an Item; an Option is always a leaf. Items are first-class rather than children of Sections because Barsy lets one article sit in several categories. A placement row (`item_id`, `section_id`, `sort_key`) records each appearance.
+Nesting rules, enforced on every write: a `series` never sits under a `many`; an Item never contains an Item; an Option is always a leaf. Items are first-class rather than children of Sections because Barsy lets one article sit in several categories. A placement row (`item_id`, `section_id`, `sort_key`) records each appearance. An Item a person took out of a menu has no placement there, so a second row, `placement_removals` (`item_id`, `menu_id`), records that they did (Supporting tables).
 
 ### Field definition
 
@@ -204,6 +204,7 @@ The tables `staging` has are listed, with each role's privileges, in `packages/d
 | `barsy_venues` | (integration, `bid`) | The venues of an instance as the till lists them: name, `venue_id` (the one venue of ours it serves; at most one), its catalogue, the price source, and the menu roots the till designates for it, `public_cat_id` and `tree_cat_id` (D88) |
 | `pos_registrations` | venue\_id | *Design only* (POS registration stays out, D41). The Barsy `pos_key` for that venue. Exactly one writer, because re-registering a POS silently deregisters the previous one |
 | `templates`, `nodes`, `placements` | id | The schema tree, nodes (with `parent_id`, `node_type`, `status`) and Item-in-Section placements |
+| `placement_removals` | (item, menu root node) | A person took this Item out of this menu (#824, migration 0102): the removal's provenance, `removed_at`, and `cleared_at` once the Item is placed there again. Written only by `apply()`, in the same change set. While it is open, a POS read does not place the Item in that menu |
 | `menus` | id (the menu's root node id) | One row per menu of a venue: venue, template and version, `name` (the header name; null = the venue's name), `sort_key` and `deleted_at` (the menu bin, D91). Its `settings` (layout and guest switch, D92) moved into the design record and the column was dropped (migration 0052, D129). Several per venue; `venues.live_menu_id` names the live one. A menu's venue, template and root node are pinned once it exists |
 | `source_links` | (integration, external\_type, external\_id) | Internal node id ↔ external id, with state (`active`, `missing`, `deleted`), first and last seen, last hash |
 | `overrides` | id | *Design only.* Explicit replacements of source-owned values: value, the source value at the time (basis), author, reason, state |
@@ -631,7 +632,7 @@ From lowest to highest: schema default → `barsy` → `manual` → `override` �
 | `portion` | barsy | `source_first` | Yes | Override marked stale → review |
 | visibility | both | `all_true` | Builder can hide, never unhide | Barsy hiding wins at once |
 | for sale | both | `all_true` (Barsy venue flag, builder schedule, today's sold-out) | Builder can mark sold out, never back on sale | Barsy taking it off sale wins at once |
-| placement and sort | builder; the section map is generated from the Barsy category tree, then editable per venue | `builder_first` | n/a | New Items go to the end of their section. An Item a person moved to Unsorted stays there on later reads, for as long as the change log keeps the removal (two months, D96) |
+| placement and sort | builder; the section map is generated from the Barsy category tree, then editable per venue | `builder_first` | n/a | New Items go to the end of their section. An Item a person moved to Unsorted stays there on later reads, however long ago it was: the open `placement_removals` row says so, never the change log (erased after two months, D96). Placing the Item in that menu again closes the row; a move leaves none. Items whose Section was deleted have none either, so the next read places them in their Section of the source |
 
 The rule behind the asymmetry: the builder can always make the menu more conservative (hide, sold out) but never less safe than the till. Anything a guest could be charged for or harmed by follows Barsy unless a person explicitly resolves it.
 

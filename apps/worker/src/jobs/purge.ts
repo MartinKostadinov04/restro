@@ -95,6 +95,7 @@ import {
   menus,
   musicSearches,
   nodes,
+  placementRemovals,
   placements,
   places,
   publishPointers,
@@ -122,6 +123,7 @@ import {
   lt,
   lte,
   notExists,
+  or,
   type SQL,
   sql,
 } from 'drizzle-orm'
@@ -183,8 +185,8 @@ async function subtreeOf(tx: PurgeTx, roots: readonly string[]): Promise<string[
 
 /**
  * Erases the nodes `ids` with everything that hangs on them: values, change log, source links,
- * placements, first-published marks, the rows themselves (children and parents in one statement:
- * the parent key is checked at its end).
+ * placements and removals, first-published marks, the rows themselves (children and parents in one
+ * statement: the parent key is checked at its end).
  */
 async function deleteNodes(tx: PurgeTx, ids: readonly string[], counts: Counts): Promise<void> {
   if (ids.length === 0) return
@@ -216,6 +218,15 @@ async function deleteNodes(tx: PurgeTx, ids: readonly string[], counts: Counts):
       .delete(placements)
       .where(inArray(placements.itemId, ids))
       .returning({ id: placements.itemId }),
+  )
+  // What a person took out of a menu goes with the item, and with the menu (its root node).
+  count(
+    counts,
+    'placement_removals',
+    await tx
+      .delete(placementRemovals)
+      .where(or(inArray(placementRemovals.itemId, ids), inArray(placementRemovals.menuId, ids)))
+      .returning({ id: placementRemovals.itemId }),
   )
   count(
     counts,

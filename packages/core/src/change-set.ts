@@ -263,7 +263,8 @@ export const CreateNodeSchema = z
  * new item still reaches every section its source categories map to. It is skipped too when a
  * person took the item out of that menu and nothing placed it there since, so an item moved to
  * Unsorted stays there; items left without a section because theirs was deleted are placed again
- * (#824). Restro remembers a removal for as long as the change log keeps it (two months, D96).
+ * (#824). Restro remembers a removal until the item is placed in that menu again
+ * (`placement_removals`), not only while the change log keeps it (two months, D96).
  */
 export const SetPlacementSchema = z.strictObject({
   op: z.literal('setPlacement'),

@@ -110,6 +110,7 @@ describe('table access list', () => {
       'venues',
       'menus',
       'nodes',
+      'placement_removals',
       'placements',
       'field_values',
       'source_records',

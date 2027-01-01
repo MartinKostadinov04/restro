@@ -339,6 +339,10 @@ async function removeSecondMenu(owner: pg.Pool): Promise<void> {
     'delete from restro.placements where item_id = any($1) or section_id = any($1)',
     [SECOND_NODES],
   )
+  await owner.query(
+    'delete from restro.placement_removals where item_id = any($1) or menu_id = any($1)',
+    [SECOND_NODES],
+  )
   await owner.query('delete from restro.field_values where node_id = any($1)', [SECOND_NODES])
   await owner.query('delete from restro.events where node_id = any($1)', [SECOND_NODES])
   await owner.query('delete from restro.menus where id = $1', [SECOND.menu])

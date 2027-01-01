@@ -17,6 +17,7 @@ import { seedDemoTill } from './seed-demo-till'
 const TABLES = [
   'events',
   'field_values',
+  'placement_removals',
   'placements',
   'source_links',
   'menus',

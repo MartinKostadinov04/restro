@@ -223,6 +223,7 @@ describe.skipIf(!hasDatabase)('createItemAction (as the restro_app role)', () =>
         'integrations',
         'events',
         'field_values',
+        'placement_removals',
         'placements',
         'role_assignments',
         'staff_members',

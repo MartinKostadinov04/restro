@@ -220,6 +220,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       for (const table of [
         'events',
         'field_values',
+        'placement_removals',
         'placements',
         'source_links',
         'menus',
