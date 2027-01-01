@@ -222,6 +222,19 @@ describe.skipIf(!hasDatabase)(
       expect((await nameOf(first))?.en_US).toBe('Choose your bread')
     })
 
+    it('a translation like a POS id stops no publish; the same text elsewhere does', async () => {
+      // The id the POS knows the section by.
+      const id = `pos-${section}`
+      await translate(BREAD, { en_US: id })
+      expect(await publish()).toBe('published')
+      expect((await nameOf(first))?.en_US).toBe(id)
+      await write('manual', [manual(section, 'title', { en_US: id })])
+      await expect(publish()).rejects.toMatchObject({ code: 'unsafe_snapshot' })
+      await write('manual', [manual(section, 'title', { en_US: 'Burgers' })])
+      await translate(BREAD, { en_US: 'Choose your bread' })
+      expect(await publish()).toBe('published')
+    })
+
     it('a heading only an unsorted item has can be translated', async () => {
       expect(await translate('Само несортиран', { en_US: 'Unsorted only' })).toMatchObject({
         ok: true,

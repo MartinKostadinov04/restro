@@ -46,7 +46,12 @@ import { type AssetId, idSchema, type NodeId, newId, type SnapshotId, type Venue
 import { venueLanguages } from '../languages'
 import { isLocale, type Locale, type LocalizedText, LocalizedTextSchema } from '../locales'
 import { CURRENCIES, type Currency } from '../money'
-import { type OptionHeading, posHeadings, withHeadingTranslations } from '../option-headings'
+import {
+  headingFills,
+  type OptionHeading,
+  posHeadings,
+  withHeadingTranslations,
+} from '../option-headings'
 import { compareVisibility } from '../resolve/compare-visibility'
 import { resolve } from '../resolve/resolve'
 import type { IssueCode, ResolvedMenu } from '../resolve/types'
@@ -63,6 +68,8 @@ import {
   assertSnapshotSafe,
   attributeTexts,
   collectForbiddenValues,
+  type HeadingTexts,
+  headingTexts,
   lookPublicStrings,
 } from '../snapshot/leak-guard'
 import { buildLiveOverlay } from '../snapshot/overlay'
@@ -480,6 +487,8 @@ interface Resolution {
   readonly doc: Awaited<ReturnType<typeof readMenuDocument>>
   /** The venue's translations of the headings of options its POS sends (#1447). */
   readonly optionHeadings: readonly OptionHeading[]
+  /** What they fill in the names of the groups of `resolved`. */
+  readonly headingFills: HeadingTexts
   /** Resolved with the venue edition only: what a snapshot is built from. */
   readonly resolved: ResolvedMenu
   /**
@@ -549,25 +558,24 @@ async function resolveForVenue(
   const day = serviceDate(now, venue.timezone, venue.serviceDayEndsAt)
   const nowIso = isoInTimeZone(now, venue.timezone)
 
-  const resolveWith = (edition: readonly string[], document: MenuDocument = doc) =>
-    withHeadingTranslations(
-      resolve(template, document, {
-        venueScope: `venue:${venueId}`,
-        edition,
-        locales,
-        now: nowIso,
-      }),
-      posHeadings(document),
-      optionHeadings,
+  const plain = (edition: readonly string[], document: MenuDocument = doc) =>
+    resolve(template, document, {
+      venueScope: `venue:${venueId}`,
+      edition,
       locales,
-    )
+      now: nowIso,
+    })
+  const translated = (menu: ResolvedMenu, document: MenuDocument = doc) =>
+    withHeadingTranslations(menu, posHeadings(document), optionHeadings, locales)
+  const untranslated = plain(snapshotEditions(venueId))
   return {
     template,
     doc,
     optionHeadings,
-    resolved: resolveWith(snapshotEditions(venueId)),
-    resolveTonight: () => resolveWith(liveEditions(venueId, day)),
-    resolveDocument: (document) => resolveWith(snapshotEditions(venueId), document),
+    headingFills: headingFills(untranslated, posHeadings(doc), optionHeadings, locales),
+    resolved: translated(untranslated),
+    resolveTonight: () => translated(plain(liveEditions(venueId, day))),
+    resolveDocument: (document) => translated(plain(snapshotEditions(venueId), document), document),
     defaultLocale,
     locales,
     currency,
@@ -627,6 +635,7 @@ async function prepareSnapshot(
     template,
     doc,
     optionHeadings,
+    headingFills: fills,
     resolved,
     resolveTonight,
     resolveDocument,
@@ -748,6 +757,7 @@ async function prepareSnapshot(
     snapshot = assertSnapshotSafe(built, forbidden, {
       exempt: [['menu', 'title']],
       attributes: attributeTexts({ template, doc, backendOnly }),
+      headings: headingTexts(fills, backendOnly),
     })
   } catch (error) {
     if (!(error instanceof SnapshotError)) throw error

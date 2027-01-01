@@ -81,9 +81,34 @@ export function posHeadings(
 }
 
 /**
- * The menu with the venue's translations in the names of the groups: each language of `locales` a
- * group's own name has no text in takes the translation of its heading. Everything else, the
- * warnings included, stays as it was resolved.
+ * What the venue's translations add to the names of the groups: for each language of `locales` a
+ * group's own name has no text in, the translation of its heading. `resolved` is the menu without
+ * them.
+ */
+export function headingFills(
+  resolved: Pick<ResolvedMenu, 'modifierGroups'>,
+  headings: ReadonlyMap<NodeId, PosHeading>,
+  translations: readonly OptionHeading[],
+  locales: readonly Locale[],
+): ReadonlyMap<NodeId, LocalizedText> {
+  const labels = new Map(translations.map(({ words, label }) => [words, label]))
+  const fills = new Map<NodeId, LocalizedText>()
+  for (const group of Object.values(resolved.modifierGroups)) {
+    const label = labels.get(headings.get(group.id)?.words ?? '')
+    const name = group.fields.name
+    if (label === undefined || name === undefined) continue
+    const filled = locales.filter(
+      (locale) => !hasTextIn(name.value, locale) && hasTextIn(label, locale),
+    )
+    if (filled.length === 0) continue
+    fills.set(group.id, Object.fromEntries(filled.map((locale) => [locale, label[locale]])))
+  }
+  return fills
+}
+
+/**
+ * The menu with the venue's translations in the names of the groups (`headingFills`). Everything
+ * else, the warnings included, stays as it was resolved.
  */
 export function withHeadingTranslations(
   resolved: ResolvedMenu,
@@ -91,22 +116,15 @@ export function withHeadingTranslations(
   translations: readonly OptionHeading[],
   locales: readonly Locale[],
 ): ResolvedMenu {
-  const labels = new Map(translations.map(({ words, label }) => [words, label]))
+  const fills = headingFills(resolved, headings, translations, locales)
   const named = (group: ResolvedModifierGroup): ResolvedModifierGroup => {
-    const label = labels.get(headings.get(group.id)?.words ?? '')
+    const fill = fills.get(group.id)
     const name = group.fields.name
-    if (label === undefined || name === undefined) return group
-    const filled = locales.filter(
-      (locale) => !hasTextIn(name.value, locale) && hasTextIn(label, locale),
-    )
-    if (filled.length === 0) return group
-    const value = {
-      ...(name.value as LocalizedText | null),
-      ...Object.fromEntries(filled.map((locale) => [locale, label[locale]])),
-    }
+    if (fill === undefined || name === undefined) return group
+    const value = { ...(name.value as LocalizedText | null), ...fill }
     return { ...group, fields: { ...group.fields, name: { ...name, value } } }
   }
-  if (labels.size === 0 || headings.size === 0) return resolved
+  if (fills.size === 0) return resolved
   return {
     ...resolved,
     modifierGroups: Object.fromEntries(
