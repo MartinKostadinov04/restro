@@ -723,7 +723,7 @@ export async function seedDemoClub(
   })
 
   // The snapshot and its files, as the publish job writes them.
-  await publishMenu(pool, tenantId, {
+  await publishMenu(pool, seedAuthority(tenantId, 'publish'), {
     menuId: menu.id,
     venueId,
     reason: 'manual',

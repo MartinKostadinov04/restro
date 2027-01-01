@@ -691,7 +691,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     const publish = (minutes: number) =>
       publishMenu(
         app,
-        tenant,
+        seedAuthority(tenant, 'publish'),
         { menuId: menu.id, venueId, reason: 'manual', actor: 'user:us_test' },
         { now: new Date(Date.parse('2026-10-09T18:00:00Z') + minutes * 60_000) },
       )
@@ -722,7 +722,11 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     })
 
     it('leaves an archived tag out of the next snapshot, and its id off the items; old snapshots keep it', async () => {
-      const before = await loadCurrentSnapshot(app, tenant, { menuId: menu.id, venueId })
+      const before = await loadCurrentSnapshot(
+        app,
+        seedCan('publish.see', tenant, venueId),
+        menu.id,
+      )
       await applyEntry.archiveTag(app, seedAuthority(tenant), { venueId, id: ids.vegan })
       const result = await publish(10)
       expect(result.status).toBe('published')
@@ -731,9 +735,9 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
       expect(body?.items[items[0]]?.tags).toEqual([ids.signature])
       // The earlier snapshot is immutable: it still names the tag.
       expect(Object.keys(before?.body?.tags ?? {})).toContain(ids.vegan)
-      expect((await loadCurrentSnapshot(app, tenant, { menuId: menu.id, venueId }))?.id).toBe(
-        result.snapshot.id,
-      )
+      expect(
+        (await loadCurrentSnapshot(app, seedCan('publish.see', tenant, venueId), menu.id))?.id,
+      ).toBe(result.snapshot.id)
     })
 
     it('a tag change alone makes a new version, and restoring brings the tag back', async () => {

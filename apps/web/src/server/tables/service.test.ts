@@ -272,7 +272,7 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
     await fill(cocktails, 'Cocktails')
     await fill(brunch, 'Brunch')
     for (const menuId of [liveMenu, cocktails]) {
-      await publishMenu(app, tenant, {
+      await publishMenu(app, seedAuthority(tenant, 'publish'), {
         menuId,
         venueId: hand.id,
         reason: 'manual',

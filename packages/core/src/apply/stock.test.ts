@@ -196,7 +196,7 @@ describe.skipIf(!hasDatabase)('stock from the POS (as the restro_app role)', () 
     }
     const published = await publishMenu(
       app,
-      tenant,
+      seedAuthority(tenant, 'publish'),
       { menuId: menu.id, venueId, reason: 'manual', actor: manager },
       { now: night },
     )

@@ -119,7 +119,7 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
     minutes += 10
     const result = await publishMenu(
       app,
-      tenant,
+      seedAuthority(tenant, 'publish'),
       { menuId: menu.id, venueId, reason: 'manual', actor: 'user:us_test' },
       { now: new Date(Date.parse('2026-11-01T18:00:00Z') + minutes * 60_000) },
     )

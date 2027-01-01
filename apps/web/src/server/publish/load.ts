@@ -1,6 +1,9 @@
 // Everything the Publish tab shows, read in one go (brief S3-05). Reads only: the writes are the
 // actions in actions.ts / service.ts, and the publisher is the worker's job. Every query runs in
-// `withTenant`, so row-level security keeps it to the signed-in organisation.
+// `withTenant`, so row-level security keeps it to the signed-in organisation. What a menu's
+// publishing says takes the proof that the person may see it (access.ts), and the venue is the
+// proof's own. What an action looks up to find the menu it acts on, and the venue's Automation
+// settings, take none here: the write behind them asks.
 //
 //   live       the snapshot the pointer names (its number, who and when), or null before the first publish
 //   draft      the document resolved and built exactly as a publish would (`loadDraft`), compared with
@@ -15,6 +18,7 @@
 // summary.ts; the Automation settings (D96) are read here too (`readAutomation`).
 import { readVenueIndex } from '@restro/assets'
 import {
+  type Can,
   diffSnapshots,
   JOB_NAMES,
   type MenuSnapshot,
@@ -28,11 +32,15 @@ import {
 } from '@restro/core'
 import {
   type Draft,
+  type DraftProof,
   listMenusForPublishing,
   listSnapshots,
   loadCurrentSnapshot,
   loadDraft,
   PublishError,
+  type PublishStateProof,
+  placeOf,
+  placeOfPublishing,
 } from '@restro/core/apply'
 import {
   authMember,
@@ -81,7 +89,7 @@ const MAX_HELD_NAMES = 100
 /** Who is asking, for which venue. `canPublish` comes from the organisation role. */
 export interface ViewScope {
   readonly pool: DbPool
-  readonly tenantId: string
+  readonly can: Can<'publish.see'>
   readonly venue: {
     readonly id: string
     readonly slug: string
@@ -169,7 +177,7 @@ async function resolveNames(
   const ids = userIdsOf(actors)
   if (ids.length === 0) return new Map()
   try {
-    return await (deps.personNames ?? authPersonNames)(scope.tenantId, ids)
+    return await (deps.personNames ?? authPersonNames)(scope.can.tenantId, ids)
   } catch {
     // A name is a nicety: the tab then says "a team member".
     return new Map()
@@ -276,15 +284,15 @@ export type DraftOutcome =
 /** The menu's draft as a publish would build it now, or why it cannot be built. */
 export async function buildDraft(
   pool: DbPool,
-  tenantId: string,
-  target: { readonly menuId: NodeId; readonly venueId: string },
+  can: DraftProof,
+  menuId: NodeId,
   deps: ViewDeps,
 ): Promise<DraftOutcome> {
   try {
     const draft = await loadDraft(
       pool,
-      tenantId,
-      target,
+      can,
+      menuId,
       deps.now === undefined ? {} : { now: deps.now },
     )
     return { kind: 'built', draft }
@@ -309,17 +317,18 @@ const { body: _body, ...WITHOUT_BODY } = getTableColumns(snapshots)
 /** The snapshots V11 is holding for a person, newest first. */
 export async function loadHeldRows(
   pool: DbPool,
-  tenantId: string,
-  target: { readonly menuId: string; readonly venueId: string },
+  can: PublishStateProof,
+  menuId: string,
 ): Promise<Omit<SnapshotRow, 'body'>[]> {
+  const { tenantId, venueId } = placeOfPublishing(can)
   return withTenant(pool, tenantId, (tx) =>
     tx
       .select(WITHOUT_BODY)
       .from(snapshots)
       .where(
         and(
-          eq(snapshots.menuId, target.menuId),
-          eq(snapshots.venueId, target.venueId),
+          eq(snapshots.menuId, menuId),
+          eq(snapshots.venueId, venueId),
           eq(snapshots.status, 'held'),
         ),
       )
@@ -382,9 +391,9 @@ export async function loadHistoryPage(
   options: { readonly beforeVersion?: number } = {},
   deps: ViewDeps = {},
 ): Promise<HistoryPage> {
-  const target = { menuId, venueId: scope.venue.id }
-  const page = await listSnapshots(scope.pool, scope.tenantId, {
-    ...target,
+  const { tenantId, venueId } = placeOf(scope.can, 'publish.see')
+  const page = await listSnapshots(scope.pool, scope.can, {
+    menuId,
     limit: HISTORY_PAGE_SIZE,
     ...(options.beforeVersion === undefined ? {} : { beforeVersion: options.beforeVersion }),
   })
@@ -398,14 +407,14 @@ export async function loadHistoryPage(
   const [earlier] =
     oldest === undefined
       ? []
-      : await withTenant(scope.pool, scope.tenantId, (tx) =>
+      : await withTenant(scope.pool, tenantId, (tx) =>
           tx
             .select({ id: snapshots.id, restores: snapshots.restoresSnapshotId })
             .from(snapshots)
             .where(
               and(
                 eq(snapshots.menuId, menuId),
-                eq(snapshots.venueId, scope.venue.id),
+                eq(snapshots.venueId, venueId),
                 eq(snapshots.status, 'published'),
                 lt(snapshots.version, oldest.version),
               ),
@@ -432,7 +441,7 @@ export async function loadHistoryPage(
   ]
   const bodies = new Map<string, MenuSnapshot>()
   if (bodyIds.length > 0) {
-    const rows = await withTenant(scope.pool, scope.tenantId, (tx) =>
+    const rows = await withTenant(scope.pool, tenantId, (tx) =>
       tx
         .select({ id: snapshots.id, body: snapshots.body })
         .from(snapshots)
@@ -455,7 +464,7 @@ export async function loadHistoryPage(
   ]
   const restoredVersions = new Map<string, number>()
   if (restoredIds.length > 0) {
-    const rows = await withTenant(scope.pool, scope.tenantId, (tx) =>
+    const rows = await withTenant(scope.pool, tenantId, (tx) =>
       tx
         .select({ id: snapshots.id, version: snapshots.version })
         .from(snapshots)
@@ -606,7 +615,12 @@ function pgCode(error: unknown): string | undefined {
  * A job table that is not there (the worker has never started against this database) means nothing
  * is waiting.
  */
-export async function readBusy(pool: DbPool, tenantId: string, menuId: string): Promise<BusyView> {
+export async function readBusy(
+  pool: DbPool,
+  can: PublishStateProof,
+  menuId: string,
+): Promise<BusyView> {
+  const { tenantId, venueId } = placeOfPublishing(can)
   try {
     const result = await withTenant(pool, tenantId, (tx) =>
       tx.execute(
@@ -614,6 +628,7 @@ export async function readBusy(pool: DbPool, tenantId: string, menuId: string): 
             where name in (${JOB_NAMES.publishMenu}, ${JOB_NAMES.publishFiles})
               and state::text in ('created', 'retry', 'active')
               and data ->> 'tenantId' = ${tenantId}
+              and data ->> 'venueId' = ${venueId}
               and data ->> 'menuId' = ${menuId}
             limit 20`,
       ),
@@ -632,7 +647,8 @@ export async function readBusy(pool: DbPool, tenantId: string, menuId: string): 
 }
 
 /** The latest `publish_menu` run of the organisation (runs carry no venue: one venue per tenant for now). */
-export async function readLastRun(pool: DbPool, tenantId: string) {
+export async function readLastRun(pool: DbPool, can: PublishStateProof) {
+  const { tenantId } = placeOfPublishing(can)
   const [row] = await withTenant(pool, tenantId, (tx) =>
     tx
       .select()
@@ -652,15 +668,16 @@ export async function liveViewOf(
   menuId: NodeId,
   current: NonNullable<Awaited<ReturnType<typeof loadCurrentSnapshot>>>,
 ): Promise<LiveView> {
+  const { tenantId, venueId } = placeOf(scope.can, 'publish.see')
   // Someone returned to this version later: the newest return row that names it.
-  const [returned] = await withTenant(scope.pool, scope.tenantId, (tx) =>
+  const [returned] = await withTenant(scope.pool, tenantId, (tx) =>
     tx
       .select({ actor: snapshots.actor, at: snapshots.publishedAt, createdAt: snapshots.createdAt })
       .from(snapshots)
       .where(
         and(
           eq(snapshots.menuId, menuId),
-          eq(snapshots.venueId, scope.venue.id),
+          eq(snapshots.venueId, venueId),
           eq(snapshots.restoresSnapshotId, current.id),
         ),
       )
@@ -697,8 +714,9 @@ export async function loadPublishView(
   deps: ViewDeps = {},
   options: ViewOptions = {},
 ): Promise<PublishView> {
+  const { tenantId, venueId } = placeOf(scope.can, 'publish.see')
   const base = {
-    venueId: scope.venue.id,
+    venueId,
     venueSlug: scope.venue.slug,
     venuePublicId: scope.venue.publicId,
     timeZone: scope.venue.timezone,
@@ -706,8 +724,8 @@ export async function loadPublishView(
   }
   const menuId =
     options.menuId === undefined
-      ? await menuOfVenue(scope.pool, scope.tenantId, scope.venue.id)
-      : await menuOfVenueById(scope.pool, scope.tenantId, scope.venue.id, options.menuId)
+      ? await menuOfVenue(scope.pool, tenantId, venueId)
+      : await menuOfVenueById(scope.pool, tenantId, venueId, options.menuId)
   if (menuId === null) {
     return {
       ...base,
@@ -722,16 +740,15 @@ export async function loadPublishView(
       lastRun: null,
     }
   }
-  const target = { menuId, venueId: scope.venue.id }
-  const current = await loadCurrentSnapshot(scope.pool, scope.tenantId, target)
+  const current = await loadCurrentSnapshot(scope.pool, scope.can, menuId)
   const [outcome, heldRows, history, paused, busy, lastRun, live, addressServed] =
     await Promise.all([
-      buildDraft(scope.pool, scope.tenantId, target, deps),
-      loadHeldRows(scope.pool, scope.tenantId, target),
+      buildDraft(scope.pool, scope.can, menuId, deps),
+      loadHeldRows(scope.pool, scope.can, menuId),
       loadHistoryPage(scope, menuId, {}, deps),
-      readPaused(scope.pool, scope.tenantId, scope.venue.id),
-      readBusy(scope.pool, scope.tenantId, menuId),
-      readLastRun(scope.pool, scope.tenantId),
+      readPaused(scope.pool, tenantId, venueId),
+      readBusy(scope.pool, scope.can, menuId),
+      readLastRun(scope.pool, scope.can),
       current === null ? Promise.resolve(null) : liveViewOf(scope, deps, menuId, current),
       // Nothing published, nothing to serve.
       current === null
@@ -781,13 +798,12 @@ export async function loadVersioningView(
   scope: ViewScope & { readonly venueName: string },
   deps: ViewDeps = {},
 ): Promise<VersioningView> {
-  const menus = await listMenusForPublishing(scope.pool, scope.tenantId, scope.venue.id)
+  const menus = await listMenusForPublishing(scope.pool, scope.can)
   const now = deps.now ?? new Date()
   const entries = await Promise.all(
     menus.map(async (menu) => {
-      const target = { menuId: menu.id, venueId: scope.venue.id }
       const [current, history] = await Promise.all([
-        loadCurrentSnapshot(scope.pool, scope.tenantId, target),
+        loadCurrentSnapshot(scope.pool, scope.can, menu.id),
         loadHistoryPage(scope, menu.id, {}, deps),
       ])
       const liveVersion = current === null ? null : await liveViewOf(scope, deps, menu.id, current)
@@ -801,7 +817,7 @@ export async function loadVersioningView(
     }),
   )
   return {
-    venueId: scope.venue.id,
+    venueId: placeOfPublishing(scope.can).venueId,
     canPublish: scope.canPublish,
     timeZone: scope.venue.timezone,
     menus: entries,

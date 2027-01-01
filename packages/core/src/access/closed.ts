@@ -58,10 +58,19 @@ export type Who =
  * - `stock`: the POS's stock marks, set and lapsed.
  * - `floor`: the floor read from the POS: its places, bars and what was read of each table.
  * - `upkeep`: Restro's own housekeeping of what is stored, such as sealing old table codes.
+ * - `publish`: the queued publish of one menu. Whoever tapped it was asked when it was queued; an
+ *   automatic one is Restro's own.
  * - `seed`: seed and demo scripts and tests, never the app or the worker
  *   (`seed-authority-only-from-tests-and-seeds`).
  */
-export type SystemReason = 'sync' | 'catalogue_upload' | 'stock' | 'floor' | 'upkeep' | 'seed'
+export type SystemReason =
+  | 'sync'
+  | 'catalogue_upload'
+  | 'stock'
+  | 'floor'
+  | 'upkeep'
+  | 'publish'
+  | 'seed'
 
 /** One role a person has, and where. */
 export type HeldRole =
@@ -375,14 +384,14 @@ export function makeNoAccess(tenantId: string): Access {
 
 /**
  * What an authority may be used for. `edit` asks the permission of each change; the others are the
- * bulk writers, each with a permission of its own, and core limits what each may write. The last two
+ * bulk writers, each with a permission of its own, and core limits what each may write. The last three
  * are Restro's own jobs, named as their reasons are: no person has one, and only the writers of that
  * job take it.
  */
 export type Purpose = 'edit' | 'fill' | 'fill_undo' | 'copy' | JobPurpose
 
 /** The purposes only a job has. */
-export type JobPurpose = Extract<SystemReason, 'floor' | 'upkeep'>
+export type JobPurpose = Extract<SystemReason, 'floor' | 'upkeep' | 'publish'>
 
 /** What a change set says about itself. */
 export interface Stated {

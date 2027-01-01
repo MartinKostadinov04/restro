@@ -13,6 +13,10 @@ import { VenueWarnings } from './venue-warnings'
 
 const summary = vi.hoisted(() => ({ venuePublishState: vi.fn() }))
 vi.mock('@/server/publish/summary', () => summary)
+const proof = vi.hoisted(() => ({ of: vi.fn() }))
+vi.mock('@/server/publish/access', () => ({
+  publishStateToShow: async (venueId: string) => proof.of(venueId),
+}))
 const actions = vi.hoisted(() => ({
   approveHeldAction: vi.fn(),
   rejectHeldAction: vi.fn(),
@@ -32,6 +36,7 @@ vi.mock('next-intl/server', async () => {
 
 beforeEach(() => {
   summary.venuePublishState.mockReset()
+  proof.of.mockReset().mockImplementation((venueId: string) => ({ proofFor: venueId }))
   for (const action of Object.values(actions)) {
     action.mockReset()
     action.mockResolvedValue({ ok: true, queued: false })
@@ -62,7 +67,7 @@ async function render(state: Partial<VenuePublishState>, canPublish = true) {
     lastRun: null,
     ...state,
   })
-  const ui = await VenueWarnings({ tenantId: 'tn_demo', venueId: VENUE_ID, canPublish })
+  const ui = await VenueWarnings({ venueId: VENUE_ID, canPublish })
   renderWithIntl(
     <PublisherProvider venueId={VENUE_ID} state={{ lastRun: null, busy: null }}>
       {ui}
@@ -74,7 +79,7 @@ describe('the warnings under the venue header', () => {
   it('shows nothing when nothing needs action', async () => {
     await render({})
     expect(screen.queryByTestId('venue-warnings')).toBeNull()
-    expect(summary.venuePublishState).toHaveBeenCalledWith('tn_demo', VENUE_ID)
+    expect(summary.venuePublishState).toHaveBeenCalledWith({ proofFor: VENUE_ID })
   })
 
   it('shows a held publish with Approve and Reject, naming the menu when there are several', async () => {

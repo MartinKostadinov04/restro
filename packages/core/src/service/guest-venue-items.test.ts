@@ -202,7 +202,7 @@ describe.skipIf(!hasDatabase)('the order takes only the items of its venue (#134
   })
 
   it('takes the venue’s item on the menu, off it, hidden and sold out: Send checks those', async () => {
-    await publishMenu(world.app, world.tenantId, {
+    await publishMenu(world.app, seedAuthority(world.tenantId, 'publish'), {
       menuId,
       venueId: world.venueId,
       reason: 'manual',

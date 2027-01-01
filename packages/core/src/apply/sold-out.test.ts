@@ -9,7 +9,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import * as fc from 'fast-check'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { tillVenueLinks } from '../connectors/till-venues'
@@ -126,7 +126,7 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
   const publishAt = (now: Date) =>
     publishMenu(
       app,
-      tenant,
+      seedAuthority(tenant, 'publish'),
       { menuId: menu.id, venueId, reason: 'manual', actor: manager },
       { now },
     )
@@ -281,7 +281,11 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
       const again = await publishAt(night)
       expect(again.status).toBe('unchanged')
       expect(again.snapshot.id).toBe(first.snapshot.id)
-      const current = await loadCurrentSnapshot(app, tenant, scope())
+      const current = await loadCurrentSnapshot(
+        app,
+        seedCan('publish.see', tenant, scope().venueId),
+        scope().menuId,
+      )
       expect(current?.hash).toBe(first.snapshot.hash)
       // The snapshot never holds the mark: the item is still available there.
       expect(current?.body?.items[handMade[1]]?.availability.state).toBe('available')
@@ -290,7 +294,11 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
     })
 
     it("keeps barsy's own off-sale flag in the snapshot, as before", async () => {
-      const current = await loadCurrentSnapshot(app, tenant, scope())
+      const current = await loadCurrentSnapshot(
+        app,
+        seedCan('publish.see', tenant, scope().venueId),
+        scope().menuId,
+      )
       expect(current?.body?.items[barsyOff]).toMatchObject({
         availability: { state: 'sold_out' },
         orderable: false,
@@ -304,7 +312,12 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
 
     it("shows the mark in a draft's overlay and not in its snapshot", async () => {
       await mark([handMade[2]], true, night)
-      const draft = await loadDraft(app, tenant, scope(), { now: night })
+      const draft = await loadDraft(
+        app,
+        seedCan('publish.see', tenant, scope().venueId),
+        scope().menuId,
+        { now: night },
+      )
       expect(draft.overlay.items[handMade[2]]).toEqual({ sold_out: true })
       expect(draft.snapshot.items[handMade[2]]?.availability.state).toBe('available')
       expect(draft.snapshot.snapshot.edition).toEqual(['master', `venue:${venueId}`])
@@ -327,7 +340,11 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
     })
 
     it('gives the same snapshot content at 23:00 and at 08:00', async () => {
-      const before = await loadCurrentSnapshot(app, tenant, scope())
+      const before = await loadCurrentSnapshot(
+        app,
+        seedCan('publish.see', tenant, scope().venueId),
+        scope().menuId,
+      )
       const after = await publishAt(morning)
       expect(after.status).toBe('unchanged')
       expect(after.snapshot.hash).toBe(before?.hash)
@@ -397,7 +414,13 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
       await mark([barsyOff], false, night)
       expect((await overlayAt(night))?.items[barsyOff]).toEqual({ sold_out: true })
       expect(
-        (await loadCurrentSnapshot(app, tenant, scope()))?.body?.items[barsyOff],
+        (
+          await loadCurrentSnapshot(
+            app,
+            seedCan('publish.see', tenant, scope().venueId),
+            scope().menuId,
+          )
+        )?.body?.items[barsyOff],
       ).toMatchObject({
         availability: { state: 'sold_out' },
         orderable: false,
@@ -412,7 +435,11 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
     // runs apart. After every step, an item barsy has off sale is in the overlay, an item that is
     // marked tonight is too, and no other item is; the snapshot never changes.
     it('holds for any sequence of marks and unmarks by managers', async () => {
-      const before = await loadCurrentSnapshot(app, tenant, scope())
+      const before = await loadCurrentSnapshot(
+        app,
+        seedCan('publish.see', tenant, scope().venueId),
+        scope().menuId,
+      )
       const step = fc.record({
         item: fc.integer({ min: 0, max: ALL.length - 1 }),
         soldOut: fc.boolean(),
@@ -435,7 +462,11 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
         }),
         { numRuns: 12 },
       )
-      const after = await loadCurrentSnapshot(app, tenant, scope())
+      const after = await loadCurrentSnapshot(
+        app,
+        seedCan('publish.see', tenant, scope().venueId),
+        scope().menuId,
+      )
       expect(after?.id).toBe(before?.id)
       expect(after?.body?.items[barsyOff]?.availability.state).toBe('sold_out')
     }, 120_000)

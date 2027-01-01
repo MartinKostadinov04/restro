@@ -410,7 +410,7 @@ async function secondMenu(): Promise<void> {
   if (result.rejected.length > 0) {
     throw new Error(`the second menu was rejected: ${JSON.stringify(result.rejected)}`)
   }
-  await publishMenu(getPool(), tenantId, {
+  await publishMenu(getPool(), seedAuthority(tenantId, 'publish'), {
     menuId: SECOND.menu,
     venueId,
     reason: 'manual',

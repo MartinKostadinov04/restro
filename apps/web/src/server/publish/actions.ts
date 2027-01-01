@@ -9,15 +9,18 @@ import { AFTER_SYNC_MODES, idSchema, VenueSyncSettingsSchema } from '@restro/cor
 import { z } from 'zod'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
+import { menuReadsOf } from '../composer/access'
 import { getPool } from '../db'
-import { enqueueJob } from '../jobs'
+import { enqueueJob, enqueueJobIn } from '../jobs'
 import { logError } from '../log'
+import { placeAuthorityOf, type SignInAt } from '../menu-authority'
 import { personRecord } from '../restro-record'
 import { canPublishMenu } from '../roles'
 import { requireTenant } from '../session'
 import { onSharedDevice } from '../staff/shared-device'
 import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
 import { getVenue } from '../venues'
+import { publishReadsOf } from './access'
 import {
   approveHeld,
   type PreviewResult,
@@ -39,14 +42,14 @@ type ScopeError = 'invalid' | 'not_found' | 'failed' | 'not_allowed'
 /** Runs one function for a venue of the signed-in person's organisation. */
 async function withScope<T>(
   venue: unknown,
-  run: (scope: PublishScope, services: PublishServices) => Promise<T>,
+  run: (scope: PublishScope, services: PublishServices, signIn: SignInAt) => Promise<T>,
   onError: (error: ScopeError) => T,
 ): Promise<T> {
   const parsed = venueIdSchema.safeParse(venue)
   if (!parsed.success) return onError('invalid')
   try {
     const tenant = await requireTenant()
-    const { organization, user, sessionId } = tenant
+    const { organization, user, sessionId, signedInAt, facts } = tenant
     const found = await getVenue(organization.id, parsed.data)
     if (!found) return onError('not_found')
     // A shared tablet neither publishes nor previews drafts (D122 §7, RR-83), whoever's account it
@@ -58,14 +61,22 @@ async function withScope<T>(
     // neither previews a draft nor reaches a publish.
     const person = venuePersonOf(tenant)
     if (!(await mayOpenVenueScreen(person, found.id, 'studio'))) return onError('not_allowed')
+    const signIn: SignInAt = {
+      tenantId: organization.id,
+      userId: user.id,
+      sessionId,
+      facts,
+      venueId: parsed.data,
+    }
     const scope: PublishScope = {
       pool: getPool(),
       tenantId: organization.id,
       venueId: parsed.data,
-      ...(await personRecord({ tenantId: organization.id, userId: user.id, sessionId })),
+      ...(await personRecord(signIn)),
       canPublish: canPublishMenu(organization.role),
+      authority: await placeAuthorityOf({ ...signIn, signedInAt }),
     }
-    return await run(scope, { enqueue: enqueueJob })
+    return await run(scope, { enqueue: enqueueJob, enqueueIn: enqueueJobIn }, signIn)
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error
@@ -80,13 +91,17 @@ async function withScope<T>(
  */
 async function perform(
   venue: unknown,
-  run: (scope: PublishScope, services: PublishServices) => Promise<PublishActionResult>,
+  run: (
+    scope: PublishScope,
+    services: PublishServices,
+    signIn: SignInAt,
+  ) => Promise<PublishActionResult>,
 ): Promise<PublishActionResult> {
   const result = await withScope(
     venue,
-    (scope, services) =>
+    (scope, services, signIn) =>
       scope.canPublish
-        ? run(scope, services)
+        ? run(scope, services, signIn)
         : Promise.resolve<PublishActionResult>({ ok: false, error: 'not_allowed' }),
     (error): PublishActionResult => ({ ok: false, error }),
   )
@@ -120,7 +135,11 @@ export async function rejectHeldAction(
   venueId: string,
   snapshotId: string,
 ): Promise<PublishActionResult> {
-  return perform(venueId, (scope) => rejectHeldPublish(scope, snapshotId))
+  return perform(venueId, async (scope, _services, signIn) => {
+    const { state } = await publishReadsOf(signIn)
+    if (state === null) return { ok: false, error: 'not_allowed' }
+    return rejectHeldPublish(scope, state, snapshotId)
+  })
 }
 
 /** Moves this venue's menu back to an earlier published snapshot (owner or admin). */
@@ -161,7 +180,10 @@ export async function previewDraftAction(venueId: string, menuId?: string): Prom
   if (menuId !== undefined && typeof menuId !== 'string') return { ok: false, error: 'failed' }
   return withScope(
     venueId,
-    (scope) => previewDraft(scope, menuId),
+    async (scope, _services, signIn): Promise<PreviewResult> => {
+      const { see } = await menuReadsOf(signIn)
+      return see === null ? { ok: false, error: 'failed' } : previewDraft(scope, see, menuId)
+    },
     (): PreviewResult => ({
       ok: false,
       error: 'failed',

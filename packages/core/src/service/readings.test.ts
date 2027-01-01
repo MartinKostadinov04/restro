@@ -12,7 +12,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { withTenantWrite } from '@restro/db/write'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import { apply } from '../apply/apply'
 import { provisionMenu } from '../apply/provision'
@@ -411,7 +411,7 @@ describe.skipIf(!hasDatabase)('names on the table bill come from the published m
       ]),
     )
   const publish = async () => {
-    const published = await publishMenu(world.app, world.tenantId, {
+    const published = await publishMenu(world.app, seedAuthority(world.tenantId, 'publish'), {
       menuId,
       venueId: world.venueId,
       reason: 'manual',
@@ -553,10 +553,11 @@ describe.skipIf(!hasDatabase)('names on the table bill come from the published m
   const names = async (tableId: string) =>
     (await state(tableId)).bill?.bills[0]?.lines.map((line) => line.name)
   const publishedName = async (id: string) => {
-    const snapshot = await loadCurrentSnapshot(world.app, world.tenantId, {
+    const snapshot = await loadCurrentSnapshot(
+      world.app,
+      seedCan('publish.see', world.tenantId, world.venueId),
       menuId,
-      venueId: world.venueId,
-    })
+    )
     return snapshot?.body?.items[id]?.name
   }
 

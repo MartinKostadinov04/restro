@@ -42,7 +42,9 @@
   "pnpm": {
     "overrides": {
       "undici": "8.12.2",
-      "vaul>@radix-ui/react-dialog": "1.1.23"
+      "vaul>@radix-ui/react-dialog": "1.1.23",
+      "@esbuild-kit/core-utils>esbuild": "0.25.12",
+      "tsup>esbuild": "0.28.2"
     }
   }
 }

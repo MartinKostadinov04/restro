@@ -16,7 +16,7 @@ import {
   renameMenu,
   setMenuRoute,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -78,7 +78,12 @@ describe.skipIf(!hasDatabase)('loadPublishSummary (as the restro_app role)', () 
     expect((await apply(app, tenant, changeSet, seedAuthority(tenant))).rejected).toEqual([])
   }
   const publish = (menuId: NodeId) =>
-    publishMenu(app, tenant, { menuId, venueId, reason: 'manual', actor: 'user:us_s4' })
+    publishMenu(app, seedAuthority(tenant, 'publish'), {
+      menuId,
+      venueId,
+      reason: 'manual',
+      actor: 'user:us_s4',
+    })
   const served = { addressServed: async () => true }
 
   beforeAll(async () => {
@@ -140,7 +145,7 @@ describe.skipIf(!hasDatabase)('loadPublishSummary (as the restro_app role)', () 
   })
 
   it('lists every menu in order with its name, areas and changes; a blocked one says why', async () => {
-    const summary = await loadPublishSummary(app, tenant, venueId, served)
+    const summary = await loadPublishSummary(app, seedCan('publish.see', tenant, venueId), served)
     expect(summary).toEqual({
       canPublish: true,
       addressServed: true,
@@ -179,13 +184,13 @@ describe.skipIf(!hasDatabase)('loadPublishSummary (as the restro_app role)', () 
 
   it('follows a publish per menu, and a header name', async () => {
     await publish(main)
-    const published = await loadPublishSummary(app, tenant, venueId, served)
+    const published = await loadPublishSummary(app, seedCan('publish.see', tenant, venueId), served)
     expect(published.menus[0]).toMatchObject({ changes: 0, identical: true })
     // The header name is the guest heading (D92): a rename is a change waiting.
     expect(
       (await renameMenu(app, seedAuthority(tenant), { venueId, menuId: main, name: 'Main' })).ok,
     ).toBe(true)
-    const summary = await loadPublishSummary(app, tenant, venueId, served)
+    const summary = await loadPublishSummary(app, seedCan('publish.see', tenant, venueId), served)
     expect(summary.menus[0]).toMatchObject({ name: 'Main', changes: 1, identical: false })
     expect(summary.menus[1]).toMatchObject({ changes: 1, identical: false })
     // The brunch menu still has something to publish.
@@ -195,7 +200,7 @@ describe.skipIf(!hasDatabase)('loadPublishSummary (as the restro_app role)', () 
   it('has nothing to publish once every menu that can be published is', async () => {
     await publish(main)
     await publish(brunch)
-    const summary = await loadPublishSummary(app, tenant, venueId, served)
+    const summary = await loadPublishSummary(app, seedCan('publish.see', tenant, venueId), served)
     expect(summary.menus.map((menu) => [menu.changes, menu.identical, menu.blocked])).toEqual([
       [0, true, null],
       [0, true, null],
@@ -205,14 +210,14 @@ describe.skipIf(!hasDatabase)('loadPublishSummary (as the restro_app role)', () 
   })
 
   it('a switched-off address makes the live menu publishable again (D86)', async () => {
-    const summary = await loadPublishSummary(app, tenant, venueId, {
+    const summary = await loadPublishSummary(app, seedCan('publish.see', tenant, venueId), {
       addressServed: async () => false,
     })
     expect(summary).toMatchObject({ canPublish: true, addressServed: false })
   })
 
   it('the page’s state: the menus have a published version, nothing held, no job waiting', async () => {
-    const state = await loadVenuePublishState(app, tenant, venueId, served)
+    const state = await loadVenuePublishState(app, seedCan('publish.see', tenant, venueId), served)
     expect(
       state.menus.map((menu) => [
         menu.name,
@@ -232,7 +237,7 @@ describe.skipIf(!hasDatabase)('loadPublishSummary (as the restro_app role)', () 
   it('Settings › Versioning: each menu’s live version and versions', async () => {
     const view = await loadVersioningView({
       pool: app,
-      tenantId: tenant,
+      can: seedCan('publish.see', tenant, venueId),
       venue: { id: venueId, slug: 'sum', publicId: 'k3x9p2m7qa1z', timezone: 'Europe/Sofia' },
       venueName: 'Summary Club',
       canPublish: true,
@@ -252,7 +257,9 @@ describe.skipIf(!hasDatabase)('loadPublishSummary (as the restro_app role)', () 
   })
 
   it('shows another organisation nothing', async () => {
-    expect(await loadPublishSummary(app, otherTenant, venueId, served)).toEqual({
+    expect(
+      await loadPublishSummary(app, seedCan('publish.see', otherTenant, venueId), served),
+    ).toEqual({
       canPublish: false,
       addressServed: true,
       menus: [],

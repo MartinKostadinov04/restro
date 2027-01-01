@@ -44,7 +44,7 @@ describe.skipIf(!hasDatabase)('the items a Log line names (as the restro_app rol
     value,
   })
   const publish = () =>
-    publishMenu(world.app, world.tenantId, {
+    publishMenu(world.app, seedAuthority(world.tenantId, 'publish'), {
       menuId,
       venueId: world.venueId,
       reason: 'manual',
