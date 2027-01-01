@@ -21,6 +21,7 @@ import { type PauseCause, pauseCauseOf } from '../pause-causes'
 import { wallClock } from '../service-day'
 import type { Receiver, Step } from './alert-delivery'
 import { RECOVERY_PHASES, type RecoveryPhase, somethingToCollect } from './alert-rules'
+import { checkFailedCase } from './check-failed'
 import { type GroupReason, groupReasonOf } from './pause-group'
 
 /** The two pilot languages. */
@@ -58,6 +59,8 @@ export interface MessageContext {
 export interface AlertWords {
   readonly kind: string
   readonly details: Readonly<Record<string, unknown>>
+  /** `payment_check_failed` only: a card of its payment was charged (`paymentsWithChargedCard`). */
+  readonly cardCharged?: boolean
 }
 
 /** What the group's message ends with when the day's close cleared the alert (#162). */
@@ -142,6 +145,8 @@ interface Strings {
   readonly paymentLinesNotBackBody: (source: string) => string
   readonly paymentCheckFailed: (table: string) => string
   readonly paymentCheckFailedBody: string
+  /** The same, where a card of the payment was charged (#1516). */
+  readonly paymentCheckFailedChargedBody: string
   readonly paymentStranded: (table: string) => string
   readonly paymentStrandedBody: (source: string) => string
   /** The same, where nobody knows if the card was charged (D213). */
@@ -418,6 +423,8 @@ const EN: Strings = {
   paymentCheckFailed: (table) => `${table}: a card payment was stopped before closing`,
   paymentCheckFailedBody:
     'The bill changed, its payment table was busy or the card was refused, so it stopped before it closed. The card was not charged.',
+  paymentCheckFailedChargedBody:
+    'The bill changed, its payment table was busy or a card was refused, so it stopped before it closed. At least one card was already charged. Restro sends a full refund to each charged card.',
   paymentStranded: (table) => `${table}: check where a card payment’s items are`,
   paymentStrandedBody: (source) =>
     `If they aren’t on the guests’ table in ${source}, move them back.`,
@@ -717,6 +724,8 @@ const BG: Strings = {
   paymentCheckFailed: (table) => `${table}: плащане с карта е спряно преди приключване`,
   paymentCheckFailedBody:
     'Сметката се промени, масата ѝ за плащане беше заета или картата беше отказана, затова плащането спря преди приключване. Картата не е таксувана.',
+  paymentCheckFailedChargedBody:
+    'Сметката се промени, масата ѝ за плащане беше заета или някоя карта беше отказана, затова плащането спря преди приключване. Поне една карта вече е таксувана. За всяка таксувана карта Restro изпраща връщане на цялата сума.',
   paymentStranded: (table) => `${table}: проверете къде са артикулите от плащане с карта`,
   paymentStrandedBody: (source) => `Ако не са на масата на гостите в ${source}, върнете ги там.`,
   paymentStrandedUnknownBody: (source) =>
@@ -1227,9 +1236,15 @@ export function alertMessage(
         title: words.paymentLinesNotBack(table),
         body: words.paymentLinesNotBackBody(source),
       }
-    case 'payment_check_failed':
-      if (accessRefused(alert)) return refusedAccess(words, venueName, table, provider, source)
-      return { title: words.paymentCheckFailed(table), body: words.paymentCheckFailedBody }
+    case 'payment_check_failed': {
+      const why = checkFailedCase(alert.details, alert.cardCharged === true)
+      if (why === 'access_refused') return refusedAccess(words, venueName, table, provider, source)
+      return {
+        title: words.paymentCheckFailed(table),
+        body:
+          why === 'charged' ? words.paymentCheckFailedChargedBody : words.paymentCheckFailedBody,
+      }
+    }
     case 'payment_stranded':
       if (accessRefused(alert)) return refusedAccess(words, venueName, table, provider, source)
       return {

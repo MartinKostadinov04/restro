@@ -1460,11 +1460,14 @@ async function cancel(
       return
     }
     if (!asksReleaseAgain(lastRelease.answer, read.value)) {
-      // Still held: the owners and the team are told, once (a run that died before telling them).
+      // The owners and the team are told, once (a run that died before telling them). A hold that
+      // reads as captured was charged by hand at the provider, whatever the release was refused for:
+      // no payment is cancelled while a capture of Restro's own may have landed.
+      const charged = read.value.status === 'captured'
       await apply(env, target, {
         type: 'payment.release_refused',
         paymentId: target.paymentId,
-        code: lastRelease.answer ?? 'unknown',
+        code: charged ? 'already_captured' : (lastRelease.answer ?? 'unknown'),
       })
       return
     }

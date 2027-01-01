@@ -169,6 +169,7 @@ export {
   probeDue,
   stepBreaker,
 } from './breaker'
+export { type CheckFailedCase, paymentsWithChargedCard } from './check-failed'
 export { BILL_CLOSE_OUTCOMES } from './close-empty-bill'
 export {
   SERVICE_COMMANDS,

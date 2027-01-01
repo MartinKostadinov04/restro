@@ -1191,6 +1191,38 @@ describe('the money rows of "Needs you" (#115)', () => {
     })
   })
 
+  it('carries why a payment was stopped before its close, and who refused the access (#1516)', () => {
+    const of = (id: string, checkFailed: string, over: Record<string, unknown> = {}) => ({
+      ...payAlert(id, 'payment_check_failed', over),
+      checkFailed: checkFailed as 'charged',
+    })
+    const refused = { reason: 'access_refused', providerKind: 'stripe' }
+    const v = view(
+      tonight({
+        alerts: [
+          of('al_charged', 'charged', refused),
+          of('al_none', 'not_charged'),
+          of('al_refused', 'access_refused', refused),
+          of('al_unnamed', 'access_refused', { reason: 'access_refused' }),
+          of('al_removed', 'access_removed', { reason: 'access_removed' }),
+        ],
+      }),
+    )
+    expect(
+      Object.fromEntries(
+        v.rows.map(({ id, money }) => {
+          return [id, [money?.checkFailed, money?.provider]]
+        }),
+      ),
+    ).toEqual({
+      al_charged: ['charged', undefined],
+      al_none: ['not_charged', undefined],
+      al_refused: ['access_refused', 'Stripe'],
+      al_unnamed: ['access_refused', undefined],
+      al_removed: ['access_removed', undefined],
+    })
+  })
+
   it('marks a failed capture whose bill is not closed, so the row never says it is', () => {
     const v = view(
       tonight({
