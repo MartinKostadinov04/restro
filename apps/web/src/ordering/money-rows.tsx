@@ -196,7 +196,7 @@ export function useMoneyRowParts(
   if (m.variant === 'question') {
     if (m.paidTwice) {
       // Answered: only the refund is left. Its whole amount is said to who answers such a question
-      // and has no tip left out of the amount above; anyone else gets the line that names none.
+      // and has no tip left out of the amount above; anyone else reads who refunds it, with no amount.
       const whole =
         (view.can.followUp || view.device) &&
         (m.chargeMinor === null || m.chargeMinor === m.amountMinor)
@@ -212,7 +212,7 @@ export function useMoneyRowParts(
             <p className="font-medium">
               {whole
                 ? t(PAID_TWICE.body, { amt: charge, provider })
-                : t('m_paid_own_check', { source: view.source, provider })}
+                : t('m_paid_twice_who', { provider })}
             </p>
           </div>
         ),

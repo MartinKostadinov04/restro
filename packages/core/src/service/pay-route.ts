@@ -95,7 +95,12 @@ import {
 import { anyCaptureUnanswered } from './capture-state'
 import { ACCESS_REFUSED_REASON } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
-import type { IsolateRefusalReason, PaymentEndReason, ProviderRefusalReason } from './end-reasons'
+import {
+  type IsolateRefusalReason,
+  type PaymentEndReason,
+  type ProviderRefusalReason,
+  UNDONE_REASONS,
+} from './end-reasons'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
 import {
@@ -112,7 +117,7 @@ import {
 } from './leases'
 import { ALERT_SAID, recordRetainUntil } from './log'
 import { openOrders } from './open-orders'
-import { PAID_TWICE, PAID_TWICE_DETAIL, paidTwice } from './paid-twice'
+import { givesPaymentTableBack, PAID_TWICE, PAID_TWICE_DETAIL, paidTwice } from './paid-twice'
 import { orderingPauseId } from './pause-scope'
 import {
   billClosedUntaken,
@@ -151,6 +156,7 @@ import {
   wholeBillNow,
 } from './whole-bill'
 import {
+  onOwnTable,
   recordWholeBill,
   WHOLE_BILL_CHANGED,
   WHOLE_BILL_SHORT,
@@ -412,12 +418,13 @@ export async function move(
     .where(eq(payments.id, payment.id))
   // It shows on every table it covers, its own among them (#542).
   await touchPaymentTables(stx, payment)
-  // Nothing moved where no payment table holds it: the Log and the bank's evidence say so (D221),
-  // but not of the write by which it leaves the guests' table.
+  // Nothing moved while the bill is on the guests' own table: the Log and the bank's evidence say so
+  // (D221), but not of the write by which it leaves that table, nor of the one that claims another.
   const ownTable =
     state === 'isolated' &&
-    (set.paymentTableId ?? payment.paymentTableId) === null &&
-    details?.[LEFT_OWN_TABLE_DETAIL] !== true
+    (set.paymentTableId ?? null) === null &&
+    details?.[LEFT_OWN_TABLE_DETAIL] !== true &&
+    (await onOwnTable(stx, payment))
   await logPayment(
     stx,
     payment,
@@ -795,7 +802,7 @@ async function claimAfterMoney(
 
 /**
  * `payment.table_freed`: the worker read the payment table empty after its payment became final.
- * The table is free for the next payment. An unconfirmed payment keeps it until it is answered.
+ * The table is free for the next payment (`givesPaymentTableBack`).
  */
 export function paymentTableFreed() {
   return defineCommand({
@@ -811,7 +818,7 @@ export function paymentTableFreed() {
       if (refusedLock(locked)) return locked
       const { payment } = locked
       if (payment.paymentTableId === null) return at(payment, payment.state, false)
-      if (!isFinalPaymentState(payment.state) || payment.state === 'unconfirmed') {
+      if (!givesPaymentTableBack(payment)) {
         return refused(null, 'payment_not_final', { state: payment.state })
       }
       await freePaymentTable(stx, { key: payment.paymentTableId, holder: payment.id })
@@ -937,24 +944,7 @@ export function paymentWholeBill() {
 // ---------------------------------------------------------------------------------------------
 // The real table's write turn
 
-/**
- * Why an isolated payment's lines go back: a failed last check, or a capture refused before the
- * close (D202: the card was refused, the bill did not change, and the guest is told so). A group
- * payment short of one card that ran out of time or was cancelled (D202, #1068): `expired` or
- * `cancelled` where nothing was captured, `share_refunded` once every captured card's refund is
- * sent (`group-payment.ts`). `paying_paused`: Restro will never charge the payment
- * (`payment.end_stopped`, #1290). `access_refused`: the provider refused Restro's access when
- * the money was asked for, and not the card (#1290).
- */
-export const UNDONE_REASONS: readonly string[] = [
-  'check_failed',
-  'capture_refused',
-  'expired',
-  'cancelled',
-  'share_refunded',
-  'paying_paused',
-  ACCESS_REFUSED_REASON,
-] satisfies readonly PaymentEndReason[]
+export { UNDONE_REASONS }
 
 /**
  * True once every captured card of a group payment has a whole refund that ended (`share_ended`,
@@ -1516,8 +1506,8 @@ async function unproven(
     'money.follow_up',
     {
       ...(locked.payment.capturedMinor === null ? {} : { question: PAID_NOT_CLOSED }),
-      // Where the bill to close is: the guests' own table, or a payment table (D221).
-      ...(locked.payment.paymentTableId === null ? { [OWN_TABLE_DETAIL]: true } : {}),
+      // Where the bill to close is: the guests' own table, or a payment table (D221, #1510).
+      ...((await onOwnTable(stx, locked.payment)) ? { [OWN_TABLE_DETAIL]: true } : {}),
     },
     true,
   )

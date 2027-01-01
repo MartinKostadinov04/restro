@@ -93,14 +93,22 @@ describe('which route a payment takes (D221)', () => {
 
 describe('the word of a payment’s step', () => {
   it('is its state, except where the bill is closed on the guests’ own table', () => {
-    expect(shownPaymentStep('isolated', {})).toBe('isolated')
-    expect(shownPaymentStep('isolated', { ownTable: true })).toBe('own_table')
-    expect(shownPaymentStep('checked', {})).toBe('checked')
-    expect(shownPaymentStep('checked', { leftOwnTable: true })).toBe('queued')
-    expect(shownPaymentStep('isolated', { leftOwnTable: true })).toBe('queued')
-    expect(shownPaymentStep('checked', { paymentTableId: 'tb_1' })).toBe('isolated')
-    expect(shownPaymentStep('queued', { paymentTableId: 'tb_1' })).toBe('queued')
-    expect(shownPaymentStep(null, {})).toBeNull()
+    for (const moved of [true, false]) {
+      expect(shownPaymentStep('isolated', {}, moved)).toBe('isolated')
+      expect(shownPaymentStep('isolated', { ownTable: true }, moved)).toBe('own_table')
+      expect(shownPaymentStep('checked', {}, moved)).toBe('checked')
+      expect(shownPaymentStep('checked', { leftOwnTable: true }, moved)).toBe('queued')
+      expect(shownPaymentStep('isolated', { leftOwnTable: true }, moved)).toBe('queued')
+      expect(shownPaymentStep('queued', { paymentTableId: 'tb_1' }, moved)).toBe('queued')
+      expect(shownPaymentStep(null, {}, moved)).toBeNull()
+    }
+  })
+
+  it('a payment table claimed after the money: moved there only if a move was sent (#1510)', () => {
+    for (const state of ['checked', 'isolated']) {
+      expect(shownPaymentStep(state, { paymentTableId: 'tb_1' }, true)).toBe('isolated')
+      expect(shownPaymentStep(state, { paymentTableId: 'tb_1' }, false)).toBe('queued')
+    }
   })
 })
 

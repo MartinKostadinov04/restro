@@ -5,7 +5,21 @@
 // worker see one truth. What is decided is in `whole-bill.ts`.
 
 import { paymentLines, paymentSteps, payments, type ReadTx, sittings } from '@restro/db'
-import { and, asc, eq, exists, gt, gte, isNotNull, isNull, lt, lte, not, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  not,
+  sql,
+} from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import type { ServiceTx } from './definition'
@@ -15,6 +29,9 @@ import { WHOLE_BILL_STEP } from './whole-bill'
 interface StepReads {
   readonly tx: Pick<ReadTx, 'select'>
 }
+
+/** The step kept before each call that moves lines from the guests' table to a payment table. */
+const MOVE_STEP = 'isolateLines'
 
 /** The POS's answer that the bill is not as it was read, which makes the payment leave it. */
 export const WHOLE_BILL_CHANGED = 'bill_changed'
@@ -67,6 +84,47 @@ export async function closeTried(stx: StepReads, paymentId: string): Promise<boo
   return step !== undefined
 }
 
+/**
+ * Those of `ids` whose lines may have been moved to a payment table (#1510): a move was sent that the
+ * POS did not plainly refuse. The worker keeps one `attempting` row before each call leaves and one
+ * `refused` row for each plain no, which says that nothing moved (#1429). So a move with no answer, or
+ * with none kept, counts as made, and no row at all proves that none was ever sent. `payment.step`
+ * keeps no new attempt once the payment is past moving, so the answer stands for a command that
+ * holds the payment's lock.
+ */
+export async function mayHaveMoved(
+  stx: StepReads,
+  ids: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (ids.length === 0) return new Set()
+  const rows = await stx.tx
+    .select({ id: paymentSteps.paymentId })
+    .from(paymentSteps)
+    .where(and(inArray(paymentSteps.paymentId, [...ids]), eq(paymentSteps.step, MOVE_STEP)))
+    .groupBy(paymentSteps.paymentId)
+    .having(
+      sql`count(*) filter (where ${paymentSteps.outcome} = 'attempting')
+        > count(*) filter (where ${paymentSteps.outcome} = 'refused')
+        or bool_or(${paymentSteps.outcome} in ('done', 'unknown'))`,
+    )
+  return new Set(rows.map((row) => row.id))
+}
+
+/**
+ * The one rule of where the payment's bill stands (D221, #1510): on the guests' own table until a
+ * move was sent that may have been made. A payment table that was claimed but never used changes
+ * nothing. A payment that never took the whole bill is paid over its payment table, and only that
+ * says it is elsewhere.
+ */
+export async function onOwnTable(
+  stx: StepReads,
+  payment: { readonly id: string; readonly paymentTableId: string | null },
+): Promise<boolean> {
+  if (payment.paymentTableId === null) return true
+  const { route } = await wholeBillRoute(stx, payment.id)
+  return route !== 'none' && !(await mayHaveMoved(stx, [payment.id])).has(payment.id)
+}
+
 /** True for a payment that took the guests' whole bill at some time, as a condition on its row. */
 export const tookWholeBill = (tx: Pick<ReadTx, 'select'>) =>
   exists(
@@ -104,8 +162,12 @@ const closedElsewhere = (tx: Pick<ReadTx, 'select'>) => {
 /**
  * How long after a proven close the bill's lines still count as paid in a new visit at any table. A
  * reading taken before the close can still be saved into a visit opened since, and shows them as
- * they were. Reading jobs expire after 60 seconds, so none is that late. Not for longer: a POS may
- * give the same ids to the rows of another bill, as the simulated one does when it starts again.
+ * they were. That is normally seconds: one POS read is given up after 10 seconds
+ * (`SERVICE_TIMINGS.readTimeoutMs`), and each statement that saves it after 5. Nothing bounds it for
+ * certain. The job's 60-second expiry only ends the queue's wait, the handler goes on; its wait for
+ * a database connection has no limit; and `reading.record` does not ask how old a reading is. So
+ * the five minutes are a wide margin and no guarantee. Not for longer: a POS may give the same ids
+ * to the rows of another bill, as the simulated one does when it starts again.
  */
 const CLOSED_LINES_STAND_MS = 5 * 60_000
 

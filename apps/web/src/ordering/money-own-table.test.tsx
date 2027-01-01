@@ -90,6 +90,7 @@ const WORDS = {
       'Check in the POS first how the bill was paid. If the guests also paid another way, for example in cash, they paid twice: refund the card payment through Stripe.',
     confirm:
       'Refund the whole €21.50 to the card through Stripe. The printed receipt is for the other payment, so no storno is needed.',
+    who: 'Someone who may follow up payments needs to refund the whole card payment through Stripe.',
   },
   bg: {
     button: 'Платено е два пъти',
@@ -98,6 +99,7 @@ const WORDS = {
       'Първо проверете в the POS как е платена сметката. Ако гостите са платили и по друг начин, например в брой, платили са два пъти: върнете плащането с карта през Stripe.',
     confirm:
       'Върнете цялата сума от 21,50 € по картата през Stripe. Отпечатаната бележка е за другото плащане, затова не е нужно сторно.',
+    who: 'Човек, който може да проследява плащанията, трябва да върне цялото плащане с карта през Stripe.',
   },
 } as const
 /** Numbers are written with non-breaking spaces. */
@@ -167,18 +169,23 @@ describe('a bill on the guests’ own table that was paid twice (D221)', () => {
     expect(plain(screen.getByTestId('money-paid-twice').textContent)).toContain(WORDS.en.confirm)
   })
 
-  it('names no amount to refund where a tip is hidden from who reads it', () => {
-    for (const [money, over] of [
-      [{ question: null, paidTwice: true }, nobody],
-      [{ question: null, paidTwice: true, chargeMinor: 2_350 }, {}],
-    ] as const) {
-      const { unmount } = draw('en', money, over)
-      const text = plain(screen.getByTestId('money-paid-twice').textContent)
-      expect(text).toContain('paid twice, the receipt is for the other payment')
-      expect(text).toContain(WORDS.en.check)
-      expect(text).not.toContain('23.50')
-      expect(text).not.toContain('Refund the whole')
-      unmount()
-    }
-  })
+  it.each(['en', 'bg'] as const)(
+    'says who refunds it, and no amount, to a person who does not see it (%s, #1510)',
+    (locale) => {
+      const answered = { question: null, paidTwice: true } as const
+      const said = [
+        [answered, nobody],
+        [{ ...answered, chargeMinor: 2_350 }, nobody],
+        [{ ...answered, chargeMinor: 2_350 }, {}],
+      ] as const
+      for (const [money, over] of said) {
+        const { unmount } = draw(locale, money, over)
+        const answer = screen.getByTestId('money-paid-twice')
+        // The line before the answer is over: the same words with a tip or without one.
+        expect(plain(answer.lastElementChild?.textContent)).toBe(WORDS[locale].who)
+        expect(plain(answer.textContent)).not.toMatch(/23[.,]50/)
+        unmount()
+      }
+    },
+  )
 })
