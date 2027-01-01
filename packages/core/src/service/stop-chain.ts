@@ -2,12 +2,11 @@
 // which entry ended a payment. Read each time from the links the endings keep (`cause_seq`,
 // `stop-cause.ts`), never stored: a payment can end on a later service day than its cause.
 
-import { logEntries, paymentHolds, paymentSteps, type ReadTx } from '@restro/db'
-import { and, eq, inArray, type SQL, sql } from 'drizzle-orm'
+import type { ReadTx } from '@restro/db'
+import { type SQL, sql } from 'drizzle-orm'
 
 import { PAYING_PAUSED_KIND } from './alert-rules'
-import { answersIn } from './capture-state'
-import { LATE_ANSWER_KIND, LATE_HOLD_DETAIL } from './late-answer'
+import { type EndedMoney, endedMoneyOf } from './ended-money'
 import { ACCESS_PAUSE_CAUSES } from './pause-alerts'
 import { ENDED_STATES, ENDING_STATES } from './stop-cause'
 
@@ -85,11 +84,7 @@ export interface EndedPayment {
   readonly causeSeq: number
   /** The entry that ended it. */
   readonly seq: number
-  /**
-   * By what is known now, which a later answer changes, never by how it was written when it ended.
-   * `unknown` while any card of it has no answer; `charged` once one was charged after all.
-   */
-  readonly money: 'not_charged' | 'unknown' | 'charged'
+  readonly money: EndedMoney
 }
 
 /** What a stop ended, counted: each payment in one part, so the parts add up to the total. */
@@ -154,134 +149,16 @@ export async function endedBy(
       and (p.id is null or p.state not in (${listed(ENDING_STATES)}))
     order by l.seq desc`)
   const rows = found.rows
-  const late = await lateAnswersOf(
+  const money = await endedMoneyOf(
     tx,
     venueId,
-    rows.map((row) => row.payment_id),
+    rows.map((row) => ({ id: row.payment_id, state: row.to_state, shared: row.shared })),
   )
-  const cards = await cardsOf(
-    tx,
-    venueId,
-    rows.filter((row) => row.shared).map((row) => row.payment_id),
-    late,
-  )
-  return rows.map((row) => {
-    const said = (late.get(row.payment_id) ?? []).map((entry) => entry.answer)
-    const card = cards.get(row.payment_id)
-    const money = ((): EndedPayment['money'] => {
-      if (card?.missing) return 'unknown'
-      if (card?.charged || said.includes('charged')) return 'charged'
-      if (row.to_state === 'outcome_unknown' && !said.includes('not_charged')) return 'unknown'
-      return 'not_charged'
-    })()
-    return { seq: Number(row.seq), causeSeq: Number(row.cause_seq), money }
-  })
-}
-
-interface LateAnswer {
-  readonly answer: string | null
-  /** The card of a group payment it is about, where it was charged. */
-  readonly holdId: string | null
-}
-
-/** The rows by the payment they are of. */
-function byPayment<Row extends { readonly paymentId: string | null }>(
-  rows: readonly Row[],
-): ReadonlyMap<string | null, readonly Row[]> {
-  const grouped = new Map<string | null, Row[]>()
-  for (const row of rows) {
-    const its = grouped.get(row.paymentId)
-    if (its === undefined) grouped.set(row.paymentId, [row])
-    else its.push(row)
-  }
-  return grouped
-}
-
-/** What the provider answered of these payments after they had ended (`logLateAnswer`). */
-async function lateAnswersOf(
-  tx: ReadTx,
-  venueId: string,
-  ids: readonly string[],
-): Promise<ReadonlyMap<string | null, readonly LateAnswer[]>> {
-  if (ids.length === 0) return new Map()
-  const rows = await tx
-    .select({
-      paymentId: logEntries.paymentId,
-      answer: logEntries.toState,
-      holdId: sql<string | null>`${logEntries.details} ->> ${LATE_HOLD_DETAIL}`,
-    })
-    .from(logEntries)
-    .where(
-      and(
-        eq(logEntries.venueId, venueId),
-        inArray(logEntries.paymentId, [...ids]),
-        eq(logEntries.kind, LATE_ANSWER_KIND),
-      ),
-    )
-  return byPayment(rows)
-}
-
-/**
- * Of these group payments, whether a card was charged, and whether one has no answer yet
- * (`missing`). A card the provider said later it charged is answered, whatever its steps say.
- */
-async function cardsOf(
-  tx: ReadTx,
-  venueId: string,
-  ids: readonly string[],
-  late: ReadonlyMap<string | null, readonly LateAnswer[]>,
-): Promise<ReadonlyMap<string, { readonly charged: boolean; readonly missing: boolean }>> {
-  if (ids.length === 0) return new Map()
-  const holds = byPayment(
-    await tx
-      .select({
-        paymentId: paymentHolds.paymentId,
-        id: paymentHolds.id,
-        state: paymentHolds.state,
-        capturedMinor: paymentHolds.capturedMinor,
-      })
-      .from(paymentHolds)
-      .where(and(eq(paymentHolds.venueId, venueId), inArray(paymentHolds.paymentId, [...ids]))),
-  )
-  const steps = byPayment(
-    await tx
-      .select({
-        paymentId: paymentSteps.paymentId,
-        holdId: paymentSteps.holdId,
-        step: paymentSteps.step,
-        outcome: paymentSteps.outcome,
-        answer: paymentSteps.answer,
-      })
-      .from(paymentSteps)
-      .where(
-        and(
-          eq(paymentSteps.venueId, venueId),
-          inArray(paymentSteps.paymentId, [...ids]),
-          inArray(paymentSteps.step, ['capture', 'release']),
-        ),
-      ),
-  )
-  return new Map(
-    ids.map((id) => {
-      const its = holds.get(id) ?? []
-      const taken = new Set(
-        (late.get(id) ?? []).filter((said) => said.answer === 'charged').map((said) => said.holdId),
-      )
-      const recorded = steps.get(id) ?? []
-      const { unanswered } = answersIn({
-        captures: recorded.filter((row) => row.step === 'capture'),
-        releases: recorded.filter((row) => row.step === 'release'),
-        holds: its,
-      })
-      return [
-        id,
-        {
-          charged: its.some((hold) => (hold.capturedMinor ?? 0) > 0),
-          missing: [...unanswered].some((holdId) => !taken.has(holdId)),
-        },
-      ]
-    }),
-  )
+  return rows.map((row) => ({
+    seq: Number(row.seq),
+    causeSeq: Number(row.cause_seq),
+    money: money.get(row.payment_id) ?? 'unknown',
+  }))
 }
 
 /** The counts of these endings by the entry that caused them; an entry that ended none is absent. */

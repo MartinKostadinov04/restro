@@ -600,20 +600,24 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     }
     await addCard('captured', 600)
     const open = await addCard('outcome_unknown', null)
-    const answered = (outcome: string, answer: string | null) => () =>
+    const other = await addCard('outcome_unknown', null)
+    const answered = (holdId: string, outcome: string, answer: string | null) => () =>
       work({
         type: 'payment.step',
         paymentId: id,
-        holdId: open,
+        holdId,
         step: 'capture',
         outcome,
         answer,
-        idempotencyKey: `restro:${open}:capture`,
+        idempotencyKey: `restro:${holdId}:capture`,
       } as ServiceCommand)
-    await answered('attempting', null)()
-    // Asked about again and again with no answer, it says nothing new.
-    await stays(answered('unknown', null))
-    await moves(answered('refused', 'gone'))
+    await answered(open, 'attempting', null)()
+    await answered(other, 'attempting', null)()
+    // Asked about with no answer, or the same answer read again, it says nothing new.
+    await stays(answered(open, 'unknown', null))
+    await moves(answered(open, 'refused', 'gone'))
+    await stays(answered(open, 'refused', 'gone'))
+    await moves(answered(other, 'refused', 'gone'))
     const { rows } = await world.owner.query(
       "select seq from restro.log_entries where payment_id = $1 and kind = 'payment.late_answer'",
       [id],
