@@ -174,7 +174,9 @@ reservation_website.add | from staff | booking_settings.online; a fresh sign-in
 reservation_website.remove | from staff | booking_settings.online; a fresh sign-in
 role.archive | from staff | roles.edit; a fresh sign-in
 role.copy | from staff | roles.edit; a fresh sign-in
+role.duplicate | from staff | roles.edit; a fresh sign-in
 role.reset | from staff | roles.edit; a fresh sign-in
+role.save | from staff | roles.edit; a fresh sign-in
 role.update | from staff | roles.edit; a fresh sign-in
 sent_order.answer | from staff | calls.order_found
 sent_order.expire | from worker | no permission
@@ -232,9 +234,11 @@ spot.save | from staff | booking_settings.plan
 spot.set_seats | from staff | booking_settings.plan; a fresh sign-in
 spot_kind.remove | from staff | booking_settings.plan
 spot_kind.save | from staff | booking_settings.plan
-staff.add | from staff | people.edit; a fresh sign-in
+staff.add | from staff | by what it changes; a fresh sign-in
 staff.archive | from staff | people.remove; a fresh sign-in
 staff.assign | from staff | people.give_role; a fresh sign-in
+staff.end_role | from staff | people.see; a fresh sign-in
+staff.give_role | from staff | people.see; a fresh sign-in
 staff.link_account | from staff | people.phone; a fresh sign-in
 staff.link_telegram | from staff | people.edit; a fresh sign-in
 staff.rename | from staff | people.edit; a fresh sign-in

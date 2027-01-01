@@ -4,10 +4,10 @@ import { z } from 'zod'
 
 import { idSchema } from '../../ids'
 import { AccountIdSchema } from '../context'
+import { OWNERS_PERMISSION } from '../power'
 import { DisplayNameSchema } from '../staff'
 import { organizationCommand } from './definition'
 import { addOwner, makeFirstOwner, removeOwner } from './owner'
-import { OWNERS_PERMISSION } from './sender'
 
 const account = { userId: AccountIdSchema, displayName: DisplayNameSchema }
 

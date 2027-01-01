@@ -429,13 +429,16 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
     expect(await deviceLive(there)).toBe(true)
     expect(await livePush(world.tenantId, userId)).toBe(1)
     const ended = (await logOf(staffId)).filter((entry) => entry.to_state === 'ended')
-    expect(ended.map((entry) => entry.details)).toEqual([
-      expect.objectContaining({ alertListsLeft: 1, devicesStopped: 1 }),
-    ])
+    // In the organisation's Log and in this venue's.
+    expect(ended.map(({ venue_id, details }) => ({ venue_id, ...details }))).toEqual(
+      [null, world.venueId].map((venue_id) =>
+        expect.objectContaining({ venue_id, alertListsLeft: 1, devicesStopped: 1 }),
+      ),
+    )
 
     // Again: nothing more, and no refusal.
     await accepted({ type: 'staff.unassign', staffMemberId: staffId })
-    expect((await logOf(staffId)).filter((entry) => entry.to_state === 'ended')).toHaveLength(1)
+    expect((await logOf(staffId)).filter((entry) => entry.to_state === 'ended')).toHaveLength(2)
   })
 
   it('lets a person who comes back use the account they had, whatever it was marked', async () => {
@@ -778,7 +781,10 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
           } as const
           expect(await link()).toMatchObject({ code: 'staff_missing' })
 
-          await accepted({ type: 'staff.assign', staffMemberId: staffId, roleId: 'staff' }, giver)
+          // The manager holds less than they do, so only an owner changes what they have.
+          const assign = { type: 'staff.assign', staffMemberId: staffId, roleId: 'staff' } as const
+          expect(await run(assign, giver)).toMatchObject({ code: 'permission_denied' })
+          await accepted(assign)
 
           expect(await row(giver, staffId)).toBeUndefined()
           const { rows } = await world.owner.query<{ kind: string; venue_id: string | null }>(
@@ -860,7 +866,7 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
           await givePassword(ownerId)
           const { userId, staffId } = await everywhere(kind)
           const giver = await manager()
-          await accepted({ type: 'staff.assign', staffMemberId: staffId, roleId: 'staff' }, giver)
+          await accepted({ type: 'staff.assign', staffMemberId: staffId, roleId: 'staff' })
           const commands: readonly ServiceCommand[] = [
             { type: 'staff.archive', staffMemberId: staffId },
             { type: 'staff.link_account', staffMemberId: staffId, userId: null },

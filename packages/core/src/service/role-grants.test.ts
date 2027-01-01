@@ -60,11 +60,24 @@ describe('what a role holds (#366)', () => {
     expect(holds('manager', [])).toEqual([])
   })
 
-  it('holds the owners’ and admins’ roles to every permission, whatever their row says', () => {
-    // A row edited by hand in the database must not lock a venue out of its own role editor.
-    for (const kind of ['owner', 'admin', 'venue_owner'] as const) {
-      expect(holds(kind, [])).toEqual([...PERMISSIONS])
-      expect(holds(kind, ['records.night'])).toContain('settings.roles')
+  it('holds every permission in the Owner role, whatever its row says', () => {
+    expect(holds('owner', [])).toEqual([...PERMISSIONS])
+  })
+
+  it('reads the Admin role and a venue’s own Owner role from their rows, as any other', () => {
+    for (const kind of ['admin', 'venue_owner'] as const) {
+      const shipped = shippedRole(kind).permissions
+      expect(holds(kind, [...shipped])).toEqual([...PERMISSIONS])
+      // Somebody took one out: the old question it stands for is a no, and only that one.
+      const without = (gone: string) =>
+        holds(
+          kind,
+          shipped.filter((key) => key !== gone),
+        )
+      expect(without('people.pin')).toEqual(
+        PERMISSIONS.filter((old) => old !== 'settings.roles' && old !== 'settings.codes'),
+      )
+      expect(holds(kind, [])).toEqual([])
     }
   })
 

@@ -183,6 +183,7 @@ import {
 } from './staff'
 import { stockNotice } from './stock'
 import { MAX_REVEALED_CODES, reissueTableCode, revealTableCodes } from './table-codes'
+import { duplicateRole, endRole, giveRole, ROLE_SAVE_FIELDS, saveRole, WhereSchema } from './team'
 import { changedSince, type UndoToken, UndoTokenSchema } from './undo'
 import { callWaiter, lapseWaiterCall, waiterCallDone, waiterCallUndone } from './waiter-call'
 
@@ -313,19 +314,21 @@ function staffOnVenue<T extends string>(
 /**
  * A change to the venue's roles, staff, PINs or shared devices (#72): `settings.roles`, with the
  * password entered within the last 15 minutes (D122 §7). A repeat makes the change again, or finds
- * it made and changes nothing.
+ * it made and changes nothing. The organisation is locked with it, so who holds what stands still
+ * while `power.ts` compares.
  */
 function rolesChange<T extends string, F extends z.ZodRawShape>(
   type: T,
   fields: F,
   handle: CommandHandler<z.infer<z.ZodObject<F & { type: z.ZodLiteral<T> }>>>,
-  more: Pick<CommandDefinition, 'venueLock' | 'proves' | 'asks' | 'asksOf'>,
+  more: Pick<CommandDefinition, 'venueLock' | 'organizationLock' | 'proves' | 'asks' | 'asksOf'>,
 ) {
   return defineCommand({
     schema: z.strictObject({ type: z.literal(type), ...fields }),
     origins: ['staff'],
     permission: 'settings.roles',
     venueLock: 'share',
+    organizationLock: 'share',
     ...more,
     freshSignIn: true,
     idempotency: 'by_nature',
@@ -342,6 +345,8 @@ const atLeast = <K>(keys: readonly K[], otherwise: K): readonly K[] =>
  * `venues.settings` (#1252), so it queues on the row and hands that writer its proof.
  */
 const LEAVING = { venueLock: 'update', proves: { key: 'people.remove' } } as const
+/** The same where they may leave more venues than this one. */
+const LEAVING_ALL = { ...LEAVING, organizationLock: 'update' } as const
 
 /** Every service command by type, with the ticket that builds it. */
 export const SERVICE_COMMANDS = {
@@ -789,12 +794,21 @@ export const SERVICE_COMMANDS = {
   'role.archive': rolesChange('role.archive', { roleId: idSchema('rl') }, archiveRole, {
     asks: 'roles.edit',
   }),
+  // #1278: a role in single permissions, for the roles page. `role.copy` and `role.update` are the
+  // people page's until that page is there.
+  'role.save': rolesChange('role.save', ROLE_SAVE_FIELDS, saveRole, { asks: 'roles.edit' }),
+  'role.duplicate': rolesChange(
+    'role.duplicate',
+    { fromRoleId: RoleRefSchema, name: RoleNameSchema },
+    duplicateRole,
+    { asks: 'roles.edit' },
+  ),
   // #72: staff members and their assignment at this venue.
   'staff.add': rolesChange(
     'staff.add',
     { displayName: DisplayNameSchema, roleId: RoleRefSchema },
     addStaff,
-    { asks: 'people.edit' },
+    { asksOf: () => ['people.edit', 'people.give_role'] },
   ),
   'staff.rename': rolesChange(
     'staff.rename',
@@ -815,7 +829,7 @@ export const SERVICE_COMMANDS = {
     asks: 'people.remove',
   }),
   'staff.archive': rolesChange('staff.archive', { staffMemberId }, archiveStaff, {
-    ...LEAVING,
+    ...LEAVING_ALL,
     asks: 'people.remove',
   }),
   'staff.link_account': rolesChange(
@@ -828,7 +842,21 @@ export const SERVICE_COMMANDS = {
         .nullable(),
     },
     linkStaffAccount,
-    { ...LEAVING, asks: 'people.phone' },
+    { ...LEAVING_ALL, asks: 'people.phone' },
+  ),
+  // #1278: one more or one less role for a person, at chosen venues or for the whole organisation.
+  // The engine asks for what opens the page, and the handler for the permission at each place.
+  'staff.give_role': rolesChange(
+    'staff.give_role',
+    { staffMemberId, roleId: RoleRefSchema, where: WhereSchema },
+    giveRole,
+    { asks: 'people.see' },
+  ),
+  'staff.end_role': rolesChange(
+    'staff.end_role',
+    { staffMemberId, roleId: idSchema('rl'), where: WhereSchema },
+    endRole,
+    { ...LEAVING_ALL, asks: 'people.see' },
   ),
   // #87: a person's Telegram id (who may press Done in the venue's group); the owner can only
   // unlink here (`null`). Only the worker's `telegram.link` sets an id, once the person pressed Start
@@ -857,6 +885,7 @@ export const SERVICE_COMMANDS = {
     schema: z.strictObject({ type: z.literal('device.mark_shared'), name: DeviceNameSchema }),
     origins: ['staff'],
     permission: 'night.view',
+    organizationLock: 'share',
     freshSignIn: true,
     idempotency: 'by_nature',
     handle: markSharedDevice,

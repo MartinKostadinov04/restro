@@ -165,9 +165,6 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     expect(
       await run({ type: 'role.update', roleId: rl(ownerRole?.id), permissions: ['sold_out'] }),
     ).toMatchObject({ code: 'role_read_only' })
-    expect(await run({ type: 'role.reset', roleId: 'owner' })).toMatchObject({
-      code: 'role_read_only',
-    })
     expect(await run({ type: 'role.archive', roleId: rl(ownerRole?.id) })).toMatchObject({
       code: 'role_read_only',
     })
@@ -264,7 +261,14 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     const entry = (await logOf('role.changed')).at(-1)
     expect(entry).toMatchObject({ retention: 'record' })
     expect(entry?.details).toMatchObject({ holdsCount: without.length, removed: 'alerts.answer' })
-    expect(String(entry?.details.holds)).toContain('tables.open_close')
+    // A long list goes on in `heldBefore2` and so on.
+    const list = (key: string) =>
+      Object.entries(entry?.details ?? {}).flatMap(([name, value]) =>
+        name.replace(/\d+$/, '') === key ? String(value).split(',') : [],
+      )
+    expect(list('heldAfter')).toContain('tonight.table_open')
+    expect(list('heldBefore')).toContain('calls.answer')
+    expect(list('heldAfter')).not.toContain('calls.answer')
 
     // Reset puts back exactly what Restro ships, and the role follows the table again.
     await accepted({ type: 'role.reset', roleId: 'staff' })

@@ -43,6 +43,8 @@ import { and, eq, gt, isNull, lte, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
+import { standingIn } from './access'
+import type { ServiceActor } from './context'
 import { defineCommand, type ServiceTx } from './definition'
 import { isDeviceAccountEmail } from './device-account'
 import { accepted, refused, type ServiceResult } from './results'
@@ -348,22 +350,43 @@ export async function tryDeviceCode(
   return refused(null, locked ? 'code_locked' : 'code_wrong')
 }
 
+/** Whoever made the code, from its Log entry. */
+function makerOf(actor: string): ServiceActor | null {
+  const [, kind, userId] = /^(user|operator):(.+)$/.exec(actor) ?? []
+  if (userId === undefined) return null
+  // The sign-in they made it with is not kept, and what they hold doesn't depend on it.
+  return { kind: kind === 'operator' ? 'operator' : 'user', userId, sessionId: NO_SESSION }
+}
+
+/** No session has this id: Better Auth's have no spaces. */
+const NO_SESSION = 'not kept'
+
 /**
- * The role picked when the code was made, while it still fits a tablet; a role gone since leaves
- * the tablet with none, which may do nothing until somebody picks another.
+ * The role picked when the code was made, while it still fits a tablet and whoever made the code may
+ * still give it here; otherwise the tablet is left with none, and may do nothing until somebody
+ * picks another.
  */
 async function roleOfCode(stx: ServiceTx, deviceId: string) {
-  const [role] = await stx.tx
-    .select()
-    .from(roles)
+  // The Log's entry, not the code's row: a wrong try writes its own provenance on the row.
+  const [issued] = await stx.tx
+    .select({ actor: logEntries.actor, roleId: sql<string>`${logEntries.details} ->> 'roleId'` })
+    .from(logEntries)
     .where(
-      eq(
-        roles.id,
-        sql`(select details ->> 'roleId' from ${logEntries} where ${logEntries.venueId} = ${stx.venueId} and ${logEntries.kind} = 'device.changed' and ${logEntries.toState} = 'code_issued' and ${logEntries.details} ->> 'deviceId' = ${deviceId} limit 1)`,
+      and(
+        eq(logEntries.venueId, stx.venueId),
+        eq(logEntries.kind, 'device.changed'),
+        eq(logEntries.toState, 'code_issued'),
+        sql`${logEntries.details} ->> 'deviceId' = ${deviceId}`,
       ),
     )
-    .for('share')
-  return role !== undefined && fitsATablet(role, stx.venueId) ? role : null
+    .limit(1)
+  if (issued === undefined) return null
+  const [role] = await stx.tx.select().from(roles).where(eq(roles.id, issued.roleId)).for('share')
+  const maker = makerOf(issued.actor)
+  if (role === undefined || !fitsATablet(role, stx.venueId) || maker === null) return null
+  const standing = await standingIn(stx.tx, { tenantId: stx.tenantId, actor: maker, now: stx.now })
+  const keys = ['devices.add', ...role.permissions]
+  return standing.holdsAllOf([{ venueId: stx.venueId, keys }]) ? role : null
 }
 
 /**
@@ -453,6 +476,7 @@ export const DEVICE_PAIRING_COMMANDS = {
     permission: 'settings.roles',
     asks: 'devices.add',
     freshSignIn: true,
+    organizationLock: 'share',
     idempotency: 'by_nature',
     handle: issueDeviceCode,
   }),
@@ -475,6 +499,7 @@ export const DEVICE_PAIRING_COMMANDS = {
     permission: 'settings.roles',
     asks: 'devices.add',
     freshSignIn: true,
+    organizationLock: 'share',
     idempotency: 'by_nature',
     handle: setDeviceRole,
   }),
@@ -500,6 +525,7 @@ export const DEVICE_PAIRING_COMMANDS = {
     }),
     origins: ['guest'],
     permission: null,
+    organizationLock: 'share',
     idempotency: 'by_nature',
     handle: pairDevice,
   }),

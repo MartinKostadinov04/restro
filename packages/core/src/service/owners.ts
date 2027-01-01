@@ -12,11 +12,13 @@ import {
   roles,
   staffMembers,
   tenants,
+  venues,
 } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
-import { and, eq, exists, isNotNull, isNull, notExists } from 'drizzle-orm'
+import { and, asc, eq, exists, isNotNull, isNull, notExists } from 'drizzle-orm'
 
-import type { ServiceTx } from './definition'
+import type { VenueLockStrength } from '../apply/venue-lock'
+import type { LiveVenue, ServiceTx } from './definition'
 import { endedAccounts, type ReadOnly } from './grants'
 
 /**
@@ -30,6 +32,33 @@ export async function lockOrganizationRow(tx: WriteTx, tenantId: string): Promis
     .where(eq(tenants.id, tenantId))
     .for('no key update')
   return row !== undefined
+}
+
+/**
+ * Every live venue in id order, then the organisation's row: what a change of who holds what takes
+ * before it reads anybody's permissions. The venues come along because such a change is written in
+ * their Logs, and that write needs the venue's row while another command may hold it and wait for
+ * the organisation.
+ */
+export async function lockWholeOrganization(
+  tx: WriteTx,
+  tenantId: string,
+  venueLock: VenueLockStrength,
+): Promise<LiveVenue[]> {
+  const live = await tx
+    .select({
+      id: venues.id,
+      timezone: venues.timezone,
+      serviceDayEndsAt: venues.serviceDayEndsAt,
+    })
+    .from(venues)
+    .where(isNull(venues.archivedAt))
+    .orderBy(asc(venues.id))
+    .for(venueLock)
+  if (!(await lockOrganizationRow(tx, tenantId))) {
+    throw new Error('a command names an organisation that is not there')
+  }
+  return live
 }
 
 const isLiveOwner = and(
@@ -100,16 +129,17 @@ export async function hasOwnerWhoCanSignIn(tx: ReadOnly, tenantId: string): Prom
 
 /**
  * For a venue's command that may end an owner on its way (a person removed, a sign-in taken away):
- * locks the organisation's row, and says at the end whether the command took the last owner who
- * can sign in. Call it after the venues are locked and before any staff row; ask `lastOneGone`
- * after the writes. Removing somebody who is no owner is never refused.
+ * says at the end whether the command took the last owner who can sign in. Its definition holds the
+ * organisation's row (`organizationLock`); ask `lastOneGone` after the writes. Removing somebody
+ * who is no owner is never refused.
  */
-export async function holdOwners(
+export async function watchOwners(
   stx: ServiceTx,
   staffMemberId: string,
 ): Promise<{ readonly lastOneGone: () => Promise<boolean> }> {
+  // Held already, the claim has nothing left to lock.
   if (stx.rows.claim('organization', [stx.tenantId]).length > 0) {
-    await lockOrganizationRow(stx.tx, stx.tenantId)
+    throw new Error('a command that may end an owner locks the organisation first')
   }
   const owners = await ownersOf(stx.tx, stx.tenantId)
   const isOwner = owners.some((owner) => owner.staffMemberId === staffMemberId)

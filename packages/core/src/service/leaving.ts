@@ -18,11 +18,11 @@ import {
   venues,
 } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
-import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
 import { newId } from '../ids'
-import { type ActorFacts, factsOf } from './access/facts'
-import type { ServiceActor } from './context'
+import type { Standing } from './access'
+import type { ActorFacts } from './access/facts'
 import type { ServiceTx } from './definition'
 import { endedAccounts } from './grants'
 
@@ -59,26 +59,15 @@ export async function membershipIsEnded(stx: ServiceTx, account: StaffAccount): 
   return (await endedAccounts(stx.tx, stx.tenantId, [account.userId])).has(account.userId)
 }
 
-/** Locks every live venue of the organisation `FOR UPDATE`, in id order, and returns their ids. */
-export async function lockLiveVenuesOf(stx: ServiceTx): Promise<string[]> {
-  const rows = await stx.tx
-    .select({ id: venues.id })
-    .from(venues)
-    .where(isNull(venues.archivedAt))
-    .orderBy(asc(venues.id))
-    .for('update')
-  return rows.map((row) => row.id)
-}
-
 /**
- * The live shared devices signed in with one of the account's own sessions: at this venue
- * (`here`), or anywhere in the organisation. A tablet paired with a code has an account of its own
+ * The live shared devices signed in with one of the account's own sessions: at these venues, or
+ * anywhere in the organisation. A tablet paired with a code has an account of its own
  * and is never among them.
  */
 export async function markedDevicesOf(
   stx: ServiceTx,
   userId: string,
-  here: boolean,
+  venueIds?: readonly string[],
 ): Promise<string[]> {
   const rows = await stx.tx
     .select({ id: sharedDevices.id })
@@ -89,7 +78,7 @@ export async function markedDevicesOf(
         eq(authSession.userId, userId),
         isNull(sharedDevices.revokedAt),
         isNull(sharedDevices.accountUserId),
-        ...(here ? [eq(sharedDevices.venueId, stx.venueId)] : []),
+        ...(venueIds === undefined ? [] : [inArray(sharedDevices.venueId, [...venueIds])]),
       ),
     )
   return rows.map((row) => row.id)
@@ -195,24 +184,14 @@ export async function peopleWithoutRole(
   )
 }
 
-/** True for an owner or admin of the organisation, and for Restro's own team. */
-export async function runsOrganisation(
-  tx: Pick<WriteTx, 'select'>,
-  tenantId: string,
-  actor: ServiceActor,
-  known?: ActorFacts,
-): Promise<boolean> {
-  if (actor.kind !== 'operator' && actor.kind !== 'user') return false
-  const facts = await factsOf(tx, tenantId, actor, known)
-  if (actor.kind === 'operator') return facts.team
-  const { member, ended, roles: held } = facts
-  return member && !ended && held.some(({ kind }) => kind === 'owner' || kind === 'admin')
-}
+/** Whether they hold `people.remove` for the whole organisation, not only at each venue. */
+export const removesEverywhere = (standing: Standing): boolean =>
+  standing.holdsAllOf([{ venueId: null, keys: ['people.remove'] }])
 
 /**
  * Whether the actor may remove a person who has no role left: `people.remove` here always; then
- * whoever runs the organisation, at any venue, and at the venue of the person's last role somebody
- * who holds everything that role held. `staff_missing`: this venue is not where to ask.
+ * whoever holds it for the whole organisation, at any venue, and at the venue of the person's last
+ * role somebody who holds everything that role held. `staff_missing`: this venue is not where to ask.
  */
 export function mayRemoveWithoutRole(
   last: LastRole | null,
@@ -222,11 +201,12 @@ export function mayRemoveWithoutRole(
     readonly may: boolean
     /** Whether what they hold here covers these permissions. */
     readonly holdsAll: (keys: readonly string[]) => boolean
-    readonly runsOrganisation: boolean
+    /** `removesEverywhere`. */
+    readonly everywhere: boolean
   },
 ): 'yes' | 'staff_missing' | 'permission_denied' {
   if (!actor.may) return 'permission_denied'
-  if (actor.runsOrganisation) return 'yes'
+  if (actor.everywhere) return 'yes'
   if (last === null || last.venueId !== actor.venueId) return 'staff_missing'
   return actor.holdsAll(last.keys) ? 'yes' : 'permission_denied'
 }

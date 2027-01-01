@@ -7,7 +7,8 @@
 // functions `grants.ts` answers with (#366), so the ticks the editor draws are the rights the role
 // actually grants. A role for the whole organisation (Owner, Admin) is edited by no venue and is
 // not among the roles here; somebody who has no other role is listed as working at no venue, so
-// whoever gives roles here can give them one.
+// whoever gives roles here can give them one. A role the club made for the whole organisation can be
+// had at any venue, so it is listed at each.
 
 import {
   type DbPool,
@@ -27,8 +28,7 @@ import { oldPermissionsOfRoles } from './access/convert'
 import type { ActorFacts } from './access/facts'
 import type { ServiceActor } from './context'
 import { type ReadOnly, resolveGrants } from './grants'
-import { mayRemoveWithoutRole, peopleWithoutRole, runsOrganisation } from './leaving'
-import { mayEndRoles } from './organization/sender'
+import { mayRemoveWithoutRole, peopleWithoutRole, removesEverywhere } from './leaving'
 import { ownersWhoCanSignIn } from './owners'
 import {
   DEFAULT_ROLE_KINDS,
@@ -37,9 +37,11 @@ import {
   PERMISSIONS,
   type Permission,
 } from './permissions'
-import { type HeldAssignment, rolesHeld } from './roles-held'
+import { mayChangePerson } from './power'
+import { rolesHeld } from './roles-held'
 import { defaultKindOf, SHIPPED_KIND } from './shipped-roles'
 import { fitsATablet } from './staff'
+import { rolesOfEverybody } from './team-read'
 
 /** One role as the settings show it. */
 export interface RoleView {
@@ -67,7 +69,9 @@ export interface RoleView {
 export interface StaffView {
   readonly id: string
   readonly displayName: string
+  /** The first role they have here; `roleIds` has every one. */
   readonly roleId: string
+  readonly roleIds: readonly string[]
   readonly hasPin: boolean
   readonly pinSetAt: Date | null
   /** True when the person has their own sign-in. */
@@ -79,7 +83,7 @@ export interface StaffView {
 }
 
 /** Somebody who works at no venue. */
-export interface WithoutRoleView extends Omit<StaffView, 'roleId'> {
+export interface WithoutRoleView extends Omit<StaffView, 'roleId' | 'roleIds'> {
   /** Their role for the whole organisation (Owner, Admin), or null when they have no role at all. */
   readonly organizationRole: string | null
   /** Whether the actor may remove them for good; `staff.archive` checks it again. */
@@ -127,8 +131,9 @@ export interface StaffSettings {
   /** What the actor holds here of the team's permissions. */
   readonly may: readonly TeamKey[]
   /**
-   * The roles (by id, or kind for one not made yet) and the people whose permissions the actor
-   * holds here: the only ones they may give, change or remove.
+   * The roles (by id, or kind for one not made yet) whose permissions the actor holds here, and the
+   * people who hold nothing the actor doesn't, at any venue: the only ones they may give, change or
+   * remove.
    */
   readonly coveredRoles: ReadonlySet<string>
   readonly coveredPeople: ReadonlySet<string>
@@ -193,47 +198,6 @@ export function addedSince(
   )
 }
 
-/** Somebody with a role for the whole organisation. */
-interface OrganizationHolder {
-  /** Every role they have now, there and at venues: what `rolesHeld` reads of one person. */
-  readonly held: Pick<HeldAssignment, 'kind' | 'venueId' | 'permissions'>[]
-  /** What their roles for the whole organisation are called. */
-  readonly names: string[]
-  owner: boolean
-  /** Whether they have a role at a live venue as well. */
-  atVenue: boolean
-}
-
-/** The live people with a role for the whole organisation (Owner, Admin). */
-async function organizationHolders(tx: ReadOnly): Promise<Map<string, OrganizationHolder>> {
-  const rows = await tx
-    .select({
-      id: roleAssignments.staffMemberId,
-      venueId: roleAssignments.venueId,
-      venueArchivedAt: venues.archivedAt,
-      kind: roles.kind,
-      name: roles.name,
-      permissions: roles.permissions,
-    })
-    .from(roleAssignments)
-    .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-    .innerJoin(staffMembers, eq(staffMembers.id, roleAssignments.staffMemberId))
-    .leftJoin(venues, eq(venues.id, roleAssignments.venueId))
-    .where(and(isNull(roleAssignments.endedAt), isNull(staffMembers.archivedAt)))
-    .orderBy(asc(roleAssignments.id))
-  const people = new Map<string, OrganizationHolder>()
-  for (const { id, name, venueArchivedAt, ...role } of rows) {
-    const person = people.get(id) ?? { held: [], names: [], owner: false, atVenue: false }
-    people.set(id, person)
-    person.held.push(role)
-    if (role.venueId === null) {
-      person.names.push(name)
-      person.owner ||= role.kind === 'owner'
-    } else if (venueArchivedAt === null) person.atVenue = true
-  }
-  return new Map([...people].filter(([, { names }]) => names.length > 0))
-}
-
 /**
  * The venue's roles, staff and shared devices: for an actor who may see any of them, and only those
  * they may see.
@@ -267,7 +231,12 @@ export async function readStaffSettings(
     const stored: StoredRole[] = await tx
       .select()
       .from(roles)
-      .where(and(eq(roles.venueId, venue.id), isNull(roles.archivedAt)))
+      .where(
+        and(
+          or(eq(roles.venueId, venue.id), and(isNull(roles.venueId), isNull(roles.kind))),
+          isNull(roles.archivedAt),
+        ),
+      )
       .orderBy(asc(roles.createdAt), asc(roles.id))
     const defaults: RoleView[] = DEFAULT_ROLE_KINDS.map((defaultKind) => {
       const kind = SHIPPED_KIND[defaultKind]
@@ -309,17 +278,8 @@ export async function readStaffSettings(
         displayName: staffMembers.displayName,
         pinSetAt: staffMembers.pinSetAt,
         userId: staffMembers.userId,
-        roleId: roleAssignments.roleId,
       })
       .from(staffMembers)
-      .leftJoin(
-        roleAssignments,
-        and(
-          eq(roleAssignments.staffMemberId, staffMembers.id),
-          eq(roleAssignments.venueId, venue.id),
-          isNull(roleAssignments.endedAt),
-        ),
-      )
       .where(isNull(staffMembers.archivedAt))
       .orderBy(asc(staffMembers.displayName), asc(staffMembers.id))
     // The venues with a Telegram group, and who has or had a role there: Restro takes nobody out
@@ -341,11 +301,13 @@ export async function readStaffSettings(
           ).map((row) => row.id),
     )
     const without = await peopleWithoutRole(tx)
-    const holders = await organizationHolders(tx)
-    const nowhere = [...holders.values()].some(({ atVenue }) => !atVenue)
-    const runs =
-      (without.size > 0 || nowhere) && (await runsOrganisation(tx, input.tenantId, input.actor))
-    const ends = runs && nowhere
+    const held = await rolesOfEverybody(tx)
+    const holders = new Map(
+      [...held].filter(([, has]) => has.some(({ venueId }) => venueId === null)),
+    )
+    const nowhere = [...holders.values()].some((has) => !has.some(({ atVenue }) => atVenue))
+    const everywhere = removesEverywhere(standing)
+    const ends = sees.has('people.remove') && everywhere && nowhere
     const ableOwners = ends ? await ownersWhoCanSignIn(tx, input.tenantId) : []
     const staff: StaffView[] = []
     const withoutRole: WithoutRoleView[] = []
@@ -359,19 +321,23 @@ export async function readStaffSettings(
         accountUserId: person.userId,
         telegramGroup: inGroups.has(person.id),
       }
-      if (person.roleId !== null) {
-        staff.push({ ...shown, roleId: person.roleId })
+      const has = held.get(person.id) ?? []
+      const roleIds = has.flatMap((role) => (role.venueId === venue.id ? [role.roleId] : []))
+      const [roleId] = roleIds
+      if (roleId !== undefined) {
+        staff.push({ ...shown, roleId, roleIds })
         continue
       }
-      const holder = holders.get(person.id)
-      if (holder !== undefined && !holder.atVenue) {
+      if (holders.has(person.id) && !has.some(({ atVenue }) => atVenue)) {
+        const wide = has.filter(({ venueId }) => venueId === null)
         withoutRole.push({
           ...shown,
-          organizationRole: holder.names.join(', '),
+          organizationRole: wide.map(({ name }) => name).join(', '),
           removable:
             ends &&
-            mayEndRoles(standing, holder.held) &&
-            (!holder.owner || ableOwners.some((userId) => userId !== person.userId)),
+            mayChangePerson(standing, has) &&
+            (!wide.some(({ kind }) => kind === 'owner') ||
+              ableOwners.some((userId) => userId !== person.userId)),
         })
         continue
       }
@@ -381,7 +347,7 @@ export async function readStaffSettings(
         venueId: venue.id,
         may: sees.has('people.remove'),
         holdsAll: covers,
-        runsOrganisation: runs,
+        everywhere,
       })
       if (answer === 'yes') withoutRole.push({ ...shown, organizationRole: null, removable: true })
     }
@@ -422,12 +388,13 @@ export async function readStaffSettings(
         may,
         coveredRoles,
         coveredPeople: new Set(
-          staff.filter((person) => coveredRoles.has(person.roleId)).map((person) => person.id),
+          staff.flatMap(({ id }) => (mayChangePerson(standing, held.get(id) ?? []) ? [id] : [])),
         ),
         roles: seesPeople || sees.has('roles.see') ? listed : [],
         staff: seesPeople ? staff : [],
         withoutRole: seesPeople ? withoutRole : [],
-        owners: [...holders.values()].filter(({ owner }) => owner).length,
+        owners: [...holders.values()].filter((has) => has.some(({ kind }) => kind === 'owner'))
+          .length,
         everywhere: new Set(holders.keys()),
         accountHolders: new Map(
           people.flatMap(({ userId, displayName }) =>
@@ -525,7 +492,7 @@ export async function readVenueAccess(
 /**
  * Why no Telegram link may be made at this venue for this person, or null. They must have a role
  * here, and whoever makes the link must hold everything the person does, at every venue and for the
- * whole organisation, as unlinking asks (`mayEndRoles`); anybody makes their own. Whether they may
+ * whole organisation, as unlinking asks (`mayChangePerson`); anybody makes their own. Whether they may
  * change the alert settings at all is `settings.alerts`, which the caller has asked already.
  */
 export async function refusalToLinkTelegram(
@@ -548,6 +515,6 @@ export async function refusalToLinkTelegram(
       .where(eq(staffMembers.id, staffMemberId))
     if (actor.kind === 'user' && person?.userId === actor.userId) return null
     const standing = await standingIn(tx, { tenantId, actor, signedInAt })
-    return mayEndRoles(standing, held) ? null : 'permission_denied'
+    return mayChangePerson(standing, held) ? null : 'permission_denied'
   })
 }

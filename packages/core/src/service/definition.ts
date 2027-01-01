@@ -32,10 +32,15 @@ import type { SendMenu } from './send-menu'
  */
 export type Idempotency = 'order_ring' | 'sent_order' | 'by_nature' | 'by_state'
 
+/** A live venue a command holds, with what its Log needs. */
+export type LiveVenue = Pick<Venue, 'id' | 'timezone' | 'serviceDayEndsAt'>
+
 /** What a handler gets: the transaction, the venue, the provenance, the row locks, the Log. */
 export interface ServiceTx extends LeaseTx {
   /** The venue, locked `FOR SHARE` and live. */
   readonly venue: Venue
+  /** Every live venue, in id order, for a command with an `organizationLock`; else none. */
+  readonly liveVenues: readonly LiveVenue[]
   /** The venue's service day at `now`. */
   readonly serviceDate: string
   /** The caller's clock, for decisions made in memory. Deadlines use the database's `now()`. */
@@ -200,6 +205,13 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
    * the shared lock and deadlocking on the upgrade. Left out: `share`.
    */
   readonly venueLock?: VenueLockStrength
+  /**
+   * For a command that changes who holds what, or acts on somebody because of what they hold
+   * (`power.ts`): every live venue is locked this hard, then the organisation's row, before the
+   * actor's permissions are read. Two of them run one after the other, so each compares what the one
+   * before it left. Left out: only the command's own venue is locked.
+   */
+  readonly organizationLock?: VenueLockStrength
   /**
    * A settings change: a signed-in actor must have entered their password within
    * `FRESH_SIGN_IN_MINUTES` (D122 §7), or it is refused `sign_in_again`. Left out: not needed.
