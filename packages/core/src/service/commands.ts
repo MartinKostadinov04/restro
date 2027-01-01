@@ -768,7 +768,7 @@ export const SERVICE_COMMANDS = {
     'staff.add',
     { displayName: DisplayNameSchema, roleId: RoleRefSchema },
     addStaff,
-    { asksOf: () => ['people.edit', 'people.give_role'] },
+    { asks: 'people.edit' },
   ),
   'staff.rename': rolesChange(
     'staff.rename',

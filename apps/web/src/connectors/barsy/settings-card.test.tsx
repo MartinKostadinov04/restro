@@ -132,10 +132,13 @@ describe('the barsy system settings card (an instance, the whole installation)',
     await user.click(await screen.findByRole('option', { name: 'Годност в дни' }))
     await user.click(screen.getByRole('button', { name: 'Save settings' }))
     await waitFor(() =>
-      expect(toasts.error).toHaveBeenCalledWith('Only owners and admins can do this.', {
-        duration: Number.POSITIVE_INFINITY,
-        closeButton: true,
-      }),
+      expect(toasts.error).toHaveBeenCalledWith(
+        "Your role doesn't include this. Ask someone whose role does.",
+        {
+          duration: Number.POSITIVE_INFINITY,
+          closeButton: true,
+        },
+      ),
     )
     expect(screen.queryByRole('alert')).toBeNull()
   })

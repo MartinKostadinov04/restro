@@ -113,7 +113,7 @@ describe('the venue name', () => {
   })
 
   it.each([
-    ['not_allowed', 'Only an owner or admin can rename a venue.'],
+    ['not_allowed', "Your role doesn't include this. Ask someone whose role does."],
     ['invalid', 'This name cannot be used. Check it and try again.'],
     ['venue_archived', 'This venue was deleted.'],
     ['failed', "Restro couldn't change the name. Nothing changed; try again."],

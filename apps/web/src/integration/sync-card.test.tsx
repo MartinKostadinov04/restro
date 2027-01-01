@@ -39,7 +39,7 @@ describe('the "Sync everything" card of an instance', () => {
   })
 
   it.each([
-    ['not_manager', 'Only owners and admins can start a sync.'],
+    ['not_manager', "Your role doesn't include starting a sync. Ask someone whose role does."],
     ['no_credentials', 'Save the barsy credentials first.'],
     ['checking', 'The connection is being checked. Wait until it finishes.'],
     ['not_connected', 'The connection to barsy has to work first. See the status above.'],

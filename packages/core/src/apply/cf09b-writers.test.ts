@@ -15,7 +15,6 @@ import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { makeAuthority } from '../access/closed'
 import { seedAuthority } from '../access/seed-authority'
 import { newId } from '../ids'
 import { venueHoldsNewItems, venueOwnPublishRules, venuePublishesAfterSync } from '../sync-settings'
@@ -350,13 +349,7 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
     })
 
     it('asks the job at the second venue too, when a finish names another one', async () => {
-      const ofVenueA = makeAuthority({
-        purpose: 'publish',
-        tenantId: tenant,
-        venueId: venueA,
-        signs: () => false,
-        asks: { reason: 'publish' },
-      })
+      const ofVenueA = seedAuthority(tenant, 'publish', { venueId: venueA })
       const run = await startJobRun(app, ofVenueA, {
         kind: 'publish_files',
         integrationId,

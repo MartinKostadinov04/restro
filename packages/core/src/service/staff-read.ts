@@ -18,7 +18,7 @@ import {
   venues,
   withTenant,
 } from '@restro/db'
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
 
 import { PERMISSION_LIST, type PermissionKey, shippedRole, type VenueKey } from '../access'
 import { readOrderingSettings } from '../ordering-settings'
@@ -39,6 +39,7 @@ import {
 } from './permissions'
 import { type HeldAssignment, rolesHeld } from './roles-held'
 import { defaultKindOf, SHIPPED_KIND } from './shipped-roles'
+import { fitsATablet } from './staff'
 
 /** One role as the settings show it. */
 export interface RoleView {
@@ -109,6 +110,16 @@ export interface DeviceView {
   readonly createdAt: Date
   /** True for the session that is asking (it can't revoke itself). */
   readonly isThisSession: boolean
+  /** The role a tablet paired with a code holds; null on a browser marked shared. */
+  readonly role: TabletRoleView | null
+}
+
+/** A role as a tablet's list shows it: what a command names it by, and what it is called. */
+export interface TabletRoleView {
+  /** Its id, or for a role nothing has made yet, its kind. */
+  readonly ref: string
+  readonly name: string
+  readonly kind: string | null
 }
 
 /** The people settings of one venue. */
@@ -144,6 +155,8 @@ export interface StaffSettings {
   /** True when the venue has a Telegram group linked for its alerts. */
   readonly telegramGroup: boolean
   readonly devices: readonly DeviceView[]
+  /** The roles the actor may give a tablet here; empty without `devices.add`. */
+  readonly tabletRoles: readonly TabletRoleView[]
 }
 
 /** Why the settings can't be read. */
@@ -380,8 +393,12 @@ export async function readStaffSettings(
         name: sharedDevices.name,
         createdAt: sharedDevices.createdAt,
         sessionId: sharedDevices.sessionId,
+        roleId: sharedDevices.roleId,
+        roleName: roles.name,
+        roleKind: roles.kind,
       })
       .from(sharedDevices)
+      .leftJoin(roles, eq(roles.id, sharedDevices.roleId))
       .where(and(eq(sharedDevices.venueId, venue.id), isNull(sharedDevices.revokedAt)))
       .orderBy(asc(sharedDevices.createdAt), asc(sharedDevices.id))
 
@@ -397,6 +414,7 @@ export async function readStaffSettings(
         .map((role) => role.id ?? role.defaultKind ?? ''),
     )
     const seesPeople = sees.has('people.see')
+    const tabletRoles = sees.has('devices.add') ? await rolesForTablet(tx, venue.id, covers) : []
 
     return {
       ok: true,
@@ -422,10 +440,41 @@ export async function readStaffSettings(
           name: device.name,
           createdAt: device.createdAt,
           isThisSession: device.sessionId === sessionId,
+          role:
+            device.roleId === null || device.roleName === null
+              ? null
+              : { ref: device.roleId, name: device.roleName, kind: device.roleKind },
         })),
+        tabletRoles,
       },
     } as const
   })
+}
+
+/**
+ * The roles a tablet of this venue may be given by somebody who holds what `covers` says: the
+ * venue's and the organisation's, and the default ones nothing has made yet, named by their kind.
+ */
+async function rolesForTablet(
+  tx: ReadOnly,
+  venueId: string,
+  covers: (keys: readonly string[]) => boolean,
+): Promise<TabletRoleView[]> {
+  const stored = await tx
+    .select()
+    .from(roles)
+    .where(and(or(eq(roles.venueId, venueId), isNull(roles.venueId)), isNull(roles.archivedAt)))
+    .orderBy(asc(roles.createdAt), asc(roles.id))
+  const unmade = (['shared_tablet', 'staff', 'manager'] as const)
+    .filter((kind) => !stored.some((role) => role.kind === kind))
+    .filter((kind) => covers(shippedRole(kind).permissions))
+    .map((kind) => ({ ref: kind, name: shippedRole(kind).name, kind }))
+  const made = stored
+    .filter((role) => fitsATablet(role, venueId) && covers(role.permissions))
+    .map((role) => ({ ref: role.id, name: role.name, kind: role.kind }))
+  return [...unmade, ...made].sort(
+    (a, b) => Number(b.kind === 'shared_tablet') - Number(a.kind === 'shared_tablet'),
+  )
 }
 
 /** What an actor holds at a venue, for the settings tab to decide which sections it draws. */

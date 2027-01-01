@@ -23,6 +23,7 @@ device.code_try | from guest | no permission
 device.mark_shared | from staff | night.view; a fresh sign-in
 device.pair | from guest | no permission
 device.revoke | from staff | settings.roles; a fresh sign-in
+device.set_role | from staff | settings.roles; a fresh sign-in
 floor.archive_gone | from worker | no permission
 floor.table_returned | from worker | no permission
 floor.table_vanished | from worker | no permission

@@ -11,9 +11,9 @@
 // `settings.roles` off their own role would lock the venue out of this screen. The three default
 // names stay as Restro ships them, so a venue that wants its own name copies one, which is what
 // copying is still for. Nobody gives what they don't hold: such a tick is shown unticked and
-// read-only. A shared device is listed and stopped here; it is made on the bar tablet itself, by a
-// staff-only account, from Tonight (RR-O35), or paired with a one-time code the owner gets here
-// with "Add a device" (D153, #311), shown once and never again.
+// read-only. A shared device is listed here: a paired one with the role it holds, which whoever may
+// add tablets gives it with the one-time code (D153, #311), shown once and never again, and may
+// change later.
 import { ChevronRightIcon } from 'lucide-react'
 import { useFormatter, useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
@@ -30,6 +30,13 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -44,6 +51,7 @@ import {
   copyRoleAction,
   resetRoleAction,
   revokeSharedDeviceAction,
+  setDeviceRoleAction,
   updateRoleAction,
 } from '@/server/settings/staff-actions'
 import type { StaffRoleView, StaffView } from '@/server/settings/staff-view'
@@ -141,14 +149,16 @@ export function StaffRoles({ view, runner }: { view: StaffView; runner: Runner }
               </span>
               <ChevronRightIcon aria-hidden className="size-4 text-muted-foreground" />
             </button>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label={`${t('sf_copy')}: ${candidate.name}`}
-              onClick={() => setCopying(candidate)}
-            >
-              {t('sf_copy')}
-            </Button>
+            {view.may.includes('roles.edit') && candidate.givable ? (
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={`${t('sf_copy')}: ${candidate.name}`}
+                onClick={() => setCopying(candidate)}
+              >
+                {t('sf_copy')}
+              </Button>
+            ) : null}
           </li>
         ))}
       </ul>
@@ -244,6 +254,7 @@ function RoleSheet({
     setResetting(false)
   }, [role])
   const held = new Set(view.held)
+  const edits = view.may.includes('roles.edit')
 
   function setPermissions(target: StaffRoleView, next: readonly string[]) {
     // Only the Owner role refuses a tick; a default role below it is the venue's to change (#366).
@@ -279,7 +290,7 @@ function RoleSheet({
           <>
             <SheetHeader>
               {/* A default role keeps the name Restro ships; a venue's own renames in place. */}
-              {role.defaultKind !== null ? (
+              {role.defaultKind !== null || !edits ? (
                 <SheetTitle>{role.name}</SheetTitle>
               ) : (
                 <>
@@ -317,8 +328,8 @@ function RoleSheet({
                   )}
                   {group.permissions.map((permission) => {
                     const ticked = role.permissions.includes(permission)
-                    const cannotGive = !ticked && !view.operator && !held.has(permission)
-                    const locked = role.readOnly || cannotGive
+                    const cannotGive = edits && !ticked && !view.operator && !held.has(permission)
+                    const locked = !edits || role.readOnly || cannotGive
                     // An ability Restro added after the venue ticked this role (#366): unticked,
                     // in its own group like any other, and said to be new so it is not missed.
                     const added = !cannotGive && role.newPermissions.includes(permission)
@@ -361,7 +372,7 @@ function RoleSheet({
               ))}
             </div>
             {/* A default role is never archived: every venue always has its three (#366). */}
-            {role.defaultKind === null && role.people === 0 ? (
+            {edits && role.defaultKind === null && role.people === 0 ? (
               <SheetFooter>
                 <Button
                   variant="outline"
@@ -378,7 +389,7 @@ function RoleSheet({
                 </Button>
               </SheetFooter>
             ) : null}
-            {role.edited ? (
+            {edits && role.edited ? (
               <SheetFooter>
                 <Button variant="outline" disabled={pending} onClick={() => setResetting(true)}>
                   {t('sf_reset')}
@@ -465,6 +476,12 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
   const [stopping, setStopping] = useState<StaffView['devices'][number] | null>(null)
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
+  // The shipped "Shared tablet" role comes first in the list, and is preselected.
+  const preselected = view.tabletRoles[0]?.ref
+  const [picked, setPicked] = useState<string | undefined>(undefined)
+  const roleId = picked ?? preselected
+  const adds = view.may.includes('devices.add')
+  const removes = view.may.includes('devices.remove')
   // The code, shown once (#311): kept only in this dialog's state, never stored or sent again.
   const [code, setCode] = useState<{ readonly code: string; readonly expiresAt: string } | null>(
     null,
@@ -476,6 +493,7 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
     setAdding(false)
     setCode(null)
     setName('')
+    setPicked(undefined)
   }
 
   return (
@@ -484,7 +502,7 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
         <h3 id="staff-devices" className="flex-1 text-lg font-medium">
           {t('sf_devices')}
         </h3>
-        {view.canPairDevices ? (
+        {adds ? (
           <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
             {t('sf_dev_add')}
           </Button>
@@ -503,7 +521,41 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
                   })}
                 </p>
               </div>
-              {device.isThisSession || (device.paired && !view.canPairDevices) ? null : (
+              {!device.paired ? null : adds &&
+                view.tabletRoles.some((role) => role.ref === device.role?.ref) ? (
+                <Select
+                  value={device.role?.ref ?? ''}
+                  onValueChange={(next) =>
+                    run(
+                      () =>
+                        setDeviceRoleAction({
+                          venueId: view.venueId,
+                          deviceId: device.id,
+                          roleId: next,
+                        }),
+                      { done: t('st_saved') },
+                    )
+                  }
+                  disabled={pending}
+                >
+                  <SelectTrigger
+                    className="w-44 max-w-full"
+                    aria-label={`${t('sf_role')}: ${device.name}`}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {view.tabletRoles.map((role) => (
+                      <SelectItem key={role.ref} value={role.ref}>
+                        {role.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <span className="text-sm text-muted-foreground">{device.role?.name}</span>
+              )}
+              {device.isThisSession || !removes || (device.paired && !adds) ? null : (
                 <Button variant="outline" size="sm" onClick={() => setStopping(device)}>
                   {device.paired ? t('sf_dev_remove') : t('sf_dev_stop')}
                 </Button>
@@ -522,7 +574,7 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
                   {t('sf_dev_waiting', { time: time(device.expiresAt) })}
                 </p>
               </div>
-              {view.canPairDevices ? (
+              {adds ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -541,11 +593,6 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
           ))}
         </ul>
       )}
-      {/* The bar tablet is made on the tablet itself, by a staff-only account (RR-O35). */}
-      <p className="text-sm text-muted-foreground" data-testid="staff-devices-how">
-        {t('sf_dev_how')}
-      </p>
-
       <Dialog open={adding} onOpenChange={(open) => !open && closeAdding()}>
         <DialogContent>
           {code === null ? (
@@ -553,11 +600,15 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
               className="grid gap-4"
               onSubmit={(event) => {
                 event.preventDefault()
-                run(() => addDeviceAction({ venueId: view.venueId, name: name.trim() }), {
-                  onOk: (answer) => {
-                    if (answer.ok) setCode({ code: answer.code, expiresAt: answer.expiresAt })
+                const picked = roleId === undefined ? {} : { roleId }
+                run(
+                  () => addDeviceAction({ venueId: view.venueId, name: name.trim(), ...picked }),
+                  {
+                    onOk: (answer) => {
+                      if (answer.ok) setCode({ code: answer.code, expiresAt: answer.expiresAt })
+                    },
                   },
-                })
+                )
               }}
             >
               <DialogHeader>
@@ -573,6 +624,21 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
                   placeholder={t('sf_dev_example')}
                   onChange={(event) => setName(event.target.value)}
                 />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="device-role">{t('sf_role')}</Label>
+                <Select value={roleId ?? ''} onValueChange={setPicked}>
+                  <SelectTrigger id="device-role" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {view.tabletRoles.map((role) => (
+                      <SelectItem key={role.ref} value={role.ref}>
+                        {role.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={closeAdding}>

@@ -33,6 +33,7 @@ import {
   deviceKeyHash,
   formatDeviceCode,
   generateDeviceCode,
+  type TabletRole,
 } from '@restro/core/service'
 import {
   authSession,
@@ -138,7 +139,11 @@ export type AddDeviceResult =
  * every organisation: the pointer is written first and counted, and a clash (or core's
  * `code_taken`) drops this pointer and draws another code, never touching the other code.
  */
-export async function addDevice(scope: SettingsScope, name: string): Promise<AddDeviceResult> {
+export async function addDevice(
+  scope: SettingsScope,
+  name: string,
+  roleId?: TabletRole,
+): Promise<AddDeviceResult> {
   const key = deviceCodeKey()
   for (let attempt = 0; attempt < ISSUE_ATTEMPTS; attempt++) {
     const code = generateDeviceCode()
@@ -160,6 +165,7 @@ export async function addDevice(scope: SettingsScope, name: string): Promise<Add
       name,
       selector,
       codeHash: deviceCodeHash(key, code),
+      ...(roleId === undefined ? {} : { roleId }),
     })
     if (!result.ok) {
       await dropPointer(selector, place)

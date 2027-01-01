@@ -149,7 +149,7 @@ describe('Settings -> Integrations, source-agnostic', () => {
 
   it('is read-only for someone who cannot manage: it shows everything and offers no change', () => {
     screenOf(integrationsView({ canManage: false }))
-    expect(screen.getByTestId('read-only').textContent).toContain('Only owners and admins')
+    expect(screen.getByTestId('read-only').textContent).toContain("Your role doesn't include")
     expect(screen.queryByRole('button', { name: 'Save systems' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add barsy' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()

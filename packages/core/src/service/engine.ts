@@ -46,8 +46,8 @@ import { type GuestEmailJob, GuestEmailJobSchema, type PaymentJob, PaymentJobSch
 import { readModules, type VenueModule } from '../modules'
 import { serviceDate } from '../service-day'
 import { ORDER_CHANGES_PER_MINUTE } from '../table-order'
+import { standingIn } from './access'
 import { askForProof, proofOfCommand } from './access/passed'
-import { standingIn } from './access/standing'
 import { actionsSince, findInRing, pushToRing } from './action-ring'
 import {
   isFreshSignIn,

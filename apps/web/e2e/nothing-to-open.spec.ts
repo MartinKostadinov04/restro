@@ -64,7 +64,7 @@ test('a waiter whose venue has nothing on is told so, from the venue and from th
     page,
     'nothing-to-open',
     'This account has nothing to open at this venue',
-    "Ask the organisation's owner. The owner chooses which parts of Restro the venue uses and what each role can do.",
+    'What you can open depends on your role and on the parts of Restro the venue uses. Ask someone who can change roles or switch modules on.',
   )
   await context.close()
 })
@@ -76,7 +76,7 @@ test('with roles at two venues that open nothing, the list says so', async ({ br
     page,
     'venues-nothing-opens',
     'You have nothing to open at your venues',
-    "Ask the organisation's owner. The owner chooses which parts of Restro each venue uses and what each role can do.",
+    'What you can open depends on your role and on the parts of Restro each venue uses. Ask someone who can change roles or switch modules on.',
   )
   await context.close()
 })
@@ -88,7 +88,7 @@ test('with no role at any venue, the list says there is no access', async ({ bro
     page,
     'venues-no-access',
     'You have no access to any venue',
-    'Ask an owner or admin of the organisation to give you a role at a venue.',
+    'Ask someone who can give roles to give you one at a venue.',
   )
   await expect(page.getByTestId('venues-empty')).toHaveCount(0)
   await context.close()

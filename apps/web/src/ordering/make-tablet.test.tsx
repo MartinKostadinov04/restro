@@ -57,7 +57,7 @@ describe('Make this the bar tablet', () => {
     await make('Bar 1')
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        'Only a staff account can make this the bar tablet: sign in here with an account whose role is Staff.',
+        'This account can do more than a shared tablet should. Add the tablet with a code instead: “Add a device”, under “Shared devices”.',
         expect.anything(),
       ),
     )
