@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { newId, serviceDate, type VenueId } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import {
   applyService,
   guestEmailJobOf,
@@ -99,7 +99,7 @@ describe.skipIf(!hasDatabase)('the guest email of a cancelled reservation (#576)
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-guest-email-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Email club' })
+    await prepareTenant(pool, { tenantId, name: 'Email club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Email club', $2)`,
       [tenantId, `email-${newId('tn').slice(3, 11)}`],
@@ -119,7 +119,7 @@ describe.skipIf(!hasDatabase)('the guest email of a cancelled reservation (#576)
       pretty: false,
       destination: { write: (line: string) => void lines.push(line) },
     })
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Club Нощ',
       slug: testSlug('guest-email'),
     })

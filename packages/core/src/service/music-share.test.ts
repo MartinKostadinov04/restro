@@ -12,8 +12,8 @@ import { musicVenueSearches, withTenant } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { provisionVenue } from '../apply/provision'
 import { hasDatabase, testSlug } from '../apply/test-database'
+import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { spendVenueSearchShare } from './music-share'
 
@@ -32,7 +32,7 @@ describe.skipIf(!hasDatabase)('a venue’s share of the music-search ration (#96
 
   beforeAll(async () => {
     world = await openServiceWorld('music-share')
-    const venue = await provisionVenue(world.app, world.tenantId, {
+    const venue = await prepareVenue(world.app, world.tenantId, {
       name: 'Second club',
       slug: testSlug('music-share-2'),
     })

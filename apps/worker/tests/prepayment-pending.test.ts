@@ -16,7 +16,7 @@ import {
   serviceDate,
   type VenueId,
 } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import {
   applyService,
   guestEmailJobOf,
@@ -296,7 +296,7 @@ describe.skipIf(!hasDatabase)("a booking's money still wanted (#583)", () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-pending-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Pending club' })
+    await prepareTenant(pool, { tenantId, name: 'Pending club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Pending club', $2)`,
       [tenantId, `pending-${newId('tn').slice(3, 11)}`],
@@ -312,7 +312,7 @@ describe.skipIf(!hasDatabase)("a booking's money still wanted (#583)", () => {
     )
     await roleRowsBy(query, tenantId).holdEverywhere(ownerId, 'owner')
     log = await createLogger({ level: 'debug', pretty: false, destination: { write: () => {} } })
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Club Нощ',
       slug: testSlug('pending'),
     })
@@ -366,7 +366,7 @@ describe.skipIf(!hasDatabase)("a booking's money still wanted (#583)", () => {
     // Another venue's `warned` entry carrying the same payment id holds nothing back (#1050): the
     // sub-select names the payment's own venue in full. Read as a bare name, it bound to the
     // entry's own venue and matched any, and this warning would never have been raised.
-    const other = await provisionVenue(pool, tenantId, {
+    const other = await prepareVenue(pool, tenantId, {
       name: 'Друг клуб',
       slug: testSlug('pp-pending-other'),
     })

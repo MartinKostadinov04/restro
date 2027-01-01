@@ -17,12 +17,13 @@ import {
   readOpenedModules,
   type VenueModules,
 } from '../modules'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { DEFAULT_GUEST_FEATURES, type GuestFeatures } from '../theme'
 import { apply } from './apply'
 import type { ChangeTrace } from './change-trace'
 import { setGuestFeatures } from './guest-features'
 import { ModulesError, readModulesView, setModules, setOpenedModules } from './modules'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import { type ProvisionedMenu, provisionVenue } from './provision'
 import { publishMenu } from './publish'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
@@ -142,11 +143,11 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-modules-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Modules test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('modules') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Modules test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('modules') }))
       .id as `vn_${string}`
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     const section = newId('nd')
     const item = newId('nd')
     const manual = (node: string, fieldKey: string, value: unknown) => ({
@@ -341,7 +342,7 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
     /** A venue of its own, with a till, so Ordering has only its access left to be refused for. */
     const venueWith = async (modules?: VenueModules) => {
       const id = (
-        await provisionVenue(app, tenant, {
+        await prepareVenue(app, tenant, {
           name: 'Access',
           slug: testSlug('modules-access'),
           ...(modules === undefined ? {} : { modules }),
@@ -394,7 +395,7 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
     })
 
     it('names the missing bill, not the access, for Ordering at a hand-made venue', async () => {
-      const { id } = await provisionVenue(app, tenant, {
+      const { id } = await prepareVenue(app, tenant, {
         name: 'By hand',
         slug: testSlug('modules-hand'),
         modules: NOTHING,

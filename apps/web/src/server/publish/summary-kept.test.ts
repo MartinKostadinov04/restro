@@ -9,13 +9,11 @@ import {
   apply,
   createAsset,
   createTag,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
   publishMenu,
   renameVenue,
   setAssetVariants,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
@@ -117,10 +115,10 @@ describe.skipIf(!hasDatabase)('the header’s kept comparison (as restro_app)', 
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-publish-kept-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Kept club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Kept Club', slug: testSlug('kept') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Kept club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Kept Club', slug: testSlug('kept') }))
       .id as VenueId
-    menuId = (await provisionMenu(app, tenant, venueId)).id
+    menuId = (await prepareMenu(app, tenant, venueId)).id
     const section = newId('nd')
     await run([
       {

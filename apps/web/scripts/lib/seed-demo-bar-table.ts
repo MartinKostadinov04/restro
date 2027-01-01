@@ -25,13 +25,12 @@ import {
   applyFloor,
   finishJobRun,
   listVenueTables,
-  provisionMenu,
-  provisionTenant,
   publishMenu,
   setGuestFeatures,
   startJobRun,
   updateIntegration,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { integrations, venues, withTenant } from '@restro/db'
 import { styleCases } from '@restro/shell/testing'
@@ -172,7 +171,7 @@ export async function seedDemoBarTable(
   const pool = getPool()
   const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 })
   try {
-    await provisionTenant(pool, { tenantId, name: organizationName })
+    await prepareTenant(pool, { tenantId, name: organizationName })
     await owner.query(
       `insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)
          on conflict (id) do nothing`,
@@ -289,7 +288,7 @@ export async function seedDemoBarTable(
     ])
     await setStyle(pool, tenantId, demo.venueId, options.style)
     await setGuestFeatures(pool, tenantId, { venueId: demo.venueId, features: options.features })
-    const menu = await provisionMenu(pool, tenantId, demo.venueId)
+    const menu = await prepareMenu(pool, tenantId, demo.venueId)
     await publishMenu(pool, seedAuthority(tenantId, 'publish'), {
       menuId: menu.id,
       venueId: demo.venueId,

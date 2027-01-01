@@ -4,14 +4,8 @@
 // only fake: the roles are real rows, because the read asks for the permission to see the menu.
 
 import { type ChangeSet, LOCALES, type NodeId, newId } from '@restro/core'
-import {
-  apply,
-  changeVenueLanguages,
-  createMenu,
-  createTag,
-  provisionTenant,
-  provisionVenue,
-} from '@restro/core/apply'
+import { apply, changeVenueLanguages, createMenu, createTag } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import pg from 'pg'
@@ -118,7 +112,7 @@ describe.skipIf(!hasDatabase)('what each language of a venue still lacks', () =>
   beforeAll(async () => {
     useTestServerEnvironment()
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId: tenant, name: 'Club' })
+    await prepareTenant(getPool(), { tenantId: tenant, name: 'Club' })
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
       tenant,
       'Club',
@@ -143,7 +137,7 @@ describe.skipIf(!hasDatabase)('what each language of a venue still lacks', () =>
   beforeEach(async () => {
     asked.tenantId = tenant
     asked.role = 'owner'
-    venueId = (await provisionVenue(getPool(), tenant, { name: 'Main', slug: testSlug('untr') })).id
+    venueId = (await prepareVenue(getPool(), tenant, { name: 'Main', slug: testSlug('untr') })).id
   })
 
   afterAll(async () => {

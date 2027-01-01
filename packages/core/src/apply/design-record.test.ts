@@ -22,9 +22,10 @@ import {
 import { sha256Hex } from '../hash'
 import { type NodeId, newId } from '../ids'
 import { MenuSnapshotSchema } from '../snapshot/schema'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import { createAsset } from './create-asset'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import { loadDraft, PublishError, publishMenu } from './publish'
 import {
   appDatabaseUrl,
@@ -171,17 +172,16 @@ describe.skipIf(!hasDatabase)('the design record (as the restro_app role)', () =
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-design-record-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Design club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Design club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
       .id as `vn_${string}`
-    otherVenueId = (
-      await provisionVenue(app, otherTenant, { name: 'Else', slug: testSlug('else') })
-    ).id as `vn_${string}`
-    archivedVenueId = (await provisionVenue(app, tenant, { name: 'Gone', slug: testSlug('gone') }))
+    otherVenueId = (await prepareVenue(app, otherTenant, { name: 'Else', slug: testSlug('else') }))
+      .id as `vn_${string}`
+    archivedVenueId = (await prepareVenue(app, tenant, { name: 'Gone', slug: testSlug('gone') }))
       .id as `vn_${string}`
     await archiveVenue(app, tenant, archivedVenueId, NO_OPEN_PAYMENTS)
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     const section = newId('nd') as NodeId
     const item = newId('nd') as NodeId
     const manual = (node: string, fieldKey: string, value: unknown) => ({

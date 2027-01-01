@@ -15,8 +15,8 @@ import type { DesignValues } from '../design/contract'
 import { DEFAULT_DESIGN, readDesign } from '../design/record'
 import { type SavedStyleContent, styleValuesOf } from '../design/saved-style'
 import { newId } from '../ids'
+import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { ApplyError, apply } from './apply'
-import { provisionTenant, provisionVenue } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 const CLUB: SavedStyleContent = {
@@ -90,9 +90,9 @@ describe.skipIf(!hasDatabase)('the organisation’s saved Styles (as the restro_
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-design-styles-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Styles club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('styles') })).id
+    await prepareTenant(app, { tenantId: tenant, name: 'Styles club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('styles') })).id
   }, 60_000)
 
   afterAll(async () => {

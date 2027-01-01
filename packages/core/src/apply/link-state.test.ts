@@ -24,9 +24,10 @@ import { type NodeId, newId } from '../ids'
 import { resolve } from '../resolve'
 import { sortKeyBetween } from '../sort-keys'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { type ApplyResult, apply } from './apply'
 import { loadMenuDocument } from './load-document'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
@@ -178,18 +179,17 @@ describe.skipIf(!hasDatabase)('setLinkState and onlyIfUnplaced (as the restro_ap
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-link-state-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Link state test club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
-    secondVenueId = (
-      await provisionVenue(app, tenant, { name: 'Second', slug: testSlug('second') })
-    ).id
+    await prepareTenant(app, { tenantId: tenant, name: 'Link state test club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
+    secondVenueId = (await prepareVenue(app, tenant, { name: 'Second', slug: testSlug('second') }))
+      .id
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`
         insert into restro.integrations (id, tenant_id, kind, host)
         values (${integration}, ${tenant}, 'barsy', 'demo.example')`),
     )
-    menu = await provisionMenu(app, tenant, venueId)
-    secondMenu = await provisionMenu(app, tenant, secondVenueId)
+    menu = await prepareMenu(app, tenant, venueId)
+    secondMenu = await prepareMenu(app, tenant, secondVenueId)
     record = newId('sr')
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`

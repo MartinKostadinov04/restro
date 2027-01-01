@@ -12,7 +12,7 @@
 // tenant scope — and only a test that spends from two tenants can tell the two apart, so this file
 // does. Do not fold it back into one tenant.
 import { newId } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -39,10 +39,10 @@ describe.skipIf(!hasDatabase)(
     beforeAll(async () => {
       owner = openOwnerPool()
       app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-search-share-tests' })
-      await provisionTenant(app, { tenantId: clubOne, name: 'First club' })
-      await provisionTenant(app, { tenantId: clubTwo, name: 'Second club' })
-      venueOne = (await provisionVenue(app, clubOne, { name: 'One', slug: testSlug('share-1') })).id
-      venueTwo = (await provisionVenue(app, clubTwo, { name: 'Two', slug: testSlug('share-2') })).id
+      await prepareTenant(app, { tenantId: clubOne, name: 'First club' })
+      await prepareTenant(app, { tenantId: clubTwo, name: 'Second club' })
+      venueOne = (await prepareVenue(app, clubOne, { name: 'One', slug: testSlug('share-1') })).id
+      venueTwo = (await prepareVenue(app, clubTwo, { name: 'Two', slug: testSlug('share-2') })).id
     })
 
     afterAll(async () => {

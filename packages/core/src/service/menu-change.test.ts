@@ -6,8 +6,8 @@ import { randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { provisionMenu } from '../apply/provision'
 import { hasDatabase } from '../apply/test-database'
+import { prepareMenu } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
@@ -79,7 +79,7 @@ describe.skipIf(!hasDatabase)('a menu that changed a lot (as the restro_app role
 
   beforeAll(async () => {
     world = await openServiceWorld('menu-change')
-    menuId = (await provisionMenu(world.app, world.tenantId, world.venueId)).id
+    menuId = (await prepareMenu(world.app, world.tenantId, world.venueId)).id
   })
   afterAll(async () => {
     await world?.close()

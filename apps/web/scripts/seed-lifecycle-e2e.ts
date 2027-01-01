@@ -21,12 +21,11 @@ import {
   createIntegration,
   listVenueTables,
   mapBarsyVenue,
-  provisionMenu,
-  provisionVenue,
   publishMenu,
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { authOrganization } from '@restro/db'
 import { eq } from 'drizzle-orm'
@@ -167,11 +166,11 @@ async function seed(): Promise<void> {
   const pool = getPool()
 
   // --- "Lifecycle Bar": a menu with one item, a till venue, a table, all of it published -------
-  const bar = await provisionVenue(pool, organizationId, {
+  const bar = await prepareVenue(pool, organizationId, {
     name: 'Lifecycle Bar',
     slug: 'lifecycle-bar',
   })
-  const barMenu = await provisionMenu(pool, organizationId, bar.id)
+  const barMenu = await prepareMenu(pool, organizationId, bar.id)
   const section = newId('nd')
   const item = newId('nd')
   const text = (value: string) => ({ bg_BG: value, en_US: value })
@@ -259,11 +258,11 @@ async function seed(): Promise<void> {
   })
 
   // --- "Lifecycle Keeper": a venue that stays, with a menu and nothing published ---------------
-  const keeper = await provisionVenue(pool, organizationId, {
+  const keeper = await prepareVenue(pool, organizationId, {
     name: 'Lifecycle Keeper',
     slug: 'lifecycle-keeper',
   })
-  await provisionMenu(pool, organizationId, keeper.id)
+  await prepareMenu(pool, organizationId, keeper.id)
   // The member's role at the bar, which reads and changes nothing: without a role at a venue a
   // member opens none of its screens (D157).
   await readerAtVenues(

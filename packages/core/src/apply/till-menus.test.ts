@@ -9,8 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import { newId } from '../ids'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { listMenus } from './menus'
-import { provisionMenu, provisionTenant, provisionVenue } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 import { ensureTillMenus, listTillMenus, MENU_ROOT_LINK_TYPE, tillMenuRootId } from './till-menus'
 
@@ -28,10 +28,10 @@ describe.skipIf(!hasDatabase)(
     beforeAll(async () => {
       owner = openOwnerPool()
       app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-till-menus-tests' })
-      await provisionTenant(app, { tenantId: tenant, name: 'Till menus test' })
-      venueId = (await provisionVenue(app, tenant, { name: 'Till', slug: testSlug('till') })).id
-      firstMenu = (await provisionMenu(app, tenant, venueId)).id
-      fresh = (await provisionVenue(app, tenant, { name: 'Fresh', slug: testSlug('fresh') })).id
+      await prepareTenant(app, { tenantId: tenant, name: 'Till menus test' })
+      venueId = (await prepareVenue(app, tenant, { name: 'Till', slug: testSlug('till') })).id
+      firstMenu = (await prepareMenu(app, tenant, venueId)).id
+      fresh = (await prepareVenue(app, tenant, { name: 'Fresh', slug: testSlug('fresh') })).id
       await owner.query(
         "insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'barsy', 'till.example.test')",
         [integration, tenant],

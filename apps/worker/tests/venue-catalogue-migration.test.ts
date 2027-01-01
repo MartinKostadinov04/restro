@@ -32,12 +32,10 @@ import {
 import {
   appendSourceRecords,
   createIntegration,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
   publishMenu,
   updateIntegration,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { parseSealPublicKey, sealBarsyCredentials } from '@restro/core/seal'
 import { generateSealKeyPair, parseSealPrivateKey } from '@restro/core/seal-open'
 import { seedAuthority } from '@restro/core/seed-authority'
@@ -167,13 +165,13 @@ describe.skipIf(!hasDatabase)('migration 0016 and the first sync after it (CF-16
     }
 
     // The tenant, the demo venue and its integration, as before CF-16 (price: current_price).
-    await provisionTenant(pool, { tenantId, name: 'Demo club' })
-    const venue = await provisionVenue(pool, tenantId, {
+    await prepareTenant(pool, { tenantId, name: 'Demo club' })
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Demo club',
       slug: testSlug('demo-club'),
     })
     venueId = venue.id
-    menuId = (await provisionMenu(pool, tenantId, venueId)).rootNodeId
+    menuId = (await prepareMenu(pool, tenantId, venueId)).rootNodeId
     await createIntegration(pool, tenantId, {
       kind: 'barsy',
       host: fake.host,

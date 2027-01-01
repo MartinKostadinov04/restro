@@ -18,7 +18,8 @@ import {
   serviceDate,
   type VenueId,
 } from '@restro/core'
-import { archiveVenue, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { archiveVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import {
   applyService,
   openCardPayment,
@@ -222,7 +223,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-prepayment-alerts', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Prepaid club' })
+    await prepareTenant(pool, { tenantId, name: 'Prepaid club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Prepaid club', $2)`,
       [tenantId, `prepaid-${newId('tn').slice(3, 11)}`],
@@ -242,7 +243,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
       pretty: false,
       destination: { write: (line: string) => void logged.push(line) },
     })
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Club Нощ',
       slug: testSlug('pp-alerts'),
     })
@@ -361,7 +362,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
     // Another venue's entry carrying the same payment id, due 11 minutes ago, is not this payment's
     // (#1050): the sub-select names the payment's own venue in full. Read as a bare name, it bound
     // to the entry's own venue and matched any.
-    const other = await provisionVenue(pool, tenantId, {
+    const other = await prepareVenue(pool, tenantId, {
       name: 'Друг клуб',
       slug: testSlug('pp-alerts-other'),
     })

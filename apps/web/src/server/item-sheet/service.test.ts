@@ -12,10 +12,8 @@ import {
   createTag,
   deleteMenu,
   type ProvisionedMenu,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool, events, fieldValues, withTenant } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
@@ -163,17 +161,16 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-item-sheet-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Item sheet test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
-    otherVenueId = (
-      await provisionVenue(app, otherTenant, { name: 'Other', slug: testSlug('main') })
-    ).id
+    await prepareTenant(app, { tenantId: tenant, name: 'Item sheet test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') })).id
+    otherVenueId = (await prepareVenue(app, otherTenant, { name: 'Other', slug: testSlug('main') }))
+      .id
     await owner.query(
       `insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'barsy', 'demo.example')`,
       [integration, tenant],
     )
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     record = newId('sr')
     await owner.query(
       `insert into restro.source_records
@@ -394,7 +391,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
     })
 
     it('answers null when the proof is of another venue or another organisation', async () => {
-      const sibling = (await provisionVenue(app, tenant, { name: 'Two', slug: testSlug('two') })).id
+      const sibling = (await prepareVenue(app, tenant, { name: 'Two', slug: testSlug('two') })).id
       const see = seedCan('menu.see', tenant, venueId)
       for (const at of [{ venueId: sibling }, { tenantId: otherTenant, venueId: otherVenueId }]) {
         expect(await loadItemSheet(scopeOf(linked, { ...at, see }), services)).toBeNull()

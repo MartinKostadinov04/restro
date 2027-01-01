@@ -9,13 +9,11 @@ import {
   apply,
   createArea,
   createMenu,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
   publishMenu,
   renameMenu,
   setMenuRoute,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -89,11 +87,11 @@ describe.skipIf(!hasDatabase)('loadPublishSummary (as the restro_app role)', () 
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-publish-summary-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Summary club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Summary Club', slug: testSlug('sum') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Summary club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Summary Club', slug: testSlug('sum') }))
       .id as VenueId
-    main = (await provisionMenu(app, tenant, venueId)).id
+    main = (await prepareMenu(app, tenant, venueId)).id
     const second = await createMenu(app, seedAuthority(tenant), { venueId, name: 'Brunch' })
     const third = await createMenu(app, seedAuthority(tenant), { venueId, name: 'Empty' })
     if (!second.ok || !third.ok) throw new Error('the menus were not made')

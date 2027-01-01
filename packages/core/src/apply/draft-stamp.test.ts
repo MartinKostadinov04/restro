@@ -10,10 +10,10 @@ import { seedAuthority, seedCan } from '../access/seed-authority'
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
 import { newId } from '../ids'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import { createAsset } from './create-asset'
 import { loadDraftStamp } from './draft-stamp'
-import { provisionMenu, provisionTenant, provisionVenue } from './provision'
 import { loadDraft } from './publish'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
@@ -26,10 +26,9 @@ describe.skipIf(!hasDatabase)('the draft’s stamp (as the restro_app role)', ()
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-draft-stamp-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Stamp club' })
-    const venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('stamp') }))
-      .id
-    const menuId = (await provisionMenu(app, tenant, venueId)).id
+    await prepareTenant(app, { tenantId: tenant, name: 'Stamp club' })
+    const venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('stamp') })).id
+    const menuId = (await prepareMenu(app, tenant, venueId)).id
     scope = { menuId, venueId }
     const asset = await createAsset(app, seedAuthority(tenant), {
       actor: 'system',

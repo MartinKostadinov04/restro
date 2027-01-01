@@ -13,8 +13,9 @@ import { seedAuthority } from '../access/seed-authority'
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
 import { type NodeId, newId } from '../ids'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import { loadLiveOverlay, publishMenu } from './publish'
 import {
   lapseStockMarks,
@@ -134,10 +135,10 @@ describe.skipIf(!hasDatabase)('stock from the POS (as the restro_app role)', () 
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-stock-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Stock test club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('stock') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Stock test club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('stock') }))
       .id as `vn_${string}`
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`
         insert into restro.integrations (id, tenant_id, kind, host)

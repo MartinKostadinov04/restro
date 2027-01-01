@@ -20,15 +20,13 @@ import {
   loadDraft,
   mapBarsyVenue,
   type ProvisionedMenu,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
   publishMenu,
   saveSyncSettingsConfig,
   setVenueAutoPublishPaused,
   startJobRun,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool, integrations, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
@@ -191,11 +189,11 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-publish-tab-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Publish tab club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Publish tab club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
       .id as VenueId
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 'tab.test' })).id
     await upsertBarsyVenues(app, tenant, integrationId, [{ bid: 10, name: 'Demo' }])
     expect((await mapBarsyVenue(app, tenant, integrationId, 10, venueId)).ok).toBe(true)
@@ -282,7 +280,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
     })
 
     it('says "no menu" for a venue without one', async () => {
-      const bare = (await provisionVenue(app, tenant, { name: 'Bare', slug: testSlug('bare') })).id
+      const bare = (await prepareVenue(app, tenant, { name: 'Bare', slug: testSlug('bare') })).id
       const result = await view({
         venue: { id: bare, slug: 'bare', publicId: PUBLIC_ID, timezone: 'Europe/Sofia' },
       })
@@ -482,9 +480,9 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
     })
 
     it('pauses nothing for a venue with no barsy integration', async () => {
-      const lone = (await provisionVenue(app, tenant, { name: 'Lone', slug: testSlug('lone') }))
+      const lone = (await prepareVenue(app, tenant, { name: 'Lone', slug: testSlug('lone') }))
         .id as VenueId
-      const loneMenu = await provisionMenu(app, tenant, lone)
+      const loneMenu = await prepareMenu(app, tenant, lone)
       const section2 = newId('nd')
       const item = newId('nd')
       await change([
@@ -662,8 +660,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
       expect(
         await previewDraft(scope({ canPublish: false }), seedCan('menu.see', tenant, venueId)),
       ).toMatchObject({ ok: true })
-      const empty = (await provisionVenue(app, tenant, { name: 'Empty', slug: testSlug('empty') }))
-        .id
+      const empty = (await prepareVenue(app, tenant, { name: 'Empty', slug: testSlug('empty') })).id
       expect(
         await previewDraft(
           { pool: app, tenantId: tenant, venueId: empty as VenueId },
@@ -674,9 +671,9 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
         error: 'no_menu',
       })
       const noItems = (
-        await provisionVenue(app, tenant, { name: 'No items', slug: testSlug('noitems') })
+        await prepareVenue(app, tenant, { name: 'No items', slug: testSlug('noitems') })
       ).id as VenueId
-      await provisionMenu(app, tenant, noItems)
+      await prepareMenu(app, tenant, noItems)
       expect(
         await previewDraft({ pool: app, tenantId: tenant, venueId: noItems }, publishing(noItems)),
       ).toEqual({
@@ -687,9 +684,9 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
 
     it('shows "nothing visible" in the view when every item is hidden', async () => {
       const noItems = (
-        await provisionVenue(app, tenant, { name: 'None here', slug: testSlug('nonehere') })
+        await prepareVenue(app, tenant, { name: 'None here', slug: testSlug('nonehere') })
       ).id as VenueId
-      await provisionMenu(app, tenant, noItems)
+      await prepareMenu(app, tenant, noItems)
       const result = await view({
         can: publishing(noItems),
         venue: { id: noItems, slug: 'nonehere', publicId: PUBLIC_ID, timezone: 'Europe/Sofia' },
@@ -748,9 +745,9 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
 
   describe('the history pages', () => {
     it('lists 20 to a page and continues from the oldest version shown', async () => {
-      const many = (await provisionVenue(app, tenant, { name: 'Many', slug: testSlug('many') }))
+      const many = (await prepareVenue(app, tenant, { name: 'Many', slug: testSlug('many') }))
         .id as VenueId
-      const manyMenu = await provisionMenu(app, tenant, many)
+      const manyMenu = await prepareMenu(app, tenant, many)
       const sec = newId('nd')
       const item = newId('nd')
       await change([
@@ -801,9 +798,9 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
     })
 
     it('compares a version after a return with the version the menu was returned to', async () => {
-      const lone = (await provisionVenue(app, tenant, { name: 'Return', slug: testSlug('return') }))
+      const lone = (await prepareVenue(app, tenant, { name: 'Return', slug: testSlug('return') }))
         .id as VenueId
-      const loneMenu = await provisionMenu(app, tenant, lone)
+      const loneMenu = await prepareMenu(app, tenant, lone)
       const sec = newId('nd')
       const item = newId('nd')
       await change([

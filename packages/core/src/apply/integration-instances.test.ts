@@ -8,9 +8,9 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { newId } from '../ids'
+import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { mapBarsyVenue, upsertBarsyVenues } from './barsy-venues'
 import { readOrganizationSystems, setOrganizationSystems } from './organization'
-import { provisionTenant, provisionVenue } from './provision'
 import { createIntegration, removeIntegration, updateIntegration } from './sources'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
@@ -23,8 +23,8 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-instance-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Instances club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Instances club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
   })
 
   afterAll(async () => {
@@ -186,7 +186,7 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
         { bid: 2, name: 'Roof' },
       ])
       // A till venue that serves no venue does not block.
-      const venue = await provisionVenue(app, tenant, {
+      const venue = await prepareVenue(app, tenant, {
         name: 'Linked venue',
         slug: testSlug('linked-venue'),
       })

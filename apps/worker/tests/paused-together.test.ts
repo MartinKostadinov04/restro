@@ -3,13 +3,8 @@
 // organisation and venue of the newest pause. The alert holds the count, the POS kind and the
 // reason, never a venue; it is raised again only when the count grew and 10 minutes passed.
 import { type IntegrationId, newId, type VenueId } from '@restro/core'
-import {
-  createIntegration,
-  mapBarsyVenue,
-  provisionTenant,
-  provisionVenue,
-  upsertBarsyVenues,
-} from '@restro/core/apply'
+import { createIntegration, mapBarsyVenue, upsertBarsyVenues } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -51,7 +46,7 @@ describe.skipIf(!hasDatabase)('one team alert when venues on one POS pause toget
   /** A club of its own: an organisation, a venue and a sim connection mapped to it. */
   async function club(): Promise<Club> {
     const tenantId = newId('tn')
-    await provisionTenant(pool, { tenantId, name: 'Together club' })
+    await prepareTenant(pool, { tenantId, name: 'Together club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Together club', $2)`,
       [tenantId, `together-${newId('tn').slice(3, 11)}`],
@@ -60,7 +55,7 @@ describe.skipIf(!hasDatabase)('one team alert when venues on one POS pause toget
     const integrationId = (
       await createIntegration(pool, tenantId, { kind: 'sim', host: `127.0.0.1:${9500 + host}` })
     ).id
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Secret Venue Name',
       slug: testSlug('together'),
     })

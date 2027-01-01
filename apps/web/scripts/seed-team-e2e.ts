@@ -7,7 +7,7 @@
 //
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on
 // this machine.
-import { provisionMenu, provisionVenue } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { authOrganization, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
@@ -71,8 +71,8 @@ async function seed(): Promise<void> {
     tx.select({ id: venues.id }).from(venues).limit(1),
   )
   if (venue === undefined) {
-    const { id } = await provisionVenue(pool, organizationId, VENUE)
-    await provisionMenu(pool, organizationId, id)
+    const { id } = await prepareVenue(pool, organizationId, VENUE)
+    await prepareMenu(pool, organizationId, id)
   }
 
   const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 })

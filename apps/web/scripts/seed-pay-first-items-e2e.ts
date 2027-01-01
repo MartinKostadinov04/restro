@@ -9,7 +9,8 @@
 // NODE_ENV is development and the database is on this machine.
 
 import { type ChangeSet, type NodeId, newId } from '@restro/core'
-import { apply, provisionMenu } from '@restro/core/apply'
+import { apply } from '@restro/core/apply'
+import { prepareMenu } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { nodes, withTenant } from '@restro/db'
 import { inArray } from 'drizzle-orm'
@@ -50,7 +51,7 @@ async function seed(): Promise<void> {
     )
     const venue = rows[0]
     if (!venue) throw new Error('Run scripts/seed-paying-e2e.ts first: there is no Paying Club.')
-    const menu = await provisionMenu(pool, venue.tenant_id, venue.id)
+    const menu = await prepareMenu(pool, venue.tenant_id, venue.id)
 
     const known = new Set(
       (

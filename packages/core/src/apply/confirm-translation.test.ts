@@ -15,9 +15,10 @@ import { sha256Hex } from '../hash'
 import { type NodeId, newId } from '../ids'
 import { resolve } from '../resolve'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import { loadItemDocument } from './load-item-document'
-import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
+import type { ProvisionedMenu } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 describe('the confirmLocale key of a field write (no database needed)', () => {
@@ -180,16 +181,16 @@ describe.skipIf(!hasDatabase)('confirming a translation (as the restro_app role)
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-confirm-translation-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Confirm translation test club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Confirm translation test club' })
     venueId = (
-      await provisionVenue(app, tenant, {
+      await prepareVenue(app, tenant, {
         name: 'Main',
         slug: testSlug('main'),
         defaultLocale: 'bg_BG',
         enabledLocales: ['bg_BG', 'en_US', 'de_DE'],
       })
     ).id
-    menu = await provisionMenu(app, tenant, venueId)
+    menu = await prepareMenu(app, tenant, venueId)
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`
         insert into restro.integrations (id, tenant_id, kind, host)

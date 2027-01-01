@@ -5,7 +5,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 
 import { newId, serviceDate } from '@restro/core'
-import { provisionTenant, provisionVenue, setModules, setOpenedModules } from '@restro/core/apply'
+import { setModules, setOpenedModules } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import {
   applyService,
   guestLinkToken,
@@ -58,8 +59,8 @@ describe.skipIf(!hasDatabase)('songs and bookings while card payments are stoppe
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { max: 4 })
     const slug = testSlug('stopped-screens')
-    await provisionTenant(app, { tenantId, name: slug })
-    const venue = await provisionVenue(app, tenantId, { name: slug, slug })
+    await prepareTenant(app, { tenantId, name: slug })
+    const venue = await prepareVenue(app, tenantId, { name: slug, slug })
     venueId = venue.id
     night = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
     await setOpenedModules(app, tenantId, { venueId, opened: { song_requests: true } })

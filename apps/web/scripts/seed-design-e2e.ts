@@ -15,7 +15,8 @@ import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { publishStoreConfig } from '@restro/assets'
 import { type ChangeSet, type NodeId, newId } from '@restro/core'
-import { apply, provisionMenu, provisionVenue } from '@restro/core/apply'
+import { apply } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, nodes, venues, withTenant } from '@restro/db'
 import { eq, inArray } from 'drizzle-orm'
@@ -124,8 +125,8 @@ async function seed(): Promise<void> {
       .limit(1),
   )
   const venue =
-    existing ?? (await provisionVenue(pool, organizationId, { name: VENUE.name, slug: VENUE.slug }))
-  const menu = await provisionMenu(pool, organizationId, venue.id)
+    existing ?? (await prepareVenue(pool, organizationId, { name: VENUE.name, slug: VENUE.slug }))
+  const menu = await prepareMenu(pool, organizationId, venue.id)
   const [existingTwo] = await withTenant(pool, organizationId, (tx) =>
     tx
       .select({ id: venues.id, publicId: venues.publicId })
@@ -135,8 +136,8 @@ async function seed(): Promise<void> {
   )
   const venueTwo =
     existingTwo ??
-    (await provisionVenue(pool, organizationId, { name: VENUE_TWO.name, slug: VENUE_TWO.slug }))
-  await provisionMenu(pool, organizationId, venueTwo.id)
+    (await prepareVenue(pool, organizationId, { name: VENUE_TWO.name, slug: VENUE_TWO.slug }))
+  await prepareMenu(pool, organizationId, venueTwo.id)
   // The plain member's role at both venues, which reads and changes nothing: without a role at a
   // venue a member opens none of its screens (D157).
   await readerAtVenues(

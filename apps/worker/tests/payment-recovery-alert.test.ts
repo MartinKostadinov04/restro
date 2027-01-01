@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { newId, type VenueId } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { applyService, type ServiceCommand, type ServiceContext } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -66,13 +66,13 @@ describe.skipIf(!hasDatabase)("the payment recovery's alarm (#1050)", () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-recovery-alert', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Recovery club' })
+    await prepareTenant(pool, { tenantId, name: 'Recovery club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Recovery club', $2)`,
       [tenantId, `recovery-${newId('tn').slice(3, 11)}`],
     )
     log = await createLogger({ level: 'debug', pretty: false, destination: { write: () => {} } })
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Club Nova',
       slug: testSlug('recovery-alert'),
     })

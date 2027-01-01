@@ -20,11 +20,10 @@ import {
 import {
   createIntegration,
   mapBarsyVenue,
-  provisionTenant,
-  provisionVenue,
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
   forgetGuestCodes,
@@ -162,7 +161,7 @@ describe.skipIf(!hasDatabase).each([
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-receipt-email-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Receipt club' })
+    await prepareTenant(pool, { tenantId, name: 'Receipt club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Receipt club', $2)`,
       [tenantId, `receipt-${newId('tn').slice(3, 11)}`],
@@ -180,7 +179,7 @@ describe.skipIf(!hasDatabase).each([
       integrationId,
       JSON.stringify({ sim_scenario: scenario }),
     ])
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Demo Bar',
       slug: testSlug('receipt'),
     })

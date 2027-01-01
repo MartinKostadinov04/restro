@@ -7,15 +7,8 @@
 
 import { generateKeyPairSync } from 'node:crypto'
 import { type ChangeSet, newId } from '@restro/core'
-import {
-  apply,
-  createIntegration,
-  mapBarsyVenue,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
-  upsertBarsyVenues,
-} from '@restro/core/apply'
+import { apply, createIntegration, mapBarsyVenue, upsertBarsyVenues } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -90,12 +83,12 @@ describe.skipIf(!hasDatabase)('changing the host of a connection that holds a me
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-host-change-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Host change club' })
-    const venue = await provisionVenue(app, tenant, {
+    await prepareTenant(app, { tenantId: tenant, name: 'Host change club' })
+    const venue = await prepareVenue(app, tenant, {
       name: 'Venue',
       slug: testSlug('host-change'),
     })
-    await provisionMenu(app, tenant, venue.id)
+    await prepareMenu(app, tenant, venue.id)
     venueId = venue.id
     instanceId = (
       await createIntegration(app, tenant, { kind: 'barsy', host: 'first.barsyonline.com' })

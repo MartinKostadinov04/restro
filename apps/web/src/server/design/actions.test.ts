@@ -13,7 +13,7 @@ import {
   readDesignRecord,
   THEME_PRESETS,
 } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -91,13 +91,12 @@ describe.skipIf(!hasDatabase)('the Design page’s action (as the restro_app rol
   beforeAll(async () => {
     useTestServerEnvironment()
     owner = openOwnerPool()
-    await provisionTenant(getPool(), { tenantId: tenant, name: 'Design club' })
-    await provisionTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
-    venueId = (
-      await provisionVenue(getPool(), tenant, { name: 'Look Club', slug: testSlug('look') })
-    ).id
+    await prepareTenant(getPool(), { tenantId: tenant, name: 'Design club' })
+    await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(getPool(), tenant, { name: 'Look Club', slug: testSlug('look') }))
+      .id
     otherVenueId = (
-      await provisionVenue(getPool(), otherTenant, { name: 'Elsewhere', slug: testSlug('else') })
+      await prepareVenue(getPool(), otherTenant, { name: 'Elsewhere', slug: testSlug('else') })
     ).id
     asked.tenantId = tenant
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [

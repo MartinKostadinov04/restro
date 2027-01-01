@@ -10,12 +10,12 @@ import { seedAuthority } from '../../access/seed-authority'
 import { apply } from '../../apply/apply'
 import { startEnrichmentRun, writeEnrichment } from '../../apply/enrichment-runs'
 import { importMenu } from '../../apply/menus'
-import { provisionMenu, provisionVenue } from '../../apply/provision'
 import { setSoldOutTonight } from '../../apply/sold-out'
 import { hasDatabase, NO_OPEN_PAYMENTS, testSlug } from '../../apply/test-database'
 import { archiveVenue } from '../../apply/venue-lifecycle'
 import type { ChangeSet, PersonActor } from '../../change-set'
 import { type NodeId, newId } from '../../ids'
+import { prepareMenu, prepareVenue } from '../../testing/prepare-venue'
 import { roleRows } from '../../testing/role-rows'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import type { ServiceActor } from '../context'
@@ -133,9 +133,9 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
     world = await openServiceWorld('menu-authority')
     here = world.venueId
     const other = { name: 'Bar', slug: testSlug('menu-authority-bar') }
-    there = (await provisionVenue(world.app, world.tenantId, other)).id
+    there = (await prepareVenue(world.app, world.tenantId, other)).id
     for (const venueId of [here, there]) {
-      const menuId = (await provisionMenu(world.app, world.tenantId, venueId)).id
+      const menuId = (await prepareMenu(world.app, world.tenantId, venueId)).id
       menuOf[venueId] = menuId
       sectionOf[venueId] = newId('nd')
       await seed([create(sectionOf[venueId], 'section', { id: menuId })])
@@ -259,8 +259,8 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
     let both: NodeId
     beforeAll(async () => {
       const venue = { name: 'Closed', slug: testSlug('menu-authority-closed') }
-      const gone = (await provisionVenue(world.app, world.tenantId, venue)).id
-      const menuId = (await provisionMenu(world.app, world.tenantId, gone)).id
+      const gone = (await prepareVenue(world.app, world.tenantId, venue)).id
+      const menuId = (await prepareMenu(world.app, world.tenantId, gone)).id
       const goneSection = newId('nd')
       ;[left, both] = [newId('nd'), newId('nd')]
       await seed([

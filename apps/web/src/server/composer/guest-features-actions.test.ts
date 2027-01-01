@@ -3,7 +3,7 @@
 // it says who is asking and in which organisation. Each role is a real member, since what somebody
 // may do is read from the database.
 import { newId } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -60,8 +60,8 @@ describe.skipIf(!hasDatabase)('the Guest features actions (as the restro_app rol
     useTestServerEnvironment()
     owner = openOwnerPool()
     const pool = getPool()
-    await provisionTenant(pool, { tenantId: tenant, name: 'SH-05b club' })
-    await provisionTenant(pool, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(pool, { tenantId: tenant, name: 'SH-05b club' })
+    await prepareTenant(pool, { tenantId: otherTenant, name: 'Another club' })
     asked.tenantId = tenant
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
       tenant,
@@ -83,9 +83,9 @@ describe.skipIf(!hasDatabase)('the Guest features actions (as the restro_app rol
       )
       if (role !== 'member') await roleRows(owner, tenant).holdEverywhere(userId, role)
     }
-    venueId = (await provisionVenue(pool, tenant, { name: 'Main', slug: testSlug('features') })).id
+    venueId = (await prepareVenue(pool, tenant, { name: 'Main', slug: testSlug('features') })).id
     foreignVenueId = (
-      await provisionVenue(pool, otherTenant, { name: 'Else', slug: testSlug('else') })
+      await prepareVenue(pool, otherTenant, { name: 'Else', slug: testSlug('else') })
     ).id
   })
 

@@ -49,7 +49,8 @@ import {
   providerRef,
   type VenueId,
 } from '@restro/core'
-import { provisionTenant, provisionVenue, setModules, setOpenedModules } from '@restro/core/apply'
+import { setModules, setOpenedModules } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import {
   applyService,
   PAYMENT_STUCK_MS,
@@ -358,7 +359,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-song-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Song club' })
+    await prepareTenant(pool, { tenantId, name: 'Song club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Song club', $2)`,
       [tenantId, `songs-${newId('tn').slice(3, 11)}`],
@@ -378,7 +379,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       pretty: false,
       destination: { write: (line: string) => void logged.push(line) },
     })
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Клуб Нощ',
       slug: testSlug('songs'),
     })
@@ -1709,7 +1710,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
   // counted. Read as a bare name, it bound to the entry's own venue and matched any.
   it('reads the hold-unread mark of the payment’s own venue only', async () => {
     const { paymentId } = await held('Unread elsewhere')
-    const other = await provisionVenue(pool, tenantId, {
+    const other = await prepareVenue(pool, tenantId, {
       name: 'Друг клуб',
       slug: testSlug('songs-other'),
     })
@@ -3663,7 +3664,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     it('goes by each venue’s own request', async () => {
       const here = await playedAgo('Due at one venue', TOLD_AFTER_MS)
       const home = { venueId, accountRef }
-      const other = await provisionVenue(pool, tenantId, {
+      const other = await prepareVenue(pool, tenantId, {
         name: 'Трети клуб',
         slug: testSlug('songs-third'),
       })
@@ -3739,7 +3740,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
   it("lets a hold go at the night's end though the venue switched song requests off (#523, D210)", async () => {
     // A venue of its own: the first venue's night is already over here.
     const home = { venueId, accountRef }
-    const other = await provisionVenue(pool, tenantId, {
+    const other = await prepareVenue(pool, tenantId, {
       name: 'Клуб с изключен модул',
       slug: testSlug('songs-off'),
     })

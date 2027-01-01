@@ -5,7 +5,7 @@
 // `publish_after_sync = false`). Against the in-memory barsy installation,
 // through the pull jobs' real handlers.
 import { JOB_NAMES } from '@restro/core'
-import { provisionVenue } from '@restro/core/apply'
+import { prepareVenue } from '@restro/core/prepare-venue'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { queuePublishAfterSync, venuePublishesAfterSync } from '../src/publish/after-sync'
@@ -217,7 +217,7 @@ describe.skipIf(!hasDatabase)('the publish after a sync', () => {
     const env = () => ({ pool: world.pool, log: world.env.log, enqueue: world.env.enqueue })
 
     it('notes a venue without a menu instead of failing', async () => {
-      const bare = await provisionVenue(world.pool, world.tenantId, {
+      const bare = await prepareVenue(world.pool, world.tenantId, {
         name: 'Bare',
         slug: testSlug('bare'),
       })

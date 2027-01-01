@@ -13,7 +13,8 @@ import {
   readOpenedModules,
   type VenueModules,
 } from '@restro/core'
-import { provisionVenue, setOpenedModules } from '@restro/core/apply'
+import { setOpenedModules } from '@restro/core/apply'
+import { prepareVenue } from '@restro/core/prepare-venue'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -95,7 +96,7 @@ describe.skipIf(!hasDatabase)('the actions of the Modules card', () => {
 
   /** A venue of the organisation made as the admin's form makes it, with access to `opened`. */
   const venueWith = async (opened: Partial<VenueModules> = {}, tenantId = org.tenantId) => {
-    const venue = await provisionVenue(app, tenantId, {
+    const venue = await prepareVenue(app, tenantId, {
       name: 'Modules',
       slug: `mod-${randomUUID().slice(0, 13)}`,
       modules: NOTHING,

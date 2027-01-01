@@ -22,11 +22,10 @@ import {
   apply,
   createIntegration,
   mapBarsyVenue,
-  provisionMenu,
-  provisionVenue,
   setAutoPublishPaused,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, nodes, venues, withTenant } from '@restro/db'
 import { eq, inArray } from 'drizzle-orm'
@@ -116,7 +115,7 @@ async function target() {
     tx.select({ id: venues.id }).from(venues).where(eq(venues.slug, VENUE.slug)).limit(1),
   )
   if (!venue) throw new Error('Run the `seed` step first: there is no venue.')
-  const menu = await provisionMenu(pool, organization.id, venue.id)
+  const menu = await prepareMenu(pool, organization.id, venue.id)
   return { pool, tenantId: organization.id, venueId: venue.id, menu }
 }
 
@@ -159,9 +158,9 @@ async function seed(): Promise<void> {
       .limit(1),
   )
   const venue =
-    existing ?? (await provisionVenue(pool, organizationId, { name: VENUE.name, slug: VENUE.slug }))
+    existing ?? (await prepareVenue(pool, organizationId, { name: VENUE.name, slug: VENUE.slug }))
   const venueId = venue.id
-  const menu = await provisionMenu(pool, organizationId, venueId)
+  const menu = await prepareMenu(pool, organizationId, venueId)
   // The plain member's role at the venue, which reads and changes nothing: without a role at a
   // venue a member opens none of its screens (D157).
   await readerAtVenues(

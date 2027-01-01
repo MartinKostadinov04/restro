@@ -11,6 +11,7 @@ import { seedAuthority } from '../access/seed-authority'
 import { sha256Hex } from '../hash'
 import { isId, newId } from '../ids'
 import * as core from '../index'
+import { prepareTenant } from '../testing/prepare-venue'
 import {
   CreateAssetError,
   type CreateAssetInput,
@@ -18,7 +19,6 @@ import {
   createAsset,
 } from './create-asset'
 import * as applyEntry from './index'
-import { provisionTenant } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool } from './test-database'
 
 /** A pool that is never used: the input checks run before any query. */
@@ -88,8 +88,8 @@ describe.skipIf(!hasDatabase)('createAsset against Postgres (as the restro_app r
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-asset-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Asset test club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Asset test club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
   })
 
   afterAll(async () => {

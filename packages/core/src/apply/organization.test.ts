@@ -8,6 +8,7 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { newId } from '../ids'
+import { prepareTenant } from '../testing/prepare-venue'
 import {
   MAX_ORGANIZATION_NAME_LENGTH,
   organizationAddress,
@@ -15,7 +16,7 @@ import {
   recordOrganizationSlug,
   renameTenant,
 } from './organization'
-import { ProvisionError, provisionTenant } from './provision'
+import { ProvisionError } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 describe.skipIf(!hasDatabase)('the organisation’s address names (as the restro_app role)', () => {
@@ -29,8 +30,8 @@ describe.skipIf(!hasDatabase)('the organisation’s address names (as the restro
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-organization-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Night group' })
-    await provisionTenant(app, { tenantId: other, name: 'Day group' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Night group' })
+    await prepareTenant(app, { tenantId: other, name: 'Day group' })
     // The organisation rows are Better Auth's (a system table); the test makes them as sign-up would.
     await withTenantWrite(app, tenant, (tx) =>
       tx.execute(sql`

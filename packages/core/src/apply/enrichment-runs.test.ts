@@ -12,6 +12,7 @@ import type { ChangeSet, ClearField, FieldWrite } from '../change-set'
 import { type NodeId, newId } from '../ids'
 import { CHANGE_LOG_DAYS } from '../purge'
 import { untilWaitingBehind } from '../testing/lock-waits'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import {
   ENRICHMENT_UNDO_BATCH,
@@ -24,7 +25,6 @@ import {
   writeEnrichment,
 } from './enrichment-runs'
 import { failStuckJobRuns, JOB_RUN_STUCK_AFTER_MS } from './job-runs'
-import { provisionMenu, provisionTenant, provisionVenue } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 const ml = (value: number) => ({ value, unit: 'ml' })
@@ -176,11 +176,11 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-enrichment-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Fill run club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Fill run club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
     const venueAt = async (name: string) => {
-      const venue = await provisionVenue(app, tenant, { name, slug: testSlug('fill-run') })
-      return { venueId: venue.id, menuId: (await provisionMenu(app, tenant, venue.id)).id }
+      const venue = await prepareVenue(app, tenant, { name, slug: testSlug('fill-run') })
+      return { venueId: venue.id, menuId: (await prepareMenu(app, tenant, venue.id)).id }
     }
     scope = await venueAt('Main')
     secondVenue = await venueAt('Second')

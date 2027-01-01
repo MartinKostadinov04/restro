@@ -12,12 +12,12 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { provisionVenue } from '../../apply/provision'
 import { hasDatabase, testSlug } from '../../apply/test-database'
 import { type Id, newId } from '../../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../../ordering-settings'
 import { hashTableCode } from '../../qr'
 import { serviceDate as serviceDateOf } from '../../service-day'
+import { prepareVenue } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceActor, ServiceContext } from '../context'
@@ -760,7 +760,7 @@ describe.skipIf(!hasDatabase)("a party's prepayment off the bill (as the restro_
   })
 
   it("lets no other venue switch the setting here, nor take another venue's party's credit", async () => {
-    const other = await provisionVenue(world.app, world.tenantId, {
+    const other = await prepareVenue(world.app, world.tenantId, {
       name: 'Second club',
       slug: testSlug('deduction-second'),
     })

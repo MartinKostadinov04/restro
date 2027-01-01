@@ -9,6 +9,7 @@ import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { Actor, ChangeSet } from '../change-set'
 import { type NodeId, newId } from '../ids'
+import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
 import { loadMenuDocument } from './load-document'
 import {
@@ -21,7 +22,6 @@ import {
   restoreMenu,
   setLiveMenu,
 } from './menus'
-import { provisionMenu, provisionTenant, provisionVenue } from './provision'
 import type { QueueExecutor } from './queue-executor'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
@@ -41,13 +41,13 @@ describe.skipIf(!hasDatabase)('menus of a venue (as the restro_app role)', () =>
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-menus-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Menus test' })
-    handA = (await provisionVenue(app, tenant, { name: 'Hand A', slug: testSlug('hand-a') })).id
-    handB = (await provisionVenue(app, tenant, { name: 'Hand B', slug: testSlug('hand-b') })).id
-    till = (await provisionVenue(app, tenant, { name: 'Till', slug: testSlug('till') })).id
-    firstA = (await provisionMenu(app, tenant, handA)).id
-    firstB = (await provisionMenu(app, tenant, handB)).id
-    await provisionMenu(app, tenant, till)
+    await prepareTenant(app, { tenantId: tenant, name: 'Menus test' })
+    handA = (await prepareVenue(app, tenant, { name: 'Hand A', slug: testSlug('hand-a') })).id
+    handB = (await prepareVenue(app, tenant, { name: 'Hand B', slug: testSlug('hand-b') })).id
+    till = (await prepareVenue(app, tenant, { name: 'Till', slug: testSlug('till') })).id
+    firstA = (await prepareMenu(app, tenant, handA)).id
+    firstB = (await prepareMenu(app, tenant, handB)).id
+    await prepareMenu(app, tenant, till)
     // A till serves the third venue (the integration layer's link; the owner bypasses RLS).
     await owner.query(
       "insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'barsy', 'till.example.test')",

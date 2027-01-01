@@ -17,12 +17,10 @@ import {
   deleteMenu,
   loadCurrentSnapshot,
   type ProvisionedMenu,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
   publishMenu,
   setVenueAutoPublishPaused,
 } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -100,14 +98,13 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
   beforeAll(async () => {
     owner = openOwnerPool()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-publish-tests' })
-    await provisionTenant(app, { tenantId: tenant, name: 'Publish action club' })
-    await provisionTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    venueId = (await provisionVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
+    await prepareTenant(app, { tenantId: tenant, name: 'Publish action club' })
+    await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
+    venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
       .id as VenueId
-    menu = await provisionMenu(app, tenant, venueId)
-    emptyVenueId = (
-      await provisionVenue(app, tenant, { name: 'No menu', slug: testSlug('no-menu') })
-    ).id as VenueId
+    menu = await prepareMenu(app, tenant, venueId)
+    emptyVenueId = (await prepareVenue(app, tenant, { name: 'No menu', slug: testSlug('no-menu') }))
+      .id as VenueId
     const section = newId('nd')
     const item = newId('nd')
     const result = await apply(
@@ -251,9 +248,9 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
       sent.length = 0
       // Another venue's menu, a made-up one, a malformed id, a binned one: nothing is queued.
       const otherVenue = (
-        await provisionVenue(app, tenant, { name: 'Other', slug: testSlug('other') })
+        await prepareVenue(app, tenant, { name: 'Other', slug: testSlug('other') })
       ).id
-      const other = await provisionMenu(app, tenant, otherVenue)
+      const other = await prepareMenu(app, tenant, otherVenue)
       expect(await publishNow(scope(), services, other.id)).toEqual({ ok: false, error: 'no_menu' })
       expect(await publishNow(scope(), services, newId('nd'))).toEqual({
         ok: false,
@@ -327,9 +324,9 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
 
     it('says so when nothing was ever published, or the venue has no menu', async () => {
       const unpublished = (
-        await provisionVenue(app, tenant, { name: 'Fresh', slug: testSlug('fresh') })
+        await prepareVenue(app, tenant, { name: 'Fresh', slug: testSlug('fresh') })
       ).id as VenueId
-      await provisionMenu(app, tenant, unpublished)
+      await prepareMenu(app, tenant, unpublished)
       expect(await rollback(scope({ venueId: unpublished }), services, v1)).toEqual({
         ok: false,
         error: 'nothing_published',

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { newId } from '@restro/core'
-import { provisionTenant } from '@restro/core/apply'
+import { prepareTenant } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -77,7 +77,7 @@ describe.skipIf(!hasDatabase)('the demo club set up whole (as restro_app)', () =
       .toString('base64url')
     owner = openOwnerPool()
     app = getPool()
-    await provisionTenant(app, { tenantId: tenant, name: 'Demo club test' })
+    await prepareTenant(app, { tenantId: tenant, name: 'Demo club test' })
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
       tenant,
       'Demo club test',

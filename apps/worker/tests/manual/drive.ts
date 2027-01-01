@@ -13,12 +13,8 @@
 import { randomBytes } from 'node:crypto'
 
 import { JOB_NAMES, newId, prepareJob } from '@restro/core'
-import {
-  createIntegration,
-  provisionMenu,
-  provisionTenant,
-  provisionVenue,
-} from '@restro/core/apply'
+import { createIntegration } from '@restro/core/apply'
+import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { parseSealPublicKey, sealBarsyCredentials } from '@restro/core/seal'
 import { createPool } from '@restro/db'
 import pg from 'pg'
@@ -65,12 +61,12 @@ const boss = new PgBoss({
 await boss.start()
 
 const tenantId = newId('tn')
-await provisionTenant(pool, { tenantId, name: 'Manual run club' })
-const venue = await provisionVenue(pool, tenantId, {
+await prepareTenant(pool, { tenantId, name: 'Manual run club' })
+const venue = await prepareVenue(pool, tenantId, {
   name: 'Manual run venue',
   slug: `manual-${randomBytes(3).toString('hex')}`,
 })
-await provisionMenu(pool, tenantId, venue.id)
+await prepareMenu(pool, tenantId, venue.id)
 const integrationId = newId('in')
 await createIntegration(pool, tenantId, {
   kind: 'barsy',

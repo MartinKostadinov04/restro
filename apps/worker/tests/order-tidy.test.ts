@@ -10,7 +10,8 @@ import {
   newId,
   serviceDate,
 } from '@restro/core'
-import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { createArea, createTable } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { forgetGuestCodes, guestAct, guestState } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
@@ -138,12 +139,12 @@ describe.skipIf(!hasDatabase)('the idle order job', () => {
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-order-tidy-tests', max: 4 })
-    await provisionTenant(pool, { tenantId, name: 'Tidy club' })
+    await prepareTenant(pool, { tenantId, name: 'Tidy club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Tidy club', $2)`,
       [tenantId, `tidy-${newId('tn').slice(3, 11)}`],
     )
-    const venue = await provisionVenue(pool, tenantId, { name: 'Tidy Bar', slug: testSlug('tidy') })
+    const venue = await prepareVenue(pool, tenantId, { name: 'Tidy Bar', slug: testSlug('tidy') })
     venueId = venue.id
     // The location check (#76) off: these phones hold no pass.
     await query(
