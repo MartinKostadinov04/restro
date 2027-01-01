@@ -146,6 +146,32 @@ function attributeIn(
 /** The kinds a new attribute is never made of: what finds an item, and its price (D220). */
 const GREY: ReadonlySet<string> = new Set(['code', 'name', 'price'])
 
+const wordsOf = (...words: readonly string[]): ReadonlySet<string> => new Set(words)
+/** A word that makes a heading one of a code, which guests have no use for, wherever it stands. */
+const CODE_WORDS = wordsOf(
+  ...['код', 'кода', 'кодът', 'кодове', 'баркод', 'скю', 'kod', 'barkod'],
+  ...['code', 'codes', 'barcode', 'sku', 'plu', 'ean', 'gtin', 'id'],
+)
+const POS_WORDS = wordsOf('каса', 'касата', 'касов', 'касово', 'пос', 'pos', 'till')
+const NAME_WORDS = wordsOf('име', 'името', 'наименование', 'название', 'артикул', 'name', 'item')
+/** What says that a number is a code: "Артикулен номер", "Item no." */
+const ITEM_WORDS = wordsOf('артикулен', 'артикул', 'каталожен', 'item', 'article', 'product')
+const NUMBER_WORDS = wordsOf('номер', '№', 'no', 'nr', 'number')
+
+/** Whether a heading says that its column is a code, or what the POS calls the item. */
+function namesCodeOrPosName(heading: string): boolean {
+  const words =
+    withoutKey(heading)
+      .toLowerCase()
+      .match(/[\p{L}\p{M}]+|№/gu) ?? []
+  const some = (known: ReadonlySet<string>) => words.some((word) => known.has(word))
+  return (
+    some(CODE_WORDS) ||
+    (some(POS_WORDS) && some(NAME_WORDS)) ||
+    (some(ITEM_WORDS) && some(NUMBER_WORDS))
+  )
+}
+
 /** The kinds the words of a heading may mean, whatever key stands after them. */
 const kindsSaid = (heading: string): readonly string[] => {
   const read = readHeading(withoutKey(heading))
@@ -201,7 +227,7 @@ export type FillColumnOffer = 'new' | 'existing' | 'price' | 'none'
 /**
  * Only a column whose heading says nothing Restro knows, and whose cells are no codes and no names of
  * items (`guess`), can be a new one. `prices`: its cells are prices, or its heading says so. A column
- * of Restro's own list says by its key what it is.
+ * of Restro's own list says by its key what it is; "Price" alone is a person's word as well.
  */
 export function offerOf(
   heading: string,
@@ -212,6 +238,7 @@ export function offerOf(
   const written = readHeading(heading)
   if ('column' in written) {
     const key = fillKindOf(written.column)?.kind.key
+    if (key === 'price' && bracketed(heading) === undefined) return 'price'
     if (!isAttributeKey(key)) return GREY.has(key ?? '') ? 'none' : 'existing'
     if (attributes.some((one) => one.key === key)) return 'existing'
   }
@@ -219,7 +246,7 @@ export function offerOf(
   const said = kindsSaid(heading)
   if (said.length > 0) return said.some((key) => GREY.has(key)) ? 'none' : 'existing'
   if (attributeIn(heading, attributes, LOCALES) !== undefined) return 'new'
-  return GREY.has(guess ?? '') ? 'none' : 'new'
+  return GREY.has(guess ?? '') || namesCodeOrPosName(heading) ? 'none' : 'new'
 }
 
 /** Whether a table is about items or about sections, by its headings; undefined = they don't say. */

@@ -1522,7 +1522,9 @@ describe('the names of options (#1446)', () => {
     expect(text).toContain('Малка: Tiny\nГоляма: No name')
     expect(text).toContain('Малка: Small\nГоляма: Large\nОгромна: No name')
     expect(text).toMatch(/Options.*: The numbers differ/)
-    expect(text).toMatch(/Options, German: This item has more than 500 options, so their names are left out\./)
+    expect(text).toMatch(
+      /Options, German: This item has more than 500 options, so their names are left out\./,
+    )
     await user.click(screen.getByRole('checkbox', { name: 'Tea' }))
     await user.click(button(/^Save/))
     await waitFor(() => expect(written()).toHaveLength(1))

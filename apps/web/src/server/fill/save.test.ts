@@ -2,11 +2,19 @@
 // writes which item, what is left out, and what the answer of a batch says. The run, Undo and the
 // races are core's (`packages/core/src/apply/enrichment-runs.test.ts`). All made up (D190).
 
-import { type ChangeSet, filledFields, newId } from '@restro/core'
+import {
+  type AttributeKey,
+  type ChangeSet,
+  filledFields,
+  newAttributeKey,
+  newId,
+} from '@restro/core'
 import {
   apply,
   findOrCreateAttribute,
   findOrCreateTags,
+  listAttributes,
+  publishMenu,
   undoEnrichmentRun,
 } from '@restro/core/apply'
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
@@ -15,10 +23,18 @@ import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { keyed } from '@/fill/new-attributes'
 import { FILL_LIMITS, type FillAttribute, type FillRow } from '@/fill/rows'
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
 import { type FillSaveRow, saveFillRows, startFillRun } from './save'
-import { type FillMenu, type FillScope, type MayFill, previewRows, readFillMenu } from './service'
+import {
+  type FillMenu,
+  type FillScope,
+  type MayFill,
+  previewRows,
+  readFillMenu,
+  withNewAttributes,
+} from './service'
 
 const ml = (value: number) => ({ value, unit: 'ml' })
 /** Somebody who may change everything a file can fill in. */
@@ -197,6 +213,9 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     await app?.end()
     if (owner) {
       for (const table of [
+        'item_first_published',
+        'publish_pointers',
+        'snapshots',
         'events',
         'field_values',
         'placement_removals',
@@ -209,6 +228,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
         'assets',
         'integrations',
         'tags',
+        'attributes',
         'venues',
       ]) {
         await owner.query(`delete from restro.${table} where tenant_id = $1`, [tenant])
@@ -806,6 +826,203 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
         { kind: 'saved', itemId: id, written: ['description.en_US'] },
       ])
       expect(await own(options)).toEqual([null])
+    })
+  })
+
+  describe('new attributes (#1448)', () => {
+    const upload = (
+      name: string,
+      { guestsSee = true, en }: { guestsSee?: boolean; en?: string } = {},
+    ): FillAttribute => ({
+      key: newAttributeKey(),
+      label: { bg_BG: name, ...(en === undefined ? {} : { en_US: en }) },
+      guestsSee,
+    })
+    const startWith = async (
+      itemId: string,
+      attributes: readonly FillAttribute[],
+      { at = scope, allowed = may }: { at?: FillScope; allowed?: MayFill } = {},
+    ) =>
+      startFillRun(
+        at,
+        await menuOf(at),
+        { itemIds: [itemId], actor, attributes, may: allowed, makeAttribute },
+        seedAuthority(tenant, 'fill', { venueId: at.venueId }),
+      )
+    const made = async (itemId: string, attributes: readonly FillAttribute[]) => {
+      const run = await startWith(itemId, attributes)
+      if (!run.ok) throw new Error(run.error)
+      return run
+    }
+    const listed = async (name: string) =>
+      (await listAttributes(app, seedCan('menu.see', tenant, scope.venueId))).filter(
+        ({ label }) => label.bg_BG === name,
+      )
+    const undo = (runId: string) =>
+      undoEnrichmentRun(
+        app,
+        tenant,
+        { venueId: scope.venueId, menuId: scope.menuId, runId, actor },
+        seedAuthority(tenant, 'fill_undo', { venueId: scope.venueId }),
+      )
+
+    it('is made when the upload starts, its values go in, and Undo leaves it empty', async () => {
+      const item = await newItem('Н1')
+      const grape = upload('Сорт', { en: 'Grape' })
+      // The preview alone makes nothing.
+      const shown = withNewAttributes(await menuOf(), [grape], may)
+      if (!shown.ok) throw new Error(shown.error)
+      const cells = { [`${grape.key}.bg_BG`]: 'Мавруд', [`${grape.key}.en_US`]: 'Mavrud' }
+      const [asked] = await rowsFor([row(item, cells)], shown.menu)
+      expect(asked?.loaded).toMatchObject({
+        [grape.key]: { manual: null, override: null, till: null },
+      })
+      expect(await listed('Сорт')).toEqual([])
+
+      const run = await made(item, [grape])
+      const [answer] = run.attributes
+      if (!answer || !asked) throw new Error('nothing made')
+      expect(answer).toMatchObject({ asked: grape.key, made: true })
+      expect(await listed('Сорт')).toMatchObject([
+        { key: answer.key, label: grape.label, guestsSee: true },
+      ])
+      const sent = keyed(asked, () => answer.key)
+      expect(await save(run.runId, [sent])).toEqual([
+        {
+          kind: 'saved',
+          itemId: item,
+          written: [`${answer.key}.bg_BG`, `${answer.key}.en_US`],
+        },
+      ])
+      expect((await stored(item, answer.key))?.value).toEqual({
+        bg_BG: 'Мавруд',
+        en_US: 'Mavrud',
+      })
+      expect(await undo(run.runId)).toMatchObject({ restored: 1, left: [], emptied: [answer.key] })
+      expect(await stored(item, answer.key)).toBeUndefined()
+      expect(await listed('Сорт')).toHaveLength(1)
+    })
+
+    it('the same upload sent twice, one after the other and at once, makes one', async () => {
+      const item = await newItem('Н2')
+      const send = () => made(item, [upload('Реколта', { en: 'Vintage' })])
+      const keys = (await Promise.all([send(), send(), send()])).map((run) => run.attributes[0])
+      const again = (await send()).attributes[0]
+      const ours = await listed('Реколта')
+      expect(ours).toHaveLength(1)
+      expect([...keys, again].map((one) => one?.key)).toEqual(Array(4).fill(ours[0]?.key))
+      expect(keys.filter((one) => one?.made)).toHaveLength(1)
+      expect(again?.made).toBe(false)
+    })
+
+    it('a name the venue has in any language is that one, and never another’s words', async () => {
+      const item = await newItem('Н3')
+      const [first] = (await made(item, [upload('Изба', { en: 'Winery' })])).attributes
+      const [same] = (await made(item, [upload('winery')])).attributes
+      expect(same).toMatchObject({ key: first?.key, made: false })
+      // Meant for staff only, it never goes under one that guests see, or the other way round.
+      expect(await startWith(item, [upload('Изба', { guestsSee: false })])).toEqual({
+        ok: false,
+        error: 'name_taken',
+      })
+      // Two of one upload that are by now one and the same.
+      expect(await startWith(item, [upload('Изба'), upload('Winery')])).toEqual({
+        ok: false,
+        error: 'name_taken',
+      })
+      expect(await listed('Изба')).toHaveLength(1)
+    })
+
+    it('is refused without the permission, under a name of a price, and twice in one upload', async () => {
+      const item = await newItem('Н4')
+      const before = await owner.query(
+        'select count(*)::int as n from restro.job_runs where tenant_id = $1',
+        [tenant],
+      )
+      const allowed: MayFill = (asked) => asked !== 'new_attributes'
+      expect(await startWith(item, [upload('Почва')], { allowed })).toEqual({
+        ok: false,
+        error: 'not_allowed',
+      })
+      for (const wrong of [
+        [upload('Ед. цена')],
+        [upload('Почва', { en: 'Price EUR' })],
+        [upload('Почва'), upload('почва')],
+        [upload('')],
+        [upload('Щ'.repeat(41))],
+      ]) {
+        expect(await startWith(item, wrong)).toEqual({ ok: false, error: 'invalid_input' })
+      }
+      expect(await listed('Почва')).toEqual([])
+      const after = await owner.query(
+        'select count(*)::int as n from restro.job_runs where tenant_id = $1',
+        [tenant],
+      )
+      expect(after.rows).toEqual(before.rows)
+    })
+
+    it('a batch that names one of another venue, or of no venue, writes the rest of its row', async () => {
+      const item = await newItem('Н5')
+      const theirs = await findOrCreateAttribute(app, seedAuthority(tenant), {
+        venueId: otherVenue.venueId,
+        label: { bg_BG: 'Чужд' },
+        guestsSee: true,
+      })
+      if (!theirs.ok) throw new Error(theirs.reason)
+      for (const key of [theirs.attribute.key, newAttributeKey()]) {
+        const cells = { [`${key}.bg_BG`]: 'attack' }
+        const [sent] = await rowsFor([row(item, cells)])
+        expect(await save(await start([item]), [sent as FillSaveRow])).toEqual([
+          { kind: 'unchanged', itemId: item, notAllowed: true },
+        ])
+        expect(await stored(item, key)).toBeUndefined()
+      }
+    })
+
+    it('a batch writes no price under one, whatever its column was called', async () => {
+      const item = await newItem('Н6')
+      const [answer] = (await made(item, [upload('Чаша')])).attributes
+      const cells = { [`${answer?.key}.bg_BG`]: '12,50 лв.', ...en('Ours') }
+      const rows = await rowsFor([row(item, cells)])
+      expect(await save(await start([item]), rows)).toEqual([
+        { kind: 'saved', itemId: item, written: ['description.en_US'] },
+      ])
+      expect(await stored(item, answer?.key as AttributeKey)).toBeUndefined()
+    })
+
+    it('of one that only staff see neither the name, the values nor the key is ever published', async () => {
+      const item = await newItem('Н7', { price: { amount_minor: 450, currency: 'EUR' } })
+      const [grape, supplier] = [
+        upload('Грозде', { en: 'Grapes' }),
+        upload('Вносител', { en: 'Importer', guestsSee: false }),
+      ]
+      const run = await made(item, [grape, supplier])
+      const keys = new Map(run.attributes.map((one) => [one.asked, one.key]))
+      const cells = {
+        [`${grape.key}.bg_BG`]: 'Памид',
+        [`${supplier.key}.bg_BG`]: 'Фирма Измислена',
+        [`${supplier.key}.en_US`]: 'Made Up Ltd',
+      }
+      const sent = keyed(
+        row(item, cells, { loaded: {} }) as FillSaveRow,
+        (key) => keys.get(key) as AttributeKey,
+      )
+      expect(await save(run.runId, await rowsFor([sent]))).toMatchObject([{ kind: 'saved' }])
+      const published = await publishMenu(app, seedAuthority(tenant, 'publish'), {
+        ...{ venueId: scope.venueId, menuId: scope.menuId },
+        ...{ reason: 'manual', actor },
+      })
+      const { rows } = await owner.query<{ body: unknown }>(
+        'select * from restro.snapshots where id = $1',
+        [published.snapshot.id],
+      )
+      const file = JSON.stringify(rows)
+      expect(file).toContain('Памид')
+      expect(file).toContain('Грозде')
+      const secret = ['Вносител', 'Importer', 'Фирма Измислена', 'Made Up Ltd']
+      for (const text of [...secret, String(keys.get(supplier.key)).slice('attr_'.length)]) {
+        expect(file, text).not.toContain(text)
+      }
     })
   })
 

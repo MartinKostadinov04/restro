@@ -67,6 +67,54 @@ const over = (basis: unknown, value: unknown): PlannedWrite => ({
   basis,
 })
 
+describe('an attribute of the venue (#1448)', () => {
+  const GRAPE = `attr_${'g'.repeat(24)}` as const
+  const UNIT_PRICE = `attr_${'p'.repeat(24)}` as const
+  const attributes = [
+    { key: GRAPE, label: { bg_BG: 'Сорт' }, guestsSee: true },
+    { key: UNIT_PRICE, label: { bg_BG: 'Вид', en_US: 'Unit price' }, guestsSee: false },
+  ]
+  const cells = { [`${GRAPE}.bg_BG`]: 'Мавруд', [`${GRAPE}.en_US`]: 'Mavrud' }
+  const withOnes = (on: FillItem, row: FillRow, more: Partial<FillOptions> = {}) =>
+    plan(on, row, { attributes, ...more })
+
+  it('takes its languages in one write, and keeps those it has unless they are replaced', () => {
+    const write = { fieldKey: GRAPE, writes: [manual({ bg_BG: 'Мавруд', en_US: 'Mavrud' })] }
+    expect(withOnes(item(), cells).fields).toEqual([write])
+    const on = item({ [GRAPE]: { manual: entry({ bg_BG: 'Рубин', en_US: 'Mavrud' }) } })
+    const [bg, en] = [`${GRAPE}.bg_BG`, `${GRAPE}.en_US`]
+    const both = { cell: bg, now: 'Рубин', after: 'Мавруд' }
+    const same = { cell: en, answer: 'same', now: 'Mavrud', after: 'Mavrud' }
+    expect(withOnes(on, cells)).toMatchObject({ cells: [{ ...both, answer: 'kept' }, same] })
+    expect(withOnes(on, cells).fields.flatMap(({ writes }) => writes)).toEqual([])
+    const replaced = withOnes(on, cells, { replace: true })
+    expect(replaced).toMatchObject({ cells: [{ ...both, answer: 'replaces' }, same] })
+    expect(replaced.fields).toEqual([write])
+  })
+
+  it('takes a text of up to 200 letters', () => {
+    const cell = `${GRAPE}.bg_BG` as const
+    const answer = (length: number) => withOnes(item(), { [cell]: 'а'.repeat(length) }).cells
+    expect(answer(200)).toMatchObject([{ answer: 'new' }])
+    expect(answer(201)).toEqual([{ cell, answer: 'unusable', reason: 'too_long' }])
+  })
+
+  it('takes no price: money, the item’s own price, and nothing under the name of one', () => {
+    const on = { ...item(), price: { amount_minor: 1250, currency: 'EUR' as const } }
+    const said = (text: string, key: string = GRAPE) =>
+      withOnes(on, { [`${key}.bg_BG`]: text }).cells.map((one) =>
+        one.answer === 'unusable' ? one.reason : one.answer,
+      )
+    for (const text of ['12,50 лв.', '€ 5', '12.50', '12,5']) {
+      expect(said(text), text).toEqual(['is_a_price'])
+    }
+    for (const text of ['2019', '13,5', '12', 'Мавруд, 12,50 евро за бутилка на масата']) {
+      expect(said(text), text).toEqual(['new'])
+    }
+    expect(said('Мавруд', UNIT_PRICE)).toEqual(['is_a_price'])
+  })
+})
+
 describe('descriptions, one language at a time', () => {
   const POS = { description: { till: entry({ bg_BG: 'От касата' }) } }
 
