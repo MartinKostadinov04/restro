@@ -20,11 +20,9 @@
 import {
   alerts,
   billReadings,
-  pauses,
   paymentLines,
   paymentSteps,
   payments,
-  sentOrders,
 } from '@restro/db'
 import { and, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -43,9 +41,9 @@ import {
   paymentStanding,
 } from './emptied-bill'
 import { type LeaseKey, releaseLease, takeLease } from './leases'
+import type { OpenOrders } from './open-orders'
 import { accepted, refused } from './results'
 import { closeLeaseSeconds } from './send-timings'
-import { ORDER_UNCONFIRMED_CAUSE } from './sent-order'
 import { tookWholeBill } from './whole-bill-route'
 
 /** What became of a try, as `bill.close_ended` records it. */
@@ -141,49 +139,6 @@ export async function touchedBills(
       paidBy: (paid.at(-1)?.id as PaymentId | undefined) ?? null,
     }
   })
-}
-
-/** What the visit's orders say about closing its bills. */
-export interface OpenOrders {
-  /** One waits or is on its way. */
-  readonly orderOpen: boolean
-  /** One is unconfirmed and nobody has dealt with it. */
-  readonly orderUnconfirmed: boolean
-}
-
-/**
- * The orders of this visit that are not settled: one that waits or is on its way, and one that is
- * unconfirmed and nobody has dealt with (its pause still stands and no reading has shown it on a
- * bill). One the POS holds for a waiter's approval is not among them: it reached the POS, its state
- * never changes again, and the POS refuses to close a bill that holds it.
- */
-export async function openOrders(
-  stx: ServiceTx,
-  tableId: string,
-  sittingId: string,
-): Promise<OpenOrders> {
-  const rows = await stx.tx
-    .selectDistinct({ unconfirmed: sql<boolean>`${sentOrders.state} = 'unconfirmed'` })
-    .from(sentOrders)
-    .where(
-      and(
-        eq(sentOrders.sittingId, sittingId),
-        or(
-          inArray(sentOrders.state, ['waiting', 'sending', 'checking']),
-          and(
-            eq(sentOrders.state, 'unconfirmed'),
-            isNull(sentOrders.matchedLines),
-            sql`exists (select 1 from ${pauses} where ${pauses.scope} = 'table'
-              and ${pauses.targetId} = ${tableId} and ${pauses.cause} = ${ORDER_UNCONFIRMED_CAUSE}
-              and ${pauses.liftedAt} is null)`,
-          ),
-        ),
-      ),
-    )
-  return {
-    orderOpen: rows.some((row) => !row.unconfirmed),
-    orderUnconfirmed: rows.some((row) => row.unconfirmed),
-  }
 }
 
 /** The tries at closing guests' bills of this table since the visit opened, oldest first. */

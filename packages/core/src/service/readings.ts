@@ -62,7 +62,6 @@ import {
 import {
   askStaffToClose,
   decideBills,
-  openOrders,
   ownCloses,
   recordTry,
   type StartedClose,
@@ -73,6 +72,7 @@ import { defineCommand, type ServiceTx } from './definition'
 import { EMPTIED_BILL_CLOSES, holdsVisit } from './emptied-bill'
 import { lockLateCandidates, recordLateLandings } from './late-landing'
 import { leaseLedgerKey, lockLeases } from './leases'
+import { openOrders } from './open-orders'
 import { LIFT_REASONS, liftTablePauses, READING_FAILED_CAUSE } from './pauses'
 import { accepted } from './results'
 import { ORDER_UNCONFIRMED_CAUSE } from './sent-order'

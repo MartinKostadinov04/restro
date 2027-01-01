@@ -4,7 +4,7 @@
 // payment's lock, so a run that died and an old worker see one truth. What is decided is in
 // `whole-bill.ts`.
 
-import { paymentLines, payments, paymentSteps, type ReadTx, sittings } from '@restro/db'
+import { paymentLines, paymentSteps, payments, type ReadTx, sittings } from '@restro/db'
 import { and, asc, eq, exists, gt, isNotNull, isNull, lt } from 'drizzle-orm'
 
 import type { ServiceTx } from './definition'
@@ -86,7 +86,10 @@ export async function linesPaidOnBill(
   const rows = await tx
     .select({ ref: paymentLines.posLineRef })
     .from(sittings)
-    .innerJoin(payments, and(eq(payments.tableId, sittings.tableId), eq(payments.sittingId, sittings.id)))
+    .innerJoin(
+      payments,
+      and(eq(payments.tableId, sittings.tableId), eq(payments.sittingId, sittings.id)),
+    )
     .innerJoin(paymentLines, eq(paymentLines.paymentId, payments.id))
     .where(
       and(

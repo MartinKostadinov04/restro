@@ -90,15 +90,14 @@ import {
 } from './alert-rules'
 import { anyCaptureUnanswered } from './capture-state'
 import { ACCESS_REFUSED_REASON } from './capture-stop-rule'
-import { openOrders } from './close-empty-bill'
 import { defineCommand, type ServiceTx } from './definition'
 import type { IsolateRefusalReason, PaymentEndReason, ProviderRefusalReason } from './end-reasons'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
 import {
   freePaymentTable,
-  type LeaseKey,
   holdsLease,
+  type LeaseKey,
   leaseLedgerKey,
   lockLeases,
   readLease,
@@ -108,6 +107,7 @@ import {
   takePaymentTable,
 } from './leases'
 import { ALERT_SAID, recordRetainUntil } from './log'
+import { openOrders } from './open-orders'
 import { orderingPauseId } from './pause-scope'
 import {
   billClosedUntaken,

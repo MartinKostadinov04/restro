@@ -38,6 +38,7 @@ import {
   renewLease,
   takeLease,
 } from './leases'
+import { ORDER_UNCONFIRMED_CAUSE } from './open-orders'
 import { accepted, refused, type ServiceResult } from './results'
 import type { SentOrder } from './rows'
 import { orderingPaused, type SentOrderLine, sentOrderLinesOf } from './send'
@@ -52,8 +53,7 @@ export const SLOT_SENDING_SECONDS = SLOT_LEASE.sending
 /** How long the slot is held from `checking`: the read-back window and the last read. */
 export const SLOT_CHECKING_SECONDS = SLOT_LEASE.checking
 
-/** The cause of the table pause an Unconfirmed sent order raises. */
-export const ORDER_UNCONFIRMED_CAUSE = 'order_unconfirmed'
+export { ORDER_UNCONFIRMED_CAUSE } from './open-orders'
 /** The kind of the venue alert an Unconfirmed sent order raises. */
 export const ORDER_UNCONFIRMED_ALERT = 'order_unconfirmed'
 
