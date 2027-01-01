@@ -7,8 +7,9 @@
 // Exported as `@restro/core/apply`, never from `@restro/core` itself.
 
 import { type DbPool, type Integration, integrations, sourceRecords } from '@restro/db'
-import { withTenantWrite } from '@restro/db/write'
+import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import type { Authority } from '../access'
 import { isScope, type Scope } from '../change-set'
 import type { IntegrationKind } from '../connectors'
 import { tillVenueLinks } from '../connectors/till-venues'
@@ -16,6 +17,7 @@ import { sha256Hex } from '../hash'
 import { isId, newId } from '../ids'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
+import { requireInOrganization, requireSourceJob, requireSync, requireUpload } from './place-check'
 import { ProvisionError } from './provision'
 
 /** The integration kinds a tenant can configure (defined with the connector data in core). */
@@ -109,10 +111,11 @@ export interface CreatedIntegration {
  */
 export async function createIntegration(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: CreateIntegrationInput & { readonly id?: string },
   trace?: ChangeTrace,
 ): Promise<CreatedIntegration> {
+  const { tenantId } = authority
   checkedTenant(tenantId)
   const host = checkedHost(input.host)
   if (input.id !== undefined && !isId('in', input.id)) {
@@ -122,6 +125,7 @@ export async function createIntegration(
     input.credentialsSealed === undefined ? null : checkedSealed(input.credentialsSealed)
   const name = checkedInstanceName(input.name ?? `${input.kind} – ${host}`)
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requireInOrganization(tx, authority, 'pos.connect')
     await lockTenantDocument(tx, tenantId)
     const [existing] = await tx
       .select({ id: integrations.id, name: integrations.name })
@@ -164,17 +168,62 @@ export interface UpdateIntegrationInput {
   readonly lastCheckedAt?: Date
 }
 
+/** The config keys a person sets up with the connection's other settings (`pos.edit`). */
+const SETTING_KEYS: readonly string[] = ['allergen_detail_key', 'default_locale']
+
+/** The config key the catalogue upload writes: which test catalogue the simulator serves. */
+const UPLOAD_KEYS: readonly string[] = ['sim_scenario']
+
+/** The fields a sync reports about the connection it used. */
+const SYNC_FIELDS: readonly string[] = ['status', 'statusDetail', 'lastCheckedAt']
+
+/**
+ * Who may change what of a connection. A person: its name and settings with `pos.edit`, anything
+ * else (the host, the credentials, what goes with changing them) with `pos.connect`. The sync
+ * writes only what it reports, and the catalogue upload only its own key.
+ */
+async function requirePatch(
+  tx: WriteTx,
+  authority: Authority<'edit'>,
+  patch: UpdateIntegrationInput,
+): Promise<void> {
+  const fields = Object.entries(patch).flatMap(([field, value]) =>
+    value === undefined || field === 'config' ? [] : [field],
+  )
+  const keys = Object.keys(patch.config ?? {})
+  if (authority.isSystem) {
+    if (keys.length === 0 && fields.every((field) => SYNC_FIELDS.includes(field))) {
+      return requireSync(tx, authority)
+    }
+    if (fields.length === 0 && keys.every((key) => UPLOAD_KEYS.includes(key))) {
+      return requireUpload(tx, authority)
+    }
+    // No job writes the rest. `pos.connect` refuses every one of them.
+    return requireInOrganization(tx, authority, 'pos.connect')
+  }
+  const edits = [
+    ...fields.map((field) => field === 'name'),
+    ...keys.map((key) => SETTING_KEYS.includes(key)),
+  ]
+  if (edits.includes(true) || edits.length === 0) {
+    await requireInOrganization(tx, authority, 'pos.edit')
+  }
+  if (edits.includes(false)) await requireInOrganization(tx, authority, 'pos.connect')
+}
+
 /**
  * Changes an integration of this tenant and returns the row, or null when the tenant has no such
- * integration. Only the named fields change; the row's `updated_at` follows by trigger.
+ * integration. Only the named fields change; the row's `updated_at` follows by trigger. Who may
+ * change which field: `requirePatch`.
  */
 export async function updateIntegration(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   integrationId: string,
   patch: UpdateIntegrationInput,
   trace?: ChangeTrace,
 ): Promise<Integration | null> {
+  const { tenantId } = authority
   checkedTenant(tenantId)
   if (!isId('in', integrationId)) {
     throw new ProvisionError('invalid_input', 'integrationId must be an in_ id')
@@ -216,6 +265,7 @@ export async function updateIntegration(
     throw new ProvisionError('invalid_input', 'there is nothing to change')
   }
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requirePatch(tx, authority, patch)
     const [row] = await tx
       .update(integrations)
       .set(set)
@@ -248,15 +298,17 @@ export type IntegrationRemoved =
  */
 export async function removeIntegration(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   integrationId: string,
   trace?: ChangeTrace,
 ): Promise<IntegrationRemoved> {
+  const { tenantId } = authority
   checkedTenant(tenantId)
   if (!isId('in', integrationId)) {
     throw new ProvisionError('invalid_input', 'integrationId must be an in_ id')
   }
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requireInOrganization(tx, authority, 'pos.remove')
     await lockTenantDocument(tx, tenantId)
     const [instance] = await tx
       .select({ id: integrations.id })
@@ -321,10 +373,11 @@ const INSERT_BATCH = 100
  */
 export async function appendSourceRecords(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   integrationId: string,
   records: readonly SourceRecordInput[],
 ): Promise<AppendedSourceRecord[]> {
+  const { tenantId } = authority
   checkedTenant(tenantId)
   if (!isId('in', integrationId)) {
     throw new ProvisionError('invalid_input', 'integrationId must be an in_ id')
@@ -337,9 +390,10 @@ export async function appendSourceRecords(
       throw new ProvisionError('invalid_input', 'a record id must be an sr_ id')
     }
   }
-  if (records.length === 0) return []
   const prepared = records.map((record) => ({ record, contentHash: sha256Hex(record.raw) }))
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requireSourceJob(tx, authority)
+    if (records.length === 0) return []
     await lockTenantDocument(tx, tenantId)
 
     // What is stored already, per external type (one indexed query per type and batch).

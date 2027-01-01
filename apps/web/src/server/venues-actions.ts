@@ -13,6 +13,7 @@
 //     `provisionMenu`). The address name is the venue part of `/m/<organisation>/<venue>` (D84).
 // `renameVenueSlugAction` changes the address name later; the old one keeps redirecting.
 import {
+  type Can,
   idSchema,
   isVenueSlug,
   JOB_NAMES,
@@ -40,6 +41,7 @@ import {
   unpublishVenue,
 } from '@restro/core/apply'
 import { openCardPayment } from '@restro/core/service'
+import { withTenant } from '@restro/db'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { suggestSlug } from '@/lib/slug'
@@ -152,6 +154,13 @@ async function createByHand(
   return { ok: true, venueId: venue.id }
 }
 
+/** The proof of a read for adding a venue, or null for somebody who may not add one. */
+function toAddVenues(authority: Authority<'edit'>): Promise<Can<'venues.create'> | null> {
+  return withTenant(getPool(), authority.tenantId, (tx) =>
+    authority.can(tx, 'venues.create', { venueId: null }),
+  )
+}
+
 /**
  * A venue made from a venue of a connected POS instance (D85): its name, its address name made
  * from that name (the next free one when it is taken: nothing is typed), its main language the
@@ -165,7 +174,9 @@ async function createFromTillVenue(
   trace: ChangeTrace | undefined,
 ): Promise<CreateVenueResult> {
   const pool = getPool()
-  const till = await loadTillVenueToAdd(pool, authority.tenantId, source.integrationId, source.bid)
+  const can = await toAddVenues(authority)
+  if (can === null) return { ok: false, error: 'not_allowed' }
+  const till = await loadTillVenueToAdd(pool, can, source.integrationId, source.bid)
   if (till === null) return { ok: false, error: 'invalid' }
   if (till.linked) return { ok: false, error: 'link_taken' }
   const name = Array.from(till.name.trim()).slice(0, MAX_VENUE_NAME_LENGTH).join('').trim()
@@ -249,12 +260,13 @@ export async function createVenueAction(
  */
 export async function loadNewVenueSourcesAction(): Promise<NewVenueSourcesResult> {
   try {
-    const { organization, sessionId } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
-    }
-    return { ok: true, sources: await listNewVenueSources(getPool(), organization.id) }
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId, signedInAt }
+    if (await onSharedDevice(signIn)) return { ok: false, error: 'not_allowed' }
+    const can = await toAddVenues(await organizationAuthorityOf(signIn))
+    if (can === null) return { ok: false, error: 'not_allowed' }
+    return { ok: true, sources: await listNewVenueSources(getPool(), can) }
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error

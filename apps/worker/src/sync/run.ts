@@ -21,6 +21,7 @@ import {
   startJobRun,
   updateIntegration,
 } from '@restro/core/apply'
+import { systemAuthority } from '@restro/core/system-authority'
 import type { JobRun, RunNoteCode } from '@restro/db'
 import { summarizeError } from '../errors'
 import type { SyncEnvironment } from './context'
@@ -100,6 +101,8 @@ export async function trackedRun(
     /** The venue of ours the run is for, when it is for one: the history names it (CF-09b). */
     readonly venueId?: string
     readonly kind: string
+    /** What the run is the system's work for (#1273): the permission its row is opened and closed with. */
+    readonly reason: 'sync' | 'publish' | 'purge'
     /**
      * How a failed run is written down. `codes` (the POS menu and table reads, #955): a note code
      * and nothing of the error. Absent: the error's text, as before (publish, purge, asset reads).
@@ -108,8 +111,9 @@ export async function trackedRun(
   },
   body: (run: JobRun) => Promise<RunReport | undefined>,
 ): Promise<void> {
-  const { tenantId, integrationId, venueId } = target
-  const run = await startJobRun(env.pool, tenantId, {
+  const { tenantId, integrationId, venueId, reason } = target
+  const authority = systemAuthority({ tenantId, reason })
+  const run = await startJobRun(env.pool, authority, {
     kind: target.kind,
     ...(integrationId === undefined ? {} : { integrationId }),
     ...(venueId === undefined ? {} : { venueId }),
@@ -117,7 +121,7 @@ export async function trackedRun(
   })
   const finish = async (status: 'completed' | 'failed', report: RunReport) => {
     try {
-      await finishJobRun(env.pool, tenantId, run.id, {
+      await finishJobRun(env.pool, authority, run.id, {
         status,
         ...(report.counters ? { counters: report.counters } : {}),
         ...(report.deletionCheckSkipped !== undefined
@@ -141,7 +145,8 @@ export async function trackedRun(
   const markIntegration = async (detail: string) => {
     if (integrationId === undefined) return
     try {
-      await updateIntegration(env.pool, tenantId, integrationId, {
+      const sync = systemAuthority({ tenantId, reason: 'sync' })
+      await updateIntegration(env.pool, sync, integrationId, {
         status: 'error',
         statusDetail: detail,
         lastCheckedAt: env.now(),

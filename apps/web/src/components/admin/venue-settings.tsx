@@ -2,6 +2,7 @@ import { organizationAddress } from '@restro/core/apply'
 import type { Venue } from '@restro/db'
 import { getTranslations } from 'next-intl/server'
 import { FormSection } from '@/components/ui/form-section'
+import { venueToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { canManageIntegration } from '@/server/roles'
 
@@ -24,7 +25,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
  */
 export async function VenueSettings({ venue, role }: { venue: Venue; role: string }) {
   const t = await getTranslations('workspace.settings')
-  const organization = await organizationAddress(getPool(), venue.tenantId)
+  const organization = await organizationAddress(getPool(), await venueToShow(venue.id))
 
   return (
     <FormSection title={t('title')} description={t('description')}>

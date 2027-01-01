@@ -12,6 +12,7 @@
 // `logError`, which prints an error's class and message, and nothing here puts input in a
 // message), never returned, and never stored in the clear.
 import { idSchema } from '@restro/core'
+import type { Authority } from '@restro/core/apply'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { revalidateAllVenueScreens, revalidateVenueScreens } from '@/server/revalidate-venue'
@@ -24,9 +25,9 @@ import {
 } from '../drawn-organization'
 import { serverEnv } from '../env'
 import { signInTooOld } from '../fresh-sign-in'
-import { enqueueJob } from '../jobs'
+import { enqueueJobIn } from '../jobs'
 import { logError } from '../log'
-import { organizationAuthorityOf } from '../menu-authority'
+import { organizationAuthorityOf, placeAuthorityOf } from '../menu-authority'
 import { personRecord } from '../restro-record'
 import { canManageIntegration } from '../roles'
 import { requireTenant } from '../session'
@@ -84,7 +85,7 @@ const FRESH = { fresh: true } as const
 
 const services = (): IntegrationServices => ({
   sealPublicKey: serverEnv().SEAL_PUBLIC_KEY,
-  enqueue: enqueueJob,
+  enqueueIn: enqueueJobIn,
 })
 
 /** What an organisation-wide write changes on screen: the Settings page and the pages that list instances. */
@@ -97,7 +98,7 @@ function revalidateOrganisation(): void {
 type OrganisationRun = (
   scope: IntegrationScope,
   services: IntegrationServices,
-  signIn: Parameters<typeof organizationAuthorityOf>[0],
+  authority: Authority<'edit'>,
 ) => Promise<IntegrationActionResult>
 
 /**
@@ -131,7 +132,11 @@ async function performOrganisation(
       canManage: canManageIntegration(organization.role),
       trace,
     }
-    const result = await run(scope, services(), { ...signIn, signedInAt })
+    const result = await run(
+      scope,
+      services(),
+      await organizationAuthorityOf({ ...signIn, signedInAt }),
+    )
     if (result.ok) revalidateOrganisation()
     return result
   } catch (error) {
@@ -145,14 +150,19 @@ async function performOrganisation(
 /** Runs one action for a venue of the signed-in person's organisation. */
 async function performVenue(
   venue: string,
-  run: (scope: VenueScope, services: IntegrationServices) => Promise<IntegrationActionResult>,
+  run: (
+    scope: VenueScope,
+    services: IntegrationServices,
+    authority: Authority<'edit'>,
+  ) => Promise<IntegrationActionResult>,
 ): Promise<IntegrationActionResult> {
   try {
-    const { organization, user, sessionId } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) return NOT_ALLOWED
     const found = await getVenue(organization.id, venue)
     if (!found) return NOT_FOUND
-    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const { trace } = await personRecord(signIn)
     const scope: VenueScope = {
       pool: getPool(),
       tenantId: organization.id,
@@ -160,7 +170,11 @@ async function performVenue(
       canManage: canManageIntegration(organization.role),
       trace,
     }
-    const result = await run(scope, services())
+    const result = await run(
+      scope,
+      services(),
+      await placeAuthorityOf({ ...signIn, venueId: found.id, signedInAt }),
+    )
     if (result.ok) {
       revalidateVenueScreens(found.id)
       revalidatePath('/settings/integrations')
@@ -182,11 +196,10 @@ export async function saveSystemsAction(
   const parsed = Systems.safeParse(input)
   if (!parsed.success) return INVALID
   const { organizationId: drawnIn, systems } = parsed.data
-  return performOrganisation(
-    async (scope, _deps, signIn) =>
-      saveSystems(scope, await organizationAuthorityOf(signIn), systems),
-    { ...FRESH, drawnIn },
-  )
+  return performOrganisation((scope, _deps, authority) => saveSystems(scope, authority, systems), {
+    ...FRESH,
+    drawnIn,
+  })
 }
 
 /** "Add {source}": a new instance with its sealed credentials; queues the connection check. */
@@ -196,39 +209,50 @@ export async function addInstanceAction(
   const parsed = NewInstance.safeParse(input)
   if (!parsed.success) return INVALID
   const { organizationId: drawnIn, ...instance } = parsed.data
-  return performOrganisation((scope, deps) => addInstance(scope, deps, instance), {
-    ...FRESH,
-    drawnIn,
-  })
+  return performOrganisation(
+    (scope, deps, authority) => addInstance(scope, authority, deps, instance),
+    {
+      ...FRESH,
+      drawnIn,
+    },
+  )
 }
 
 /** Seals and stores the address and API user of an instance, and queues the connection check. */
 export async function saveConnectionAction(input: unknown): Promise<IntegrationActionResult> {
   const parsed = Connect.safeParse(input)
   if (!parsed.success) return INVALID
-  return performOrganisation((scope, deps) => saveConnection(scope, deps, parsed.data), FRESH)
+  return performOrganisation(
+    (scope, deps, authority) => saveConnection(scope, authority, deps, parsed.data),
+    FRESH,
+  )
 }
 
 /** Renames an instance. */
 export async function renameInstanceAction(input: unknown): Promise<IntegrationActionResult> {
   const parsed = Rename.safeParse(input)
   if (!parsed.success) return INVALID
-  return performOrganisation((scope) => renameInstance(scope, parsed.data))
+  return performOrganisation((scope, _deps, authority) =>
+    renameInstance(scope, authority, parsed.data),
+  )
 }
 
 /** Removes an instance; refused while a venue uses it. */
 export async function removeInstanceAction(input: unknown): Promise<IntegrationActionResult> {
   const parsed = InstanceOnly.safeParse(input)
   if (!parsed.success) return INVALID
-  return performOrganisation((scope) => removeInstance(scope, parsed.data), FRESH)
+  return performOrganisation(
+    (scope, _deps, authority) => removeInstance(scope, authority, parsed.data),
+    FRESH,
+  )
 }
 
 /** Queues the connection check of an instance again. */
 export async function checkConnectionAction(input: unknown): Promise<IntegrationActionResult> {
   const parsed = InstanceOnly.safeParse(input)
   if (!parsed.success) return INVALID
-  return performOrganisation((scope, deps) =>
-    checkConnection(scope, deps, parsed.data.integrationId),
+  return performOrganisation((scope, deps, authority) =>
+    checkConnection(scope, authority, deps, parsed.data.integrationId),
   )
 }
 
@@ -236,14 +260,18 @@ export async function checkConnectionAction(input: unknown): Promise<Integration
 export async function saveInstanceSettingsAction(input: unknown): Promise<IntegrationActionResult> {
   const parsed = InstanceSettings.safeParse(input)
   if (!parsed.success) return INVALID
-  return performOrganisation((scope) => saveInstanceSettings(scope, parsed.data))
+  return performOrganisation((scope, _deps, authority) =>
+    saveInstanceSettings(scope, authority, parsed.data),
+  )
 }
 
 /** Queues a full pull of every venue that uses the instance and that its system can read. */
 export async function syncAllAction(input: unknown): Promise<IntegrationActionResult> {
   const parsed = InstanceOnly.safeParse(input)
   if (!parsed.success) return INVALID
-  return performOrganisation((scope, deps) => syncAll(scope, deps, parsed.data.integrationId))
+  return performOrganisation((scope, deps, authority) =>
+    syncAll(scope, authority, deps, parsed.data.integrationId),
+  )
 }
 
 // --- a venue's Menu source -------------------------------------------------------------------
@@ -253,12 +281,16 @@ export async function saveVenueSourceAction(input: unknown): Promise<Integration
   const parsed = VenueSource.safeParse(input)
   if (!parsed.success) return INVALID
   const { venueId: venue, settings } = parsed.data
-  return performVenue(venue, (scope) => saveVenueSource(scope, { settings }))
+  return performVenue(venue, (scope, _deps, authority) =>
+    saveVenueSource(scope, authority, { settings }),
+  )
 }
 
 /** Queues a full pull of this venue. */
 export async function syncNowAction(input: unknown): Promise<IntegrationActionResult> {
   const parsed = VenueOnly.safeParse(input)
   if (!parsed.success) return INVALID
-  return performVenue(parsed.data.venueId, (scope, deps) => syncNow(scope, deps))
+  return performVenue(parsed.data.venueId, (scope, deps, authority) =>
+    syncNow(scope, authority, deps),
+  )
 }

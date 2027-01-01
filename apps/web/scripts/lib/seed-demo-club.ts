@@ -173,13 +173,13 @@ async function instanceOf(pool: DbPool, tenantId: string, simHost: string): Prom
   const id =
     found?.id ??
     (
-      await createIntegration(pool, tenantId, {
+      await createIntegration(pool, seedAuthority(tenantId), {
         kind: 'sim',
         name: DEMO_INSTANCE_NAME,
         host: simHost,
       })
     ).id
-  await updateIntegration(pool, tenantId, id, {
+  await updateIntegration(pool, seedAuthority(tenantId), id, {
     host: simHost,
     config: { sim_scenario: DEMO_SCENARIO },
     status: 'connected',
@@ -207,7 +207,7 @@ async function seedMenu(
   const scenario = loadDemoBarScenario(DEMO_SCENARIO)
   const records = new Map<string, string>()
   for (const record of demoBarSourceRecords(scenario)) {
-    const [stored] = await appendSourceRecords(pool, tenantId, integrationId, [
+    const [stored] = await appendSourceRecords(pool, seedAuthority(tenantId), integrationId, [
       {
         externalType: record.externalType,
         externalId: record.externalId,
@@ -355,7 +355,11 @@ async function seedFloor(
       paymentTables: floor.tables.filter((one) => one.payment).map((one) => one.number),
     },
   })
-  const run = await startJobRun(pool, tenantId, { kind: 'floor_read', integrationId, venueId })
+  const run = await startJobRun(pool, seedAuthority(tenantId, 'floor'), {
+    kind: 'floor_read',
+    integrationId,
+    venueId,
+  })
   const applied = await applyFloor(pool, seedAuthority(tenantId, 'floor'), {
     integrationId,
     bid: DEMO_BID,
@@ -363,7 +367,7 @@ async function seedFloor(
     reading: { complete: true, value: clubFloorReading(floor) },
     capabilities: DEMO_CAPABILITIES,
   })
-  await finishJobRun(pool, tenantId, run.id, {
+  await finishJobRun(pool, seedAuthority(tenantId, 'floor'), run.id, {
     status: 'completed',
     venueId,
     // The counters the worker's floor read records, so the run reads as one in the history.
@@ -386,7 +390,9 @@ async function seedFloor(
   // (`apps/web/src/connectors/sim/server.ts`). This reading is the instance's last check, so
   // Integrations never shows "Connected" beside "Last checked: Never" (screen review 2026-11-18,
   // S6). Only our own database is written; no POS is asked (rule 7).
-  await updateIntegration(pool, tenantId, integrationId, { lastCheckedAt: new Date() })
+  await updateIntegration(pool, seedAuthority(tenantId), integrationId, {
+    lastCheckedAt: new Date(),
+  })
 }
 
 /** The ported paper plan: the venue's spot kinds, the plan, and a spot per place on the floor. */
@@ -677,8 +683,16 @@ export async function seedDemoClub(
   const menu = await prepareMenu(pool, tenantId, venueId)
 
   // The till venue the club serves, then the POS's floor and its catalogue.
-  await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: DEMO_BID, name: DEMO_VENUE.name }])
-  const mapped = await mapBarsyVenue(pool, tenantId, integrationId, DEMO_BID, venueId)
+  await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
+    { bid: DEMO_BID, name: DEMO_VENUE.name },
+  ])
+  const mapped = await mapBarsyVenue(
+    pool,
+    seedAuthority(tenantId),
+    integrationId,
+    DEMO_BID,
+    venueId,
+  )
   if (!mapped.ok) throw new Error(`the club could not be linked to its till venue: ${mapped.error}`)
   await seedFloor(pool, tenantId, venueId, integrationId)
   const menuCounts = await seedMenu(pool, tenantId, venueId, integrationId, menu.id)

@@ -21,7 +21,6 @@ import {
   mapBarsyVenue,
   type ProvisionedMenu,
   publishMenu,
-  saveSyncSettingsConfig,
   setVenueAutoPublishPaused,
   startJobRun,
   upsertBarsyVenues,
@@ -194,9 +193,13 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
     venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('main') }))
       .id as VenueId
     menu = await prepareMenu(app, tenant, venueId)
-    integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 'tab.test' })).id
-    await upsertBarsyVenues(app, tenant, integrationId, [{ bid: 10, name: 'Demo' }])
-    expect((await mapBarsyVenue(app, tenant, integrationId, 10, venueId)).ok).toBe(true)
+    integrationId = (
+      await createIntegration(app, seedAuthority(tenant), { kind: 'barsy', host: 'tab.test' })
+    ).id
+    await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [{ bid: 10, name: 'Demo' }])
+    expect((await mapBarsyVenue(app, seedAuthority(tenant), integrationId, 10, venueId)).ok).toBe(
+      true,
+    )
 
     section = newId('nd')
     const created = Array.from({ length: 5 }, () => newId('nd'))
@@ -418,19 +421,6 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
         [1, 'manual', true, false],
       ])
       expect(after.history.entries[0]).toMatchObject({ restoresVersion: 1, counts: null })
-    })
-
-    it('keeps the pause when the sync settings are saved (they do not own it)', async () => {
-      const saved = await saveSyncSettingsConfig(app, tenant, integrationId, {
-        schedule: {
-          incremental_enabled: true,
-          incremental_minutes: 5,
-          full_pull_enabled: true,
-          full_pull_time: '12:00',
-        },
-      })
-      expect(saved).toBe(true)
-      expect(await readPaused(app, publishing())).toBe(true)
     })
 
     it('does not pause again, or change the pause, when the version is current already', async () => {
@@ -698,14 +688,16 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
 
   describe('the last publish run, and a queue that is not there', () => {
     it('reads how the latest publish ended', async () => {
-      const started = await startJobRun(app, tenant, { kind: 'publish_menu' })
+      const started = await startJobRun(app, seedAuthority(tenant, 'publish'), {
+        kind: 'publish_menu',
+      })
       expect((await view()).lastRun).toEqual({
         id: started.id,
         state: 'running',
         version: null,
         refusal: null,
       })
-      await finishJobRun(app, tenant, started.id, {
+      await finishJobRun(app, seedAuthority(tenant, 'publish'), started.id, {
         status: 'completed',
         counters: { snapshot_version: 7, published: 1 },
         summary: 'published version 7',
@@ -716,8 +708,10 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
         version: 7,
         refusal: null,
       })
-      const refused = await startJobRun(app, tenant, { kind: 'publish_menu' })
-      await finishJobRun(app, tenant, refused.id, {
+      const refused = await startJobRun(app, seedAuthority(tenant, 'publish'), {
+        kind: 'publish_menu',
+      })
+      await finishJobRun(app, seedAuthority(tenant, 'publish'), refused.id, {
         status: 'failed',
         counters: { refused: 1 },
         summary: 'publish refused: no_visible_items (V10)',

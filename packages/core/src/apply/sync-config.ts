@@ -11,8 +11,9 @@ import { withTenantWrite } from '@restro/db/write'
 import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority } from '../access'
 import { isId } from '../ids'
-import { type SyncSettingsInput, SyncSettingsInputSchema } from '../sync-settings'
+import { requireSync } from './place-check'
 import { ProvisionError } from './provision'
 
 const IsoInstant = z.iso.datetime({ offset: true })
@@ -92,21 +93,23 @@ function check(tenantId: string, integrationId: string, bid: number): void {
 
 /**
  * Merges `patch` into the sync state of one barsy venue and returns whether the integration
- * exists. Atomic: `config.sync.<bid>` is merged inside one `UPDATE`.
+ * exists. Atomic: `config.sync.<bid>` is merged inside one `UPDATE`. Only the sync may.
  */
 export async function updateSyncState(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   integrationId: string,
   bid: number,
   patch: SyncState,
 ): Promise<boolean> {
+  const { tenantId } = authority
   check(tenantId, integrationId, bid)
   const parsed = SyncStateSchema.strict().safeParse(patch)
   if (!parsed.success) throw new ProvisionError('invalid_input', z.prettifyError(parsed.error))
   const key = String(bid)
   const merged = JSON.stringify({ [key]: parsed.data })
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requireSync(tx, authority)
     const rows = await tx
       .update(integrations)
       .set({
@@ -120,168 +123,31 @@ export async function updateSyncState(
   })
 }
 
-/** Replaces the cached category tree of one barsy venue. Returns whether the integration exists. */
+/**
+ * Replaces the cached category tree of one barsy venue. Returns whether the integration exists. Only
+ * the sync may.
+ */
 export async function storeCachedTree(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   integrationId: string,
   bid: number,
   tree: CachedTree,
 ): Promise<boolean> {
+  const { tenantId } = authority
   check(tenantId, integrationId, bid)
   const parsed = CachedTreeSchema.safeParse(tree)
   if (!parsed.success) throw new ProvisionError('invalid_input', z.prettifyError(parsed.error))
   const key = String(bid)
   const value = JSON.stringify(parsed.data)
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requireSync(tx, authority)
     const rows = await tx
       .update(integrations)
       .set({
         config: sql`${integrations.config} || jsonb_build_object('catalogue_trees',
           coalesce(${integrations.config} -> 'catalogue_trees', '{}'::jsonb) ||
             jsonb_build_object(${key}::text, ${value}::jsonb))`,
-      })
-      .where(eq(integrations.id, integrationId))
-      .returning({ id: integrations.id })
-    return rows.length > 0
-  })
-}
-
-/**
- * The stored `config.publish` as an object. A `publish` that is not an object (a hand-edited
- * config) counts as empty, so it is replaced rather than extended.
- */
-const storedPublish =
-  () => sql`case when jsonb_typeof(${integrations.config} -> 'publish') = 'object'
-  then ${integrations.config} -> 'publish' else '{}'::jsonb end`
-
-/**
- * The stored `config.schedule.time_zone`, as a one-key object to merge (or an empty one): the
- * form does not send the zone (the page names it, read-only), so a save must not drop it.
- */
-const storedTimeZone =
-  () => sql`case when jsonb_typeof(${integrations.config} #> '{schedule,time_zone}') = 'string'
-  then jsonb_build_object('time_zone', ${integrations.config} #> '{schedule,time_zone}')
-  else '{}'::jsonb end`
-
-/**
- * Saves the automatic-sync form (D59, Settings -> Integrations): `config.schedule` is replaced
- * with the form's schedule (keeping a stored `time_zone`, which the form does not send). Since
- * CF-09b (D73) the publishing rules are per venue and this never touches `config.publish` or the
- * flat key `publish_after_sync` of S3-01b: they stay as what a venue without rules of its own
- * inherits (`venuePublishRules`). Returns whether the integration exists.
- *
- * One atomic `UPDATE`, merged inside Postgres: `publish.auto_paused`, which the Publish tab sets
- * after a rollback and a manual publish clears, is never read or written here, so a pause set or
- * cleared while the form was open (or between this call's read and write, if it had one) is
- * neither lost nor revived. The same goes for every other key of the config.
- */
-export async function saveSyncSettingsConfig(
-  pool: DbPool,
-  tenantId: string,
-  integrationId: string,
-  settings: SyncSettingsInput,
-): Promise<boolean> {
-  if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
-  if (!isId('in', integrationId)) {
-    throw new ProvisionError('invalid_input', 'integrationId must be an in_ id')
-  }
-  const parsed = SyncSettingsInputSchema.safeParse(settings)
-  if (!parsed.success) throw new ProvisionError('invalid_input', z.prettifyError(parsed.error))
-  const schedule = JSON.stringify(parsed.data.schedule)
-  return withTenantWrite(pool, tenantId, async (tx) => {
-    const rows = await tx
-      .update(integrations)
-      .set({
-        config: sql`${integrations.config} || jsonb_build_object(
-            'schedule', ${schedule}::jsonb || ${storedTimeZone()})`,
-      })
-      .where(eq(integrations.id, integrationId))
-      .returning({ id: integrations.id })
-    return rows.length > 0
-  })
-}
-
-// --- the venues of the till nobody wants as a venue ("Not used", CF-09b, D73) --------------------
-
-const NotUsedSchema = z.record(z.string(), z.literal(true))
-
-/**
- * The till venues (by their number in the till) marked "Not used": a shop, a catering unit,
- * "Services". Stored in the integration's config as `not_used: { "<bid>": true }`, so it needs no
- * migration and two marks never overwrite each other. Empty when there is none or it is unreadable.
- */
-export function readNotUsedVenues(config: unknown): ReadonlySet<number> {
-  const stored = (config as { not_used?: unknown } | null | undefined)?.not_used
-  const parsed = NotUsedSchema.safeParse(stored)
-  if (!parsed.success) return new Set()
-  return new Set(
-    Object.keys(parsed.data)
-      .map(Number)
-      .filter((bid) => Number.isSafeInteger(bid) && bid >= 0),
-  )
-}
-
-/**
- * Marks a till venue "Not used" (`true`) or takes the mark off (`false`). One atomic `UPDATE`
- * merged inside Postgres. Returns whether the integration exists. Whether the till venue exists
- * and is unlinked is the caller's check.
- */
-export async function setTillVenueNotUsed(
-  pool: DbPool,
-  tenantId: string,
-  integrationId: string,
-  bid: number,
-  notUsed: boolean,
-): Promise<boolean> {
-  check(tenantId, integrationId, bid)
-  const key = String(bid)
-  const stored = sql`case when jsonb_typeof(${integrations.config} -> 'not_used') = 'object'
-    then ${integrations.config} -> 'not_used' else '{}'::jsonb end`
-  return withTenantWrite(pool, tenantId, async (tx) => {
-    const rows = await tx
-      .update(integrations)
-      .set({
-        config: notUsed
-          ? sql`${integrations.config} || jsonb_build_object('not_used',
-              ${stored} || jsonb_build_object(${key}::text, true))`
-          : sql`${integrations.config} || jsonb_build_object('not_used', ${stored} - ${key}::text)`,
-      })
-      .where(eq(integrations.id, integrationId))
-      .returning({ id: integrations.id })
-    return rows.length > 0
-  })
-}
-
-/**
- * Pauses (`true`) or resumes (`false`) automatic publishing of an integration (brief S3-05): sets
- * or removes `config.publish.auto_paused`, leaving the other publish settings alone. One `UPDATE`,
- * merged inside Postgres, so it never loses a concurrent change to another key. Returns whether
- * the integration exists. The worker skips automatic publishes while the flag is set
- * (`autoPublishPaused`); a manual publish clears it.
- */
-export async function setAutoPublishPaused(
-  pool: DbPool,
-  tenantId: string,
-  integrationId: string,
-  paused: boolean,
-): Promise<boolean> {
-  if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
-  if (!isId('in', integrationId)) {
-    throw new ProvisionError('invalid_input', 'integrationId must be an in_ id')
-  }
-  const publish = storedPublish()
-  return withTenantWrite(pool, tenantId, async (tx) => {
-    const rows = await tx
-      .update(integrations)
-      .set({
-        config: paused
-          ? sql`${integrations.config} || jsonb_build_object('publish',
-              ${publish} || '{"auto_paused": true}'::jsonb)`
-          : sql`case when ${integrations.config} #> '{publish,auto_paused}' is null
-              then ${integrations.config}
-              else ${integrations.config} || jsonb_build_object('publish',
-                ${publish} - 'auto_paused') end`,
       })
       .where(eq(integrations.id, integrationId))
       .returning({ id: integrations.id })

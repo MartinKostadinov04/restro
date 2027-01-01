@@ -204,6 +204,7 @@ const JOBS: readonly JobReason[] = [
   'upkeep',
   'publish',
   'telegram',
+  'purge',
 ]
 
 // It reads the types of the whole package: slow beside other test files.
@@ -256,7 +257,9 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
     if (!noMenu) await prepareMenu(app, tenantId, made.id)
     lastBid += 1
     const till = { integrationId, bid: lastBid }
-    await upsertBarsyVenues(app, tenantId, integrationId, [{ bid: till.bid, name: 'Bar' }])
+    await upsertBarsyVenues(app, seedAuthority(tenantId), integrationId, [
+      { bid: till.bid, name: 'Bar' },
+    ])
     const on = { ordering: true, reservations: true, song_requests: true }
     await world.owner.query(
       `update restro.venues set settings = settings || jsonb_build_object('modules', $2::jsonb,
@@ -282,7 +285,7 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
     const other = { name: 'Bar', slug: testSlug('writers-other') }
     otherVenueId = (await prepareVenue(world.app, otherTenantId, other)).id
     const instance = { kind: 'barsy', host: 'venue-writers.test' } as const
-    integrationId = (await createIntegration(world.app, world.tenantId, instance)).id
+    integrationId = (await createIntegration(world.app, seedAuthority(world.tenantId), instance)).id
     stored = await storedOf(world, [world.tenantId, otherTenantId])
   }, 60_000)
 

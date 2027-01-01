@@ -204,17 +204,19 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
   it('says By hand (no instance) for a venue with no POS link, and names the instance and the POS venue for a linked one', async () => {
     const hand = await makeVenue('Cards By Hand', false)
     const linked = await makeVenue('Cards Linked', false)
-    const integration = await createIntegration(getPool(), tenant, {
+    const integration = await createIntegration(getPool(), seedAuthority(tenant), {
       kind: 'barsy',
       host: 's2-cards.test',
       name: 'Till Sofia',
     })
-    await updateIntegration(getPool(), tenant, integration.id, { status: 'connected' })
-    await upsertBarsyVenues(getPool(), tenant, integration.id, [
+    await updateIntegration(getPool(), seedAuthority(tenant), integration.id, {
+      status: 'connected',
+    })
+    await upsertBarsyVenues(getPool(), seedAuthority(tenant), integration.id, [
       { bid: 9001, name: 'Neon (centre)' },
     ])
     expect(
-      await mapBarsyVenue(getPool(), tenant, integration.id, 9001, linked.venue.id),
+      await mapBarsyVenue(getPool(), seedAuthority(tenant), integration.id, 9001, linked.venue.id),
     ).toMatchObject({ ok: true })
 
     expect(await cardOf('Cards By Hand')).toEqual({

@@ -2,6 +2,7 @@ import { getTranslations } from 'next-intl/server'
 
 import { simOffered } from '@/connectors/server'
 import { IntegrationsScreen } from '@/integration/integrations-screen'
+import { connectionsToShow } from '@/server/composer/access'
 import { getPool } from '@/server/db'
 import { serverEnv } from '@/server/env'
 import { loadIntegrationsView } from '@/server/integration/service'
@@ -35,6 +36,7 @@ export default async function SettingsIntegrationsPage() {
       canManage: canManageIntegration(organization.role),
       operator,
     },
+    await connectionsToShow(),
     { sealPublicKey: serverEnv().SEAL_PUBLIC_KEY },
   )
   // "Load a test catalogue" (#895, D190): only Restro's operators, never in production, and only

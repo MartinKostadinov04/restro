@@ -528,7 +528,7 @@ export async function seedOrg(
   const context = { tenantId, marker, ownerId }
   const one = await seedVenue(app, owner, context, 1, clock)
   const two = await seedVenue(app, owner, context, 2, clock)
-  const integration = await createIntegration(app, tenantId, {
+  const integration = await createIntegration(app, seedAuthority(tenantId), {
     kind: 'sim',
     host: `${tenantId.slice(3, 15).toLowerCase()}.attack.test`,
   })

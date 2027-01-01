@@ -13,9 +13,11 @@
 // Written the way the service paths write it, as the database owner. Like `db:seed:dev` this
 // refuses to run unless NODE_ENV is development and the database is on this machine. No provider
 // is called: the test's connect runs against the worker's simulated provider.
+
 import { newId } from '@restro/core'
 import { createIntegration, mapBarsyVenue, upsertBarsyVenues } from '@restro/core/apply'
 import { prepareVenue } from '@restro/core/prepare-venue'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
@@ -119,8 +121,12 @@ async function seed(): Promise<void> {
       )
     ).rows[0]?.id
     if (integrationId === undefined) {
-      integrationId = (await createIntegration(pool, tenantId, { kind: 'sim', host: HOST })).id
-      await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Paying Club' }])
+      integrationId = (
+        await createIntegration(pool, seedAuthority(tenantId), { kind: 'sim', host: HOST })
+      ).id
+      await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
+        { bid: 1, name: 'Paying Club' },
+      ])
       for (const number of ['1', '2', '3']) {
         await owner.query(
           `insert into restro.places
@@ -129,7 +135,7 @@ async function seed(): Promise<void> {
           [newId('tb'), tenantId, integrationId, number],
         )
       }
-      const mapped = await mapBarsyVenue(pool, tenantId, integrationId, 1, venueId)
+      const mapped = await mapBarsyVenue(pool, seedAuthority(tenantId), integrationId, 1, venueId)
       if (!mapped.ok) throw new Error('the venue could not be mapped to the simulated POS')
     }
     // A POS table starts Not assigned (D194 §2): the guests' tables are Guest, as the owner tags

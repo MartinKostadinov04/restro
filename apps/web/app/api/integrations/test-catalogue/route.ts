@@ -3,6 +3,7 @@
 // account are the signed-in person's, never taken from the request. The logic is in
 // src/connectors/sim/test-catalogue.ts; the worker's `catalogue-upload` job does the loading.
 import { JOB_NAMES } from '@restro/core'
+import { requestCatalogueUpload } from '@restro/core/apply'
 import { z } from 'zod'
 
 import { simOffered } from '@/connectors/server'
@@ -15,7 +16,8 @@ import { type Refusal, route } from '@/server/action'
 import { isSameOrigin } from '@/server/assets/upload-handler'
 import { getPool } from '@/server/db'
 import { serverEnv } from '@/server/env'
-import { enqueueJob } from '@/server/jobs'
+import { enqueueJobIn } from '@/server/jobs'
+import { placeAuthorityOf } from '@/server/menu-authority'
 import { isRestroTeam } from '@/server/staff/acting'
 import { onSharedDevice } from '@/server/staff/shared-device'
 
@@ -48,7 +50,7 @@ export const POST = route(
     event: 'catalogue_upload_failed',
   },
   async ({ request, person }) => {
-    const { organization, user, sessionId } = person
+    const { organization, user, sessionId, signedInAt } = person
     return handleCatalogueUpload(request, {
       signedIn: async () => ({ tenantId: organization.id, userId: user.id }),
       operator: (who) => isRestroTeam({ ...who, sessionId }),
@@ -57,7 +59,19 @@ export const POST = route(
       importDir: importDir(),
       target: (tenantId, integrationId, venueId) =>
         simUploadTarget(getPool(), tenantId, integrationId, venueId),
-      queue: (job) => enqueueJob(JOB_NAMES.catalogueUpload, job),
+      queue: async (job) => {
+        const { tenantId, venueId } = job
+        const authority = await placeAuthorityOf({
+          tenantId,
+          userId: user.id,
+          sessionId,
+          venueId,
+          signedInAt,
+        })
+        return requestCatalogueUpload(getPool(), authority, venueId, (queue) =>
+          enqueueJobIn(queue, JOB_NAMES.catalogueUpload, job),
+        )
+      },
     })
   },
 )

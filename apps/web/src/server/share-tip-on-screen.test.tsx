@@ -144,8 +144,11 @@ describe.skipIf(!hasDatabase)('a part of a shared bill with a tip, on the guestâ
       createHash('sha256').update(code).digest('hex'),
     ])
     // The table's POS puts a tip on the receipt: without that no tip is taken.
-    const pos = await createIntegration(app, tenantId, { kind: 'sim', host: `${slug}.test` })
-    await upsertBarsyVenues(app, tenantId, pos.id, [{ bid: 1, name: slug }])
+    const pos = await createIntegration(app, seedAuthority(tenantId), {
+      kind: 'sim',
+      host: `${slug}.test`,
+    })
+    await upsertBarsyVenues(app, seedAuthority(tenantId), pos.id, [{ bid: 1, name: slug }])
     await owner.query(
       `update restro.integrations
           set config = config || '{"service_capabilities": {"record_tip_on_close": true}}'::jsonb

@@ -317,7 +317,7 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       const stuck = await start([item], {
         now: new Date(Date.now() - JOB_RUN_STUCK_AFTER_MS - 1000),
       })
-      await failStuckJobRuns(app, tenant)
+      await failStuckJobRuns(app, seedAuthority(tenant, 'upkeep'))
       for (const [runId, status] of [
         [finished, 'completed'],
         [stuck, 'failed'],
@@ -581,7 +581,7 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
          where kind = 'enrichment_undo' and details #>> '{enrichment,undoes}' = $1`,
         [runId],
       )
-      expect(await failStuckJobRuns(app, tenant)).toBeGreaterThan(0)
+      expect(await failStuckJobRuns(app, seedAuthority(tenant, 'upkeep'))).toBeGreaterThan(0)
       expect(await undoAll(runId)).toEqual({
         restored: items.length - 1,
         left: [{ itemId: second, fieldKey: 'description', reason: 'changed_since' }],

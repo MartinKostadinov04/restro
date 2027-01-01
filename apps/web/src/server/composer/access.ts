@@ -5,7 +5,7 @@
 // (`readModulesView`, `loadOrderingView`, `loadAlertsView`), `accountToShow` of its payment
 // account (`readPayFirstOverview`, `loadPayingView`). The writes ask again, inside their own
 // transaction (`../menu-authority`).
-import type { Access, Can } from '@restro/core'
+import type { Access, Can, Where } from '@restro/core'
 import { readStanding } from '@restro/core/service'
 import { notFound } from 'next/navigation'
 import { cache } from 'react'
@@ -15,6 +15,7 @@ import type { SignInAt } from '../menu-authority'
 import { requireTenant } from '../session'
 import { type SignIn, signedInActor } from '../staff/acting'
 import { factsOfSignIn } from '../staff/facts'
+import { listVenues } from '../venues'
 
 /** What a person may read of a venue's menu; null for what they may not. */
 export interface MenuReads {
@@ -64,6 +65,52 @@ async function accessToShow(): Promise<Access> {
 export const venueToShow = cache(
   async (venueId: string): Promise<Can<'venue.see'>> =>
     (await accessToShow()).check('venue.see', { venueId }) ?? notFound(),
+)
+
+/**
+ * The first of the organisation's live venues where the person holds `key`: the proof that they see
+ * that part of some venue, for a page about the organisation that is open to them too.
+ */
+async function atSomeVenue<K extends 'venue.see' | 'venue_pos.see'>(
+  access: Access,
+  key: K,
+): Promise<Can<K> | null> {
+  const { organization } = await requireTenant()
+  for (const venue of await listVenues(organization.id)) {
+    const can = access.check(key, { venueId: venue.id } as Where<K>)
+    if (can !== null) return can
+  }
+  return null
+}
+
+/** As `menuToShow`, for the organisation's name and address. */
+export const organizationToShow = cache(
+  async (): Promise<Can<'venues.create'> | Can<'venue.see'>> => {
+    const access = await accessToShow()
+    return (
+      access.check('venues.create', { venueId: null }) ??
+      (await atSomeVenue(access, 'venue.see')) ??
+      notFound()
+    )
+  },
+)
+
+/** As `menuToShow`, for the organisation's POS connections. */
+export const connectionsToShow = cache(
+  async (): Promise<Can<'pos.edit'> | Can<'venue_pos.see'>> => {
+    const access = await accessToShow()
+    return (
+      access.check('pos.edit', { venueId: null }) ??
+      (await atSomeVenue(access, 'venue_pos.see')) ??
+      notFound()
+    )
+  },
+)
+
+/** As `menuToShow`, for the POS a venue's menu comes from. */
+export const venuePosToShow = cache(
+  async (venueId: string): Promise<Can<'venue_pos.see'>> =>
+    (await accessToShow()).check('venue_pos.see', { venueId }) ?? notFound(),
 )
 
 /** As `menuToShow`, for the venue's payment account. */

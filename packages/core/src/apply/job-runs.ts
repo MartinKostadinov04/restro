@@ -12,9 +12,11 @@ import { type DbPool, type JobRun, type JobRunDetails, jobRuns, type RunNoteCode
 import { withTenantWrite } from '@restro/db/write'
 import { and, eq, lte, sql } from 'drizzle-orm'
 
+import type { Authority } from '../access'
 import { isId, newId } from '../ids'
 import type { AbsenceHeld } from '../sync/absence-hold'
 import type { ApplyRejection } from './apply'
+import { type RunPurpose, requireJob, requireRunOf } from './place-check'
 import { ProvisionError } from './provision'
 
 const KIND_PATTERN = /^[a-z][a-z0-9_]{0,63}$/
@@ -34,12 +36,16 @@ export interface StartJobRunInput {
   readonly startedAt?: Date
 }
 
-/** Opens a run (status `running`) and returns its `jb_` id, which the run's change sets carry. */
+/**
+ * Opens a run (status `running`) and returns its `jb_` id, which the run's change sets carry. Each
+ * kind of run is one job's (`requireRunOf`).
+ */
 export async function startJobRun(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<RunPurpose>,
   input: StartJobRunInput,
 ): Promise<JobRun> {
+  const { tenantId } = authority
   if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
   if (!KIND_PATTERN.test(input.kind)) {
     throw new ProvisionError('invalid_input', 'a job kind is lower-case words joined by _')
@@ -51,6 +57,7 @@ export async function startJobRun(
     throw new ProvisionError('invalid_input', 'venueId must be a vn_ id')
   }
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await requireRunOf(tx, authority, input.kind, input.venueId ?? null)
     const [row] = await tx
       .insert(jobRuns)
       .values({
@@ -166,14 +173,15 @@ export function buildJobRunDetails(
 /**
  * Closes a run: status, counters, the text for people and the structured `details`. Refused
  * writes add `refused_writes` and `refused_<code>` counters and a line to the text. Returns the
- * row, or null when the tenant has no such run.
+ * row, or null when the tenant has no such run. Only the job the run belongs to may close it.
  */
 export async function finishJobRun(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<RunPurpose>,
   jobRunId: string,
   input: FinishJobRunInput,
 ): Promise<JobRun | null> {
+  const { tenantId } = authority
   if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
   if (!isId('jb', jobRunId)) throw new ProvisionError('invalid_input', 'jobRunId must be a jb_ id')
   if (input.venueId !== undefined && !isId('vn', input.venueId)) {
@@ -253,6 +261,17 @@ export async function finishJobRun(
     ...(input.venueId !== undefined ? { venue_id: input.venueId } : {}),
   }
   return withTenantWrite(pool, tenantId, async (tx) => {
+    // A run's kind and venue never change, so reading them takes no lock.
+    const [run] = await tx
+      .select({ kind: jobRuns.kind, details: jobRuns.details })
+      .from(jobRuns)
+      .where(eq(jobRuns.id, jobRunId))
+    if (run === undefined) return null
+    const openedFor = run.details?.venue_id ?? null
+    await requireRunOf(tx, authority, run.kind, openedFor ?? input.venueId ?? null)
+    if (input.venueId !== undefined && input.venueId !== openedFor) {
+      await requireRunOf(tx, authority, run.kind, input.venueId)
+    }
     const [row] = await tx
       .update(jobRuns)
       .set({
@@ -287,13 +306,15 @@ export const RUN_INTERRUPTED_NOTE = 'run_interrupted'
  */
 export async function failStuckJobRuns(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'upkeep'>,
   now: Date = new Date(),
 ): Promise<number> {
+  const { tenantId } = authority
   if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
   const startedBefore = new Date(now.getTime() - JOB_RUN_STUCK_AFTER_MS)
   const note = JSON.stringify([{ code: RUN_INTERRUPTED_NOTE }])
   return withTenantWrite(pool, tenantId, async (tx) => {
+    requireJob(authority, 'upkeep', null)
     const rows = await tx
       .update(jobRuns)
       .set({
