@@ -997,6 +997,8 @@
       "movedTo": "“{name}” moved to “{section}”",
       "movedTop": "Moved to the top level",
       "movedUnsorted": "Moved to Unsorted",
+      "movedMany": "{count, plural, one {# item moved to “{section}”} other {# items moved to “{section}”}}",
+      "movedManyUnsorted": "{count, plural, one {# item moved to Unsorted} other {# items moved to Unsorted}}",
       "deletedSection": "“{name}” deleted, its items are in Unsorted",
       "deletedItem": "Item deleted",
       "soldOut": "{count, plural, one {“{name}” is off the guest menu within about 15 seconds} other {# items marked sold out tonight}}",

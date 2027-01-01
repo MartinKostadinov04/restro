@@ -117,6 +117,20 @@ export const ATTACKS: readonly Attack[] = [
   },
   // The composer.
   {
+    action: 'moveItemsAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return composer.moveItemsAction({
+        venueId: x.id,
+        menuId: x.menu,
+        fromSectionId: x.section,
+        toSectionId: null,
+        place: [],
+        remove: [x.item],
+      })
+    },
+  },
+  {
     action: 'placeItemAction',
     call: (v) => {
       const x = v.venues[0]
@@ -2089,6 +2103,57 @@ export const MIXED: readonly Attack[] = [
           { id: m.item, key: 'a1' },
           { id: x.item, key: 'a2' },
         ],
+      })
+    },
+  },
+  {
+    action: 'moveItemsAction',
+    how: "victim's item into my section",
+    call: (v, a) => {
+      const x = v.venues[0]
+      const m = a.venues[0]
+      return composer.moveItemsAction({
+        venueId: m.id,
+        menuId: m.menu,
+        fromSectionId: null,
+        toSectionId: m.section,
+        place: KEYS(x.item),
+        remove: [],
+      })
+    },
+  },
+  {
+    action: 'moveItemsAction',
+    how: "victim's item out of victim's section",
+    call: (v, a) => {
+      const x = v.venues[0]
+      const m = a.venues[0]
+      return composer.moveItemsAction({
+        venueId: m.id,
+        menuId: m.menu,
+        fromSectionId: x.section,
+        toSectionId: null,
+        place: [],
+        remove: [x.item],
+      })
+    },
+  },
+  {
+    action: 'moveItemsAction',
+    how: "my item, the victim's item smuggled in beside it",
+    call: (v, a) => {
+      const x = v.venues[0]
+      const m = a.venues[0]
+      return composer.moveItemsAction({
+        venueId: m.id,
+        menuId: m.menu,
+        fromSectionId: null,
+        toSectionId: m.section,
+        place: [
+          { id: m.item, key: 'a1' },
+          { id: x.item, key: 'a2' },
+        ],
+        remove: [],
       })
     },
   },

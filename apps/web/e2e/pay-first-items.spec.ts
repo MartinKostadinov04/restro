@@ -116,11 +116,15 @@ test('seeds the venue and its menu, and finds the venue', async ({ browser }) =>
   await context.close()
 })
 
-test('no cards and no ticks while card payments are off', async ({ browser }) => {
+test('no cards and no payment mode while card payments are off', async ({ browser }) => {
   const { context, page } = await open(browser)
   await openComposer(page)
   await expect(itemRow(page, 'Негрони')).toBeVisible()
-  await expect(page.getByTestId('item-select')).toHaveCount(0)
+  // The ticks are there all the same, for "Move to…" (#1450): the bar offers that and no payment mode.
+  await itemRow(page, 'Негрони').getByTestId('item-select').check()
+  await expect(page.getByTestId('move-selected')).toBeVisible()
+  await expect(page.getByTestId('payment-mode')).toHaveCount(0)
+  await page.getByTestId('clear-selection').click()
   await itemRow(page, 'Негрони').getByRole('button', { name: 'Негрони', exact: true }).click()
   await expect(page.getByTestId('item-sheet')).toBeVisible()
   await expect(page.getByTestId('item-panel')).toBeVisible()
@@ -242,7 +246,7 @@ test('on a phone the selection bar holds 44 px and sits above the bottom bar (#4
   await itemRow(page, 'Негрони').getByTestId('item-select').check()
   const selection = page.getByTestId('selection-bar')
   await expect(selection).toBeVisible()
-  for (const id of ['payment-mode', 'clear-selection']) {
+  for (const id of ['move-selected', 'payment-mode', 'clear-selection']) {
     // The hit area, not the drawn box: 21 px up and down from the middle still lands on it.
     const reached = await page.getByTestId(id).evaluate((control) => {
       const box = control.getBoundingClientRect()
