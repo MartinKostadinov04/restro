@@ -1,7 +1,7 @@
 // Where a dropped item or section goes: fractional sort keys between the neighbours, so a move
 // writes one row (D47). Pure; the client computes the keys, `apply()` stores them as given.
 
-import { sortKeyBetween, sortKeysBetween } from '@restro/core'
+import { type NodeId, sortKeyBetween, sortKeysBetween } from '@restro/core'
 
 /** An id and its sort key among its siblings. */
 export interface KeyedId<Id extends string = string> {
@@ -41,4 +41,15 @@ export function keyAtEnd(others: readonly KeyedId[]): string {
   let last: string | null = null
   for (const { key } of others) if (last === null || key > last) last = key
   return sortKeyBetween(last, null)
+}
+
+/**
+ * Several items from one section (`null` = Unsorted) to another, as `moveItemsAction` is called:
+ * `place` are the keys written in the target, `remove` the items taken out of the source.
+ */
+export interface ItemsMove {
+  readonly fromSectionId: NodeId | null
+  readonly toSectionId: NodeId | null
+  readonly place: readonly { readonly id: NodeId; readonly key: string }[]
+  readonly remove: readonly NodeId[]
 }
