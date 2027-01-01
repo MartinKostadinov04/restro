@@ -148,6 +148,8 @@ interface About {
   readonly fresh: boolean
   /** What their roles contain, or null where nobody is named and there is no role to look at. */
   readonly held: Held | null
+  /** For a tablet with nobody named: what it may do with every module on. */
+  readonly unmoduled?: Access
   /** Where they are somebody at all: a tablet is known only at its own venue. */
   readonly knownAt: 'everywhere' | 'nowhere' | { readonly venueId: string }
 }
@@ -184,7 +186,11 @@ function whyNot(
     else if (level !== 'own') reasons.push('own_sign_in_required')
     if (signIn === 'fresh' && !fresh) reasons.push('sign_in_again')
   }
-  if (reasons.length === 0 || (held !== null && !inRoles)) reasons.push('not_allowed')
+  // A module that is off must not hide that a tablet with nobody named doesn't hold it anyway.
+  const tabletLacks = reasons.includes('module_off') && about.unmoduled?.holds(key, where) === false
+  if (reasons.length === 0 || (held !== null && !inRoles) || tabletLacks) {
+    reasons.push('not_allowed')
+  }
   return reasons
 }
 
@@ -202,13 +208,23 @@ const standing = (about: About, places: readonly AccessVenue[]): Standing => ({
   holdsAllOf: (roles) => holdsAllOf(about, roles),
 })
 
+const withEveryModule = ({ venueId, modules }: AccessVenue): AccessVenue => ({
+  venueId,
+  modules: Object.fromEntries(
+    Object.keys(modules).map((name) => [name, true]),
+  ) as AccessVenue['modules'],
+})
+
 /** A person of the organisation, from the roles they have and how they reached us. */
 export function standingOfPerson(input: AccessInput, fresh: boolean): Standing {
   const { tenantId, venues: places, roles, wayIn } = input
   const knownAt = 'venueId' in wayIn ? { venueId: wayIn.venueId } : 'everywhere'
   const about = { tenantId, access: makeAccess(input), fresh, knownAt } as const
   // The tablet's own account is nobody: it has no role to look at.
-  if (wayIn.way === 'tablet') return standing({ ...about, level: 'tap', held: null }, places)
+  if (wayIn.way === 'tablet') {
+    const unmoduled = makeAccess({ ...input, venues: places.map(withEveryModule) })
+    return standing({ ...about, level: 'tap', held: null, unmoduled }, places)
+  }
   const own = fresh ? 'fresh' : 'own'
   const venueIds = places.map(({ venueId }) => venueId)
   return standing(

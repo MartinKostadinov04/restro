@@ -282,6 +282,18 @@ describe('Settings › Reservations', () => {
     // The first value has nothing to go back to, so its toast carries no Undo.
     expect(vi.mocked(toast.success).mock.calls[0]?.[1]).not.toHaveProperty('action')
   })
+
+  it('says the hold time comes first to somebody whose own part waits for it', () => {
+    const may = { ...mayAll(false), closed: true }
+    renderWithIntl(<ReservationsPanel view={view({ saved: false, turnMinutes: null }, { may })} />)
+    expect(screen.getByTestId('rs-hold-first')).toBeTruthy()
+  })
+
+  it('does not say it to somebody who can change nothing', () => {
+    const may = mayAll(false)
+    renderWithIntl(<ReservationsPanel view={view({ saved: false, turnMinutes: null }, { may })} />)
+    expect(screen.queryByTestId('rs-hold-first')).toBeNull()
+  })
 })
 
 describe('what guests may do, and bookings that confirm themselves (#580)', () => {

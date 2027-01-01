@@ -461,7 +461,7 @@ export function BookingForm({
         )}
       </div>
 
-      {editing === null && pickedNow === null && frame.can.guestsEdit ? (
+      {editing === null && pickedNow === null && !frame.device && frame.can.guestsEdit ? (
         <div className="flex min-h-11 items-center gap-3">
           <Checkbox
             id={`${ids}-regular`}

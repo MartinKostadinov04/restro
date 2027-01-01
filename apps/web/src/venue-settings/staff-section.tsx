@@ -5,6 +5,8 @@
 import type { Venue } from '@restro/db'
 import { getTranslations } from 'next-intl/server'
 
+import { standingToShow } from '@/server/composer/access'
+import { heldAt } from '@/server/held-keys'
 import { loadStaffView } from '@/server/settings/staff-view'
 
 import { SectionFailed } from '@/service/section-notices'
@@ -25,6 +27,8 @@ export async function StaffSection({
   email: string
   held: Parameters<typeof loadStaffView>[0]['held']
 }) {
+  const mayMovePinFall =
+    heldAt(await standingToShow(), venue.id, ['booking_settings.pin']).length > 0
   const view = await loadStaffView({
     tenantId,
     venueId: venue.id,
@@ -33,6 +37,7 @@ export async function StaffSection({
     sessionId,
     email,
     held,
+    mayMovePinFall,
   })
   if (view === null) return <SectionFailed what="staff" />
   // The three default roles are stored under English names; the screen words them itself.

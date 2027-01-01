@@ -133,7 +133,7 @@ export function ReservationsPanel({ view }: { view: ReservationsView }) {
         </p>
       </div>
       {Object.values(may).some(Boolean) ? null : <ReadOnlyLine />}
-      {can && !settings.saved ? (
+      {!settings.saved && (may.rules || may.closed || may.online || may.prepay) ? (
         <p className="text-sm text-muted-foreground" data-testid="rs-hold-first">
           {t('rs_hold_first')}
         </p>
