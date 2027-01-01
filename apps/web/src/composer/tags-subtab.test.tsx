@@ -44,15 +44,23 @@ const KEY = `attr_${'a'.repeat(24)}`
 const listed = vi.hoisted(() => ({
   attributes: [] as unknown[],
   waiting: [] as string[],
+  headings: [] as unknown[],
   held: ['menu.tags_edit', 'menu.item_tags'],
 }))
 vi.mock('./attribute-actions', () => ({
   moveAttributeAction: vi.fn(),
   updateAttributeAction: vi.fn(async () => ({ ok: true })),
 }))
+vi.mock('./heading-actions', () => ({ translateHeadingAction: vi.fn() }))
+// What they are made of is `headings-data.test.ts`'s to say.
+vi.mock('./headings-data', async (original) => ({
+  ...(await original<typeof import('./headings-data')>()),
+  buildHeadingRows: () => listed.headings,
+}))
 vi.mock('@restro/core/apply', () => ({
   attributesWaiting: async () => new Set(listed.waiting),
   listAttributes: async () => listed.attributes,
+  listOptionHeadings: async () => [],
   listTags: async () => [
     { id: TAG, label: { bg_BG: 'Фирмено' }, color: 'accent', archived: false },
   ],
@@ -126,5 +134,51 @@ describe('the venue’s attributes', () => {
     expect(screen.getByTestId('attribute-after-publish').textContent).toBe(
       'Guests will see the change after you publish.',
     )
+  })
+})
+
+describe('the headings from the POS', () => {
+  const languages = ['bg_BG', 'de_DE']
+  const heading = {
+    words: 'Choose a bread',
+    posText: { en_US: 'Choose a bread' },
+    label: {},
+    open: languages,
+    lacking: languages,
+    guestsRead: { bg_BG: 'Choose a bread', de_DE: 'Choose a bread' },
+  }
+  const show = async (held: string[]) => {
+    listed.headings = [heading]
+    listed.held = held
+    return renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue }), {
+      locale: 'en',
+    })
+  }
+
+  it('have a field for the languages the person may translate into', async () => {
+    const user = userEvent.setup()
+    for (const [held, langs] of [
+      [['menu.item_options'], ['bg']],
+      [['menu.item_translate'], ['de']],
+      [
+        ['menu.item_options', 'menu.item_translate'],
+        ['bg', 'de'],
+      ],
+    ] as const) {
+      const view = await show([...held])
+      await user.click(screen.getByTestId('heading-names'))
+      const fields = within(await screen.findByTestId('names-panel')).getAllByRole('textbox')
+      expect(fields.map((field) => field.getAttribute('lang'))).toEqual(langs)
+      view.unmount()
+    }
+  })
+
+  it('are read only for somebody who may do neither, and tell what guests miss', async () => {
+    await show(['menu.tags_edit', 'menu.attributes_edit'])
+    expect(screen.queryByTestId('heading-names')?.closest('button') ?? null).toBeNull()
+    const row = screen.getByTestId('heading-row')
+    expect(row.textContent).toContain('Choose a bread')
+    // German is not shown to guests yet.
+    expect(within(row).getByTestId('tag-gap').textContent).toBe('Not translated into Bulgarian')
   })
 })

@@ -11,7 +11,8 @@ import { expectHydrated } from './support'
 
 // Sold out tonight, end to end on a production build with the REAL worker running beside it (brief
 // S3-08, D46, rule 5). The venue is the fixture of scripts/seed-sold-out-e2e.ts: three hand-made
-// cocktails, a lager, and a Campari that barsy has OFF SALE, published to /m/sold-out-club. In
+// cocktails, a lager, a Campari that barsy has OFF SALE and a draught beer it sells with a group of
+// options, published to /m/sold-out-club. In
 // Bulgarian, the admin's default. Steps:
 //
 //   a manager marks a drink in the row menu -> badge and the "Изчерпани (1)" chip; within 20 s the
@@ -22,6 +23,8 @@ import { expectHydrated } from './support'
 //   a plain member sees the marks and can change nothing
 //   the service day ends (moved with the venue's setting): the real worker's tick remakes live.json
 //   without the mark, and the composer shows the item on sale again
+//   last, because it publishes again: the group's heading, which the POS sends in Bulgarian only, is
+//   translated in Studio > Tags, and guests read it in English (#1447)
 //
 // The screenshots go to `.local/screenshots/s3/s3-08-*.png`.
 test.describe.configure({ mode: 'serial' })
@@ -503,4 +506,46 @@ test("the mark lapses with the service day: the real worker's tick remakes live.
   await expect(page.getByTestId('sold-out-chip')).toHaveCount(0)
   // And no snapshot was made on the way.
   expect(await snapshotRows()).toMatchObject([{ version: 1, status: 'published' }])
+})
+
+test('a heading of options the POS sends in Bulgarian is translated, and guests read it in English', async ({
+  browser,
+}) => {
+  /** The beer's card on the guest page in this language, for a guest of their own. */
+  const beer = async (lang: 'bg' | 'en', name: string) => {
+    const guest = await browser.newPage()
+    try {
+      await guest.goto(`${guestPath}?lang=${lang}`)
+      const card = guest
+        .locator('[data-item]')
+        .filter({ has: guest.getByRole('heading', { name, exact: true }) })
+        .first()
+      await expect(card).toBeVisible()
+      return await card.textContent()
+    } finally {
+      await guest.close()
+    }
+  }
+  expect(await beer('en', 'Draught beer')).toContain('Избери чаша')
+
+  await openComposer()
+  await page.getByRole('tab', { name: 'Тагове' }).click()
+  const heading = page.getByTestId('heading-row').filter({ hasText: 'Избери чаша' })
+  await expect(heading.getByTestId('tag-gap')).toHaveText('Няма превод на английски')
+  await heading.getByTestId('heading-names').click()
+  const names = page.getByTestId('names-panel')
+  await names.getByRole('textbox', { name: /английски/i }).fill('Choose your glass')
+  await names.getByRole('button', { name: 'Запази', exact: true }).click()
+  await expect(heading).toContainText('Choose your glass')
+  await expect(heading.getByTestId('tag-gap')).toHaveCount(0)
+  await expect(names).toHaveCount(0)
+
+  await page.getByTestId('publish-button').click()
+  await page.getByTestId('publish-confirm').click()
+  await expect(page.getByTestId('publish-outcome-title')).toHaveText('Версия 2 е на живо', {
+    timeout: 45_000,
+  })
+  await expect.poll(() => beer('en', 'Draught beer'), GUEST_WAIT).toContain('Choose your glass')
+  expect(await beer('en', 'Draught beer')).not.toContain('Избери чаша')
+  expect(await beer('bg', 'Наливна бира')).toContain('Избери чаша')
 })

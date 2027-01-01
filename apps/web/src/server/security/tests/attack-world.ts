@@ -21,7 +21,12 @@ import {
   findOrCreateAttribute,
   startEnrichmentRun,
 } from '@restro/core/apply'
-import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import {
+  prepareMenu,
+  preparePosHeading,
+  prepareTenant,
+  prepareVenue,
+} from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { endpointHashOf } from '@restro/core/service'
@@ -102,6 +107,8 @@ export interface SeededOrg {
   readonly styleId: string
   /** A device of the owner's for Web Push, which an attack may name but never end. */
   readonly pushEndpoint: string
+  /** An option heading from the POS at the first venue, in a menu of its own (#1447). */
+  readonly heading: string
   readonly venues: readonly [SeededVenue, SeededVenue]
 }
 
@@ -543,6 +550,9 @@ export async function seedOrg(
   const context = { tenantId, marker, ownerId }
   const one = await seedVenue(app, owner, context, 1, clock)
   const two = await seedVenue(app, owner, context, 2, clock)
+  const heading = `${marker} heading`
+  const posMenu = await prepareMenu(app, tenantId, one.id)
+  await preparePosHeading(app, tenantId, { menuId: posMenu.id, words: heading })
   const integration = await createIntegration(app, seedAuthority(tenantId), {
     kind: 'sim',
     host: `${tenantId.slice(3, 15).toLowerCase()}.attack.test`,
@@ -600,6 +610,7 @@ export async function seedOrg(
     readyAsset,
     styleId,
     pushEndpoint,
+    heading,
     venues: [one, two],
   }
 }

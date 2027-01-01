@@ -59,6 +59,8 @@ export async function loadDraftStamp(
             where t.venue_id = ${venueId}),
           (select jsonb_agg(to_jsonb(a) order by a.key) from restro.attributes a
             where a.venue_id = ${venueId}),
+          (select jsonb_agg(to_jsonb(h) order by h.words) from restro.option_headings h
+            where h.venue_id = ${venueId}),
           (select md5(coalesce(jsonb_agg(to_jsonb(a) order by a.id)::text, ''))
             from restro.assets a),
           (select md5(coalesce(jsonb_agg(

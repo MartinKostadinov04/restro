@@ -873,7 +873,8 @@
       "rejected": "The change cannot be made. For example, sections can be nested three levels deep at most, and a tag that was archived meanwhile cannot be added.",
       "failed": "Something went wrong. The change was not saved, try again.",
       "till_section": "This section comes from {source}: it can be hidden, not deleted.",
-      "stale": "This has changed since, so “Undo” did nothing. Change it by hand if you still want it back."
+      "stale": "This has changed since, so “Undo” did nothing. Change it by hand if you still want it back.",
+      "attribute_name_taken": "There's already an attribute with that name. Choose another name."
     },
     "issues": {
       "fallback": "Needs attention.",
@@ -953,6 +954,10 @@
       "afterPublish": "Guests will see the change after you publish.",
       "onItems": "{count, plural, one {On # item} other {On # items}}",
       "notSeen": "Guests who read in {languages} don't see this attribute."
+    },
+    "headings": {
+      "title": "Headings of options from {source}",
+      "hint": "Translate a heading once and it changes on every item that has it."
     },
     "menuFilters": {
       "allergensAlways": "Allergen information is always shown",

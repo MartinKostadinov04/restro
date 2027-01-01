@@ -96,7 +96,13 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
       as(role)
       expect(await loadFillListAction(target())).toMatchObject({
         ok: true,
-        list: { items: [{ code: org.venues[0].item, name: 'FILL item', price: '4,50\u00a0€' }] },
+        list: {
+          items: [
+            { code: org.venues[0].item, name: 'FILL item', price: '4,50\u00a0€' },
+            // The POS's item with the heading, in another menu of the venue.
+            { pos_name: 'Бургер' },
+          ],
+        },
       })
       expect(await previewFillAction(preview())).toMatchObject({
         ok: true,
