@@ -11,6 +11,7 @@ import { and, desc, eq, notInArray, sql } from 'drizzle-orm'
 import { CAPTURE_STOPPED_STEP } from './capture-state'
 import type { ServiceTx } from './definition'
 import { CLOSE_EMPTY_BILL_STEP, CLOSE_PAYMENT_BILL_STEP } from './emptied-bill'
+import { WHOLE_BILL_STEP } from './whole-bill'
 
 export const NOT_ENDED_KIND = 'payment.not_ended'
 export const TEAM_TOLD_KIND = 'payment.team_told'
@@ -164,6 +165,8 @@ const OWN_RECORDS = [
   // The bill's own closing after the payment is over (#1465) says nothing of the payment.
   CLOSE_EMPTY_BILL_STEP,
   CLOSE_PAYMENT_BILL_STEP,
+  // Which table the payment closes the bill on (D221).
+  WHOLE_BILL_STEP,
 ]
 
 /** The last call made for a payment and its answer, as codes. */

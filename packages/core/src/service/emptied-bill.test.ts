@@ -2,6 +2,7 @@ import { PAYMENT_STATES } from '@restro/db'
 import { describe, expect, it } from 'vitest'
 import {
   decideEmptiedBill,
+  EMPTIED_BILL_BUSY,
   EMPTIED_BILL_TRIES,
   type EmptiedBillFacts,
   emptiedBillCloses,
@@ -20,6 +21,7 @@ const FACTS: EmptiedBillFacts = {
   slotFree: true,
   closes: 'by_call',
   tries: 0,
+  busy: 0,
 }
 
 describe('what becomes of a bill whose items were paid from the phones (#1465)', () => {
@@ -97,6 +99,8 @@ describe('what becomes of a bill whose items were paid from the phones (#1465)',
       ],
       ['the last try but one', { tries: EMPTIED_BILL_TRIES - 1 }, { do: 'close' }],
       ['the tries are used up', { tries: EMPTIED_BILL_TRIES }, { do: 'staff' }],
+      ['the POS was busy every time but one', { busy: EMPTIED_BILL_BUSY - 1 }, { do: 'close' }],
+      ['the POS is busy for ever', { busy: EMPTIED_BILL_BUSY }, { do: 'staff' }],
       [
         'the POS closes it by itself',
         { closes: 'itself' },

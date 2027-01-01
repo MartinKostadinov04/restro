@@ -138,6 +138,16 @@ const WORKER: readonly [string, (row: Row) => Record<string, unknown>][] = [
   ],
   ['payment.turn', (r) => ({ type: 'payment.turn', paymentId: r.payment, release: null })],
   [
+    'payment.whole_bill',
+    (r) => ({
+      type: 'payment.whole_bill',
+      paymentId: r.payment,
+      fence: 0,
+      supported: true,
+      bills: [],
+    }),
+  ],
+  [
     'payment.isolated',
     (r) => ({ type: 'payment.isolated', paymentId: r.payment, outcome: 'moved', code: null }),
   ],

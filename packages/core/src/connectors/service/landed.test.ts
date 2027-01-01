@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import { LandingBasisSchema, matchLanded } from '../../landing-match'
-import { checkLanded, closeProof, landingBasisOf, type SentLineShape } from './landed'
+import {
+  checkLanded,
+  closeProof,
+  landingBasisOf,
+  type SentLineShape,
+  wholeBillCloseProof,
+} from './landed'
 import { posRef } from './pos-ref'
 import type { BillLine, PosBill, TableBills } from './schemas'
 
@@ -242,11 +248,13 @@ describe("a close's third proof (D127)", () => {
     receiptNumber?: string
     restroRefs?: string[]
     totalMinor?: number
+    paymentRefs?: string[]
   }) => ({
     ref: posRef('b1'),
     totalMinor: extra.totalMinor ?? 2200,
     receiptNumber: extra.receiptNumber ?? null,
     restroRefs: extra.restroRefs ?? [],
+    ...(extra.paymentRefs === undefined ? {} : { paymentRefs: extra.paymentRefs }),
   })
 
   it("takes a receipt number or one of Restro's references", () => {
@@ -265,5 +273,21 @@ describe("a close's third proof (D127)", () => {
     expect(closeProof(closed({ receiptNumber: 'R-1', totalMinor: 2100 }), close)).toBeNull()
     expect(closeProof(closed({ restroRefs: ['py_1-close'], totalMinor: 2100 }), close)).toBeNull()
     expect(closeProof(closed({ restroRefs: ['another-app'] }), close)).toBeNull()
+  })
+
+  it('on the guests’ own table takes only this close’s own reference (D221)', () => {
+    const own = { ref: 'py_1-close', amountMinor: 2150 }
+    const proof = (over: Parameters<typeof closed>[0]) => wholeBillCloseProof(closed(over), own)
+    const amount = { totalMinor: 2150 }
+    expect(proof({ ...amount, paymentRefs: ['py_1-close'], receiptNumber: 'R-1' })).toEqual({
+      receiptNumber: 'R-1',
+    })
+    expect(proof({ ...amount, restroRefs: ['py_1-close'] })).toEqual({ receiptNumber: null })
+    // A waiter closed it for cash: the receipt and the orders' references are on that bill too.
+    expect(proof({ ...amount, receiptNumber: 'R-1' })).toBeNull()
+    expect(proof({ ...amount, restroRefs: ['so_sent_order'] })).toBeNull()
+    expect(proof({ ...amount, paymentRefs: ['py_2-close'] })).toBeNull()
+    expect(proof({ totalMinor: 2100, paymentRefs: ['py_1-close'] })).toBeNull()
+    expect(wholeBillCloseProof(null, own)).toBeNull()
   })
 })

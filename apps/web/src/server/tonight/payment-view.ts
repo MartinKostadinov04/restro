@@ -346,6 +346,7 @@ function payFixRow(fix: NightPayFix, timezone: string): ActionRow | null {
       earlier: fix.earlier,
       charged: false,
       ...(fix.billOpen ? { billOpen: true } : {}),
+      ...(fix.ownTable ? { ownTable: true } : {}),
       ...(fix.toCollectMinor === undefined ? {} : { toCollectMinor: fix.toCollectMinor }),
     },
   }
