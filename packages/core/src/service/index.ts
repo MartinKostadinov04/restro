@@ -1064,7 +1064,7 @@ export {
   type SongPricesView,
   type SongSettingsView,
 } from './songs/settings-read'
-export { MAX_REVEALED_PINS } from './staff'
+export { MAX_REVEALED_PINS, type TabletRole, TabletRoleSchema } from './staff'
 export { staffNames } from './staff-names'
 export {
   type DeviceView,
@@ -1075,6 +1075,9 @@ export {
   type StaffSettings,
   type StaffSettingsRefusal,
   type StaffView,
+  type TabletRoleView,
+  TEAM_KEYS,
+  type TeamKey,
   type VenueAccess,
 } from './staff-read'
 export { OUT_OF_STOCK_ALERT, type StockNotice } from './stock'

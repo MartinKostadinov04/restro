@@ -301,7 +301,6 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
       sessionId: `s-${a.ownerId}`,
       email: `${a.ownerId}@example.test`,
       held: [],
-      role: 'owner',
     })
     expect(view).not.toBeNull()
     expect(view?.accounts.map((account) => account.userId)).not.toContain(device.userId)
@@ -310,7 +309,7 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     expect(view?.roles.find((role) => role.defaultKind === 'owner')?.people).toBe(1)
     expect(view?.devices.find((d) => d.id === device.deviceId)).toMatchObject({ paired: true })
     expect(view?.pendingDevices.map((d) => d.id)).toContain(pending.deviceId)
-    expect(view?.canPairDevices).toBe(true)
+    expect(view?.may).toContain('devices.add')
     // An admin sees the section but can't pair.
     const adminView = await loadStaffView({
       tenantId: a.tenantId,
@@ -320,9 +319,8 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
       sessionId: `s-${a.adminId}`,
       email: `${a.adminId}@example.test`,
       held: [],
-      role: 'admin',
     })
-    expect(adminView?.canPairDevices ?? false).toBe(false)
+    expect(adminView?.may).not.toContain('devices.add')
   }, 60_000)
 
   it('lets only the owner add, cancel or remove a paired tablet', async () => {
@@ -454,7 +452,6 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
       sessionId: `s-${a.ownerId}`,
       email: `${a.ownerId}@example.test`,
       held: [],
-      role: 'owner',
     })
     expect(view?.accounts.map((account) => account.userId)).not.toContain(device.userId)
     expect(view?.roles.find((role) => role.defaultKind === 'owner')?.people).toBe(1)

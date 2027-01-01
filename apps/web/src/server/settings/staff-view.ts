@@ -2,19 +2,20 @@
 // made from core's `readStaffSettings` and `readVenueAccess` by plain functions. Plain data, safe
 // for the browser: our ids and public fields only (rule 3). No PIN, HMAC or seal is ever read.
 import {
-  DEFAULT_ROLE_KINDS,
+  type DEFAULT_ROLE_KINDS,
   DEFAULT_ROLE_PERMISSIONS,
   type Permission,
   type PinFallSettings,
   readPinFallSettings,
   readStaffSettings,
   type StaffSettings,
+  type TabletRoleView,
+  type TeamKey,
 } from '@restro/core/service'
 import { authMember, authUser } from '@restro/db'
 import { eq } from 'drizzle-orm'
 
 import { getAuthDb, getPool } from '../db'
-import { canDeleteVenue } from '../roles'
 import { signedInActor } from '../staff/acting'
 import {
   isDeviceAccountEmail,
@@ -39,6 +40,8 @@ export interface StaffRoleView {
   /** What this default role holds as Restro ships it, for the Reset confirm; empty on own roles. */
   readonly shipped: readonly Permission[]
   readonly people: number
+  /** True when the actor holds all it does, so may give or copy it. */
+  readonly givable: boolean
 }
 
 /** What leaving would end for a person, for the words that say so (#1252). */
@@ -68,8 +71,6 @@ export interface StaffPersonView extends StaffLeavingView {
   readonly hasPin: boolean
   /** False when the person holds rights the actor doesn't: the row shows no controls. */
   readonly manageable: boolean
-  /** The role the actor would need to manage this person (for the line under the name). */
-  readonly neededRole: string | null
 }
 
 /** An account of the organisation a person can be linked to. */
@@ -89,6 +90,8 @@ export interface StaffDeviceView {
   readonly isThisSession: boolean
   /** Paired with a one-time code (#311), rather than a staff account's browser marked shared. */
   readonly paired: boolean
+  /** The role a paired tablet holds; null on a browser marked shared. */
+  readonly role: TabletRoleView | null
 }
 
 /** Everything the Staff and roles section draws. */
@@ -105,8 +108,10 @@ export interface StaffView {
   readonly devices: readonly StaffDeviceView[]
   /** Codes made for a tablet and not used yet (#311): never the code itself. */
   readonly pendingDevices: readonly PendingDevice[]
-  /** True for the organisation's owner, who adds and removes paired tablets (#311). */
-  readonly canPairDevices: boolean
+  /** What the actor holds here of the team's permissions: each control asks for its own. */
+  readonly may: readonly TeamKey[]
+  /** The roles the actor may give a tablet; empty without `devices.add`. */
+  readonly tabletRoles: readonly TabletRoleView[]
   /** What the actor holds: a tick the actor doesn't hold can't be given. */
   readonly held: readonly Permission[]
   /** True for Restro's team: it holds every right and never shares a device. */
@@ -151,20 +156,6 @@ async function organizationAccounts(tenantId: string): Promise<AccountRow[]> {
   return peopleAccounts(rows)
 }
 
-/** The default role that holds everything `needed` does, lowest first, or null if none does. */
-function coveringRole(
-  needed: readonly Permission[],
-  roles: readonly StaffRoleView[],
-): string | null {
-  for (const kind of DEFAULT_ROLE_KINDS) {
-    const role = roles.find((candidate) => candidate.defaultKind === kind)
-    if (role !== undefined && needed.every((permission) => role.permissions.includes(permission))) {
-      return role.name
-    }
-  }
-  return null
-}
-
 /** The section's view from the service read side. */
 export async function buildStaffView(input: {
   readonly tenantId: string
@@ -177,7 +168,6 @@ export async function buildStaffView(input: {
   readonly pinFall: PinFallSettings
   readonly pendingDevices?: readonly PendingDevice[]
   readonly pairedDeviceIds?: ReadonlySet<string>
-  readonly canPairDevices?: boolean
 }): Promise<StaffView> {
   const { settings } = input
   const count = new Map<string, number>()
@@ -201,6 +191,7 @@ export async function buildStaffView(input: {
         : role.id === null
           ? 0
           : (count.get(role.id) ?? 0),
+    givable: input.operator || settings.coveredRoles.has(role.id ?? role.defaultKind ?? ''),
   }))
   const leaving = (
     person: StaffSettings['staff'][number] | StaffSettings['withoutRole'][number],
@@ -210,18 +201,13 @@ export async function buildStaffView(input: {
     accountId: person.accountUserId,
     telegramGroup: person.telegramGroup,
   })
-  const held = new Set(input.held)
   const people = settings.staff.map((person): StaffPersonView => {
-    const role = roles.find((candidate) => candidate.ref === person.roleId)
-    const needs = role?.permissions ?? []
-    const manageable = input.operator || needs.every((permission) => held.has(permission))
     return {
       ...leaving(person),
       roleRef: person.roleId,
       everywhere: settings.everywhere.has(person.id),
       hasPin: person.hasPin,
-      manageable,
-      neededRole: manageable ? null : coveringRole(needs, roles),
+      manageable: input.operator || settings.coveredPeople.has(person.id),
     }
   })
   return {
@@ -235,19 +221,24 @@ export async function buildStaffView(input: {
       removable: person.removable,
     })),
     telegramGroup: settings.telegramGroup,
-    accounts: accounts.map((account) => ({
-      ...account,
-      linkedTo: settings.accountHolders.get(account.userId) ?? null,
-    })),
+    // Names and addresses of the accounts are for whoever may add a person's phone.
+    accounts: settings.may.includes('people.phone')
+      ? accounts.map((account) => ({
+          ...account,
+          linkedTo: settings.accountHolders.get(account.userId) ?? null,
+        }))
+      : [],
     devices: settings.devices.map((device) => ({
       id: device.id,
       name: device.name,
       since: device.createdAt.toISOString(),
       isThisSession: device.isThisSession,
       paired: input.pairedDeviceIds?.has(device.id) ?? false,
+      role: device.role,
     })),
-    pendingDevices: input.pendingDevices ?? [],
-    canPairDevices: input.canPairDevices ?? false,
+    pendingDevices: settings.may.includes('devices.see') ? (input.pendingDevices ?? []) : [],
+    may: settings.may,
+    tabletRoles: settings.tabletRoles,
     held: input.held,
     operator: input.operator,
     pinFall: input.pinFall,
@@ -264,8 +255,6 @@ export async function loadStaffView(input: {
   readonly sessionId: string
   readonly email: string
   readonly held: readonly Permission[]
-  /** The person's role in the organisation: its owner pairs tablets (#311). */
-  readonly role: string
 }): Promise<StaffView | null> {
   const actor = await signedInActor(input)
   const operator = actor.kind === 'operator'
@@ -291,6 +280,5 @@ export async function loadStaffView(input: {
     email: input.email,
     pendingDevices,
     pairedDeviceIds,
-    canPairDevices: canDeleteVenue(input.role),
   })
 }

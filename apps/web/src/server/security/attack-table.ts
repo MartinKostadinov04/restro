@@ -1070,6 +1070,13 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
+    action: 'setDeviceRoleAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return staff.setDeviceRoleAction({ venueId: x.id, deviceId: x.device, roleId: 'staff' })
+    },
+  },
+  {
     action: 'addDeviceAction',
     call: (v) => staff.addDeviceAction({ venueId: v.venues[0].id, name: 'attack' }),
   },
@@ -2833,6 +2840,15 @@ export const MIXED: readonly Attack[] = [
     action: 'revokeSharedDeviceAction',
     call: (v, a) =>
       staff.revokeSharedDeviceAction({ venueId: a.venues[0].id, deviceId: v.venues[0].device }),
+  },
+  {
+    action: 'setDeviceRoleAction',
+    call: (v, a) =>
+      staff.setDeviceRoleAction({
+        venueId: a.venues[0].id,
+        deviceId: v.venues[0].device,
+        roleId: 'staff',
+      }),
   },
   {
     action: 'cancelDeviceCodeAction',

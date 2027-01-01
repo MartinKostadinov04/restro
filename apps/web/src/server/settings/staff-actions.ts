@@ -1,24 +1,23 @@
 'use server'
 
 // The Staff and roles section's server actions (#87): thin wrappers over the #72 staff commands.
-// Each checks its input with Zod, finds who is asking and that the venue is theirs (`scope.ts`),
-// and calls the service write path, which checks `settings.roles` and the sign-in of the last 15
+// Each names the one permission it asks (`action`), finds that the venue is theirs (`scope.ts`),
+// and calls the service write path, which asks the same permission and the sign-in of the last 15
 // minutes again and writes the `record` Log entry. A PIN is drawn by Restro and shown only
 // through `pin.reveal` (logged) and the worker's reveal endpoint: the add and new-PIN results
 // carry it once, for the screen to show for 30 seconds; nothing here stores or logs it.
 import { idSchema } from '@restro/core'
 import {
   DEFAULT_ROLE_KINDS,
-  isFreshSignIn,
   PERMISSIONS,
   PIN_FALL_ACTIONS,
+  TabletRoleSchema,
 } from '@restro/core/service'
 import { z } from 'zod'
+import { action, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { revealConfig, revealPinsFor } from '../reveal'
-import { canDeleteVenue } from '../roles'
-import { requireTenant } from '../session'
 import {
   type AddDeviceResult,
   addDevice,
@@ -32,6 +31,7 @@ import {
   INVALID,
   inSettingsScope,
   type ResultDetails,
+  refusedSettings,
   runSettingsCommand,
   type SettingsResult,
   type SettingsScope,
@@ -79,6 +79,26 @@ const PinFall = z.strictObject({
 })
 const MarkDevice = z.strictObject({ venueId, name: z.string().trim().min(1).max(40) })
 const OnDevice = z.strictObject({ venueId, deviceId })
+const AddTablet = z.strictObject({
+  venueId,
+  name: z.string().trim().min(1).max(40),
+  roleId: TabletRoleSchema.optional(),
+})
+const SetTabletRole = z.strictObject({ venueId, deviceId, roleId: TabletRoleSchema })
+
+/** The refusals of the actions that answer a PIN or a code, as every other change says them. */
+const refusedPin = (why: readonly Refusal[]) => refusedSettings(why) as PinResult
+/** A PIN that may not be shown answers as one that could not be read, whatever the reason. */
+const refusedReveal = (why: readonly Refusal[]): PinResult => {
+  const said = refusedPin(why)
+  const kept = ['sign_in_again', 'venue_missing', 'invalid', 'failed']
+  return said.ok || kept.includes(said.error) ? said : { ok: false, error: 'pin_unavailable' }
+}
+/** A tablet's code has its own word for a role that doesn't include it (`err.owner_only`). */
+const refusedCode = (why: readonly Refusal[]) =>
+  (why.includes('not_allowed')
+    ? { ok: false, error: 'owner_only' }
+    : refusedSettings(why)) as AddDeviceResult & SettingsResult
 
 /** A result that may carry a PIN, for the screen to show once. */
 export type PinResult =
@@ -131,155 +151,224 @@ async function change(
 }
 
 /** Adds a person with a role at this venue and a PIN, which the answer carries once. */
-export async function addPersonAction(input: unknown): Promise<PinResult> {
-  const parsed = AddPerson.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const result = await inSettingsScope(parsed.data.venueId, async (scope) => {
-    const added = await runSettingsCommand(
-      scope,
-      { type: 'staff.add', displayName: parsed.data.displayName, roleId: parsed.data.roleId },
-      { service: staffServiceOptions() },
-    )
-    if (!added.ok) return added
-    const id = String(added.details.staffMemberId ?? '')
-    revalidateVenueScreens(scope.venueId)
-    return {
-      ok: true,
-      details: added.details,
-      staffMemberId: id,
-      pin: await revealPin(scope, id),
-    } as const
-  })
-  return result as PinResult
-}
+export const addPersonAction = action(
+  {
+    permission: 'people.edit',
+    input: AddPerson,
+    venue: (input) => input.venueId,
+    refused: refusedPin,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }) => {
+    const result = await inSettingsScope(input.venueId, async (scope) => {
+      const added = await runSettingsCommand(
+        scope,
+        { type: 'staff.add', displayName: input.displayName, roleId: input.roleId },
+        { service: staffServiceOptions() },
+      )
+      if (!added.ok) return added
+      const id = String(added.details.staffMemberId ?? '')
+      revalidateVenueScreens(scope.venueId)
+      return {
+        ok: true,
+        details: added.details,
+        staffMemberId: id,
+        pin: await revealPin(scope, id),
+      } as const
+    })
+    return result as PinResult
+  },
+)
 
 /** Shows a person's PIN again (`pin.reveal`, logged). */
-export async function revealPinAction(input: unknown): Promise<PinResult> {
-  const parsed = OnPerson.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const result = await inSettingsScope(parsed.data.venueId, async (scope) => {
-    // The worker refuses a stale sign-in without saying why: ask for the password here.
-    if (!isFreshSignIn(scope.signedInAt, new Date())) {
-      return { ok: false, error: 'sign_in_again' } as const
-    }
-    const pin = await revealPin(scope, parsed.data.staffMemberId)
-    return pin === null
-      ? ({ ok: false, error: 'pin_unavailable' } as const)
-      : ({ ok: true, details: {}, staffMemberId: parsed.data.staffMemberId, pin } as const)
-  })
-  return result as PinResult
-}
+export const revealPinAction = action(
+  {
+    permission: 'people.pin',
+    input: OnPerson,
+    venue: (input) => input.venueId,
+    refused: refusedReveal,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }) => {
+    const result = await inSettingsScope(input.venueId, async (scope) => {
+      const pin = await revealPin(scope, input.staffMemberId)
+      return pin === null
+        ? ({ ok: false, error: 'pin_unavailable' } as const)
+        : ({ ok: true, details: {}, staffMemberId: input.staffMemberId, pin } as const)
+    })
+    return result as PinResult
+  },
+)
 
 /** Gives a person another PIN; the old one stops at once and the new one comes back once. */
-export async function newPinAction(input: unknown): Promise<PinResult> {
-  const parsed = OnPerson.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const result = await inSettingsScope(parsed.data.venueId, async (scope) => {
-    const done = await runSettingsCommand(
-      scope,
-      { type: 'pin.reset', staffMemberId: parsed.data.staffMemberId },
-      { service: staffServiceOptions() },
-    )
-    if (!done.ok) return done
-    revalidateVenueScreens(scope.venueId)
-    return {
-      ok: true,
-      details: done.details,
-      staffMemberId: parsed.data.staffMemberId,
-      pin: await revealPin(scope, parsed.data.staffMemberId),
-    } as const
-  })
-  return result as PinResult
-}
+export const newPinAction = action(
+  {
+    permission: 'people.pin',
+    input: OnPerson,
+    venue: (input) => input.venueId,
+    refused: refusedPin,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }) => {
+    const result = await inSettingsScope(input.venueId, async (scope) => {
+      const done = await runSettingsCommand(
+        scope,
+        { type: 'pin.reset', staffMemberId: input.staffMemberId },
+        { service: staffServiceOptions() },
+      )
+      if (!done.ok) return done
+      revalidateVenueScreens(scope.venueId)
+      return {
+        ok: true,
+        details: done.details,
+        staffMemberId: input.staffMemberId,
+        pin: await revealPin(scope, input.staffMemberId),
+      } as const
+    })
+    return result as PinResult
+  },
+)
 
 /** Renames a person. */
-export async function renamePersonAction(input: unknown): Promise<SettingsResult> {
-  const parsed = RenamePerson.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...rest } = parsed.data
-  return change({ venueId: venue }, { type: 'staff.rename', ...rest })
-}
+export const renamePersonAction = action(
+  {
+    permission: 'people.edit',
+    input: RenamePerson,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, ...rest } = input
+    return change({ venueId: venue }, { type: 'staff.rename', ...rest })
+  },
+)
 
 /** Gives a person another role at this venue. */
-export async function assignRoleAction(input: unknown): Promise<SettingsResult> {
-  const parsed = AssignRole.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...rest } = parsed.data
-  return change({ venueId: venue }, { type: 'staff.assign', ...rest })
-}
+export const assignRoleAction = action(
+  {
+    permission: 'people.give_role',
+    input: AssignRole,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, ...rest } = input
+    return change({ venueId: venue }, { type: 'staff.assign', ...rest })
+  },
+)
 
 /**
  * The person no longer works at this venue (they keep other venues). A browser of theirs that was
  * this venue's shared device is signed out (#1252); their own sign-ins stay.
  */
-export async function removeFromVenueAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnPerson.safeParse(input)
-  if (!parsed.success) return INVALID
-  return change(
-    parsed.data,
-    { type: 'staff.unassign', staffMemberId: parsed.data.staffMemberId },
-    { after: (scope) => signOutStoppedDevices(scope.tenantId) },
-  )
-}
+export const removeFromVenueAction = action(
+  {
+    permission: 'people.remove',
+    input: OnPerson,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> =>
+    change(
+      input,
+      { type: 'staff.unassign', staffMemberId: input.staffMemberId },
+      { after: (scope) => signOutStoppedDevices(scope.tenantId) },
+    ),
+)
 
 /**
  * The person leaves the organisation (D141, #1252): every venue, their PIN, and what their own
  * account has here, all ended by the command; then they are signed out. When that last part fails
  * the answer is `failed` though they are already out, and removing them again finishes it.
  */
-export async function removeForGoodAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnPerson.safeParse(input)
-  if (!parsed.success) return INVALID
-  return change(
-    parsed.data,
-    { type: 'staff.archive', staffMemberId: parsed.data.staffMemberId },
-    { after: (scope) => settleMemberships(scope.tenantId) },
-  )
-}
+export const removeForGoodAction = action(
+  {
+    permission: 'people.remove',
+    input: OnPerson,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> =>
+    change(
+      input,
+      { type: 'staff.archive', staffMemberId: input.staffMemberId },
+      { after: (scope) => settleMemberships(scope.tenantId) },
+    ),
+)
 
 /**
  * Links a person to an account of the organisation (their own phone), or unlinks. The account they
  * had until then ends here as if its person had left (#1252), and is signed out; `signIn` in the
  * answer says so. An account linked again is a member again.
  */
-export async function linkAccountAction(input: unknown): Promise<SettingsResult> {
-  const parsed = LinkAccount.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...rest } = parsed.data
-  return change(
-    { venueId: venue },
-    { type: 'staff.link_account', ...rest },
-    { after: (scope) => settleMemberships(scope.tenantId) },
-  )
-}
+export const linkAccountAction = action(
+  {
+    permission: 'people.phone',
+    input: LinkAccount,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, ...rest } = input
+    return change(
+      { venueId: venue },
+      { type: 'staff.link_account', ...rest },
+      { after: (scope) => settleMemberships(scope.tenantId) },
+    )
+  },
+)
 
 /** Makes a venue's own role from a default role or another of its own. */
-export async function copyRoleAction(input: unknown): Promise<SettingsResult> {
-  const parsed = CopyRole.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...rest } = parsed.data
-  return change({ venueId: venue }, { type: 'role.copy', ...rest })
-}
+export const copyRoleAction = action(
+  {
+    permission: 'roles.edit',
+    input: CopyRole,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, ...rest } = input
+    return change({ venueId: venue }, { type: 'role.copy', ...rest })
+  },
+)
 
 /**
  * Changes what a role may do, and renames a venue's own role. The venue's Staff and Manager roles
  * are ticked here in place (#366); the Owner role and the three default names are refused by the
  * command itself (`role_read_only`).
  */
-export async function updateRoleAction(input: unknown): Promise<SettingsResult> {
-  const parsed = UpdateRole.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...rest } = parsed.data
-  return change({ venueId: venue }, { type: 'role.update', ...rest })
-}
+export const updateRoleAction = action(
+  {
+    permission: 'roles.edit',
+    input: UpdateRole,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, ...rest } = input
+    return change({ venueId: venue }, { type: 'role.update', ...rest })
+  },
+)
 
 /** Puts a default role back as Restro ships it (#366). */
-export async function resetRoleAction(input: unknown): Promise<SettingsResult> {
-  const parsed = ResetRole.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, roleId: role } = parsed.data
-  return change({ venueId: venue }, { type: 'role.reset', roleId: role })
-}
+export const resetRoleAction = action(
+  {
+    permission: 'roles.edit',
+    input: ResetRole,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> =>
+    change({ venueId: input.venueId }, { type: 'role.reset', roleId: input.roleId }),
+)
 
 /**
  * Moves one reservation action to one tap or behind a PIN (D141, #324). `settings.reservations`,
@@ -297,11 +386,17 @@ export async function setPinFallAction(input: unknown): Promise<SettingsResult> 
 }
 
 /** Retires a venue's own role nobody holds. */
-export async function archiveRoleAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnRole.safeParse(input)
-  if (!parsed.success) return INVALID
-  return change(parsed.data, { type: 'role.archive', roleId: parsed.data.roleId })
-}
+export const archiveRoleAction = action(
+  {
+    permission: 'roles.edit',
+    input: OnRole,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> =>
+    change(input, { type: 'role.archive', roleId: input.roleId }),
+)
 
 /** Makes this browser a shared device (a venue's own account only: the core refuses Restro's team). */
 export async function markSharedDeviceAction(input: unknown): Promise<SettingsResult> {
@@ -310,66 +405,90 @@ export async function markSharedDeviceAction(input: unknown): Promise<SettingsRe
   return change(parsed.data, { type: 'device.mark_shared', name: parsed.data.name })
 }
 
-/** True when the signed-in person owns the organisation (pairing a tablet is the owner's, #311). */
-async function isOwner(): Promise<boolean> {
-  return canDeleteVenue((await requireTenant()).organization.role)
-}
-
 /**
  * Stops a device being shared; done from another session. Either kind is signed out at its next
- * request. A tablet paired with a code is the owner's to remove (#311), and its account's sessions
- * go with it. A browser marked shared loses its own session alone (#1252): the account on it is a
- * person's, who stays signed in everywhere else.
+ * request. A tablet paired with a code also asks for `devices.add` (#311), and its account's
+ * sessions go with it. A browser marked shared loses its own session alone (#1252): the account on
+ * it is a person's, who stays signed in everywhere else.
  */
-export async function revokeSharedDeviceAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnDevice.safeParse(input)
-  if (!parsed.success) return INVALID
-  return inSettingsScope(parsed.data.venueId, async (scope) => {
-    const account = await deviceAccountOf(scope.tenantId, parsed.data.deviceId)
-    if (account !== null && !(await isOwner())) return { ok: false, error: 'owner_only' }
-    const result = await runSettingsCommand(
-      scope,
-      { type: 'device.revoke', deviceId: parsed.data.deviceId },
-      { service: staffServiceOptions() },
-    )
-    if (result.ok) {
-      if (account !== null) await signOutDeviceAccount(account)
-      await signOutStoppedDevices(scope.tenantId)
-      revalidateVenueScreens(scope.venueId)
-    }
-    return result
-  })
-}
+export const revokeSharedDeviceAction = action(
+  {
+    permission: 'devices.remove',
+    input: OnDevice,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input, access }): Promise<SettingsResult> =>
+    inSettingsScope(input.venueId, async (scope) => {
+      const account = await deviceAccountOf(scope.tenantId, input.deviceId)
+      if (account !== null && access.check('devices.add', { venueId: scope.venueId }) === null) {
+        return { ok: false, error: 'owner_only' }
+      }
+      const result = await runSettingsCommand(
+        scope,
+        { type: 'device.revoke', deviceId: input.deviceId },
+        { service: staffServiceOptions() },
+      )
+      if (result.ok) {
+        if (account !== null) await signOutDeviceAccount(account)
+        await signOutStoppedDevices(scope.tenantId)
+        revalidateVenueScreens(scope.venueId)
+      }
+      return result
+    }),
+)
 
 /**
- * "Add a device" (D153, #311): a one-time code for a tablet, shown once, valid five minutes. The
- * owner's own sign-in of the last 15 minutes; nothing here stores or logs the code.
+ * "Add a device" (D153, #311): a one-time code for a tablet with the role it will hold, shown once,
+ * valid five minutes. Nothing here stores or logs the code.
  */
-export async function addDeviceAction(input: unknown): Promise<AddDeviceResult> {
-  const parsed = MarkDevice.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  let added: AddDeviceResult = { ok: false, error: 'failed' }
-  const result = await inSettingsScope(
-    parsed.data.venueId,
-    async (scope): Promise<SettingsResult> => {
-      if (!(await isOwner())) return { ok: false, error: 'owner_only' }
-      added = await addDevice(scope, parsed.data.name)
+export const addDeviceAction = action(
+  {
+    permission: 'devices.add',
+    input: AddTablet,
+    venue: (input) => input.venueId,
+    refused: refusedCode,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<AddDeviceResult> => {
+    let added: AddDeviceResult = { ok: false, error: 'failed' }
+    const result = await inSettingsScope(input.venueId, async (scope): Promise<SettingsResult> => {
+      added = await addDevice(scope, input.name, input.roleId)
       if (!added.ok) return { ok: false, error: added.error }
       revalidateVenueScreens(scope.venueId)
       return { ok: true, details: {} }
-    },
-  )
-  return result.ok ? added : { ok: false, error: result.error }
-}
+    })
+    return result.ok ? added : { ok: false, error: result.error }
+  },
+)
+
+/** Gives a paired tablet another role, which works at its next request. */
+export const setDeviceRoleAction = action(
+  {
+    permission: 'devices.add',
+    input: SetTabletRole,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> =>
+    change(input, { type: 'device.set_role', deviceId: input.deviceId, roleId: input.roleId }),
+)
 
 /** Takes back a code no tablet has used yet. */
-export async function cancelDeviceCodeAction(input: unknown): Promise<SettingsResult> {
-  const parsed = OnDevice.safeParse(input)
-  if (!parsed.success) return INVALID
-  return inSettingsScope(parsed.data.venueId, async (scope) => {
-    if (!(await isOwner())) return { ok: false, error: 'owner_only' }
-    const result = await cancelDevice(scope, parsed.data.deviceId)
-    if (result.ok) revalidateVenueScreens(scope.venueId)
-    return result
-  })
-}
+export const cancelDeviceCodeAction = action(
+  {
+    permission: 'devices.add',
+    input: OnDevice,
+    venue: (input) => input.venueId,
+    refused: refusedCode,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> =>
+    inSettingsScope(input.venueId, async (scope) => {
+      const result = await cancelDevice(scope, input.deviceId)
+      if (result.ok) revalidateVenueScreens(scope.venueId)
+      return result
+    }),
+)

@@ -168,7 +168,10 @@ describe('the systems picker', () => {
     await user.click(screen.getByRole('checkbox', { name: /barsy/ }))
     await user.click(screen.getByRole('button', { name: 'Save systems' }))
     await waitFor(() =>
-      expect(toasts.error).toHaveBeenCalledWith('Only owners and admins can do this.', STAYS),
+      expect(toasts.error).toHaveBeenCalledWith(
+        "Your role doesn't include this. Ask someone whose role does.",
+        STAYS,
+      ),
     )
   })
 
