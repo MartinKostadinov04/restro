@@ -126,6 +126,7 @@ export function barView(overrides: Partial<PublishBarView> = {}): PublishBarView
     venueId: VENUE_ID,
     venueName: 'Demo Club',
     venueLive: true,
+    unpublishes: true,
     canPublish: true,
     addressServed: true,
     paused: false,

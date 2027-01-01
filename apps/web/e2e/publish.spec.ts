@@ -610,7 +610,9 @@ test('a plain member sees the page and can change nothing', async ({ browser }) 
   // Never a greyed Publish for a role that may not publish (RR-90): it is not drawn, nor a sentence
   // on why. Where the venue stands is still said (S27).
   await expect(member.getByTestId('publish-button')).toHaveCount(0)
-  await expect(member.getByText('Only an owner or admin can publish.')).toHaveCount(0)
+  await expect(
+    member.getByText("Your role doesn't include publishing. Ask someone whose role does."),
+  ).toHaveCount(0)
   await expect(member.getByTestId('publish-block-reason')).toHaveText(
     /Up to date|waiting|Nothing is published yet|Publishing. It usually takes/,
   )
@@ -624,7 +626,7 @@ test('a plain member sees the page and can change nothing', async ({ browser }) 
   await expect(member.getByTestId('automation-form')).toBeVisible()
   await expect(member.getByTestId('automation-save')).toHaveCount(0)
   await expect(member.getByTestId('automation-readonly')).toHaveText(
-    'Only owners and admins can change this.',
+    "Your role doesn't include changing this. Ask someone whose role does.",
   )
   // A section the member may not open lands on General, never on a 404 (S26).
   await open(member, '/settings?section=staff')

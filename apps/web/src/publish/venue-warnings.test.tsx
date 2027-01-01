@@ -14,7 +14,9 @@ import { VenueWarnings } from './venue-warnings'
 const summary = vi.hoisted(() => ({ venuePublishState: vi.fn() }))
 vi.mock('@/server/publish/summary', () => summary)
 const proof = vi.hoisted(() => ({ of: vi.fn() }))
+const access = vi.hoisted(() => ({ publishKeysToShow: vi.fn() }))
 vi.mock('@/server/publish/access', () => ({
+  ...access,
   publishStateToShow: async (venueId: string) => proof.of(venueId),
 }))
 const actions = vi.hoisted(() => ({
@@ -58,7 +60,10 @@ const held = {
   outdated: false,
 }
 
-async function render(state: Partial<VenuePublishState>, canPublish = true) {
+const ALL = ['publish.now', 'publish.held', 'publish.auto']
+
+async function render(state: Partial<VenuePublishState>, keys: readonly string[] = ALL) {
+  access.publishKeysToShow.mockResolvedValue(keys)
   summary.venuePublishState.mockResolvedValue({
     venueId: VENUE_ID,
     menus: [menu()],
@@ -67,7 +72,7 @@ async function render(state: Partial<VenuePublishState>, canPublish = true) {
     lastRun: null,
     ...state,
   })
-  const ui = await VenueWarnings({ venueId: VENUE_ID, canPublish })
+  const ui = await VenueWarnings({ venueId: VENUE_ID })
   renderWithIntl(
     <PublisherProvider venueId={VENUE_ID} state={{ lastRun: null, busy: null }}>
       {ui}
@@ -80,6 +85,13 @@ describe('the warnings under the venue header', () => {
     await render({})
     expect(screen.queryByTestId('venue-warnings')).toBeNull()
     expect(summary.venuePublishState).toHaveBeenCalledWith({ proofFor: VENUE_ID })
+  })
+
+  it('leaves itself out for somebody who may not see how the menus stand', async () => {
+    proof.of.mockReturnValue(null)
+    await render({ paused: true })
+    expect(screen.queryByTestId('venue-warnings')).toBeNull()
+    expect(summary.venuePublishState).not.toHaveBeenCalled()
   })
 
   it('shows a held publish with Approve and Reject, naming the menu when there are several', async () => {
@@ -104,9 +116,21 @@ describe('the warnings under the venue header', () => {
   })
 
   it('offers no Resume to anyone who may not publish', async () => {
-    await render({ paused: true }, false)
+    await render({ paused: true }, [])
     expect(screen.getByTestId('paused-banner')).toBeTruthy()
     expect(screen.queryByTestId('paused-resume')).toBeNull()
+  })
+
+  it.each([
+    ['publish.now', false, []],
+    ['publish.held', false, ['held-approve', 'held-reject']],
+    ['publish.auto', false, ['paused-resume']],
+    ['publish.now', true, ['held-publish-now']],
+    ['publish.held', true, ['held-reject']],
+  ])('shows only what %s presses (an outdated hold: %s)', async (key, outdated, buttons) => {
+    await render({ paused: true, menus: [menu({ held: { ...held, outdated } })] }, [key])
+    const all = ['held-publish-now', 'held-approve', 'held-reject', 'paused-resume']
+    expect(all.filter((testId) => screen.queryByTestId(testId) !== null)).toEqual(buttons)
   })
 
   it('says the address is switched off and that a publish puts it back (D86)', async () => {

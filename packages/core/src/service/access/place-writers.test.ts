@@ -324,7 +324,12 @@ const NAMES_NO_ROW = [
 ]
 
 /** A picture belongs to no venue: any one of these, at any venue, is enough. */
-const PICTURE_KEYS: readonly VenueKey[] = ['menu.item_photo', 'menu.section_layout', 'design.edit']
+const PICTURE_KEYS: readonly VenueKey[] = [
+  'menu.item_photo',
+  'menu.section_layout',
+  'design.edit',
+  'menu.fill_from_file',
+]
 const pictureOf = (id: AssetId, checksum: string, actor: PersonActor | 'system') =>
   ({
     id,

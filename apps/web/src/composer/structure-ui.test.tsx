@@ -4,12 +4,14 @@
 // place, Move up and Move down, and where the focus goes after "Rename". Delete asks nothing: its
 // toast takes it back (composer-undo.test.tsx). The server actions and the navigation are the only
 // fakes.
+
 import { DragDropContext } from '@hello-pangea/dnd'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { canOf } from '@/lib/held'
 
 import { renderWithIntl } from '@/test-utils'
 
@@ -17,7 +19,7 @@ import type { ComposerState, RenameTarget } from './composer-context'
 import { ComposerSubtabs } from './composer-subtabs'
 import { ItemPane } from './item-pane'
 import { SectionTree } from './section-tree'
-import { makeTestState, type TestState, WithComposer } from './test-state'
+import { allBut, makeTestState, type TestState, WithComposer } from './test-state'
 
 const navigation = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -213,10 +215,8 @@ describe('what each kind of venue may do (D89, D90, D92)', () => {
 
   it('a member (no menu-edit rights, RR-70) reads Structure and is offered no edit control', async () => {
     const state = venue('hand', {
-      canEdit: false,
+      can: () => false,
       canCreateItem: false,
-      canDelete: false,
-      canMarkSoldOut: false,
     })
     state.selection = state.ids.beer
     const { container } = inComposer(
@@ -259,7 +259,7 @@ describe('what each kind of venue may do (D89, D90, D92)', () => {
   })
 
   it('a member is pointed at no drag, "Move to…" or "New" they do not have', () => {
-    const member = { canEdit: false, canCreateItem: false, canDelete: false }
+    const member = { can: () => false, canCreateItem: false }
     const unsorted = venue('till', member)
     unsorted.selection = 'unsorted'
     const first = inComposer(unsorted, <ItemPane />)
@@ -274,7 +274,7 @@ describe('what each kind of venue may do (D89, D90, D92)', () => {
     empty.selection = empty.ids.beer
     const second = inComposer(empty, <ItemPane />)
     expect(screen.getByTestId('item-list-empty').textContent).toContain(
-      'An owner or admin puts items in this section.',
+      "Your role doesn't include putting items in this section. Ask someone whose role does.",
     )
     second.unmount()
 
@@ -283,12 +283,14 @@ describe('what each kind of venue may do (D89, D90, D92)', () => {
     none.selection = null
     inComposer(none, <ItemPane />)
     expect(screen.getByTestId('pane-no-sections').textContent).toContain(
-      'An owner or admin can create one.',
+      "Your role doesn't include creating one. Ask someone whose role does.",
     )
   })
 
-  it('someone who is not an owner or admin deletes nothing', async () => {
-    const state = venue('hand', { canDelete: false })
+  it('without the permission to delete, nothing is deleted', async () => {
+    const state = venue('hand', {
+      can: canOf(allBut('menu.section_delete', 'menu.item_delete')),
+    })
     await sectionMenu(state, state.ids.cocktails)
     expect(await screen.findByTestId('section-rename')).toBeTruthy()
     expect(screen.queryByTestId('section-delete')).toBeNull()
@@ -408,7 +410,7 @@ describe('Move up and Move down in the "…" menu (WCAG 2.5.7)', () => {
   })
 
   it('a member sees neither: reading the menu changes nothing (RR-70)', async () => {
-    const state = venue('till', { canEdit: false, canMarkSoldOut: false })
+    const state = venue('till', { can: () => false })
     state.selection = state.ids.beer
     await openItemMenu(state, state.ids.stout)
     expect(screen.queryByTestId('item-move-up')).toBeNull()

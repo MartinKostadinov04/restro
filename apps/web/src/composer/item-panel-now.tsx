@@ -52,7 +52,7 @@ export function ItemPanelNow({ itemId }: { itemId: NodeId }) {
   const t = useTranslations('composer')
   const panel = useTranslations('itemSheet.panel')
   const sale = useTranslations('itemSheet.details.sale')
-  const { view, canEdit, canMarkSoldOut, toggleItemHidden, setSoldOut } = useComposer()
+  const { view, can, toggleItemHidden, setSoldOut } = useComposer()
   const reasonText = useReasonText()
   const reasonId = useId()
   const noteId = useId()
@@ -76,7 +76,7 @@ export function ItemPanelNow({ itemId }: { itemId: NodeId }) {
           // 24 px tall for a mouse (WCAG 2.5.8), the track still drawn as it is.
           className="shrink-0 border-y-[3px] bg-clip-padding data-[size=default]:h-6"
           checked={shown.on}
-          disabled={!canEdit || shown.blocked}
+          disabled={!can('menu.item_hide') || shown.blocked}
           onCheckedChange={() => toggleItemHidden(itemId)}
           aria-label={t('visibility.toggleItem', {
             name: itemName(view, itemId, t('unnamedItem')),
@@ -106,7 +106,7 @@ export function ItemPanelNow({ itemId }: { itemId: NodeId }) {
           {panel('inUnsorted')}
         </p>
       ) : null}
-      {canMarkSoldOut && item.offSale === null ? (
+      {can('menu.item_sold_out') && item.offSale === null ? (
         <div className="grid justify-items-start gap-2">
           <Button
             type="button"
@@ -131,8 +131,8 @@ export function ItemPanelNow({ itemId }: { itemId: NodeId }) {
 /** "Move to…" and "Move to Unsorted", as in the row's "…". */
 function MoveEntries({ itemId }: { itemId: NodeId }) {
   const t = useTranslations('composer')
-  const { view, canEdit, moveItemToSection } = useComposer()
-  if (!canEdit) return null
+  const { view, can, moveItemToSection } = useComposer()
+  if (!can('menu.item_place')) return null
   const from = sectionOf(view, itemId)
   const targets = listedSections(view).filter(({ id }) => id !== from)
   return (

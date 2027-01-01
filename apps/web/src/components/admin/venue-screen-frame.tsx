@@ -14,8 +14,8 @@ import { AdminHeader } from '@/components/admin/admin-header'
 import { StudioTitle } from '@/composer/studio-title'
 import { TonightPublish, VenueHeader } from '@/publish/venue-header'
 import { getPool } from '@/server/db'
+import { publishKeysToShow } from '@/server/publish/access'
 import { guestPathOf } from '@/server/publish/summary'
-import { canPublishMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import type { VenuePageContext } from '@/server/venue-page-guard'
 import { offersPublishBar, venueScreensOf } from '@/server/venue-screen-rules'
@@ -68,6 +68,8 @@ export async function VenueScreenFrame({
 }) {
   const { organization, venue, viewer } = context
   const sharedDevice = viewer.sharedDevice
+  const publishKeys = await publishKeysToShow(venue.id)
+  const publishes = publishKeys.includes('publish.now')
   const tonight = screen === 'tonight'
   // A DJ-only device has the song requests alone: no row (K10, #717).
   const deviceRights = { reservations: viewer.reservations, songs: viewer.songs }
@@ -90,7 +92,6 @@ export async function VenueScreenFrame({
     screen === 'studio' ? (
       <StudioTitle
         tenantId={organization.id}
-        role={organization.role}
         venueId={venue.id}
         venueName={venue.name}
         menu={menu}
@@ -137,7 +138,7 @@ export async function VenueScreenFrame({
           tenantId={organization.id}
           venueId={venue.id}
           guestPath={guestPath}
-          canPublish={canPublishMenu(organization.role)}
+          canPublish={publishes}
           offerPublish={offersPublishBar(screen, viewer)}
           title={title}
         />
@@ -174,8 +175,13 @@ export async function VenueScreenFrame({
           // screen (CI, 11-19); the screen's own Suspense shows its skeleton.
           children
         )}
-        {tonight && !sharedDevice && canPublishMenu(organization.role) ? (
-          <TonightPublish tenantId={organization.id} venueId={venue.id} guestPath={guestPath} />
+        {tonight && !sharedDevice && (publishes || publishKeys.includes('publish.held')) ? (
+          <TonightPublish
+            tenantId={organization.id}
+            venueId={venue.id}
+            guestPath={guestPath}
+            canPublish={publishes}
+          />
         ) : null}
       </div>
     </>

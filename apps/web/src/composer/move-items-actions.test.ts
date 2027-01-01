@@ -309,11 +309,7 @@ describe.skipIf(!hasDatabase)('moveItemsAction (as the restro_app role)', () => 
 
   it('refuses who may not move items: at the door, and again in core.apply', async () => {
     const before = await placements()
-    asked.role = 'member'
-    expect(await moveItemsAction(move())).toEqual({ ok: false, error: 'not_allowed' })
-
-    // A session that says owner for an account that holds no permission: core reads it again.
-    asked.role = 'owner'
+    // A session that says owner for an account that holds no permission: the server reads it again.
     asked.person = 'nobody'
     expect(await moveItemsAction(move())).toEqual({ ok: false, error: 'not_allowed' })
     expect(await placements()).toEqual(before)

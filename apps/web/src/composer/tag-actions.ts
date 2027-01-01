@@ -1,8 +1,8 @@
 'use server'
 
-// The composer's tag writes (brief S3-06, D60). Like ./actions.ts: each is a server action that
-// checks who is asking (requireTenant), that their role may edit the menu (owners and admins,
-// `canEditMenu`; RR-70), that the venue is theirs, parses its input with Zod and
+// The composer's tag writes (brief S3-06, D60). Like ./actions.ts: each is a server action
+// made with `action()` and names its own permission,
+// checks that the venue is theirs and
 // hands it to core: the tag list through the writers in `@restro/core/apply` (a venue's side
 // table), the assignment of tags to items through `setTagItems`, which builds one
 // atomic change set for `apply()` (rule 1). Then it revalidates the venue page so the client gets the fresh
@@ -23,18 +23,15 @@ import {
   updateTag,
 } from '@restro/core/apply'
 import { z } from 'zod'
-import { action, type Refusal } from '@/server/action'
+import { action, type Person } from '@/server/action'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
 import { menuAuthorityOf, placeAuthorityOf, refusedPermission } from '@/server/menu-authority'
 import { type PersonRecord, personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
-import { canEditMenu } from '@/server/roles'
-import { requireTenant } from '@/server/session'
-import { onSharedDevice } from '@/server/staff/shared-device'
 import { getVenue } from '@/server/venues'
 
-import type { ActionResult } from './action-result'
+import { type ActionResult, refused } from './action-result'
 
 const venueId = idSchema('vn')
 const tagId = idSchema('tg')
@@ -75,101 +72,115 @@ function answer(result: TagWriteResult): ActionResult {
   return result.error === 'unknown_venue' || result.error === 'unknown_tag' ? NOT_FOUND : INVALID
 }
 
-/** Runs one tag action for a venue of the signed-in person's organisation. */
+/** Runs one tag write for a venue of the signed-in person's organisation. */
 async function perform(
+  person: Person,
   venue: string,
   run: (
     context: PersonRecord & { authority: Authority<'edit'>; venueId: string },
   ) => Promise<ActionResult>,
 ): Promise<ActionResult> {
+  const { organization, user, sessionId, signedInAt } = person
+  const found = await getVenue(organization.id, venue)
+  if (!found) return NOT_FOUND
+  const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+  const record = await personRecord(signIn)
+  const authority = await placeAuthorityOf({ ...signIn, venueId: found.id, signedInAt })
   try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    if (!canEditMenu(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
-    }
-    const found = await getVenue(organization.id, venue)
-    if (!found) return NOT_FOUND
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
-    const record = await personRecord(signIn)
-    const authority = await placeAuthorityOf({ ...signIn, venueId: found.id, signedInAt })
     const result = await run({ ...record, authority, venueId: found.id })
     if (result.ok) revalidateVenueScreens(found.id)
     return result
   } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
     if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
-    logError('composer_tag_action_failed', error)
-    return { ok: false, error: 'failed' }
+    throw error
   }
 }
 
 /** Adds a tag to the venue's list, at the end. The caller names the id (a retry is harmless). */
-export async function createTagAction(input: unknown): Promise<ActionResult> {
-  const parsed = CreateTagInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...tag } = parsed.data
-  return perform(venue, async ({ authority, trace, venueId: id }) =>
-    answer(await createTag(getPool(), authority, { venueId: id, ...tag }, trace)),
-  )
-}
+export const createTagAction = action(
+  {
+    permission: 'menu.tags_edit',
+    input: CreateTagInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_tag_action_failed',
+  },
+  async ({ input, person }): Promise<ActionResult> => {
+    const { venueId: venue, ...tag } = input
+    return perform(person, venue, async ({ authority, trace, venueId: id }) =>
+      answer(await createTag(getPool(), authority, { venueId: id, ...tag }, trace)),
+    )
+  },
+)
 
 /** Renames and/or recolours a tag. */
-export async function updateTagAction(input: unknown): Promise<ActionResult> {
-  const parsed = UpdateTagInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...change } = parsed.data
-  return perform(venue, async ({ authority, trace, venueId: id }) =>
-    answer(await updateTag(getPool(), authority, { venueId: id, ...change }, trace)),
-  )
-}
+export const updateTagAction = action(
+  {
+    permission: 'menu.tags_edit',
+    input: UpdateTagInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_tag_action_failed',
+  },
+  async ({ input, person }): Promise<ActionResult> => {
+    const { venueId: venue, ...change } = input
+    return perform(person, venue, async ({ authority, trace, venueId: id }) =>
+      answer(await updateTag(getPool(), authority, { venueId: id, ...change }, trace)),
+    )
+  },
+)
 
 /** Moves a tag before another tag, or to the end. */
-export async function moveTagAction(input: unknown): Promise<ActionResult> {
-  const parsed = MoveTagInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, id: tag, beforeId } = parsed.data
-  return perform(venue, async ({ authority, trace, venueId: id }) =>
-    answer(
-      await moveTag(
-        getPool(),
-        authority,
-        {
-          venueId: id,
-          id: tag,
-          position: beforeId === null ? 'end' : { before: beforeId },
-        },
-        trace,
+export const moveTagAction = action(
+  {
+    permission: 'menu.tags_edit',
+    input: MoveTagInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_tag_action_failed',
+  },
+  async ({ input, person }): Promise<ActionResult> => {
+    const { venueId: venue, id: tag, beforeId } = input
+    return perform(person, venue, async ({ authority, trace, venueId: id }) =>
+      answer(
+        await moveTag(
+          getPool(),
+          authority,
+          {
+            venueId: id,
+            id: tag,
+            position: beforeId === null ? 'end' : { before: beforeId },
+          },
+          trace,
+        ),
       ),
-    ),
-  )
-}
+    )
+  },
+)
 
 /** Archives a tag (hidden from pickers and the next snapshots) or brings it back. */
-export async function setTagArchivedAction(input: unknown): Promise<ActionResult> {
-  const parsed = ArchiveTagInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, id: tag, archived } = parsed.data
-  return perform(venue, async ({ authority, trace, venueId: id }) =>
-    answer(
-      await (archived ? archiveTag : restoreTag)(
-        getPool(),
-        authority,
-        { venueId: id, id: tag },
-        trace,
+export const setTagArchivedAction = action(
+  {
+    permission: 'menu.tags_edit',
+    input: ArchiveTagInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_tag_action_failed',
+  },
+  async ({ input, person }): Promise<ActionResult> => {
+    const { venueId: venue, id: tag, archived } = input
+    return perform(person, venue, async ({ authority, trace, venueId: id }) =>
+      answer(
+        await (archived ? archiveTag : restoreTag)(
+          getPool(),
+          authority,
+          { venueId: id, id: tag },
+          trace,
+        ),
       ),
-    ),
-  )
-}
-
-/** What the "Add items" write is refused with: the answers of the actions above. */
-function refusedTagItems(why: readonly Refusal[]): ActionResult {
-  if (why.includes('failed')) return { ok: false, error: 'failed' }
-  if (why.includes('invalid')) return INVALID
-  if (why.every((reason) => reason === 'venue_missing')) return NOT_FOUND
-  return { ok: false, error: 'not_allowed' }
-}
+    )
+  },
+)
 
 /**
  * One tag given to some items and taken from others ("Add items", D217): one atomic change, for
@@ -180,7 +191,7 @@ export const setTagItemsAction = action(
     permission: 'menu.item_tags',
     input: SetTagItemsInput,
     venue: (input) => input.venueId,
-    refused: refusedTagItems,
+    refused,
     event: 'composer_tag_action_failed',
   },
   async ({ input, person }): Promise<ActionResult> => {

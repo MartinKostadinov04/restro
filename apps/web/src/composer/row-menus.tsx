@@ -61,11 +61,9 @@ export function ItemMenu({
     view,
     openItem,
     moveItemToSection,
-    canMarkSoldOut,
     setSoldOut,
     hasTill,
-    canDelete,
-    canEdit,
+    can,
     startRename,
     deleteItem,
     moveItemUp,
@@ -81,7 +79,7 @@ export function ItemMenu({
   // Sold out tonight (D46): managers mark and unmark; an item the till has off sale has no control,
   // since ours can only add caution (rule 5) and "back on sale" would be a lie.
   const soldOutControl =
-    canMarkSoldOut && item !== undefined && item.offSale === null
+    can('menu.item_sold_out') && item !== undefined && item.offSale === null
       ? item.soldOutTonight
         ? 'unmark'
         : 'mark'
@@ -93,9 +91,10 @@ export function ItemMenu({
   // list is filtered (its places would be worked out from a partial list), as dragging is.
   const list = sectionId === null || narrowed !== null ? [] : (view.placements[sectionId] ?? [])
   const place = list.findIndex((placement) => placement.itemId === itemId)
-  const canMoveUp = canEdit && place > 0
-  const canMoveDown = canEdit && place >= 0 && place < list.length - 1
-  // A member opens the item and, with the right, marks it sold out; the rest are menu edits (RR-70).
+  const places = can('menu.item_place')
+  const canMoveUp = places && place > 0
+  const canMoveDown = places && place >= 0 && place < list.length - 1
+  // Everybody opens the item; the rest ask their own permission.
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -124,7 +123,7 @@ export function ItemMenu({
         <DropdownMenuItem onSelect={() => openItem(itemId)}>
           {t('actions.open', { name })}
         </DropdownMenuItem>
-        {canEdit && handMade ? (
+        {can('menu.item_name') && handMade ? (
           <DropdownMenuItem
             data-testid="item-rename"
             onSelect={() => {
@@ -162,7 +161,7 @@ export function ItemMenu({
             {t('actions.moveDown')}
           </DropdownMenuItem>
         ) : null}
-        {canEdit ? (
+        {places ? (
           <DropdownMenuSub>
             <DropdownMenuSubTrigger disabled={targets.length === 0}>
               {t('actions.moveTo')}
@@ -180,7 +179,7 @@ export function ItemMenu({
             </DropdownMenuSubContent>
           </DropdownMenuSub>
         ) : null}
-        {canEdit && sectionId !== null ? (
+        {places && sectionId !== null ? (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => moveItemToSection(itemId, sectionId, null)}>
@@ -188,7 +187,7 @@ export function ItemMenu({
             </DropdownMenuItem>
           </>
         ) : null}
-        {canEdit && handMade && canDelete ? (
+        {can('menu.item_delete') && handMade ? (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -223,8 +222,7 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
     deleteSection,
     moveSectionUp,
     moveSectionDown,
-    canDelete,
-    canEdit,
+    can,
     languages,
     openNames,
   } = useComposer()
@@ -242,8 +240,14 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
   const targets = moveTargets(view, sectionId).filter(({ id }) => id === null || !folded.has(id))
   const siblings = shownChildIds(view, section.parentId)
   const place = siblings.indexOf(sectionId)
+  const renames = can('menu.section_name')
   // Hide and show go with the switch: not offered where it cannot be pressed.
-  const canToggle = !sectionSwitch(view, sectionId).blocked
+  const canToggle = can('menu.section_hide') && !sectionSwitch(view, sectionId).blocked
+  const lays = can('menu.section_layout')
+  const adds = can('menu.section_add') && !gone
+  const moves = can('menu.section_move')
+  const deletes = can('menu.section_delete') && canDeleteSection(view, sectionId)
+  if (!renames && !canToggle && !lays && !adds && !moves && !deletes) return null
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -276,18 +280,20 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
           startRename({ kind: 'section', id: sectionId })
         }}
       >
-        <DropdownMenuItem
-          data-testid="section-rename"
-          onSelect={() => {
-            // The title is edited in the open section's header.
-            select(sectionId)
-            renameAfterClose.current = true
-          }}
-        >
-          <PencilIcon aria-hidden />
-          {t('actions.rename')}
-        </DropdownMenuItem>
-        {canEdit &&
+        {renames ? (
+          <DropdownMenuItem
+            data-testid="section-rename"
+            onSelect={() => {
+              // The title is edited in the open section's header.
+              select(sectionId)
+              renameAfterClose.current = true
+            }}
+          >
+            <PencilIcon aria-hidden />
+            {t('actions.rename')}
+          </DropdownMenuItem>
+        ) : null}
+        {renames &&
         !gone &&
         section.names &&
         (languages.length > 1 || (section.names.stale?.length ?? 0) > 0) ? (
@@ -308,23 +314,27 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
             {section.hidden ? t('visibility.showSection') : t('visibility.hideSection')}
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuCheckboxItem
-          checked={section.layout === 'horizontal'}
-          onCheckedChange={(checked) =>
-            setSectionLayout(sectionId, checked === true ? 'horizontal' : 'vertical')
-          }
-          data-testid="section-layout-item"
-        >
-          {t('layout.horizontal')}
-        </DropdownMenuCheckboxItem>
-        {gone ? null : (
+        {lays ? (
+          <DropdownMenuCheckboxItem
+            checked={section.layout === 'horizontal'}
+            onCheckedChange={(checked) =>
+              setSectionLayout(sectionId, checked === true ? 'horizontal' : 'vertical')
+            }
+            data-testid="section-layout-item"
+          >
+            {t('layout.horizontal')}
+          </DropdownMenuCheckboxItem>
+        ) : null}
+        {adds ? (
+          <DropdownMenuItem
+            disabled={depthOf(view, sectionId) >= MAX_SECTION_DEPTH}
+            onSelect={() => newSection(sectionId)}
+          >
+            {t('actions.newInside')}
+          </DropdownMenuItem>
+        ) : null}
+        {gone || !moves ? null : (
           <>
-            <DropdownMenuItem
-              disabled={depthOf(view, sectionId) >= MAX_SECTION_DEPTH}
-              onSelect={() => newSection(sectionId)}
-            >
-              {t('actions.newInside')}
-            </DropdownMenuItem>
             {place > 0 ? (
               <DropdownMenuItem
                 data-testid="section-move-up"
@@ -345,27 +355,29 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
             ) : null}
           </>
         )}
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger disabled={targets.length === 0}>
-            {t('actions.moveTo')}
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="max-h-80 min-w-52 overflow-y-auto">
-            {targets.map(({ id, depth }) => (
-              <DropdownMenuItem
-                key={id ?? 'top'}
-                data-testid="move-target"
-                onSelect={() => moveSectionTo(sectionId, id)}
-              >
-                <Indent depth={depth + 1}>
-                  {id === null
-                    ? t('actions.topLevel')
-                    : sectionTitle(view, id, t('untitledSection'))}
-                </Indent>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        {canDelete && canDeleteSection(view, sectionId) ? (
+        {moves ? (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger disabled={targets.length === 0}>
+              {t('actions.moveTo')}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="max-h-80 min-w-52 overflow-y-auto">
+              {targets.map(({ id, depth }) => (
+                <DropdownMenuItem
+                  key={id ?? 'top'}
+                  data-testid="move-target"
+                  onSelect={() => moveSectionTo(sectionId, id)}
+                >
+                  <Indent depth={depth + 1}>
+                    {id === null
+                      ? t('actions.topLevel')
+                      : sectionTitle(view, id, t('untitledSection'))}
+                  </Indent>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ) : null}
+        {deletes ? (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem
