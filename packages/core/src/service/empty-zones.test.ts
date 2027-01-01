@@ -114,12 +114,17 @@ describe.skipIf(!hasDatabase)(
     /** A venue served by a till venue of a POS instance of its own. */
     async function posVenue() {
       const integrationId = (
-        await createIntegration(app, tenant, { kind: 'sim', host: `zones-${nextHost++}.test` })
+        await createIntegration(app, seedAuthority(tenant), {
+          kind: 'sim',
+          host: `zones-${nextHost++}.test`,
+        })
       ).id
       const venue = await prepareVenue(app, tenant, { name: 'Zones', slug: testSlug('zones') })
       const bid = nextBid++
-      await upsertBarsyVenues(app, tenant, integrationId, [{ bid, name: 'Zones' }])
-      expect((await mapBarsyVenue(app, tenant, integrationId, bid, venue.id)).ok).toBe(true)
+      await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [{ bid, name: 'Zones' }])
+      expect(
+        (await mapBarsyVenue(app, seedAuthority(tenant), integrationId, bid, venue.id)).ok,
+      ).toBe(true)
       return { venueId: venue.id, bid, integrationId }
     }
     type At = Awaited<ReturnType<typeof posVenue>>
@@ -306,12 +311,17 @@ describe.skipIf(!hasDatabase)(
 
     it('archives the zone with its last table when the POS deletes the place', async () => {
       const integrationId = (
-        await createIntegration(app, tenant, { kind: 'barsy', host: `zones-${nextHost++}.test` })
+        await createIntegration(app, seedAuthority(tenant), {
+          kind: 'barsy',
+          host: `zones-${nextHost++}.test`,
+        })
       ).id
       const venue = await prepareVenue(app, tenant, { name: 'Deleted', slug: testSlug('zones') })
       const bid = nextBid++
-      await upsertBarsyVenues(app, tenant, integrationId, [{ bid, name: 'Deleted' }])
-      expect((await mapBarsyVenue(app, tenant, integrationId, bid, venue.id)).ok).toBe(true)
+      await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [{ bid, name: 'Deleted' }])
+      expect(
+        (await mapBarsyVenue(app, seedAuthority(tenant), integrationId, bid, venue.id)).ok,
+      ).toBe(true)
       const place = (id: string, salon: string) => ({
         placeId: id,
         placeNum: id,
@@ -319,18 +329,27 @@ describe.skipIf(!hasDatabase)(
         isPublic: true,
       })
       const listed = ['1', '2', '3', '4', '5'].map((id) => place(id, 'Main'))
-      await upsertPlaces(app, tenant, integrationId, bid, [...listed, place('9', 'Garden')], {
-        pagesOk: [true],
-      })
+      await upsertPlaces(
+        app,
+        seedAuthority(tenant),
+        integrationId,
+        bid,
+        [...listed, place('9', 'Garden')],
+        {
+          pagesOk: [true],
+        },
+      )
       expect((await zoneNamed(venue.id, 'Garden')).archivedAt).toBeNull()
       // Missing first, then deleted after a week of complete reads that do not list it.
       expect(
-        await upsertPlaces(app, tenant, integrationId, bid, listed, { pagesOk: [true] }),
+        await upsertPlaces(app, seedAuthority(tenant), integrationId, bid, listed, {
+          pagesOk: [true],
+        }),
       ).toMatchObject({ missing: 1, zonesChanged: false })
       expect((await zoneNamed(venue.id, 'Garden')).archivedAt).toBeNull()
       const weekLater = new Date(Date.now() + 8 * 24 * 60 * 60 * 1000)
       expect(
-        await upsertPlaces(app, tenant, integrationId, bid, listed, {
+        await upsertPlaces(app, seedAuthority(tenant), integrationId, bid, listed, {
           pagesOk: [true],
           now: weekLater,
         }),

@@ -7,7 +7,7 @@ import { createPool, type DbPool, integrations, tenants, withTenant } from '@res
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedOrganizationCan } from '../access/seed-authority'
 
 import { newId } from '../ids'
 import { prepareTenant, prepareVenue } from '../testing/prepare-venue'
@@ -52,7 +52,9 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
 
   describe('setOrganizationSystems', () => {
     it('starts with no system chosen', async () => {
-      expect(await readOrganizationSystems(app, tenant)).toEqual([])
+      expect(await readOrganizationSystems(app, seedOrganizationCan('pos.edit', tenant))).toEqual(
+        [],
+      )
     })
 
     it('saves the chosen systems, keeps the other settings, and reads them back', async () => {
@@ -64,7 +66,9 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
         ok: true,
         systems: ['barsy'],
       })
-      expect(await readOrganizationSystems(app, tenant)).toEqual(['barsy'])
+      expect(await readOrganizationSystems(app, seedOrganizationCan('pos.edit', tenant))).toEqual([
+        'barsy',
+      ])
       expect(await settingsOf(tenant)).toEqual({ systems: ['barsy'], other: { kept: true } })
       // Saving again changes nothing; unselecting a system with no instance is fine.
       expect(await setOrganizationSystems(app, seedAuthority(tenant), ['barsy'])).toMatchObject({
@@ -74,7 +78,9 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
         ok: true,
         systems: [],
       })
-      expect(await readOrganizationSystems(app, tenant)).toEqual([])
+      expect(await readOrganizationSystems(app, seedOrganizationCan('pos.edit', tenant))).toEqual(
+        [],
+      )
       expect(await settingsOf(tenant)).toEqual({ systems: [], other: { kept: true } })
     })
 
@@ -90,7 +96,9 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
         error: 'invalid_input',
       })
       // Nothing of the refused input was saved.
-      expect(await readOrganizationSystems(app, tenant)).toEqual([])
+      expect(await readOrganizationSystems(app, seedOrganizationCan('pos.edit', tenant))).toEqual(
+        [],
+      )
       await expect(
         setOrganizationSystems(app, seedAuthority(newId('tn')), ['barsy']),
       ).rejects.toMatchObject({ code: 'tenant_missing' })
@@ -98,13 +106,18 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
 
     it('refuses to unselect a system that still has instances, and allows it once they are removed', async () => {
       await setOrganizationSystems(app, seedAuthority(tenant), ['barsy'])
-      const instance = await createIntegration(app, tenant, { kind: 'barsy', host: 'systems.test' })
+      const instance = await createIntegration(app, seedAuthority(tenant), {
+        kind: 'barsy',
+        host: 'systems.test',
+      })
       expect(await setOrganizationSystems(app, seedAuthority(tenant), [])).toEqual({
         ok: false,
         error: 'has_instances',
       })
-      expect(await readOrganizationSystems(app, tenant)).toEqual(['barsy'])
-      expect(await removeIntegration(app, tenant, instance.id)).toEqual({ ok: true })
+      expect(await readOrganizationSystems(app, seedOrganizationCan('pos.edit', tenant))).toEqual([
+        'barsy',
+      ])
+      expect(await removeIntegration(app, seedAuthority(tenant), instance.id)).toEqual({ ok: true })
       expect(await setOrganizationSystems(app, seedAuthority(tenant), [])).toEqual({
         ok: true,
         systems: [],
@@ -113,14 +126,23 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
 
     it('keeps tenants apart', async () => {
       await setOrganizationSystems(app, seedAuthority(otherTenant), ['barsy'])
-      expect(await readOrganizationSystems(app, otherTenant)).toEqual(['barsy'])
-      expect(await readOrganizationSystems(app, tenant)).toEqual([])
+      expect(
+        await readOrganizationSystems(app, seedOrganizationCan('pos.edit', otherTenant)),
+      ).toEqual(['barsy'])
+      expect(await readOrganizationSystems(app, seedOrganizationCan('pos.edit', tenant))).toEqual(
+        [],
+      )
       // Another tenant's instance does not block this tenant's change.
-      await createIntegration(app, otherTenant, { kind: 'barsy', host: 'elsewhere.test' })
+      await createIntegration(app, seedAuthority(otherTenant), {
+        kind: 'barsy',
+        host: 'elsewhere.test',
+      })
       expect(await setOrganizationSystems(app, seedAuthority(tenant), ['barsy'])).toMatchObject({
         ok: true,
       })
-      expect(await readOrganizationSystems(app, otherTenant)).toEqual(['barsy'])
+      expect(
+        await readOrganizationSystems(app, seedOrganizationCan('pos.edit', otherTenant)),
+      ).toEqual(['barsy'])
     })
 
     it('reads a damaged stored list as what it holds that is known', async () => {
@@ -128,19 +150,23 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
         `update restro.tenants set settings = jsonb_build_object('systems', '["barsy","nope",3]'::jsonb) where id = $1`,
         [tenant],
       )
-      expect(await readOrganizationSystems(app, tenant)).toEqual(['barsy'])
+      expect(await readOrganizationSystems(app, seedOrganizationCan('pos.edit', tenant))).toEqual([
+        'barsy',
+      ])
       await owner.query(
         `update restro.tenants set settings = '{"systems": "barsy"}'::jsonb where id = $1`,
         [tenant],
       )
-      expect(await readOrganizationSystems(app, tenant)).toEqual([])
+      expect(await readOrganizationSystems(app, seedOrganizationCan('pos.edit', tenant))).toEqual(
+        [],
+      )
     })
   })
 
   describe('removeIntegration', () => {
     it('hides an instance for good: it is marked, never erased, and its credentials stay', async () => {
       const id = newId('in')
-      await createIntegration(app, tenant, {
+      await createIntegration(app, seedAuthority(tenant), {
         kind: 'barsy',
         host: 'remove.test',
         id,
@@ -148,7 +174,7 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
         credentialsSealed: 'rs1.AAAA',
       })
       expect(await rowOf(id)).toMatchObject({ removedAt: null })
-      expect(await removeIntegration(app, tenant, id)).toEqual({ ok: true })
+      expect(await removeIntegration(app, seedAuthority(tenant), id)).toEqual({ ok: true })
       const removed = await rowOf(id)
       expect(removed?.removedAt).toBeInstanceOf(Date)
       expect(removed).toMatchObject({
@@ -157,22 +183,22 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
         credentialsSealed: 'rs1.AAAA',
       })
       // Removed already: it is not there any more.
-      expect(await removeIntegration(app, tenant, id)).toEqual({
+      expect(await removeIntegration(app, seedAuthority(tenant), id)).toEqual({
         ok: false,
         error: 'unknown_integration',
       })
     })
 
     it('says unknown_integration for an instance that does not exist or is another tenant’s', async () => {
-      expect(await removeIntegration(app, tenant, newId('in'))).toEqual({
+      expect(await removeIntegration(app, seedAuthority(tenant), newId('in'))).toEqual({
         ok: false,
         error: 'unknown_integration',
       })
-      const theirs = await createIntegration(app, otherTenant, {
+      const theirs = await createIntegration(app, seedAuthority(otherTenant), {
         kind: 'barsy',
         host: 'theirs.test',
       })
-      expect(await removeIntegration(app, tenant, theirs.id)).toEqual({
+      expect(await removeIntegration(app, seedAuthority(tenant), theirs.id)).toEqual({
         ok: false,
         error: 'unknown_integration',
       })
@@ -183,17 +209,22 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
           )
         )[0]?.removedAt,
       ).toBeNull()
-      await expect(removeIntegration(app, tenant, 'in_nope')).rejects.toMatchObject({
+      await expect(removeIntegration(app, seedAuthority(tenant), 'in_nope')).rejects.toMatchObject({
         code: 'invalid_input',
       })
-      await expect(removeIntegration(app, 'tn_nope', newId('in'))).rejects.toMatchObject({
+      await expect(
+        removeIntegration(app, seedAuthority('tn_nope'), newId('in')),
+      ).rejects.toMatchObject({
         code: 'invalid_input',
       })
     })
 
     it('is refused while a venue links to the instance, and works once the link is gone', async () => {
-      const instance = await createIntegration(app, tenant, { kind: 'barsy', host: 'linked.test' })
-      await upsertBarsyVenues(app, tenant, instance.id, [
+      const instance = await createIntegration(app, seedAuthority(tenant), {
+        kind: 'barsy',
+        host: 'linked.test',
+      })
+      await upsertBarsyVenues(app, seedAuthority(tenant), instance.id, [
         { bid: 1, name: 'Main bar' },
         { bid: 2, name: 'Roof' },
       ])
@@ -202,19 +233,26 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
         name: 'Linked venue',
         slug: testSlug('linked-venue'),
       })
-      expect(await mapBarsyVenue(app, tenant, instance.id, 1, venue.id)).toMatchObject({ ok: true })
-      expect(await removeIntegration(app, tenant, instance.id)).toEqual({
+      expect(
+        await mapBarsyVenue(app, seedAuthority(tenant), instance.id, 1, venue.id),
+      ).toMatchObject({ ok: true })
+      expect(await removeIntegration(app, seedAuthority(tenant), instance.id)).toEqual({
         ok: false,
         error: 'has_venues',
       })
       expect((await rowOf(instance.id))?.removedAt).toBeNull()
       // Freed by linking the venue elsewhere: the first instance has no venue left.
-      const other = await createIntegration(app, tenant, { kind: 'barsy', host: 'other.test' })
-      await upsertBarsyVenues(app, tenant, other.id, [{ bid: 7, name: 'Elsewhere' }])
-      expect(await mapBarsyVenue(app, tenant, other.id, 7, venue.id)).toMatchObject({ ok: true })
-      expect(await removeIntegration(app, tenant, instance.id)).toEqual({ ok: true })
+      const other = await createIntegration(app, seedAuthority(tenant), {
+        kind: 'barsy',
+        host: 'other.test',
+      })
+      await upsertBarsyVenues(app, seedAuthority(tenant), other.id, [{ bid: 7, name: 'Elsewhere' }])
+      expect(await mapBarsyVenue(app, seedAuthority(tenant), other.id, 7, venue.id)).toMatchObject({
+        ok: true,
+      })
+      expect(await removeIntegration(app, seedAuthority(tenant), instance.id)).toEqual({ ok: true })
       // The new home of the venue now blocks.
-      expect(await removeIntegration(app, tenant, other.id)).toEqual({
+      expect(await removeIntegration(app, seedAuthority(tenant), other.id)).toEqual({
         ok: false,
         error: 'has_venues',
       })
@@ -223,25 +261,36 @@ describe.skipIf(!hasDatabase)('systems and instances of an organisation (as rest
 
   describe('createIntegration and removed instances', () => {
     it('makes a new instance for a host whose instance was removed, and leaves the old row alone', async () => {
-      const first = await createIntegration(app, tenant, { kind: 'barsy', host: 'again.test' })
-      expect(await removeIntegration(app, tenant, first.id)).toEqual({ ok: true })
-      const second = await createIntegration(app, tenant, { kind: 'barsy', host: 'again.test' })
+      const first = await createIntegration(app, seedAuthority(tenant), {
+        kind: 'barsy',
+        host: 'again.test',
+      })
+      expect(await removeIntegration(app, seedAuthority(tenant), first.id)).toEqual({ ok: true })
+      const second = await createIntegration(app, seedAuthority(tenant), {
+        kind: 'barsy',
+        host: 'again.test',
+      })
       expect(second).toMatchObject({ created: true, host: 'again.test' })
       expect(second.id).not.toBe(first.id)
       expect((await rowOf(first.id))?.removedAt).toBeInstanceOf(Date)
       expect((await rowOf(second.id))?.removedAt).toBeNull()
       // A second attempt for the live host finds the live instance.
-      expect(await createIntegration(app, tenant, { kind: 'barsy', host: 'again.test' })).toEqual({
+      expect(
+        await createIntegration(app, seedAuthority(tenant), { kind: 'barsy', host: 'again.test' }),
+      ).toEqual({
         ...second,
         created: false,
       })
     })
 
     it('still lets the worker update a removed instance (a job queued before the removal)', async () => {
-      const instance = await createIntegration(app, tenant, { kind: 'barsy', host: 'late.test' })
-      await removeIntegration(app, tenant, instance.id)
+      const instance = await createIntegration(app, seedAuthority(tenant), {
+        kind: 'barsy',
+        host: 'late.test',
+      })
+      await removeIntegration(app, seedAuthority(tenant), instance.id)
       expect(
-        await updateIntegration(app, tenant, instance.id, { status: 'connected' }),
+        await updateIntegration(app, seedAuthority(tenant), instance.id, { status: 'connected' }),
       ).toMatchObject({ status: 'connected' })
     })
   })

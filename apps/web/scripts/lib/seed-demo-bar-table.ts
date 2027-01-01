@@ -179,21 +179,27 @@ export async function seedDemoBarTable(
     )
     const demo = await ensureDemoBar(pool, tenantId)
     // The instance points at the test's simulator; any of the scenarios shares Demo Bar's switches.
-    await updateIntegration(pool, tenantId, demo.integrationId, {
+    await updateIntegration(pool, seedAuthority(tenantId), demo.integrationId, {
       host: simHost,
       config: { sim_scenario: 'demo-bar' },
       status: 'connected',
     })
 
     // Table 1, as the simulator's floor reading gives it, written as the worker's `floor-read` does.
-    const run = await startJobRun(pool, tenantId, { kind: 'floor_read', ...demo })
+    const run = await startJobRun(pool, seedAuthority(tenantId, 'floor'), {
+      kind: 'floor_read',
+      ...demo,
+    })
     const floor = await applyFloor(pool, seedAuthority(tenantId, 'floor'), {
       integrationId: demo.integrationId,
       bid: DEMO_BAR_BID,
       jobId: run.id,
       reading: { complete: true, value: FLOOR },
     })
-    await finishJobRun(pool, tenantId, run.id, { status: 'completed', venueId: demo.venueId })
+    await finishJobRun(pool, seedAuthority(tenantId, 'floor'), run.id, {
+      status: 'completed',
+      venueId: demo.venueId,
+    })
     if (floor.kind !== 'applied') throw new Error(`the floor was not written: ${floor.kind}`)
     const table = (await listVenueTables(pool, seedCan('tables.see', tenantId, demo.venueId))).find(
       (one) => one.number === TABLE_NUMBER,

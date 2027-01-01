@@ -9,7 +9,7 @@ import { JOB_NAMES } from '@restro/core'
 import { organizationAddress, recordOrganizationSlug } from '@restro/core/apply'
 import { prepareDeletedVenue, prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedOrganizationCan } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -297,7 +297,9 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     expect(result).toEqual({ ok: true, name: 'Night Group', slug: fresh, filesQueued: true })
     expect((await row(orgA))?.slug).toBe(fresh)
     expect(await history(orgA)).toEqual([slugA])
-    expect((await organizationAddress(getPool(), orgA))?.oldSlugs).toEqual([slugA])
+    expect(
+      (await organizationAddress(getPool(), seedOrganizationCan('owner.rename', orgA)))?.oldSlugs,
+    ).toEqual([slugA])
 
     // The organisation's index (with the redirect), the table files of the two live venues, and
     // the index of the one live menu: nothing for the deleted venue, no menu job without a menu.
@@ -329,7 +331,9 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     expect((await row(orgA))?.slug).toBe(slugA)
     // Both names are remembered now; the current one is never listed as an earlier one.
     expect(await history(orgA)).toEqual([slugA, `s3-night-${suffix}`].sort())
-    expect((await organizationAddress(getPool(), orgA))?.oldSlugs).toEqual([`s3-night-${suffix}`])
+    expect(
+      (await organizationAddress(getPool(), seedOrganizationCan('owner.rename', orgA)))?.oldSlugs,
+    ).toEqual([`s3-night-${suffix}`])
   })
 
   it('changes both at once', async () => {

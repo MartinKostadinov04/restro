@@ -64,7 +64,9 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
     otherVenueId = (
       await prepareVenue(app, otherTenant, { name: 'Other', slug: testSlug('other-club') })
     ).id
-    integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 't.test' })).id
+    integrationId = (
+      await createIntegration(app, seedAuthority(tenant), { kind: 'barsy', host: 't.test' })
+    ).id
   })
 
   afterAll(async () => {
@@ -99,14 +101,18 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
         slug: testSlug(`tables-venue-${bid}`),
       })
     ).id
-    await upsertBarsyVenues(app, tenant, integrationId, [{ bid, name: `Barsy ${bid}` }])
-    expect(await mapBarsyVenue(app, tenant, integrationId, bid, venue)).toMatchObject({ ok: true })
-    await upsertPlaces(app, tenant, integrationId, bid, listed, { pagesOk: [true] })
+    await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [
+      { bid, name: `Barsy ${bid}` },
+    ])
+    expect(
+      await mapBarsyVenue(app, seedAuthority(tenant), integrationId, bid, venue),
+    ).toMatchObject({ ok: true })
+    await upsertPlaces(app, seedAuthority(tenant), integrationId, bid, listed, { pagesOk: [true] })
     return { venue, bid }
   }
 
   const pull = (venueBid: number, listed: readonly PlaceInput[], now?: Date) =>
-    upsertPlaces(app, tenant, integrationId, venueBid, listed, {
+    upsertPlaces(app, seedAuthority(tenant), integrationId, venueBid, listed, {
       pagesOk: [true],
       ...(now === undefined ? {} : { now }),
     })
@@ -207,13 +213,15 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
 
     it('links: places read before the venue existed become its tables when the till venue is mapped', async () => {
       bid += 1
-      await upsertBarsyVenues(app, tenant, integrationId, [{ bid, name: `Barsy ${bid}` }])
+      await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [
+        { bid, name: `Barsy ${bid}` },
+      ])
       await pull(bid, [place('1', '1'), place('2', '2')])
       const venue = (
         await prepareVenue(app, tenant, { name: 'Late', slug: testSlug(`late-${bid}`) })
       ).id
       expect(await tablesOf(venue)).toEqual([])
-      ok(await mapBarsyVenue(app, tenant, integrationId, bid, venue))
+      ok(await mapBarsyVenue(app, seedAuthority(tenant), integrationId, bid, venue))
       expect((await tablesOf(venue)).map((table) => table.number)).toEqual(['1', '2'])
     })
   })
@@ -579,7 +587,7 @@ describe.skipIf(!hasDatabase)('areas, tables and QR codes (as the restro_app rol
       ).toContain(token)
 
       // A pull with a failed page concludes nothing.
-      const failed = await upsertPlaces(app, tenant, integrationId, venueBid, [], {
+      const failed = await upsertPlaces(app, seedAuthority(tenant), integrationId, venueBid, [], {
         pagesOk: [true, false],
         now: new Date(Date.now() + 8 * DAY),
       })

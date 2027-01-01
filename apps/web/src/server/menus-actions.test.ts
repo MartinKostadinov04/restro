@@ -115,10 +115,17 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
     if (!second.ok) throw new Error(second.reason)
     tillSecond = second.menu.id
     const integration = (
-      await createIntegration(getPool(), tenant, { kind: 'barsy', host: 's4-menus.test' })
+      await createIntegration(getPool(), seedAuthority(tenant), {
+        kind: 'barsy',
+        host: 's4-menus.test',
+      })
     ).id
-    await upsertBarsyVenues(getPool(), tenant, integration, [{ bid: 41, name: 'Till 41' }])
-    expect(await mapBarsyVenue(getPool(), tenant, integration, 41, tillVenue)).toMatchObject({
+    await upsertBarsyVenues(getPool(), seedAuthority(tenant), integration, [
+      { bid: 41, name: 'Till 41' },
+    ])
+    expect(
+      await mapBarsyVenue(getPool(), seedAuthority(tenant), integration, 41, tillVenue),
+    ).toMatchObject({
       ok: true,
     })
   })

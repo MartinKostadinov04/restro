@@ -235,7 +235,7 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     await fill(secondMenu, [sharedItem], [])
     await upsertPlaces(
       world.pool,
-      world.tenantId,
+      seedAuthority(world.tenantId),
       world.integrationId,
       DEMO_BID,
       [

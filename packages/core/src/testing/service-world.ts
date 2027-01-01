@@ -228,12 +228,14 @@ export async function openServiceWorld(
 
     async declareCapabilities(capabilities) {
       if (instanceId === null) {
-        const created = await createIntegration(app, tenantId, {
+        const created = await createIntegration(app, seedAuthority(tenantId), {
           kind: 'sim',
           host: `${tenantId.slice(3, 15).toLowerCase()}.service-world.test`,
         })
         instanceId = created.id
-        await upsertBarsyVenues(app, tenantId, created.id, [{ bid: 1, name: 'Club' }])
+        await upsertBarsyVenues(app, seedAuthority(tenantId), created.id, [
+          { bid: 1, name: 'Club' },
+        ])
         for (const tableId of tables) {
           await owner.query(
             `insert into restro.places (id, tenant_id, integration_id, bid, place_id, place_num, is_public, table_id)

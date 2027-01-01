@@ -1,13 +1,12 @@
-// Two lists may only get shorter: the actions that don't name their permission yet
-// (apps/web/src/server/action/not-moved.json), and the writers of core that don't ask for a proof of
-// it yet (packages/core/src/access/without-proof.json). A test can't see that: it reads a list as it
-// is now. So CI compares them with the commit the change is based on:
+// One list may only get shorter: the actions that don't name their permission yet
+// (apps/web/src/server/action/not-moved.json). A test can't see that: it reads the list as it is now.
+// So CI compares it with the commit the change is based on:
 //
 //   node scripts/not-moved.mjs <base commit>
 //
 // A line may move to another file, so one that is new to a file counts as moved when the same name
 // has left the list and its old file. An action that is new or renamed has to be made with action()
-// or route() from @/server/action instead, and a writer has to take its proof.
+// or route() from @/server/action instead.
 //
 // What this can't see: it knows a line by its name only. Delete an action on the list and add an
 // unrelated one of the same name in another file, and that counts as a move: the new one is on the
@@ -34,13 +33,6 @@ const LISTS = [
     what: 'actions',
     instead:
       'Make them with action() or route() from @/server/action, naming the permission they need.',
-  },
-  {
-    list: 'packages/core/src/access/without-proof.json',
-    since: 'packages/core/src/access/without-proof.test.ts',
-    files: 'packages/core/src',
-    what: 'writers',
-    instead: 'Let them take the proof of the permission they need, and check it as they write.',
   },
 ]
 

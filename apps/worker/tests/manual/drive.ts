@@ -11,11 +11,11 @@
 // through its own writer: mapping the venue and listing the organisation.
 
 import { randomBytes } from 'node:crypto'
-
 import { JOB_NAMES, newId, prepareJob } from '@restro/core'
 import { createIntegration } from '@restro/core/apply'
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { parseSealPublicKey, sealBarsyCredentials } from '@restro/core/seal'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool } from '@restro/db'
 import pg from 'pg'
 import { PgBoss } from 'pg-boss'
@@ -68,7 +68,7 @@ const venue = await prepareVenue(pool, tenantId, {
 })
 await prepareMenu(pool, tenantId, venue.id)
 const integrationId = newId('in')
-await createIntegration(pool, tenantId, {
+await createIntegration(pool, seedAuthority(tenantId), {
   kind: 'barsy',
   host: HOST,
   id: integrationId,

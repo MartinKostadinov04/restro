@@ -96,13 +96,15 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
   async function tillVenueWithCodes() {
     const made = await makeVenue(tenant, 'Till Club')
     bid += 1
-    await upsertBarsyVenues(getPool(), tenant, integrationId, [{ bid, name: `Till ${bid}` }])
-    expect(await mapBarsyVenue(getPool(), tenant, integrationId, bid, made.venue.id)).toMatchObject(
-      { ok: true },
-    )
+    await upsertBarsyVenues(getPool(), seedAuthority(tenant), integrationId, [
+      { bid, name: `Till ${bid}` },
+    ])
+    expect(
+      await mapBarsyVenue(getPool(), seedAuthority(tenant), integrationId, bid, made.venue.id),
+    ).toMatchObject({ ok: true })
     await upsertPlaces(
       getPool(),
-      tenant,
+      seedAuthority(tenant),
       integrationId,
       bid,
       [
@@ -131,7 +133,10 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
     asked.people = await addPeople(owner, tenant)
     await prepareTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     integrationId = (
-      await createIntegration(getPool(), tenant, { kind: 'barsy', host: 'cf18-web.test' })
+      await createIntegration(getPool(), seedAuthority(tenant), {
+        kind: 'barsy',
+        host: 'cf18-web.test',
+      })
     ).id
     asked.tenantId = tenant
   })
@@ -636,8 +641,10 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
       // and itself, so 1,002 names in three jobs. Made straight in the database.
       const { venue } = await makeVenue(tenant, 'Many tables')
       bid += 1
-      await upsertBarsyVenues(getPool(), tenant, integrationId, [{ bid, name: `Many ${bid}` }])
-      await mapBarsyVenue(getPool(), tenant, integrationId, bid, venue.id)
+      await upsertBarsyVenues(getPool(), seedAuthority(tenant), integrationId, [
+        { bid, name: `Many ${bid}` },
+      ])
+      await mapBarsyVenue(getPool(), seedAuthority(tenant), integrationId, bid, venue.id)
       const area = `ar_many${randomUUID().replaceAll('-', '').slice(0, 15)}`
       await owner.query(
         `insert into restro.areas (id, tenant_id, venue_id, name, sort_key)
@@ -691,7 +698,7 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
       await deleteVenueAction({ venueId: venue.id, confirmName: 'Till Club' })
       const holder = await makeVenue(tenant, 'Holder Club')
       expect(
-        await mapBarsyVenue(getPool(), tenant, integrationId, till, holder.venue.id),
+        await mapBarsyVenue(getPool(), seedAuthority(tenant), integrationId, till, holder.venue.id),
       ).toMatchObject({ ok: true })
       queue.jobs.length = 0
 

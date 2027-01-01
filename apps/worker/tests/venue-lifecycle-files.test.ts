@@ -381,7 +381,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
     async function twoTables() {
       await upsertPlaces(
         world.pool,
-        world.tenantId,
+        seedAuthority(world.tenantId),
         world.integrationId,
         DEMO_BID,
         [
@@ -476,7 +476,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
       expect(bytesAfter).toEqual(bytesBefore)
       const linked = await mapBarsyVenue(
         world.pool,
-        world.tenantId,
+        seedAuthority(world.tenantId),
         world.integrationId,
         DEMO_BID,
         world.venueId,

@@ -30,6 +30,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 
 import { isSameOrigin } from '../../server/assets/upload-handler'
 import { logError } from '../../server/log'
+import { refusedPermission } from '../../server/menu-authority'
 import { tillVenueLinks } from '../till-venues'
 
 /** The file name the worker reads in an import's folder. */
@@ -83,7 +84,10 @@ export interface CatalogueUploadDependencies {
   readonly importDir: string | undefined
   /** Whether the instance is a simulated POS that is not removed and serves this live venue. */
   readonly target: (tenantId: string, integrationId: string, venueId: string) => Promise<boolean>
-  /** Queues the worker's job; null when one for this venue is already queued or running. */
+  /**
+   * Queues the worker's job, in the transaction that asks for the permission again
+   * (`requestCatalogueUpload`); null when one for this venue is already queued or running.
+   */
   readonly queue: (job: CatalogueUploadJob) => Promise<string | null>
 }
 
@@ -156,6 +160,7 @@ export async function handleCatalogueUpload(
         userId: who.userId,
       })
     } catch (error) {
+      if (refusedPermission(error)) return uploadFailure('not_allowed')
       logError('catalogue_upload_not_queued', error)
       return uploadFailure('queue_unavailable')
     }

@@ -358,14 +358,17 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       (await change((t) => setOrganizationSystems(app, seedAuthority(tenantId), ['sim'], t))).told,
     ).toEqual(system)
     const input = { kind: 'sim', host: `${testSlug('trace')}.example.test` } as const
-    const added = await change((t) => createIntegration(app, tenantId, input, t))
+    const added = await change((t) => createIntegration(app, seedAuthority(tenantId), input, t))
     expect(added.told).toEqual(system)
-    await silent((t) => createIntegration(app, tenantId, input, t))
+    await silent((t) => createIntegration(app, seedAuthority(tenantId), input, t))
     const { id } = added.answer
     expect(
-      (await change((t) => updateIntegration(app, tenantId, id, { name: 'Bar' }, t))).told,
+      (await change((t) => updateIntegration(app, seedAuthority(tenantId), id, { name: 'Bar' }, t)))
+        .told,
     ).toEqual(system)
-    expect((await change((t) => removeIntegration(app, tenantId, id, t))).told).toEqual(system)
+    expect(
+      (await change((t) => removeIntegration(app, seedAuthority(tenantId), id, t))).told,
+    ).toEqual(system)
 
     expect(
       (await change((t) => renameTenant(app, seedAuthority(tenantId), 'New name', t))).told,

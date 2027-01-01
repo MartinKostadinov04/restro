@@ -21,7 +21,7 @@ import {
 } from '@restro/core/apply'
 import { prepareDeletedVenue, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { sealKeyId } from '@restro/core/seal'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan, seedOrganizationCan } from '@restro/core/seed-authority'
 import { applyService, openCardPayment } from '@restro/core/service'
 import {
   barsyVenues,
@@ -36,7 +36,7 @@ import type pg from 'pg'
 import { PgBoss } from 'pg-boss'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { enqueueJob } from '../jobs'
+import { enqueueJob, enqueueJobIn } from '../jobs'
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
 import {
   addInstance,
@@ -84,7 +84,7 @@ describe.skipIf(!hasDatabase)(
     let enqueueFails = false
     const services = (overrides: Partial<IntegrationServices> = {}): IntegrationServices => ({
       sealPublicKey: PUBLIC_KEY,
-      enqueue: async (name, data) => {
+      enqueueIn: async (_queue, name, data) => {
         if (enqueueFails) throw new Error('queue is down')
         sent.push({ name, data })
         return enqueueResult
@@ -103,6 +103,9 @@ describe.skipIf(!hasDatabase)(
       venue: { id: string; name: string; timezone: string },
       overrides: Partial<VenueScope> = {},
     ): VenueScope => ({ pool: app, tenantId: tenant, venue, canManage: true, ...overrides })
+    /** The proof a person who sees one venue's Menu source card holds. */
+    const seesPos = (venue: { id: string }, organization = tenant) =>
+      seedCan('venue_pos.see', organization, venue.id)
     const connection = { host: 'https://Club.BarsyOnline.com/', user: API_USER, password: PASSWORD }
     const newInstance = { kind: 'barsy', ...connection }
 
@@ -125,7 +128,7 @@ describe.skipIf(!hasDatabase)(
     const rowOfHost = async (host: string) => (await integrationRows()).find((r) => r.host === host)
     const stored = (row: { id: string } | undefined) => row?.id ?? ''
     const viewOf = async (scope: IntegrationScope = orgScope()) =>
-      loadIntegrationsView(scope, services())
+      loadIntegrationsView(scope, seedOrganizationCan('pos.edit', scope.tenantId), services())
     const instanceOf = async (id: string, scope: IntegrationScope = orgScope()) => {
       const found = (await viewOf(scope)).instances.find((instance) => instance.id === id)
       if (!found) throw new Error(`the view has no instance ${id}`)
@@ -144,13 +147,13 @@ describe.skipIf(!hasDatabase)(
 
     /** A connected instance with its credentials (as a connection check leaves it). */
     async function connectedInstance(host: string, name?: string): Promise<string> {
-      const created = await createIntegration(app, tenant, {
+      const created = await createIntegration(app, seedAuthority(tenant), {
         kind: 'barsy',
         host,
         ...(name ? { name } : {}),
         credentialsSealed: 'rs1.AAAA.BBBB.CCCC.DDDD',
       })
-      await updateIntegration(app, tenant, created.id, {
+      await updateIntegration(app, seedAuthority(tenant), created.id, {
         status: 'connected',
         lastCheckedAt: new Date('2026-10-09T10:00:00.000Z'),
       })
@@ -163,10 +166,10 @@ describe.skipIf(!hasDatabase)(
       venue: { id: string },
       roots: { publicCatId?: number | null; treeCatId?: number | null } = { publicCatId: 1171 },
     ) {
-      await upsertBarsyVenues(app, tenant, integrationId, [
+      await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [
         { bid, name: `Till venue ${bid}`, ...roots },
       ])
-      const mapped = await mapBarsyVenue(app, tenant, integrationId, bid, venue.id)
+      const mapped = await mapBarsyVenue(app, seedAuthority(tenant), integrationId, bid, venue.id)
       expect(mapped.ok).toBe(true)
     }
 
@@ -230,28 +233,46 @@ describe.skipIf(!hasDatabase)(
           chosen: [],
           instances: [],
         })
-        const without = await loadIntegrationsView(orgScope(), { sealPublicKey: undefined })
+        const without = await loadIntegrationsView(
+          orgScope(),
+          seedOrganizationCan('pos.edit', tenant),
+          { sealPublicKey: undefined },
+        )
         expect(without.sealReady).toBe(false)
-        const broken = await loadIntegrationsView(orgScope(), { sealPublicKey: 'not-a-key' })
+        const broken = await loadIntegrationsView(
+          orgScope(),
+          seedOrganizationCan('pos.edit', tenant),
+          { sealPublicKey: 'not-a-key' },
+        )
         expect(broken.sealReady).toBe(false)
         expect(
-          (await loadIntegrationsView(orgScope({ canManage: false }), services())).canManage,
+          (
+            await loadIntegrationsView(
+              orgScope({ canManage: false }),
+              seedOrganizationCan('pos.edit', tenant),
+              services(),
+            )
+          ).canManage,
         ).toBe(false)
       })
 
       it('a venue made by hand has no Menu source, and nothing to sync', async () => {
-        expect(await loadMenuSourceView(venueScope(venueA))).toEqual({ state: 'none' })
-        expect(await syncNow(venueScope(venueA), services())).toEqual({
+        expect(await loadMenuSourceView(venueScope(venueA), seesPos(venueA))).toEqual({
+          state: 'none',
+        })
+        expect(await syncNow(venueScope(venueA), seedAuthority(tenant), services())).toEqual({
           ok: false,
           error: 'not_ready',
         })
         expect(
-          await saveVenueSource(venueScope(venueA), { settings: { priceSource: 'current_price' } }),
+          await saveVenueSource(venueScope(venueA), seedAuthority(tenant), {
+            settings: { priceSource: 'current_price' },
+          }),
         ).toEqual({
           ok: false,
           error: 'not_ready',
         })
-        expect(await syncAll(orgScope(), services(), newId('in'))).toEqual({
+        expect(await syncAll(orgScope(), seedAuthority(tenant), services(), newId('in'))).toEqual({
           ok: false,
           error: 'not_found',
         })
@@ -274,7 +295,9 @@ describe.skipIf(!hasDatabase)(
           ok: false,
           error: 'invalid',
         })
-        expect(await readOrganizationSystems(app, tenant)).toEqual([])
+        expect(await readOrganizationSystems(app, seedOrganizationCan('pos.edit', tenant))).toEqual(
+          [],
+        )
       })
 
       it('saves the choice, and the page shows it', async () => {
@@ -294,7 +317,12 @@ describe.skipIf(!hasDatabase)(
 
     describe('adding an instance', () => {
       it('refuses everyone but owners and admins, and writes nothing', async () => {
-        const result = await addInstance(orgScope({ canManage: false }), services(), newInstance)
+        const result = await addInstance(
+          orgScope({ canManage: false }),
+          seedAuthority(tenant),
+          services(),
+          newInstance,
+        )
         expect(result).toEqual({ ok: false, error: 'not_allowed' })
         expect(await integrationRows()).toEqual([])
         expect(sent).toEqual([])
@@ -302,7 +330,10 @@ describe.skipIf(!hasDatabase)(
 
       it('checks the system, the address, the keys, the name and the credentials before touching anything', async () => {
         const add = (input: object, over?: Partial<IntegrationServices>) =>
-          addInstance(orgScope(), services(over), { ...newInstance, ...input })
+          addInstance(orgScope(), seedAuthority(tenant), services(over), {
+            ...newInstance,
+            ...input,
+          })
         expect(await add({ kind: 'nope' })).toEqual({ ok: false, error: 'invalid' })
         expect(await add({ host: 'http://club.barsyonline.com' })).toEqual({
           ok: false,
@@ -329,7 +360,9 @@ describe.skipIf(!hasDatabase)(
 
       it('needs a system the organisation chose', async () => {
         await saveSystems(orgScope(), seedAuthority(tenant), [])
-        expect(await addInstance(orgScope(), services(), newInstance)).toEqual({
+        expect(
+          await addInstance(orgScope(), seedAuthority(tenant), services(), newInstance),
+        ).toEqual({
           ok: false,
           error: 'system_not_chosen',
         })
@@ -338,7 +371,7 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('seals the credentials for the key, stores only the envelope, names the instance and queues the check', async () => {
-        const result = await addInstance(orgScope(), services(), {
+        const result = await addInstance(orgScope(), seedAuthority(tenant), services(), {
           ...newInstance,
           name: '  barsy – Sofia ',
         })
@@ -391,7 +424,7 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('names an instance after the system and the address when no name is given', async () => {
-        const result = await addInstance(orgScope(), services(), {
+        const result = await addInstance(orgScope(), seedAuthority(tenant), services(), {
           ...newInstance,
           host: 'plovdiv.barsyonline.com',
         })
@@ -408,14 +441,14 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('refuses an address another instance of the system uses already', async () => {
-        const result = await addInstance(orgScope(), services(), newInstance)
+        const result = await addInstance(orgScope(), seedAuthority(tenant), services(), newInstance)
         expect(result).toEqual({ ok: false, error: 'host_in_use' })
         expect(await integrationRows()).toHaveLength(2)
       })
 
       it('still saves when the queue cannot be reached, and says the check was not queued', async () => {
         enqueueFails = true
-        const result = await addInstance(orgScope(), services(), {
+        const result = await addInstance(orgScope(), seedAuthority(tenant), services(), {
           ...newInstance,
           host: 'varna.barsyonline.com',
         })
@@ -432,7 +465,10 @@ describe.skipIf(!hasDatabase)(
 
       it('refuses everyone but owners and admins, and unknown, foreign or malformed instances', async () => {
         const save = (scope: IntegrationScope, integrationId: string) =>
-          saveConnection(scope, services(), { ...connection, integrationId })
+          saveConnection(scope, seedAuthority(scope.tenantId), services(), {
+            ...connection,
+            integrationId,
+          })
         expect(await save(orgScope({ canManage: false }), id)).toEqual({
           ok: false,
           error: 'not_allowed',
@@ -450,7 +486,11 @@ describe.skipIf(!hasDatabase)(
       it('checks the address, the keys and the credentials before touching anything', async () => {
         const before = await rowOfHost('club.barsyonline.com')
         const save = (input: Partial<typeof connection>, over?: Partial<IntegrationServices>) =>
-          saveConnection(orgScope(), services(over), { ...connection, integrationId: id, ...input })
+          saveConnection(orgScope(), seedAuthority(tenant), services(over), {
+            ...connection,
+            integrationId: id,
+            ...input,
+          })
         expect(await save({ host: 'ftp://x' })).toEqual({ ok: false, error: 'invalid_host' })
         expect(await save({}, { sealPublicKey: undefined })).toEqual({
           ok: false,
@@ -466,11 +506,11 @@ describe.skipIf(!hasDatabase)(
 
       it('on the same host replaces the envelope, resets the status, keeps the instance, and queues the check', async () => {
         const before = await rowOfHost('club.barsyonline.com')
-        await updateIntegration(app, tenant, id, {
+        await updateIntegration(app, seedAuthority(tenant), id, {
           status: 'error',
           statusDetail: 'Wrong user or password',
         })
-        const result = await saveConnection(orgScope(), services(), {
+        const result = await saveConnection(orgScope(), seedAuthority(tenant), services(), {
           ...connection,
           integrationId: id,
         })
@@ -488,15 +528,17 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('moves to another address when nothing depends on the old one, forgetting what was cached for it', async () => {
-        await updateIntegration(app, tenant, id, {
+        await updateIntegration(app, seedAuthority(tenant), id, {
           config: {
             default_locale: 'en_US',
             catalogue_trees: { '1': { fetched_at: '2026-10-09T10:00:00.000Z', categories: [] } },
             not_used: [3],
           },
         })
-        await updateSyncState(app, tenant, id, 1, { last_full_pull_at: '2026-10-09T10:00:00.000Z' })
-        const result = await saveConnection(orgScope(), services(), {
+        await updateSyncState(app, seedAuthority(tenant), id, 1, {
+          last_full_pull_at: '2026-10-09T10:00:00.000Z',
+        })
+        const result = await saveConnection(orgScope(), seedAuthority(tenant), services(), {
           ...connection,
           host: 'https://sofia-new.barsyonline.com',
           integrationId: id,
@@ -509,7 +551,7 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('refuses an address that another instance uses', async () => {
-        const result = await saveConnection(orgScope(), services(), {
+        const result = await saveConnection(orgScope(), seedAuthority(tenant), services(), {
           ...connection,
           host: 'https://plovdiv.barsyonline.com',
           integrationId: id,
@@ -521,7 +563,7 @@ describe.skipIf(!hasDatabase)(
       it('refuses to change the address of an instance that serves a venue (a venue’s source never changes)', async () => {
         const instance = await connectedInstance('serves.barsyonline.com')
         await giveVenue(instance, 1, venueC)
-        const result = await saveConnection(orgScope(), services(), {
+        const result = await saveConnection(orgScope(), seedAuthority(tenant), services(), {
           ...connection,
           host: 'https://serves-new.barsyonline.com',
           integrationId: instance,
@@ -531,7 +573,7 @@ describe.skipIf(!hasDatabase)(
         expect((await linkOf(instance, 1))?.venueId).toBe(venueC.id)
         // The same address with new credentials is not a change.
         expect(
-          await saveConnection(orgScope(), services(), {
+          await saveConnection(orgScope(), seedAuthority(tenant), services(), {
             ...connection,
             host: 'https://serves.barsyonline.com',
             integrationId: instance,
@@ -543,15 +585,24 @@ describe.skipIf(!hasDatabase)(
     describe('checking the connection again', () => {
       it('queues the check of this instance for managers only, and says why not when it cannot', async () => {
         const id = stored(await rowOfHost('plovdiv.barsyonline.com'))
-        expect(await checkConnection(orgScope({ canManage: false }), services(), id)).toEqual({
+        expect(
+          await checkConnection(
+            orgScope({ canManage: false }),
+            seedAuthority(tenant),
+            services(),
+            id,
+          ),
+        ).toEqual({
           ok: false,
           error: 'not_allowed',
         })
-        expect(await checkConnection(orgScope(), services(), newId('in'))).toEqual({
+        expect(
+          await checkConnection(orgScope(), seedAuthority(tenant), services(), newId('in')),
+        ).toEqual({
           ok: false,
           error: 'not_found',
         })
-        expect(await checkConnection(orgScope(), services(), id)).toEqual({
+        expect(await checkConnection(orgScope(), seedAuthority(tenant), services(), id)).toEqual({
           ok: true,
           queued: true,
         })
@@ -559,18 +610,20 @@ describe.skipIf(!hasDatabase)(
           { name: JOB_NAMES.barsyConnect, data: { tenantId: tenant, integrationId: id } },
         ])
         enqueueFails = true
-        expect(await checkConnection(orgScope(), services(), id)).toEqual({
+        expect(await checkConnection(orgScope(), seedAuthority(tenant), services(), id)).toEqual({
           ok: false,
           error: 'queue_unavailable',
         })
       })
 
       it('needs credentials first', async () => {
-        const bare = await createIntegration(app, tenant, {
+        const bare = await createIntegration(app, seedAuthority(tenant), {
           kind: 'barsy',
           host: 'bare.barsyonline.com',
         })
-        expect(await checkConnection(orgScope(), services(), bare.id)).toEqual({
+        expect(
+          await checkConnection(orgScope(), seedAuthority(tenant), services(), bare.id),
+        ).toEqual({
           ok: false,
           error: 'not_ready',
         })
@@ -584,25 +637,36 @@ describe.skipIf(!hasDatabase)(
       it('renames it, trimmed, and refuses an empty or overlong name, a stranger and a non-manager', async () => {
         const id = stored(await rowOfHost('plovdiv.barsyonline.com'))
         expect(
-          await renameInstance(orgScope(), { integrationId: id, name: ' barsy – Plovdiv ' }),
+          await renameInstance(orgScope(), seedAuthority(tenant), {
+            integrationId: id,
+            name: ' barsy – Plovdiv ',
+          }),
         ).toEqual({
           ok: true,
         })
         expect((await instanceOf(id)).name).toBe('barsy – Plovdiv')
         for (const name of ['', '   ', 'x'.repeat(81)]) {
-          expect(await renameInstance(orgScope(), { integrationId: id, name })).toEqual({
+          expect(
+            await renameInstance(orgScope(), seedAuthority(tenant), { integrationId: id, name }),
+          ).toEqual({
             ok: false,
             error: 'invalid',
           })
         }
         expect(
-          await renameInstance(orgScope({ canManage: false }), { integrationId: id, name: 'x' }),
+          await renameInstance(orgScope({ canManage: false }), seedAuthority(tenant), {
+            integrationId: id,
+            name: 'x',
+          }),
         ).toEqual({ ok: false, error: 'not_allowed' })
-        expect(await renameInstance(orgScope(), { integrationId: newId('in'), name: 'x' })).toEqual(
-          { ok: false, error: 'not_found' },
-        )
         expect(
-          await renameInstance(orgScope({ tenantId: otherTenant }), {
+          await renameInstance(orgScope(), seedAuthority(tenant), {
+            integrationId: newId('in'),
+            name: 'x',
+          }),
+        ).toEqual({ ok: false, error: 'not_found' })
+        expect(
+          await renameInstance(orgScope({ tenantId: otherTenant }), seedAuthority(otherTenant), {
             integrationId: id,
             name: 'x',
           }),
@@ -615,7 +679,9 @@ describe.skipIf(!hasDatabase)(
       it('is refused while a venue links to it, and the instance stays', async () => {
         const id = await connectedInstance('linked-remove.barsyonline.com', 'barsy – Linked')
         await giveVenue(id, 1, venueB)
-        expect(await removeInstance(orgScope(), { integrationId: id })).toEqual({
+        expect(
+          await removeInstance(orgScope(), seedAuthority(tenant), { integrationId: id }),
+        ).toEqual({
           ok: false,
           error: 'has_venues',
         })
@@ -625,22 +691,30 @@ describe.skipIf(!hasDatabase)(
 
       it('refuses everyone but owners and admins, and strangers', async () => {
         const id = stored(await rowOfHost('plovdiv.barsyonline.com'))
-        expect(await removeInstance(orgScope({ canManage: false }), { integrationId: id })).toEqual(
-          {
-            ok: false,
-            error: 'not_allowed',
-          },
-        )
-        expect(await removeInstance(orgScope(), { integrationId: newId('in') })).toEqual({
+        expect(
+          await removeInstance(orgScope({ canManage: false }), seedAuthority(tenant), {
+            integrationId: id,
+          }),
+        ).toEqual({
           ok: false,
-          error: 'not_found',
+          error: 'not_allowed',
         })
-        expect(await removeInstance(orgScope(), { integrationId: 'nope' })).toEqual({
+        expect(
+          await removeInstance(orgScope(), seedAuthority(tenant), { integrationId: newId('in') }),
+        ).toEqual({
           ok: false,
           error: 'not_found',
         })
         expect(
-          await removeInstance(orgScope({ tenantId: otherTenant }), { integrationId: id }),
+          await removeInstance(orgScope(), seedAuthority(tenant), { integrationId: 'nope' }),
+        ).toEqual({
+          ok: false,
+          error: 'not_found',
+        })
+        expect(
+          await removeInstance(orgScope({ tenantId: otherTenant }), seedAuthority(otherTenant), {
+            integrationId: id,
+          }),
         ).toEqual({ ok: false, error: 'not_found' })
         expect((await rowOfHost('plovdiv.barsyonline.com'))?.removed_at).toBeNull()
       })
@@ -648,7 +722,9 @@ describe.skipIf(!hasDatabase)(
       it('hides the instance everywhere, never erases it, and syncs nothing of it', async () => {
         const id = stored(await rowOfHost('plovdiv.barsyonline.com'))
         const before = await rowOfHost('plovdiv.barsyonline.com')
-        expect(await removeInstance(orgScope(), { integrationId: id })).toEqual({ ok: true })
+        expect(
+          await removeInstance(orgScope(), seedAuthority(tenant), { integrationId: id }),
+        ).toEqual({ ok: true })
         const after = await rowOfHost('plovdiv.barsyonline.com')
         expect(after?.removed_at).toBeInstanceOf(Date)
         // The row and its credentials are kept.
@@ -659,20 +735,28 @@ describe.skipIf(!hasDatabase)(
         expect(view.instances.map((instance) => instance.id)).not.toContain(id)
         expect(view.systems[0]?.instances).toBe(view.instances.length)
         // Nothing can be done to it any more.
-        expect(await removeInstance(orgScope(), { integrationId: id })).toEqual({
+        expect(
+          await removeInstance(orgScope(), seedAuthority(tenant), { integrationId: id }),
+        ).toEqual({
           ok: false,
           error: 'not_found',
         })
-        expect(await syncAll(orgScope(), services(), id)).toEqual({ ok: false, error: 'not_found' })
-        expect(await checkConnection(orgScope(), services(), id)).toEqual({
+        expect(await syncAll(orgScope(), seedAuthority(tenant), services(), id)).toEqual({
+          ok: false,
+          error: 'not_found',
+        })
+        expect(await checkConnection(orgScope(), seedAuthority(tenant), services(), id)).toEqual({
           ok: false,
           error: 'not_found',
         })
         expect(
-          await saveConnection(orgScope(), services(), { ...connection, integrationId: id }),
+          await saveConnection(orgScope(), seedAuthority(tenant), services(), {
+            ...connection,
+            integrationId: id,
+          }),
         ).toEqual({ ok: false, error: 'not_found' })
         expect(
-          await saveInstanceSettings(orgScope(), {
+          await saveInstanceSettings(orgScope(), seedAuthority(tenant), {
             integrationId: id,
             settings: { allergenKey: null, defaultLocale: 'en_US' },
           }),
@@ -681,7 +765,7 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('lets the same address be added again as a new instance', async () => {
-        const result = await addInstance(orgScope(), services(), {
+        const result = await addInstance(orgScope(), seedAuthority(tenant), services(), {
           ...newInstance,
           host: 'plovdiv.barsyonline.com',
           name: 'barsy – Plovdiv again',
@@ -705,7 +789,9 @@ describe.skipIf(!hasDatabase)(
             'update restro.barsy_venues set venue_id = null where integration_id = $1',
             [instance.id],
           )
-          expect(await removeInstance(orgScope(), { integrationId: instance.id })).toEqual({
+          expect(
+            await removeInstance(orgScope(), seedAuthority(tenant), { integrationId: instance.id }),
+          ).toEqual({
             ok: true,
           })
         }
@@ -729,7 +815,7 @@ describe.skipIf(!hasDatabase)(
             details: { k102: { detail_name: 'Алергени' }, k103: { detail_name: 'Грамаж' } },
           },
         ]
-        await appendSourceRecords(app, tenant, id, [
+        await appendSourceRecords(app, seedAuthority(tenant), id, [
           {
             externalType: 'article_details',
             externalId: 'tree',
@@ -770,7 +856,10 @@ describe.skipIf(!hasDatabase)(
 
       it('saves the allergen characteristic and the language, and checks both', async () => {
         const save = (settings: unknown, scope: IntegrationScope = orgScope()) =>
-          saveInstanceSettings(scope, { integrationId: id, settings })
+          saveInstanceSettings(scope, seedAuthority(scope.tenantId), {
+            integrationId: id,
+            settings,
+          })
         expect(await save({ allergenKey: 'k103', defaultLocale: 'en_US' })).toEqual({ ok: true })
         expect((await instanceOf(id)).settings).toMatchObject({
           allergenKey: 'k103',
@@ -817,6 +906,13 @@ describe.skipIf(!hasDatabase)(
         expect(view.instances).toEqual([])
         expect(view.systems[0]?.instances).toBe(0)
       })
+
+      it('refuses a proof of another organisation', async () => {
+        const theirs = seedOrganizationCan('pos.edit', otherTenant)
+        await expect(loadIntegrationsView(orgScope(), theirs, services())).rejects.toThrow(
+          'the proof is for another place',
+        )
+      })
     })
 
     describe('"Sync everything now" and "Sync this venue"', () => {
@@ -832,10 +928,16 @@ describe.skipIf(!hasDatabase)(
 
       it('is closed until a venue uses the instance, then until the system reported its menus', async () => {
         expect((await instanceOf(id)).gate).toEqual({ enabled: false, reason: 'no_till_venue' })
-        expect(await syncAll(orgScope(), services(), id)).toEqual({ ok: false, error: 'not_ready' })
+        expect(await syncAll(orgScope(), seedAuthority(tenant), services(), id)).toEqual({
+          ok: false,
+          error: 'not_ready',
+        })
         await giveVenue(id, 1, venueA, { publicCatId: null })
         expect((await instanceOf(id)).gate).toEqual({ enabled: false, reason: 'no_menu' })
-        expect(await syncAll(orgScope(), services(), id)).toEqual({ ok: false, error: 'not_ready' })
+        expect(await syncAll(orgScope(), seedAuthority(tenant), services(), id)).toEqual({
+          ok: false,
+          error: 'not_ready',
+        })
         expect(sent).toEqual([])
       })
 
@@ -847,7 +949,7 @@ describe.skipIf(!hasDatabase)(
         await giveVenue(id, 2, venueB, { treeCatId: 1091 })
         await giveVenue(id, 3, venueC, { publicCatId: null })
         expect((await instanceOf(id)).gate).toEqual({ enabled: true })
-        const result = await syncAll(orgScope(), services(), id)
+        const result = await syncAll(orgScope(), seedAuthority(tenant), services(), id)
         // C is linked but cannot be read yet: it is left out, A and B are queued.
         expect(result).toEqual({ ok: true, pulls: 2 })
         expect(
@@ -866,23 +968,32 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('refuses non-managers, strangers, a broken queue and a pull that is already waiting', async () => {
-        expect(await syncAll(orgScope({ canManage: false }), services(), id)).toEqual({
+        expect(
+          await syncAll(orgScope({ canManage: false }), seedAuthority(tenant), services(), id),
+        ).toEqual({
           ok: false,
           error: 'not_allowed',
         })
-        expect(await syncAll(orgScope({ tenantId: otherTenant }), services(), id)).toEqual({
+        expect(
+          await syncAll(
+            orgScope({ tenantId: otherTenant }),
+            seedAuthority(otherTenant),
+            services(),
+            id,
+          ),
+        ).toEqual({
           ok: false,
           error: 'not_found',
         })
         enqueueFails = true
-        expect(await syncAll(orgScope(), services(), id)).toEqual({
+        expect(await syncAll(orgScope(), seedAuthority(tenant), services(), id)).toEqual({
           ok: false,
           error: 'queue_unavailable',
         })
         enqueueFails = false
         // The queue says an identical pull is waiting for each: nothing new was queued.
         enqueueResult = null
-        expect(await syncAll(orgScope(), services(), id)).toEqual({
+        expect(await syncAll(orgScope(), seedAuthority(tenant), services(), id)).toEqual({
           ok: false,
           error: 'already_running',
         })
@@ -891,18 +1002,26 @@ describe.skipIf(!hasDatabase)(
       it('leaves a deleted venue out', async () => {
         await prepareDeletedVenue(app, tenant, venueB.id, archiveChecks)
         sent.length = 0
-        const result = await syncAll(orgScope(), services(), id)
+        const result = await syncAll(orgScope(), seedAuthority(tenant), services(), id)
         expect(result).toEqual({ ok: true, pulls: 1 })
         expect(sent.map((job) => (job.data as { venueId: string }).venueId)).toEqual([venueA.id])
         expect((await instanceOf(id)).venues.map((venue) => venue.name)).not.toContain('Venue B')
       })
 
       it('"Sync this venue" queues one pull of this venue under the same gate', async () => {
-        expect(await syncNow(venueScope(venueA, { canManage: false }), services())).toEqual({
+        expect(
+          await syncNow(
+            venueScope(venueA, { canManage: false }),
+            seedAuthority(tenant),
+            services(),
+          ),
+        ).toEqual({
           ok: false,
           error: 'not_allowed',
         })
-        expect(await syncNow(venueScope(venueA), services())).toEqual({ ok: true })
+        expect(await syncNow(venueScope(venueA), seedAuthority(tenant), services())).toEqual({
+          ok: true,
+        })
         expect(sent).toEqual([
           {
             name: JOB_NAMES.barsyFullPull,
@@ -911,37 +1030,40 @@ describe.skipIf(!hasDatabase)(
         ])
         // Venue C is linked but its menus are not known yet.
         sent.length = 0
-        expect(linked(await loadMenuSourceView(venueScope(venueC))).gate).toEqual({
+        expect(linked(await loadMenuSourceView(venueScope(venueC), seesPos(venueC))).gate).toEqual({
           enabled: false,
           reason: 'no_menu',
         })
-        expect(await syncNow(venueScope(venueC), services())).toEqual({
+        expect(await syncNow(venueScope(venueC), seedAuthority(tenant), services())).toEqual({
           ok: false,
           error: 'not_ready',
         })
         expect(sent).toEqual([])
         enqueueFails = true
-        expect(await syncNow(venueScope(venueA), services())).toEqual({
+        expect(await syncNow(venueScope(venueA), seedAuthority(tenant), services())).toEqual({
           ok: false,
           error: 'queue_unavailable',
         })
         enqueueFails = false
         enqueueResult = null
-        expect(await syncNow(venueScope(venueA), services())).toEqual({
+        expect(await syncNow(venueScope(venueA), seedAuthority(tenant), services())).toEqual({
           ok: false,
           error: 'already_running',
         })
       })
 
       it('is closed while the connection is not working', async () => {
-        await updateIntegration(app, tenant, id, { status: 'error' })
+        await updateIntegration(app, seedAuthority(tenant), id, { status: 'error' })
         expect((await instanceOf(id)).gate).toEqual({ enabled: false, reason: 'not_connected' })
-        expect(await syncAll(orgScope(), services(), id)).toEqual({ ok: false, error: 'not_ready' })
-        expect(await syncNow(venueScope(venueA), services())).toEqual({
+        expect(await syncAll(orgScope(), seedAuthority(tenant), services(), id)).toEqual({
           ok: false,
           error: 'not_ready',
         })
-        await updateIntegration(app, tenant, id, { status: 'connected' })
+        expect(await syncNow(venueScope(venueA), seedAuthority(tenant), services())).toEqual({
+          ok: false,
+          error: 'not_ready',
+        })
+        await updateIntegration(app, seedAuthority(tenant), id, { status: 'connected' })
       })
     })
 
@@ -957,7 +1079,7 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('shows the instance, the venue’s name in the system, and nothing it cannot change', async () => {
-        const card = linked(await loadMenuSourceView(venueScope(venueA)))
+        const card = linked(await loadMenuSourceView(venueScope(venueA), seesPos(venueA)))
         expect(card).toMatchObject({
           canManage: true,
           timeZone: 'Europe/Sofia',
@@ -990,9 +1112,11 @@ describe.skipIf(!hasDatabase)(
 
       it('saves the price for this venue only, through the connector, and checks it', async () => {
         const save = (settings: unknown, scope: VenueScope = venueScope(venueA)) =>
-          saveVenueSource(scope, { settings })
+          saveVenueSource(scope, seedAuthority(scope.tenantId), { settings })
         expect(await save({ priceSource: 'current_price' })).toEqual({ ok: true })
-        expect(linked(await loadMenuSourceView(venueScope(venueA))).connector).toEqual({
+        expect(
+          linked(await loadMenuSourceView(venueScope(venueA), seesPos(venueA))).connector,
+        ).toEqual({
           kind: 'barsy',
           priceSource: 'current_price',
         })
@@ -1010,7 +1134,9 @@ describe.skipIf(!hasDatabase)(
         })
         // The price is the venue's own: another venue of the same instance is untouched.
         await giveVenue(id, 8, venueC)
-        expect(linked(await loadMenuSourceView(venueScope(venueC))).connector).toEqual({
+        expect(
+          linked(await loadMenuSourceView(venueScope(venueC), seesPos(venueC))).connector,
+        ).toEqual({
           kind: 'barsy',
           priceSource: 'actual_price',
         })
@@ -1018,47 +1144,69 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('uses the instance’s old default price for a venue that never saved its own', async () => {
-        await updateIntegration(app, tenant, id, { config: { price_source: 'current_price' } })
-        expect(linked(await loadMenuSourceView(venueScope(venueC))).connector).toMatchObject({
+        await updateIntegration(app, seedAuthority(tenant), id, {
+          config: { price_source: 'current_price' },
+        })
+        expect(
+          linked(await loadMenuSourceView(venueScope(venueC), seesPos(venueC))).connector,
+        ).toMatchObject({
           priceSource: 'current_price',
         })
-        await updateIntegration(app, tenant, id, { config: { price_source: null } })
+        await updateIntegration(app, seedAuthority(tenant), id, { config: { price_source: null } })
       })
 
       it('shows when it last synced, from the venue’s own sync state', async () => {
-        await updateSyncState(app, tenant, id, 7, {
+        await updateSyncState(app, seedAuthority(tenant), id, 7, {
           last_full_pull_at: '2026-10-09T09:00:00.000Z',
           last_incremental_at: '2026-10-09T09:30:00.000Z',
         })
-        expect(linked(await loadMenuSourceView(venueScope(venueA))).lastSyncedAt).toBe(
-          '2026-10-09T09:30:00.000Z',
-        )
-        expect(linked(await loadMenuSourceView(venueScope(venueC))).lastSyncedAt).toBeNull()
+        expect(
+          linked(await loadMenuSourceView(venueScope(venueA), seesPos(venueA))).lastSyncedAt,
+        ).toBe('2026-10-09T09:30:00.000Z')
+        expect(
+          linked(await loadMenuSourceView(venueScope(venueC), seesPos(venueC))).lastSyncedAt,
+        ).toBeNull()
+      })
+
+      it('refuses a proof of another venue, or of another organisation', async () => {
+        for (const proof of [seesPos(venueB), seesPos(venueA, otherTenant)]) {
+          await expect(loadMenuSourceView(venueScope(venueA), proof)).rejects.toThrow(
+            'the proof is for another place',
+          )
+        }
       })
 
       it('keeps another organisation’s venue and a hand-made venue out', async () => {
         expect(
-          await loadMenuSourceView({
-            pool: app,
-            tenantId: otherTenant,
-            venue: foreignVenue,
-            canManage: true,
-          }),
+          await loadMenuSourceView(
+            {
+              pool: app,
+              tenantId: otherTenant,
+              venue: foreignVenue,
+              canManage: true,
+            },
+            seesPos(foreignVenue, otherTenant),
+          ),
         ).toEqual({ state: 'none' })
         // This organisation's person asking about a venue that belongs to nobody they can see.
-        expect(await loadMenuSourceView({ ...venueScope(foreignVenue), canManage: true })).toEqual({
+        expect(
+          await loadMenuSourceView(
+            { ...venueScope(foreignVenue), canManage: true },
+            seesPos(foreignVenue),
+          ),
+        ).toEqual({
           state: 'none',
         })
       })
 
       it('gives a venue its own history, with its runs only, newest first', async () => {
         const run = async (venue: { id: string } | null, kind = 'barsy_full_pull') => {
-          const started = await startJobRun(app, tenant, {
+          const started = await startJobRun(app, seedAuthority(tenant), {
             kind,
             integrationId: id,
             ...(venue ? { venueId: venue.id } : {}),
           })
-          await finishJobRun(app, tenant, started.id, {
+          await finishJobRun(app, seedAuthority(tenant), started.id, {
             status: 'completed',
             counters: { created: 3 },
             ...(venue ? { venueId: venue.id } : {}),
@@ -1068,26 +1216,29 @@ describe.skipIf(!hasDatabase)(
         await run(venueA, 'barsy_incremental')
         await run(venueA)
         await run(null, 'barsy_connect')
-        const photo = await startJobRun(app, tenant, {
+        const photo = await startJobRun(app, seedAuthority(tenant), {
           kind: 'asset_fetch',
           integrationId: id,
           venueId: venueA.id,
         })
-        await finishJobRun(app, tenant, photo.id, { status: 'completed', venueId: venueA.id })
+        await finishJobRun(app, seedAuthority(tenant), photo.id, {
+          status: 'completed',
+          venueId: venueA.id,
+        })
 
-        const card = linked(await loadMenuSourceView(venueScope(venueA)))
+        const card = linked(await loadMenuSourceView(venueScope(venueA), seesPos(venueA)))
         expect(card.runs.map((r) => r.kind)).toEqual(['barsy_full_pull', 'barsy_incremental'])
         expect(card.runs.every((r) => r.venue?.id === venueA.id)).toBe(true)
         expect(JSON.stringify(card.runs)).not.toContain('nd_')
       })
 
       it('shows the held sync of this venue only', async () => {
-        const held = await startJobRun(app, tenant, {
+        const held = await startJobRun(app, seedAuthority(tenant), {
           kind: 'barsy_full_pull',
           integrationId: id,
           venueId: venueA.id,
         })
-        await finishJobRun(app, tenant, held.id, {
+        await finishJobRun(app, seedAuthority(tenant), held.id, {
           status: 'completed',
           venueId: venueA.id,
           counters: { articles_seen: 4, failed_pages: 0 },
@@ -1095,12 +1246,16 @@ describe.skipIf(!hasDatabase)(
           absenceHeld: { reason: 'too_many_missing', wouldHide: 61, active: 65 },
           summary: 'deletion check skipped',
         })
-        expect(linked(await loadMenuSourceView(venueScope(venueA))).heldSync).toMatchObject({
+        expect(
+          linked(await loadMenuSourceView(venueScope(venueA), seesPos(venueA))).heldSync,
+        ).toMatchObject({
           reason: 'too_many_missing',
           wouldHide: 61,
           active: 65,
         })
-        expect(linked(await loadMenuSourceView(venueScope(venueC))).heldSync).toBeNull()
+        expect(
+          linked(await loadMenuSourceView(venueScope(venueC), seesPos(venueC))).heldSync,
+        ).toBeNull()
         // The screen names the venue the warning concerns.
         const warnings = (await instanceOf(id)).heldSyncs
         expect(warnings).toHaveLength(1)
@@ -1122,17 +1277,26 @@ describe.skipIf(!hasDatabase)(
       it('lists the latest runs of the instance, newest first, without photo downloads', async () => {
         // 25 photo downloads, then a connection check, then a pull with refusals.
         for (let i = 0; i < 25; i += 1) {
-          const photo = await startJobRun(app, tenant, { kind: 'asset_fetch', integrationId: id })
-          await finishJobRun(app, tenant, photo.id, { status: 'completed' })
+          const photo = await startJobRun(app, seedAuthority(tenant), {
+            kind: 'asset_fetch',
+            integrationId: id,
+          })
+          await finishJobRun(app, seedAuthority(tenant), photo.id, { status: 'completed' })
         }
-        const check = await startJobRun(app, tenant, { kind: 'barsy_connect', integrationId: id })
-        await finishJobRun(app, tenant, check.id, { status: 'completed', counters: { venues: 2 } })
-        const pull = await startJobRun(app, tenant, {
+        const check = await startJobRun(app, seedAuthority(tenant), {
+          kind: 'barsy_connect',
+          integrationId: id,
+        })
+        await finishJobRun(app, seedAuthority(tenant), check.id, {
+          status: 'completed',
+          counters: { venues: 2 },
+        })
+        const pull = await startJobRun(app, seedAuthority(tenant), {
           kind: 'barsy_full_pull',
           integrationId: id,
           venueId: venueA.id,
         })
-        await finishJobRun(app, tenant, pull.id, {
+        await finishJobRun(app, seedAuthority(tenant), pull.id, {
           status: 'completed',
           counters: { articles_seen: 58, created: 58, failed_pages: 1 },
           summary: 'deletion check skipped: 1 of 3 pages failed',
@@ -1147,7 +1311,7 @@ describe.skipIf(!hasDatabase)(
             },
           ],
         })
-        const legacy = await startJobRun(app, tenant, {
+        const legacy = await startJobRun(app, seedAuthority(tenant), {
           kind: 'barsy_incremental',
           integrationId: id,
         })
@@ -1187,11 +1351,11 @@ describe.skipIf(!hasDatabase)(
 
       it('shows only the latest twenty', async () => {
         for (let i = 0; i < 25; i += 1) {
-          const run = await startJobRun(app, tenant, {
+          const run = await startJobRun(app, seedAuthority(tenant), {
             kind: 'barsy_incremental',
             integrationId: id,
           })
-          await finishJobRun(app, tenant, run.id, { status: 'completed' })
+          await finishJobRun(app, seedAuthority(tenant), run.id, { status: 'completed' })
         }
         expect((await instanceOf(id)).runs).toHaveLength(HISTORY_LENGTH)
       })
@@ -1213,20 +1377,44 @@ describe.skipIf(!hasDatabase)(
         const id = stored(await rowOfHost('read.barsyonline.com'))
         const here = { ...connection, host: 'https://read.barsyonline.com', integrationId: id }
         const results = [
-          await saveConnection(orgScope({ canManage: false }), services(), here),
-          await saveConnection(orgScope(), services(), { ...here, host: 'ftp://x' }),
-          await saveConnection(orgScope(), services({ sealPublicKey: 'bad' }), here),
-          await saveConnection(orgScope(), services(), { ...here, user: '' }),
-          await saveConnection(orgScope(), services(), here),
-          await addInstance(orgScope({ canManage: false }), services(), newInstance),
-          await addInstance(orgScope(), services(), { ...newInstance, host: 'ftp://x' }),
-          await addInstance(orgScope(), services(), {
+          await saveConnection(
+            orgScope({ canManage: false }),
+            seedAuthority(tenant),
+            services(),
+            here,
+          ),
+          await saveConnection(orgScope(), seedAuthority(tenant), services(), {
+            ...here,
+            host: 'ftp://x',
+          }),
+          await saveConnection(
+            orgScope(),
+            seedAuthority(tenant),
+            services({ sealPublicKey: 'bad' }),
+            here,
+          ),
+          await saveConnection(orgScope(), seedAuthority(tenant), services(), {
+            ...here,
+            user: '',
+          }),
+          await saveConnection(orgScope(), seedAuthority(tenant), services(), here),
+          await addInstance(
+            orgScope({ canManage: false }),
+            seedAuthority(tenant),
+            services(),
+            newInstance,
+          ),
+          await addInstance(orgScope(), seedAuthority(tenant), services(), {
+            ...newInstance,
+            host: 'ftp://x',
+          }),
+          await addInstance(orgScope(), seedAuthority(tenant), services(), {
             ...newInstance,
             host: 'secret.barsyonline.com',
           }),
         ]
         enqueueFails = true
-        results.push(await saveConnection(orgScope(), services(), here))
+        results.push(await saveConnection(orgScope(), seedAuthority(tenant), services(), here))
         expect(JSON.stringify(results)).not.toContain(PASSWORD)
         expect(logged.join('\n')).not.toContain(PASSWORD)
         expect(logged.join('\n')).not.toContain(API_USER)
@@ -1312,30 +1500,37 @@ describe.skipIf(!hasDatabase)(
       })
 
       it('a pull of one venue keeps its own button shut, not another venue’s', async () => {
-        const real = services({ enqueue: (name, data) => enqueueJob(name, data, boss) })
+        const real = services({
+          enqueueIn: (queue, name, data) => enqueueJobIn(queue, name, data, boss),
+        })
         // Venue A and venue C use this instance, both with their menus known.
         await giveVenue(id, 1, venueA)
         await giveVenue(id, 2, venueC)
-        expect(linked(await loadMenuSourceView(venueScope(venueA))).gate).toEqual({ enabled: true })
+        expect(linked(await loadMenuSourceView(venueScope(venueA), seesPos(venueA))).gate).toEqual({
+          enabled: true,
+        })
 
-        expect(await syncNow(venueScope(venueA), real)).toEqual({ ok: true })
-        const cardA = linked(await loadMenuSourceView(venueScope(venueA)))
+        expect(await syncNow(venueScope(venueA), seedAuthority(tenant), real)).toEqual({ ok: true })
+        const cardA = linked(await loadMenuSourceView(venueScope(venueA), seesPos(venueA)))
         expect(cardA.activeJob).toBe('pull')
         expect(cardA.gate).toEqual({ enabled: false, reason: 'busy' })
         // A second press for A is refused by the gate before it reaches the queue.
-        expect(await syncNow(venueScope(venueA), real)).toEqual({
+        expect(await syncNow(venueScope(venueA), seedAuthority(tenant), real)).toEqual({
           ok: false,
           error: 'already_running',
         })
         // Venue C is not held up by A's pull ...
-        const cardC = linked(await loadMenuSourceView(venueScope(venueC)))
+        const cardC = linked(await loadMenuSourceView(venueScope(venueC), seesPos(venueC)))
         expect(cardC.activeJob).toBeNull()
         expect(cardC.gate).toEqual({ enabled: true })
         // ... but the instance shows that something is running, and "Sync everything now" waits for it.
         const shown = await instanceOf(id)
         expect(shown.activeJob).toBe('pull')
         expect(shown.gate).toEqual({ enabled: false, reason: 'busy' })
-        expect(await syncAll(orgScope(), real, id)).toEqual({ ok: false, error: 'already_running' })
+        expect(await syncAll(orgScope(), seedAuthority(tenant), real, id)).toEqual({
+          ok: false,
+          error: 'already_running',
+        })
 
         const rows = await owner.query(
           `select name, state, data ->> 'venueId' as venue from pgboss.job
@@ -1347,7 +1542,7 @@ describe.skipIf(!hasDatabase)(
         ])
 
         // Now venue C's press queues its own, and A's is still the one waiting.
-        expect(await syncNow(venueScope(venueC), real)).toEqual({ ok: true })
+        expect(await syncNow(venueScope(venueC), seedAuthority(tenant), real)).toEqual({ ok: true })
         const both = await owner.query(
           `select data ->> 'venueId' as venue from pgboss.job
          where data ->> 'integrationId' = $1 and state <> 'cancelled' order by venue`,

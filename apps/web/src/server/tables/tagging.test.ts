@@ -130,12 +130,16 @@ describe.skipIf(!hasDatabase)(
         name: 'Tagging venue',
         slug: testSlug('tagging'),
       })
-      integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 'tg.test' })).id
-      await upsertBarsyVenues(app, tenant, integrationId, [{ bid: 7, name: 'Barsy seven' }])
-      await mapBarsyVenue(app, tenant, integrationId, 7, venue.id)
+      integrationId = (
+        await createIntegration(app, seedAuthority(tenant), { kind: 'barsy', host: 'tg.test' })
+      ).id
+      await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [
+        { bid: 7, name: 'Barsy seven' },
+      ])
+      await mapBarsyVenue(app, seedAuthority(tenant), integrationId, 7, venue.id)
       await upsertPlaces(
         app,
-        tenant,
+        seedAuthority(tenant),
         integrationId,
         7,
         ['1', '2', '3', '4', '5', '6'].map((place) => ({
@@ -299,7 +303,7 @@ describe.skipIf(!hasDatabase)(
       }))
       await upsertPlaces(
         app,
-        tenant,
+        seedAuthority(tenant),
         integrationId,
         7,
         [...listed, { placeId: '7', placeNum: '7', salonName: 'Garden', isPublic: true }],

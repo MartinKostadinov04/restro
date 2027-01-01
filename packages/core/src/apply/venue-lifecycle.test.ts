@@ -120,7 +120,9 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     app = createPool(appDatabaseUrl(), { applicationName: 'restro-core-cf18-tests' })
     await prepareTenant(app, { tenantId: tenant, name: 'CF-18 club' })
     await prepareTenant(app, { tenantId: otherTenant, name: 'Another club' })
-    integrationId = (await createIntegration(app, tenant, { kind: 'barsy', host: 'cf18.test' })).id
+    integrationId = (
+      await createIntegration(app, seedAuthority(tenant), { kind: 'barsy', host: 'cf18.test' })
+    ).id
     otherTenantVenue = (
       await prepareVenue(app, otherTenant, { name: 'Other venue', slug: testSlug('other') })
     ).id
@@ -144,8 +146,12 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
   /** A till venue of its own, linked to `venueId`. */
   async function linkTill(venueId: string) {
     bid += 1
-    await upsertBarsyVenues(app, tenant, integrationId, [{ bid, name: `Till ${bid}` }])
-    expect(await mapBarsyVenue(app, tenant, integrationId, bid, venueId)).toMatchObject({
+    await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [
+      { bid, name: `Till ${bid}` },
+    ])
+    expect(
+      await mapBarsyVenue(app, seedAuthority(tenant), integrationId, bid, venueId),
+    ).toMatchObject({
       ok: true,
     })
     return bid
@@ -247,9 +253,16 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     it('archives the venue, releases its till link, reports its table codes and erases nothing', async () => {
       const { venueId, menuId, publicId, slug } = await liveVenue('To delete')
       const till = await linkTill(venueId)
-      await upsertPlaces(app, tenant, integrationId, till, [place('p1', '1'), place('p2', '2')], {
-        pagesOk: [true],
-      })
+      await upsertPlaces(
+        app,
+        seedAuthority(tenant),
+        integrationId,
+        till,
+        [place('p1', '1'), place('p2', '2')],
+        {
+          pagesOk: [true],
+        },
+      )
       const tables = await listVenueTables(app, seedCan('tables.see', tenant, venueId))
       const codes: string[] = []
       for (const table of tables) {
@@ -361,14 +374,18 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       const till = await linkTill(first.venueId)
       await archiveVenue(app, seedAuthority(tenant), first.venueId, NO_OPEN_PAYMENTS)
       const second = await liveVenue('Second owner')
-      expect(await mapBarsyVenue(app, tenant, integrationId, till, second.venueId)).toMatchObject({
+      expect(
+        await mapBarsyVenue(app, seedAuthority(tenant), integrationId, till, second.venueId),
+      ).toMatchObject({
         ok: true,
       })
       expect((await linkOf(till))?.venueId).toBe(second.venueId)
       // The deleted venue cannot take it back.
       const third = await liveVenue('Third')
       await archiveVenue(app, seedAuthority(tenant), third.venueId, NO_OPEN_PAYMENTS)
-      expect(await mapBarsyVenue(app, tenant, integrationId, till, third.venueId)).toEqual({
+      expect(
+        await mapBarsyVenue(app, seedAuthority(tenant), integrationId, till, third.venueId),
+      ).toEqual({
         ok: false,
         error: 'venue_archived',
       })
@@ -389,7 +406,9 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     it('brings the venue back with its till linked again, the same address and table codes', async () => {
       const { venueId, publicId, slug } = await liveVenue('Back again')
       const till = await linkTill(venueId)
-      await upsertPlaces(app, tenant, integrationId, till, [place('r1', '1')], { pagesOk: [true] })
+      await upsertPlaces(app, seedAuthority(tenant), integrationId, till, [place('r1', '1')], {
+        pagesOk: [true],
+      })
       const [table] = await listVenueTables(app, seedCan('tables.see', tenant, venueId))
       const issued = await issueTableToken(app, seedAuthority(tenant), table?.id ?? '', publicKey)
       if (!issued.ok) throw new Error(issued.reason)
@@ -427,7 +446,9 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       const till = await linkTill(venueId)
       await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
       const holder = await liveVenue('Holder of the till')
-      expect(await mapBarsyVenue(app, tenant, integrationId, till, holder.venueId)).toMatchObject({
+      expect(
+        await mapBarsyVenue(app, seedAuthority(tenant), integrationId, till, holder.venueId),
+      ).toMatchObject({
         ok: true,
       })
 
@@ -462,15 +483,22 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it('comes back without a link when the instance of its till venue was removed (D81)', async () => {
       const removed = (
-        await createIntegration(app, tenant, { kind: 'barsy', host: 'cf18-removed.test' })
+        await createIntegration(app, seedAuthority(tenant), {
+          kind: 'barsy',
+          host: 'cf18-removed.test',
+        })
       ).id
       bid += 1
       const till = bid
-      await upsertBarsyVenues(app, tenant, removed, [{ bid: till, name: `Till ${till}` }])
+      await upsertBarsyVenues(app, seedAuthority(tenant), removed, [
+        { bid: till, name: `Till ${till}` },
+      ])
       const { venueId } = await liveVenue('Instance gone')
-      expect(await mapBarsyVenue(app, tenant, removed, till, venueId)).toMatchObject({ ok: true })
+      expect(await mapBarsyVenue(app, seedAuthority(tenant), removed, till, venueId)).toMatchObject(
+        { ok: true },
+      )
       await archiveVenue(app, seedAuthority(tenant), venueId, NO_OPEN_PAYMENTS)
-      expect(await removeIntegration(app, tenant, removed)).toEqual({ ok: true })
+      expect(await removeIntegration(app, seedAuthority(tenant), removed)).toEqual({ ok: true })
 
       expect(await restoreVenue(app, seedAuthority(tenant), venueId)).toEqual({
         venueId,
@@ -518,9 +546,16 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     it('marks the venue unpublished, reports its table codes, and is idempotent', async () => {
       const { venueId } = await liveVenue('Off the phones')
       const till = await linkTill(venueId)
-      await upsertPlaces(app, tenant, integrationId, till, [place('u1', '1'), place('u2', '2')], {
-        pagesOk: [true],
-      })
+      await upsertPlaces(
+        app,
+        seedAuthority(tenant),
+        integrationId,
+        till,
+        [place('u1', '1'), place('u2', '2')],
+        {
+          pagesOk: [true],
+        },
+      )
       const tokens: string[] = []
       for (const table of await listVenueTables(app, seedCan('tables.see', tenant, venueId))) {
         const issued = await issueTableToken(app, seedAuthority(tenant), table.id, publicKey)
@@ -799,8 +834,10 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         'mapBarsyVenue',
         async (venueId) => {
           bid += 1
-          await upsertBarsyVenues(app, tenant, integrationId, [{ bid, name: `Free ${bid}` }])
-          return applyEntry.mapBarsyVenue(app, tenant, integrationId, bid, venueId)
+          await upsertBarsyVenues(app, seedAuthority(tenant), integrationId, [
+            { bid, name: `Free ${bid}` },
+          ])
+          return applyEntry.mapBarsyVenue(app, seedAuthority(tenant), integrationId, bid, venueId)
         },
         'venue_archived',
         'venue_missing',
@@ -821,7 +858,9 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     it('refuses the edits of a table whose venue was deleted while its link was still there', async () => {
       const { venueId } = await liveVenue('Tables guarded')
       const till = await linkTill(venueId)
-      await upsertPlaces(app, tenant, integrationId, till, [place('g1', '1')], { pagesOk: [true] })
+      await upsertPlaces(app, seedAuthority(tenant), integrationId, till, [place('g1', '1')], {
+        pagesOk: [true],
+      })
       const [table] = await listVenueTables(app, seedCan('tables.see', tenant, venueId))
       const tableId = table?.id ?? ''
       const issued = await issueTableToken(app, seedAuthority(tenant), tableId, publicKey)

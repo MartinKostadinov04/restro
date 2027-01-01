@@ -14,7 +14,7 @@ import {
   listMenusForPublishing,
   loadCurrentSnapshot,
   loadDraftStamp,
-  organizationAddress,
+  organizationAddressIn,
   type PublishStateProof,
   placeOfPublishing,
 } from '@restro/core/apply'
@@ -273,14 +273,15 @@ export const venuePublishState = cache(
 
 /**
  * The venue's guest address `/m/<organisation>/<venue>` (D84), or null when the organisation has
- * no address name (the address cannot be made).
+ * no address name (the address cannot be made). It takes no proof: it is what the venue's printed
+ * codes say, and the frame of every screen shows it, to a tablet and to somebody with one screen too.
  */
 export async function guestPathOf(
   pool: DbPool,
   tenantId: string,
   venueSlug: string,
 ): Promise<string | null> {
-  const organization = await organizationAddress(pool, tenantId)
+  const organization = await withTenant(pool, tenantId, (tx) => organizationAddressIn(tx, tenantId))
   if (organization === null) return null
   try {
     return guestMenuPath({ organization: organization.slug, venue: venueSlug })

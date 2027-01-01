@@ -181,19 +181,24 @@ async function main(): Promise<void> {
     'Pay Club',
     organizationSlug,
   ])
-  const integrationId = (await createIntegration(pool, tenantId, { kind: 'sim', host }))
-    .id as IntegrationId
+  const integrationId = (
+    await createIntegration(pool, seedAuthority(tenantId), { kind: 'sim', host })
+  ).id as IntegrationId
   // The connector declares what the scenario's switches allow; the floor reading records it.
   if (PAY_FIRST || SHARE) {
-    await updateIntegration(pool, tenantId, integrationId, { config: { sim_scenario: SCENARIO } })
+    await updateIntegration(pool, seedAuthority(tenantId), integrationId, {
+      config: { sim_scenario: SCENARIO },
+    })
   }
   const venue = await prepareVenue(pool, tenantId, {
     name: 'Pay Bar',
     slug: `pay-bar-${tenantId.slice(3, 13).toLowerCase()}`,
   })
   const venueId = venue.id as VenueId
-  await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Demo Bar' }])
-  const mapped = await mapBarsyVenue(pool, tenantId, integrationId, 1, venueId)
+  await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
+    { bid: 1, name: 'Demo Bar' },
+  ])
+  const mapped = await mapBarsyVenue(pool, seedAuthority(tenantId), integrationId, 1, venueId)
   if (!mapped.ok) throw new Error('the venue could not be mapped to the simulated POS')
   await setFloorSource(pool, seedAuthority(tenantId), {
     venueId,
@@ -438,7 +443,7 @@ async function publishPayFirstMenu(
   const { tenantId, venueId, integrationId } = target
   const menu = await prepareMenu(pool, tenantId, venueId)
   const article = PAY_FIRST_ARTICLE
-  const [record] = await appendSourceRecords(pool, tenantId, integrationId, [
+  const [record] = await appendSourceRecords(pool, seedAuthority(tenantId), integrationId, [
     {
       externalType: 'article',
       externalId: article.id,

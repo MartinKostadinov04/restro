@@ -51,12 +51,18 @@ export async function seedDemoTill(
 
   // The instance: the seed's made-up barsy installation (the one Demo Club Sofia's menu cites, so
   // a re-run or the demo menu finds it). No credentials and never connected: nothing syncs it.
-  const integration = await createIntegration(pool, tenantId, {
+  const integration = await createIntegration(pool, seedAuthority(tenantId), {
     kind: 'barsy',
     host: DEMO_BARSY_HOST,
   })
-  await upsertBarsyVenues(pool, tenantId, integration.id, [...DEMO_TILL_VENUES])
-  const mapped = await mapBarsyVenue(pool, tenantId, integration.id, DEMO_TILL_BID, venueId)
+  await upsertBarsyVenues(pool, seedAuthority(tenantId), integration.id, [...DEMO_TILL_VENUES])
+  const mapped = await mapBarsyVenue(
+    pool,
+    seedAuthority(tenantId),
+    integration.id,
+    DEMO_TILL_BID,
+    venueId,
+  )
   if (!mapped.ok) {
     throw new Error(`Demo Lounge could not be linked to its till venue: ${mapped.error}`)
   }
@@ -65,7 +71,7 @@ export async function seedDemoTill(
   const categoryRecords = new Map<string, string>()
   const articleRecords = new Map<string, string>()
   for (const record of demoSourceRecords(DEMO_TILL_CATALOGUE)) {
-    const [stored] = await appendSourceRecords(pool, tenantId, integration.id, [
+    const [stored] = await appendSourceRecords(pool, seedAuthority(tenantId), integration.id, [
       {
         externalType: record.externalType,
         externalId: record.externalId,

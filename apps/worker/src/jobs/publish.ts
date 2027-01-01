@@ -383,7 +383,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
         }
         await trackedRun(
           { pool: context.pool, log: context.log, now: context.now },
-          { tenantId, kind: 'publish_menu' },
+          { tenantId, kind: 'publish_menu', reason: 'publish' },
           async (run) => {
             let result: Awaited<ReturnType<typeof publishMenu>>
             try {
@@ -486,7 +486,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
         const payload = parsePayload(PublishScopeJobSchema, job, JOB_NAMES.publishFiles)
         await trackedRun(
           { pool: context.pool, log: context.log, now: context.now },
-          { tenantId: payload.tenantId, kind: 'publish_files' },
+          { tenantId: payload.tenantId, kind: 'publish_files', reason: 'publish' },
           async (): Promise<RunReport> => {
             const result = await writePublishFiles(filesDeps(context), payload)
             await refreshOrganizationIndex(context, payload.tenantId)

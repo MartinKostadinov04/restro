@@ -20,6 +20,7 @@
 // Everything goes in through core's writers as the app role; the only owner SQL is the clean slate
 // (the app role cannot delete). Like `db:seed:dev` it refuses to run unless NODE_ENV is
 // development and the database is on this machine.
+
 import { JOB_NAMES, newId } from '@restro/core'
 import {
   appendSourceRecords,
@@ -30,6 +31,7 @@ import {
   upsertBarsyVenues,
 } from '@restro/core/apply'
 import { prepareVenue } from '@restro/core/prepare-venue'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, barsyVenues, integrations, venues, withTenant } from '@restro/db'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import pg from 'pg'
@@ -227,13 +229,13 @@ async function worker(): Promise<void> {
   if (!integrationId)
     throw new Error('Save the credentials in the tab first: there is no integration.')
   const pool = getPool()
-  await updateIntegration(pool, tenantId, integrationId, {
+  await updateIntegration(pool, seedAuthority(tenantId), integrationId, {
     status: 'connected',
     statusDetail: null,
     lastCheckedAt: new Date(),
   })
   // The venue list, with the menu roots the till designates for each venue (D88).
-  await upsertBarsyVenues(pool, tenantId, integrationId, [
+  await upsertBarsyVenues(pool, seedAuthority(tenantId), integrationId, [
     { bid: 1, name: 'Main bar', publicCatId: 1171, treeCatId: 1091 },
     { bid: 2, name: 'Roof terrace', publicCatId: 1172 },
     { bid: 3, name: 'Shop' },
@@ -248,7 +250,7 @@ async function worker(): Promise<void> {
       },
     },
   ]
-  await appendSourceRecords(pool, tenantId, integrationId, [
+  await appendSourceRecords(pool, seedAuthority(tenantId), integrationId, [
     {
       externalType: 'article_details',
       externalId: 'tree',
@@ -257,8 +259,11 @@ async function worker(): Promise<void> {
       payload: details,
     },
   ])
-  const check = await startJobRun(pool, tenantId, { kind: 'barsy_connect', integrationId })
-  await finishJobRun(pool, tenantId, check.id, {
+  const check = await startJobRun(pool, seedAuthority(tenantId), {
+    kind: 'barsy_connect',
+    integrationId,
+  })
+  await finishJobRun(pool, seedAuthority(tenantId), check.id, {
     status: 'completed',
     counters: { venues: 3, languages: 2, currencies: 1 },
   })
@@ -270,7 +275,7 @@ async function link(): Promise<void> {
   const { tenantId, venueId, integrationId } = await target()
   if (!integrationId)
     throw new Error('Save the credentials in the tab first: there is no integration.')
-  const mapped = await mapBarsyVenue(getPool(), tenantId, integrationId, 1, venueId)
+  const mapped = await mapBarsyVenue(getPool(), seedAuthority(tenantId), integrationId, 1, venueId)
   if (!mapped.ok) throw new Error(`could not link the venue: ${mapped.error}`)
 }
 
@@ -288,12 +293,12 @@ async function history(): Promise<void> {
       .where(and(eq(barsyVenues.integrationId, integrationId), eq(barsyVenues.bid, 1))),
   )
   const venueId = link?.venueId ?? undefined
-  const pull = await startJobRun(pool, tenantId, {
+  const pull = await startJobRun(pool, seedAuthority(tenantId), {
     kind: 'barsy_full_pull',
     integrationId,
     ...(venueId ? { venueId } : {}),
   })
-  await finishJobRun(pool, tenantId, pull.id, {
+  await finishJobRun(pool, seedAuthority(tenantId), pull.id, {
     status: 'completed',
     ...(venueId ? { venueId } : {}),
     counters: {

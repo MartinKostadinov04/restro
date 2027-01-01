@@ -214,17 +214,25 @@ async function seed(): Promise<void> {
   )
   if (applied.rejected.length > 0) throw new Error('the lifecycle e2e fixtures were refused')
 
-  const integration = await createIntegration(pool, organizationId, {
+  const integration = await createIntegration(pool, seedAuthority(organizationId), {
     kind: 'barsy',
     host: 'lifecycle.barsyonline.com',
   })
   const bid = 5001
-  await upsertBarsyVenues(pool, organizationId, integration.id, [{ bid, name: 'Lifecycle till' }])
-  const linked = await mapBarsyVenue(pool, organizationId, integration.id, bid, bar.id)
+  await upsertBarsyVenues(pool, seedAuthority(organizationId), integration.id, [
+    { bid, name: 'Lifecycle till' },
+  ])
+  const linked = await mapBarsyVenue(
+    pool,
+    seedAuthority(organizationId),
+    integration.id,
+    bid,
+    bar.id,
+  )
   if (!linked.ok) throw new Error('the till venue could not be linked')
   await upsertPlaces(
     pool,
-    organizationId,
+    seedAuthority(organizationId),
     integration.id,
     bid,
     [{ placeId: 'lifecycle-table', placeNum: TABLE_LABEL, salonName: 'Hall', isPublic: true }],
