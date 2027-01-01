@@ -511,8 +511,8 @@ describe.skipIf(!hasDatabase)('attributes against Postgres (as the restro_app ro
     )
     await owner.query(
       `insert into restro.source_links (tenant_id, node_id, integration_id, external_type, external_id)
-       values ($1, $2, $3, 'article', '2019')`,
-      [tenant, wine, integration],
+       values ($1, $2, $3, 'category', '2019')`,
+      [tenant, section, integration],
     )
     await write([
       manual(wine, vintage, { bg_BG: '2019' }),

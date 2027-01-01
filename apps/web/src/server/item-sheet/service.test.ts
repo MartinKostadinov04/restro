@@ -1522,6 +1522,40 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         expect((await sheet(handMade)).attributes.map((one) => one.key)).not.toContain(key)
       }
     })
+
+    it('each venue’s history of an item they share has its own attributes, by their names', async () => {
+      const second = (await prepareVenue(app, tenant, { name: 'Three', slug: testSlug('three') }))
+        .id
+      const ours = await attribute({ bg_BG: 'Бележка' }, { guestsSee: false })
+      const theirs = await attribute({ bg_BG: 'Бележка' }, { guestsSee: false, at: second })
+      const written: [string, string, string][] = [
+        [venueId, ours, 'Наша бележка'],
+        [second, theirs, 'Бележка на другия обект'],
+      ]
+      for (const [at, fieldKey, value] of written) {
+        const set = { op: 'setField', layer: 'manual', scope: 'master', value: { bg_BG: value } }
+        const result = await apply(
+          app,
+          tenant,
+          changeSet('manual', [{ ...set, node: { id: handMade }, fieldKey }]),
+          seedAuthority(tenant, 'edit', { venueId: at as typeof venueId & `vn_${string}` }),
+        )
+        expect(result.rejected).toEqual([])
+      }
+      const historyAt = async (at: string) =>
+        (await loadHistory(scopeOf(handMade, { venueId: at }), services)).entries
+      for (const [at, fieldKey, value] of written) {
+        const entries = await historyAt(at)
+        expect(entries[0]).toMatchObject({
+          fieldKey,
+          newValue: { bg_BG: value },
+          definition: { label: { bg_BG: 'Бележка' } },
+        })
+        const [other] = written.filter(([venue]) => venue !== at)
+        expect(JSON.stringify(entries)).not.toContain(other?.[1])
+        expect(JSON.stringify(entries)).not.toContain(other?.[2])
+      }
+    })
   })
 
   describe('history', () => {

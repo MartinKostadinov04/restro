@@ -54,7 +54,7 @@ import {
 } from '@restro/core/apply'
 import { payFirstPossibleAt } from '@restro/core/service'
 import { assets, type DbPool, events, venues, withTenant } from '@restro/db'
-import { and, desc, eq, isNull, lt } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, lt, notLike, or } from 'drizzle-orm'
 import { setItemHiddenOps } from '@/composer/ops'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
 import { liveMenuOf, menuInUse } from '@/server/composer/menu'
@@ -982,21 +982,32 @@ function actorOf(actor: string): { kind: HistoryActor['kind']; id: string | null
 
 /**
  * The item's own events, newest first, `HISTORY_PAGE_SIZE` at a time: pass the last `seq` seen as
- * `before` for the next page. Reads the append-only `events` table (rule 2).
+ * `before` for the next page. Reads the append-only `events` table (rule 2). Venues may share an
+ * item, and each has attributes of its own (#1447): only this venue's are in its history.
  */
 export async function loadHistory(
   scope: SheetScope,
   services: SheetServices,
   before?: number,
 ): Promise<HistoryPage> {
+  const attributes = await listAttributes(scope.pool, scope.see)
   const rows = await withTenant(scope.pool, scope.tenantId, (tx) =>
     tx
       .select()
       .from(events)
       .where(
-        before === undefined
-          ? eq(events.nodeId, scope.itemId)
-          : and(eq(events.nodeId, scope.itemId), lt(events.seq, before)),
+        and(
+          eq(events.nodeId, scope.itemId),
+          or(
+            isNull(events.fieldKey),
+            notLike(events.fieldKey, 'attr\\_%'),
+            inArray(
+              events.fieldKey,
+              attributes.map(({ key }) => key),
+            ),
+          ),
+          before === undefined ? undefined : lt(events.seq, before),
+        ),
       )
       .orderBy(desc(events.seq))
       .limit(HISTORY_PAGE_SIZE + 1),
@@ -1013,7 +1024,7 @@ export async function loadHistory(
     userIds.length > 0 && services.userNames
       ? await services.userNames(userIds)
       : new Map<string, string>()
-  const fields = fieldsWith(await listAttributes(scope.pool, scope.see))
+  const fields = fieldsWith(attributes)
   const entries: HistoryEntry[] = page.map((row) => {
     const who = actorOf(row.actor)
     const definition = fields.find((candidate) => candidate.key === row.fieldKey) ?? null
