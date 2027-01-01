@@ -24,8 +24,7 @@ export interface PublishStore {
   get(path: string): Promise<Uint8Array | null>
   /**
    * Removes the file at `path`. Removing a file that is not there is not an error (a repeated job
-   * finds the work done). Today only the worker's table-token job uses it (a retired QR code's
-   * `t/<token>.json`, S3-07); snapshots and photo variants are never removed.
+   * finds the work done). Only the worker removes files: see the callers for what and when.
    * Throws `InvalidPublishPathError` for a path that is not one of the shapes.
    */
   delete(path: string): Promise<void>

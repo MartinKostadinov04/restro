@@ -46,14 +46,44 @@ export function makePng(
   ])
 }
 
-/** Only the signature and IHDR of a PNG: enough for the inspector, not decodable. */
-export function pngHeader(width: number, height: number): Uint8Array {
-  const header = Uint8Array.from([...u32be(width), ...u32be(height), 8, 2, 0, 0, 0])
-  return Uint8Array.from([...PNG_SIGNATURE, ...pngChunk('IHDR', header)])
+/**
+ * A minimal EXIF block that says only how the picture is turned (1 to 8), as a phone writes it:
+ * big-endian (`MM`) unless asked for the other order.
+ */
+export function exifOrientation(orientation: number, order: 'MM' | 'II' = 'MM'): number[] {
+  const little = order === 'II'
+  const u16 = (value: number) => (little ? [value & 0xff, value >> 8] : [value >> 8, value & 0xff])
+  const u32 = (value: number) => (little ? le32(value) : u32be(value))
+  return [
+    ...ascii(order),
+    ...u16(42),
+    ...u32(8), // where the first directory starts
+    ...u16(1), // one entry: tag, type SHORT, count, value (padded to four bytes)
+    ...u16(0x0112),
+    ...u16(3),
+    ...u32(1),
+    ...u16(orientation),
+    0,
+    0,
+    ...u32(0), // no further directory
+  ]
 }
 
-/** A JPEG header: start of image, a JFIF segment, a baseline frame header, end of image. */
-export function jpegHeader(width: number, height: number): Uint8Array {
+/** Only the signature and IHDR of a PNG (and an `eXIf` chunk): for the inspector, not decodable. */
+export function pngHeader(width: number, height: number, exif?: readonly number[]): Uint8Array {
+  const header = Uint8Array.from([...u32be(width), ...u32be(height), 8, 2, 0, 0, 0])
+  return Uint8Array.from([
+    ...PNG_SIGNATURE,
+    ...pngChunk('IHDR', header),
+    ...(exif === undefined ? [] : pngChunk('eXIf', Uint8Array.from(exif))),
+  ])
+}
+
+/**
+ * A JPEG header: start of image, a JFIF segment, an EXIF segment when given, a baseline frame
+ * header, end of image.
+ */
+export function jpegHeader(width: number, height: number, exif?: readonly number[]): Uint8Array {
   const jfif = [0xff, 0xe0, 0x00, 0x10, ...ascii('JFIF'), 0x00, 1, 1, 0, 0, 1, 0, 1, 0, 0]
   const frame = [
     0xff,
@@ -76,7 +106,10 @@ export function jpegHeader(width: number, height: number): Uint8Array {
     0x11,
     1,
   ]
-  return Uint8Array.from([0xff, 0xd8, ...jfif, ...frame, 0xff, 0xd9])
+  const block = exif === undefined ? [] : [...ascii('Exif'), 0, 0, ...exif]
+  const length = block.length + 2
+  const app1 = exif === undefined ? [] : [0xff, 0xe1, length >> 8, length & 0xff, ...block]
+  return Uint8Array.from([0xff, 0xd8, ...jfif, ...app1, ...frame, 0xff, 0xd9])
 }
 
 function riff(chunk: number[]): Uint8Array {
@@ -124,12 +157,16 @@ export function webpLosslessHeader(width: number, height: number): Uint8Array {
   return riff([...ascii('VP8L'), ...le32(data.length), ...data])
 }
 
-/** An extended WebP header (`VP8X`), as animated or alpha images have. */
-export function webpExtendedHeader(width: number, height: number): Uint8Array {
+/** An extended WebP header (`VP8X`), as animated or alpha images have, and an `EXIF` chunk. */
+export function webpExtendedHeader(
+  width: number,
+  height: number,
+  exif?: readonly number[],
+): Uint8Array {
   const w = width - 1
   const h = height - 1
   const data = [
-    0,
+    exif === undefined ? 0 : 0x08, // the flag that says an `EXIF` chunk follows
     0,
     0,
     0,
@@ -140,5 +177,10 @@ export function webpExtendedHeader(width: number, height: number): Uint8Array {
     (h >> 8) & 0xff,
     (h >> 16) & 0xff,
   ]
-  return riff([...ascii('VP8X'), ...le32(data.length), ...data])
+  return riff([
+    ...ascii('VP8X'),
+    ...le32(data.length),
+    ...data,
+    ...(exif === undefined ? [] : [...ascii('EXIF'), ...le32(exif.length), ...exif]),
+  ])
 }
