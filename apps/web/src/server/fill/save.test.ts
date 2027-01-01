@@ -200,6 +200,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
         'job_runs',
         'assets',
         'integrations',
+        'tags',
         'venues',
       ]) {
         await owner.query(`delete from restro.${table} where tenant_id = $1`, [tenant])
@@ -435,6 +436,151 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       [item],
     )
     expect(rows).toEqual([{ field_key: 'description' }])
+  })
+
+  describe('allergens, labels and tags', () => {
+    const tagsCalled = async (bg: string, venueId = scope.venueId) => {
+      const { rows } = await owner.query<{ id: string }>(
+        "select id from restro.tags where venue_id = $1 and label ->> 'bg_BG' = $2",
+        [venueId, bg],
+      )
+      return rows.map(({ id }) => id)
+    }
+    const undo = (runId: string) =>
+      undoEnrichmentRun(
+        app,
+        tenant,
+        { venueId: scope.venueId, menuId: scope.menuId, runId, actor },
+        seedAuthority(tenant, 'fill_undo', { venueId: scope.venueId }),
+      )
+
+    it('are saved, a new tag made once however often the file comes, and one Undo puts them back', async () => {
+      const [a, b] = [await newItem('Л1'), await newItem('Л2')]
+      await edit([set(b, 'dietary', ['vegan'])])
+      const rows = [
+        row(a, { allergens: 'мляко; milk', labels: 'Веган; Димно' }),
+        row(b, { labels: 'димно' }, { replace: true }),
+      ]
+      const runId = await start([a, b])
+      const loaded = await rowsFor(rows)
+      const saved = await save(runId, loaded)
+      expect(saved).toEqual([
+        { kind: 'saved', itemId: a, written: ['allergens', 'labels'] },
+        { kind: 'saved', itemId: b, written: ['labels'] },
+      ])
+      const made = await tagsCalled('Димно')
+      expect(made).toHaveLength(1)
+      expect((await stored(a, 'allergens'))?.value).toEqual(['milk'])
+      expect((await stored(a, 'dietary'))?.value).toEqual(['vegan'])
+      expect((await stored(a, 'tags'))?.value).toEqual(made)
+      expect((await stored(b, 'tags'))?.value).toEqual(made)
+      // The same batch again, then the same file as an upload of its own.
+      expect(await save(runId, loaded)).toEqual(saved)
+      expect(await fill(rows, [a, b])).toMatchObject([{ kind: 'unchanged' }, { kind: 'unchanged' }])
+      expect(await tagsCalled('Димно')).toEqual(made)
+
+      expect(await undo(runId)).toMatchObject({ restored: 2, left: [] })
+      expect(await stored(a, 'allergens')).toBeUndefined()
+      expect(await stored(a, 'tags')).toBeUndefined()
+      expect((await stored(b, 'dietary'))?.value).toEqual(['vegan'])
+      expect(await stored(b, 'tags')).toBeUndefined()
+      // The tag stays in the venue's list, on no item.
+      expect(await tagsCalled('Димно')).toEqual(made)
+    })
+
+    it('two uploads at the same moment make one tag', async () => {
+      const [a, b] = [await newItem('Л3'), await newItem('Л4')]
+      const rows = await rowsFor([row(a, { labels: 'Барбекю' }), row(b, { labels: 'БАРБЕКЮ' })])
+      const runs = [await start([a]), await start([b])]
+      const answers = await Promise.all(
+        rows.map((one, at) => save(runs[at] as string, [one as FillSaveRow])),
+      )
+      expect(answers).toMatchObject([[{ kind: 'saved' }], [{ kind: 'saved' }]])
+      const held = [(await stored(a, 'tags'))?.value, (await stored(b, 'tags'))?.value]
+      expect(held[0]).toHaveLength(1)
+      expect(held[1]).toEqual(held[0])
+    })
+
+    it('refuses the whole batch while an allergen’s word is unsettled, and writes nothing', async () => {
+      const [a, b] = [await newItem('Л5'), await newItem('Л6')]
+      const rows = await rowsFor([
+        row(a, { allergens: 'мляко, чиния', labels: 'Никога' }),
+        row(b, en('Fine')),
+      ])
+      const input = { runId: await start([a, b]), actor, rows, may, makeTags } as const
+      const authority = seedAuthority(tenant, 'fill', { venueId: scope.venueId })
+      const menu = await menuOf()
+      const refused = { ok: false, error: 'invalid_input' }
+      expect(await saveFillRows(scope, menu, input, authority)).toEqual(refused)
+      // An answer to other words settles nothing.
+      const beside = rows.map((one) => ({
+        ...one,
+        settled: [{ words: 'друго', allergens: ['nuts'] as const }],
+      }))
+      expect(await saveFillRows(scope, menu, { ...input, rows: beside }, authority)).toEqual(
+        refused,
+      )
+      expect(await personEvents([a, b])).toEqual([])
+      expect(await tagsCalled('Никога')).toEqual([])
+      const settled = [{ words: 'чиния', allergens: ['nuts'] as const }]
+      const sent = rows.map((one, at) => (at === 0 ? { ...one, settled } : one))
+      expect(await save(input.runId, sent)).toMatchObject([{ kind: 'saved' }, { kind: 'saved' }])
+      expect((await stored(a, 'allergens'))?.value).toEqual(['milk', 'nuts'])
+    })
+
+    it('whoever may not add tags makes none, and the known ones of the item go in', async () => {
+      const [known] = await makeTags(['Познат']).then((made) => (made.ok ? made.tags : []))
+      const item = await newItem('Л7')
+      const tagger: MayFill = (asked) => asked !== 'new_tags'
+      const rows = await rowsFor([row(item, { labels: 'Познат; Непознат' })])
+      expect(await save(await start([item]), rows, tagger)).toEqual([
+        { kind: 'saved', itemId: item, written: ['labels'], notAllowed: true },
+      ])
+      expect((await stored(item, 'tags'))?.value).toEqual([known?.id])
+      expect(await tagsCalled('Непознат')).toEqual([])
+    })
+
+    it('whoever may change only labels writes no tag, and makes none', async () => {
+      const item = await newItem('Л8')
+      const diet: MayFill = (asked) => asked !== 'new_tags' && asked !== 'tags'
+      const rows = await rowsFor([row(item, { labels: 'Халал; Чужд' })])
+      expect(await save(await start([item]), rows, diet)).toEqual([
+        { kind: 'saved', itemId: item, written: ['labels'], notAllowed: true },
+      ])
+      expect((await stored(item, 'dietary'))?.value).toEqual(['halal'])
+      expect(await stored(item, 'tags')).toBeUndefined()
+      expect(await tagsCalled('Чужд')).toEqual([])
+    })
+
+    it('a row that is kept makes no tag; an archived one is not brought back', async () => {
+      const [old] = await makeTags(['Архивен']).then((made) => (made.ok ? made.tags : []))
+      await owner.query('update restro.tags set archived_at = now() where id = $1', [old?.id])
+      const [kept, other] = [await newItem('Л9'), await newItem('Л10')]
+      await edit([set(kept, 'dietary', ['vegan'])])
+      expect(
+        await fill(
+          [row(kept, { labels: 'Ненужен' }), row(other, { labels: 'архивен' })],
+          [kept, other],
+        ),
+      ).toMatchObject([{ kind: 'unchanged' }, { kind: 'unchanged' }])
+      expect(await tagsCalled('Ненужен')).toEqual([])
+      expect(await tagsCalled('Архивен')).toEqual([old?.id])
+      expect(await stored(other, 'tags')).toBeUndefined()
+    })
+
+    it('a tag of another venue is not one of this venue’s', async () => {
+      const there = await findOrCreateTags(app, seedAuthority(tenant), {
+        venueId: otherVenue.venueId,
+        names: ['Общ'],
+      })
+      const item = await newItem('Л11')
+      await fill([row(item, { labels: 'Общ' })], [item])
+      const here = await tagsCalled('Общ')
+      expect(here).toHaveLength(1)
+      expect((await stored(item, 'tags'))?.value).toEqual(here)
+      if (!there.ok) throw new Error(there.error)
+      expect(there.tags.map(({ id }) => id)).not.toEqual(here)
+    })
   })
 
   it('a portion goes over the POS’s with its value as the basis, and comes back off', async () => {
