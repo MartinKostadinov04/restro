@@ -370,7 +370,9 @@ describe('saving a role', () => {
     expect(saveRoleAction).toHaveBeenCalledTimes(1)
     answer(saved(4))
     await waitFor(() => expect(saveRoleAction).toHaveBeenCalledTimes(2))
-    const sent = vi.mocked(saveRoleAction).mock.calls.map(([input]) => input as { add: string[]; version: number })
+    const sent = vi
+      .mocked(saveRoleAction)
+      .mock.calls.map(([input]) => input as { add: string[]; version: number })
     expect(sent.flatMap((input) => input.add).sort()).toEqual([...three].sort())
     expect(sent[1]?.version).toBe(4)
   })

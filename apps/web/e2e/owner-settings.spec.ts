@@ -154,7 +154,9 @@ test('Staff and roles: the opened role stays open through two saves in a row and
   const copy = 'Проверка ' + Date.now()
   await page.getByRole('dialog').getByRole('textbox').fill(copy)
   await page.getByRole('dialog').getByRole('button', { name: 'Запази' }).click()
-  const copies = page.getByTestId('staff-roles').getByRole('button', { name: new RegExp('^' + copy) })
+  const copies = page
+    .getByTestId('staff-roles')
+    .getByRole('button', { name: new RegExp('^' + copy) })
   await copies.first().click()
   await expect(page).toHaveURL(/role=rl_/)
   const address = page.url()
