@@ -918,6 +918,11 @@ export interface SentOrderView {
    * charged. The phone says so instead of "Added to your bill" (#114, Martin 10-29).
    */
   readonly unpaid?: true
+  /**
+   * The prices the POS gave right before the order went in, where they were not the ones the guest
+   * saw (#1482, D222): the order ended Not sent, and its phone asks about them (`newPricesToAsk`).
+   */
+  readonly priceChanges?: readonly PriceChangeView[]
 }
 
 /** Where the phone stands with the location check (#76), and what the face shows for it. */

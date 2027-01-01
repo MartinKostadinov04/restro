@@ -66,7 +66,7 @@ import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from '
 /** How a bounded POS call ended. */
 export type Bounded<T> =
   | { readonly kind: 'answered'; readonly value: T }
-  /** No turn at the instance's budget within `BUDGET_WAIT_MS`: the call never left. */
+  /** No turn at the instance's budget within the wait allowed: the call never left. */
   | { readonly kind: 'no_turn' }
   /** It left and outlived its timeout: it may still land. */
   | { readonly kind: 'late' }
@@ -74,11 +74,13 @@ export type Bounded<T> =
 /**
  * Runs a POS call through the instance's budget, bounded here: the connector gets the same
  * timeout in its context, but a slot lease or a probe must not rest on every connector keeping it.
+ * `turnMs` is how long it waits for its turn.
  */
 export async function bounded<T>(
   budget: Limiter,
   timeoutMs: number,
   call: () => Promise<T>,
+  turnMs: number = BUDGET_WAIT_MS,
 ): Promise<Bounded<T>> {
   let timer: ReturnType<typeof setTimeout> | undefined
   let gaveUp = false
@@ -87,7 +89,7 @@ export async function bounded<T>(
       gaveUp = true
       resolve(as)
     }
-    timer = setTimeout(giveUp({ kind: 'no_turn' }), BUDGET_WAIT_MS)
+    timer = setTimeout(giveUp({ kind: 'no_turn' }), turnMs)
     budget
       .run(async () => {
         if (gaveUp) return

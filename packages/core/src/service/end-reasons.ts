@@ -41,6 +41,9 @@ export type IsolateRefusalReason = (typeof ISOLATE_REFUSAL_REASONS)[number]
 export const ENTER_REFUSAL_REASONS = ['busy', 'item_unavailable', 'enter_refused'] as const
 export type EnterRefusalReason = (typeof ENTER_REFUSAL_REASONS)[number]
 
+/** The POS's price was not the one the guest saw, before the order went in (#1482). */
+export const PRICE_CHANGED_REASON = 'price_changed'
+
 /** Why a table's payment, or one card of a group payment, ended or got stuck. */
 export const PAYMENT_END_REASONS = [
   'cancelled',
@@ -61,6 +64,7 @@ export const PAYMENT_END_REASONS = [
   'isolate_refused',
   'item_unavailable',
   'enter_refused',
+  PRICE_CHANGED_REASON,
   'enter_unknown',
   'entered_check_failed',
   'close_unknown',

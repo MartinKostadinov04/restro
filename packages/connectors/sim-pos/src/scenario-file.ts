@@ -122,6 +122,7 @@ const RULE_TARGETS = [
   'ping',
   'listTables',
   'listBars',
+  'listPrices',
   'listBills',
   'listOpenBills',
   'listRows',
@@ -373,6 +374,22 @@ export function loadScenarioFile(name: string): ResolvedScenario {
   return resolveScenarioFile(name, file, base)
 }
 
+/** What each option of the menu adds to a price, for the POS to answer (D222, #1482). */
+function optionPrices(menu: ScenarioMenu | undefined): Pick<SimScenario, 'options'> {
+  const options = new Map(
+    (menu?.sections ?? []).flatMap((section) =>
+      section.items.flatMap((item) =>
+        (item.optionGroups ?? []).flatMap((group) =>
+          group.options.map((option) => [option.id, option.priceDeltaMinor] as const),
+        ),
+      ),
+    ),
+  )
+  return options.size === 0
+    ? {}
+    : { options: [...options].map(([id, priceMinor]) => ({ id, priceMinor })) }
+}
+
 /** Applies a base to a scenario file already read: the checks `loadScenarioFile` makes on top of a read. */
 export function resolveScenarioFile(
   name: string,
@@ -398,6 +415,7 @@ export function resolveScenarioFile(
       password: login.password ?? SIM_PASSWORD,
     })),
     bills: pick('bills') ?? fallback?.bills ?? [],
+    ...optionPrices(pick('menu')),
   }
   return {
     name,

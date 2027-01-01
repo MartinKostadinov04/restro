@@ -19,6 +19,8 @@ import {
   type BillLine,
   billAsReadOf,
   type CloseEmptyBillRequest,
+  type CurrentPrices,
+  type CurrentPricesRequest,
   closeAdvanceRefusal,
   closeAsReadRefusal,
   closePaymentsRefusal,
@@ -67,6 +69,8 @@ export interface ToyPage<T> {
 }
 
 const PRICES: Record<string, number> = { 'art#1': 450, 'art#2': 1200 }
+/** What each option adds; one option carries an article's id, as a POS may number the two alike. */
+const OPTION_PRICES: Record<string, number> = { 'opt#1': 150, 'art#2': -50 }
 export const TOY_PAYMENT_TABLE = 'tbl/pay'
 /** The toy's tip item: a tip is one line of it, of the tip's amount (D127's tip line). */
 export const TOY_TIP_ITEM = 'art#tip'
@@ -371,6 +375,28 @@ export function toyConnector(pos: ToyPos, capabilities = TOY_CAPABILITIES): Serv
       }
     },
     readTable: read,
+    ...(capabilities.currentPrices
+      ? {
+          async readCurrentPrices(
+            ctx: ServiceContext,
+            asked: CurrentPricesRequest,
+          ): Promise<Reading<CurrentPrices>> {
+            const wanted = [
+              ...asked.items.map((ref) => ({ ref, minor: PRICES[ref.pos], option: false })),
+              ...asked.options.map((ref) => ({ ref, minor: OPTION_PRICES[ref.pos], option: true })),
+            ]
+            const read = await readPages(pos, ctx, 'prices.page', (index) => page(wanted, index))
+            if (!read.complete) return read
+            const value: CurrentPrices = { items: [], options: [] }
+            for (const { ref, minor, option } of read.value) {
+              if (minor === undefined) return { complete: false, reason: 'a price is missing' }
+              if (option) value.options.push({ option: ref, priceMinor: minor })
+              else value.items.push({ item: ref, priceMinor: minor })
+            }
+            return { complete: true, value }
+          },
+        }
+      : {}),
     async addLines(ctx, request) {
       const reading = await read(ctx, request.table)
       if (!reading.complete) return { kind: 'unknown', reason: reading.reason }
@@ -701,6 +727,22 @@ export function toyHarness(
       },
     },
     table: { ref: posRef('tbl/8'), expected },
+    prices: {
+      asked: {
+        items: [posRef('art#1'), posRef('art#2')],
+        options: [posRef('opt#1'), posRef('art#2')],
+      },
+      expected: {
+        items: [
+          { item: posRef('art#1'), priceMinor: 450 },
+          { item: posRef('art#2'), priceMinor: 1200 },
+        ],
+        options: [
+          { option: posRef('opt#1'), priceMinor: 150 },
+          { option: posRef('art#2'), priceMinor: -50 },
+        ],
+      },
+    },
     writeModule: {},
     waiterActions: {},
     waiter: toyWaiter(pos, caps),

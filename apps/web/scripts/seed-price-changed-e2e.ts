@@ -26,13 +26,14 @@ const TENANT_ID = `tn_${'E2ePriceClub'.padEnd(22, '0')}`
 const ARTICLE = '2001'
 const STEP_MINOR = 50
 
-async function seed(simHost: string, style: SeedStyle): Promise<void> {
+async function seed(simHost: string, style: SeedStyle, scenario?: string): Promise<void> {
   const { path, code } = await seedDemoBarTable({
     tenantId: TENANT_ID,
     organizationName: 'Price Club',
     organizationSlug: 'price-club',
     simHost,
     style,
+    ...(scenario === undefined ? {} : { scenario }),
     ordering: { locationCheck: false },
     features: {
       filters: true,
@@ -109,15 +110,17 @@ async function raise(): Promise<void> {
 }
 
 function run(): Promise<void> | null {
-  const [step, simHost, style = 'basic'] = process.argv.slice(2)
-  if (step === 'seed' && simHost !== undefined && isSeedStyle(style)) return seed(simHost, style)
+  const [step, simHost, style = 'basic', scenario] = process.argv.slice(2)
+  if (step === 'seed' && simHost !== undefined && isSeedStyle(style)) {
+    return seed(simHost, style, scenario)
+  }
   if (step === 'raise') return raise()
   return null
 }
 
 const running = run()
 if (running === null) {
-  console.error('seed-price-changed-e2e: unknown step (seed <sim host> [Style] | raise)')
+  console.error('seed-price-changed-e2e: unknown step (seed <sim host> [Style] [scenario] | raise)')
   process.exit(1)
 }
 running

@@ -32,6 +32,10 @@ import {
   availabilityCheck,
   type Check,
   capabilitiesCheck,
+  currentPricesCheck,
+  currentPricesFailedPartCheck,
+  currentPricesTimeoutCheck,
+  currentPricesUnknownItemCheck,
   floorCheck,
   floorFailedPartCheck,
   floorTimeoutCheck,
@@ -128,6 +132,28 @@ export function serviceReadSuite(harness: ReadHarness): void {
     }
     if (harness.connector.capabilities.itemAvailability) {
       check('availability answers every asked item and writes nothing', availabilityCheck, harness)
+    }
+    if (harness.connector.capabilities.currentPrices) {
+      check(
+        'current prices: each asked item and option once, at the POS’s own price, nothing written',
+        currentPricesCheck,
+        harness,
+      )
+      check(
+        'a current-prices read with a failed part is incomplete (rule 6)',
+        currentPricesFailedPartCheck,
+        harness,
+      )
+      check(
+        'current prices of an item the POS does not know are incomplete, never a guess',
+        currentPricesUnknownItemCheck,
+        harness,
+      )
+      check(
+        'a stalled current-prices read is incomplete within the read timeout',
+        currentPricesTimeoutCheck,
+        harness,
+      )
     }
   })
 }

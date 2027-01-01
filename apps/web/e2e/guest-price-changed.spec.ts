@@ -6,7 +6,10 @@
 //   - confirmed, the order goes in and ends Added;
 //   - removed, the item leaves the order and the POS never hears of it.
 //
-// Both run on the renderer in both Styles (guest-faces.ts). Table 1 is open with a waiter's bill
+// And where only the POS has the new price (#1482), on a simulated POS that says what an item costs
+// now: Send is accepted, the worker asks the POS, nothing goes in, and the same popup asks.
+//
+// All run on the renderer in both Styles (guest-faces.ts). Table 1 is open with a waiter's bill
 // (on the pilot's profile only a waiter opens a POS bill). The fixture is
 // scripts/seed-price-changed-e2e.ts, with an organisation of its own, so its Sends do not count
 // against guest-send.spec.ts's pace. Cloudflare's Turnstile script is stubbed in the page; the server
@@ -25,12 +28,12 @@ const NEGRONI = '2001'
 
 const SETTLED = { timeout: 60_000 }
 
-/** Loads the simulator's night on which table 1 is open with a waiter's bill, and nothing fails. */
-async function openTable(): Promise<void> {
+/** Loads a night of the simulator on which table 1 is open with a waiter's bill. */
+async function openTable(name = 'busy-friday'): Promise<void> {
   const response = await fetch(`http://${SIM}/control/api/scenario`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'busy-friday' }),
+    body: JSON.stringify({ name }),
   })
   expect(response.ok).toBe(true)
 }
@@ -58,8 +61,17 @@ function fixture<T>(event: string, ...args: string[]): T {
   return JSON.parse(line) as T
 }
 
-const seed = (style: OrderStyle) =>
-  fixture<{ path: string; code: string }>('seed_price_e2e_done', 'seed', SIM, style)
+const seed = (style: OrderStyle, ...scenario: string[]) =>
+  fixture<{ path: string; code: string }>('seed_price_e2e_done', 'seed', SIM, style, ...scenario)
+/** The POS's own new price, which Restro has not read. */
+async function setPosPrice(priceMinor: number): Promise<void> {
+  const response = await fetch(`http://${SIM}/control/api/waiter/price`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ article: NEGRONI, priceMinor }),
+  })
+  expect(response.ok).toBe(true)
+}
 /** The POS's new price, read by Restro and not published. */
 const raisePrice = () =>
   fixture<{ oldMinor: number; newMinor: number }>('raise_price_e2e_done', 'raise')
@@ -160,6 +172,32 @@ for (const style of ORDER_STYLES) {
       await expect(line(page)).toHaveCount(0, { timeout: 20_000 })
       await expect(sentOrder(page)).toHaveCount(0)
       expect(await negronisOnTable()).toBe(0)
+    })
+
+    test('a price only the POS has changed: nothing goes in until the guest confirms it', async ({
+      page,
+    }) => {
+      test.setTimeout(120_000)
+      await openTable('current-prices')
+      await phoneAtTable(page, seed(style, 'current-prices'))
+      await page.locator('[data-slot="item.add"]').first().click()
+      await showOrder(page)
+      await expect(line(page)).toHaveCount(1, { timeout: 20_000 })
+      await expect(line(page).first()).not.toHaveAttribute('data-pending', '', { timeout: 20_000 })
+      await setPosPrice(1234)
+
+      await page.locator('[data-send]').click()
+      await expect(popup(page)).toBeVisible(SETTLED)
+      await expect(popup(page).locator('[data-price-changed]')).toHaveCount(1)
+      await expect(popup(page)).toContainText(digits(1234))
+      await expect(line(page)).toHaveCount(1)
+      expect(await negronisOnTable()).toBe(0)
+
+      // Confirmed once, it is not asked about again: the order goes in, once.
+      await popup(page).getByRole('button', { name: 'Send at the new price' }).click()
+      await expect(page.locator('[data-sent-state="added"]')).toHaveCount(1, SETTLED)
+      await expect(popup(page)).toHaveCount(0)
+      expect(await negronisOnTable()).toBe(1)
     })
   })
 }

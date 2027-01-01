@@ -3,7 +3,7 @@
 // the logins and any bills already open. It is the same under every switch: the engine keeps the
 // logins its switches allow (one API login per bar, or one for every bar, Q19).
 
-import type { SimArticle, SimBar, SimLogin, SimPaymentType, SimTable } from './state'
+import type { SimArticle, SimBar, SimLogin, SimOption, SimPaymentType, SimTable } from './state'
 
 export interface ScenarioBill {
   readonly table: string
@@ -17,6 +17,8 @@ export interface SimScenario {
   readonly bars: readonly SimBar[]
   readonly tables: readonly SimTable[]
   readonly articles: readonly Omit<SimArticle, 'soldOut'>[]
+  /** What each option adds to a price, where the scenario has any (D222, #1482). */
+  readonly options?: readonly Readonly<SimOption>[]
   readonly paymentTypes: readonly SimPaymentType[]
   readonly logins: readonly SimLogin[]
   readonly bills: readonly ScenarioBill[]

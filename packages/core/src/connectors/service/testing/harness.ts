@@ -5,7 +5,7 @@
 
 import type { ServiceConnector, ServiceReader } from '../connector'
 import type { PosRef } from '../pos-ref'
-import type { PosBill, TableBills } from '../schemas'
+import type { CurrentPrices, CurrentPricesRequest, PosBill, TableBills } from '../schemas'
 import type { ServiceTimings } from '../timings'
 import type { WaiterActionDeclaration } from '../waiter-actions'
 
@@ -68,6 +68,12 @@ export interface ReadHarness {
   readonly table: TableScenario
   /** Items for the availability read, where `itemAvailability` is declared. */
   readonly items?: readonly PosRef[]
+  /** Items and options with a known price, where `currentPrices` is declared. */
+  readonly prices?: {
+    readonly asked: CurrentPricesRequest
+    /** What the POS holds for them, in any order. */
+    readonly expected: CurrentPrices
+  }
   /** The connector package's write module, as `import * as write from '…'`. */
   readonly writeModule: Readonly<Record<string, unknown>>
   /** Its declaration: each export of the write module and the waiter actions it performs. */

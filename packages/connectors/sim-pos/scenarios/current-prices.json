@@ -1,0 +1,14 @@
+{
+  "name": "current-prices",
+  "extends": "demo-bar",
+  "description": "A price that changes at the POS after the guest saw it (D222, #1482): Demo Bar on a POS that says what an item costs now (readsCurrentPrices), with Table 1 open. To walk it: start the server with `pnpm sim:serve --scenario current-prices`, set the venue's sim instance's integrations.config.sim_scenario to \"current-prices\" so the worker's connector declares the same switch, change a price with the `price` waiter action, then send that item from a phone: nothing goes in, and the phone asks about the new price. No faults.",
+  "switches": { "readsCurrentPrices": true },
+  "bills": [
+    {
+      "table": "30001",
+      "by": "maria",
+      "minutesAgo": 20,
+      "rows": [{ "article": "2003", "quantity": "1" }]
+    }
+  ]
+}

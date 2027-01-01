@@ -6,6 +6,7 @@
 //   GET  /api/ping                                   ping
 //   GET  /api/tables?page=n                          listTables
 //   GET  /api/bars?page=n                            listBars
+//   GET  /api/prices?article=id&option=id&page=n     listPrices (both repeat, Q43)
 //   GET  /api/tables/{table}/bills?state=open&page=n listBills (`state=closed`: Q24, with the
 //                                                    receipt number where the POS gives one)
 //   GET  /api/bills?state=open&page=n                listOpenBills
@@ -136,6 +137,11 @@ export function route(method: string, url: URL, body: unknown): Route {
     if (first === 'ping' && id === undefined) return call({ method: 'ping' })
     if (first === 'tables' && id === undefined) return call({ method: 'listTables', page })
     if (first === 'bars' && id === undefined) return call({ method: 'listBars', page })
+    if (first === 'prices' && id === undefined) {
+      const articles = query.getAll('article')
+      const options = query.getAll('option')
+      return call({ method: 'listPrices', articles, options, page })
+    }
     if (first === 'tables' && id !== undefined && last === 'bills') {
       return call({ method: 'listBills', table: id, state, page })
     }

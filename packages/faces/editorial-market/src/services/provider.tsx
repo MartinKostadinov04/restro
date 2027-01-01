@@ -28,6 +28,7 @@ import {
   type NewerPrices,
   NO_NEWER_PRICES,
   NO_TIP,
+  newPricesToAsk,
   type OrderLineView,
   orderLines,
   type PayFirstLine,
@@ -37,6 +38,7 @@ import {
   payFirstStateOf,
   payingOffHere,
   payMoney,
+  paymentEndedForPrice,
   planPayFirst,
   priceKey,
   type ResolvedBag,
@@ -663,6 +665,26 @@ function ActiveServices({
     readonly confirmDuplicateOf: string | undefined
   } | null>(null)
   const cancelPrices = useCallback(() => setPriceAsk(null), [])
+  // The POS gave a new price after the Send was accepted (#1482): the order ended Not sent, its lines
+  // are back, and the same popup asks, once per order. A payment that ended for it gives the sheet
+  // back to the order, and a closed order opens for the question; another open sheet is left alone.
+  const askedFor = useRef(new Set<string>())
+  useEffect(() => {
+    const ended = newPricesToAsk(state.sentOrders, state.payment).filter(
+      (sent) => !askedFor.current.has(sent.id),
+    )
+    if (ended.length === 0) return
+    for (const sent of ended) askedFor.current.add(sent.id)
+    const changes = ended.flatMap((sent) => sent.priceChanges ?? [])
+    const changed = new Set(changes.map(priceKey))
+    setNewerPrices((known) => learnPrices(view, known, changes))
+    setPriceAsk((ask) => ({
+      changes: [...(ask?.changes ?? []).filter((of) => !changed.has(priceKey(of))), ...changes],
+      confirmDuplicateOf: ask?.confirmDuplicateOf,
+    }))
+    if (paymentEndedForPrice(state.payment)) services.payControls?.dismiss()
+    if (sheet === null) openSheet('bag')
+  }, [state.sentOrders, state.payment, view, services, sheet, openSheet])
   const priceCheck = useMemo<Services['priceCheck']>(() => {
     if (priceAsk === null) return null
     const drawn = priceAsk.changes.flatMap((change): PriceCheckItem[] => {
