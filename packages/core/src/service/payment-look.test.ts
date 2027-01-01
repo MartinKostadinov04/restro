@@ -7,11 +7,10 @@ import { PAYMENT_FINAL_STATES } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { seedAuthority, seedCan } from '../access/seed-authority'
-import { setModules, setOpenedModules } from '../apply/modules'
 import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
-import { prepareVenue } from '../testing/prepare-venue'
+import { prepareModules, prepareOpenedModules, prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceActor } from './context'
@@ -292,8 +291,11 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     owner = { kind: 'user', userId: await world.addUser('owner'), sessionId: 'sess-look' }
     await world.switchSongRequestsOn()
     const modules = { reservations: true, song_requests: true }
-    await setOpenedModules(world.app, world.tenantId, { venueId: world.venueId, opened: modules })
-    await setModules(world.app, world.tenantId, { venueId: world.venueId, modules })
+    await prepareOpenedModules(world.app, world.tenantId, {
+      venueId: world.venueId,
+      opened: modules,
+    })
+    await prepareModules(world.app, world.tenantId, { venueId: world.venueId, modules })
     await run(
       `insert into restro.reservation_settings
          (tenant_id, venue_id, turn_minutes, source, actor, job_id)

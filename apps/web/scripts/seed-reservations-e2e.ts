@@ -141,7 +141,7 @@ async function seed(): Promise<void> {
 }
 
 /**
- * The plan editor's venue: new on every run, made the way a venue is made (`provisionVenue`), with
+ * The plan editor's venue: new on every run, made the way a venue is made (`prepareVenue`), with
  * nothing of reservations written. The owner lays the plan out through the screens themselves.
  */
 async function seedPlanEditor(): Promise<void> {

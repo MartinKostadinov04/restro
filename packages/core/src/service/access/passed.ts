@@ -14,14 +14,20 @@ import { type StandingInput, standingIn } from './index'
 /** The permission a command's proof names, and the reason of a job's command. */
 export interface CommandProof {
   readonly key: VenueKey
+  /** Further permissions the same check opens, for a command that may change what each of them covers. */
+  readonly also?: readonly VenueKey[]
   /** Only for a command of the worker's, which no person sends. */
   readonly reason?: Exclude<SystemReason, 'seed'>
   /**
    * The engine asks the person for `key` too, beside the command's own permission: needed where that
    * permission is held by somebody who does not hold `key`. Left out: the two open the same.
+   * It asks for `key` alone, never for `also`.
    */
   readonly asked?: true
 }
+
+/** Every permission a command may show a proof of. */
+export const provenKeys = ({ key, also = [] }: CommandProof): readonly VenueKey[] => [key, ...also]
 
 /** What asking for a proof's permission answered. */
 export type AskedProof =
@@ -62,7 +68,7 @@ function whoOf(actor: ServiceActor, reason: CommandProof['reason']): Who | null 
 }
 
 /**
- * The proof of the command that is running, which must be for the permission it names: the one it was
+ * The proof of the command that is running, which must be for a permission it names: the one it was
  * asked for, or what its own check stands for.
  */
 export function proofOfCommand<K extends VenueKey>(
@@ -76,7 +82,8 @@ export function proofOfCommand<K extends VenueKey>(
     if (asked?.key !== key) throw new Error(`this command does not check ${key}`)
     return asked as Can<K>
   }
-  const who = proof?.key === key ? whoOf(actor, proof.reason) : null
+  const checked = proof !== undefined && provenKeys(proof).includes(key)
+  const who = checked ? whoOf(actor, proof.reason) : null
   if (who === null) throw new Error(`this command does not check ${key}`)
   return passedCan(key, at as Where<K> & { readonly tenantId: string }, who)
 }

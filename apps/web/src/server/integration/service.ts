@@ -17,6 +17,7 @@
 // venue whose Menu source card it is.
 import { connectorLabel, isId, newId, pauseCauseOf, syncTimeZone } from '@restro/core'
 import {
+  type Authority,
   type ChangeTrace,
   createIntegration,
   MAX_INTEGRATION_NAME_LENGTH,
@@ -53,6 +54,7 @@ import {
 } from '../../connectors/sync-reads'
 import { type TillVenueLink, tillVenueLinks } from '../../connectors/till-venues'
 import { logError } from '../log'
+import { refusedPermission } from '../menu-authority'
 import { clockIn } from '../tonight/night-view'
 import { syncAllGate, syncGate } from './gating'
 import type {
@@ -494,12 +496,18 @@ export async function loadMenuSourceView(scope: VenueScope): Promise<MenuSourceV
  */
 export async function saveSystems(
   scope: IntegrationScope,
+  authority: Authority<'edit'>,
   systems: readonly string[],
 ): Promise<IntegrationActionResult> {
   if (!scope.canManage) return fail('not_allowed')
-  const saved = await setOrganizationSystems(scope.pool, scope.tenantId, systems, scope.trace)
-  if (saved.ok) return { ok: true }
-  return fail(saved.error === 'has_instances' ? 'has_instances' : 'invalid')
+  try {
+    const saved = await setOrganizationSystems(scope.pool, authority, systems, scope.trace)
+    if (saved.ok) return { ok: true }
+    return fail(saved.error === 'has_instances' ? 'has_instances' : 'invalid')
+  } catch (error) {
+    if (refusedPermission(error)) return fail('not_allowed')
+    throw error
+  }
 }
 
 // --- writing: the connection ------------------------------------------------------------------

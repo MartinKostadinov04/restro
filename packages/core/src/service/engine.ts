@@ -297,9 +297,10 @@ export async function executeCommand(
         throw new Refusal(refused(actionId, code))
       }
 
+      const proves = definition.provesOf?.(parsed.data) ?? definition.proves
       const asked =
-        definition.proves?.asked === true
-          ? await askForProof(tx, definition.proves.key, venue.id, {
+        proves?.asked === true
+          ? await askForProof(tx, proves.key, venue.id, {
               tenantId: context.tenantId,
               actor: context.actor,
               signedInAt: context.signedInAt,
@@ -354,7 +355,7 @@ export async function executeCommand(
         permissions: grants.permissions,
         proof: (key) =>
           proofOfCommand(
-            definition.proves,
+            proves,
             key,
             { tenantId: context.tenantId, venueId: venue.id },
             context.actor,

@@ -219,7 +219,9 @@ describe.skipIf(!hasDatabase)('the header’s kept comparison (as restro_app)', 
   })
 
   it('compares again after a venue setting changes', async () => {
-    expect((await renameVenue(app, tenant, venueId, 'Kept Club Two')).changed).toBe(true)
+    expect((await renameVenue(app, seedAuthority(tenant), venueId, 'Kept Club Two')).changed).toBe(
+      true,
+    )
     expect((await expectFresh()).list).toMatchObject({ identical: false })
   })
 

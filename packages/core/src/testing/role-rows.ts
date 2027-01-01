@@ -135,8 +135,8 @@ export function roleRows(owner: OwnerConnection, tenantId: string, job = 'test-s
     ])
   }
 
-  /** The person holds this role at the venue, beside any other they hold there. */
-  async function holdAtVenue(staffMemberId: string, venueId: string, roleId: string) {
+  /** The person holds this role at the venue (`null`: everywhere), beside any other they hold there. */
+  async function holdAtVenue(staffMemberId: string, venueId: string | null, roleId: string) {
     await owner.query(
       `insert into restro.role_assignments
          (id, tenant_id, staff_member_id, venue_id, role_id, role_holder, source, actor, job_id)

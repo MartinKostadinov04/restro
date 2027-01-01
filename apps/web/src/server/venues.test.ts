@@ -3,12 +3,12 @@
 // venue's name in it, the guest address `/m/<organisation>/<venue>`, the bin left out, another
 // organisation's venues hidden by row-level security, and the same number of queries however many
 // venues there are; and `unpublishVenueAction`, which turns a live card into a draft. The session
-// and the job queue are the only fakes. Skipped without a database.
+// and the job queue are the only fakes: the roles are real rows, because core reads them again
+// (D212). Skipped without a database.
 
 import { JOB_NAMES, newId } from '@restro/core'
 import {
   apply,
-  archiveVenue,
   createIntegration,
   mapBarsyVenue,
   publishMenu,
@@ -16,7 +16,12 @@ import {
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
-import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import {
+  prepareDeletedVenue,
+  prepareMenu,
+  prepareTenant,
+  prepareVenue,
+} from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import pg from 'pg'
@@ -24,13 +29,18 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { getPool } from './db'
 import { hasDatabase, openOwnerPool, testSlug, useTestServerEnvironment } from './test-database'
+import { addPeople, removePeople } from './tests/people'
 import { listVenueCards } from './venues'
 import { unpublishVenueAction } from './venues-actions'
 
 /** The deletion asks the real question about prepayments, as the action does (#582). */
 const archiveChecks = { openCardPayment }
 
-const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
+const asked = vi.hoisted(() => ({
+  tenantId: '',
+  role: 'owner',
+  people: new Map<string, string>() as ReadonlyMap<string, string>,
+}))
 const queue = vi.hoisted(() => ({
   jobs: [] as { name: string; data: Record<string, unknown> }[],
   failing: false,
@@ -40,7 +50,7 @@ vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
     sessionId: 'session-personal',
     signedInAt: new Date(),
-    user: { id: 'us_s2tester', name: 'Tester', email: 'tester@example.test' },
+    user: { id: asked.people.get(asked.role), name: 'Tester', email: 'tester@example.test' },
     organizations: [],
     organization: { id: asked.tenantId, name: 'S2 cards', slug: 'night-group', role: asked.role },
   }),
@@ -127,6 +137,7 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
       'S2 cards',
       organizationSlug,
     ])
+    asked.people = await addPeople(owner, tenant)
   })
 
   beforeEach(() => {
@@ -139,7 +150,7 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
   afterAll(async () => {
     if (owner) {
       const tenants = [tenant, otherTenant]
-      await owner.query('delete from restro.auth_organization where id = $1', [tenant])
+      await removePeople(owner, tenant)
       for (const table of [
         'job_runs',
         'item_first_published',
@@ -170,7 +181,7 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
     const live = await makeVenue('Cards Live', true)
     expect(await cardOf('Cards Live')).toMatchObject({ id: live.venue.id, state: 'live' })
 
-    await unpublishVenue(getPool(), tenant, live.venue.id)
+    await unpublishVenue(getPool(), seedAuthority(tenant), live.venue.id)
     expect((await cardOf('Cards Live'))?.state).toBe('draft')
   })
 
@@ -227,7 +238,7 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
   it('leaves out a venue in the bin, and another organisation’s venues', async () => {
     const gone = await makeVenue('Cards Gone', false)
     const theirs = await makeVenue('Cards Theirs', false, otherTenant)
-    await archiveVenue(getPool(), tenant, gone.venue.id, archiveChecks)
+    await prepareDeletedVenue(getPool(), tenant, gone.venue.id, archiveChecks)
     const ids = (await cards()).map((card) => card.id)
     expect(ids).not.toContain(gone.venue.id)
     expect(ids).not.toContain(theirs.venue.id)
@@ -286,7 +297,7 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
     const theirCards = await listVenueCards(getPool(), otherTenant)
     expect(theirCards.find((card) => card.id === theirs.venue.id)?.state).toBe('live')
 
-    await archiveVenue(getPool(), tenant, venue.id, archiveChecks)
+    await prepareDeletedVenue(getPool(), tenant, venue.id, archiveChecks)
     expect(await unpublishVenueAction({ venueId: venue.id })).toEqual({
       ok: false,
       error: 'venue_archived',

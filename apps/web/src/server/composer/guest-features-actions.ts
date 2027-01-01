@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { action, type Refusal } from '@/server/action'
 import { getPool } from '@/server/db'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
+import { placeAuthorityOf, refusedPermission } from '../menu-authority'
 import { personRecord } from '../restro-record'
 
 const venueId = idSchema('vn')
@@ -43,15 +44,21 @@ export const saveGuestFeaturesAction = action(
     event: 'guest_features_action_failed',
   },
   async ({ input, person }) => {
-    const tenantId = person.organization.id
-    const { trace } = await personRecord({
-      tenantId,
+    const signIn = {
+      tenantId: person.organization.id,
       userId: person.user.id,
       sessionId: person.sessionId,
+    }
+    const { trace } = await personRecord(signIn)
+    const authority = await placeAuthorityOf({
+      ...signIn,
+      venueId: input.venueId,
+      signedInAt: person.signedInAt,
     })
     try {
-      await setGuestFeatures(getPool(), tenantId, input, trace)
+      await setGuestFeatures(getPool(), authority, input, trace)
     } catch (error) {
+      if (refusedPermission(error)) return FORBIDDEN
       if (!(error instanceof GuestFeaturesError)) throw error
       if (error.code === 'privacy_missing') return PRIVACY_MISSING
       if (error.code === 'ordering_off') return ORDERING_OFF

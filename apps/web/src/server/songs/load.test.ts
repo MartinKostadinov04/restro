@@ -2,8 +2,12 @@
 // comes from the rights the read itself was made with. `loadDjView` is what the page draws from and
 // what the screen's refresh action answers with.
 import { newId } from '@restro/core'
-import { setModules, setOpenedModules } from '@restro/core/apply'
-import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import {
+  prepareModules,
+  prepareOpenedModules,
+  prepareTenant,
+  prepareVenue,
+} from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import type { Permission } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
@@ -45,8 +49,8 @@ describe.skipIf(!hasDatabase)('the DJ’s view: who may change the switch (as re
     app = getPool()
     await prepareTenant(app, { tenantId: tenant, name: 'DJ view club' })
     venueId = (await prepareVenue(app, tenant, { name: 'Main', slug: testSlug('djview') })).id
-    await setOpenedModules(app, tenant, { venueId, opened: { song_requests: true } })
-    await setModules(app, tenant, { venueId, modules: { song_requests: true } })
+    await prepareOpenedModules(app, tenant, { venueId, opened: { song_requests: true } })
+    await prepareModules(app, tenant, { venueId, modules: { song_requests: true } })
     await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
       tenant,
       'DJ view club',

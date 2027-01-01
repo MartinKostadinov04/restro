@@ -25,6 +25,23 @@ export async function venueTakesOrdersOntoBill(tx: ReadTx, venueId: string): Pro
   return row !== undefined
 }
 
+/**
+ * The settings of the POS instance whose till venue this venue serves, as stored; null for a venue
+ * with no till.
+ */
+export async function tillSettingsOf(
+  tx: ReadTx,
+  venueId: string,
+): Promise<{ readonly config: unknown } | null> {
+  const [row] = await tx
+    .select({ config: integrations.config })
+    .from(barsyVenues)
+    .innerJoin(integrations, eq(integrations.id, barsyVenues.integrationId))
+    .where(eq(barsyVenues.venueId, venueId))
+    .limit(1)
+  return row ?? null
+}
+
 /** The till venue a venue of ours served before it was deleted (`venues.settings.till_before_delete`). */
 export interface TillLink {
   readonly integration_id: string

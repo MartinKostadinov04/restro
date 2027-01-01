@@ -35,7 +35,6 @@ import {
 } from '@restro/core'
 import {
   apply,
-  archiveVenue,
   issueTableToken,
   listVenueTables,
   mapBarsyVenue,
@@ -43,6 +42,7 @@ import {
   unpublishVenue,
   upsertPlaces,
 } from '@restro/core/apply'
+import { prepareDeletedVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import type { Job } from 'pg-boss'
@@ -221,7 +221,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
       const pointer = currentPath(scope().menuId, scope().venueId)
       expect(await store.get(pointer)).not.toBeNull()
 
-      await archiveVenue(world.pool, tenantId(), world.venueId, archiveChecks)
+      await prepareDeletedVenue(world.pool, tenantId(), world.venueId, archiveChecks)
       await runJob(JOB_NAMES.publishFiles, scopePayload())
       // The address is gone: this is what makes `/m/<slug>-<code>` say "not available".
       expect(await indexNow()).toBeNull()
@@ -239,7 +239,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
       expect(store.puts).toHaveLength(puts)
 
       // Restore, then publish: the same address answers again.
-      await restoreVenue(world.pool, tenantId(), world.venueId)
+      await restoreVenue(world.pool, seedAuthority(tenantId()), world.venueId)
       await runJob(JOB_NAMES.publishMenu, publishPayload())
       expect(await indexNow()).toMatchObject({ venue_id: world.venueId, menu_id: world.menuId })
     })
@@ -289,7 +289,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
         JSON.stringify({ venue_id: other, menu_id: newId('nd'), slug: 'someone-else' }),
       )
       await store.inner.put(file, foreign, { contentType: 'application/json', cacheControl: '' })
-      await archiveVenue(world.pool, tenantId(), world.venueId, archiveChecks)
+      await prepareDeletedVenue(world.pool, tenantId(), world.venueId, archiveChecks)
       const result = await writePublishFiles(
         { pool: world.pool, store, now: () => new Date() },
         { tenantId: world.tenantId, ...scope() },
@@ -309,7 +309,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
       store.afterPut = async (file) => {
         if (file === venueIndexPath(world.venuePublicId)) {
           store.afterPut = null
-          await archiveVenue(world.pool, tenantId(), world.venueId, archiveChecks)
+          await prepareDeletedVenue(world.pool, tenantId(), world.venueId, archiveChecks)
         }
       }
       await runJob(JOB_NAMES.publishFiles, scopePayload())
@@ -318,7 +318,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
     })
 
     it('a publish queued before the deletion ends skipped: no run, no snapshot, no file', async () => {
-      await archiveVenue(world.pool, tenantId(), world.venueId, archiveChecks)
+      await prepareDeletedVenue(world.pool, tenantId(), world.venueId, archiveChecks)
       await runJob(JOB_NAMES.publishMenu, publishPayload())
       expect(await snapshotCount()).toBe(0)
       expect(store.puts).toEqual([])
@@ -329,7 +329,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
 
     it('an automatic publish after a sync is skipped the same way, and queues no table files', async () => {
       await runJob(JOB_NAMES.publishMenu, publishPayload())
-      await archiveVenue(world.pool, tenantId(), world.venueId, archiveChecks)
+      await prepareDeletedVenue(world.pool, tenantId(), world.venueId, archiveChecks)
       world.enqueued.length = 0
       store.puts.length = 0
       const auto = prepareJob(JOB_NAMES.publishMenu, {
@@ -348,7 +348,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
       await runJob(JOB_NAMES.publishMenu, publishPayload())
       const live = livePath(scope().menuId, scope().venueId)
       await store.delete(live)
-      await archiveVenue(world.pool, tenantId(), world.venueId, archiveChecks)
+      await prepareDeletedVenue(world.pool, tenantId(), world.venueId, archiveChecks)
       await runJob(JOB_NAMES.publishLive, scopePayload())
       expect(await store.get(live)).toBeNull()
 
@@ -420,7 +420,12 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
       expect(written.every((file) => file?.venue_public_id === world.venuePublicId)).toBe(true)
       const bytesBefore = await Promise.all(tokens.map((t) => store.get(tableTokenPath(t))))
 
-      const archived = await archiveVenue(world.pool, tenantId(), world.venueId, archiveChecks)
+      const archived = await prepareDeletedVenue(
+        world.pool,
+        tenantId(),
+        world.venueId,
+        archiveChecks,
+      )
       expect(archived.tableTokens).toEqual([...tokens].sort())
       await runJob(JOB_NAMES.publishTableTokens, {
         tenantId: world.tenantId,
@@ -447,7 +452,9 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
       // Restore: the venue comes back as a Draft (D86, unpublished) with its till venue linked
       // again (adjustments V1), so nothing is served until it is published; the tables are the
       // venue's own (D95), so the publish brings the same files back.
-      expect(await restoreVenue(world.pool, tenantId(), world.venueId)).toMatchObject({
+      expect(
+        await restoreVenue(world.pool, seedAuthority(tenantId()), world.venueId),
+      ).toMatchObject({
         relinked: true,
       })
       await runJob(JOB_NAMES.publishTableTokens, {
@@ -491,7 +498,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
     it('withdraws the files of an unpublished venue (D86), and a publish brings them back', async () => {
       const tokens = await twoTables()
       const bytesBefore = await Promise.all(tokens.map((t) => store.get(tableTokenPath(t))))
-      const unpublished = await unpublishVenue(world.pool, tenantId(), world.venueId)
+      const unpublished = await unpublishVenue(world.pool, seedAuthority(tenantId()), world.venueId)
       expect([...unpublished.tableTokens].sort()).toEqual([...tokens].sort())
       await runJob(JOB_NAMES.publishTableTokens, {
         tenantId: world.tenantId,
@@ -515,7 +522,12 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
 
     it('leaves alone a file that meanwhile belongs to another venue', async () => {
       const tokens = await twoTables()
-      const archived = await archiveVenue(world.pool, tenantId(), world.venueId, archiveChecks)
+      const archived = await prepareDeletedVenue(
+        world.pool,
+        tenantId(),
+        world.venueId,
+        archiveChecks,
+      )
       // The first token now leads to another venue (its till venue was linked to one).
       await writeTableTokenFile(store, tokens[0] ?? '', {
         venue_public_id: 'zzzzzzzzzzzz',
@@ -541,7 +553,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
       store.afterPut = async (file) => {
         if (file.startsWith('t/')) {
           store.afterPut = null
-          await archiveVenue(world.pool, tenantId(), world.venueId, archiveChecks)
+          await prepareDeletedVenue(world.pool, tenantId(), world.venueId, archiveChecks)
         }
       }
       const result = await writeTableTokenFiles(
@@ -553,7 +565,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
     })
 
     it('a deleted venue with no tokens to withdraw is not an error', async () => {
-      await archiveVenue(world.pool, tenantId(), world.venueId, archiveChecks)
+      await prepareDeletedVenue(world.pool, tenantId(), world.venueId, archiveChecks)
       const result = await writeTableTokenFiles(
         { pool: world.pool, store },
         { tenantId: world.tenantId, venueId: world.venueId, retired: [] },

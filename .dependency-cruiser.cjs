@@ -529,6 +529,52 @@ module.exports = {
         ],
       },
     },
+    // The two rules above see one import. A helper that brings the set-up in would carry it into the
+    // app unseen, so nothing the app is built from may reach it, however many files lie between.
+    {
+      name: 'set-up-never-reached-from-the-app',
+      severity: 'error',
+      comment:
+        'A file the app is built from reaches packages/core/src/testing/prepare-venue.ts or packages/core/src/access/seed-authority.ts through the files it imports: they write with nobody asked. Import what you need from a file that does not bring them in.',
+      from: {
+        pathNot: [
+          '\\.test\\.[jt]sx?$',
+          '(^|/)tests/',
+          '^apps/web/src/server/access-record/',
+          '^apps/web/scripts/',
+          '^apps/worker/src/e2e/',
+          '^packages/core/src/testing/',
+          // What tests share, in the folder of what they test.
+          '^packages/core/src/service/songs/test-cards\\.ts$',
+          '^apps/web/src/server/security/attack-table\\.ts$',
+        ],
+      },
+      to: {
+        path: [
+          '^packages/core/src/testing/prepare-venue\\.ts$',
+          '^packages/core/src/access/seed-authority\\.ts$',
+        ],
+        reachable: true,
+      },
+    },
+    // A new organisation has nobody in it to ask, so its writer takes the sign-up's own proof.
+    {
+      name: 'sign-up-proof-only-from-sign-up',
+      severity: 'error',
+      comment:
+        'Only the sign-up (apps/web/src/server/auth.ts), tests and their set-up (packages/core/src/testing/prepare-venue.ts) may import @restro/core/sign-up (packages/core/src/access/sign-up.ts): it makes a new organisation with nobody asked. Everything in an organisation that is there asks its people: apps/web/src/server/menu-authority.ts.',
+      from: {
+        pathNot: [
+          '\\.test\\.[jt]sx?$',
+          '(^|/)tests/',
+          '^apps/web/src/server/auth\\.ts$',
+          '^packages/core/src/testing/prepare-venue\\.ts$',
+        ],
+      },
+      to: {
+        path: ['^packages/core/src/access/sign-up\\.ts$', '^@restro/core/sign-up(/|$)'],
+      },
+    },
     {
       name: 'system-authority-only-from-worker',
       severity: 'error',

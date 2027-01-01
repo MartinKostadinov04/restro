@@ -2,16 +2,16 @@
 // a delete and a payment that starts at the same moment, each on its own connection, so one of the
 // two always loses; and what holds back a delete but not Disconnect, or both, and the open thing each
 // of them names. Skipped without a database.
-import { createHash, randomUUID } from 'node:crypto'
 
+import { createHash, randomUUID } from 'node:crypto'
 import type { ReadTx } from '@restro/db'
 import { sql } from 'drizzle-orm'
 import pg from 'pg'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-
 import { hasDatabase } from '../apply/test-database'
-import { archiveVenue, CardPaymentOpenError } from '../apply/venue-lifecycle'
+import { CardPaymentOpenError } from '../apply/venue-lifecycle'
 import { newId } from '../ids'
+import { prepareDeletedVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
@@ -133,7 +133,7 @@ describe.skipIf(!hasDatabase)('a venue’s open card payments (as the restro_app
     }
   }
   const remove = (check: typeof openCardPayment = openCardPayment) =>
-    archiveVenue(world.app, world.tenantId, world.venueId, { openCardPayment: check })
+    prepareDeletedVenue(world.app, world.tenantId, world.venueId, { openCardPayment: check })
   const isDeleted = async () =>
     (
       await world.owner.query<{ deleted: boolean }>(

@@ -12,13 +12,17 @@ import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { z } from 'zod'
 
 import type { Can } from '../access'
-import { PayFirstSettingsError, patchPayFirstSettingsIn } from '../apply/pay-first-settings'
+import {
+  PayFirstSettingsError,
+  patchPayFirstSettingsIn,
+  payFirstKeyOf,
+} from '../apply/pay-first-settings'
 import { placeOf } from '../apply/place-check'
 import { idSchema } from '../ids'
 import { type PayFirstSettings, readPayFirstSettings } from '../pay-first-settings'
 import { readServiceCapabilities } from '../service-capabilities-config'
 import { PAYMENT_MODES } from '../templates/venue-menu'
-import type { ServiceTx } from './definition'
+import type { CommandDefinition, ServiceTx } from './definition'
 import { payFirstPossibleAt } from './pay-first'
 import type { Permission } from './permissions'
 import { accepted, refused, type ServiceResult } from './results'
@@ -60,6 +64,11 @@ export function payFirstPermissionOf(command: SetPayFirst): Permission {
     : 'settings.payment_tables'
 }
 
+/** What that permission stands for in the new list (D212). */
+export function payFirstProofOf(command: SetPayFirst): NonNullable<CommandDefinition['proves']> {
+  return { key: payFirstKeyOf(command.change) }
+}
+
 /** The Log's words for a value: `on`, `off`, `follow` (none), or a payment mode's code. */
 function logValue(value: unknown): string {
   return value === null ? 'follow' : value === true ? 'on' : value === false ? 'off' : String(value)
@@ -69,7 +78,8 @@ function logValue(value: unknown): string {
 export async function setPayFirst(stx: ServiceTx, command: SetPayFirst): Promise<ServiceResult> {
   const { change } = command
   try {
-    const done = await patchPayFirstSettingsIn(stx.tx, stx.venueId, change)
+    const can = stx.proof(payFirstKeyOf(change))
+    const done = await patchPayFirstSettingsIn(stx.tx, can, stx.venueId, change)
     if (done.changed) {
       const { level, value, group } = describe(change)
       await stx.log({
@@ -105,13 +115,13 @@ export interface PayFirstOverview {
   readonly overrides: number
 }
 
-/** The venue's pay first as the Paying card draws it. Reads only. */
+/** The pay first of the proof's venue as the Paying card draws it. Reads only. */
 export async function readPayFirstOverview(
   pool: DbPool,
-  tenantId: string,
-  venueId: string,
+  can: Can<'account.see'>,
   venueSettings: Readonly<Record<string, unknown>>,
 ): Promise<PayFirstOverview> {
+  const { tenantId, venueId } = placeOf(can, 'account.see')
   const settings = readPayFirstSettings(venueSettings)
   return withTenant(pool, tenantId, async (tx) => {
     const possible = await payFirstPossibleAt(tx, venueId)

@@ -254,17 +254,20 @@ describe.skipIf(!hasDatabase)('apply() against Postgres (as the restro_app role)
         sortKey: null,
         status: 'active',
       })
-      expect(await provisionMenu(app, tenant, venueId)).toEqual({ ...menu, created: false })
+      expect(await provisionMenu(app, seedAuthority(tenant), venueId)).toEqual({
+        ...menu,
+        created: false,
+      })
     })
 
     it('refuses a venue of another tenant and malformed ids', async () => {
-      await expect(provisionMenu(app, tenant, otherVenueId)).rejects.toMatchObject({
+      await expect(provisionMenu(app, seedAuthority(tenant), otherVenueId)).rejects.toMatchObject({
         code: 'venue_missing',
       })
-      await expect(provisionMenu(app, tenant, 'vn_nope')).rejects.toMatchObject({
+      await expect(provisionMenu(app, seedAuthority(tenant), 'vn_nope')).rejects.toMatchObject({
         code: 'invalid_input',
       })
-      await expect(provisionMenu(app, 'tn_nope', venueId)).rejects.toMatchObject({
+      await expect(provisionMenu(app, seedAuthority('tn_nope'), venueId)).rejects.toMatchObject({
         code: 'invalid_input',
       })
     })

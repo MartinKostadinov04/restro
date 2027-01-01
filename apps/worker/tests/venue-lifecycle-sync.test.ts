@@ -6,9 +6,11 @@
 //   - the schedule never queues a deleted venue, not even when its link is still there;
 //   - a till venue released by a deletion and linked to another venue builds that venue's own
 //     sections; the deleted venue's nodes are neither moved nor reused (the CF-16 keys).
+
 import { JOB_NAMES, type NodeId } from '@restro/core'
-import { archiveVenue, mapBarsyVenue, restoreVenue, setCatalogueRoot } from '@restro/core/apply'
-import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
+import { mapBarsyVenue, restoreVenue, setCatalogueRoot } from '@restro/core/apply'
+import { prepareDeletedVenue, prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -82,7 +84,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the sync (CF-18)', () => {
       ['a change check', JOB_NAMES.barsyIncremental],
       ['a places read', JOB_NAMES.placesRead],
     ])('%s ends skipped: no run, no call to the till, nothing written', async (_label, name) => {
-      await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
+      await prepareDeletedVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
       const before = { nodes: await count('nodes'), links: await count('source_links') }
       world.logLines.length = 0
 
@@ -105,8 +107,10 @@ describe.skipIf(!hasDatabase)('a deleted venue and the sync (CF-18)', () => {
     })
 
     it('after a restore the till venue is linked again (adjustments V1), so the same sync runs', async () => {
-      await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
-      expect(await restoreVenue(world.pool, world.tenantId, world.venueId)).toMatchObject({
+      await prepareDeletedVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
+      expect(
+        await restoreVenue(world.pool, seedAuthority(world.tenantId), world.venueId),
+      ).toMatchObject({
         relinked: true,
       })
       world.logLines.length = 0
@@ -139,7 +143,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the sync (CF-18)', () => {
         world.venueId,
       ])
       // And the real deletion, which releases the link.
-      await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
+      await prepareDeletedVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
       expect(await tick()).toEqual([])
     })
 
@@ -221,7 +225,12 @@ describe.skipIf(!hasDatabase)('a deleted venue and the sync (CF-18)', () => {
       expect(frozen.placements.length).toBeGreaterThan(0)
 
       // Delete A: the till venue is free. Venue B takes it over and pulls the same menu.
-      const archived = await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
+      const archived = await prepareDeletedVenue(
+        world.pool,
+        world.tenantId,
+        world.venueId,
+        archiveChecks,
+      )
       expect(archived.releasedTill).toBe(true)
       const venueB = (
         await prepareVenue(world.pool, world.tenantId, {

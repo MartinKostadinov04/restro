@@ -1,13 +1,15 @@
-// setOrderingSettings(): the writer of a venue's ordering settings, `venues.settings.ordering`
-// (spec #64 Implementation Decisions 3; ticket #66). Rule 1 keeps every write of the venue's data
-// in core/apply; the owner's settings screens (#85) call this and nothing else. The Log's `record`
-// entry for the change is written beside it on the service path (D122 §7).
+// The writers of a venue's ordering settings, `venues.settings.ordering` (spec #64 Implementation
+// Decisions 3; ticket #66). Rule 1 keeps every write of the venue's data in core/apply. The service
+// path's settings commands change some keys with `patchOrderingSettingsIn`, somebody leaving the team
+// drops off the alerts with `dropAlertRecipientIn`, and the Log's `record` entry is written beside
+// either (D122 §7). `setOrderingSettings` saves the whole object; no screen or job calls it.
 
 import { type DbPool, venues } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority, Can, VenueKey } from '../access'
 import { idSchema } from '../ids'
 import { hasPrivacyNotice } from '../legal-details'
 import {
@@ -17,6 +19,7 @@ import {
   serviceHoursProblem,
   WEEKDAYS,
 } from '../ordering-settings'
+import { requireAt, requireProof, requireProofs } from './place-check'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why `setOrderingSettings` refused. */
@@ -44,6 +47,33 @@ export class OrderingSettingsError extends Error {
   }
 }
 
+/** The permission each setting falls under. */
+const KEY_OF = {
+  capMinor: 'venue.order_rules',
+  pacePer15Minutes: 'venue.order_rules',
+  locationCheck: 'venue.order_rules',
+  spot: 'venue.order_rules',
+  radiusMetres: 'venue.order_rules',
+  passMinutes: 'venue.order_rules',
+  callLapseMinutes: 'venue.order_rules',
+  serviceHours: 'venue.hours',
+  closedDayHours: 'venue.hours',
+  preOpeningCheck: 'venue.hours',
+  alertRecipientUserIds: 'venue.alerts',
+  telegramChatId: 'venue.telegram',
+} as const satisfies Record<keyof OrderingSettings, VenueKey>
+
+/** The permissions the ordering settings fall under. */
+export type OrderingKey = (typeof KEY_OF)[keyof OrderingSettings]
+
+const ORDERING_KEYS = [...new Set(Object.values(KEY_OF))]
+
+/** The permissions a change needs: one for each group of settings it names. */
+export function orderingKeysOf(patch: Partial<OrderingSettings>): OrderingKey[] {
+  const names = Object.keys(patch) as (keyof OrderingSettings)[]
+  return [...new Set(names.map((name) => KEY_OF[name]))]
+}
+
 const InputSchema = z.strictObject({
   venueId: idSchema('vn'),
   /** The settings to save, or null to go back to the defaults. */
@@ -56,11 +86,12 @@ export type SetOrderingSettingsInput = z.input<typeof InputSchema>
 /**
  * Saves the venue's ordering settings (or removes them with `settings: null`) and returns what now
  * applies. Service hours are checked against the venue's service day. Other keys of
- * `venues.settings` are left alone. Idempotent.
+ * `venues.settings` are left alone. Idempotent. It replaces every setting, so it asks for all of
+ * their permissions.
  */
 export async function setOrderingSettings(
   pool: DbPool,
-  tenantId: string,
+  authority: Authority<'edit'>,
   input: SetOrderingSettingsInput,
 ): Promise<OrderingSettings> {
   const parsed = InputSchema.safeParse(input)
@@ -69,7 +100,7 @@ export async function setOrderingSettings(
   }
   const { venueId, settings: ordering } = parsed.data
 
-  return withTenantWrite(pool, tenantId, async (tx) => {
+  return withTenantWrite(pool, authority.tenantId, async (tx) => {
     const locked = await lockLiveVenue(tx, venueId, 'update')
     if (locked.refused !== null) {
       throw new OrderingSettingsError(
@@ -77,6 +108,7 @@ export async function setOrderingSettings(
         venueRefusalText(venueId, locked.refused),
       )
     }
+    for (const key of ORDERING_KEYS) await requireAt(tx, authority, key, venueId)
     if (ordering !== null) {
       // RR-O15: the location check turns on only once the venue has a privacy notice link; one
       // already on stays on.
@@ -110,14 +142,21 @@ export async function setOrderingSettings(
  * somebody who left, or left this venue). True when it was on the list. It rewrites that one key
  * and checks no other, so hours saved before a check existed never keep a person's alerts going.
  * A deleted venue is left alone: it sends no alerts.
+ *
+ * Somebody who leaves the team leaves the lists of every venue of the organisation, so the proof
+ * counts at all of them: it says that whoever took them off the team may do so at the venue they
+ * acted from.
  */
 export async function dropAlertRecipientIn(
   tx: WriteTx,
+  can: Can<'people.remove'>,
   venueId: string,
   userId: string,
 ): Promise<boolean> {
   const locked = await lockLiveVenue(tx, venueId, 'update')
   if (locked.refused !== null) return false
+  const actedFrom = { tenantId: locked.venue.tenantId, venueId: can.venueId ?? '' }
+  requireProof(can, 'people.remove', actedFrom)
   const { settings } = locked.venue
   const before = readOrderingSettings(settings).alertRecipientUserIds
   if (!before.includes(userId)) return false
@@ -150,9 +189,13 @@ export interface OrderingSettingsPatched {
  * Hours are checked against the venue's service day, and the location check is turned on only once
  * the venue has a privacy notice link (`privacy_missing`). Throws `OrderingSettingsError` for a
  * merged result that does not pass its checks or a venue that is gone; nothing is written then.
+ *
+ * `given` holds a proof for each of `orderingKeysOf(patch)`. Of Restro's own jobs only `telegram`
+ * comes here, for the group it heard of: any other setting beside it is refused.
  */
 export async function patchOrderingSettingsIn(
   tx: WriteTx,
+  given: { readonly can: Can<OrderingKey>; readonly more?: readonly Can<OrderingKey>[] },
   venueId: string,
   patch: Partial<OrderingSettings>,
 ): Promise<OrderingSettingsPatched> {
@@ -163,6 +206,8 @@ export async function patchOrderingSettingsIn(
       venueRefusalText(venueId, locked.refused),
     )
   }
+  const row = { tenantId: locked.venue.tenantId, venueId }
+  requireProofs(given, orderingKeysOf(patch), ORDERING_KEYS, row, { telegram: 'venue.telegram' })
   const before = readOrderingSettings(locked.venue.settings)
   const merged = OrderingSettingsSchema.safeParse({ ...before, ...patch })
   if (!merged.success) {

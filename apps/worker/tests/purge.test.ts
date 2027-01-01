@@ -28,7 +28,6 @@ import {
 } from '@restro/core'
 import {
   apply,
-  archiveVenue,
   createArea,
   createMenu,
   createTable,
@@ -39,7 +38,7 @@ import {
   publishMenu,
   upsertPlaces,
 } from '@restro/core/apply'
-import { prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
+import { prepareDeletedVenue, prepareMenu, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
@@ -288,7 +287,7 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
       status: 'missing',
     })
 
-    await archiveVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
+    await prepareDeletedVenue(world.pool, world.tenantId, world.venueId, archiveChecks)
     const result = await purgeVenue(scoped(), { tenantId: world.tenantId, venueId: world.venueId })
     expect(result).toMatchObject({ status: 'purged', publicId: world.venuePublicId })
     if (result.status !== 'purged') throw new Error('not purged')
