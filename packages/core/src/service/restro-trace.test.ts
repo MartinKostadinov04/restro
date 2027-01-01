@@ -370,7 +370,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
   it('records a venue made, renamed, taken offline, deleted and brought back', async () => {
     const { app, tenantId } = world
     const input = { name: 'Second', slug: testSlug('trace') }
-    const added = await change((t) => provisionVenue(app, tenantId, input, t))
+    const added = await change((t) => provisionVenue(app, seedAuthority(tenantId), input, t))
     const venueId = added.answer.id
     const venue = [{ venueId, what: 'venue' }]
     expect(added.told).toEqual([{ venueId, what: 'venue_created' }])
@@ -546,7 +546,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       const jobId = newId('jb')
       const trace = restroTrace({ userId: teamId, sessionId: 'sess-team', jobId })
       const input = { name: 'Off', slug: testSlug('trace') }
-      const venue = await provisionVenue(app, tenantId, input, trace)
+      const venue = await provisionVenue(app, seedAuthority(tenantId), input, trace)
       await archiveVenue(app, seedAuthority(tenantId), venue.id, checks, trace)
       await restoreVenue(app, seedAuthority(tenantId), venue.id, trace)
       const day = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
@@ -581,11 +581,16 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       const trace = restroTrace({ userId: teamId, sessionId: 'sess-team', jobId })
       const slug = testSlug('trace')
       let venueId = ''
-      const made = provisionVenue(app, tenantId, { name: 'Lost', slug }, async (tx, one) => {
-        await trace(tx, one)
-        venueId = one.venueId ?? ''
-        throw new Error('after the line was written')
-      })
+      const made = provisionVenue(
+        app,
+        seedAuthority(tenantId),
+        { name: 'Lost', slug },
+        async (tx, one) => {
+          await trace(tx, one)
+          venueId = one.venueId ?? ''
+          throw new Error('after the line was written')
+        },
+      )
       await expect(made).rejects.toThrow('after the line was written')
       expect(venueId).not.toBe('')
       expect(await lines(jobId)).toEqual([])

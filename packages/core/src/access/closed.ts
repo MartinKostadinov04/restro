@@ -403,12 +403,13 @@ export function makeNoAccess(tenantId: string): Access {
 }
 
 /**
- * What an authority may be used for. `edit` asks the permission of each change; the others are the
- * bulk writers, each with a permission of its own, and core limits what each may write. The others
+ * What an authority may be used for. `edit` asks the permission of each change; the next three are
+ * the bulk writers, each with a permission of its own, and core limits what each may write.
+ * `sign_up` makes a new organisation, where nobody holds anything yet (`sign-up.ts`). The others
  * are Restro's own jobs, named as their reasons are: no person has one, and only the writers of that
  * job take it.
  */
-export type Purpose = 'edit' | 'fill' | 'fill_undo' | 'copy' | JobPurpose
+export type Purpose = 'edit' | 'fill' | 'fill_undo' | 'copy' | 'sign_up' | JobPurpose
 
 /** The purposes only a job has. */
 export type JobPurpose = Extract<SystemReason, 'floor' | 'upkeep' | 'publish' | 'telegram'>

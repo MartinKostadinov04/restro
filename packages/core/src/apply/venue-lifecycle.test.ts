@@ -584,7 +584,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       ],
       [
         'provisionMenu',
-        (venueId) => applyEntry.provisionMenu(app, tenant, venueId),
+        (venueId) => applyEntry.provisionMenu(app, seedAuthority(tenant), venueId),
         'venue_archived',
         'venue_missing',
       ],

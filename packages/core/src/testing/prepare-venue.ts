@@ -1,9 +1,12 @@
 // An organisation, a venue with its first menu and its modules, or a deleted venue, for a test or a
 // seed script that needs them before its own work starts. The writers in core/apply make them, asked
-// for with the seed's authority; whoever tests those writers calls them directly. No app or worker
-// code may import it (dependency-cruiser: `prepare-venue-only-from-tests-and-seeds`).
+// for with the seed's authority, the organisation with the sign-up's own; whoever tests those
+// writers calls them directly. No app or worker code may import it, or reach it through another
+// file (dependency-cruiser: `prepare-venue-only-from-tests-and-seeds`,
+// `set-up-never-reached-from-the-app`).
 import type { DbPool, Venue } from '@restro/db'
 import { seedAuthority } from '../access/seed-authority'
+import { signUpAuthority } from '../access/sign-up'
 import {
   type SetModulesInput,
   type SetOpenedModulesInput,
@@ -13,7 +16,6 @@ import {
 import {
   type ProvisionedMenu,
   type ProvisionedTenant,
-  type ProvisionTenantInput,
   type ProvisionVenueInput,
   provisionMenu,
   provisionTenant,
@@ -25,9 +27,9 @@ import type { VenueModules } from '../modules'
 /** The organisation, made if it is not there yet. */
 export function prepareTenant(
   pool: DbPool,
-  input: ProvisionTenantInput,
+  input: { readonly tenantId: string; readonly name: string },
 ): Promise<ProvisionedTenant> {
-  return provisionTenant(pool, input)
+  return provisionTenant(pool, signUpAuthority(input.tenantId), input.name)
 }
 
 /** A venue of the organisation, without a menu. */
@@ -36,7 +38,7 @@ export function prepareVenue(
   tenantId: string,
   input: ProvisionVenueInput,
 ): Promise<Venue> {
-  return provisionVenue(pool, tenantId, input)
+  return provisionVenue(pool, seedAuthority(tenantId), input)
 }
 
 /** The venue's first menu, made if it has none yet. */
@@ -45,7 +47,7 @@ export function prepareMenu(
   tenantId: string,
   venueId: string,
 ): Promise<ProvisionedMenu> {
-  return provisionMenu(pool, tenantId, venueId)
+  return provisionMenu(pool, seedAuthority(tenantId), venueId)
 }
 
 /** The modules the venue uses, switched as the owner would. */

@@ -57,7 +57,7 @@ describe.skipIf(!hasDatabase)(
 
       // Another venue cannot be created with, or renamed to, the old name.
       await expect(
-        provisionVenue(app, tenant, { name: 'Squatter', slug: first }),
+        provisionVenue(app, seedAuthority(tenant), { name: 'Squatter', slug: first }),
       ).rejects.toMatchObject({ code: 'slug_taken' })
       const neighbour = (
         await prepareVenue(app, tenant, { name: 'Neighbour', slug: testSlug('neighbour') })
@@ -86,7 +86,10 @@ describe.skipIf(!hasDatabase)(
           .sort(),
       ).toEqual([first, second].sort())
       // Another organisation is free to use the same names (the history is per organisation).
-      const elsewhere = await provisionVenue(app, other, { name: 'Elsewhere', slug: first })
+      const elsewhere = await provisionVenue(app, seedAuthority(other), {
+        name: 'Elsewhere',
+        slug: first,
+      })
       expect(elsewhere.slug).toBe(first)
       expect(await withTenant(app, other, (tx) => tx.select().from(venueSlugHistory))).toEqual([])
     })

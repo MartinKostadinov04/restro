@@ -25,6 +25,7 @@ import {
   type VenueId,
 } from '@restro/core'
 import {
+  type Authority,
   addVenueFromTillVenue,
   archiveVenue,
   CardPaymentOpenError,
@@ -117,7 +118,7 @@ const MAX_ADDRESS_ATTEMPTS = 20
 
 /** A hand-made venue and its empty menu; the address name is the person's. */
 async function createByHand(
-  tenantId: string,
+  authority: Authority<'edit'>,
   data: CreateVenueData,
   trace: ChangeTrace | undefined,
 ): Promise<CreateVenueResult> {
@@ -128,7 +129,7 @@ async function createByHand(
   const pool = getPool()
   const venue = await provisionVenue(
     pool,
-    tenantId,
+    authority,
     {
       name,
       slug,
@@ -142,7 +143,7 @@ async function createByHand(
     trace,
   )
   try {
-    await provisionMenu(pool, tenantId, venue.id)
+    await provisionMenu(pool, authority, venue.id)
   } catch (error) {
     // The venue exists and a retry would make a second one. The composer offers "Create the
     // menu" on a venue without one, so send the person there.
@@ -159,12 +160,12 @@ async function createByHand(
  * nothing behind.
  */
 async function createFromTillVenue(
-  tenantId: string,
+  authority: Authority<'edit'>,
   source: { readonly integrationId: string; readonly bid: number },
   trace: ChangeTrace | undefined,
 ): Promise<CreateVenueResult> {
   const pool = getPool()
-  const till = await loadTillVenueToAdd(pool, tenantId, source.integrationId, source.bid)
+  const till = await loadTillVenueToAdd(pool, authority.tenantId, source.integrationId, source.bid)
   if (till === null) return { ok: false, error: 'invalid' }
   if (till.linked) return { ok: false, error: 'link_taken' }
   const name = Array.from(till.name.trim()).slice(0, MAX_VENUE_NAME_LENGTH).join('').trim()
@@ -173,7 +174,7 @@ async function createFromTillVenue(
     try {
       const added = await addVenueFromTillVenue(
         pool,
-        tenantId,
+        authority,
         source.integrationId,
         source.bid,
         {
@@ -212,18 +213,20 @@ export async function createVenueAction(
   const parsed = CreateVenueInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   try {
-    const { organization, user, sessionId } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     if (parsed.data.organizationId !== organization.id) return OTHER_ORGANIZATION
     if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
     }
-    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const { trace } = await personRecord(signIn)
+    const authority = await organizationAuthorityOf({ ...signIn, signedInAt })
     const { source } = parsed.data
     const created =
       source.kind === 'instance'
-        ? await createFromTillVenue(organization.id, source, trace)
-        : await createByHand(organization.id, parsed.data, trace)
+        ? await createFromTillVenue(authority, source, trace)
+        : await createByHand(authority, parsed.data, trace)
     if (created.ok) revalidatePath('/venues')
     return created
   } catch (error) {
@@ -233,6 +236,7 @@ export async function createVenueAction(
       if (error.code === 'invalid_input') return { ok: false, error: 'invalid' }
       if (error.code === 'slug_taken') return { ok: false, error: 'taken' }
     }
+    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
     logError('venue_create_failed', error)
     return { ok: false, error: 'failed' }
   }

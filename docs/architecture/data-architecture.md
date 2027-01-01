@@ -308,6 +308,8 @@ Their reads take a proof too: the menu list needs `menu.see` (or `tables.see`, f
 - **A venue:** its name and address name need `venue.name`, taking it offline `venue.offline`, its modules `venue.modules`, its guest services `venue.features`. Which modules a venue has access to (`setOpenedModules`) is Restro's own, `restro.module_open`.
 - **Deleting and restoring** both need `owner.venue_delete`. Deleting asks for a fresh sign-in and restoring does not, so restoring is an action with a sign-in level of its own (`core/access/action-sign-in.ts`).
 - **The organisation:** its name and address need `owner.rename`, the systems it chose `pos.connect`.
+- **A new venue, and its first menu,** need `venues.create` in the organisation. The worker's catalogue upload makes the first menu too, with its own reason `catalogue_upload`; no other job does.
+- **A new organisation** is made by signing up, when nobody can hold a permission there yet. The sign-up has a proof of its own (`signUpAuthority`, which only the sign-up code may import: `sign-up-proof-only-from-sign-up`). It makes the one organisation it names, opens nothing else, and changes nothing where the organisation is already there.
 - **The settings a command writes** (ordering, alerts, paying, pay first): the command asks, and hands the writer its proof in the same transaction. The writer works out which permissions the change touches and refuses one that was not shown, so a command for the alerts cannot change the service hours.
 - **A Telegram group** is linked by the worker, with the reason `telegram`: whoever made the signed link was asked then (`venue.telegram`). It opens the group's one field and nothing else.
 

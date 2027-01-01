@@ -5,7 +5,7 @@
 // It refuses to run unless NODE_ENV is "development" and the database is on this machine
 // (scripts/lib/guard.ts). It goes through the real paths: the organisation is created with Better
 // Auth's `createOrganization` (whose hook creates the tenant row), the venue with core's
-// `provisionVenue`, and the venue's menu with core's `provisionMenu` and `apply()` (a made-up
+// `prepareVenue`, and the venue's menu with core's `prepareMenu` and `apply()` (a made-up
 // barsy integration and pull: see lib/demo-menu.ts). It connects as the app role (DATABASE_URL),
 // like the web app.
 //

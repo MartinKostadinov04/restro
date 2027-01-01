@@ -202,7 +202,7 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
 
   it('reads a venue with no key as before the switch, and a provisioned one with the key it was given', async () => {
     expect(readModules(await settingsOf())).toEqual(ALL_ON)
-    const fresh = await provisionVenue(app, tenant, {
+    const fresh = await provisionVenue(app, seedAuthority(tenant), {
       name: 'Fresh',
       slug: testSlug('modules-fresh'),
       modules: NEW_VENUE_MODULES,

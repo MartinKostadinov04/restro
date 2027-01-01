@@ -5,12 +5,15 @@
 // same for what is inside a venue, `settings-writers.test.ts` for the settings of its services.
 
 import { fileURLToPath } from 'node:url'
+import { withTenantWrite } from '@restro/db/write'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { type Authority, PERMISSION_KEYS, PERMISSION_LIST, type PermissionKey } from '../../access'
 import { ACTION_SIGN_IN } from '../../access/action-sign-in'
 import { seedAuthority } from '../../access/seed-authority'
+import { signUpAuthority } from '../../access/sign-up'
 import { type JobReason, systemAuthority } from '../../access/system-authority'
+import { addVenueFromTillVenue, upsertBarsyVenues } from '../../apply/barsy-venues'
 import { setGuestFeatures } from '../../apply/guest-features'
 import { setModules, setOpenedModules } from '../../apply/modules'
 import {
@@ -18,7 +21,15 @@ import {
   renameTenant,
   setOrganizationSystems,
 } from '../../apply/organization'
-import { renameVenueSlug } from '../../apply/provision'
+import {
+  provisionMenu,
+  provisionMenuIn,
+  provisionTenant,
+  provisionVenue,
+  provisionVenueIn,
+  renameVenueSlug,
+} from '../../apply/provision'
+import { createIntegration } from '../../apply/sources'
 import { hasDatabase, testSlug } from '../../apply/test-database'
 import {
   archiveVenue,
@@ -35,15 +46,17 @@ import { DEFAULT_GUEST_FEATURES } from '../../theme'
 import type { ServiceActor } from '../context'
 import { organizationAuthority, placeAuthority } from './authority'
 
-const FILES = ['venue-lifecycle', 'modules', 'guest-features', 'organization']
+const FILES = ['venue-lifecycle', 'modules', 'guest-features', 'organization', 'provision']
 /** In a file whose other writers have their turn later. */
-const ONE_BY_ONE = ['renameVenueSlug']
+const ONE_BY_ONE = ['addVenueFromTillVenue']
 const SRC = fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/')
 
 let world: ServiceWorld
 
 interface Row {
   readonly venueId: string
+  /** A till venue that is no venue of ours yet. */
+  readonly till: { readonly integrationId: string; readonly bid: number }
 }
 type Write = (by: Authority<'edit'>, row: Row) => Promise<unknown>
 
@@ -70,12 +83,17 @@ const AT_A_VENUE = {
 } as const satisfies Record<string, readonly [PermissionKey, Write]>
 
 interface More {
-  /** The venue it works on is a deleted one. */
+  /** The venue it works on is a deleted one, or has no menu yet. */
   readonly deleted?: true
+  readonly noMenu?: true
   readonly signIn?: 'own'
   /** It writes the organisation itself and names no venue. */
   readonly noVenue?: true
+  /** The one job that writes it too. */
+  readonly job?: JobReason
 }
+
+const aNewVenue = () => ({ name: 'Bar', slug: testSlug('writers-made') })
 
 /** A writer whose permission is held for the whole organisation. */
 const IN_AN_ORGANIZATION = {
@@ -102,10 +120,40 @@ const IN_AN_ORGANIZATION = {
   ],
   setOrganizationSystems: [
     'pos.connect',
-    (by) => setOrganizationSystems(world.app, by, ['sim']),
+    (by) => setOrganizationSystems(world.app, by, ['barsy', 'sim']),
+    { noVenue: true },
+  ],
+  provisionVenue: [
+    'venues.create',
+    (by) => provisionVenue(world.app, by, aNewVenue()),
+    { noVenue: true },
+  ],
+  provisionVenueIn: [
+    'venues.create',
+    (by) => withTenantWrite(world.app, by.tenantId, (tx) => provisionVenueIn(tx, by, aNewVenue())),
+    { noVenue: true },
+  ],
+  provisionMenu: [
+    'venues.create',
+    (by, { venueId }) => provisionMenu(world.app, by, venueId),
+    { noMenu: true, job: 'catalogue_upload' },
+  ],
+  provisionMenuIn: [
+    'venues.create',
+    (by, { venueId }) =>
+      withTenantWrite(world.app, by.tenantId, (tx) => provisionMenuIn(tx, by, venueId)),
+    { noMenu: true, job: 'catalogue_upload' },
+  ],
+  addVenueFromTillVenue: [
+    'venues.create',
+    (by, { till }) =>
+      addVenueFromTillVenue(world.app, by, till.integrationId, till.bid, aNewVenue()),
     { noVenue: true },
   ],
 } as const satisfies Record<string, readonly [PermissionKey, Write, More?]>
+
+/** The sign-up alone, with a proof no permission answers for. */
+const SIGN_UP = ['provisionTenant']
 
 /** Restro's team alone. */
 const RESTRO = {
@@ -132,7 +180,10 @@ it('has a case for every writer of these files that takes a proof', { timeout: 3
     ({ name, file, proof }) => proof && (files.includes(file) || ONE_BY_ONE.includes(name)),
   )
   expect(writers.map(({ name }) => name).sort()).toEqual(
-    [AT_A_VENUE, IN_AN_ORGANIZATION, RESTRO].flatMap((group) => Object.keys(group)).sort(),
+    [
+      ...[AT_A_VENUE, IN_AN_ORGANIZATION, RESTRO].flatMap((group) => Object.keys(group)),
+      ...SIGN_UP,
+    ].sort(),
   )
 })
 
@@ -143,6 +194,8 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
   /** An organisation nobody here belongs to, and its venue. */
   let otherTenantId: string
   let otherVenueId: string
+  let integrationId: string
+  let lastBid = 0
 
   async function refuses(attempt: () => Promise<unknown>) {
     const before = await stored()
@@ -164,10 +217,13 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
     PERMISSION_KEYS.filter((other) => other !== key && PERMISSION_LIST[other].place !== 'restro')
 
   /** A venue of its own for each case, with its menu, so no case meets another's writes. */
-  async function venue(deleted = false): Promise<Row> {
+  async function venue({ deleted, noMenu }: More = {}): Promise<Row> {
     const { app, tenantId } = world
     const made = await prepareVenue(app, tenantId, { name: 'Bar', slug: testSlug('writers') })
-    await prepareMenu(app, tenantId, made.id)
+    if (!noMenu) await prepareMenu(app, tenantId, made.id)
+    lastBid += 1
+    const till = { integrationId, bid: lastBid }
+    await upsertBarsyVenues(app, tenantId, integrationId, [{ bid: till.bid, name: 'Bar' }])
     const on = { ordering: true, reservations: true, song_requests: true }
     await world.owner.query(
       `update restro.venues set settings = settings || jsonb_build_object('modules', $2::jsonb,
@@ -178,7 +234,7 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
       const none = { openCardPayment: () => Promise.resolve(null) }
       await archiveVenue(app, seedAuthority(tenantId), made.id, none)
     }
-    return { venueId: made.id }
+    return { venueId: made.id, till }
   }
 
   beforeAll(async () => {
@@ -192,6 +248,8 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
     )
     const other = { name: 'Bar', slug: testSlug('writers-other') }
     otherVenueId = (await prepareVenue(world.app, otherTenantId, other)).id
+    const instance = { kind: 'barsy', host: 'venue-writers.test' } as const
+    integrationId = (await createIntegration(world.app, world.tenantId, instance)).id
     stored = await storedOf(world, [world.tenantId, otherTenantId])
   }, 60_000)
 
@@ -206,10 +264,11 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
       await refuses(() => write(job, row))
     }
   }
+  const rowThere = (): Row => ({ venueId: otherVenueId, till: { integrationId, bid: lastBid } })
   /** A venue of an organisation the authority is not for: not there at all, or refused. */
   async function leavesAnotherOrganizationAlone(write: Write, by: Authority<'edit'>) {
     const before = await stored()
-    await expect(write(by, { venueId: otherVenueId })).rejects.toThrow()
+    await expect(write(by, rowThere())).rejects.toThrow()
     expect(await stored()).toEqual(before)
   }
 
@@ -265,7 +324,7 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
   describe.each(Object.entries(IN_AN_ORGANIZATION))(
     '%s',
     (_name, [key, write, more]: readonly [PermissionKey, Write, More?]) => {
-      const rowOf = () => venue(more?.deleted)
+      const rowOf = () => venue(more)
 
       it('refuses somebody without it, whatever else they may do', async () => {
         const row = await rowOf()
@@ -295,11 +354,21 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
         const there = organizationAuthority({
           ...{ tenantId: otherTenantId, actor: holder, signedInAt: new Date() },
         })
-        await refuses(() => write(there, { venueId: otherVenueId }))
+        await refuses(() => write(there, rowThere()))
       })
 
       it('refuses each of Restro’s own jobs', async () => {
-        await refusesEveryJob(write, await rowOf())
+        const { job } = more ?? {}
+        const row = await rowOf()
+        await refusesEveryJob(write, row, job && [job])
+        if (!job) return
+        const { tenantId } = world
+        await writes(() => write(systemAuthority({ tenantId, reason: job }) as never, row))
+      })
+
+      it('refuses the proof of a sign-up', async () => {
+        const row = await rowOf()
+        await refuses(() => write(signUpAuthority(world.tenantId) as never, row))
       })
 
       it('asks for the password again where the permission does', async () => {
@@ -317,6 +386,50 @@ describe.skipIf(!hasDatabase)('a writer of a venue called without its permission
       })
     },
   )
+
+  describe('provisionTenant', () => {
+    const make = (by: unknown) =>
+      provisionTenant(world.app, by as Authority<'sign_up'>, 'Night group')
+    const namesOf = async (ids: readonly string[]) =>
+      (
+        await world.owner.query<{ name: string }>(
+          'select name from restro.tenants where id = any($1)',
+          [ids],
+        )
+      ).rows.map(({ name }) => name)
+
+    it('refuses a person, whatever they may do, where the organisation is not there yet', async () => {
+      const tenantId = newId('tn')
+      const all = PERMISSION_KEYS.filter((key) => PERMISSION_LIST[key].place !== 'restro')
+      const actor = await personWith(world, { [EVERYWHERE]: all })
+      const theirs = organizationAuthority({ tenantId, actor, signedInAt: new Date() })
+      await expect(make(theirs)).rejects.toMatchObject(refused)
+      await refuses(() => make(everywhere(actor)))
+      expect(await namesOf([tenantId])).toEqual([])
+    })
+
+    it('refuses each of Restro’s own jobs', async () => {
+      const tenantId = newId('tn')
+      for (const reason of JOBS) {
+        const job = systemAuthority({ tenantId, reason }) as Authority<'edit'>
+        await expect(make(job)).rejects.toMatchObject(refused)
+      }
+      expect(await namesOf([tenantId])).toEqual([])
+    })
+
+    it('makes the one organisation the sign-up is for', async () => {
+      const tenantId = newId('tn')
+      expect(await make(signUpAuthority(tenantId))).toMatchObject({ created: true })
+      expect(await namesOf([tenantId])).toEqual(['Night group'])
+      await world.owner.query('delete from restro.tenants where id = $1', [tenantId])
+    })
+
+    it('writes nothing to an organisation that is there', async () => {
+      const before = await stored()
+      expect(await make(signUpAuthority(otherTenantId))).toMatchObject({ created: false })
+      expect(await stored()).toEqual(before)
+    })
+  })
 
   describe.each(Object.entries(RESTRO))('%s', (_name, [, write]) => {
     const team = async (): Promise<ServiceActor> => {

@@ -19,6 +19,7 @@
     "./role-rows-testing": "./src/testing/role-rows.ts",
     "./service/song-catalogue": "./src/service/song-catalogue.ts",
     "./seal-open": "./src/seal/open/index.ts",
+    "./sign-up": "./src/access/sign-up.ts",
     "./system-authority": "./src/access/system-authority.ts"
   },
   "scripts": {

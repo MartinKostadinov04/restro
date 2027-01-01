@@ -51,7 +51,7 @@ export async function placeAuthorityOf(
 
 /**
  * For the writes that ask about the organisation itself, at none of its venues: its name and
- * address, the systems it uses, deleting a venue and bringing it back. `signedInAt` is read as in
+ * address, the systems it uses, adding a venue, deleting one and bringing it back. `signedInAt` is read as in
  * `placeAuthorityOf`.
  */
 export async function organizationAuthorityOf(

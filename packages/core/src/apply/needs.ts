@@ -227,7 +227,8 @@ export function needsOf(
       return fillNeeds(change)
     case 'copy':
       return copyNeeds(change)
-    // Restro's own jobs write no menu.
+    // Restro's own jobs write no menu, and a sign-up neither.
+    case 'sign_up':
     case 'floor':
     case 'upkeep':
     case 'publish':

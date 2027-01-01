@@ -1,6 +1,5 @@
 {
   "apply/barsy-venues.ts": [
-    "addVenueFromTillVenue",
     "clearBarsyVenueChoices",
     "mapBarsyVenue",
     "mirrorTillVenueIn",
@@ -10,13 +9,6 @@
     "upsertPlaces"
   ],
   "apply/job-runs.ts": ["failStuckJobRuns", "finishJobRun", "startJobRun"],
-  "apply/provision.ts": [
-    "provisionMenu",
-    "provisionMenuIn",
-    "provisionTenant",
-    "provisionVenue",
-    "provisionVenueIn"
-  ],
   "apply/sources.ts": [
     "appendSourceRecords",
     "createIntegration",

@@ -17,6 +17,7 @@ import { createMenu, listMenus, listMenusForPublishing } from '../../apply/menus
 import { readModulesView } from '../../apply/modules'
 import { organizationSlugIsFree } from '../../apply/organization'
 import { archivedCodeFiles, archiveTablesIn } from '../../apply/pos-tables'
+import { provisionMenu, provisionTenant, provisionVenue } from '../../apply/provision'
 import {
   listSnapshots,
   loadCurrentSnapshot,
@@ -48,6 +49,7 @@ declare const edit: Authority<'edit'>
 declare const publishJob: Authority<'publish'>
 declare const bookings: Can<'bookings.see'>
 declare const upkeep: Authority<'upkeep'>
+declare const signUp: Authority<'sign_up'>
 const at = { tenantId: 'tn_x', venueId: 'vn_x' }
 const files = { venueId: 'vn_x', tableIds: [] }
 const sizes = { thumb: 320, card: 640, full: 800 }
@@ -156,6 +158,13 @@ const neverCalled = [
   // @ts-expect-error a person's edit is not a job of ours
   () => sealPlainTableCodes(pool, edit, key),
 
+  // @ts-expect-error a person's edit is not a sign-up
+  () => provisionTenant(pool, edit, 'Night group'),
+  // @ts-expect-error a sign-up is not a person's edit
+  () => provisionVenue(pool, signUp, { name: 'Bar', slug: 'bar' }),
+  // @ts-expect-error a sign-up is not a person's edit
+  () => provisionMenu(pool, signUp, 'vn_x'),
+
   // Nobody makes one by writing it down, or by an answer that may be a no.
   // @ts-expect-error an object of the same shape is no proof
   () => listVenueTables(pool, { ...see }),
@@ -164,5 +173,5 @@ const neverCalled = [
 ]
 
 it('a read or a writer of a venue without its proof does not compile', () => {
-  expect(neverCalled).toHaveLength(49)
+  expect(neverCalled).toHaveLength(52)
 })

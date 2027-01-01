@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
+import { signUpAuthority } from '../access/sign-up'
 import { newId } from '../ids'
 import * as core from '../index'
 import * as applyEntry from './index'
@@ -35,14 +36,14 @@ describe('module boundary', () => {
 
 describe('input checks (no database needed)', () => {
   it('provisionTenant refuses a malformed tenant id and an empty name', async () => {
+    await expect(provisionTenant(unusedPool, signUpAuthority('tn_short'), 'Club')).rejects.toThrow(
+      ProvisionError,
+    )
+    await expect(provisionTenant(unusedPool, signUpAuthority(newId('vn')), 'Club')).rejects.toThrow(
+      ProvisionError,
+    )
     await expect(
-      provisionTenant(unusedPool, { tenantId: 'tn_short', name: 'Club' }),
-    ).rejects.toThrow(ProvisionError)
-    await expect(
-      provisionTenant(unusedPool, { tenantId: newId('vn'), name: 'Club' }),
-    ).rejects.toThrow(ProvisionError)
-    await expect(
-      provisionTenant(unusedPool, { tenantId: newId('tn'), name: '   ' }),
+      provisionTenant(unusedPool, signUpAuthority(newId('tn')), '   '),
     ).rejects.toMatchObject({
       code: 'invalid_input',
     })
@@ -65,14 +66,16 @@ describe('input checks (no database needed)', () => {
       { name: 'Club', slug: 'main', enabledLocales: ['bg_BG', 'xx_XX' as 'bg_BG'] },
     ],
   ] as const)('provisionVenue refuses %s', async (_label, input) => {
-    await expect(provisionVenue(unusedPool, newId('tn'), input)).rejects.toMatchObject({
+    await expect(
+      provisionVenue(unusedPool, seedAuthority(newId('tn')), input),
+    ).rejects.toMatchObject({
       code: 'invalid_input',
     })
   })
 
   it('provisionVenue refuses a malformed tenant id', async () => {
     await expect(
-      provisionVenue(unusedPool, 'tn_nope', { name: 'Club', slug: 'main' }),
+      provisionVenue(unusedPool, seedAuthority('tn_nope'), { name: 'Club', slug: 'main' }),
     ).rejects.toMatchObject({ code: 'invalid_input' })
   })
 
@@ -123,9 +126,9 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
   })
 
   it('provisionTenant creates the tenant row, visible to that tenant only', async () => {
-    const created = await provisionTenant(app, { tenantId: tenantA, name: '  Club A ' })
+    const created = await provisionTenant(app, signUpAuthority(tenantA), '  Club A ')
     expect(created).toEqual({ id: tenantA, name: 'Club A', created: true })
-    await provisionTenant(app, { tenantId: tenantB, name: 'Club B' })
+    await provisionTenant(app, signUpAuthority(tenantB), 'Club B')
 
     const seenByA = await withTenant(app, tenantA, (tx) => tx.select().from(tenants))
     expect(seenByA.map((tenant) => tenant.id)).toEqual([tenantA])
@@ -134,12 +137,12 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
   })
 
   it('provisionTenant is idempotent: a second call changes nothing', async () => {
-    const again = await provisionTenant(app, { tenantId: tenantA, name: 'A different name' })
+    const again = await provisionTenant(app, signUpAuthority(tenantA), 'A different name')
     expect(again).toEqual({ id: tenantA, name: 'Club A', created: false })
   })
 
   it('provisionVenue creates a venue with the documented defaults and a fresh vn_ id', async () => {
-    const venue = await provisionVenue(app, tenantA, {
+    const venue = await provisionVenue(app, seedAuthority(tenantA), {
       name: ' Demo Club Sofia ',
       slug: slugA,
     })
@@ -157,7 +160,7 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
   })
 
   it('a venue is visible to its tenant only (row-level security does the isolation)', async () => {
-    await provisionVenue(app, tenantB, { name: 'Club B main', slug: slugB })
+    await provisionVenue(app, seedAuthority(tenantB), { name: 'Club B main', slug: slugB })
     const seenByA = await withTenant(app, tenantA, (tx) => tx.select().from(venues))
     const seenByB = await withTenant(app, tenantB, (tx) => tx.select().from(venues))
     expect(seenByA.map((venue) => venue.slug)).toEqual([slugA])
@@ -165,7 +168,7 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
   })
 
   it('provisionVenue accepts the venue settings it is given', async () => {
-    const venue = await provisionVenue(app, tenantB, {
+    const venue = await provisionVenue(app, seedAuthority(tenantB), {
       name: 'Second',
       slug: testSlug('second'),
       timezone: 'Europe/Vienna',
@@ -192,7 +195,7 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
 
     const more = await Promise.all(
       Array.from({ length: 5 }, (_, i) =>
-        provisionVenue(app, tenantB, { name: `Code ${i}`, slug: testSlug('code') }),
+        provisionVenue(app, seedAuthority(tenantB), { name: `Code ${i}`, slug: testSlug('code') }),
       ),
     )
     const codes = [first.publicId, ...more.map((venue) => venue.publicId)]
@@ -203,9 +206,9 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
   it('keeps a slug unique within an organisation and free across organisations (D84)', async () => {
     // slugA is tenantA's already. A second venue of tenantA is refused; one of tenantB is fine.
     await expect(
-      provisionVenue(app, tenantA, { name: 'Another', slug: slugA }),
+      provisionVenue(app, seedAuthority(tenantA), { name: 'Another', slug: slugA }),
     ).rejects.toMatchObject({ code: 'slug_taken' })
-    const sameInB = await provisionVenue(app, tenantB, { name: 'Twin', slug: slugA })
+    const sameInB = await provisionVenue(app, seedAuthority(tenantB), { name: 'Twin', slug: slugA })
     expect(sameInB.slug).toBe(slugA)
     const seenByA = await withTenant(app, tenantA, (tx) => tx.select().from(venues))
     expect(seenByA.filter((venue) => venue.slug === slugA)).toHaveLength(1)
@@ -220,11 +223,11 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
       )[0]
 
     it('changes the slug and leaves the public code and every other column alone', async () => {
-      const venue = await provisionVenue(app, tenantA, {
+      const venue = await provisionVenue(app, seedAuthority(tenantA), {
         name: 'Renamed',
         slug: testSlug('before'),
       })
-      await provisionMenu(app, tenantA, venue.id)
+      await provisionMenu(app, seedAuthority(tenantA), venue.id)
       const after = testSlug('after')
       const result = await renameVenueSlug(app, seedAuthority(tenantA), venue.id, after)
       expect(result).toEqual({
@@ -247,7 +250,10 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
     })
 
     it('keeps the code through many renames, and writes nothing for the slug it already has', async () => {
-      const venue = await provisionVenue(app, tenantA, { name: 'Many', slug: testSlug('many') })
+      const venue = await provisionVenue(app, seedAuthority(tenantA), {
+        name: 'Many',
+        slug: testSlug('many'),
+      })
       for (const slug of ['one', 'two', 'a', 'one']) {
         const result = await renameVenueSlug(app, seedAuthority(tenantA), venue.id, slug)
         expect(result).toMatchObject({ slug, publicId: venue.publicId, changed: true })
@@ -262,13 +268,16 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
     })
 
     it('takes a slug another venue holds', async () => {
-      const venue = await provisionVenue(app, tenantA, { name: 'Twin', slug: testSlug('twin') })
+      const venue = await provisionVenue(app, seedAuthority(tenantA), {
+        name: 'Twin',
+        slug: testSlug('twin'),
+      })
       const result = await renameVenueSlug(app, seedAuthority(tenantA), venue.id, slugB)
       expect(result).toMatchObject({ slug: slugB, changed: true })
     })
 
     it('does not see a venue of another tenant: venue_missing, nothing changed', async () => {
-      const theirs = await provisionVenue(app, tenantB, {
+      const theirs = await provisionVenue(app, seedAuthority(tenantB), {
         name: 'Theirs',
         slug: testSlug('theirs'),
       })
@@ -289,7 +298,10 @@ describe.skipIf(!hasDatabase)('provisioning against Postgres (as the restro_app 
 
   it('provisionVenue reports a tenant that has no row yet', async () => {
     await expect(
-      provisionVenue(app, tenantWithoutRow, { name: 'Orphan', slug: testSlug('orphan') }),
+      provisionVenue(app, seedAuthority(tenantWithoutRow), {
+        name: 'Orphan',
+        slug: testSlug('orphan'),
+      }),
     ).rejects.toMatchObject({ name: 'ProvisionError', code: 'tenant_missing' })
   })
 })

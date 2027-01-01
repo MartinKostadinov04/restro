@@ -152,16 +152,33 @@ export function requireJob<P extends JobPurpose>(
 /** What Restro itself writes because of what the POS sent: the sync signs it as this author. */
 const AS_RESTRO = { source: 'manual', actor: 'system' } as const
 
-/** The sync's own signature. Another job's is no proof here, whatever else it may write. */
-function isSync(signed: Signed | null): boolean {
+/** One job's own signature. Another job's is no proof here, whatever else it may write. */
+function isJobs(signed: Signed | null, reason: SystemReason): boolean {
   const who = signed?.who
-  return who?.kind === 'system' && (who.reason === 'sync' || who.reason === 'seed')
+  return who?.kind === 'system' && (who.reason === reason || who.reason === 'seed')
 }
 
 /** A writer only the sync may use, for something that is no menu change. */
 export async function requireSync(tx: WriteTx, authority: Authority<'edit'>): Promise<void> {
   const stated = { tenantId: authority.tenantId, ...AS_RESTRO }
-  if (!isSync(await authority.check(tx, stated, []))) throw notAllowed('only the sync may')
+  if (!isJobs(await authority.check(tx, stated, []), 'sync')) throw notAllowed('only the sync may')
+}
+
+/**
+ * Asks what giving a venue its first menu needs: whoever may add a venue, or the catalogue upload,
+ * which fills that menu.
+ */
+export async function requireFirstMenu(tx: WriteTx, authority: Authority<'edit'>): Promise<void> {
+  if (!authority.isSystem) return requireInOrganization(tx, authority, 'venues.create')
+  const stated = { tenantId: authority.tenantId, ...AS_RESTRO }
+  if (!isJobs(await authority.check(tx, stated, []), 'catalogue_upload')) {
+    throw notAllowed('only the catalogue upload may')
+  }
+}
+
+/** The writer of a new organisation: the sign-up alone, which holds no permission there yet. */
+export function requireSignUp(authority: Authority<'sign_up'>): void {
+  if (authority.purpose !== 'sign_up') throw notAllowed('only the sign-up may')
 }
 
 /** The permissions whose work puts a picture somewhere. */
@@ -179,7 +196,9 @@ export async function requirePictures(
 ): Promise<void> {
   const stated = { tenantId: authority.tenantId, source: AS_RESTRO.source, actor }
   if (authority.isSystem) {
-    if (!isSync(await authority.check(tx, stated, []))) throw notAllowed('only the sync may')
+    if (!isJobs(await authority.check(tx, stated, []), 'sync')) {
+      throw notAllowed('only the sync may')
+    }
     return
   }
   const venueIds =

@@ -1244,7 +1244,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       })
       const { id: v } = await provisionVenue(
         pool,
-        tenantId,
+        seedAuthority(tenantId),
         { name: 'Team Bar', slug: testSlug('team') },
         trace,
       )
