@@ -8,9 +8,15 @@
 --      newest placement event of the item in that menu is a person's removal, and not one that
 --      deleted its section (the same change set archived it). An item the menu holds now has none;
 --   3. row-level security and `updated_at`.
--- Additive: the code from before this migration does not know the table and keeps working. What a
--- person takes out while that code still runs is only in the log, so it gets no row.
--- A table that stays busy for 2 seconds stops the migration with nothing changed; run it again.
+-- Additive, and while the code from before this migration still runs:
+--   - what a person takes out is only in the log and gets no row, so the next read places it again;
+--   - an item it places again keeps its open row; if that code then deletes the section too, a read
+--     leaves the item in Unsorted until a person places it;
+--   - its purge of an item or menu that has a row here is refused by the foreign key and rolls back.
+--     Nothing is lost: the new worker's next purge does it.
+-- The NO FORCE statements lock nodes, placements and events until the migration commits. The lock
+-- timeout limits only the wait for a lock: a table that stays busy for 2 seconds stops the migration
+-- with nothing changed; run it again.
 -- `pnpm db:roles` grants the app role SELECT, INSERT and UPDATE, and the purge role what it needs
 -- (src/table-access.ts).
 SET LOCAL lock_timeout = '2s';--> statement-breakpoint
