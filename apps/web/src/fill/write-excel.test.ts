@@ -12,6 +12,7 @@ import { tidyName } from './options'
 import { readFillList } from './read'
 import type { FillList, FillListItem } from './rows'
 import { readLabels } from './words'
+import { writeFillJson } from './write'
 import { type ExcelWords, writeFillExcel } from './write-excel'
 import { xmlText } from './xml-text'
 
@@ -30,6 +31,7 @@ const WORDS: ExcelWords = {
   unsorted: 'Несортирани',
   yes: 'да',
   no: 'не',
+  staffOnly: 'Вижда го само персоналът',
   sheets: { items: 'Артикули', sections: 'Секции', help: 'Как се попълва' },
   help: ['Първи ред.', 'Втори ред.'],
 }
@@ -136,9 +138,13 @@ describe('a workbook written and read back', () => {
   })
 
   it('leaves out of a cell what no workbook can hold, and nothing else', async () => {
-    const bad = 'a\u0001b\u000Bc\uD800d\uFFFEe\u007Ff\u009Fg'
+    const bad = 'a\u0001b\u000Bc\uD800d\uFFFEe\uFFFFfg'
     expect(xmlText(bad)).toBe('abcdefg')
-    expect(xmlText('a\tb\nc 😀')).toBe('a\tb\nc 😀')
+    // What XML holds stays, the sign of a broken letter too: taking it out is a change.
+    const held = 'a\tb\nc 😀 b\uFFFDc \u007F\u009F'
+    expect(xmlText(held)).toBe(held)
+    const kept = await read(listWith(item({ 'description.en_US': held })))
+    expect(rowsOf(kept.items)).toMatchObject([{ 'description.en_US': held }])
     const { items } = await read(listWith(item({ 'description.en_US': bad })))
     expect(rowsOf(items)).toMatchObject([{ 'description.en_US': 'abcdefg' }])
   })
@@ -178,6 +184,59 @@ describe('the three sheets', () => {
     expect(greys(row).sort()).toEqual([...finding].sort())
     expect(greys(heading)).toEqual(greys(row))
     expect(help?.data.map(([line]) => line?.value)).toEqual(WORDS.help)
+  })
+})
+
+describe('a workbook at a venue whose main language is English', () => {
+  it('holds the alcohol % as a number there too', async () => {
+    await writeFillExcel(listWith(item({ abv: '4.8' })), WORDS)
+    const sheets = vi.mocked(writeXlsxFile).mock.lastCall?.[0] as unknown as {
+      data: { value: unknown; type?: unknown }[][]
+    }[]
+    const [heading = [], row = []] = sheets[0]?.data ?? []
+    const at = heading.findIndex((title) => String(title.value).endsWith('[abv]'))
+    expect(row[at]).toMatchObject({ value: 4.8, type: Number })
+  })
+})
+
+describe('an attribute only staff see', () => {
+  const SUPPLIER = `attr_${'s'.repeat(24)}` as const
+  const list: FillList = {
+    ...listWith(item({ [`${SUPPLIER}.bg_BG`]: 'Изба' })),
+    attributes: [{ key: SUPPLIER, label: { bg_BG: 'Доставчик' }, guestsSee: false }],
+  }
+
+  it('says so after its key, and its column is still known', async () => {
+    const { items } = await read(list)
+    const sheets = vi.mocked(writeXlsxFile).mock.lastCall?.[0] as unknown as {
+      data: { value: string }[][]
+    }[]
+    const titles = (sheets[0]?.data[0] ?? []).map(({ value }) => value)
+    expect(titles).toContain(` [${SUPPLIER}.bg_BG] · ${WORDS.staffOnly}`)
+    const meanings = suggestColumns(items.headings, LANGUAGES, 'items', undefined, list.attributes)
+    expect(rowsOfTable(items, meanings)).toMatchObject([{ [`${SUPPLIER}.bg_BG`]: 'Изба' }])
+  })
+})
+
+describe('the rows one file may hold', () => {
+  const grid = (items: number, sections: number) => {
+    const list = listWith(...Array.from({ length: items }, (_, at) => item({ code: `nd_${at}` })))
+    return {
+      ...list,
+      sections: Array.from({ length: sections }, (_, at) => ({
+        code: `nd_s${at}`,
+        section: 'Напитки',
+        names: ['Напитки'],
+      })),
+    }
+  }
+  const answer = async (items: number, sections: number) =>
+    readFillList(writeFillJson(grid(items, sections), { ...WORDS, guide: '' }))
+
+  it('are counted for the items alone, the sections having as many of their own', async () => {
+    expect(await answer(2000, 30)).toMatchObject({ ok: true })
+    expect(await answer(2001, 1)).toEqual({ ok: false, reason: 'too_many_rows' })
+    expect(await answer(1, 2001)).toEqual({ ok: false, reason: 'too_many_rows' })
   })
 })
 

@@ -15,6 +15,8 @@ export interface FillWords {
   readonly unsorted: string
   readonly yes: string
   readonly no: string
+  /** What a column only staff see is marked with, after its key. */
+  readonly staffOnly: string
   /** JSON only: how to fill the list and what not to change. */
   readonly guide: string
 }
@@ -50,6 +52,14 @@ export function textOf(item: FillListItem, column: FillColumn, words: FillWords)
   return item[column] ?? ''
 }
 
+/** What follows the key of a column: of an attribute only staff see, the words that say so. */
+export function staffMark({ attributes }: FillList, words: string): (column: string) => string {
+  const staff = new Set<string>(
+    attributes.filter(({ guestsSee }) => !guestsSee).map(({ key }) => key),
+  )
+  return (column) => (staff.has(column.split('.')[0] ?? '') ? ` · ${words}` : '')
+}
+
 /**
  * UTF-8 with a byte order mark, `;` between cells (Excel on a Bulgarian computer splits there),
  * CRLF line ends. A cell Excel would run as a formula gets one more `'`; `./columns` takes it off.
@@ -60,8 +70,9 @@ export function writeFillCsv(list: FillList, words: FillWords): Uint8Array<Array
     const safe = FORMULA.test(text) ? `'${text}` : text
     return /[";,\t\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
   }
+  const mark = staffMark(list, words.staffOnly)
   const lines = [
-    columns.map((column) => `${words.headings[column] ?? ''} [${column}]`),
+    columns.map((column) => `${words.headings[column] ?? ''} [${column}]${mark(column)}`),
     ...list.items.map((item) => columns.map((column) => textOf(item, column, words))),
   ]
   const text = lines.map((line) => line.map(cell).join(';')).join('\r\n')
@@ -72,6 +83,8 @@ export function writeFillCsv(list: FillList, words: FillWords): Uint8Array<Array
 export function writeFillJson(list: FillList, words: FillWords): Uint8Array<ArrayBuffer> {
   const columns = writtenColumns(list, 'items')
   const sectionColumns = writtenColumns(list, 'sections') as FillKey[]
+  const mark = staffMark(list, words.staffOnly)
+  const staffOnly = list.attributes.filter(({ guestsSee }) => !guestsSee).map(({ key }) => key)
   const file = {
     format: JSON_FORMAT,
     version: JSON_VERSION,
@@ -80,9 +93,10 @@ export function writeFillJson(list: FillList, words: FillWords): Uint8Array<Arra
     attributes: Object.fromEntries(
       list.attributes.map(({ key, label }) => [
         key,
-        pickLocalized(label, list.languages[0] ?? 'bg_BG') ?? '',
+        `${pickLocalized(label, list.languages[0] ?? 'bg_BG') ?? ''}${mark(key)}`,
       ]),
     ),
+    ...(staffOnly.length > 0 ? { staff_only: staffOnly } : {}),
     items: list.items.map((item) =>
       Object.fromEntries(columns.map((column) => [column, textOf(item, column, words)])),
     ),

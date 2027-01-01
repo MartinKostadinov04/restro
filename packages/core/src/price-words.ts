@@ -82,11 +82,13 @@ const BETWEEN = wordSet('в', 'на', 'за', 'с', 'без', 'ддс', 'vat', '
  */
 const RON = String.raw`(?<!\p{L})R[OОΟ]N(?!\p{L})`
 const RON_CODE = new RegExp(RON, 'u')
+/** A unit of volume, in a bottle's size. */
+const VOLUME = String.raw`(?:[Ll]|[Лл]|[MmCc][Ll]|[МмСсЦц][Лл]|[Ll](?:iters?|itres?|tr)|[Лл]итр[аи]?)(?!\p{L})`
 const RON_AMOUNT = new RegExp(
   [
     String.raw`\d[.,]\d{2}[\s(\[]*${RON}`,
-    // A percent after the number is a strength.
-    String.raw`${RON}[\s:=]*\d+[.,]\d+(?![.,]?\d|\s*%)`,
+    // A percent after the number is a strength, a unit of volume a size.
+    String.raw`${RON}[\s:=]*\d+[.,]\d+(?![.,]?\d|\s*%|\s*${VOLUME})`,
     String.raw`^\s*\d+\s*${RON}\.?\s*$`,
   ].join('|'),
   'u',

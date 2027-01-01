@@ -4,7 +4,7 @@ import writeXlsxFile, { type CellObject } from 'write-excel-file/universal'
 
 import { type FillColumn, FORMULA } from './file'
 import type { FillList } from './rows'
-import { type FillWords, textOf, writtenColumns } from './write'
+import { type FillWords, staffMark, textOf, writtenColumns } from './write'
 import { xmlText } from './xml-text'
 
 export interface ExcelWords extends Omit<FillWords, 'headings' | 'guide'> {
@@ -30,12 +30,24 @@ const MOST = 32767
 
 const GREY = '#E7E6E6'
 
+/** What XML holds but the library would drop: written as the code of itself, as Excel writes it. */
+const DROPPED = /[\x7F-\x84\x86-\x9F\uFFFD\p{Noncharacter_Code_Point}]/gu
+
+const asCode = (character: string) =>
+  character
+    .split('')
+    .map((unit) => `_x${unit.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}_`)
+    .join('')
+
 /** Text stays text: "@" keeps Excel from reading "007" or "1/2" as anything else, typed over too. */
 function textCell(text: string, style: Partial<CellObject> = {}): CellObject {
   const held = xmlText(text)
   return {
     // "_x0041_" in a workbook means "A": its first "_" is written as the code of itself.
-    value: held.length > MOST ? '' : held.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_'),
+    value:
+      held.length > MOST
+        ? ''
+        : held.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_').replace(DROPPED, asCode),
     type: String,
     format: '@',
     wrap: true,
@@ -50,7 +62,7 @@ function cell(column: FillColumn, value: string): CellObject {
   const text = FORMULA.test(held) ? `'${held}` : held
   const style = FINDS.has(column) ? { backgroundColor: GREY } : {}
   // The alcohol % is a number, shown with the decimal mark of the person's computer.
-  if (column === 'abv' && /^\d+(,\d+)?$/.test(text)) {
+  if (column === 'abv' && /^\d+([.,]\d+)?$/.test(text)) {
     return { value: Number(text.replace(',', '.')), type: Number, alignVertical: 'top' }
   }
   return textCell(text, style)
@@ -66,9 +78,10 @@ function sheet(
   columns: readonly FillColumn[],
   rows: readonly (readonly string[])[],
   words: ExcelWords,
+  mark: (column: FillColumn) => string,
 ) {
   const heading = (column: FillColumn) =>
-    textCell(`${words.headings[column] ?? ''} [${column}]`, {
+    textCell(`${words.headings[column] ?? ''} [${column}]${mark(column)}`, {
       fontWeight: 'bold',
       ...(FINDS.has(column) ? { backgroundColor: GREY } : {}),
     })
@@ -87,12 +100,14 @@ export async function writeFillExcel(list: FillList, words: ExcelWords): Promise
   const items = writtenColumns(list, 'items')
   const sections = writtenColumns(list, 'sections')
   const itemWords = { ...words, guide: '' }
+  const mark = staffMark(list, words.staffOnly)
   return writeXlsxFile([
     sheet(
       words.sheets.items,
       items,
       list.items.map((item) => items.map((column) => textOf(item, column, itemWords))),
       words,
+      mark,
     ),
     sheet(
       words.sheets.sections,
@@ -101,6 +116,7 @@ export async function writeFillExcel(list: FillList, words: ExcelWords): Promise
         sections.map((column) => (section as Partial<Record<FillColumn, string>>)[column] ?? ''),
       ),
       words,
+      mark,
     ),
     {
       sheet: words.sheets.help,

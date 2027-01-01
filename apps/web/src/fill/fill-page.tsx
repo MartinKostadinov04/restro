@@ -197,6 +197,8 @@ export function FillPage(props: FillPageProps) {
   const scope = useMemo(() => ({ venueId, menuId }), [venueId, menuId])
   const t = useTranslations('fill')
   const tComposer = useTranslations('composer')
+  const tAttributes = useTranslations('composer.attributes')
+  const tWorkspace = useTranslations('workspace')
   const tUpload = useTranslations('itemSheet.media.errors')
   const tOwner = useTranslations('ownerSettings')
   const { queue, states, reset: dropUploads } = usePictures(venueId)
@@ -524,6 +526,7 @@ export function FillPage(props: FillPageProps) {
       yes: t('file.yes'),
       no: t('file.no'),
       guide: t('file.guide'),
+      staffOnly: tAttributes('staffSee'),
     }
     return { list, words }
   }
@@ -609,6 +612,8 @@ export function FillPage(props: FillPageProps) {
           // the venue's list says whether it has values, so somebody else's could be among them.
           const now =
             earlier.length === 0 ? null : await loadFillListAction(scope).catch(() => null)
+          // As on Cancel: without the list, nothing is known of what the lost try made.
+          if (earlier.length > 0 && now?.ok !== true) sayUnchecked()
           const ours = (key: string) => now?.ok === true && madeAndEmpty(key, now.list)
           const byEarlier = (label: LocalizedText) =>
             findAttributeByName(
@@ -638,6 +643,12 @@ export function FillPage(props: FillPageProps) {
     if (taken && (await showTaken())) return
     setSaving({ run: result.run, status: result.end === 'finished' ? 'done' : 'stopped' })
     refreshRuns()
+  }
+
+  /** Whether an attribute was made is not known: where to look. */
+  function sayUnchecked() {
+    const place = `${tWorkspace('tabs.studio')} › ${tComposer('subtabs.tags')}`
+    toast(t('startUnchecked', { place }))
   }
 
   function nameIn(label: LocalizedText, languages = list.languages): string {
@@ -719,7 +730,7 @@ export function FillPage(props: FillPageProps) {
    */
   async function sayMade(labels: readonly LocalizedText[]) {
     const answer = await loadFillListAction(scope).catch(() => null)
-    if (!answer?.ok) return void toast(t('startUnchecked'))
+    if (!answer?.ok) return sayUnchecked()
     for (const { key, name } of goingBy(labels, answer.list)) {
       if (madeAndEmpty(key, answer.list)) toast(t('attributeStays', { name }))
     }

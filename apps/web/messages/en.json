@@ -4682,7 +4682,7 @@
     "downloadFailed": "The list wasn't downloaded. Check the connection and try again.",
     "reading": "Reading the files…",
     "noHeadings": "Restro can't find the headings. Put them in the first row and add the list again.",
-    "tooBig": "The list is too big. The most is 2,000 rows and 5 MB.",
+    "tooBig": "The list is too big. The most is 2,000 items and 5 MB.",
     "tooManyColumns": "The list has more than 100 columns. Remove the ones you don't need and add the list again.",
     "unreadable": "The list can't be read. Save it as an Excel file (.xlsx) without a password and add it again.",
     "back": "Back to the Studio",
@@ -4784,7 +4784,7 @@
       "sheetItems": "Items",
       "sheetSections": "Sections",
       "sheetHelp": "How to fill it in",
-      "helpGrey": "Grey columns only help to find the item. If you change them, nothing changes on the menu.",
+      "helpGrey": "Grey columns only help to find the item. Don't change them: another code finds another item.",
       "helpEmpty": "An empty cell changes nothing.",
       "helpSemicolon": "Put several allergens, labels, tags or options in one cell with a semicolon between them."
     },
@@ -4843,7 +4843,7 @@
     "attributeTaken": "You already have an attribute with this name.",
     "attributesNotAllowed": "You don't have permission to make attributes.",
     "attributeStays": "The attribute “{name}” stays in your list, without values.",
-    "startUnchecked": "Restro could not check whether anything was changed. Reload the page to see your list.",
+    "startUnchecked": "Restro could not check whether an attribute was made. Look in {place}.",
     "optionsOrder": "The order alone does not show which name goes with which option. Say which is which.",
     "tooManyOptions": "This item has more than {max} options, so their names are left out."
   }

@@ -66,6 +66,8 @@ describe('a value that is a price', () => {
     ...['Europallet 5', '5 звезди', '12 ст.', '4.8%', 'лв.', 'Euro 2024', 'Евро 2024 г.'],
     ...['Ron 12', 'Ron 23 añejo', 'Zacapa 23 Ron', 'ZACAPA 23 RON', 'Ron 37.5% vol'],
     ...['RON 37.5% VOL', 'Zacapa 23 RON', 'ron 12,50', '12,50 ron', 'Ron 1,5 L', 'Ron 12 años'],
+    // A unit of volume after the number says what it is a number of.
+    ...['RON 0,7 L', 'RON 1.5 л', 'RON 0,70 Л', 'RON 1,5 ml', 'RON 0.7 литра', 'RON 70,0 cl'],
     ...['Мавруд 2019, EUR', 'Левски 1914', '5 eurовина', '12 levels'],
   ])('not %s', (text) => {
     expect(isPriceText(text)).toBe(false)

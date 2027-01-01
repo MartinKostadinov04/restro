@@ -871,6 +871,32 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
         seedAuthority(tenant, 'fill_undo', { venueId: scope.venueId }),
       )
 
+    it('starts over 2,000 items and their sections, each kind up to its own limit', async () => {
+      const ids = (count: number) => Array.from({ length: count }, () => newId('nd'))
+      const startOver = async (items: number, sections: number) => {
+        const [itemIds, sectionIds] = [ids(items), ids(sections)]
+        const menu = {
+          ...(await menuOf()),
+          items: itemIds.map((id) => ({ id })),
+          menuSections: sectionIds.map((id) => ({ id })),
+        } as unknown as Awaited<ReturnType<typeof menuOf>>
+        const all = [...itemIds, ...sectionIds]
+        return startFillRun(
+          scope,
+          menu,
+          { itemIds: all, actor, attributes: [], may, makeAttribute },
+          seedAuthority(tenant, 'fill', { venueId: scope.venueId }),
+        )
+      }
+      expect(await startOver(2000, 30)).toMatchObject({ ok: true })
+      for (const [items, sections] of [
+        [2001, 1],
+        [1, 2001],
+      ] as const) {
+        expect(await startOver(items, sections)).toEqual({ ok: false, error: 'invalid_input' })
+      }
+    })
+
     it('is made when the upload starts, its values go in, and Undo leaves it empty', async () => {
       const item = await newItem('Н1')
       const grape = upload('Сорт', { en: 'Grape' })
@@ -1283,6 +1309,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       unsorted: 'Несортирани',
       yes: 'да',
       no: 'не',
+      staffOnly: 'Вижда го само персоналът',
       sheets: { items: 'Артикули', sections: 'Секции', help: 'Как се попълва' },
       help: ['Празна клетка не променя нищо.'],
     })

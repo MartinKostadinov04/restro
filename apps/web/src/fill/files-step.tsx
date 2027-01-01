@@ -164,8 +164,9 @@ export function FilesStep({
               type="button"
               variant="outline"
               className="h-auto min-h-9 whitespace-normal phone:h-auto phone:min-h-11"
-              disabled={format === 'xlsx' && preparing}
-              onClick={() => onDownload(format)}
+              // Not `disabled`, which drops the focus: a press while the file is made does nothing.
+              aria-disabled={(format === 'xlsx' && preparing) || undefined}
+              onClick={format === 'xlsx' && preparing ? undefined : () => onDownload(format)}
             >
               <DownloadIcon aria-hidden />
               {t(

@@ -385,7 +385,11 @@ describe('step 1', () => {
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
     await user.click(button('Download for Excel'))
-    expect((button('Getting the file ready…') as HTMLButtonElement).disabled).toBe(true)
+    const busy = button('Getting the file ready…') as HTMLButtonElement
+    // Held back without `disabled`, which would drop the keyboard focus.
+    expect([busy.disabled, busy.getAttribute('aria-disabled')]).toEqual([false, 'true'])
+    expect(document.activeElement).toBe(busy)
+    await user.click(busy)
     answer({ ok: false, error: 'failed' })
     expect((await screen.findByRole('alert')).textContent).toBe(
       "The file couldn't be made. Try again, or download it as CSV.",
@@ -1057,7 +1061,7 @@ describe('a new attribute from a column (#1448)', () => {
     await user.click(button('Cancel'))
     await waitFor(() =>
       expect(toast.mock.calls).toEqual([
-        ['Restro could not check whether anything was changed. Reload the page to see your list.'],
+        ['Restro could not check whether an attribute was made. Look in Studio › Tags.'],
       ]),
     )
   })
@@ -1085,6 +1089,33 @@ describe('a new attribute from a column (#1448)', () => {
     await user.click(button('Save'))
     await screen.findByText(/Saved. Items filled in: 0/)
     expect(screen.queryByText(STAYS)).toBeNull()
+  })
+
+  it('says nothing could be checked when the next try starts and the list cannot be read', async () => {
+    actions.startFillRunAction
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(async ({ attributes }) => ({
+        ok: true,
+        runId: 'jb_1',
+        attributes: [{ asked: attributes[0].key, key: MADE[0], made: false }],
+      }))
+    actions.saveFillRowsAction.mockImplementation(async ({ rows }) => ({
+      ok: true,
+      rows: (rows as { itemId: string }[]).map(({ itemId }) => ({
+        kind: 'left_out',
+        itemId,
+        reason: 'changed_since',
+      })),
+    }))
+    const user = await toSave()
+    await user.click(button('Save'))
+    await screen.findByText(/Saving stopped at 0 of 2/)
+    actions.loadFillListAction.mockRejectedValueOnce(new Error('offline'))
+    await user.click(button('Save'))
+    await screen.findByText(/Saved. Items filled in: 0/)
+    expect(toast.mock.calls).toContainEqual([
+      'Restro could not check whether an attribute was made. Look in Studio › Tags.',
+    ])
   })
 
   it('says of an attribute an earlier try made that it stays, if nothing went under it', async () => {
