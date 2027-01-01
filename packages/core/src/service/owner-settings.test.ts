@@ -20,7 +20,7 @@ describe.skipIf(!hasDatabase)('the owner settings commands (as the restro_app ro
   let managerStaffId: `sm_${string}`
 
   beforeAll(async () => {
-    world = await openServiceWorld('owner-settings')
+    world = await openServiceWorld('owner-settings', { dayEndsAt: '07:00' })
     ownerId = await world.addUser('owner')
     managerId = await world.addUser('member')
     // A manager without `settings.guards`, with `settings.alerts`.

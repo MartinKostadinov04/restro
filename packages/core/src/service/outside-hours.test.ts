@@ -255,7 +255,7 @@ describe.skipIf(!hasDatabase)('outside opening hours (as the restro_app role)', 
   }
 
   beforeAll(async () => {
-    world = await openServiceWorld('outside-hours')
+    world = await openServiceWorld('outside-hours', { dayEndsAt: '07:00' })
     ownerId = await world.addUser('owner')
     tableId = world.tables[0] as `tb_${string}`
     await world.declareCapabilities({ notesReachTicket: true, firstItemsOpenBill: true })
