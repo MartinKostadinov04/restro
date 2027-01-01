@@ -309,7 +309,8 @@ export async function readFloorOf(
   )
   if (link === undefined) return { kind: 'skipped', reason: 'the venue serves no till venue' }
 
-  const run = await startJobRun(pool, tenantId, { kind: FLOOR_RUN_KIND, integrationId, venueId })
+  const authority = systemAuthority({ tenantId, reason: 'floor' })
+  const run = await startJobRun(pool, authority, { kind: FLOOR_RUN_KIND, integrationId, venueId })
   // The run stores codes, never text (#942): the history words them, the log keeps the reason.
   const finish = async (
     status: 'completed' | 'failed',
@@ -318,7 +319,7 @@ export async function readFloorOf(
     noteCodes: readonly RunNoteCode[] = [],
     absenceHeld?: AbsenceHeld,
   ) => {
-    await finishJobRun(pool, tenantId, run.id, {
+    await finishJobRun(pool, authority, run.id, {
       status,
       counters,
       noteCodes,
@@ -388,7 +389,6 @@ export async function readFloorOf(
     ])
   }
 
-  const authority = systemAuthority({ tenantId, reason: 'floor' })
   let applied: Awaited<ReturnType<typeof applyFloor>>
   try {
     applied = await applyFloor(pool, authority, {

@@ -1804,7 +1804,12 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
           const payload = parsePayload(PurgeVenueJobSchema, job, JOB_NAMES.purgeVenue)
           await trackedRun(
             { pool: context.pool, log: context.log, now: context.now },
-            { tenantId: payload.tenantId, venueId: payload.venueId, kind: 'purge_venue' },
+            {
+              tenantId: payload.tenantId,
+              venueId: payload.venueId,
+              kind: 'purge_venue',
+              reason: 'purge',
+            },
             async (): Promise<RunReport> => {
               const result = await purgeVenue(
                 { purgePool, pool: context.pool, store: deps.publishStore },
@@ -1881,7 +1886,7 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
         for (const { id: tenantId } of organizations) {
           await trackedRun(
             { pool: context.pool, log: context.log, now: context.now },
-            { tenantId, kind: 'purge_tick' },
+            { tenantId, kind: 'purge_tick', reason: 'purge' },
             async (run): Promise<RunReport> => {
               const due = await dueIn(context.pool, tenantId, now)
               const counters: Record<string, number> = {

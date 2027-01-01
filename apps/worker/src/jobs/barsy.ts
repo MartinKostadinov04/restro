@@ -43,6 +43,7 @@ import {
   updateIntegration,
   updateSyncState,
 } from '@restro/core/apply'
+import { systemAuthority } from '@restro/core/system-authority'
 import {
   authOrganization,
   integrations,
@@ -107,6 +108,9 @@ export interface BarsyJobDeps {
   /** Pull locks the process may hold at once (default: the app pool's size minus one). */
   readonly pullLocksMax?: number
 }
+
+/** What these jobs write, they write as the sync (#1273). */
+const syncAuthority = (tenantId: string) => systemAuthority({ tenantId, reason: 'sync' })
 
 const MINUTE = 60_000
 
@@ -190,7 +194,7 @@ async function recordVenueList(
   const live = venues.filter((venue) => !isFlagSet(venue.delete_flag))
   await recordTillVenues(
     env.pool,
-    target.tenantId,
+    syncAuthority(target.tenantId),
     target.integrationId,
     live.map((venue) => ({
       bid: venue.barsy_id,
@@ -362,80 +366,86 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
       for (const job of jobs) {
         const payload = parsePayload(ConnectJobSchema, job, JOB_NAMES.barsyConnect)
         const env = environment(context, job)
-        await trackedRun(env, { ...payload, kind: 'barsy_connect', failure: 'codes' }, async () =>
-          withIntegration(env, payload, async (session) => {
-            const { client, reader } = session
-            // Both pings return 1 (the official docs). A 401 here stores the code wrong_credentials.
-            await client.ping()
-            await client.pingUser()
-            const { venues, live } = await recordVenueList(env, payload, reader)
-            const languages = (await reader.getLanguages()).data
-            // OPEN (CF-12): which Currencies_getlist field marks the system currency? Not yet verified
-            // in the official docs (https://docs.lukanet.com/barsy.api/methods/currencies/getlist.html),
-            // so no currency check happens here; the status code `currency_not_eur` waits for it.
-            const currencies = (await reader.getCurrencies()).data
-            const details = (await reader.getArticleDetailsTree()).data
+        await trackedRun(
+          env,
+          { ...payload, kind: 'barsy_connect', reason: 'sync', failure: 'codes' },
+          async () =>
+            withIntegration(env, payload, async (session) => {
+              const { client, reader } = session
+              const authority = syncAuthority(payload.tenantId)
+              // Both pings return 1 (the official docs). A 401 here stores the code wrong_credentials.
+              await client.ping()
+              await client.pingUser()
+              const { venues, live } = await recordVenueList(env, payload, reader)
+              const languages = (await reader.getLanguages()).data
+              // OPEN (CF-12): which Currencies_getlist field marks the system currency? Not yet verified
+              // in the official docs (https://docs.lukanet.com/barsy.api/methods/currencies/getlist.html),
+              // so no currency check happens here; the status code `currency_not_eur` waits for it.
+              const currencies = (await reader.getCurrencies()).data
+              const details = (await reader.getArticleDetailsTree()).data
 
-            // The venues whose tree could not be read; their ids go to the log, never the run.
-            let treesUnread = 0
-            let trees = 0
-            for (const venue of live) {
-              try {
-                const tree = (await reader.getCategoryTree(venue.barsy_id)).data
-                await storeCachedTree(
-                  env.pool,
-                  payload.tenantId,
-                  payload.integrationId,
-                  venue.barsy_id,
-                  cachedTreeOf(tree, env.now()),
-                )
-                trees += 1
-              } catch (error) {
-                if (error instanceof AuthRefused) throw error
-                treesUnread += 1
-                env.log.warn(
-                  { err: error, barsyId: venue.barsy_id },
-                  'a venue’s category tree could not be read',
-                )
+              // The venues whose tree could not be read; their ids go to the log, never the run.
+              let treesUnread = 0
+              let trees = 0
+              for (const venue of live) {
+                try {
+                  const tree = (await reader.getCategoryTree(venue.barsy_id)).data
+                  await storeCachedTree(
+                    env.pool,
+                    authority,
+                    payload.integrationId,
+                    venue.barsy_id,
+                    cachedTreeOf(tree, env.now()),
+                  )
+                  trees += 1
+                } catch (error) {
+                  if (error instanceof AuthRefused) throw error
+                  treesUnread += 1
+                  env.log.warn(
+                    { err: error, barsyId: venue.barsy_id },
+                    'a venue’s category tree could not be read',
+                  )
+                }
               }
-            }
 
-            // Tier 1: what the installation told us about itself, exactly as it did.
-            const record = (externalType: string, externalId: string, object: unknown) => {
-              const raw = canonicalJson(object)
+              // Tier 1: what the installation told us about itself, exactly as it did.
+              const record = (externalType: string, externalId: string, object: unknown) => {
+                const raw = canonicalJson(object)
+                return {
+                  externalType,
+                  externalId,
+                  scope: 'master' as const,
+                  raw,
+                  payload: JSON.parse(raw) as unknown,
+                }
+              }
+              await appendSourceRecords(env.pool, authority, payload.integrationId, [
+                ...venues.map((venue) => record('barsy_venue', String(venue.barsy_id), venue)),
+                ...languages.map((language) => record('language', language.lang_id, language)),
+                ...currencies.map((currency) =>
+                  record('currency', String(currency.currency_id), currency),
+                ),
+                record('article_details', 'tree', details),
+              ])
+
+              await updateIntegration(env.pool, authority, payload.integrationId, {
+                status: 'connected',
+                statusDetail: null,
+                lastCheckedAt: env.now(),
+              })
               return {
-                externalType,
-                externalId,
-                scope: 'master' as const,
-                raw,
-                payload: JSON.parse(raw) as unknown,
+                counters: {
+                  venues: live.length,
+                  languages: languages.length,
+                  currencies: currencies.length,
+                  trees_cached: trees,
+                },
+                noteCodes:
+                  treesUnread > 0
+                    ? [{ code: SYNC_NOTE.categoryTreeUnread, count: treesUnread }]
+                    : [],
               }
-            }
-            await appendSourceRecords(env.pool, payload.tenantId, payload.integrationId, [
-              ...venues.map((venue) => record('barsy_venue', String(venue.barsy_id), venue)),
-              ...languages.map((language) => record('language', language.lang_id, language)),
-              ...currencies.map((currency) =>
-                record('currency', String(currency.currency_id), currency),
-              ),
-              record('article_details', 'tree', details),
-            ])
-
-            await updateIntegration(env.pool, payload.tenantId, payload.integrationId, {
-              status: 'connected',
-              statusDetail: null,
-              lastCheckedAt: env.now(),
-            })
-            return {
-              counters: {
-                venues: live.length,
-                languages: languages.length,
-                currencies: currencies.length,
-                trees_cached: trees,
-              },
-              noteCodes:
-                treesUnread > 0 ? [{ code: SYNC_NOTE.categoryTreeUnread, count: treesUnread }] : [],
-            }
-          }),
+            }),
         )
       }
     },
@@ -452,7 +462,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
         if (await skipped(env, payload)) continue
         await trackedRun(
           env,
-          { ...payload, kind: 'barsy_full_pull', failure: 'codes' },
+          { ...payload, kind: 'barsy_full_pull', reason: 'sync', failure: 'codes' },
           async (run) => {
             // Held for the whole pull. Another pull of this integration (an incremental run, or a
             // full pull of a retried job) is waited for, up to a minute.
@@ -478,11 +488,16 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
                   const ctx = { env, session, target, runId: run.id, start }
                   const outcome = await runFullPull(ctx)
                   await recordSuccess(ctx, outcome, 'full')
-                  await updateIntegration(env.pool, payload.tenantId, payload.integrationId, {
-                    status: 'connected',
-                    statusDetail: null,
-                    lastCheckedAt: env.now(),
-                  })
+                  await updateIntegration(
+                    env.pool,
+                    syncAuthority(payload.tenantId),
+                    payload.integrationId,
+                    {
+                      status: 'connected',
+                      statusDetail: null,
+                      lastCheckedAt: env.now(),
+                    },
+                  )
                   await publishAfterPull(
                     env,
                     payload,
@@ -543,7 +558,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
         if (await skipped(env, payload)) continue
         await trackedRun(
           env,
-          { ...payload, kind: 'barsy_incremental', failure: 'codes' },
+          { ...payload, kind: 'barsy_incremental', reason: 'sync', failure: 'codes' },
           async (run) => {
             // Another pull in progress (a full pull reads everything anyway): do not wait, the next
             // check is due again after the interval. Held for the whole run otherwise.
@@ -644,32 +659,36 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
         const payload = parsePayload(VenueSyncJobSchema, job, JOB_NAMES.placesRead)
         const env = environment(context, job)
         if (await skipped(env, payload)) continue
-        await trackedRun(env, { ...payload, kind: 'places_read', failure: 'codes' }, async () => {
-          const locked = await withPullLock(
-            env,
-            payload.integrationId,
-            () =>
-              withIntegration(env, payload, async (session) => {
-                const venue = await loadMappedVenue(
-                  env,
-                  payload.tenantId,
-                  payload.integrationId,
-                  payload.venueId,
-                )
-                const result = await syncPlaces({ env, session, venue, now: env.now() })
-                return {
-                  counters: result.counters,
-                  noteCodes: result.noteCodes,
-                  ...(result.held === null ? {} : { absenceHeld: result.held }),
-                  ...(result.read ? {} : { status: 'failed' as const }),
-                }
-              }),
-            incrementalLock,
-          )
-          return locked.acquired
-            ? locked.value
-            : { noteCodes: [{ code: SYNC_NOTE.tablesReadLater }] }
-        })
+        await trackedRun(
+          env,
+          { ...payload, kind: 'places_read', reason: 'sync', failure: 'codes' },
+          async () => {
+            const locked = await withPullLock(
+              env,
+              payload.integrationId,
+              () =>
+                withIntegration(env, payload, async (session) => {
+                  const venue = await loadMappedVenue(
+                    env,
+                    payload.tenantId,
+                    payload.integrationId,
+                    payload.venueId,
+                  )
+                  const result = await syncPlaces({ env, session, venue, now: env.now() })
+                  return {
+                    counters: result.counters,
+                    noteCodes: result.noteCodes,
+                    ...(result.held === null ? {} : { absenceHeld: result.held }),
+                    ...(result.read ? {} : { status: 'failed' as const }),
+                  }
+                }),
+              incrementalLock,
+            )
+            return locked.acquired
+              ? locked.value
+              : { noteCodes: [{ code: SYNC_NOTE.tablesReadLater }] }
+          },
+        )
       }
     },
   })
@@ -682,7 +701,7 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
       for (const job of jobs) {
         const payload = parsePayload(AssetFetchJobSchema, job, JOB_NAMES.assetFetch)
         const env = environment(context, job)
-        await trackedRun(env, { ...payload, kind: 'asset_fetch' }, async (run) =>
+        await trackedRun(env, { ...payload, kind: 'asset_fetch', reason: 'sync' }, async (run) =>
           withIntegration(env, payload, async (session) => {
             try {
               const result = await fetchPhoto(env, session, payload, run.id)
@@ -840,7 +859,13 @@ export function createBarsyJobs(deps: BarsyJobDeps): JobDefinition[] {
             venueId: target.venueId,
           }
           const record = (patch: Parameters<typeof updateSyncState>[4]) =>
-            updateSyncState(context.pool, target.tenantId, target.integrationId, target.bid, patch)
+            updateSyncState(
+              context.pool,
+              syncAuthority(target.tenantId),
+              target.integrationId,
+              target.bid,
+              patch,
+            )
           if (state.places_read_at === undefined) {
             const asked = state.places_queued_at ? Date.parse(state.places_queued_at) : Number.NaN
             if (Number.isNaN(asked) || now.getTime() - asked >= PLACES_RETRY_MS) {

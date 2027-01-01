@@ -418,7 +418,10 @@ export function makeNoAccess(tenantId: string): Access {
 export type Purpose = 'edit' | 'fill' | 'fill_undo' | 'copy' | 'sign_up' | JobPurpose
 
 /** The purposes only a job has. */
-export type JobPurpose = Extract<SystemReason, 'floor' | 'upkeep' | 'purge' | 'publish' | 'telegram'>
+export type JobPurpose = Extract<
+  SystemReason,
+  'floor' | 'upkeep' | 'purge' | 'publish' | 'telegram'
+>
 
 /** What a change set says about itself. */
 export interface Stated {
