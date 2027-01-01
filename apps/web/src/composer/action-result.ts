@@ -16,6 +16,8 @@ import type { UndoStep } from '@/server/item-sheet/plan'
  * - `rejected`: apply() refused an op (for example a move that would nest sections too deep);
  * - `stale`: an Undo found the thing changed since (a deleted item or section that is no longer
  *   deleted): it is left as it is, never written over;
+ * - `attribute_name_taken`: another attribute of the venue already has that name in some language
+ *   (#1447);
  * - `failed`: something broke on the server (logged there).
  */
 export type ActionErrorCode =
@@ -26,6 +28,7 @@ export type ActionErrorCode =
   | 'till_section'
   | 'rejected'
   | 'stale'
+  | 'attribute_name_taken'
   | 'failed'
 
 /**
