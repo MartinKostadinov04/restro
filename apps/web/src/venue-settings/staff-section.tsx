@@ -5,6 +5,7 @@
 import type { Venue } from '@restro/db'
 import { getTranslations } from 'next-intl/server'
 
+import { standingToShow } from '@/server/composer/access'
 import { loadStaffView } from '@/server/settings/staff-view'
 
 import { SectionFailed } from '@/service/section-notices'
@@ -25,6 +26,10 @@ export async function StaffSection({
   email: string
   held: Parameters<typeof loadStaffView>[0]['held']
 }) {
+  // A module that is off says nothing about who may: the list shows as it does while it is on.
+  const mayMovePinFall = (await standingToShow())
+    .whyNot('booking_settings.pin', { venueId: venue.id })
+    .every((why) => why === 'sign_in_again' || why === 'module_off')
   const view = await loadStaffView({
     tenantId,
     venueId: venue.id,
@@ -33,6 +38,7 @@ export async function StaffSection({
     sessionId,
     email,
     held,
+    mayMovePinFall,
   })
   if (view === null) return <SectionFailed what="staff" />
   // The three default roles are stored under English names; the screen words them itself.

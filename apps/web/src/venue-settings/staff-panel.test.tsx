@@ -185,6 +185,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
     tabletRoles: TABLET_ROLES,
     held: ['tables.open_close', 'settings.roles', 'settings.reservations'],
     operator: false,
+    mayMovePinFall: true,
     pinFall: { falls: DEFAULT_FALLS, settingsExist: true },
     email: 'owner@example.com',
     ...overrides,
@@ -967,7 +968,7 @@ describe('Settings › Staff and roles › Where the PIN falls (D141, #324)', ()
   })
 
   it('shows the list read-only to someone who may not change the reservation settings', () => {
-    renderWithIntl(<StaffPanel view={view({ held: ['settings.roles'] })} />)
+    renderWithIntl(<StaffPanel view={view({ mayMovePinFall: false })} />)
     expect(screen.getByTestId('staff-panel').textContent).toContain(
       'Only someone who may change the reservation settings can move these.',
     )

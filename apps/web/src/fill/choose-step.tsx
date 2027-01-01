@@ -2,6 +2,7 @@
 
 // Step 3, "Which items" (D208): what each item would get, a tick each. An item where something
 // would be replaced starts unticked, with now and after. Nothing is written before Save.
+import { fillKindOf } from '@restro/core'
 import { InfoIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 
@@ -14,10 +15,10 @@ import type { FillAnswer } from '@/server/fill/plan'
 import { changesOf, type FillUnusable, unusableOf } from './draft'
 import { useFieldName } from './field-name'
 import { ShowAll, useShowAll } from './list-parts'
-import { FILL_LIMITS, type FillRow } from './rows'
+import { FILL_LIMITS, type FillCell, type FillRow } from './rows'
 import { Thumbnail } from './thumbnail'
 
-/** One item the list says something about, with the preview's answers. */
+/** One item or section the list says something about, with the preview's answers. */
 export interface FillEntry {
   readonly itemId: string
   readonly name: string
@@ -39,7 +40,9 @@ export type FillCheck = 'checking' | 'failed' | 'ready'
  * the line about the picture covers.
  */
 const SAID = new Set([
+  'not_allowed',
   'not_a_portion',
+  'not_a_percent',
   'till_portion_gone',
   'too_long',
   'picture_missing',
@@ -68,19 +71,28 @@ function Entry({
   onTick: (on: boolean) => void
 }) {
   const t = useTranslations('fill')
+  const tHints = useTranslations('fields.hints')
   const fieldName = useFieldName()
+  /** A line about one cell: its field, then what is wrong with it. */
+  const about = (cell: FillCell, ...rest: string[]) =>
+    `${fieldName(cell, true)}: ${rest.join(' · ')}`
   const id = entryId(entry.itemId)
   const changes = changesOf(entry.cells)
   const added = changes.filter((change) => change.answer === 'new')
   const replaced = changes.filter((change) => change.answer === 'replaces')
   const { picture } = entry
   const said = saidOf(entry.cells).map(({ cell, reason }) => {
+    if (reason === 'not_allowed') return about(cell, t('notAllowed'))
+    if (reason === 'not_a_percent') return about(cell, entry.sent.abv ?? '', t('percentHint'))
     if (reason === 'not_a_portion') return t('badPortion', { value: entry.sent.portion ?? '' })
     if (reason === 'till_portion_gone') return t('tillPortionGone', { source })
     if (reason === 'picture_missing') {
       return t('pictureMissing', { file: entry.sent.picture ?? '' })
     }
     if (reason === 'no_own_picture') return t('altAlone')
+    if (fillKindOf(cell)?.kind.cell === 'line') {
+      return about(cell, tHints('maxLength', { max: FILL_LIMITS.nameLength }))
+    }
     return cell.startsWith('alt.')
       ? t('altTooLong', { max: FILL_LIMITS.altLength })
       : t('tooLong', { max: FILL_LIMITS.descriptionLength })
@@ -182,9 +194,9 @@ export function ChooseStep({
   check: FillCheck
   entries: readonly FillEntry[]
   pictures: boolean
-  /** The names of the items with no change. */
+  /** The names of the items and sections with no change. */
   unchanged: readonly string[]
-  /** The names of the items the menu no longer has. */
+  /** The names of those the menu no longer has. */
   gone: readonly string[]
   source: string
   publishesItself: boolean

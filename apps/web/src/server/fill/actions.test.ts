@@ -1,5 +1,5 @@
 // Who may ask for the list, the preview, Save and Undo of "Fill in from a file" (D208), on a real
-// Postgres as restro_app, through the real actions: an owner or admin on their own sign-in. Another
+// Postgres as restro_app, through the real actions: whoever holds the permission for it. Another
 // organisation's owner and the shared tablet are attacked with every action (`../security`).
 import { JOB_NAMES, newId } from '@restro/core'
 import { roleRows } from '@restro/core/role-rows-testing'
@@ -150,16 +150,66 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
       by: 'FILL admin',
       byRestroTeam: false,
       items: 1,
+      sections: 0,
       undone: false,
     }
     as('owner')
     expect(await listFillRunsAction(target())).toEqual({ ok: true, runs: [listed] })
-    expect(await undoFillRunAction(run)).toEqual({ ok: true, restored: 1, left: [], next: null })
+    expect(await undoFillRunAction(run)).toEqual({
+      ok: true,
+      restored: 1,
+      restoredSections: 0,
+      left: [],
+      next: null,
+    })
     expect(await undoFillRunAction(run)).toEqual({ ok: false, error: 'already_undone' })
     expect(await listFillRunsAction(target())).toEqual({
       ok: true,
       runs: [{ ...listed, undone: true }],
     })
+  }, 30_000)
+
+  it('somebody who may only fill in and translate writes translations, whatever they send', async () => {
+    const { item, role } = org.venues[0]
+    const { rows: kept } = await owner.query(
+      'select kind, permissions from restro.roles where id = $1',
+      [role],
+    )
+    const give = (permissions: readonly string[], kind: string | null) =>
+      owner.query('update restro.roles set permissions = $2, kind = $3 where id = $1', [
+        role,
+        permissions,
+        kind,
+      ])
+    await give(['tonight.see', 'menu.see', 'menu.fill_from_file', 'menu.item_translate'], null)
+    try {
+      as('member')
+      const cells = { 'menu_name.bg_BG': 'Друго', 'menu_name.en_US': 'Made up', abv: '40' }
+      const asked = preview({ rows: [{ cells, itemId: item, replace: true }] })
+      const shown = await previewFillAction(asked)
+      expect(shown).toMatchObject({
+        ok: true,
+        rows: [
+          {
+            cells: [
+              { cell: 'menu_name.en_US', answer: 'new' },
+              { cell: 'menu_name.bg_BG', answer: 'unusable', reason: 'not_allowed' },
+              { cell: 'abv', answer: 'unusable', reason: 'not_allowed' },
+            ],
+          },
+        ],
+      })
+      if (!shown.ok || shown.rows[0]?.kind === 'left_out') throw new Error('no preview')
+      const rows = [{ cells, itemId: item, replace: true, loaded: shown.rows[0]?.loaded }]
+      const run = { ...target(), runId: await start() }
+      expect(await saveFillRowsAction({ ...run, rows })).toEqual({
+        ok: true,
+        rows: [{ kind: 'saved', itemId: item, written: ['menu_name.en_US'], notAllowed: true }],
+      })
+      expect(await undoFillRunAction(run)).toMatchObject({ ok: true, restored: 1, left: [] })
+    } finally {
+      await give(kept[0].permissions, kept[0].kind)
+    }
   }, 30_000)
 
   it('a batch after Undo, or for another venue’s run, writes nothing', async () => {
@@ -196,6 +246,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
     expect(await undoFillRunAction(first)).toEqual({
       ok: true,
       restored: 0,
+      restoredSections: 0,
       left: [{ itemId: item, fieldKey: 'portion', reason: 'changed_since', name: 'FILL item' }],
       next: null,
     })

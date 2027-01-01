@@ -28,6 +28,7 @@ import {
 } from '../../access/closed'
 import { readModules } from '../../modules'
 import { isFreshSignIn, type ServiceActor } from '../context'
+import { fallOf, type PinFallAction, readPinActions } from '../reservations/pin-fall'
 import { type ActorFacts, factsOf, type ReadOnly } from './facts'
 
 /** One reason a check says no. */
@@ -79,6 +80,53 @@ export interface StandingInput {
   readonly now?: Date
   /** What the same request has already read of the actor. A write never passes it. */
   readonly facts?: ActorFacts | undefined
+  /**
+   * A reservation action the venue may move between a tap and a PIN (D141), and what it asks: where
+   * the venue has it on one tap, a shared tablet may do it with nobody named.
+   */
+  readonly movable?:
+    | {
+        readonly venueId: string
+        readonly action: PinFallAction
+        readonly keys: readonly PermissionKey[]
+      }
+    | undefined
+  /** On a shared tablet with a PIN, ask only the person's roles, not what the tablet may too. */
+  readonly rolesOnly?: boolean
+}
+
+/**
+ * What working tonight's reservations gave a tablet with nobody named, all of it together: a tablet
+ * whose role holds these takes the booking book too where the venue put that on one tap.
+ */
+const DOOR: readonly PermissionKey[] = [
+  'bookings.see',
+  'bookings.arrive',
+  'bookings.no_show',
+  'bookings.tables',
+  'bookings.waiting',
+  'booking_money.till',
+  'guests.see',
+]
+/** The booking book's actions that were part of it, at a PIN unless the venue moves them. */
+const WITH_THE_DOOR: ReadonlySet<PermissionKey> = new Set([
+  'bookings.take',
+  'bookings.edit',
+  'bookings.cancel',
+  'bookings.online',
+])
+
+/** The asked keys a tablet holding `tabletKeys` may use with nobody named, the venue's tap given. */
+async function onOneTapOf(
+  tx: ReadOnly,
+  movable: NonNullable<StandingInput['movable']>,
+  tabletKeys: readonly string[],
+): Promise<ReadonlySet<PermissionKey>> {
+  const fall = fallOf(await readPinActions(tx, movable.venueId), movable.action)
+  if (fall !== 'tap') return new Set()
+  const held = new Set(tabletKeys)
+  const door = DOOR.every((key) => held.has(key))
+  return new Set(movable.keys.filter((key) => held.has(key) || (door && WITH_THE_DOOR.has(key))))
 }
 
 async function liveVenues(tx: ReadOnly): Promise<AccessVenue[]> {
@@ -100,6 +148,8 @@ interface About {
   readonly fresh: boolean
   /** What their roles contain, or null where nobody is named and there is no role to look at. */
   readonly held: Held | null
+  /** For a tablet with nobody named: what it may do with every module on. */
+  readonly unmoduled?: Access
   /** Where they are somebody at all: a tablet is known only at its own venue. */
   readonly knownAt: 'everywhere' | 'nowhere' | { readonly venueId: string }
 }
@@ -136,7 +186,11 @@ function whyNot(
     else if (level !== 'own') reasons.push('own_sign_in_required')
     if (signIn === 'fresh' && !fresh) reasons.push('sign_in_again')
   }
-  if (reasons.length === 0 || (held !== null && !inRoles)) reasons.push('not_allowed')
+  // A module that is off must not hide that a tablet with nobody named doesn't hold it anyway.
+  const tabletLacks = reasons.includes('module_off') && about.unmoduled?.holds(key, where) === false
+  if (reasons.length === 0 || (held !== null && !inRoles) || tabletLacks) {
+    reasons.push('not_allowed')
+  }
   return reasons
 }
 
@@ -154,13 +208,23 @@ const standing = (about: About, places: readonly AccessVenue[]): Standing => ({
   holdsAllOf: (roles) => holdsAllOf(about, roles),
 })
 
+const withEveryModule = ({ venueId, modules }: AccessVenue): AccessVenue => ({
+  venueId,
+  modules: Object.fromEntries(
+    Object.keys(modules).map((name) => [name, true]),
+  ) as AccessVenue['modules'],
+})
+
 /** A person of the organisation, from the roles they have and how they reached us. */
 export function standingOfPerson(input: AccessInput, fresh: boolean): Standing {
   const { tenantId, venues: places, roles, wayIn } = input
   const knownAt = 'venueId' in wayIn ? { venueId: wayIn.venueId } : 'everywhere'
   const about = { tenantId, access: makeAccess(input), fresh, knownAt } as const
   // The tablet's own account is nobody: it has no role to look at.
-  if (wayIn.way === 'tablet') return standing({ ...about, level: 'tap', held: null }, places)
+  if (wayIn.way === 'tablet') {
+    const unmoduled = makeAccess({ ...input, venues: places.map(withEveryModule) })
+    return standing({ ...about, level: 'tap', held: null, unmoduled }, places)
+  }
   const own = fresh ? 'fresh' : 'own'
   const venueIds = places.map(({ venueId }) => venueId)
   return standing(
@@ -233,7 +297,11 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
           tenantId,
           venues: places,
           roles,
-          wayIn: { way: 'tablet_pin', venueId: tablet.venueId, keys: tablet.keys },
+          wayIn: {
+            way: 'tablet_pin',
+            venueId: tablet.venueId,
+            keys: input.rolesOnly === true ? [] : tablet.keys,
+          },
           who: { kind: 'person', staffMemberId: person.id, userId: person.userId },
         },
         fresh,
@@ -251,6 +319,9 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
             venues: places,
             roles: [],
             wayIn: { way: 'tablet', venueId: tablet.venueId, keys: tablet.keys },
+            ...(input.movable?.venueId === tablet.venueId
+              ? { onOneTap: await onOneTapOf(tx, input.movable, tablet.keys) }
+              : {}),
             who: { kind: 'person', staffMemberId: null, userId },
           },
           fresh,

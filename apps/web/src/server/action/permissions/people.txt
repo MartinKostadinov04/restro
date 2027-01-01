@@ -13,4 +13,5 @@ resetRoleAction | roles.edit | src/server/settings/staff-actions.ts
 revealPinAction | people.pin | src/server/settings/staff-actions.ts
 revokeSharedDeviceAction | devices.remove | src/server/settings/staff-actions.ts
 setDeviceRoleAction | devices.add | src/server/settings/staff-actions.ts
+setPinFallAction | booking_settings.pin | src/server/settings/staff-actions.ts
 updateRoleAction | roles.edit | src/server/settings/staff-actions.ts

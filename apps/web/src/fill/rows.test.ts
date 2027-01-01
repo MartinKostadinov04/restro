@@ -4,16 +4,19 @@ import { describe, expect, it } from 'vitest'
 import { FILL_KEYS, FillRowSchema } from './rows'
 
 describe('a row of the list', () => {
-  it('holds the cells of the list, one description and one alternative text per language', () => {
+  it('holds the cells of both lists, a text once per language', () => {
     expect(FILL_KEYS).toEqual([
       'code',
       'section',
       'name',
       'price',
+      ...LOCALES.map((locale) => `menu_name.${locale}`),
+      'abv',
       ...LOCALES.map((locale) => `description.${locale}`),
       'portion',
       'picture',
       ...LOCALES.map((locale) => `alt.${locale}`),
+      ...LOCALES.map((locale) => `section_name.${locale}`),
     ])
     const full = Object.fromEntries(FILL_KEYS.map((key) => [key, `text of ${key}`]))
     expect(FillRowSchema.parse(full)).toEqual(full)

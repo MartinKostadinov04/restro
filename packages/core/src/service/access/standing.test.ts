@@ -285,6 +285,19 @@ describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', (
     ])
   })
 
+  it('says a nameless tablet does not hold a key of a module that is off, where it never did', async () => {
+    const session = randomUUID()
+    await world.addSharedDevice(session)
+    const tablet = user(await world.addUser('owner'), session)
+    await setModules(world, { ordering: true, reservations: true, song_requests: false })
+    const off = await standing(tablet)
+    await setModules(world, { ordering: true, reservations: true, song_requests: true })
+    const on = await standing(tablet)
+    const here = { venueId: world.venueId }
+    expect(on.whyNot('songs.play', here)).toEqual(['not_allowed'])
+    expect(off.whyNot('songs.play', here)).toEqual(['module_off', 'not_allowed'])
+  })
+
   it('refuses what belongs to a module that is off, and a deleted venue', async () => {
     const actor = user(await world.addUser('owner'))
     await setModules(world, { ordering: true, reservations: true, song_requests: false })

@@ -128,15 +128,22 @@ export function Example({
           />
         )}
         <div className="min-w-0 space-y-2 p-3 [overflow-wrap:anywhere]">
-          <p className="flex flex-wrap justify-between gap-x-3 font-semibold">
-            <span>{example.name}</span>
+          <div className="flex flex-wrap justify-between gap-x-3 font-semibold">
+            <Value value={example.name} missing="" />
             <span className="whitespace-nowrap">{example.price}</span>
-          </p>
+          </div>
           <Value
             value={example.portion}
             missing={t('noPortion')}
             className="text-sm text-muted-foreground"
           />
+          {example.abv.text === undefined ? null : (
+            <Value
+              value={{ ...example.abv, text: `${example.abv.text}%` }}
+              missing=""
+              className="text-sm text-muted-foreground"
+            />
+          )}
           <Value value={example.description} missing={t('noDescription')} />
         </div>
       </div>

@@ -409,7 +409,7 @@ export function BookingForm({
           id={`${ids}-name`}
           venueId={frame.venueId}
           value={values.name}
-          suggest={editing === null}
+          suggest={editing === null && frame.can.guestsSee}
           invalid={problem('name', errorText) !== null}
           describedBy={`${ids}-name-e`}
           onChange={(name) => set('name', name)}
@@ -461,7 +461,7 @@ export function BookingForm({
         )}
       </div>
 
-      {editing === null && pickedNow === null ? (
+      {editing === null && pickedNow === null && frame.can.guestsEdit ? (
         <div className="flex min-h-11 items-center gap-3">
           <Checkbox
             id={`${ids}-regular`}

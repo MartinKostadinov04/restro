@@ -19,10 +19,11 @@
 import { idSchema, SPOT_SYMBOLS, SpotPlaceSchema } from '@restro/core'
 import { postgresCode } from '@restro/core/service'
 import { z } from 'zod'
+import { action } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { queueBookingFile } from './booking-file'
-import { INVALID, inSettingsScope, runSettingsCommand, type SettingsResult } from './scope'
+import { inSettingsScope, refusedSettings, runSettingsCommand, type SettingsResult } from './scope'
 
 const venueId = idSchema('vn')
 const planId = idSchema('fp')
@@ -86,85 +87,127 @@ async function runAt(venue: string, command: Record<string, unknown>): Promise<S
  * the kinds it starts from, so the first spot can be added at once. Each is its own command; a
  * kind is saved by its key, so a second press after a failure only fills in what is missing.
  */
-export async function startPlanAction(input: unknown): Promise<SettingsResult> {
-  const parsed = StartPlan.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, name, kinds } = parsed.data
-  return inSettingsScope(venue, async (scope) => {
-    for (const kind of kinds) {
-      const saved = await runSettingsCommand(scope, {
-        type: 'spot_kind.save',
-        key: kind.key,
-        label: kind.label,
-        symbol: kind.symbol,
-        defaultSeats: kind.defaultSeats,
-      })
-      if (!saved.ok) return saved
-    }
-    const result = await runSettingsCommand(
-      scope,
-      { type: 'plan.save', name, makeCurrent: true },
-      { service: queueBookingFile(scope) },
-    )
-    revalidateVenueScreens(scope.venueId)
-    return result
-  })
-}
-
-/** Names a plan, or adds another floor (no `planId`). */
-export async function savePlanAction(input: unknown): Promise<SettingsResult> {
-  const parsed = SavePlan.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, planId: id, name } = parsed.data
-  return runAt(venue, { type: 'plan.save', name, ...(id === undefined ? {} : { planId: id }) })
-}
-
-/** Adds a spot (no `spotId`) or saves one: moved, resized, reshaped, renamed or re-linked. */
-export async function saveSpotAction(input: unknown): Promise<SettingsResult> {
-  const parsed = SaveSpot.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, x, y, width, height, rotation, shape, tableId, ...spot } = parsed.data
-  const place = SpotPlaceSchema.safeParse({ shape, x, y, width, height, rotation })
-  if (!place.success) {
-    const code = place.error.issues[0]?.message
-    return { ok: false, error: code?.startsWith('shape_') ? code : 'shape_numbers' }
-  }
-  return inSettingsScope(venue, async (scope) => {
-    try {
+export const startPlanAction = action(
+  {
+    permission: 'booking_settings.plan',
+    input: StartPlan,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, name, kinds } = input
+    return inSettingsScope(venue, async (scope) => {
+      for (const kind of kinds) {
+        const saved = await runSettingsCommand(scope, {
+          type: 'spot_kind.save',
+          key: kind.key,
+          label: kind.label,
+          symbol: kind.symbol,
+          defaultSeats: kind.defaultSeats,
+        })
+        if (!saved.ok) return saved
+      }
       const result = await runSettingsCommand(
         scope,
-        { type: 'spot.save', ...spot, ...place.data, tableId },
+        { type: 'plan.save', name, makeCurrent: true },
         { service: queueBookingFile(scope) },
       )
-      if (result.ok) revalidateVenueScreens(scope.venueId)
+      revalidateVenueScreens(scope.venueId)
       return result
-    } catch (error) {
-      const code = postgresCode(error)
-      if (code === '23514') return { ok: false, error: 'plan_refused' } as const
-      if (code === '23505') return { ok: false, error: 'spot_name_taken' } as const
-      throw error
+    })
+  },
+)
+
+/** Names a plan, or adds another floor (no `planId`). */
+export const savePlanAction = action(
+  {
+    permission: 'booking_settings.plan',
+    input: SavePlan,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, planId: id, name } = input
+    return runAt(venue, { type: 'plan.save', name, ...(id === undefined ? {} : { planId: id }) })
+  },
+)
+
+/** Adds a spot (no `spotId`) or saves one: moved, resized, reshaped, renamed or re-linked. */
+export const saveSpotAction = action(
+  {
+    permission: 'booking_settings.plan',
+    input: SaveSpot,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, x, y, width, height, rotation, shape, tableId, ...spot } = input
+    const place = SpotPlaceSchema.safeParse({ shape, x, y, width, height, rotation })
+    if (!place.success) {
+      const code = place.error.issues[0]?.message
+      return { ok: false, error: code?.startsWith('shape_') ? code : 'shape_numbers' }
     }
-  })
-}
+    return inSettingsScope(venue, async (scope) => {
+      try {
+        const result = await runSettingsCommand(
+          scope,
+          { type: 'spot.save', ...spot, ...place.data, tableId },
+          { service: queueBookingFile(scope) },
+        )
+        if (result.ok) revalidateVenueScreens(scope.venueId)
+        return result
+      } catch (error) {
+        const code = postgresCode(error)
+        if (code === '23514') return { ok: false, error: 'plan_refused' } as const
+        if (code === '23505') return { ok: false, error: 'spot_name_taken' } as const
+        throw error
+      }
+    })
+  },
+)
 
 /** Takes a spot off the plan. */
-export async function removeSpotAction(input: unknown): Promise<SettingsResult> {
-  const parsed = RemoveSpot.safeParse(input)
-  if (!parsed.success) return INVALID
-  return runAt(parsed.data.venueId, { type: 'spot.remove', spotId: parsed.data.spotId })
-}
+export const removeSpotAction = action(
+  {
+    permission: 'booking_settings.plan',
+    input: RemoveSpot,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    return runAt(input.venueId, { type: 'spot.remove', spotId: input.spotId })
+  },
+)
 
 /** Adds or changes one of the venue's spot kinds. */
-export async function saveSpotKindAction(input: unknown): Promise<SettingsResult> {
-  const parsed = SaveKind.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...kind } = parsed.data
-  return runAt(venue, { type: 'spot_kind.save', ...kind })
-}
+export const saveSpotKindAction = action(
+  {
+    permission: 'booking_settings.plan',
+    input: SaveKind,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, ...kind } = input
+    return runAt(venue, { type: 'spot_kind.save', ...kind })
+  },
+)
 
 /** Takes one of the venue's spot kinds away; refused while spots are of it. */
-export async function removeSpotKindAction(input: unknown): Promise<SettingsResult> {
-  const parsed = RemoveKind.safeParse(input)
-  if (!parsed.success) return INVALID
-  return runAt(parsed.data.venueId, { type: 'spot_kind.remove', key: parsed.data.key })
-}
+export const removeSpotKindAction = action(
+  {
+    permission: 'booking_settings.plan',
+    input: RemoveKind,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    return runAt(input.venueId, { type: 'spot_kind.remove', key: input.key })
+  },
+)

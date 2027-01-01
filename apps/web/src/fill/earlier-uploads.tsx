@@ -49,13 +49,14 @@ export function EarlierUploads({
                   who: run.byRestroTeam ? t('uploadByTeam') : (run.by ?? '—'),
                   count: run.items,
                 })}
+                {run.sections > 0 ? ` · ${t('sections', { count: run.sections })}` : null}
               </p>
               {run.undone && state === undefined ? (
                 <span className="text-sm text-muted-foreground">{t('uploadUndone')}</span>
               ) : (
                 <Undo
                   state={state}
-                  total={run.items}
+                  total={run.items + run.sections}
                   describedBy={id}
                   onUndo={() => onUndo(run.runId)}
                 />
