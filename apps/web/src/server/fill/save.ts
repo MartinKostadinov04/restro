@@ -24,6 +24,7 @@ import {
   type EnrichmentError,
   type EnrichmentHeld,
   type EnrichmentLeftOut,
+  MAX_ENRICHMENT_ITEMS,
   startEnrichmentRun,
   writeEnrichment,
 } from '@restro/core/apply'
@@ -161,6 +162,11 @@ export async function startFillRun(
   }
   const onMenu = new Set<string>([...menu.items, ...menu.menuSections].map(({ id }) => id))
   const ours = itemIds.filter((id) => onMenu.has(id))
+  const sections = new Set<string>(menu.menuSections.map(({ id }) => id))
+  const ofSections = ours.filter((id) => sections.has(id)).length
+  if (ofSections > MAX_ENRICHMENT_ITEMS || ours.length - ofSections > MAX_ENRICHMENT_ITEMS) {
+    return { ok: false, error: 'invalid_input' }
+  }
   const run = await startEnrichmentRun(
     pool,
     tenantId,

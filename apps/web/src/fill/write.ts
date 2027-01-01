@@ -15,6 +15,8 @@ export interface FillWords {
   readonly unsorted: string
   readonly yes: string
   readonly no: string
+  /** What a column only staff see is marked with, after its key. */
+  readonly staffOnly: string
   /** JSON only: how to fill the list and what not to change. */
   readonly guide: string
 }
@@ -39,7 +41,8 @@ export function writtenColumns(
   })
 }
 
-function textOf(item: FillListItem, column: FillColumn, words: FillWords): string {
+/** What a cell of a written list of items holds. */
+export function textOf(item: FillListItem, column: FillColumn, words: FillWords): string {
   if (column === 'picture_now') return item.picture_now ? words.yes : words.no
   if (column === 'options_now')
     return printOptions((item.option_list ?? []).map(({ name }) => name))
@@ -47,6 +50,14 @@ function textOf(item: FillListItem, column: FillColumn, words: FillWords): strin
   // The POS's own name, which only finds the item; ours has columns of its own.
   if (column === 'name') return item.pos_name ?? item.name ?? ''
   return item[column] ?? ''
+}
+
+/** What follows the key of a column: of an attribute only staff see, the words that say so. */
+export function staffMark({ attributes }: FillList, words: string): (column: string) => string {
+  const staff = new Set<string>(
+    attributes.filter(({ guestsSee }) => !guestsSee).map(({ key }) => key),
+  )
+  return (column) => (staff.has(column.split('.')[0] ?? '') ? ` · ${words}` : '')
 }
 
 /**
@@ -59,8 +70,9 @@ export function writeFillCsv(list: FillList, words: FillWords): Uint8Array<Array
     const safe = FORMULA.test(text) ? `'${text}` : text
     return /[";,\t\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
   }
+  const mark = staffMark(list, words.staffOnly)
   const lines = [
-    columns.map((column) => `${words.headings[column] ?? ''} [${column}]`),
+    columns.map((column) => `${words.headings[column] ?? ''} [${column}]${mark(column)}`),
     ...list.items.map((item) => columns.map((column) => textOf(item, column, words))),
   ]
   const text = lines.map((line) => line.map(cell).join(';')).join('\r\n')
@@ -71,6 +83,8 @@ export function writeFillCsv(list: FillList, words: FillWords): Uint8Array<Array
 export function writeFillJson(list: FillList, words: FillWords): Uint8Array<ArrayBuffer> {
   const columns = writtenColumns(list, 'items')
   const sectionColumns = writtenColumns(list, 'sections') as FillKey[]
+  const mark = staffMark(list, words.staffOnly)
+  const staffOnly = list.attributes.filter(({ guestsSee }) => !guestsSee).map(({ key }) => key)
   const file = {
     format: JSON_FORMAT,
     version: JSON_VERSION,
@@ -79,9 +93,10 @@ export function writeFillJson(list: FillList, words: FillWords): Uint8Array<Arra
     attributes: Object.fromEntries(
       list.attributes.map(({ key, label }) => [
         key,
-        pickLocalized(label, list.languages[0] ?? 'bg_BG') ?? '',
+        `${pickLocalized(label, list.languages[0] ?? 'bg_BG') ?? ''}${mark(key)}`,
       ]),
     ),
+    ...(staffOnly.length > 0 ? { staff_only: staffOnly } : {}),
     items: list.items.map((item) =>
       Object.fromEntries(columns.map((column) => [column, textOf(item, column, words)])),
     ),

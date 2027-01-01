@@ -18,6 +18,7 @@ import {
 } from '@restro/core'
 
 import { FILL_LIMITS, type FillKey, type FillRow, type FillSettled, type FillTag } from './rows'
+import { xmlText } from './xml-text'
 
 /** The allergens as a downloaded list names them: the words the page shows, which the reader knows. */
 export const ALLERGEN_NAMES: Readonly<Record<'bg' | 'en', Readonly<Record<Allergen, string>>>> = {
@@ -210,12 +211,14 @@ export function readLabels(
   const found = new Set<FillTag>()
   const archived: string[] = []
   const made: string[] = []
-  const words = wordsFit(cell) ? cutWords(cell, tags) : []
+  // A name is matched as a workbook gives it back.
+  const known = tags.map((tag) => ({ ...tag, names: tag.names.map(xmlText) }))
+  const words = wordsFit(cell) ? cutWords(cell, known) : []
   const first = (word: string, at: number) =>
     words.findIndex((one) => tagNameKey(one) === tagNameKey(word)) === at
   for (const word of words.filter(first)) {
     const label = LABELS.get(labelKey(word))
-    const named = tagsNamed(tags, word)
+    const named = tagsNamed(known, word)
     const own = named.filter((tag) => !tag.archived && held.tags.includes(tag.id))
     for (const tag of own) found.add(tag)
     if (label !== undefined) {

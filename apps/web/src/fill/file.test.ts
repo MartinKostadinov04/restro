@@ -26,6 +26,7 @@ const WORDS: FillWords = {
   unsorted: 'Несортирани',
   yes: 'да',
   no: 'не',
+  staffOnly: 'Вижда го само персоналът',
   guide: 'Fill in the empty cells.',
 }
 
@@ -193,10 +194,30 @@ describe('a list written and read back', () => {
     it('are named once in the JSON, whose columns are their keys', async () => {
       const bytes = writeFillJson(withThem, WORDS)
       const names = { [GRAPE]: 'Сорт; "грозде"', [SOIL]: 'Почва' }
-      expect(JSON.parse(new TextDecoder().decode(bytes)).attributes).toEqual(names)
+      expect(JSON.parse(new TextDecoder().decode(bytes)).attributes).toEqual({
+        ...names,
+        [SOIL]: `Почва · ${WORDS.staffOnly}`,
+      })
       const table = await tableOf(bytes)
       expect(table.named).toEqual(names)
       expect(headingAt(table, table.headings.indexOf(`${GRAPE}.en_US`))).toBe('Сорт; "грозде", EN')
+    })
+
+    it('that only staff see are marked in both files, and still known', async () => {
+      const marked: FillList = {
+        ...withThem,
+        attributes: withThem.attributes.map((one) => ({ ...one, guestsSee: one.key !== GRAPE })),
+      }
+      const csv = new TextDecoder().decode(writeFillCsv(marked, WORDS))
+      expect(csv).toContain(`[${GRAPE}.en_US] · ${WORDS.staffOnly}`)
+      expect(csv).not.toContain(`[${SOIL}.en_US] ·`)
+      const json = JSON.parse(new TextDecoder().decode(writeFillJson(marked, WORDS)))
+      expect(json.attributes[GRAPE]).toBe(`Сорт; "грозде" · ${WORDS.staffOnly}`)
+      for (const write of [writeFillCsv, writeFillJson]) {
+        const table = await tableOf(write(marked, WORDS))
+        expect(table.headings.filter((heading) => heading.includes(WORDS.staffOnly))).toEqual([])
+        expect(table.named?.[GRAPE]).toBe(write === writeFillJson ? 'Сорт; "грозде"' : undefined)
+      }
     })
 
     it('may be more than the columns a file may have', async () => {

@@ -4,7 +4,7 @@ import type { FillListName } from '@restro/core'
 import type { z } from 'zod'
 
 import { listOf } from './columns'
-import { type FillTable, isAttributeHeading, JsonList, OWN_KEY } from './file'
+import { type FillTable, isAttributeHeading, JsonList, OWN_KEY, unmarked } from './file'
 import { FILL_LIMITS } from './rows'
 
 export type FillRefusal =
@@ -76,7 +76,15 @@ function readJson(text: string): FillRead {
   }
   const list = JsonList.safeParse(json)
   if (!list.success) return refused('unreadable')
-  const named = list.data.attributes
+  const { attributes, staff_only: staff = [] } = list.data
+  const named =
+    attributes &&
+    Object.fromEntries(
+      Object.entries(attributes).map(([key, name]) => [
+        key,
+        staff.includes(key) ? name.replace(/\s+·\s+[^·]*$/, '') : name,
+      ]),
+    )
   const tableIn = (rows: z.output<typeof JsonList>['items'] = []) => {
     // "" is no heading.
     const all = new Set(rows.flatMap((row) => Object.keys(row)).filter((key) => key.trim() !== ''))
@@ -175,7 +183,7 @@ function tableOf(grid: readonly (readonly string[])[]): FillTable | undefined {
   const filled = (row: readonly string[]) => row.filter((cell) => cell.trim() !== '').length
   let at = grid.findIndex((row) => filled(row) > 1)
   if (at < 0) at = grid.findIndex((row) => filled(row) > 0)
-  const headings = grid[at]
+  const headings = grid[at]?.map(unmarked)
   if (headings === undefined) return undefined
   const rows = grid.slice(at + 1).filter((row) => filled(row) > 0)
   const withText = new Set<number>()
@@ -213,8 +221,8 @@ function within(tables: { [list in FillListName]?: FillTable | undefined }): Fil
   if (found.some(([, table]) => counted(table?.headings ?? []) > FILL_LIMITS.columns)) {
     return refused('too_many_columns')
   }
-  const rows = found.reduce((sum, [, table]) => sum + (table?.rows.length ?? 0), 0)
-  return rows > FILL_LIMITS.rows
+  // Items and sections each have this many: a section's row takes no room from the items.
+  return found.some(([, table]) => (table?.rows.length ?? 0) > FILL_LIMITS.rows)
     ? refused('too_many_rows')
     : { ok: true, ...Object.fromEntries(found) }
 }

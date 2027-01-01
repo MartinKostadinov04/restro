@@ -106,14 +106,13 @@ describe('an Excel list', () => {
     expect(await readFillList(workbook(items, [[text('Бележки')], [text('x')]]))).toEqual(alone)
   })
 
-  it('counts the rows of both sheets against the one limit', async () => {
+  it('holds each sheet to the limit on its own, a section taking no room from the items', async () => {
     const rows = (count: number) => Array.from({ length: count }, () => [text('a'), text('b')])
     const sections = (count: number) => [[text('Section'), text('Section name EN')], ...rows(count)]
-    const half = FILL_LIMITS.rows / 2
-    expect(await reason(workbook([HEADINGS, ...rows(half)], sections(half)))).toBe('read')
-    expect(await reason(workbook([HEADINGS, ...rows(half)], sections(half + 1)))).toBe(
-      'too_many_rows',
-    )
+    const most = FILL_LIMITS.rows
+    expect(await reason(workbook([HEADINGS, ...rows(most)], sections(3)))).toBe('read')
+    expect(await reason(workbook([HEADINGS, ...rows(most + 1)], sections(1)))).toBe('too_many_rows')
+    expect(await reason(workbook([HEADINGS, ...rows(1)], sections(most + 1)))).toBe('too_many_rows')
   })
 
   it('writes a percent as it is shown, 0.048 as 4.8%, and not a sign that is only text', async () => {
