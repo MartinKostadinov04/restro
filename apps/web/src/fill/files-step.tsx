@@ -16,7 +16,13 @@ const LISTS = '.xlsx,.xlsm,.csv,.json'
 const ACCEPT = `${LISTS},${IMAGE_ACCEPT}`
 
 /** What the page says instead of going on with a file. */
-export type FillFileError = 'noHeadings' | 'tooBig' | 'unreadable' | 'checkFailed' | 'emptyFolder'
+export type FillFileError =
+  | 'noHeadings'
+  | 'tooBig'
+  | 'tooManyColumns'
+  | 'unreadable'
+  | 'checkFailed'
+  | 'emptyFolder'
 
 export function FilesStep({
   fileName,

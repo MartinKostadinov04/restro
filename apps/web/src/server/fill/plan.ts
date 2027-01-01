@@ -1,23 +1,29 @@
-// What one row of the list may change on one item, and what the preview says about it (D208; spec
-// "What a file can fill in", "The preview"). Pure: the preview and Apply both plan from here, so
+// What one row of a list may change on one item or section, and what the preview says about it (D208;
+// spec "What a file can fill in", "The preview"). Pure: the preview and Apply both plan from here, so
 // the server never takes a planned write from the browser.
 //
 // The item sheet's planner (`../item-sheet/plan`) decides which layer a value goes to; this file
 // decides whether the file's value is used at all. "There now" is what the item shows, whichever
-// layer holds it. Only `description`, `portion` and `image` can ever be written, and nothing of
-// ours is taken away but a portion or a text in one language, when the file says what the POS says.
+// layer holds it. Only the fields of core's one list of kinds can ever be written, each read as its
+// kind says, and nothing of ours is taken away but a portion or a text in one language, when the file
+// says what the POS says.
 import {
   type AssetId,
   combineField,
   FIELD_TYPES,
+  FILL_KINDS,
   type FieldDefinition,
   type FieldValueOf,
+  type FillKind,
+  type FillTextKind,
+  filledFields,
   findField,
   isTillSource,
   LOCALES,
   type Locale,
   type LocalizedText,
   type MenuDocument,
+  type NodeType,
   type ResolvedField,
   readsLayer,
   type Scope,
@@ -27,17 +33,18 @@ import {
 import { FILL_LIMITS, type FillCell, type FillKey, type FillRow } from '@/fill/rows'
 import { type LayerView, layerMap, layerView } from '../item-sheet/layers'
 import { type Plan, type PlannedWrite, planFieldSave } from '../item-sheet/plan'
-import { parsePortion, portionText } from './portion'
+import { parsePercent, parsePortion, percentText, portionText } from './portion'
 
-/** The fields a file can fill in. */
-export const FILL_FIELDS = ['description', 'portion', 'image'] as const
-export type FillField = (typeof FILL_FIELDS)[number]
+/** What a row can be about. */
+export type FillNodeType = Extract<NodeType, 'item' | 'section'>
 
-/** What the planner reads of an item. */
+/** What the planner reads of an item or a section. */
 export interface FillItem {
-  /** The item has a POS link, in any state. */
+  readonly nodeType: FillNodeType
+  /** It has a POS link, in any state. */
   readonly linkedToTill: boolean
-  readonly layers: Readonly<Record<FillField, LayerView>>
+  /** By the key of each field a file can fill in on it. */
+  readonly layers: Readonly<Record<string, LayerView>>
 }
 
 /**
@@ -57,9 +64,12 @@ export interface FillOptions {
 /** Why a cell cannot be used. */
 export type FillRefusal =
   | 'language_off'
-  /** Over `FILL_LIMITS.descriptionLength` or `altLength`. */
+  /** This person may not change it. */
+  | 'not_allowed'
+  /** Over its limit in `FILL_LIMITS`. */
   | 'too_long'
   | 'not_a_portion'
+  | 'not_a_percent'
   /** Our portion lies over a POS portion that is gone: a new one would be saved where nobody sees it. */
   | 'till_portion_gone'
   /** The named file is not here, or did not go up. */
@@ -69,7 +79,7 @@ export type FillRefusal =
   /** The item shows no picture of ours: saving would freeze the POS's own photo. */
   | 'no_own_picture'
 
-/** What becomes of one filled cell. Texts and portions as they print; a picture as its asset id. */
+/** What becomes of one filled cell. Texts, portions and numbers as they print; a picture as its asset id. */
 export type FillAnswer =
   | {
       readonly cell: FillCell
@@ -86,52 +96,52 @@ export interface FillPlan {
   readonly cells: readonly FillAnswer[]
   /** The fields to write, each with at least one write. */
   readonly fields: readonly {
-    readonly fieldKey: FillField
+    readonly fieldKey: string
     readonly writes: readonly PlannedWrite[]
   }[]
 }
 
 type ImageValue = FieldValueOf<'image'>
 
-function definitionOf(fieldKey: FillField): FieldDefinition {
-  const definition = findField(VENUE_MENU_TEMPLATE, 'item', fieldKey)
-  if (definition === undefined) throw new Error(`the template has no item field ${fieldKey}`)
+function definitionOf(nodeType: FillNodeType, fieldKey: string): FieldDefinition {
+  const definition = findField(VENUE_MENU_TEMPLATE, nodeType, fieldKey)
+  if (definition === undefined) throw new Error(`the template has no ${nodeType} field ${fieldKey}`)
   return definition
 }
 
-const DEFINITIONS = {
-  description: definitionOf('description'),
-  portion: definitionOf('portion'),
-  image: definitionOf('image'),
-}
-
-/** What the planner reads of an item, from a loaded menu or the item alone, for `venueScope`. */
+/** What the planner reads of an item or section, from a loaded menu or it alone, for `venueScope`. */
 export function fillItemOf(
   doc: Pick<MenuDocument, 'values' | 'links'>,
+  nodeType: FillNodeType,
   itemId: string,
   venueScope: Scope,
 ): FillItem {
-  const layersOf = (fieldKey: FillField) => layerView(doc, itemId, fieldKey, venueScope)
   return {
+    nodeType,
     linkedToTill: doc.links.some((link) => link.nodeId === itemId && isTillSource(link.source)),
-    layers: {
-      description: layersOf('description'),
-      portion: layersOf('portion'),
-      image: layersOf('image'),
-    },
+    layers: Object.fromEntries(
+      filledFields(nodeType).map((fieldKey) => [
+        fieldKey,
+        layerView(doc, itemId, fieldKey, venueScope),
+      ]),
+    ),
   }
 }
 
+/** One field of the item, as the shared planner takes it. */
+const contextOf = ({ nodeType, linkedToTill, layers }: FillItem, fieldKey: string) => ({
+  definition: definitionOf(nodeType, fieldKey),
+  linkedToTill,
+  layers: layers[fieldKey] ?? {},
+})
+
 /** What the item shows in a field: the resolver's own answer from its layers. */
-function shownIn(item: FillItem, fieldKey: FillField): ResolvedField {
-  const definition = DEFINITIONS[fieldKey]
-  const { linkedToTill } = item
-  const layers = new Map(
-    [...layerMap(item.layers[fieldKey])].filter(([layer]) =>
-      readsLayer(definition, linkedToTill, layer),
-    ),
+function shownIn(item: FillItem, fieldKey: string): ResolvedField {
+  const { definition, linkedToTill, layers } = contextOf(item, fieldKey)
+  const read = new Map(
+    [...layerMap(layers)].filter(([layer]) => readsLayer(definition, linkedToTill, layer)),
   )
-  return combineField({ definition, layers, linkedToTill, locales: [] }).field
+  return combineField({ definition, layers: read, linkedToTill, locales: [] }).field
 }
 
 /** A text without the marks a spreadsheet adds on its way: outer spaces and Windows line ends. */
@@ -159,7 +169,7 @@ function isUsed(answer: FillAnswer): boolean {
   return answer.answer === 'new' || answer.answer === 'replaces'
 }
 
-/** The writes of a plan the shared rules made. They refuse none of the three fields. */
+/** The writes of a plan the shared rules made. They refuse no field a file can fill in. */
 function writesOf(plan: Plan): readonly PlannedWrite[] {
   if (!plan.ok) throw new Error(`a field a file can fill in was refused: ${plan.refusal}`)
   return plan.writes
@@ -171,19 +181,27 @@ function writesOf(plan: Plan): readonly PlannedWrite[] {
  */
 function planTexts(
   row: FillRow,
-  prefix: 'description' | 'alt',
+  { key, cell: read }: FillKind & { readonly key: FillTextKind },
   shown: LocalizedText,
   options: FillOptions,
   refusal?: FillRefusal,
 ): { answers: FillAnswer[]; used: [Locale, string][] } {
-  const max = prefix === 'alt' ? FILL_LIMITS.altLength : FILL_LIMITS.descriptionLength
+  const max =
+    key === 'alt'
+      ? FILL_LIMITS.altLength
+      : read === 'line'
+        ? FILL_LIMITS.nameLength
+        : FILL_LIMITS.descriptionLength
+  // A name is one line, as the field it is typed in.
+  const own = (text: string | undefined) =>
+    (read === 'line' ? text?.replace(/\s+/g, ' ') : text) || undefined
   const answers: FillAnswer[] = []
   const used: [Locale, string][] = []
   for (const locale of LOCALES) {
-    const cell = `${prefix}.${locale}` as const
-    const after = cellOf(row, cell)
+    const cell = `${key}.${locale}` as const
+    const after = own(cellOf(row, cell))
     if (after === undefined) continue
-    const now = tidy(shown[locale] ?? '') || null
+    const now = own(tidy(shown[locale] ?? '')) ?? null
     const refuse = (reason: FillRefusal) => answers.push({ cell, answer: 'unusable', reason })
     if (!options.languages.includes(locale)) refuse('language_off')
     else if (after === now) answers.push({ cell, answer: 'same', now, after })
@@ -203,48 +221,79 @@ interface FieldPlan {
   readonly writes: readonly PlannedWrite[]
 }
 
-function planDescription(item: FillItem, row: FillRow, options: FillOptions): FieldPlan {
-  const definition = DEFINITIONS.description
-  const { linkedToTill } = item
-  const shown = (shownIn(item, 'description').value ?? {}) as LocalizedText
-  const { answers, used } = planTexts(row, 'description', shown, options)
+/** A field that is a text per language. */
+function planText(
+  item: FillItem,
+  kind: FillKind & { readonly key: FillTextKind },
+  fieldKey: string,
+  row: FillRow,
+  options: FillOptions,
+): FieldPlan {
+  const shown = (shownIn(item, fieldKey).value ?? {}) as LocalizedText
+  const { answers, used } = planTexts(row, kind, shown, options)
   if (used.length === 0) return { answers, writes: [] }
   // The whole text as it will show: the planner writes only the languages that differ, each where
   // it belongs, over the POS's text or beside it (#1381).
-  const context = { definition, linkedToTill, layers: item.layers.description }
   const next: LocalizedText = { ...shown, ...Object.fromEntries(used) }
-  return { answers, writes: writesOf(planFieldSave(context, next)) }
+  return { answers, writes: writesOf(planFieldSave(contextOf(item, fieldKey), next)) }
 }
 
-function planPortion(item: FillItem, row: FillRow, options: FillOptions): FieldPlan {
-  const text = cellOf(row, 'portion')
+/** How a cell that is one value is read and printed, by its kind's `cell`. */
+const VALUES = {
+  portion: {
+    parse: parsePortion,
+    print: (value: unknown) => portionText(value as FieldValueOf<'measurement'>),
+    wrong: 'not_a_portion',
+  },
+  number: {
+    parse: parsePercent,
+    print: (value: unknown, main: Locale) => percentText(value as number, main),
+    wrong: 'not_a_percent',
+  },
+} as const satisfies Partial<
+  Record<
+    FillKind['cell'],
+    {
+      parse: (text: string) => unknown
+      print: (value: unknown, main: Locale) => string
+      wrong: FillRefusal
+    }
+  >
+>
+
+/** A field that is one value: a portion, or a number. */
+function planValue(
+  item: FillItem,
+  cell: 'portion' | 'abv',
+  { parse, print, wrong }: (typeof VALUES)[keyof typeof VALUES],
+  fieldKey: string,
+  row: FillRow,
+  options: FillOptions,
+): FieldPlan {
+  const text = cellOf(row, cell)
   if (text === undefined) return { answers: [], writes: [] }
-  const cell = 'portion'
-  const definition = DEFINITIONS.portion
   const refuse = (reason: FillRefusal): FieldPlan => ({
     answers: [{ cell, answer: 'unusable', reason }],
     writes: [],
   })
-  const shown = shownIn(item, 'portion')
-  const now = shown.value === null ? null : portionText(shown.value as FieldValueOf<'measurement'>)
+  const context = contextOf(item, fieldKey)
+  const { definition, layers } = context
+  const [main = 'bg_BG'] = options.languages
+  const shown = shownIn(item, fieldKey)
+  const now = shown.value === null ? null : print(shown.value, main)
   // As the list printed it: nothing to read, so nothing to refuse.
   if (text === now) return { answers: [{ cell, answer: 'same', now, after: now }], writes: [] }
-  const wanted = parsePortion(text)
-  if (wanted === null || !FIELD_TYPES.measurement.validate(wanted, definition).ok) {
-    return refuse('not_a_portion')
+  const wanted = parse(text)
+  if (wanted === null || !FIELD_TYPES[definition.type].validate(wanted, definition).ok) {
+    return refuse(wrong)
   }
-  const after = portionText(wanted)
+  const after = print(wanted, main)
   if (now === after) return { answers: [{ cell, answer: 'same', now, after }], writes: [] }
-  const { linkedToTill, layers } = item
-  if (shown.layer === 'override' && layers.portion.till === undefined) {
-    return refuse('till_portion_gone')
-  }
+  if (shown.layer === 'override' && layers.till === undefined) return refuse('till_portion_gone')
   const answer = judged(cell, now, after, options.replace)
   return {
     answers: [answer],
-    writes: isUsed(answer)
-      ? writesOf(planFieldSave({ definition, linkedToTill, layers: layers.portion }, wanted))
-      : [],
+    writes: isUsed(answer) ? writesOf(planFieldSave(context, wanted)) : [],
   }
 }
 
@@ -260,6 +309,11 @@ function pictureAnswer(shown: ImageValue | null, options: FillOptions): FillAnsw
     ? { cell, answer: 'unusable', reason: 'picture_missing' }
     : answer
 }
+
+const ALT = FILL_KINDS.find((kind) => kind.key === 'alt') as Extract<
+  (typeof FILL_KINDS)[number],
+  { key: 'alt' }
+>
 
 /** The picture and its alternative text: one value, so one write. */
 function planImage(item: FillItem, row: FillRow, options: FillOptions): FieldPlan {
@@ -286,26 +340,45 @@ function planImage(item: FillItem, row: FillRow, options: FillOptions): FieldPla
       refusal = 'picture_not_used'
     }
   }
-  const texts = planTexts(row, 'alt', shown?.alt ?? {}, options, refusal)
+  const texts = planTexts(row, ALT, shown?.alt ?? {}, options, refusal)
   answers.push(...texts.answers)
   if (value === null || (!brings && texts.used.length === 0)) return { answers, writes: [] }
-  const { linkedToTill, layers } = item
-  const context = { definition: DEFINITIONS.image, linkedToTill, layers: layers.image }
   const next = { ...value, alt: { ...value.alt, ...Object.fromEntries(texts.used) } }
-  return { answers, writes: writesOf(planFieldSave(context, next)) }
+  return { answers, writes: writesOf(planFieldSave(contextOf(item, 'image'), next)) }
 }
 
-/** The answer to every filled cell of `row` on `item`, and the writes that carry it out. */
-export function planFill(item: FillItem, row: FillRow, options: FillOptions): FillPlan {
-  const planned = {
-    description: planDescription(item, row, options),
-    portion: planPortion(item, row, options),
-    image: planImage(item, row, options),
+/** One field, from the cells of the kinds that fill it in. */
+function planField(
+  item: FillItem,
+  fieldKey: string,
+  row: FillRow,
+  options: FillOptions,
+): FieldPlan {
+  const kind = FILL_KINDS.find(
+    (one: FillKind) => one.of === item.nodeType && one.fields.includes(fieldKey),
+  )
+  if (kind === undefined) return { answers: [], writes: [] }
+  if (kind.cell === 'picture') return planImage(item, row, options)
+  if (kind.languages) return planText(item, kind, fieldKey, row, options)
+  if (kind.cell === 'portion' || kind.cell === 'number') {
+    return planValue(item, kind.key, VALUES[kind.cell], fieldKey, row, options)
   }
+  throw new Error(`no way to read a cell of ${kind.key}`)
+}
+
+/**
+ * The answer to every filled cell of `row` on `item`, and the writes that carry it out. A cell of
+ * another kind of thing, a section's name on an item, is not read.
+ */
+export function planFill(item: FillItem, row: FillRow, options: FillOptions): FillPlan {
+  const planned = filledFields(item.nodeType).map((fieldKey) => ({
+    fieldKey,
+    ...planField(item, fieldKey, row, options),
+  }))
   return {
-    cells: FILL_FIELDS.flatMap((fieldKey) => planned[fieldKey].answers),
-    fields: FILL_FIELDS.map((fieldKey) => ({ fieldKey, writes: planned[fieldKey].writes })).filter(
-      ({ writes }) => writes.length > 0,
+    cells: planned.flatMap(({ answers }) => answers),
+    fields: planned.flatMap(({ fieldKey, writes }) =>
+      writes.length > 0 ? [{ fieldKey, writes }] : [],
     ),
   }
 }

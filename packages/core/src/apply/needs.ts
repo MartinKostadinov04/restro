@@ -9,6 +9,7 @@
 import type { OrgKey, Purpose, VenueKey } from '../access'
 import { isAttributeKey } from '../attributes'
 import type { Layer } from '../change-set'
+import { fillKindOf, isFilled } from '../fill-kinds'
 import type { Locale } from '../locales'
 import type { NodeStatus, NodeType } from '../node-types'
 
@@ -198,16 +199,33 @@ export function itemFieldKeys(
   main: Locale,
   locale: Locale = main,
 ): readonly VenueKey[] {
-  const typed: MenuChange = {
-    kind: 'field',
-    nodeType: 'item',
-    fieldKey,
-    layer: 'override',
-    before: null,
-    after: { [locale]: ' ' },
-    isNew: false,
-  }
-  return editNeeds(typed, main) ?? []
+  return editNeeds(typed('item', fieldKey, locale), main) ?? []
+}
+
+/** A field typed over in one language. */
+const typed = (nodeType: NodeType, fieldKey: string, locale: Locale): MenuChange => ({
+  kind: 'field',
+  nodeType,
+  fieldKey,
+  layer: 'override',
+  before: null,
+  after: { [locale]: ' ' },
+  isNew: false,
+})
+
+/**
+ * What a column of a file asks, by Restro's own key of it, at a venue whose main language is
+ * `main`: every one of them. Empty for a column that only finds its row, or that is none of ours.
+ */
+export function fillColumnNeeds(column: string, main: Locale): readonly VenueKey[] {
+  const found = fillKindOf(column)
+  if (found === undefined) return []
+  const { kind, locale = main } = found
+  return [
+    ...new Set(
+      kind.fields.flatMap((field) => fillNeeds(typed(kind.of, field, locale), main) ?? []),
+    ),
+  ]
 }
 
 /** The permissions that use pictures: a picture belongs to no venue, so one at any venue is enough. */
@@ -219,21 +237,22 @@ export const PICTURE_KEYS = [
   'menu.fill_from_file',
 ] as const
 
-/** What fill in from a file may write, on an item, and nothing else (D208, D212). */
-const FILLED_FIELDS: ReadonlySet<string> = new Set(['description', 'portion', 'image'])
-
 /** True for a field a copy leaves out: a venue's own vocabulary, its tags (D60) and attributes. */
 export const isNotCopied = (fieldKey: string): boolean =>
   fieldKey === 'tags' || isAttributeKey(fieldKey)
 
-function fillNeeds(change: MenuChange): readonly VenueKey[] | null {
+/**
+ * A file fills in only what the list of kinds has (`fill-kinds.ts`), and each value asks what it asks
+ * by hand as well (D220). Undoing one asks the same.
+ */
+function fillNeeds(change: MenuChange, main: Locale): readonly VenueKey[] | null {
   const filled =
     change.kind === 'field' &&
-    change.nodeType === 'item' &&
     (change.layer === 'manual' || change.layer === 'override') &&
     !change.isNew &&
-    FILLED_FIELDS.has(change.fieldKey)
-  return filled ? ['menu.fill_from_file'] : null
+    isFilled(change.nodeType, change.fieldKey)
+  const byHand = filled ? editNeeds(change, main) : null
+  return byHand && ['menu.fill_from_file', ...byHand]
 }
 
 /** A copy writes only what it makes: new nodes, their own values and their first places. */
@@ -262,7 +281,7 @@ export function needsOf(
       return editNeeds(change, main)
     case 'fill':
     case 'fill_undo':
-      return fillNeeds(change)
+      return fillNeeds(change, main)
     case 'copy':
       return copyNeeds(change)
     // Restro's own jobs write no menu, and a sign-up neither.
