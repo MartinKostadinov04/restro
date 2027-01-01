@@ -7,7 +7,7 @@ import { createPool, type DbPool } from '@restro/db'
 import * as fc from 'fast-check'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import type { DesignValues } from '../design/contract'
@@ -129,7 +129,7 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
     minutes += 1
     return publishMenu(
       app,
-      tenant,
+      seedAuthority(tenant, 'publish'),
       { menuId: menu.id, venueId, reason: 'manual', actor: 'user:us_test' },
       { now: new Date(Date.parse('2026-11-01T18:00:00Z') + minutes * 60_000) },
     )
@@ -256,7 +256,9 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
         ])
         if (published.status === 'rejected') errors.push(published.reason)
         if (saved.status === 'rejected') errors.push(saved.reason)
-        const body = (await loadCurrentSnapshot(app, tenant, { menuId: menu.id, venueId }))?.body
+        const body = (
+          await loadCurrentSnapshot(app, seedCan('publish.see', tenant, venueId), menu.id)
+        )?.body
         const candidates = [current.design, next]
         const holder = candidates.find(
           (design) => JSON.stringify(design.values) === JSON.stringify(body?.design),
@@ -597,7 +599,7 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
       // read it back through loadCurrentSnapshot; a publish reads it as the previous one.
       const [guest, admin, republish] = await Promise.allSettled([
         loadStoredBody().then((body) => MenuSnapshotSchema.parse(body)),
-        loadCurrentSnapshot(app, tenant, { menuId: menu.id, venueId }),
+        loadCurrentSnapshot(app, seedCan('publish.see', tenant, venueId), menu.id),
         publish(),
       ])
       const failed = [guest, admin, republish].flatMap((outcome, i) =>

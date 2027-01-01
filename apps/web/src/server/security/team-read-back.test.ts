@@ -4,10 +4,11 @@
 // worker's job use: a reader that takes only a member's id would lose the design, the Style, the
 // version or the Log line of the team, and an unreadable design stops every publish of the venue.
 // What is stored, and that nothing is stored without it, is team-record.test.ts's.
-import { generateKeyPairSync, randomBytes } from 'node:crypto'
 
+import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { DEFAULT_DESIGN, JOB_PAYLOADS, styleValuesOf } from '@restro/core'
 import { listSnapshots, publishMenu } from '@restro/core/apply'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -89,7 +90,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', 
     const venue = await venueOf(id)
     const view = await loadVersioningView({
       pool: app,
-      tenantId: org.tenantId,
+      can: seedCan('publish.see', org.tenantId, id),
       venue,
       venueName: venue.name,
       canPublish: true,
@@ -105,7 +106,9 @@ describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', 
   }
   const publish = (tenantId: string, input: Parameters<typeof publishMenu>[2]) => {
     minutes += 1
-    return publishMenu(app, tenantId, input, { now: new Date(Date.now() + minutes * 60_000) })
+    return publishMenu(app, seedAuthority(tenantId, 'publish'), input, {
+      now: new Date(Date.now() + minutes * 60_000),
+    })
   }
 
   beforeAll(async () => {
@@ -234,9 +237,8 @@ describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', 
   it('a publish, the return to an earlier version, and a held version turned down', async () => {
     // The seeded rows have no menu in them; the one waiting stays, to be turned down.
     expect(await rejectHeldAction(two.id, two.heldSnapshot)).toMatchObject({ ok: true })
-    const { snapshots } = await listSnapshots(app, org.tenantId, {
-      menuId: two.menu as `nd_${string}`,
-      venueId: two.id as `vn_${string}`,
+    const { snapshots } = await listSnapshots(app, seedCan('publish.see', org.tenantId, two.id), {
+      menuId: two.menu,
     })
     expect(snapshots.find((row) => row.id === two.heldSnapshot)).toMatchObject({
       status: 'rejected',

@@ -53,7 +53,7 @@ vi.mock('@/server/session', () => ({
 }))
 vi.mock('next/cache', () => ({ revalidatePath: (path: string) => revalidated.push(path) }))
 vi.mock('./jobs', () => ({
-  enqueueJob: async (name: string, data: Record<string, unknown>) => {
+  enqueueJobIn: async (_db: unknown, name: string, data: Record<string, unknown>) => {
     if (queue.failing) throw new Error('the queue is down')
     queue.jobs.push({ name, data })
     return 'job-1'

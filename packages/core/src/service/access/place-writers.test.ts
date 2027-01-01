@@ -1,5 +1,5 @@
 // Every writer of tables, areas, codes, menu routes, the floor, the menu list, tags, languages,
-// stored pictures and fill runs refuses a call without its permission, by itself and whoever calls it
+// stored pictures, fill runs and publishing refuses a call without its permission, by itself and whoever calls it
 // (the permissions plan, §4): against Postgres as restro_app, generated cases for each writer. The
 // lists below must name each of them, so a new writer in these files fails here until it has a case.
 
@@ -39,6 +39,8 @@ import {
 } from '../../apply/menus'
 import { archiveTablesIn, linkPosTableIn } from '../../apply/pos-tables'
 import { provisionMenu, provisionVenue } from '../../apply/provision'
+import { publishMenu, rejectHeld, requestPublish, rollbackTo } from '../../apply/publish'
+import type { QueueExecutor } from '../../apply/queue-executor'
 import { createIntegration } from '../../apply/sources'
 import {
   clearPlainTableCodes,
@@ -88,7 +90,7 @@ import {
 
 const FILES = [
   ...['tables', 'till-tables', 'pos-tables', 'menu-routes', 'floor', 'menus', 'menu-rows'],
-  ...['tags', 'languages', 'create-asset', 'enrichment-runs'],
+  ...['tags', 'languages', 'create-asset', 'enrichment-runs', 'publish'],
 ]
 /** These have their own cases in `authority.test.ts`. */
 const ELSEWHERE = ['importMenu', 'writeEnrichment']
@@ -120,6 +122,14 @@ interface MenuRows {
   readonly itemId: NodeId
   /** An upload of that item, still open. */
   readonly runId: string
+}
+
+/** The same for publishing: a menu published twice, with a publish of it held since. */
+interface PublishRows {
+  readonly venueId: string
+  readonly menuId: NodeId
+  readonly firstId: string
+  readonly heldId: string
 }
 
 let world: ServiceWorld
@@ -282,6 +292,32 @@ const FILL_UNDO: Readonly<Record<string, Asking<Authority<'fill_undo'>, MenuRows
   ],
 }
 
+/** Stands for the job a tap queues: a row of the organisation, written on the asker's transaction. */
+const queues = (menuId: string) => async (queue: QueueExecutor) => {
+  await queue.executeSql('update restro.menus set name = $1 where id = $2', ['Queued', menuId])
+}
+const PUBLISHING: Readonly<Record<string, Asking<Authority<'edit'>, PublishRows>>> = {
+  requestPublish: [
+    'publish.now',
+    (by, { venueId, menuId }) => requestPublish(world.app, by, { venueId, menuId }, queues(menuId)),
+  ],
+  'requestPublish of a held one': [
+    'publish.held',
+    (by, { venueId, menuId, heldId: approveHold }) =>
+      requestPublish(world.app, by, { venueId, menuId, approveHold }, queues(menuId)),
+  ],
+  rejectHeld: [
+    'publish.held',
+    (by, { venueId, menuId, heldId: snapshotId }, actor) =>
+      rejectHeld(world.app, by, { venueId, menuId, snapshotId, actor }),
+  ],
+  rollbackTo: [
+    'publish.back',
+    (by, { venueId, menuId, firstId: snapshotId }, actor) =>
+      rollbackTo(world.app, by, { venueId, menuId, snapshotId, actor }),
+  ],
+}
+
 /** They make something new at the venue they name, or change the venue itself. */
 const NAMES_NO_ROW = [
   ...['createArea', 'issueAllTableTokens', 'setFloorSource'],
@@ -354,13 +390,16 @@ const GIVEN: Readonly<Record<string, Given>> = {
 }
 
 /** A writer only one of Restro's own jobs may use. */
-const JOBS: Readonly<Record<string, 'floor' | 'upkeep'>> = {
+const JOBS: Readonly<Record<string, 'floor' | 'upkeep' | 'publish'>> = {
   applyFloor: 'floor',
   sealPlainTableCodes: 'upkeep',
   clearPlainTableCodes: 'upkeep',
   setAssetVariants: 'upkeep',
+  publishMenu: 'publish',
 }
-const REASONS: readonly JobReason[] = ['sync', 'catalogue_upload', 'stock', 'floor', 'upkeep']
+const REASONS: readonly JobReason[] = [
+  ...(['sync', 'catalogue_upload', 'stock', 'floor', 'upkeep', 'publish'] as const),
+]
 
 it('has a case for every writer of these files that takes a proof', () => {
   const files = FILES.map((name) => `${SRC}apply/${name}.ts`)
@@ -372,6 +411,7 @@ it('has a case for every writer of these files that takes a proof', () => {
       ...[ASKING, MENU_LIST, ITEM_TAGS, FILL_RUNS, FILL_UNDO, PICTURES, GIVEN, JOBS].flatMap(
         (group) => Object.keys(group),
       ),
+      ...Object.keys(PUBLISHING).filter((name) => !name.includes(' ')),
       ...SYNC,
       ...ELSEWHERE,
     ].sort(),
@@ -473,6 +513,10 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
           { ...node, id: sectionId, nodeType: 'section', parent: { id: menuId } },
           { ...node, id: itemId, nodeType: 'item', parent: null },
           {
+            ...{ op: 'setField', node: { id: sectionId }, layer: 'manual', scope: 'master' },
+            ...{ fieldKey: 'title', value: { bg_BG: 'Коктейли' } },
+          },
+          {
             op: 'setPlacement',
             section: { id: sectionId },
             item: { id: itemId },
@@ -501,6 +545,64 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
       itemId,
       runId: run.runId,
     }
+  }
+
+  /** Something guests can see in a menu, so that it can be published. */
+  async function priceItem(itemId: NodeId, minor: number) {
+    const manual = {
+      op: 'setField',
+      node: { id: itemId },
+      layer: 'manual',
+      scope: 'master',
+    } as const
+    const priced = await apply(
+      world.app,
+      world.tenantId,
+      {
+        ...{ id: newId('cs'), source: 'manual', jobId: newId('jb'), actor: 'user:us_seed' },
+        observedAt: now.toISOString(),
+        ops: [
+          { ...manual, fieldKey: 'name', value: { bg_BG: 'Негрони' } },
+          { ...manual, fieldKey: 'allergens', value: [] },
+          { ...manual, fieldKey: 'price', value: { amount_minor: minor, currency: 'EUR' } },
+        ],
+      },
+      seedAuthority(world.tenantId),
+    )
+    expect(priced.rejected).toEqual([])
+  }
+
+  async function publishRowsAt(venueId: string): Promise<PublishRows> {
+    const { app, owner, tenantId } = world
+    const { menuId, itemId } = await menuRowsAt(venueId)
+    const publish = async (minor: number) => {
+      await priceItem(itemId, minor)
+      const { snapshot } = await publishMenu(app, seedAuthority(tenantId, 'publish'), {
+        ...{ menuId, venueId, reason: 'manual', actor: 'user:us_seed' },
+      })
+      return snapshot.id
+    }
+    const firstId = await publish(500)
+    const secondId = await publish(600)
+    // No publish holds any more (D191), so the held one is stored as the old publisher wrote it.
+    const heldId = newId('sn')
+    await owner.query(
+      `insert into restro.snapshots
+         (id, tenant_id, menu_id, venue_id, version, hash, body, status, reason, actor, held_reason)
+       select $1, tenant_id, menu_id, venue_id, version + 1, hash, body, 'held', 'auto_sync',
+              'system', $3
+         from restro.snapshots where id = $2`,
+      [
+        ...[heldId, secondId],
+        JSON.stringify({
+          code: 'V11',
+          hidden: 1,
+          previously_visible: 1,
+          hidden_item_ids: [itemId],
+        }),
+      ],
+    )
+    return { venueId, menuId, firstId, heldId }
   }
 
   /** Every row the organisation has, in every table that belongs to one, as one long digest. */
@@ -585,7 +687,10 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
           // Refused, or answered with nothing done: either way every row stays as it is.
           await run(both, here, { ...theirs, venueId: here }).then(
             (answer) => expect(answer).toMatchObject({ ok: false }),
-            (error) => expect(error).toMatchObject({ name: 'ApplyError' }),
+            (error) =>
+              expect(error).toMatchObject({
+                name: expect.stringMatching(/^(Apply|Publish)Error$/),
+              }),
           )
           expect(await stored()).toEqual(before)
         })
@@ -612,6 +717,7 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
 
   asksForItself(ASKING, rowsAt, as)
   asksForItself(MENU_LIST, menuRowsAt, as)
+  asksForItself(PUBLISHING, publishRowsAt, as)
   asksForItself(ITEM_TAGS, menuRowsAt, (actor, venueId) => menuAuthority(at(actor, venueId)))
   asksForItself(FILL_RUNS, menuRowsAt, (actor, venueId) => fillAuthority(at(actor, venueId)))
   asksForItself(FILL_UNDO, menuRowsAt, (actor, venueId) => fillUndoAuthority(at(actor, venueId)))
@@ -740,9 +846,14 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
     let floor: { readonly integrationId: string; readonly bid: number }
     let plain: { readonly tableId: string; readonly code: string }
     let assetId: AssetId
+    /** A menu nobody has published yet. */
+    let unpublished: { readonly venueId: string; readonly menuId: NodeId }
 
     beforeAll(async () => {
       const { app, tenantId } = world
+      const { menuId, itemId } = await menuRowsAt(there)
+      await priceItem(itemId, 500)
+      unpublished = { venueId: there, menuId }
       const host = `${tenantId.slice(3, 15).toLowerCase()}.place-writers.test`
       const { id } = await createIntegration(app, tenantId, { kind: 'sim', host })
       await upsertBarsyVenues(app, tenantId, id, [{ bid: 7, name: 'Bar' }])
@@ -758,6 +869,9 @@ describe.skipIf(!hasDatabase)('a writer called without its permission', () => {
       if (name === 'sealPlainTableCodes') return sealPlainTableCodes(app, by, publicKey)
       if (name === 'clearPlainTableCodes') {
         return clearPlainTableCodes(app, by, [plain] as never)
+      }
+      if (name === 'publishMenu') {
+        return publishMenu(app, by, { ...unpublished, reason: 'manual', actor: 'user:us_seed' })
       }
       const table = {
         ref: { pos: 't1' },

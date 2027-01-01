@@ -9,7 +9,7 @@ import { withTenantWrite } from '@restro/db/write'
 import { eq, sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { seedAuthority } from '../access/seed-authority'
+import { seedAuthority, seedCan } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -28,6 +28,7 @@ import {
   PublishError,
   publishMenu,
   rejectHeld,
+  requestPublish,
   rollbackTo,
 } from './publish'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
@@ -63,7 +64,10 @@ describe('input checks (no database needed)', () => {
     ['an unknown field', { force: true }],
   ])('refuses %s before touching the database', async (_label, overrides) => {
     await expect(
-      publishMenu(unusedPool, newId('tn'), { ...valid, ...overrides } as never),
+      publishMenu(unusedPool, seedAuthority(newId('tn'), 'publish'), {
+        ...valid,
+        ...overrides,
+      } as never),
     ).rejects.toMatchObject({ name: 'PublishError', code: 'invalid_input' })
   })
 })
@@ -130,7 +134,7 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
   ) =>
     publishMenu(
       app,
-      tenant,
+      seedAuthority(tenant, 'publish'),
       { menuId: menu.id, venueId, reason, actor: 'user:us_test', ...extra },
       { now: at(minutes) },
     )
@@ -141,8 +145,20 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
    * counts against the current snapshot. Approving, rejecting and superseding it still work.
    */
   async function heldBeforeD191(minutes: number): Promise<{ snapshot: { id: SnapshotId } }> {
-    const draft = (await loadDraft(app, tenant, scope(), { now: at(minutes) })).snapshot
-    const was = Object.keys((await loadCurrentSnapshot(app, tenant, scope()))?.body?.items ?? {})
+    const draft = (
+      await loadDraft(app, seedCan('publish.see', tenant, scope().venueId), scope().menuId, {
+        now: at(minutes),
+      })
+    ).snapshot
+    const was = Object.keys(
+      (
+        await loadCurrentSnapshot(
+          app,
+          seedCan('publish.see', tenant, scope().venueId),
+          scope().menuId,
+        )
+      )?.body?.items ?? {},
+    )
     const hidden = was.filter((id) => !Object.hasOwn(draft.items, id)).sort()
     await owner.query(
       `insert into restro.snapshots
@@ -273,7 +289,11 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     expect(json).not.toContain(EXTERNAL_ID)
     expect(json).not.toContain(INTERNAL_NOTE)
 
-    const current = await loadCurrentSnapshot(app, tenant, scope())
+    const current = await loadCurrentSnapshot(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      scope().menuId,
+    )
     expect(current?.id).toBe(result.snapshot.id)
     expect(current?.body).toEqual(body)
     versions.v1 = result.snapshot.id
@@ -304,7 +324,7 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
   })
 
   it('rolls the pointer back to version 1 and records the rollback', async () => {
-    const result = await rollbackTo(app, tenant, {
+    const result = await rollbackTo(app, seedAuthority(tenant), {
       ...scope(),
       snapshotId: versions.v1 as SnapshotId,
       actor: 'user:us_test',
@@ -318,20 +338,32 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
       status: 'published',
       restoresSnapshotId: versions.v1,
     })
-    expect((await loadCurrentSnapshot(app, tenant, scope()))?.id).toBe(versions.v1)
-    const rollbackRow = await loadSnapshot(app, tenant, result.record?.id ?? '')
+    expect(
+      (
+        await loadCurrentSnapshot(
+          app,
+          seedCan('publish.see', tenant, scope().venueId),
+          scope().menuId,
+        )
+      )?.id,
+    ).toBe(versions.v1)
+    const rollbackRow = await loadSnapshot(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      result.record?.id ?? '',
+    )
     expect(rollbackRow?.body).toBeNull()
 
     // Rolling back to the current snapshot changes nothing; a rollback row is not a target.
     await expect(
-      rollbackTo(app, tenant, {
+      rollbackTo(app, seedAuthority(tenant), {
         ...scope(),
         snapshotId: versions.v1 as SnapshotId,
         actor: 'system',
       }),
     ).resolves.toMatchObject({ status: 'unchanged', record: null })
     await expect(
-      rollbackTo(app, tenant, {
+      rollbackTo(app, seedAuthority(tenant), {
         ...scope(),
         snapshotId: result.record?.id as SnapshotId,
         actor: 'system',
@@ -339,11 +371,14 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     ).rejects.toMatchObject({ code: 'not_restorable' })
 
     // The history, newest first, in pages.
-    const first = await listSnapshots(app, tenant, { ...scope(), limit: 2 })
+    const first = await listSnapshots(app, seedCan('publish.see', tenant, scope().venueId), {
+      menuId: scope().menuId,
+      limit: 2,
+    })
     expect(first.snapshots.map((row) => row.version)).toEqual([3, 2])
     expect(first.snapshots[0]).not.toHaveProperty('body')
-    const second = await listSnapshots(app, tenant, {
-      ...scope(),
+    const second = await listSnapshots(app, seedCan('publish.see', tenant, scope().venueId), {
+      menuId: scope().menuId,
       limit: 2,
       beforeVersion: first.nextBeforeVersion ?? 0,
     })
@@ -356,7 +391,10 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     const again = await publish('manual', 15)
     expect(again.status).toBe('published')
     expect(again.snapshot.version).toBe(4)
-    expect(again.snapshot.hash).toBe((await loadSnapshot(app, tenant, versions.v2 ?? ''))?.hash)
+    expect(again.snapshot.hash).toBe(
+      (await loadSnapshot(app, seedCan('publish.see', tenant, scope().venueId), versions.v2 ?? ''))
+        ?.hash,
+    )
     versions.v4 = again.snapshot.id
   })
 
@@ -372,7 +410,15 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
       reason: 'auto_sync',
       heldReason: null,
     })
-    expect((await loadCurrentSnapshot(app, tenant, scope()))?.id).toBe(published.snapshot.id)
+    expect(
+      (
+        await loadCurrentSnapshot(
+          app,
+          seedCan('publish.see', tenant, scope().venueId),
+          scope().menuId,
+        )
+      )?.id,
+    ).toBe(published.snapshot.id)
     expect(Object.keys(published.snapshot.body?.items ?? {})).toHaveLength(3)
     expect(await rowCount()).toBe(5)
   })
@@ -388,10 +434,51 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
       status: 'published',
       decidedBy: 'user:us_test',
     })
-    expect((await loadCurrentSnapshot(app, tenant, scope()))?.id).toBe(held.snapshot.id)
+    expect(
+      (
+        await loadCurrentSnapshot(
+          app,
+          seedCan('publish.see', tenant, scope().venueId),
+          scope().menuId,
+        )
+      )?.id,
+    ).toBe(held.snapshot.id)
     expect(Object.keys(approved.snapshot.body?.items ?? {})).toHaveLength(2)
     await expect(publish('manual', 31, { approveHold: held.snapshot.id })).rejects.toMatchObject({
       code: 'held_not_found',
+    })
+  })
+
+  it('queues a publish in the transaction that asks for it, and nothing when it may not run', async () => {
+    const queued: string[] = []
+    const ask = (input: { readonly approveHold?: SnapshotId; readonly menuId?: NodeId } = {}) =>
+      requestPublish(app, seedAuthority(tenant), { ...scope(), ...input }, async () => {
+        queued.push(input.approveHold ?? 'now')
+      })
+    const bin = (when: string) =>
+      owner.query(`update restro.menus set deleted_at = ${when} where id = $1`, [scope().menuId])
+
+    await ask()
+    await expect(ask({ menuId: newId('nd') })).rejects.toMatchObject({ code: 'menu_not_found' })
+    await expect(ask({ approveHold: newId('sn') })).rejects.toMatchObject({
+      code: 'held_not_found',
+    })
+    expect(queued).toEqual(['now'])
+
+    // A menu in the bin is not published anew, but a publish held before can still be decided.
+    const held = await heldBeforeD191(33)
+    await bin('now()')
+    try {
+      await expect(ask()).rejects.toMatchObject({ code: 'menu_not_found' })
+      await ask({ approveHold: held.snapshot.id })
+    } finally {
+      await bin('null')
+    }
+    expect(queued).toEqual(['now', held.snapshot.id])
+    await rejectHeld(app, seedAuthority(tenant), {
+      ...scope(),
+      snapshotId: held.snapshot.id,
+      actor: 'system',
     })
   })
 
@@ -401,14 +488,18 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     await expect(publish('manual', 40, { approveHold: held.snapshot.id })).rejects.toMatchObject({
       code: 'held_outdated',
     })
-    const rejected = await rejectHeld(app, tenant, {
+    const rejected = await rejectHeld(app, seedAuthority(tenant), {
       ...scope(),
       snapshotId: held.snapshot.id,
       actor: 'user:us_test',
     })
     expect(rejected).toMatchObject({ status: 'rejected', decidedBy: 'user:us_test' })
     await expect(
-      rejectHeld(app, tenant, { ...scope(), snapshotId: held.snapshot.id, actor: 'system' }),
+      rejectHeld(app, seedAuthority(tenant), {
+        ...scope(),
+        snapshotId: held.snapshot.id,
+        actor: 'system',
+      }),
     ).rejects.toMatchObject({ code: 'held_not_found' })
     // A manual publish is never held: it publishes the current document.
     const manualPublish = await publish('manual', 45)
@@ -465,7 +556,11 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
       const manualPublish = await publish('manual', 55)
       expect(manualPublish.status).toBe('published')
       for (const held of [first, second]) {
-        const row = await loadSnapshot(app, tenant, held.snapshot.id)
+        const row = await loadSnapshot(
+          app,
+          seedCan('publish.see', tenant, scope().venueId),
+          held.snapshot.id,
+        )
         expect(row).toMatchObject({
           status: 'rejected',
           decidedBy: 'system',
@@ -475,7 +570,15 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
         // What was held stays on record, and the pointer is the new publish.
         expect(row?.heldReason?.code).toBe('V11')
       }
-      expect((await loadCurrentSnapshot(app, tenant, scope()))?.id).toBe(manualPublish.snapshot.id)
+      expect(
+        (
+          await loadCurrentSnapshot(
+            app,
+            seedCan('publish.see', tenant, scope().venueId),
+            scope().menuId,
+          )
+        )?.id,
+      ).toBe(manualPublish.snapshot.id)
       // The publish itself carries no decision.
       expect(manualPublish.snapshot.decisionNote).toBeNull()
       // And a person can no longer approve the superseded one.
@@ -486,7 +589,13 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
 
     it('approving one held snapshot also turns down the others', async () => {
       const visibleNow = Object.keys(
-        (await loadCurrentSnapshot(app, tenant, scope()))?.body?.items ?? {},
+        (
+          await loadCurrentSnapshot(
+            app,
+            seedCan('publish.see', tenant, scope().venueId),
+            scope().menuId,
+          )
+        )?.body?.items ?? {},
       ).length
       expect(visibleNow).toBe(7)
       await hide(extra.slice(6, 9))
@@ -499,7 +608,9 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
         status: 'published',
         snapshot: { id: heldB.snapshot.id, decidedBy: 'user:us_test', decisionNote: null },
       })
-      expect(await loadSnapshot(app, tenant, heldA.snapshot.id)).toMatchObject({
+      expect(
+        await loadSnapshot(app, seedCan('publish.see', tenant, scope().venueId), heldA.snapshot.id),
+      ).toMatchObject({
         status: 'rejected',
         decidedBy: 'system',
         decisionNote: 'superseded',
@@ -556,7 +667,7 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     expect(broken.snapshot.body?.items[item]?.image).toBeNull()
     const hooked = await publishMenu(
       app,
-      tenant,
+      seedAuthority(tenant, 'publish'),
       { menuId: menu.id, venueId, reason: 'manual', actor: 'system' },
       { now: at(83), assetVariants: () => ({ thumb: 100, card: 200, full: 300 }) },
     )
@@ -581,7 +692,11 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
 
   it('the live overlay marks what the document puts off sale, for the current snapshot', async () => {
     const before = await loadLiveOverlay(app, tenant, scope(), { now: at(70) })
-    const published = await loadCurrentSnapshot(app, tenant, scope())
+    const published = await loadCurrentSnapshot(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      scope().menuId,
+    )
     expect(before?.snapshotId).toBe(published?.id)
     expect(before?.overlay).toEqual({ version: published?.version, items: {} })
 
@@ -589,7 +704,15 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     const soldOut = await loadLiveOverlay(app, tenant, scope(), { now: at(71) })
     expect(soldOut?.overlay.items).toEqual({ [barsyItem]: { sold_out: true } })
     // Nothing was published: the snapshot is the same, and the overlay is only a file to write.
-    expect((await loadCurrentSnapshot(app, tenant, scope()))?.id).toBe(published?.id)
+    expect(
+      (
+        await loadCurrentSnapshot(
+          app,
+          seedCan('publish.see', tenant, scope().venueId),
+          scope().menuId,
+        )
+      )?.id,
+    ).toBe(published?.id)
     await run([barsy('for_sale', true, `venue:${venueId}`)], `till:${integration}`)
     expect((await loadLiveOverlay(app, tenant, scope(), { now: at(72) }))?.overlay.items).toEqual(
       {},
@@ -614,7 +737,7 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     })
     const empty = await provisionMenu(app, tenant, secondVenue.id)
     await expect(
-      publishMenu(app, tenant, {
+      publishMenu(app, seedAuthority(tenant, 'publish'), {
         menuId: empty.id,
         venueId: secondVenue.id,
         reason: 'manual',
@@ -622,11 +745,11 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
       }),
     ).rejects.toMatchObject({ name: 'PublishError', code: 'no_visible_items' })
     expect(
-      await loadCurrentSnapshot(app, tenant, { menuId: empty.id, venueId: secondVenue.id }),
+      await loadCurrentSnapshot(app, seedCan('publish.see', tenant, secondVenue.id), empty.id),
     ).toBeNull()
     // A menu published for the wrong venue does not exist.
     await expect(
-      publishMenu(app, tenant, {
+      publishMenu(app, seedAuthority(tenant, 'publish'), {
         menuId: menu.id,
         venueId: secondVenue.id,
         reason: 'manual',
@@ -636,16 +759,36 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
   })
 
   it('keeps every tenant to its own publish records (row-level security)', async () => {
-    expect(await loadCurrentSnapshot(app, otherTenant, scope())).toBeNull()
-    expect(await loadSnapshot(app, otherTenant, versions.v1 as SnapshotId)).toBeNull()
-    expect(await listSnapshots(app, otherTenant, scope())).toEqual({
+    expect(
+      await loadCurrentSnapshot(
+        app,
+        seedCan('publish.see', otherTenant, scope().venueId),
+        scope().menuId,
+      ),
+    ).toBeNull()
+    expect(
+      await loadSnapshot(
+        app,
+        seedCan('publish.see', otherTenant, scope().venueId),
+        versions.v1 as SnapshotId,
+      ),
+    ).toBeNull()
+    expect(
+      await listSnapshots(app, seedCan('publish.see', otherTenant, scope().venueId), {
+        menuId: scope().menuId,
+      }),
+    ).toEqual({
       snapshots: [],
       nextBeforeVersion: null,
     })
     const rows = await withTenant(app, otherTenant, (tx) => tx.select().from(itemFirstPublished))
     expect(rows).toEqual([])
     await expect(
-      publishMenu(app, otherTenant, { ...scope(), reason: 'manual', actor: 'system' }),
+      publishMenu(app, seedAuthority(otherTenant, 'publish'), {
+        ...scope(),
+        reason: 'manual',
+        actor: 'system',
+      }),
     ).rejects.toMatchObject({ code: 'menu_not_found' })
   })
 
@@ -690,7 +833,11 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
       .sort((a, b) => a - b)
     expect(all).toEqual(all.map((_, index) => index + 1))
     // Whatever order they ran in, the last publish shows the last price written.
-    const current = await loadCurrentSnapshot(app, tenant, scope())
+    const current = await loadCurrentSnapshot(
+      app,
+      seedCan('publish.see', tenant, scope().venueId),
+      scope().menuId,
+    )
     const finalPrice = current?.body?.items[handMade[0] as NodeId]?.price?.amount_minor
     expect(prices).toContain(finalPrice)
   })
@@ -745,7 +892,12 @@ describe.skipIf(!hasDatabase)('V10 names its cause (#25, #1039)', () => {
     manual(id, 'allergens', []),
   ]
   const scope = () => ({ menuId: menu.id, venueId })
-  const publish = () => publishMenu(app, tenant, { ...scope(), reason: 'manual', actor: 'system' })
+  const publish = () =>
+    publishMenu(app, seedAuthority(tenant, 'publish'), {
+      ...scope(),
+      reason: 'manual',
+      actor: 'system',
+    })
 
   beforeAll(async () => {
     owner = openOwnerPool()
@@ -782,10 +934,18 @@ describe.skipIf(!hasDatabase)('V10 names its cause (#25, #1039)', () => {
       code: 'no_visible_items',
       issues: ['V10'],
     })
-    await expect(loadDraft(app, tenant, scope())).rejects.toMatchObject({
+    await expect(
+      loadDraft(app, seedCan('publish.see', tenant, scope().venueId), scope().menuId),
+    ).rejects.toMatchObject({
       code: 'no_visible_items',
     })
-    expect(await loadCurrentSnapshot(app, tenant, scope())).toBeNull()
+    expect(
+      await loadCurrentSnapshot(
+        app,
+        seedCan('publish.see', tenant, scope().venueId),
+        scope().menuId,
+      ),
+    ).toBeNull()
   })
 
   it('shown items only outside every section: no_items_in_sections, writing nothing', async () => {
@@ -795,10 +955,18 @@ describe.skipIf(!hasDatabase)('V10 names its cause (#25, #1039)', () => {
       code: 'no_items_in_sections',
       issues: ['V10'],
     })
-    await expect(loadDraft(app, tenant, scope())).rejects.toMatchObject({
+    await expect(
+      loadDraft(app, seedCan('publish.see', tenant, scope().venueId), scope().menuId),
+    ).rejects.toMatchObject({
       code: 'no_items_in_sections',
     })
-    expect(await loadCurrentSnapshot(app, tenant, scope())).toBeNull()
+    expect(
+      await loadCurrentSnapshot(
+        app,
+        seedCan('publish.see', tenant, scope().venueId),
+        scope().menuId,
+      ),
+    ).toBeNull()
   })
 
   it('a menu with a visible item publishes, though a shown item still sits outside every section', async () => {

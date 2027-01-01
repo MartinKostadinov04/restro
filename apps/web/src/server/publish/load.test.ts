@@ -29,7 +29,7 @@ import {
   startJobRun,
   upsertBarsyVenues,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool, integrations, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
@@ -68,18 +68,22 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
       sent.push({ name, data: data as Record<string, unknown> })
       return 'job-1'
     },
+    enqueueIn: (_queue, name, data) => services.enqueue(name, data),
   }
+  const publishing = (at: string = venueId) => seedCan('publish.see', tenant, at)
   const scope = (overrides: Partial<PublishScope> = {}): PublishScope => ({
     pool: app,
     tenantId: tenant,
     venueId,
     actor: 'user:us_maria',
     canPublish: true,
+    authority: seedAuthority(tenant),
     ...overrides,
   })
   const viewScope = (overrides: Partial<ViewScope> = {}): ViewScope => ({
     pool: app,
-    tenantId: tenant,
+    // The proof is the venue's own: a test of another venue reads there with its proof.
+    can: publishing(overrides.venue?.id),
     venue: { id: venueId, slug: 'main', publicId: PUBLIC_ID, timezone: 'Europe/Sofia' },
     canPublish: true,
     ...overrides,
@@ -124,7 +128,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
   ) =>
     publishMenu(
       app,
-      tenant,
+      seedAuthority(tenant, 'publish'),
       {
         menuId: menu.id,
         venueId,
@@ -141,8 +145,15 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
    */
   async function heldBeforeD191(minutes: number): Promise<{ snapshot: { id: SnapshotId } }> {
     const where = { menuId: menu.id, venueId }
-    const draft = (await loadDraft(app, tenant, where, { now: at(minutes) })).snapshot
-    const was = Object.keys((await loadCurrentSnapshot(app, tenant, where))?.body?.items ?? {})
+    const draft = (
+      await loadDraft(app, seedCan('publish.see', tenant, where.venueId), where.menuId, {
+        now: at(minutes),
+      })
+    ).snapshot
+    const was = Object.keys(
+      (await loadCurrentSnapshot(app, seedCan('publish.see', tenant, where.venueId), where.menuId))
+        ?.body?.items ?? {},
+    )
     const hidden = was.filter((id) => !Object.hasOwn(draft.items, id)).sort()
     await owner.query(
       `insert into restro.snapshots
@@ -175,7 +186,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
         tx.select().from(integrations).where(eq(integrations.id, integrationId)),
       )
     )[0]?.config
-  const current = () => loadCurrentSnapshot(app, tenant, { menuId: menu.id, venueId })
+  const current = () => loadCurrentSnapshot(app, seedCan('publish.see', tenant, venueId), menu.id)
 
   beforeAll(async () => {
     owner = openOwnerPool()
@@ -492,14 +503,14 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
         manual(item, 'allergens', []),
         { op: 'setPlacement', item: { id: item }, section: { id: section2 }, sortKey: 'end' },
       ])
-      const first = await publishMenu(app, tenant, {
+      const first = await publishMenu(app, seedAuthority(tenant, 'publish'), {
         menuId: loneMenu.id,
         venueId: lone,
         reason: 'manual',
         actor: 'user:us_maria',
       })
       await change([manual(item, 'price', eur(450))])
-      const second = await publishMenu(app, tenant, {
+      const second = await publishMenu(app, seedAuthority(tenant, 'publish'), {
         menuId: loneMenu.id,
         venueId: lone,
         reason: 'manual',
@@ -601,15 +612,15 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
       const second = await heldBeforeD191(25)
       const liveBefore = (await current())?.id
 
-      expect(await rejectHeldPublish(scope({ canPublish: false }), heldId)).toEqual({
+      expect(await rejectHeldPublish(scope({ canPublish: false }), publishing(), heldId)).toEqual({
         ok: false,
         error: 'not_allowed',
       })
-      expect(await rejectHeldPublish(scope(), newId('sn'))).toEqual({
+      expect(await rejectHeldPublish(scope(), publishing(), newId('sn'))).toEqual({
         ok: false,
         error: 'held_not_found',
       })
-      expect(await rejectHeldPublish(scope(), second.snapshot.id)).toEqual({
+      expect(await rejectHeldPublish(scope(), publishing(), second.snapshot.id)).toEqual({
         ok: true,
         queued: false,
       })
@@ -637,7 +648,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
           )
         ).rows[0].n as number
       const before = await rows()
-      const preview = await previewDraft(scope())
+      const preview = await previewDraft(scope(), publishing())
       expect(preview.ok).toBe(true)
       if (!preview.ok) return
       expect(preview.snapshot.schema).toBe('menu-snapshot/1')
@@ -647,12 +658,17 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
       expect(JSON.stringify(preview.snapshot)).not.toMatch(/user:us_|integration:/)
     })
 
-    it('says why there is nothing to show, and works for any member', async () => {
-      expect(await previewDraft({ ...scope({ canPublish: false }) })).toMatchObject({ ok: true })
+    it('says why there is nothing to show, and works for whoever may see the menu', async () => {
+      expect(
+        await previewDraft(scope({ canPublish: false }), seedCan('menu.see', tenant, venueId)),
+      ).toMatchObject({ ok: true })
       const empty = (await provisionVenue(app, tenant, { name: 'Empty', slug: testSlug('empty') }))
         .id
       expect(
-        await previewDraft({ pool: app, tenantId: tenant, venueId: empty as VenueId }),
+        await previewDraft(
+          { pool: app, tenantId: tenant, venueId: empty as VenueId },
+          publishing(empty),
+        ),
       ).toEqual({
         ok: false,
         error: 'no_menu',
@@ -661,7 +677,9 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
         await provisionVenue(app, tenant, { name: 'No items', slug: testSlug('noitems') })
       ).id as VenueId
       await provisionMenu(app, tenant, noItems)
-      expect(await previewDraft({ pool: app, tenantId: tenant, venueId: noItems })).toEqual({
+      expect(
+        await previewDraft({ pool: app, tenantId: tenant, venueId: noItems }, publishing(noItems)),
+      ).toEqual({
         ok: false,
         error: 'nothing_visible',
       })
@@ -673,6 +691,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
       ).id as VenueId
       await provisionMenu(app, tenant, noItems)
       const result = await view({
+        can: publishing(noItems),
         venue: { id: noItems, slug: 'nonehere', publicId: PUBLIC_ID, timezone: 'Europe/Sofia' },
       })
       expect(result.draft).toEqual({ state: 'nothing_visible' })
@@ -716,7 +735,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
       const other = await loadPublishView(
         {
           pool: app,
-          tenantId: otherTenant,
+          can: seedCan('publish.see', otherTenant, venueId),
           venue: { id: venueId, slug: 'main', publicId: PUBLIC_ID, timezone: 'Europe/Sofia' },
           canPublish: true,
         },
@@ -752,7 +771,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
       ])
       for (let version = 1; version <= 23; version++) {
         await change([manual(item, 'price', eur(1000 + version))])
-        await publishMenu(app, tenant, {
+        await publishMenu(app, seedAuthority(tenant, 'publish'), {
           menuId: manyMenu.id,
           venueId: many,
           reason: 'manual',
@@ -804,7 +823,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
         { op: 'setPlacement', item: { id: item }, section: { id: sec }, sortKey: 'end' },
       ])
       const publishLone = () =>
-        publishMenu(app, tenant, {
+        publishMenu(app, seedAuthority(tenant, 'publish'), {
           menuId: loneMenu.id,
           venueId: lone,
           reason: 'manual',

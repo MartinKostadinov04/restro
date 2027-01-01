@@ -49,7 +49,7 @@ import {
   renameVenueSlug,
   rollbackTo,
 } from '@restro/core/apply'
-import { seedAuthority } from '@restro/core/seed-authority'
+import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import type { Job } from 'pg-boss'
 import sharp, { type WriteableMetadata } from 'sharp'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -278,7 +278,11 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
     it('publishes, writes the snapshot file and current.json, and records the run', async () => {
       await runJob(JOB_NAMES.publishMenu, publishPayload())
 
-      const current = await loadCurrentSnapshot(world.pool, world.tenantId, scope())
+      const current = await loadCurrentSnapshot(
+        world.pool,
+        seedCan('publish.see', world.tenantId, scope().venueId),
+        scope().menuId,
+      )
       expect(current).toMatchObject({ version: 1, status: 'published' })
       const snapshotFile = snapshotPath(current?.id as SnapshotId)
       // The file is the stored body; the pointer file names it.
@@ -331,11 +335,21 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
 
     it('a changed price is version 2 with its own immutable file; version 1 stays', async () => {
       await runJob(JOB_NAMES.publishMenu, publishPayload())
-      const v1 = (await loadCurrentSnapshot(world.pool, world.tenantId, scope()))?.id
+      const v1 = (
+        await loadCurrentSnapshot(
+          world.pool,
+          seedCan('publish.see', world.tenantId, scope().venueId),
+          scope().menuId,
+        )
+      )?.id
       await change([manual(items[0] as string, 'price', eur(777))])
       store.puts.length = 0
       await runJob(JOB_NAMES.publishMenu, publishPayload('auto_sync'))
-      const v2 = await loadCurrentSnapshot(world.pool, world.tenantId, scope())
+      const v2 = await loadCurrentSnapshot(
+        world.pool,
+        seedCan('publish.see', world.tenantId, scope().venueId),
+        scope().menuId,
+      )
       expect(v2?.version).toBe(2)
       expect(store.puts.sort()).toEqual(
         [
@@ -449,14 +463,18 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
   describe('publish-files', () => {
     it('after a rollback, current.json points back at the restored snapshot', async () => {
       await runJob(JOB_NAMES.publishMenu, publishPayload())
-      const v1 = await loadCurrentSnapshot(world.pool, world.tenantId, scope())
+      const v1 = await loadCurrentSnapshot(
+        world.pool,
+        seedCan('publish.see', world.tenantId, scope().venueId),
+        scope().menuId,
+      )
       await change([manual(items[1] as string, 'price', eur(888))])
       await runJob(JOB_NAMES.publishMenu, publishPayload())
       expect(await readJson(currentPath(scope().menuId, scope().venueId))).toMatchObject({
         version: 2,
       })
 
-      await rollbackTo(world.pool, world.tenantId, {
+      await rollbackTo(world.pool, seedAuthority(world.tenantId), {
         ...scope(),
         snapshotId: v1?.id as SnapshotId,
         actor: 'user:us_test',
@@ -484,7 +502,11 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
 
     it('repairs a missing snapshot file and a missing pointer, and is a no-op when all is there', async () => {
       await runJob(JOB_NAMES.publishMenu, publishPayload())
-      const current = await loadCurrentSnapshot(world.pool, world.tenantId, scope())
+      const current = await loadCurrentSnapshot(
+        world.pool,
+        seedCan('publish.see', world.tenantId, scope().venueId),
+        scope().menuId,
+      )
 
       store.puts.length = 0
       await runJob(JOB_NAMES.publishFiles, scopePayload())
@@ -575,7 +597,13 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
       expect(run.error_summary).toContain(`public code ${publicId} belongs to another venue`)
       // ... and the pointer had moved already: the database index (not this guard) is what keeps
       // the case from happening, so the guard fails the job instead of undoing the publish.
-      expect(await loadCurrentSnapshot(world.pool, world.tenantId, scope())).toMatchObject({
+      expect(
+        await loadCurrentSnapshot(
+          world.pool,
+          seedCan('publish.see', world.tenantId, scope().venueId),
+          scope().menuId,
+        ),
+      ).toMatchObject({
         version: 1,
       })
 
@@ -911,7 +939,13 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
       expect(await runsOf('publish_menu')).toHaveLength(1)
       const rows = await snapshotRows()
       expect(rows).toHaveLength(1)
-      const body = (await loadCurrentSnapshot(world.pool, world.tenantId, scope()))?.body
+      const body = (
+        await loadCurrentSnapshot(
+          world.pool,
+          seedCan('publish.see', world.tenantId, scope().venueId),
+          scope().menuId,
+        )
+      )?.body
       expect(body?.items[items[0] as NodeId]?.price?.amount_minor).toBe(611)
       expect(body?.items[items[1] as NodeId]?.price?.amount_minor).toBe(622)
       expect(await readJson(currentPath(scope().menuId, scope().venueId))).toMatchObject({
@@ -1048,12 +1082,24 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
       ])
       // Before the variants exist the image is left out, not linked to nothing.
       await runJob(JOB_NAMES.publishMenu, publishPayload())
-      let body = (await loadCurrentSnapshot(world.pool, world.tenantId, scope()))?.body
+      let body = (
+        await loadCurrentSnapshot(
+          world.pool,
+          seedCan('publish.see', world.tenantId, scope().venueId),
+          scope().menuId,
+        )
+      )?.body
       expect(body?.assets).toEqual({})
 
       await run(asset.id)
       await runJob(JOB_NAMES.publishMenu, publishPayload())
-      body = (await loadCurrentSnapshot(world.pool, world.tenantId, scope()))?.body
+      body = (
+        await loadCurrentSnapshot(
+          world.pool,
+          seedCan('publish.see', world.tenantId, scope().venueId),
+          scope().menuId,
+        )
+      )?.body
       const entry = body?.assets[asset.id]
       expect(entry?.variants).toEqual({
         thumb: `/a/${asset.id}/w320.webp`,
@@ -1064,7 +1110,11 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
         expect(await store.get(variant.slice(1))).not.toBeNull()
       }
       // The snapshot FILE carries the same.
-      const current = await loadCurrentSnapshot(world.pool, world.tenantId, scope())
+      const current = await loadCurrentSnapshot(
+        world.pool,
+        seedCan('publish.see', world.tenantId, scope().venueId),
+        scope().menuId,
+      )
       expect(
         ((await readJson(snapshotPath(current?.id as SnapshotId))) as typeof body)?.assets[asset.id]
           ?.variants.card,

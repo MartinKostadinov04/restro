@@ -33,19 +33,25 @@ import {
   type VenueSyncSettings,
 } from '@restro/core'
 import {
+  type Authority,
   type ChangeTrace,
+  type DraftProof,
   loadDraft,
   ProvisionError,
   PublishError,
+  type PublishStateProof,
   rejectHeld,
+  requestPublish,
   rollbackTo,
   setVenueAutoPublishPaused,
   setVenuePublishRules,
   setVenueSyncSettings,
 } from '@restro/core/apply'
+import type { QueueExecutor } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 
 import { logError } from '../log'
+import { refusedPermission } from '../menu-authority'
 import {
   loadHeldRows,
   menuOfSnapshot,
@@ -65,12 +71,20 @@ export interface PublishScope {
   /** Records in the Log what a change stores no actor for, for Restro's team only (`personRecord`). */
   readonly trace?: ChangeTrace | undefined
   readonly canPublish: boolean
+  /** Asked again inside each write (`placeAuthorityOf`): what the person may do is decided there. */
+  readonly authority: Authority<'edit'>
 }
 
 /** What the actions need from outside the database. */
 export interface PublishServices {
   /** Puts a job in the queue (`enqueueJob`); null when an identical job is already waiting. */
   readonly enqueue: <N extends ProducedJobName>(
+    name: N,
+    data: JobPayload<N>,
+  ) => Promise<string | null>
+  /** The same, saved with the write that owes the job or not at all (`enqueueJobIn`). */
+  readonly enqueueIn: <N extends ProducedJobName>(
+    queue: QueueExecutor,
     name: N,
     data: JobPayload<N>,
   ) => Promise<string | null>
@@ -137,6 +151,45 @@ async function menuOfDecision(
 }
 
 /**
+ * Queues the publish somebody tapped, in the transaction that checks they may (`requestPublish`):
+ * the worker publishes seconds later and asks nobody again.
+ */
+async function queuePublish(
+  scope: PublishScope,
+  services: PublishServices,
+  label: string,
+  about: { readonly menuId: NodeId; readonly approveHold?: SnapshotId },
+): Promise<PublishActionResult> {
+  try {
+    await requestPublish(
+      scope.pool,
+      scope.authority,
+      { ...about, venueId: scope.venueId },
+      async (queue) => {
+        // null: a manual publish of this menu is already waiting; it publishes the same document.
+        await services.enqueueIn(queue, JOB_NAMES.publishMenu, {
+          ...about,
+          tenantId: scope.tenantId as TenantId,
+          venueId: scope.venueId,
+          reason: 'manual',
+          actor: scope.actor,
+        })
+      },
+    )
+    return { ok: true, queued: true }
+  } catch (error) {
+    if (refusedPermission(error)) return fail('not_allowed')
+    if (error instanceof PublishError) {
+      if (error.code === 'menu_not_found') return fail('no_menu')
+      if (error.code === 'held_not_found') return fail('held_not_found')
+      if (error.code === 'venue_archived') return fail('not_found')
+    }
+    logError(label, error)
+    return fail('queue_unavailable')
+  }
+}
+
+/**
  * Queues a manual publish of one of the venue's menus: `menuId`, else the live one. Publishing a
  * menu that is not live publishes that menu; it does not make it live (`setLiveMenu` does).
  */
@@ -148,21 +201,7 @@ export async function publishNow(
   if (!scope.canPublish) return fail('not_allowed')
   const target = await targetMenu(scope, menu)
   if ('error' in target) return fail(target.error)
-  const { menuId } = target
-  try {
-    await services.enqueue(JOB_NAMES.publishMenu, {
-      tenantId: scope.tenantId as TenantId,
-      menuId,
-      venueId: scope.venueId,
-      reason: 'manual',
-      actor: scope.actor,
-    })
-    // null: a manual publish of this menu is already waiting; it publishes the same document.
-    return { ok: true, queued: true }
-  } catch (error) {
-    logError('publish_not_queued', error)
-    return fail('queue_unavailable')
-  }
+  return queuePublish(scope, services, 'publish_not_queued', target)
 }
 
 /**
@@ -180,22 +219,7 @@ export async function approveHeld(
   if (!held.success) return fail('invalid')
   const menuId = await menuOfDecision(scope, held.data)
   if (menuId === null) return fail('no_menu')
-  const rows = await loadHeldRows(scope.pool, scope.tenantId, { menuId, venueId: scope.venueId })
-  if (!rows.some((row) => row.id === held.data)) return fail('held_not_found')
-  try {
-    await services.enqueue(JOB_NAMES.publishMenu, {
-      tenantId: scope.tenantId as TenantId,
-      menuId,
-      venueId: scope.venueId,
-      reason: 'manual',
-      actor: scope.actor,
-      approveHold: held.data,
-    })
-    return { ok: true, queued: true }
-  } catch (error) {
-    logError('approve_not_queued', error)
-    return fail('queue_unavailable')
-  }
+  return queuePublish(scope, services, 'approve_not_queued', { menuId, approveHold: held.data })
 }
 
 /**
@@ -205,6 +229,7 @@ export async function approveHeld(
  */
 export async function rejectHeldPublish(
   scope: PublishScope,
+  can: PublishStateProof,
   snapshotId: string,
 ): Promise<PublishActionResult> {
   if (!scope.canPublish) return fail('not_allowed')
@@ -212,12 +237,12 @@ export async function rejectHeldPublish(
   if (!held.success) return fail('invalid')
   const menuId = await menuOfDecision(scope, held.data)
   if (menuId === null) return fail('no_menu')
-  const rows = await loadHeldRows(scope.pool, scope.tenantId, { menuId, venueId: scope.venueId })
+  const rows = await loadHeldRows(scope.pool, can, menuId)
   if (!rows.some((row) => row.id === held.data)) return fail('held_not_found')
   try {
     for (const row of rows) {
       try {
-        await rejectHeld(scope.pool, scope.tenantId, {
+        await rejectHeld(scope.pool, scope.authority, {
           menuId,
           venueId: scope.venueId,
           snapshotId: row.id as SnapshotId,
@@ -230,6 +255,7 @@ export async function rejectHeldPublish(
     }
     return { ok: true, queued: false }
   } catch (error) {
+    if (refusedPermission(error)) return fail('not_allowed')
     logError('reject_held_failed', error)
     return fail('failed')
   }
@@ -283,7 +309,7 @@ export async function rollback(
 
   let moved: Awaited<ReturnType<typeof rollbackTo>>
   try {
-    moved = await rollbackTo(scope.pool, scope.tenantId, {
+    moved = await rollbackTo(scope.pool, scope.authority, {
       menuId,
       venueId: scope.venueId,
       snapshotId: snapshot.data,
@@ -291,6 +317,7 @@ export async function rollback(
     })
   } catch (error) {
     await undoPause()
+    if (refusedPermission(error)) return fail('not_allowed')
     if (error instanceof PublishError) {
       if (error.code === 'nothing_published') return fail('nothing_published')
       if (error.code === 'not_restorable') return fail('not_restorable')
@@ -329,11 +356,12 @@ export type PreviewResult =
 
 /**
  * The draft snapshot of a menu (`menu`, else the live one) for the preview: built in memory with
- * the publisher's own builder, schema and leak guard, and never written as files. Anyone in the
- * organisation may look (it publishes nothing).
+ * the publisher's own builder, schema and leak guard, and never written as files. Whoever may see
+ * the menu may look (it publishes nothing).
  */
 export async function previewDraft(
   scope: Pick<PublishScope, 'pool' | 'tenantId' | 'venueId'>,
+  can: DraftProof,
   menu?: string,
 ): Promise<PreviewResult> {
   const target = await targetMenu(scope, menu)
@@ -341,7 +369,7 @@ export async function previewDraft(
     return { ok: false, error: target.error === 'invalid' ? 'failed' : 'no_menu' }
   const { menuId } = target
   try {
-    const draft = await loadDraft(scope.pool, scope.tenantId, { menuId, venueId: scope.venueId })
+    const draft = await loadDraft(scope.pool, can, menuId)
     return { ok: true, snapshot: draft.snapshot, overlay: draft.overlay }
   } catch (error) {
     if (error instanceof PublishError) {

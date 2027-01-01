@@ -42,6 +42,7 @@ import {
 } from '@restro/core'
 import { type MenuChangedALot, PublishError, publishMenu } from '@restro/core/apply'
 import { applyService } from '@restro/core/service'
+import { systemAuthority } from '@restro/core/system-authority'
 import { withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type { Job } from 'pg-boss'
@@ -388,7 +389,7 @@ export function createPublishJobs(deps: PublishJobDeps): JobDefinition[] {
             try {
               result = await publishMenu(
                 context.pool,
-                tenantId,
+                systemAuthority({ tenantId, reason: 'publish' }),
                 {
                   menuId,
                   venueId,

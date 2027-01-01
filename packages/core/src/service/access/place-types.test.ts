@@ -1,4 +1,5 @@
-// A read of a venue's tables, areas, codes, menu routes, menu list, tags, languages or fill runs, and
+// A read of a venue's tables, areas, codes, menu routes, menu list, tags, languages, fill runs or
+// publishing, and
 // a writer of them, do not compile without their proof (D212; the permissions plan, §4). Each function
 // below is never called: `tsc` is what tests it, because an `@ts-expect-error` above a line that
 // compiles is itself an error.
@@ -11,9 +12,18 @@ import type { Authority, Can } from '../../access'
 import { setAssetVariants } from '../../apply/create-asset'
 import { listEnrichmentRuns, startEnrichmentRun } from '../../apply/enrichment-runs'
 import { readLanguageList, readVenueLanguages } from '../../apply/languages'
-import { listMenuRoutes, resolveRoutes } from '../../apply/menu-routes'
-import { createMenu, listMenus } from '../../apply/menus'
+import { areaNamesByMenu, listMenuRoutes, resolveRoutes } from '../../apply/menu-routes'
+import { createMenu, listMenus, listMenusForPublishing } from '../../apply/menus'
 import { archivedCodeFiles, archiveTablesIn } from '../../apply/pos-tables'
+import {
+  listSnapshots,
+  loadCurrentSnapshot,
+  loadDraft,
+  loadSnapshot,
+  publishMenu,
+  requestPublish,
+  rollbackTo,
+} from '../../apply/publish'
 import {
   createArea,
   findVenueTable,
@@ -33,6 +43,8 @@ declare const see: Can<'tables.see'>
 declare const codes: Can<'codes.see'>
 declare const menu: Can<'menu.see'>
 declare const edit: Authority<'edit'>
+declare const publishJob: Authority<'publish'>
+declare const bookings: Can<'bookings.see'>
 declare const upkeep: Authority<'upkeep'>
 const at = { tenantId: 'tn_x', venueId: 'vn_x' }
 const files = { venueId: 'vn_x', tableIds: [] }
@@ -40,6 +52,8 @@ const sizes = { thumb: 320, card: 640, full: 800 }
 const upload = { ...at, menuId: 'nd_x', itemIds: ['nd_y'], actor: 'user:us_x' } as const
 const gone = {} as Parameters<typeof archiveTablesIn>[2]
 declare const key: SealPublicKey
+const publish = { menuId: 'nd_x', venueId: 'vn_x', reason: 'manual', actor: 'user:us_x' } as const
+const back = { menuId: 'nd_x', venueId: 'vn_x', snapshotId: 'sn_x', actor: 'user:us_x' }
 
 const neverCalled = [
   // Naming the venue is not a proof of anything.
@@ -69,6 +83,18 @@ const neverCalled = [
   () => readVenueLanguages(pool, at),
   // @ts-expect-error the proof is missing
   () => listEnrichmentRuns(pool, at, 'nd_x'),
+  // @ts-expect-error the proof is missing
+  () => listMenusForPublishing(pool, at),
+  // @ts-expect-error the proof is missing
+  () => areaNamesByMenu(pool, at),
+  // @ts-expect-error the proof is missing
+  () => loadCurrentSnapshot(pool, at, 'nd_x'),
+  // @ts-expect-error the proof is missing
+  () => loadSnapshot(pool, at, 'sn_x'),
+  // @ts-expect-error the proof is missing
+  () => loadDraft(pool, at, 'nd_x'),
+  // @ts-expect-error the proof is missing
+  () => listSnapshots(pool, at, { menuId: 'nd_x' }),
 
   // A proof is of its own permission only.
   // @ts-expect-error seeing codes is not seeing tables
@@ -89,6 +115,22 @@ const neverCalled = [
   () => readVenueLanguages(pool, menu),
   // @ts-expect-error seeing the menu is not filling it in
   () => listEnrichmentRuns(pool, menu, 'nd_x'),
+  // @ts-expect-error seeing the menu is not seeing how its publish stands
+  () => listMenusForPublishing(pool, menu),
+  // @ts-expect-error seeing the menu is not seeing what was published
+  () => loadCurrentSnapshot(pool, menu, 'nd_x'),
+  // @ts-expect-error seeing tables is not seeing a draft
+  () => loadDraft(pool, see, 'nd_x'),
+  // @ts-expect-error seeing reservations is not seeing the versions
+  () => listSnapshots(pool, bookings, { menuId: 'nd_x' }),
+  // @ts-expect-error seeing reservations is not seeing the versions
+  () => loadSnapshot(pool, bookings, 'sn_x'),
+  // @ts-expect-error a person's edit is not the publish job
+  () => publishMenu(pool, edit, publish),
+  // @ts-expect-error the publish job is not a person's edit
+  () => requestPublish(pool, publishJob, publish, async () => {}),
+  // @ts-expect-error the publish job is not a person's edit
+  () => rollbackTo(pool, publishJob, back),
   // @ts-expect-error a job of ours is not a person's edit
   () => createArea(pool, upkeep, 'vn_x', 'Hall'),
   // @ts-expect-error a job of ours is not a person's edit
@@ -108,5 +150,5 @@ const neverCalled = [
 ]
 
 it('a read or a writer of a venue without its proof does not compile', () => {
-  expect(neverCalled).toHaveLength(29)
+  expect(neverCalled).toHaveLength(43)
 })

@@ -7,6 +7,7 @@
 // shares; its buttons press through the header's publisher.
 import { getTranslations } from 'next-intl/server'
 
+import { publishStateToShow } from '@/server/publish/access'
 import { venuePublishState } from '@/server/publish/summary'
 import { publishBlock, targetOf } from '@/server/publish/view'
 
@@ -15,16 +16,14 @@ import { HeldBanner } from './held-banner'
 import { PausedBanner } from './paused-banner'
 
 export async function VenueWarnings({
-  tenantId,
   venueId,
   canPublish,
 }: {
-  tenantId: string
   venueId: string
   /** Owner or admin: the banners' buttons are theirs. */
   canPublish: boolean
 }) {
-  const state = await venuePublishState(tenantId, venueId)
+  const state = await venuePublishState(await publishStateToShow(venueId))
   const several = state.menus.length > 1
   const held = state.menus.flatMap((menu) =>
     menu.held === null ? [] : [{ menu, held: menu.held }],
