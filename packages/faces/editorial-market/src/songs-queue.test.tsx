@@ -90,6 +90,8 @@ function bind(over: Partial<SongsBinding> = {}): SongsBinding {
     queue,
     support: vi.fn(),
     supporting: null,
+    priceChange: null,
+    stepBack: vi.fn(),
     report: vi.fn(),
     reporting: null,
     reportRefusal: null,
@@ -167,7 +169,7 @@ describe('tonight’s queue on the guest’s screen (#528)', () => {
     const support = vi.fn()
     draw(bind({ support }))
     screen.getAllByTestId('queue-support')[0]?.click()
-    expect(support).toHaveBeenCalledExactlyOnceWith(WAITING)
+    expect(support).toHaveBeenCalledExactlyOnceWith(WAITING, 500)
   })
 
   // Row 1.3 is held where it was aimed: no request's **own** amount is shown and nobody's payment

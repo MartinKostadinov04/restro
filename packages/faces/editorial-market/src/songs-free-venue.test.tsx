@@ -144,6 +144,8 @@ function bind(over: Partial<SongsBinding> = {}): SongsBinding {
     queue: null,
     support: vi.fn(),
     supporting: null,
+    priceChange: null,
+    stepBack: vi.fn(),
     report: vi.fn(),
     reporting: null,
     reportRefusal: null,
@@ -227,7 +229,7 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
     const send = screen.getAllByRole('button').at(-1)
     if (send === undefined) throw new Error('the step has no send button')
     fireEvent.click(send)
-    expect(ask).toHaveBeenCalledOnce()
+    expect(ask).toHaveBeenCalledExactlyOnceWith({ seenMinor: 0 })
   })
 
   // Belt and braces on the other half: a venue that has switched a greeting kind off takes none
