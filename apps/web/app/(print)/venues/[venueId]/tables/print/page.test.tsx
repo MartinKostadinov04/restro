@@ -50,6 +50,7 @@ vi.mock('@/server/venue-viewer', async (original) => {
         sharedDevice: (await devices.sharedDeviceOf(person.tenantId, person.sessionId)) !== null,
         venueRole: true,
         staffOnly: false,
+        tonight: true,
         tables: true,
         reservations: true,
         modules: readModules(venue.settings),
