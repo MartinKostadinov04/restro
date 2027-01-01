@@ -299,9 +299,23 @@ test('on a phone, Escape closes the panel’s menu, then the panel, and the page
   await expect(sheet).toHaveAttribute('data-state', 'open')
   await expect(sheet.getByTestId('item-panel')).toBeVisible()
 
+  // Closing reads the Studio again. Held here, so what comes next happens while that read is
+  // unanswered, as it does on a slow connection: a change of the address then waits for it, and the
+  // panel must not (#1460).
+  const reads: (() => void)[] = []
+  await page.route(/\/studio\?.*_rsc=/, async (route) => {
+    if (!route.request().headers()['next-router-prefetch']) {
+      await new Promise<void>((answer) => reads.push(answer))
+    }
+    await route.fallback()
+  })
   await page.keyboard.press('Escape')
   await expect(sheet).toHaveCount(0)
   await expect(page.locator('body')).not.toHaveCSS('pointer-events', 'none')
+  await expect.poll(() => reads.length).toBe(1)
   await item.click()
   await expect(sheet.getByTestId('item-panel')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(sheet).toHaveCount(0)
+  for (const answer of reads) answer()
 })

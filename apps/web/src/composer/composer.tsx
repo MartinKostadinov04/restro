@@ -91,9 +91,7 @@ import {
 import { ItemPane } from './item-pane'
 import { ComposerItemSheet } from './item-panel-now'
 import {
-  clearOpenItem,
   ITEM_PARAM,
-  itemIdFromParam,
   NAMES_PARAM,
   replaceSearchParams,
   SECTION_PARAM,
@@ -133,6 +131,7 @@ import {
   sectionMoveStands,
   type UndoPlan,
 } from './undo'
+import { useOpenItem } from './use-open-item'
 import type {
   ComposerIssue,
   ComposerItem,
@@ -225,7 +224,7 @@ export function Composer({
     requested === UNSORTED_KEY || (requested !== null && view.sections[requested])
       ? requested
       : initialSelection(view, null)
-  const openItemId = itemIdFromParam(searchParams.get(ITEM_PARAM))
+  const [openItemId, showItem] = useOpenItem(searchParams.get(ITEM_PARAM))
 
   const expanded = useMemo(
     () => new Set((Object.keys(view.sections) as NodeId[]).filter((id) => !collapsed.has(id))),
@@ -762,13 +761,13 @@ export function Composer({
         sortKey,
       }),
     ).then((saved) => {
-      if (saved) replaceSearchParams({ [ITEM_PARAM]: id })
+      if (saved) showItem(id)
     })
   }
 
   const actions: ComposerActions = {
     select,
-    openItem: (itemId) => replaceSearchParams({ [ITEM_PARAM]: itemId }),
+    openItem: showItem,
     toggleExpanded: (sectionId) =>
       setCollapsed((current) => {
         const next = new Set(current)
@@ -942,7 +941,7 @@ export function Composer({
     deleteItem: (itemId) => {
       const deleted = deletedItemOf(view, itemId)
       if (deleted === null) return
-      if (openItemId === itemId) clearOpenItem()
+      if (openItemId === itemId) showItem(null)
       mutate({ type: 'deleteItem', itemId }, () => deleteItemAction({ venueId, menuId, itemId }), {
         id: `delete:${itemId}`,
         text: t('undo.deletedItem'),
@@ -1389,7 +1388,7 @@ export function Composer({
             onSaved={() => void refreshIfReachable(router.refresh)}
             onOpenChange={(open) => {
               if (open) return
-              clearOpenItem()
+              showItem(null)
               // The sheet saves through its own actions; reload the composer's view so names,
               // badges and issue counts match what was saved. With no connection the screen stays.
               void refreshIfReachable(router.refresh)
