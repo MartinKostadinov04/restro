@@ -41,6 +41,8 @@ function viewerOf(held: readonly Permission[], everyVenue: boolean): VenueViewer
   return {
     sharedDevice: false,
     venueRole: held.length > 0,
+    menu: true,
+    design: true,
     staffOnly: !everyVenue && holdsStaffRightsOnly(held),
     songsOnly: !everyVenue && holdsSongRightsOnly(held),
     reservations: held.includes('reservations.tonight'),

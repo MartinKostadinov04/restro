@@ -78,7 +78,7 @@ export function TryFilterSheet({
     let cancelled = false
     setDraft({ state: 'loading' })
     setChosen({ tags: new Set(), dietary: new Set() })
-    previewDraftAction(venueId, menuId ?? undefined).then(
+    previewDraftAction({ venueId, ...(menuId === null ? {} : { menuId }) }).then(
       (result) => {
         if (cancelled) return
         setDraft(

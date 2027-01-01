@@ -99,7 +99,10 @@ describe('Settings › Versioning', () => {
     expect(actions.rollbackAction).not.toHaveBeenCalled()
 
     await user.click(within(dialog).getByRole('button', { name: 'Return to version 1' }))
-    expect(actions.rollbackAction).toHaveBeenCalledWith(VENUE_ID, 'sn_version1')
+    expect(actions.rollbackAction).toHaveBeenCalledWith({
+      venueId: VENUE_ID,
+      snapshotId: 'sn_version1',
+    })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.getByTestId('publish-outcome-title').textContent).toBe('Returned to version 1.')
   })

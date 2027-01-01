@@ -239,7 +239,7 @@ export function VenueSettingsScreen({
             ? {
                 publish: open('publish') ? (
                   <Suspense fallback={skeleton}>
-                    <PublishSettingsSection role={organization.role} venue={venue} />
+                    <PublishSettingsSection venue={venue} />
                   </Suspense>
                 ) : (
                   skeleton
@@ -248,7 +248,7 @@ export function VenueSettingsScreen({
             : {}),
           versioning: open('versioning') ? (
             <Suspense fallback={skeleton}>
-              <VersioningSection role={organization.role} venue={venue} />
+              <VersioningSection venue={venue} />
             </Suspense>
           ) : (
             skeleton

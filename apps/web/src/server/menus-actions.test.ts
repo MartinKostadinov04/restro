@@ -236,6 +236,17 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
     })
 
     it('does not reach another organisation’s venue', async () => {
+      // The person owns that organisation too, as only a member's session can name one.
+      const userId = asked.people.get('owner') ?? ''
+      await owner.query(
+        'insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)',
+        [otherTenant, 'Another club', otherTenant.toLowerCase().replaceAll('_', '-')],
+      )
+      await owner.query(
+        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+        [`mb-other-${userId}`, otherTenant, userId, 'member'],
+      )
+      await roleRows(owner, otherTenant).holdEverywhere(userId, 'owner')
       asked.tenantId = otherTenant
       expect(await createMenuAction({ venueId: handMade, name: 'Intruder' })).toEqual({
         ok: false,

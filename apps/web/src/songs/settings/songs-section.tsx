@@ -3,7 +3,8 @@
 // server/settings/songs-actions.ts, which the service write path checks again.
 import type { Venue } from '@restro/db'
 
-import { offeredOn } from '@/server/composer/access'
+import { standingToShow } from '@/server/composer/access'
+import { heldAt } from '@/server/held-keys'
 import { loadSongsSettingsView } from '@/server/settings/songs-view'
 import { SectionFailed } from '@/service/section-notices'
 import { SongsPanel } from './songs-panel'
@@ -17,7 +18,8 @@ export async function SongsSection({
   venue: Venue
   email: string
 }) {
-  const held = await offeredOn(venue.id, ['songs.settings', 'songs.prices', 'songs.waiting_size'])
+  const keys = ['songs.settings', 'songs.prices', 'songs.waiting_size'] as const
+  const held = new Set(heldAt(await standingToShow(), venue.id, keys))
   const may = {
     settings: held.has('songs.settings'),
     prices: held.has('songs.prices'),

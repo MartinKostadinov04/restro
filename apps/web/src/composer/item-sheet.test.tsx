@@ -174,11 +174,14 @@ describe('ItemSheet', () => {
     A.loadItemSheetAction.mockResolvedValue(item())
     const first = renderWithIntl(<ItemSheet itemId={ITEM} venueId="vn_x" menuId={MENU} />)
     await screen.findByTestId('item-panel')
-    expect(A.loadItemSheetAction).toHaveBeenCalledWith({ venueId: 'vn_x', menuId: MENU }, ITEM)
+    expect(A.loadItemSheetAction).toHaveBeenCalledWith({
+      target: { venueId: 'vn_x', menuId: MENU },
+      itemId: ITEM,
+    })
     first.unmount()
     renderWithIntl(<ItemSheet itemId={ITEM} />)
     await screen.findByTestId('item-panel')
-    expect(A.loadItemSheetAction).toHaveBeenLastCalledWith('vn_fromroute', ITEM)
+    expect(A.loadItemSheetAction).toHaveBeenLastCalledWith({ target: 'vn_fromroute', itemId: ITEM })
   })
 
   it('says when the item is not there; a failed load offers another try', async () => {
@@ -580,7 +583,7 @@ describe('ItemSheet', () => {
       readOnly: true,
     })
     expect(screen.getByTestId('item-sheet-read-only').textContent).toBe(
-      'You can look at the menu here. Only an owner or admin can change it.',
+      "You can look at the menu here. Your role doesn't include changing it.",
     )
     for (const box of screen.getAllByRole('textbox', { hidden: true })) {
       expect((box as HTMLInputElement).readOnly).toBe(true)
@@ -623,7 +626,9 @@ describe('ItemSheet', () => {
     expect(A.loadItemHistoryAction).not.toHaveBeenCalled()
     await userEvent.click(screen.getByTestId('item-panel-menu'))
     await userEvent.click(screen.getByRole('menuitem', { name: 'History' }))
-    await waitFor(() => expect(A.loadItemHistoryAction).toHaveBeenCalledWith('vn_x', ITEM))
+    await waitFor(() =>
+      expect(A.loadItemHistoryAction).toHaveBeenCalledWith({ target: 'vn_x', itemId: ITEM }),
+    )
     await userEvent.click(screen.getByRole('button', { name: 'Back' }))
     const name = screen.getByRole('textbox', { name: 'Name English' }) as HTMLInputElement
     expect(name.value).toBe('Negroni Grande')
@@ -767,7 +772,7 @@ describe('ItemSheet', () => {
     })
     await fold(/Portion and alcohol/)
     expect(field('abv').textContent).toContain(
-      'barsy and this venue disagree. An owner or admin chooses the right value.',
+      'barsy and this venue disagree. Someone whose role includes changing this chooses the right value.',
     )
   })
 

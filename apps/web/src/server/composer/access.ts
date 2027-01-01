@@ -5,12 +5,15 @@
 // (`readModulesView`, `loadOrderingView`, `loadAlertsView`), `accountToShow` of its payment
 // account (`readPayFirstOverview`, `loadPayingView`). The writes ask again, inside their own
 // transaction (`../menu-authority`).
-import type { Access, Can, VenueKey, Where } from '@restro/core'
-import { readStanding } from '@restro/core/service'
+import { type Access, type Can, PERMISSION_KEYS, type Where } from '@restro/core'
+import { readStanding, type Standing } from '@restro/core/service'
 import { notFound } from 'next/navigation'
 import { cache } from 'react'
 
+import type { MenuKey } from '@/lib/held'
+
 import { getPool } from '../db'
+import { heldAt } from '../held-keys'
 import type { SignInAt } from '../menu-authority'
 import { requireTenant } from '../session'
 import { type SignIn, signedInActor } from '../staff/acting'
@@ -23,11 +26,15 @@ export interface MenuReads {
   readonly fill: Can<'menu.fill_from_file'> | null
 }
 
-async function accessOf(signIn: SignIn): Promise<Access> {
+const MENU_KEYS = PERMISSION_KEYS.filter((key): key is MenuKey => key.startsWith('menu.'))
+
+async function standingOf(signIn: SignIn): Promise<Standing> {
   const { tenantId } = signIn
   const [actor, facts] = await Promise.all([signedInActor(signIn), factsOfSignIn(signIn)])
-  return (await readStanding(getPool(), { tenantId, actor, facts })).access
+  return readStanding(getPool(), { tenantId, actor, facts })
 }
+
+const accessOf = async (signIn: SignIn): Promise<Access> => (await standingOf(signIn)).access
 
 /** Asks both in one read of the person's roles. */
 export async function menuReadsOf(signIn: SignInAt): Promise<MenuReads> {
@@ -56,10 +63,21 @@ export const menuToShow = cache(async (venueId: string): Promise<Can<'menu.see'>
   return see ?? notFound()
 })
 
-async function accessToShow(): Promise<Access> {
+/** Where the signed-in person stands in the organisation, for what a page draws. */
+export async function standingToShow(): Promise<Standing> {
   const { organization, user, sessionId, facts } = await requireTenant()
-  return accessOf({ tenantId: organization.id, userId: user.id, sessionId, facts })
+  return standingOf({ tenantId: organization.id, userId: user.id, sessionId, facts })
 }
+
+/** Their rights alone, for a check that gives a proof. */
+export async function accessToShow(): Promise<Access> {
+  return (await standingToShow()).access
+}
+
+/** The menu keys the person holds at the venue, for the Studio's screens. */
+export const menuKeysToShow = cache(
+  async (venueId: string): Promise<MenuKey[]> => heldAt(await standingToShow(), venueId, MENU_KEYS),
+)
 
 /** As `menuToShow`, for the venue's settings. */
 export const venueToShow = cache(
@@ -118,26 +136,3 @@ export const accountToShow = cache(
   async (venueId: string): Promise<Can<'account.see'>> =>
     (await accessToShow()).check('account.see', { venueId }) ?? notFound(),
 )
-
-/**
- * Which of `keys` a settings section offers the signed-in person at the venue (D212). One that only
- * waits for the password again is offered: the save asks for it.
- */
-export async function offeredOn<K extends VenueKey>(
-  venueId: string,
-  keys: readonly K[],
-): Promise<ReadonlySet<K>> {
-  const { organization, user, sessionId, facts } = await requireTenant()
-  const signIn = { tenantId: organization.id, userId: user.id, sessionId, facts }
-  const [actor, read] = await Promise.all([signedInActor(signIn), factsOfSignIn(signIn)])
-  const { whyNot } = await readStanding(getPool(), {
-    tenantId: organization.id,
-    actor,
-    facts: read,
-  })
-  return new Set(
-    keys.filter((key) =>
-      whyNot(key as VenueKey, { venueId }).every((why) => why === 'sign_in_again'),
-    ),
-  )
-}

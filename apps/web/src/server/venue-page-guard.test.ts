@@ -3,6 +3,7 @@
 // each page calls it with its screen; this checks what the guard answers.
 import {
   MODULES_BEFORE_THE_SWITCH,
+  shippedRole,
   songsOffPath,
   VENUE_SCREENS,
   type VenueModules,
@@ -296,7 +297,7 @@ function factsOf(visitor: Visitor): ActorFacts {
     role === 'owner'
       ? [{ kind: 'owner', venueId: null }]
       : role === 'admin'
-        ? [{ kind: 'admin', venueId: null, keys: [] }]
+        ? [{ kind: 'admin', venueId: null, keys: shippedRole('admin').permissions }]
         : []
   const here: HeldRole[] =
     held.length > 0 ? [{ kind: null, venueId: VENUE, keys: newPermissionsOfRole(held) }] : []
@@ -397,6 +398,8 @@ describe('venuePageGuard: every venue address × every visitor', () => {
     expect(context.viewer).toEqual({
       sharedDevice: false,
       venueRole: true,
+      menu: true,
+      design: true,
       staffOnly: false,
       reservations: true,
       songs: false,
@@ -435,6 +438,8 @@ describe('venueScreenAnswer: an off module (D155)', () => {
   const viewer: VenueViewer = {
     sharedDevice: false,
     venueRole: true,
+    menu: true,
+    design: true,
     staffOnly: false,
     reservations: true,
     songs: false,
@@ -508,6 +513,8 @@ describe('venueScreenAnswer: a staff-only sign-in (D157)', () => {
   const staff: VenueViewer = {
     sharedDevice: false,
     venueRole: true,
+    menu: true,
+    design: true,
     staffOnly: true,
     reservations: true,
     songs: false,
@@ -564,6 +571,8 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
   const manager: VenueViewer = {
     sharedDevice: false,
     venueRole: true,
+    menu: true,
+    design: true,
     staffOnly: false,
     reservations: true,
     songs: true,
@@ -703,6 +712,8 @@ describe('venueScreensOf: what the sidebar lists is what the guard opens', () =>
                   viewers.push({
                     sharedDevice,
                     venueRole,
+                    menu: true,
+                    design: true,
                     staffOnly,
                     reservations,
                     songs,
@@ -914,6 +925,8 @@ describe('opensScreenAt: one screen’s answer reads only that screen’s facts 
                   viewers.push({
                     sharedDevice,
                     venueRole,
+                    menu: true,
+                    design: true,
                     staffOnly,
                     reservations: false,
                     songs: false,
@@ -999,6 +1012,8 @@ describe('mayWatchPublisherAt: who the venue header’s publish read answers (#1
     const owner: VenueViewer = {
       sharedDevice: false,
       venueRole: true,
+      menu: true,
+      design: true,
       staffOnly: false,
       reservations: true,
       songs: false,
@@ -1188,6 +1203,8 @@ describe('opensNothingAt: a role here and no screen (#1305)', () => {
   const staff: VenueViewer = {
     sharedDevice: false,
     venueRole: true,
+    menu: true,
+    design: true,
     staffOnly: true,
     reservations: true,
     songs: false,

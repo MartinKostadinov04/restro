@@ -25,10 +25,9 @@ import { getLocale } from 'next-intl/server'
 import { Suspense } from 'react'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
 import { isAdminLocale, toDataLocale } from '@/i18n/locales'
-import { menuToShow } from '@/server/composer/access'
+import { menuKeysToShow, menuToShow } from '@/server/composer/access'
 import { readItemPayFirstDefault } from '@/server/composer/pay-first'
 import { getPool } from '@/server/db'
-import { canEditMenu, canManageIntegration } from '@/server/roles'
 import { tillLabelOfVenue } from '@/server/tables/service'
 import { loadTillLabels, tillLabelOf } from '@/server/till-label'
 import { venueHasTill } from '@/server/venues'
@@ -44,9 +43,9 @@ import { buildComposerView } from './view-model'
 
 interface ComposerTabProps {
   readonly tenantId: string
-  /** The person's role in the organisation: who may change what. */
+  /** The person's role in the organisation: the Tags view's filter switch asks it. */
   readonly role: string | null | undefined
-  /** They mark items sold out here (`marksSoldOutInStudio`), a manager who edits no menu too. */
+  /** They mark items sold out here (`marksSoldOutInStudio`), which needs the Studio open too. */
   readonly canMarkSoldOut: boolean
   readonly venue: Venue
   /** `?menu=`: the menu to open (else the live one). */
@@ -74,18 +73,19 @@ export function ComposerTab({
 /** Structure: the section tree and the items. */
 async function StructureSubtab({
   tenantId,
-  role,
   canMarkSoldOut,
   venue,
   menu: requested,
 }: ComposerTabProps) {
   const see = await menuToShow(venue.id)
   const { current } = await studioMenus(see, requested)
-  const manager = canManageIntegration(role)
+  const held = (await menuKeysToShow(venue.id)).filter(
+    (key) => key !== 'menu.item_sold_out' || canMarkSoldOut,
+  )
   if (current === null) {
     // The POS's name, for the refusal that says the menus come from it (`{source}`, D82).
     const source = (await tillLabelOfVenue(getPool(), tenantId, venue.id)) ?? ''
-    return <NoMenu venueId={venue.id} canCreate={manager} source={source} />
+    return <NoMenu venueId={venue.id} canCreate={held.includes('menu.menu_edit')} source={source} />
   }
   const menuId = current.id as NodeId
 
@@ -147,13 +147,8 @@ async function StructureSubtab({
       enabledLocales={languages.listed}
       shownLocales={languages.shown}
       currency={currency}
-      // A plain member reads the menu and changes nothing (RR-70): Studio draws no edit control.
-      canEdit={canEditMenu(role)}
-      // A POS venue marks too (D147): marking sold out only makes the menu more cautious.
-      canMarkSoldOut={canMarkSoldOut}
-      canCreateItem={manager}
+      held={held}
       hasTill={hasTill}
-      canDelete={manager}
       payFirstDefault={payFirstDefault}
     />
   )

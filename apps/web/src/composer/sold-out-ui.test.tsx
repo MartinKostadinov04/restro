@@ -2,17 +2,19 @@
 // The sold-out screens of the composer (brief S3-08, D46): the badge on a row, the toggle in its
 // menu, the "Sold out (N)" chip and its list, and sold out tonight on the item panel. Rule 5 shows
 // in what is missing: an item barsy has off sale has no "Back on sale" anywhere.
+
 import { DragDropContext } from '@hello-pangea/dnd'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
+import { canOf } from '@/lib/held'
 
 import { renderWithIntl } from '@/test-utils'
 
 import { ItemPane } from './item-pane'
 import { ItemPanelNow } from './item-panel-now'
 import { SoldOutChip, soldOutTonightIds } from './sold-out-chip'
-import { makeTestState, WithComposer } from './test-state'
+import { allBut, makeTestState, WithComposer } from './test-state'
 import type { ComposerItem } from './view-model'
 
 type State = ReturnType<typeof makeTestState>
@@ -112,7 +114,7 @@ describe('an item row', () => {
   })
 
   it('has no sold-out control for someone who is not an owner or admin', async () => {
-    const state = makeTestState({ canMarkSoldOut: false })
+    const state = makeTestState({ can: canOf(allBut('menu.item_sold_out')) })
     pane(state)
     await userEvent.click(within(rowOf('Negroni')).getByTestId('item-menu'))
     await screen.findByRole('menuitem', { name: /open negroni/i })
@@ -174,7 +176,7 @@ describe('the "Sold out (N)" chip and its list', () => {
 
   it('shows the list to a person who may not change it, without the buttons', async () => {
     const state = marked('negroni')
-    state.canMarkSoldOut = false
+    state.can = canOf(allBut('menu.item_sold_out'))
     renderWithIntl(
       <WithComposer state={state}>
         <SoldOutChip />
@@ -253,7 +255,7 @@ describe('sold out tonight on the item panel', () => {
 
   it('has no button for someone who may not mark', () => {
     const state = stateWith({})
-    state.canMarkSoldOut = false
+    state.can = canOf(allBut('menu.item_sold_out'))
     panel(state)
     expect(screen.queryByTestId('sale-mark')).toBeNull()
   })

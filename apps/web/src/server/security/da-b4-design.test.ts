@@ -1,5 +1,5 @@
 // Designer audit, B4 (attack): the three design writes of the menu designer wave
-// (`saveDesignAction`, `saveStyleAction`, `setStyleStatusAction`) attacked on a real Postgres as
+// (`saveDesignAction`, `saveStyleAction`, `updateStyleAction`, `setStyleStatusAction`) attacked on a real Postgres as
 // restro_app, with the attack world's two organisations. What the attack table does not try:
 //   - another organisation's saved Style named by id in a save (the table's own comment says it
 //     should, its entry passes `styleId: null`);
@@ -109,9 +109,9 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
   }
 
   describe("organisation B against A's saved Style", () => {
-    it("saveStyleAction naming A's Style id: refused by the action as not found, not by the database", async () => {
+    it("updateStyleAction naming A's Style id: refused by the action as not found, not by the database", async () => {
       const result = await attack(() =>
-        design.saveStyleAction({
+        design.updateStyleAction({
           organizationId: attacker.tenantId,
           styleId: victim.styleId,
           name: 'Attack replaces it',
@@ -127,10 +127,10 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
       expect(result.databaseRefused, 'the primary key refused it, not the action').toEqual([])
     })
 
-    it("saveStyleAction with a made-up id of its own: an update of nothing creates a row with the caller's id", async () => {
+    it("updateStyleAction with a made-up id of its own: an update of nothing creates a row with the caller's id", async () => {
       const madeUp = newId('ds')
       const result = await attack(() =>
-        design.saveStyleAction({
+        design.updateStyleAction({
           organizationId: attacker.tenantId,
           styleId: madeUp,
           name: 'Made-up id',
@@ -146,7 +146,11 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
     it("setStyleStatusAction on A's Style, both ways: not found, nothing moved", async () => {
       for (const status of ['removed', 'active'] as const) {
         const result = await attack(() =>
-          design.setStyleStatusAction({ styleId: victim.styleId, status }),
+          design.setStyleStatusAction({
+            organizationId: attacker.tenantId,
+            styleId: victim.styleId,
+            status,
+          }),
         )
         expect(result.answer).toEqual({ ok: false, error: 'not_found' })
         expect(result.moved).toEqual([])
@@ -245,9 +249,9 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
           }),
       ],
       [
-        'saveStyleAction (replace)',
+        'updateStyleAction',
         (org) =>
-          design.saveStyleAction({
+          design.updateStyleAction({
             organizationId: org.tenantId,
             styleId: org.styleId,
             name: 'Manager renamed it',
@@ -257,7 +261,12 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
       ],
       [
         'setStyleStatusAction',
-        (org) => design.setStyleStatusAction({ styleId: org.styleId, status: 'removed' }),
+        (org) =>
+          design.setStyleStatusAction({
+            organizationId: org.tenantId,
+            styleId: org.styleId,
+            status: 'removed',
+          }),
       ],
     ]
     for (const [name, call] of calls) {

@@ -115,10 +115,11 @@ every module off | DJ, staff, marked | not_allowed
 ordering off | staff without reservations.tonight | not_allowed
 
 ## importMenuAction (victim to victim)
-own sign-in | owner, admin, Restro's team, Restro's team as member, another organisation | invalid_input
+own sign-in | owner, admin, Restro's team, Restro's team as member | invalid_input
 own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
+own sign-in | another organisation | unknown_venue
 tablet, nobody named | marked, paired | not_allowed
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | not_allowed
 every module off | owner | invalid_input
@@ -137,8 +138,8 @@ every module off | DJ, staff, marked | not_allowed
 ordering off | staff without reservations.tonight | not_allowed
 
 ## listImportSourcesAction
-own sign-in | owner, admin, Restro's team, Restro's team as member, another organisation | ok
-own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
+own sign-in | owner, admin, Restro's team, Restro's team as member | ok
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, another organisation | not_allowed
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 tablet, nobody named | marked, paired | not_allowed
@@ -160,15 +161,15 @@ ordering off | staff without reservations.tonight | not_allowed
 
 ## loadItemHistoryAction
 own sign-in | owner, admin, venue owner, manager, staff and log, reservations only, reservations.manage only, Restro's team, Restro's team as member | ok
-own sign-in | member, staff, DJ, empty role, manager elsewhere, another organisation | ok, but no entries
+own sign-in | member, staff, DJ, empty role, manager elsewhere, another organisation | nothing
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok
-tablet, nobody named | marked, paired | ok, but no entries
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but no entries
+tablet, nobody named | marked, paired | nothing
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | nothing
 every module off | owner | ok
-every module off | DJ, staff, marked | ok, but no entries
-ordering off | staff without reservations.tonight | ok, but no entries
+every module off | DJ, staff, marked | nothing
+ordering off | staff without reservations.tonight | nothing
 
 ## loadItemSheetAction
 own sign-in | owner, admin, venue owner, manager, staff and log, Restro's team, Restro's team as member | ok

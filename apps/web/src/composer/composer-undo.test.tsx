@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/test-utils'
 
 import { Composer } from './composer'
+import { MENU_HELD } from './test-state'
 import { makeTestView } from './test-view'
 import type { ComposerView } from './view-model'
 
@@ -77,11 +78,8 @@ function screenOf(view: ComposerView, menu: string, hasTill = false) {
       enabledLocales={['en_US']}
       shownLocales={['en_US']}
       currency="EUR"
-      canEdit
-      canMarkSoldOut
-      canCreateItem={!hasTill}
+      held={MENU_HELD}
       hasTill={hasTill}
-      canDelete
       payFirstDefault={null}
     />
   )

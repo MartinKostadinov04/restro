@@ -89,7 +89,7 @@ export const HISTORY_PAGE_SIZE = 20
 /** The most hidden items a held publish names in the tab (the count is always whole). */
 const MAX_HELD_NAMES = 100
 
-/** Who is asking, for which venue. `canPublish` comes from the organisation role. */
+/** Who is asking, for which venue. `canPublish` is the permission of the button drawn. */
 export interface ViewScope {
   readonly pool: DbPool
   readonly can: Can<'publish.see'>

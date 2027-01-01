@@ -6,7 +6,7 @@
 // - An off module refuses its screens with the same 404 as no venue (D155, #461), unless the person
 //   has a role here and opens no screen at all (below): the venue's switch is
 //   `venues.settings.modules`, read by core's `readModules`.
-// - Reservations is for a role holding `bookings.see` (D212), on a device too.
+// - Reservations is for a role holding `bookings.see` or `guests.see` (D212), on a device too.
 // - A shared device works the night (D122 §7, RR-83 to RR-85): Tonight, and Reservations where its
 //   account works them (D141, #326), at its own venue only; any other venue is the 404 of no venue.
 // - A person opens a venue's screens only with a role there (D157, step 0's S4): an owner or admin
@@ -25,8 +25,11 @@
 //   off, a staff-only one or a shared device where the modules it works are off or its role may not
 //   work what is on. A DJ's own sign-in is told that song requests are off; everybody else, that
 //   this account has nothing to open here (`nothingToOpenWords`).
-// - Everyone else opens every screen; what they may change on it is each screen's rights (the
-//   Studio's writes are an owner's or admin's, RR-70; a Settings section read-only without its key).
+// - The Studio is for a role holding `menu.see`, which its reads ask too (D212); Design for one
+//   holding `design.see` as well.
+// - Everyone else opens every screen; what they may change on it is each screen's rights (every
+//   button of the Studio and Design asks its own permission, #1274; a Settings section is read-only
+//   without its key).
 //
 // Any other refused screen sends the person to their first screen (`firstVenueScreen`) when that one
 // opens, and answers the 404 when it does not either, so a person without a role never loops. The
@@ -65,7 +68,14 @@ export interface VenueViewer {
    * fewer (`holdsStaffRightsOnly`). Never an owner, an admin or Restro's team.
    */
   readonly staffOnly: boolean
-  /** `bookings.see` at this venue (D212). */
+  /** `menu.see` at this venue: the Studio is theirs, as its reads are (D212). */
+  readonly menu: boolean
+  /**
+   * `design.see` and `menu.see` at this venue: the Design page is theirs. It draws the venue's own
+   * menu, so it asks for both (D212).
+   */
+  readonly design: boolean
+  /** `bookings.see` or `guests.see` at this venue (D212). */
   readonly reservations: boolean
   /** A song permission at this venue (D212): the DJ's screen is theirs. */
   readonly songs: boolean
@@ -124,6 +134,8 @@ export function opensVenueScreen(screen: VenueScreen, viewer: VenueViewer): bool
   if (viewer.sharedDevice) return viewer.venueRole && SERVICE_SCREENS.has(screen)
   if (!viewer.venueRole) return false
   if (viewer.staffOnly) return SERVICE_SCREENS.has(screen)
+  if (screen === 'studio' || screen === 'studio-fill') return viewer.menu
+  if (screen === 'design') return viewer.design
   return true
 }
 
@@ -184,7 +196,7 @@ export function firstVenueScreen(viewer: VenueViewer): VenueScreen {
     const songsAlone = !viewer.modules.ordering && viewer.modules.song_requests && viewer.songs
     return songsAlone ? 'songs' : 'tonight'
   }
-  return 'studio'
+  return viewer.menu ? 'studio' : (venueScreensOf(viewer)[0] ?? 'studio')
 }
 
 /**

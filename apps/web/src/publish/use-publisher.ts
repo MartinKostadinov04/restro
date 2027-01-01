@@ -123,17 +123,15 @@ export function usePublisher(venueId: string, view: PublisherState): Publisher {
     slow,
     outcome,
     publish: (menuId) =>
-      queue(
-        () =>
-          menuId === undefined ? publishNowAction(venueId) : publishNowAction(venueId, menuId),
-        { menuId: menuId ?? null },
-      ),
-    approve: (snapshotId) => queue(() => approveHeldAction(venueId, snapshotId)),
+      queue(() => publishNowAction({ venueId, ...(menuId === undefined ? {} : { menuId }) }), {
+        menuId: menuId ?? null,
+      }),
+    approve: (snapshotId) => queue(() => approveHeldAction({ venueId, snapshotId })),
     reject: (snapshotId) => {
       setOutcome(null)
       setPresses((count) => count + 1)
       startTransition(async () => {
-        const result = await rejectHeldAction(venueId, snapshotId)
+        const result = await rejectHeldAction({ venueId, snapshotId })
         // Someone decided it already: the refreshed tab shows the state, and the note says so.
         if (!result.ok) setOutcome({ kind: 'error', error: result.error })
       })
