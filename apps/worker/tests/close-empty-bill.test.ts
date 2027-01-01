@@ -21,11 +21,10 @@ import {
 import {
   createIntegration,
   mapBarsyVenue,
-  provisionTenant,
-  provisionVenue,
   setFloorSource,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
@@ -234,7 +233,7 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
       applicationName: 'restro-worker-close-empty-bill-tests',
       max: 4,
     })
-    await provisionTenant(pool, { tenantId, name: 'Close club' })
+    await prepareTenant(pool, { tenantId, name: 'Close club' })
     await query(
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Close club', $2)`,
       [tenantId, `closeempty-${newId('tn').slice(3, 11)}`],
@@ -254,7 +253,7 @@ describe.skipIf(!hasDatabase)("an empty, paid bill on the guests' own table", ()
     const host = `127.0.0.1:${await sim.listen(0)}`
 
     const integrationId = (await createIntegration(pool, tenantId, { kind: 'sim', host })).id
-    const venue = await provisionVenue(pool, tenantId, {
+    const venue = await prepareVenue(pool, tenantId, {
       name: 'Demo Bar',
       slug: testSlug('closeempty'),
     })
