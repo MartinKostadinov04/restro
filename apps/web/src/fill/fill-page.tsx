@@ -29,6 +29,7 @@ import type { FillAnswer } from '@/server/fill/plan'
 import type { FillRowPreview } from '@/server/fill/service'
 
 import { ChooseStep, type FillCheck, type FillEntry, isListed } from './choose-step'
+import { optionsNowOf } from './columns'
 import {
   changesOf,
   chooseColumn,
@@ -222,8 +223,8 @@ export function FillPage(props: FillPageProps) {
     [files, candidates, views, pictureChoices, refused],
   )
   const unanswered = useMemo(
-    () => [...sentRows(views, pictured), ...sentRows(sectionViews)],
-    [views, pictured, sectionViews],
+    () => [...sentRows(views, pictured, optionsNowOf(table)), ...sentRows(sectionViews)],
+    [views, pictured, table, sectionViews],
   )
   // Only the words of the rows that are sent: one that is not used asks nothing.
   const words = useMemo(() => wordsIn(unanswered, tags, may), [unanswered, tags, may])
@@ -419,12 +420,10 @@ export function FillPage(props: FillPageProps) {
           key === 'section' ||
           key === 'name' ||
           key === 'price' ||
-          key === 'picture_now'
+          key === 'picture_now' ||
+          key === 'options_now'
             ? t(`file.${key}`)
-            : // Its words wait for an answer (#1446): until then the key alone, which the upload reads.
-              key === 'options_now'
-              ? key
-              : fieldName(key),
+            : fieldName(key),
         ]),
       )
       const words = {

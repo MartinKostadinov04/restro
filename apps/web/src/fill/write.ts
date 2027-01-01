@@ -2,6 +2,7 @@
 import { type FillListName, fillColumns, fillKindOf } from '@restro/core'
 
 import { type FillColumn, FORMULA, JSON_FORMAT, JSON_VERSION } from './file'
+import { printOptions } from './options'
 import type { FillKey, FillList, FillListItem, FillListSection } from './rows'
 
 /** The words of a written list, in the admin's language. */
@@ -31,13 +32,8 @@ export function writtenColumns({ languages }: FillList, list: FillListName): Fil
 
 function textOf(item: FillListItem, column: FillColumn, words: FillWords): string {
   if (column === 'picture_now') return item.picture_now ? words.yes : words.no
-  if (column === 'options_now') {
-    // For reading only, so a semicolon inside a name gives way to those between the names.
-    return (item.option_list ?? [])
-      .map(({ name }) => (name ?? '').replaceAll(';', ','))
-      .join('; ')
-      .trim()
-  }
+  if (column === 'options_now')
+    return printOptions((item.option_list ?? []).map(({ name }) => name))
   if (column === 'section') return item.section ?? words.unsorted
   // The POS's own name, which only finds the item; ours has columns of its own.
   if (column === 'name') return item.pos_name ?? item.name ?? ''

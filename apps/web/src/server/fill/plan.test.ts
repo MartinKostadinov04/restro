@@ -961,6 +961,34 @@ describe('the names of options', () => {
     },
   )
 
+  it.each([
+    ['put in another order', 'Голяма; Малка'],
+    ['renamed', 'Мъничка; Голяма'],
+    ['replaced by others', 'Чаша; Кана'],
+  ])(
+    'as many, but the options were %s after the download: only as somebody matched them',
+    (_, optionsNow) => {
+      const on = withOptions(small, large)
+      const names = english('Large; Small')
+      expect(reason(on, names, { optionsNow, replace: true })).toEqual([['options_changed'], []])
+      expect(
+        plan(on, names, { optionsNow, matched: matched(['nd_small', 1], ['nd_large', 0]) }).fields,
+      ).toEqual([named('nd_small', 'Small'), named('nd_large', 'Large')])
+      // With other numbers too it is still the numbers that are said.
+      expect(reason(on, english('Small'), { optionsNow })).toEqual([['options_differ'], []])
+    },
+  )
+
+  it('go in order while the options are those of the download, whatever a spreadsheet did to them', () => {
+    const on = withOptions(small, large)
+    for (const optionsNow of [undefined, 'Малка; Голяма', ' МАЛКА;голяма  ']) {
+      expect(plan(on, english('Small; Large'), { optionsNow }).fields).toEqual([
+        named('nd_small', 'Small'),
+        named('nd_large', 'Large'),
+      ])
+    }
+  })
+
   it('an answer about other options than there are, or with a name twice, writes nothing', () => {
     const on = withOptions(small, large)
     for (const answer of [

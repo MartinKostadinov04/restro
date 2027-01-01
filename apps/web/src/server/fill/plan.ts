@@ -39,6 +39,7 @@ import {
   namesIn,
   optionsCell,
   optionsFit,
+  sameOptions,
   tidyName,
   writeNames,
 } from '@/fill/options'
@@ -103,8 +104,10 @@ export interface FillOptions {
   readonly tags: readonly FillTag[]
   /** What the person said the row's unknown words of allergens mean. */
   readonly settled: readonly FillSettled[]
-  /** What they said the names of its options are for, where the numbers differ. */
+  /** What they said the names of its options are for, where their order doesn't say it. */
   readonly matched?: 'leave' | FillMatched | undefined
+  /** The options the item had when the file was made, as the file says; undefined = it doesn't. */
+  readonly optionsNow?: string | undefined
   /** Of "Labels and tags", which the person may fill in. */
   readonly may: MayFill
 }
@@ -130,7 +133,10 @@ export type FillRefusal =
   | 'not_settled'
   /** More or fewer names than the item has options, and nobody has said which is which. */
   | 'options_differ'
-  /** Somebody said which is which of other options than the item has now. */
+  /**
+   * The item has other options now than those somebody said which is which of, or than the file was
+   * made with.
+   */
   | 'options_changed'
 
 /** Why some words of a cell are left out, while the rest of it goes in. */
@@ -644,7 +650,7 @@ export const ownNames = (options: readonly FillItemOption[], locale: Locale): st
 function planOptions(
   { options = [] }: FillItem,
   row: FillRow,
-  { languages, replace, matched }: FillOptions,
+  { languages, replace, matched, optionsNow }: FillOptions,
 ): { readonly answers: readonly FillAnswer[]; readonly fields: FillPlan['fields'] } {
   const answers: FillAnswer[] = []
   const [main = 'bg_BG'] = languages
@@ -655,6 +661,12 @@ function planOptions(
   const used = options.map((): LocalizedText => ({}))
   const called = optionsCalled(options, main)
   const several = new Set(options.map(({ groupId }) => groupId)).size > 1
+  const others =
+    optionsNow !== undefined &&
+    !sameOptions(
+      optionsNow,
+      called.map(({ name }) => name),
+    )
   for (const locale of matched === 'leave' ? [] : LOCALES) {
     const cell = optionsCell(locale)
     const text = row[cell]
@@ -668,12 +680,12 @@ function planOptions(
       refuse('too_long')
       continue
     }
-    const said = namesIn(text, options.length, ownNames(options, locale))
+    const said = namesIn(text, options.length, ownNames(options, locale), others)
     // Nothing but separators: an empty cell.
     if (said.names.every((name) => name === '')) continue
     const answer =
       matched === 'leave' ? undefined : matched?.find(({ language }) => language === locale)
-    // An answer is about a cell whose numbers differed: where they no longer do, the item's options
+    // An answer is about a cell whose order said nothing: where it does now, the item's options
     // are others than the person saw, and the order alone would put a name on the wrong one.
     const names =
       answer !== undefined
@@ -684,7 +696,8 @@ function planOptions(
           ? said.names
           : undefined
     if (names === undefined || names === null) {
-      refuse(names === null ? 'options_changed' : 'options_differ')
+      const equal = said.kind === 'differs' && said.places === options.length
+      refuse(names === null || equal ? 'options_changed' : 'options_differ')
       continue
     }
     // The person left every name of it out.

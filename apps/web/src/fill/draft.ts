@@ -12,7 +12,13 @@ import { parsePercent, parsePortion, percentText, portionText } from '@/server/f
 import { type FillColumnSuggestion, guessColumn, rowsOfTable, suggestColumns } from './columns'
 import type { FillTable } from './file'
 import { type FillCandidate, matchRow, rowsOnOneItem } from './match'
-import { type FillOptionsItem, type FillOptionsSaid, matchedFor, questionSettled } from './options'
+import {
+  type FillOptionsItem,
+  type FillOptionsSaid,
+  matchedFor,
+  namesOptions,
+  questionSettled,
+} from './options'
 import { sameFile, suggestPictures } from './pictures'
 import type { FillRead } from './read'
 import {
@@ -489,6 +495,8 @@ export interface FillSentRow {
   readonly cells: FillRow
   /** "Also replace what is already there": the preview says what would be, the tick decides. */
   readonly replace: true
+  /** The options its item had when the list was made, where its cells name them and the list says. */
+  readonly optionsNow?: string
   /** What the person said its unknown words of allergens mean. */
   readonly settled?: readonly FillSettled[]
   /** What the person said the names of its options are for; 'leave' = the options stay as they are. */
@@ -512,7 +520,7 @@ function cut(key: string, text: string): string {
             ? 300
             : kind?.cell === 'allergens' || kind?.cell === 'labels'
               ? FILL_LIMITS.wordsLength
-              : kind?.cell === 'options'
+              : kind?.cell === 'options' || key === 'options_now'
                 ? FILL_LIMITS.optionsLength
                 : FILL_LIMITS.descriptionLength
   const tidy = text.trim()
@@ -523,10 +531,12 @@ function cut(key: string, text: string): string {
  * One row per item over the whole list, so an item is never sent twice in one run, whichever
  * batches its rows would fall in. Rows that share an item are all left out. `cells.picture` is the
  * file the item gets, else the one its row names; an item with a picture and no row has a row too.
+ * `optionsNow`: of a row by its place, what the list says its options were.
  */
 export function sentRows(
   views: readonly FillRowView[],
   pictures: readonly FillPictureView[] = [],
+  optionsNow: (index: number) => string | undefined = () => undefined,
 ): FillSentRow[] {
   const twice = new Set(rowsOnOneItem(views.map((view) => view.itemId)).flat())
   const own = new Map(
@@ -534,7 +544,7 @@ export function sentRows(
       picture.itemId === null ? [] : [[picture.itemId, picture.name] as const],
     ),
   )
-  const sent = (itemId: string, row: FillRow): FillSentRow[] => {
+  const sent = (itemId: string, row: FillRow, index?: number): FillSentRow[] => {
     const file = own.get(itemId)
     own.delete(itemId)
     // An alternative text describes the picture its row names, not another file the item gets.
@@ -552,10 +562,12 @@ export function sentRows(
     )
     const picture = file ?? row.picture
     if (picture !== undefined) cells.picture = cut('picture', picture)
-    return Object.keys(cells).length === 0 ? [] : [{ itemId, cells, replace: true }]
+    const options = index !== undefined && namesOptions(cells) ? optionsNow(index) : undefined
+    const printed = options === undefined ? {} : { optionsNow: cut('options_now', options) }
+    return Object.keys(cells).length === 0 ? [] : [{ itemId, cells, replace: true, ...printed }]
   }
   const rows = views.flatMap((view, place) =>
-    view.itemId === null || twice.has(place) ? [] : sent(view.itemId, view.cells),
+    view.itemId === null || twice.has(place) ? [] : sent(view.itemId, view.cells, view.index),
   )
   return [...rows, ...[...own.keys()].flatMap((itemId) => sent(itemId, {}))]
 }

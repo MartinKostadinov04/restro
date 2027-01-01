@@ -3,7 +3,7 @@ import type { FillListName } from '@restro/core'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
-import { rowsOfTable, suggestColumns } from './columns'
+import { optionsNowOf, rowsOfTable, suggestColumns } from './columns'
 import { FILL_COLUMNS, type FillTable, fillFileName } from './file'
 import { readNames } from './options'
 import { readFillList } from './read'
@@ -209,6 +209,8 @@ describe('a list written and read back', () => {
       const table = await tableOf(bytes)
       const at = table.headings.findIndex((heading) => heading.includes('options_now'))
       expect(table.rows[0]?.[at]).toBe('Малка; Средна, 0,5 л; Голяма')
+      // Read back beside the row, as it was printed: whether the options are still those.
+      expect(optionsNowOf(table)(0)).toBe('Малка; Средна, 0,5 л; Голяма')
       // What is only read is no cell of the row.
       expect(rowsOf(table)).toEqual([
         {
@@ -220,6 +222,16 @@ describe('a list written and read back', () => {
       ])
       expect(readNames(rowsOf(table)[0]?.['options.en_US'])).toEqual(['Small', '', 'Large'])
     }
+  })
+
+  it('a list without the column of the options says nothing of them, an empty cell of it does', async () => {
+    const plain = await tableOf(utf8('name,options.en_US\r\nКола,Small\r\n'))
+    expect(optionsNowOf(plain)(0)).toBeUndefined()
+    const empty = await tableOf(utf8('name,x [options_now],y [options.en_US]\r\nКола,,Small\r\n'))
+    expect(optionsNowOf(empty)(0)).toBe('')
+    // The mark the writer put before what Excel would run comes off here too.
+    const marked = await tableOf(utf8("name,x [options_now]\r\nКола,'+1; +2\r\n"))
+    expect(optionsNowOf(marked)(0)).toBe('+1; +2')
   })
 
   it('takes the mark off in our own list only, however Excel saved it again', async () => {

@@ -3,7 +3,7 @@ import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import { type FillDraft, leaveOptions, nameOption, optionsLeft, withOptions } from './draft'
-import { namesIn, optionsIn, readNames, writeNames } from './options'
+import { namesIn, optionsIn, printOptions, readNames, sameOptions, writeNames } from './options'
 import type { FillListItem, FillListOption } from './rows'
 
 describe('a cell of names', () => {
@@ -44,6 +44,40 @@ describe('a cell of names', () => {
   })
 })
 
+describe('the options a list was printed with', () => {
+  const now = ['Малка', 'Средна; 0,5 л', undefined, 'Голяма']
+
+  it('are the same while each is in its place and called as it was', () => {
+    const name = fc.option(fc.string({ maxLength: 12 }), { nil: undefined })
+    fc.assert(
+      fc.property(fc.array(name, { minLength: 1, maxLength: 8 }), (names) => {
+        expect(sameOptions(printOptions(names), names)).toBe(true)
+      }),
+    )
+  })
+
+  it('are still the same when a spreadsheet changed only spaces, capitals or hidden characters', () => {
+    for (const cell of [
+      'малка;СРЕДНА, 0,5 Л;;голяма',
+      '  Малка ;  Средна,  0,5\u00a0л ; ;\nГоляма\u200b ',
+    ]) {
+      expect(sameOptions(cell, now), cell).toBe(true)
+    }
+  })
+
+  it.each([
+    ['put in another order', 'Голяма; Средна, 0,5 л; ; Малка'],
+    ['renamed', 'Малка; Средна, 0,4 л; ; Голяма'],
+    ['replaced', 'Малка; Средна, 0,5 л; ; Огромна'],
+    ['given a name', 'Малка; Средна, 0,5 л; Друга; Голяма'],
+    ['added to', 'Малка; Средна, 0,5 л; Голяма'],
+    ['made fewer', 'Малка; Средна, 0,5 л; ; Голяма; Огромна'],
+    ['not in the cell any more', ''],
+  ])('are others when they were %s', (_, cell) => {
+    expect(sameOptions(cell, now)).toBe(false)
+  })
+})
+
 describe('the items whose numbers differ', () => {
   const option = (id: string): FillListOption => ({ id, groupId: 'nd_size', name: id })
   const tea: FillListItem = {
@@ -73,6 +107,20 @@ describe('the items whose numbers differ', () => {
         ],
       },
     ])
+  })
+
+  it('are also those whose options are others than the file was made with, in equal numbers', () => {
+    const printed = (optionsNow: string, cells: object) =>
+      optionsIn([{ itemId: 'nd_tea', cells, optionsNow }], list, () => true)
+    const names = { 'options.en_US': 'S; M; L' }
+    expect(printed('ND_S;nd_m ; nd_l', names)).toEqual([])
+    for (const others of ['nd_m; nd_s; nd_l', 'nd_s; nd_m; nd_xl', '']) {
+      expect(printed(others, names)).toMatchObject([
+        { questions: [{ names: ['S', 'M', 'L'], places: 3 }] },
+      ])
+      // What Restro has today changes nothing, so nobody is asked about it.
+      expect(printed(others, { 'options.en_US': 'Small' })).toEqual([])
+    }
   })
 
   it('wait until every name has its option, every option its answer, or the item is left', () => {

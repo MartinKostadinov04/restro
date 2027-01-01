@@ -27,6 +27,7 @@ import {
 } from '@restro/core/apply'
 
 import { rowsOnOneItem } from '@/fill/match'
+import { namesOptions } from '@/fill/options'
 import { FILL_LIMITS, type FillCell, type FillTag } from '@/fill/rows'
 import { readLabels, unsettled } from '@/fill/words'
 import { loadedValues } from '../item-sheet/layers'
@@ -43,7 +44,6 @@ import {
   itemOfRow,
   loadedOptions,
   type MayFill,
-  namesOptions,
   previewRows,
   typeOnMenu,
 } from './service'
@@ -252,7 +252,7 @@ function planRow(
   held: EnrichmentHeld,
   may: MayFill,
 ) {
-  const { cells, loaded, replace, asset = null, settled = [], matched } = row
+  const { cells, loaded, replace, asset = null, settled = [], matched, optionsNow } = row
   const { venueScope, languages, tags } = menu
   const filled = new Set(
     Object.keys(cells).flatMap((cell) => {
@@ -267,13 +267,14 @@ function planRow(
   const options = itemOptions(held).get(itemId as NodeId) ?? []
   // By their place a name goes to an option, so these are still the same ones, in the same order.
   const named = matched !== 'leave' && namesOptions(cells)
-  if (named && !sameOptions(row.options, loadedOptions(held, options))) return null
+  if (named && !sameLoadedOptions(row.options, loadedOptions(held, options))) return null
   const { fields } = planFill(fillItemOf(held, nodeType, itemId, venueScope, options), cells, {
     languages,
     replace,
     asset,
     settled,
     matched,
+    optionsNow,
     tags,
     may,
   })
@@ -285,7 +286,7 @@ function planRow(
 }
 
 /** Whether an item has the options the preview showed, each in its place and called as it was. */
-function sameOptions(
+function sameLoadedOptions(
   seen: readonly FillLoadedOption[] | undefined,
   now: readonly FillLoadedOption[],
 ): boolean {

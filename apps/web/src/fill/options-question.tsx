@@ -1,7 +1,7 @@
 'use client'
 
 // The step "Words" for the names of options (D220): an item with more or fewer names than the POS has
-// options. Nothing is matched beforehand; the person says which name each option gets, group by group,
+// options, or whose options are others, or in another order, than when its list was downloaded. Nothing is matched beforehand; the person says which name each option gets, group by group,
 // or leaves the item's options as they are.
 import { useTranslations } from 'next-intl'
 
@@ -149,7 +149,7 @@ function Question({
   )
 }
 
-/** The items whose numbers differ, 20 at first. */
+/** The items whose options a person matches, 20 at first. */
 export function OptionsQuestions({
   items,
   answers,
@@ -168,10 +168,13 @@ export function OptionsQuestions({
   const itemId = (item: FillOptionsItem) => `fill-options-${item.itemId}`
   const listed = useShowAll(items, itemId)
   if (items.length === 0) return null
+  const differ = items.every(({ options, questions }) =>
+    questions.every(({ places }) => places !== options.length),
+  )
   return (
     <Group
       id="fill-options"
-      title={t('numbersDiffer')}
+      title={differ ? t('numbersDiffer') : t('file.options_now')}
       waiting={items.filter((item) => !optionsSettled(item, answers)).length}
     >
       <ul className="mt-3 divide-y rounded-lg border bg-card">

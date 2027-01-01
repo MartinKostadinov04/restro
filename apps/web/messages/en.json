@@ -4770,8 +4770,9 @@
       "section": "Section",
       "name": "Name",
       "price": "Price",
-      "guide": "Fill in the empty values for each item. Keep code, section, name and price as they are. Leave a value empty when you are not sure. Write a portion as a number and a unit: g, kg, ml, cl, l or pcs. Do not add items or fields. picture is the name of a picture file. alt describes the picture for a person who can't see it. Separate several allergens, labels or tags with a semicolon.",
+      "guide": "Fill in the empty values for each item. Keep code, section, name and price as they are. Leave a value empty when you are not sure. Write a portion as a number and a unit: g, kg, ml, cl, l or pcs. Do not add items or fields. picture is the name of a picture file. alt describes the picture for a person who can't see it. Separate several allergens, labels or tags with a semicolon. Write the names of options in the order of options_now, separated by semicolons.",
       "picture_now": "Has a picture",
+      "options_now": "Options",
       "yes": "yes",
       "no": "no"
     },

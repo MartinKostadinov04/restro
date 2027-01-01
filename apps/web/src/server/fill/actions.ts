@@ -35,6 +35,7 @@ import {
   FILL_LIMITS,
   type FillList,
   FillMatchedSchema,
+  FillOptionsNowSchema,
   FillRowSchema,
   FillSettledSchema,
   type FillStoredPicture,
@@ -84,6 +85,7 @@ const PreviewInput = Scope.extend({
         settled: FillSettledSchema.optional(),
         /** What they said the names of its options are for, where the numbers differ. */
         matched: FillMatchedSchema.optional(),
+        optionsNow: FillOptionsNowSchema.optional(),
         /** "Also replace what is already there", for this row. */
         replace: z.boolean(),
       }),
@@ -113,6 +115,7 @@ const SaveInput = RunInput.extend({
         asset: idSchema('as').optional(),
         settled: FillSettledSchema.optional(),
         matched: FillMatchedSchema.optional(),
+        optionsNow: FillOptionsNowSchema.optional(),
         replace: z.boolean(),
         loaded: LoadedFields,
         /** The options the preview showed (`FillRowPreview.options`). */

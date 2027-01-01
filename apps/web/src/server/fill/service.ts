@@ -45,7 +45,7 @@ import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import { pickLocalized } from '@/fields/localized'
 import { type FillCandidate, type FillMatch, matchRow } from '@/fill/match'
-import { optionsCell } from '@/fill/options'
+import { namesOptions, optionsCell } from '@/fill/options'
 import type {
   FillCell,
   FillKey,
@@ -485,6 +485,8 @@ export interface FillRowInput {
   readonly settled?: readonly FillSettled[]
   /** What they said the names of its options are for; 'leave' = the options stay as they are. */
   readonly matched?: 'leave' | FillMatched | undefined
+  /** The options its item had when the file was made, as the file says; undefined = it doesn't. */
+  readonly optionsNow?: string | undefined
   /** "Also replace what is already there", for this row. */
   readonly replace: boolean
 }
@@ -535,10 +537,6 @@ export type FillRowPreview =
       readonly options?: readonly FillLoadedOption[]
     })
 
-/** Whether a row names the options of its item. */
-export const namesOptions = (cells: FillRow): boolean =>
-  Object.keys(cells).some((key) => fillKindOf(key)?.kind.of === 'option')
-
 /**
  * What `rows` would do to the menu, row by row in their order. A cell the person may not fill in is
  * answered as such, and the rest of its row as if it were not there.
@@ -549,7 +547,15 @@ export function previewRows(
   may: MayFill,
 ): FillRowPreview[] {
   return rows.map((row) => {
-    const { cells: given, itemId: chosen, asset = null, replace, settled = [], matched } = row
+    const {
+      cells: given,
+      itemId: chosen,
+      asset = null,
+      replace,
+      settled = [],
+      matched,
+      optionsNow,
+    } = row
     const match = itemOfRow(menu, { cells: given, itemId: chosen })
     if (match.kind === 'left_out') return match
     const { itemId } = match
@@ -560,7 +566,7 @@ export function previewRows(
     const item = menu.items.find((candidate) => candidate.id === itemId)
     const section = menu.menuSections.find((candidate) => candidate.id === itemId)
     const { languages, tags } = menu
-    const options = { languages, replace, asset, settled, matched, tags, may }
+    const options = { languages, replace, asset, settled, matched, optionsNow, tags, may }
     return {
       ...match,
       item: { name: item?.name ?? section?.name, section: item?.section },

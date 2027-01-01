@@ -2,7 +2,7 @@
 // Pure, and shared: the page asks about the cells it finds here (`./options-question`), and the server
 // reads them again, so a name is never on an option nobody matched it with, however the upload was
 // sent. Which options there are is the POS's; a file only names them.
-import { LOCALES, type Locale } from '@restro/core'
+import { fillKindOf, LOCALES, type Locale } from '@restro/core'
 
 import {
   FILL_LIMITS,
@@ -15,6 +15,10 @@ import {
 
 /** The cell of a row that names the options in a language. */
 export const optionsCell = (language: Locale) => `options.${language}` as const
+
+/** Whether a row names the options of its item. */
+export const namesOptions = (cells: FillRow): boolean =>
+  Object.keys(cells).some((key) => fillKindOf(key)?.kind.of === 'option')
 
 /** What stands between the names in a list Restro writes, and what alone is read: "0,5 L" is a name. */
 const BETWEEN = ';'
@@ -45,6 +49,27 @@ export function writeNames(names: readonly (string | undefined)[]): string | und
   return all.join(`${BETWEEN} `).trim()
 }
 
+/**
+ * What the options are called, as a list prints them in `options_now`. For reading only, so a
+ * semicolon inside a name gives way to those between the names.
+ */
+export const printOptions = (names: readonly (string | undefined)[]): string =>
+  names
+    .map((name) => (name ?? '').replaceAll(BETWEEN, ','))
+    .join(`${BETWEEN} `)
+    .trim()
+
+/**
+ * Whether a list was made when the item had these options, each in its place and called as it is
+ * now. Spaces, capitals and hidden characters, which a spreadsheet may change, say nothing.
+ */
+export function sameOptions(printed: string, names: readonly (string | undefined)[]): boolean {
+  const places = (cell: string) => cell.split(BETWEEN).map((name) => tidyName(name).toLowerCase())
+  const then = places(printed)
+  const now = places(printOptions(names))
+  return then.length === now.length && then.every((name, at) => name === now[at])
+}
+
 /** A cell that is longer is not used at all. */
 export const optionsFit = (cell: string): boolean => cell.trim().length <= FILL_LIMITS.optionsLength
 
@@ -52,7 +77,10 @@ export const optionsFit = (cell: string): boolean => cell.trim().length <= FILL_
 export type FillCellNames =
   /** One place for each option, in the POS's order; '' = no name for it. */
   | { readonly kind: 'placed'; readonly names: readonly string[] }
-  /** As many names as there are options it is not: a person says which is which. */
+  /**
+   * More or fewer names than there are options, or the file was made with others: a person says
+   * which is which.
+   */
   | {
       readonly kind: 'differs'
       readonly names: readonly string[]
@@ -60,12 +88,21 @@ export type FillCellNames =
       readonly places: number
     }
 
-/** `held`: the cell as Restro would print it today, which given back untouched asks nothing. */
-export function namesIn(cell: string, options: number, held: string | undefined): FillCellNames {
+/**
+ * `held`: the cell as Restro would print it today, which given back untouched asks nothing.
+ * `others`: the file was made when the item had other options, or had them in another order, so a
+ * place in it says nothing of an option today.
+ */
+export function namesIn(
+  cell: string,
+  options: number,
+  held: string | undefined,
+  others = false,
+): FillCellNames {
   const names = readNames(cell)
   const now = readNames(held)
   const untouched = names.length === now.length && names.every((name, at) => name === now[at])
-  return names.length === options || (untouched && names.length < options)
+  return (names.length === options && !others) || (untouched && names.length <= options)
     ? { kind: 'placed', names: [...names, ...Array(options - names.length).fill('')] }
     : { kind: 'differs', names: names.filter((name) => name !== ''), places: names.length }
 }
@@ -90,7 +127,7 @@ export function matchedNames(
 
 // --- the step "Words" ----------------------------------------------------------------------------
 
-/** A cell of an item with more or fewer names than it has options. */
+/** A cell of an item whose names don't go to its options by their order. */
 export interface FillOptionsQuestion {
   /** One for the same cell of the same item: another file, or another column, asks again. */
   readonly key: string
@@ -111,23 +148,36 @@ export interface FillOptionsItem {
 /** What a person said so far: of a question, the name of each option by its place, null = no name. */
 export type FillOptionsSaid = ReadonlyMap<string, ReadonlyMap<string, number | null>>
 
-/** The items of the rows that are used whose numbers differ. One without options has none to match. */
+/**
+ * The items of the rows that are used whose numbers differ, or whose options are others than the
+ * file was made with. One without options has none to match.
+ */
 export function optionsIn(
-  rows: readonly { readonly itemId: string; readonly cells: FillRow }[],
+  rows: readonly {
+    readonly itemId: string
+    readonly cells: FillRow
+    readonly optionsNow?: string | undefined
+  }[],
   { items, languages }: Pick<FillList, 'items' | 'languages'>,
   may: (column: FillKey) => boolean,
 ): FillOptionsItem[] {
   const itemOf = new Map(items.map((item) => [item.code, item]))
-  return rows.flatMap(({ itemId, cells }): FillOptionsItem[] => {
+  return rows.flatMap(({ itemId, cells, optionsNow }): FillOptionsItem[] => {
     const item = itemOf.get(itemId)
     const options = item?.option_list ?? []
     if (item === undefined || options.length === 0) return []
+    const others =
+      optionsNow !== undefined &&
+      !sameOptions(
+        optionsNow,
+        options.map(({ name }) => name),
+      )
     const questions = LOCALES.flatMap((language): FillOptionsQuestion[] => {
       const column = optionsCell(language)
       const cell = cells[column]
       if (cell === undefined || !languages.includes(language) || !may(column)) return []
       if (!optionsFit(cell)) return []
-      const said = namesIn(cell, options.length, item[column])
+      const said = namesIn(cell, options.length, item[column], others)
       if (said.kind === 'placed' || said.names.length === 0) return []
       const { names, places } = said
       return [{ key: JSON.stringify([itemId, language, names]), language, names, places }]

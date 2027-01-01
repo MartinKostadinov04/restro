@@ -90,7 +90,7 @@ export const FillSettledSchema = z
 
 /**
  * What a person said the names of a cell of options belong to, where there are more or fewer than
- * the item has options: every option of it, with the place of its name among those of the cell.
+ * the item has options, or the file was made with other options: every option of it, with the place of its name among those of the cell.
  */
 export type FillMatched = readonly {
   readonly language: Locale
@@ -116,6 +116,9 @@ export const FillMatchedSchema = z.union([
     )
     .max(LOCALES.length),
 ])
+
+/** What `options_now` of a row said; one over the limit is cut, and says other options then. */
+export const FillOptionsNowSchema = z.string().max(FILL_LIMITS.optionsLength + 1)
 
 /** A tag of the venue, with its names in every language. */
 export interface FillTag {

@@ -369,7 +369,7 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
     [
       [
         ...['Напитка', 'Ново име', 'Име EN', 'Алкохол %', 'Цена'],
-        ...['Алергени', 'Диети и тагове', 'Опции EN'],
+        ...['Алергени', 'Диети и тагове', 'Опции EN', 'options_now'],
       ].map(text),
       [
         nameOf(before.items, 'name', 'Сайдер'),
@@ -391,6 +391,8 @@ test('the whole way: a list is filled in, saved, published, read by a guest and 
         text(''),
         text(''),
         text('Small; Medium; Large'),
+        // As the download says it: what its options were then.
+        nameOf(before.items, 'options_now', 'Малка; Голяма'),
       ],
     ],
     [

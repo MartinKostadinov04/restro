@@ -730,6 +730,34 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       expect(await own(options)).toEqual(['Huge', null])
     })
 
+    it('a list older than the order of the options writes nothing without an answer', async () => {
+      const { id, options } = await itemWith('О7', ['Малка', 'Голяма'])
+      const [small, large] = options as [string, string]
+      const printed = { optionsNow: 'Малка; Голяма' }
+      const parent = { id: await groupOf(small) }
+      await edit([{ op: 'moveNode', node: { id: small }, parent, sortKey: 'a9' }])
+      const unanswered = await rowsFor([
+        row(id, { ...names('Small; Large'), ...en('Tea') }, printed),
+      ])
+      expect(await save(await start([id]), unanswered)).toEqual([
+        { kind: 'saved', itemId: id, written: ['description.en_US'] },
+      ])
+      expect(await own(options)).toEqual([null, null])
+      const matched = [
+        {
+          language: 'en_US' as const,
+          options: [
+            { id: small, name: 0 },
+            { id: large, name: 1 },
+          ],
+        },
+      ]
+      expect(await fill([row(id, names('Small; Large'), { ...printed, matched })], [id])).toEqual([
+        { kind: 'saved', itemId: id, written: ['options.en_US'] },
+      ])
+      expect(await own(options)).toEqual(['Small', 'Large'])
+    })
+
     it('a row without what the preview showed of the options writes none of them', async () => {
       const { id, options } = await itemWith('О5', ['Малка'])
       const rows = (await rowsFor([row(id, names('Small'))])).map(({ options: _, ...rest }) => rest)

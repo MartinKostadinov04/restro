@@ -1347,6 +1347,52 @@ describe('the names of options (#1446)', () => {
     ])
   })
 
+  const HEAD = 'Name,Options [options_now],"Options, English"'
+
+  it.each([
+    ['put in another order', 'Голяма; Малка'],
+    ['renamed', 'Мъничка; Голяма'],
+    ['replaced by others', 'Чаша; Кана'],
+  ])(
+    'as many names, but the options were %s since the download: nothing is chosen',
+    async (_, printed) => {
+      const user = await openOptions([HEAD, `Tea,${printed},One; Two`])
+      await user.click(button('Words'))
+      expect(differing().getAllByText('Choose…')).toHaveLength(2)
+      expect(
+        differing().getByText('Demo POS has 2, your file has 2. Say which is which.'),
+      ).toBeTruthy()
+      // The numbers are equal, so the page doesn't say they differ.
+      expect(differing().queryByText('The numbers differ')).toBeNull()
+      expect(next()).toHaveProperty('disabled', true)
+      await choose(user, /^Малка/, 'Two')
+      await choose(user, /^Голяма/, 'One')
+      await toStep3(user)
+      expect(sentRows()).toMatchObject([
+        {
+          cells: { 'options.en_US': 'One; Two' },
+          optionsNow: printed,
+          matched: [
+            {
+              options: [
+                { id: 'nd_s', name: 1 },
+                { id: 'nd_l', name: 0 },
+              ],
+            },
+          ],
+        },
+      ])
+    },
+  )
+
+  it('a list whose options are as they were asks nothing, whatever a spreadsheet did to the cell', async () => {
+    const user = await openOptions([HEAD, 'Tea, МАЛКА;голяма  ,One; Two', 'Cake,,'])
+    expect(screen.queryByRole('button', { name: /Words/ })).toBeNull()
+    await toStep3(user)
+    expect(sentRows()).toHaveLength(1)
+    expect(sentRows()[0]).not.toHaveProperty('matched')
+  })
+
   it('two groups are shown one by one, each option under its own heading', async () => {
     const user = await openOptions(['Name,"Options, English"', 'Burger,Single'])
     await user.click(button('Words'))
