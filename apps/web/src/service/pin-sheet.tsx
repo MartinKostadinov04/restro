@@ -24,8 +24,11 @@ import type { TonightResult } from '@/server/tonight/tables'
 import { useFailureText } from './failure'
 import { CLOSE_44 } from './tab-parts'
 
-/** The PIN a write asks for on a shared device: a person's own, or a manager's. */
-export type PinLevel = 'own' | 'manager'
+/**
+ * The PIN a write asks for on a shared device: a person's own, a manager's, or that of somebody
+ * else whose role includes this, where the person the device remembered may not.
+ */
+export type PinLevel = 'own' | 'manager' | 'includes'
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
 
@@ -130,9 +133,7 @@ export function PinSheet({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{body}</DialogDescription>
         </DialogHeader>
-        <p className="text-center text-base font-medium">
-          {level === 'manager' ? t('pin.manager') : t('pin.own')}
-        </p>
+        <p className="text-center text-base font-medium">{t(`pin.${level}`)}</p>
         <div
           role="img"
           aria-label={`${t('pin.label')}: ${digits.length}`}

@@ -126,6 +126,8 @@ export interface NightMessageInput {
 /** What is wrong with a payment, as the group is told (no amounts). */
 export type NightPayWhat =
   | 'unconfirmed'
+  /** Answered "Paid twice" and not refunded in full yet (D221). */
+  | 'paid_twice'
   | 'lines_not_back'
   | 'stranded'
   | 'capture_failed'
@@ -154,6 +156,7 @@ interface Words {
 const PAY_WHAT: Readonly<Record<AlertLocale, Readonly<Record<NightPayWhat, string>>>> = {
   bg: {
     unconfirmed: 'без потвърждение',
+    paid_twice: 'платено два пъти, бележката е за другото плащане',
     lines_not_back: 'артикулите не са върнати на масата',
     stranded: 'артикулите може да не са върнати на масата на гостите',
     capture_failed: 'картата не е таксувана след приключване на сметката',
@@ -165,6 +168,7 @@ const PAY_WHAT: Readonly<Record<AlertLocale, Readonly<Record<NightPayWhat, strin
   },
   en: {
     unconfirmed: 'not confirmed',
+    paid_twice: 'paid twice, the receipt is for the other payment',
     lines_not_back: 'items not back on the table',
     stranded: 'items may not be back on the guests’ table',
     capture_failed: 'card not charged after the bill closed',

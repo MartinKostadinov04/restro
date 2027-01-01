@@ -482,7 +482,9 @@ export function ShareSheet({
                 <b>{money(share.mine.amountMinor)}</b>
               </div>
             )}
-            <p data-slot="share.receipt.line">{w.paidReceipt}</p>
+            <p data-slot="share.receipt.line">
+              {share.mine?.paidTwice === true ? w.paidTwice : w.paidReceipt}
+            </p>
             {back}
           </StatePanel>
         </Screen>

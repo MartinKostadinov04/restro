@@ -211,7 +211,7 @@ export function useBookingActions({
           }),
         refusal: moneyAsked(onAsked),
         // A manager can bring it back at once from the toast; anyone else finds it in the bin.
-        ...(frame.can.manage || frame.device
+        ...(frame.can.deleteAny || frame.device
           ? {
               again: {
                 label: t('p_undo'),
@@ -229,7 +229,7 @@ export function useBookingActions({
         after: onChanged,
         onDone,
       }),
-    [frame.can.manage, frame.device, onChanged, run, spotsLostLine, t, venueId],
+    [frame.can.deleteAny, frame.device, onChanged, run, spotsLostLine, t, venueId],
   )
 
   /**

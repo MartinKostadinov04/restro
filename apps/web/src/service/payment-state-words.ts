@@ -121,5 +121,6 @@ export const PAYMENT_ANSWER_WORDS: Readonly<Record<string, string>> = {
   on_till: 'm_till_ok',
   not_on_till: 'm_till_no',
   close_on_till: 'lg_pay_close_on_till',
+  paid_twice: 'lg_pay_paid_twice',
   expired: 'pr_expired',
 }

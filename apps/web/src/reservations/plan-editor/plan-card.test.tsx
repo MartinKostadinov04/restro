@@ -18,6 +18,7 @@ import {
 import type { ReservationsView } from '@/server/settings/reservations-view'
 import { useSettingsRun } from '@/service/use-settings-run'
 import { renderWithIntl } from '@/test-utils'
+import { mayAll } from '../settings/test-view'
 
 import { PlanCard } from './plan-card'
 
@@ -84,7 +85,7 @@ function view(plan: Plan, canChange = true): ReservationsView {
     venueId: VENUE,
     hoursScreen: 'ordering-settings',
     hoursQuery: {},
-    canChange,
+    may: mayAll(canChange),
     email: 'owner@example.com',
     settings: {
       saved: true,

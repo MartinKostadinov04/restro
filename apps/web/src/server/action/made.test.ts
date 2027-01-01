@@ -45,7 +45,10 @@ describe('every action goes through the wrapper', () => {
     const byArea = new Map<string, string[]>()
     for (const { door, says } of made) {
       const area = door.file.startsWith('app/') ? 'routes' : areaOf(door.file)
-      const needs = 'permission' in says ? says.permission : `anybody: ${says.public}`
+      const needs =
+        'permission' in says
+          ? [says.permission, says.alternative].filter(Boolean).join(' or ')
+          : `anybody: ${says.public}`
       byArea.set(area, [...(byArea.get(area) ?? []), `${door.name} | ${needs} | ${door.file}`])
     }
     for (const [area, lines] of byArea) {
@@ -72,6 +75,10 @@ describe('what a door says of itself', () => {
   })
 
   it.each([
+    [
+      'a second permission that is not written there',
+      "export const save = action({ permission: 'songs.play', alternative }, work)",
+    ],
     ['no permission and no reason', 'export const save = action({ input }, work)'],
     ['a blank reason', "export const save = action({ public: ' ' }, work)"],
     [

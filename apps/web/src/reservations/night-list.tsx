@@ -262,7 +262,10 @@ export function NightList({
   const prepaymentPending = usePrepaymentPending({ frame, run, onChanged: reload })
   /** This night may be written, and by this role: the booking controls are drawn. */
   const writable = night.refusal === null
-  const mayTake = frame.can.tonight && writable
+  const mayTake = frame.can.take && writable
+  const mayWait = frame.can.waiting && writable
+  const mayArrive = frame.can.arrive && writable
+  const mayMove = frame.can.tables && writable
   // The chosen night is still being read: the night on screen is another one, so it is not shown.
   const reading = night.day !== day
   const rows = useMemo(() => filterRows(night.rows, filter), [night.rows, filter])
@@ -345,7 +348,7 @@ export function NightList({
         return (
           <NothingHere
             text={t('w_empty')}
-            action={mayTake ? <AddPartyButton onClick={() => setAdding(true)} /> : undefined}
+            action={mayWait ? <AddPartyButton onClick={() => setAdding(true)} /> : undefined}
           />
         )
       }
@@ -361,7 +364,7 @@ export function NightList({
               onOpen={() => setOpen(row.id)}
               onNoShow={null}
               onArrive={null}
-              onGive={mayTake ? () => setGiving(row.id) : null}
+              onGive={mayArrive ? () => setGiving(row.id) : null}
               onFree={null}
             />
           ))}
@@ -394,12 +397,12 @@ export function NightList({
             busy={busy || door.reading}
             onOpen={() => setOpen(row.id)}
             onNoShow={
-              writable && frame.can.tonight
+              writable && frame.can.noShow
                 ? () => actions.noShow(row.id, row.name ?? t('no_name'))
                 : null
             }
             onArrive={
-              mayTake
+              mayArrive
                 ? () =>
                     door.arrive({
                       reservationId: row.id,
@@ -410,9 +413,9 @@ export function NightList({
                     })
                 : null
             }
-            onGive={mayTake ? () => setGiving(row.id) : null}
+            onGive={mayArrive ? () => setGiving(row.id) : null}
             onFree={
-              mayTake
+              mayMove
                 ? () => door.free({ reservationId: row.id, day, name: row.name, spotIds: [] })
                 : null
             }
@@ -435,7 +438,7 @@ export function NightList({
             {day === frame.today ? t('tab_list') : dateText(day)}
           </span>
         </h2>
-        {mayTake ? (
+        {mayTake || mayWait ? (
           <div
             className="grid w-full min-w-0 auto-cols-fr grid-flow-col gap-2 md:flex md:w-auto md:flex-wrap"
             data-testid="rv-doors"
@@ -444,10 +447,10 @@ export function NightList({
                 queue's own filter is only drawn once somebody waits, so the list's door cannot
                 live behind it — it is here, except on the empty queue, whose one line carries it
                 instead, so the screen never offers the same thing twice. */}
-            {filter === 'waiting' && queue.length === 0 ? null : (
+            {!mayWait || (filter === 'waiting' && queue.length === 0) ? null : (
               <AddPartyButton onClick={() => setAdding(true)} />
             )}
-            <NewButton onClick={() => setForm({ kind: 'new', day })} />
+            {mayTake ? <NewButton onClick={() => setForm({ kind: 'new', day })} /> : null}
           </div>
         ) : null}
       </div>
@@ -511,7 +514,7 @@ export function NightList({
           </p>
         ) : null}
       </div>
-      {night.deleted.length > 0 && !reading && (frame.can.manage || frame.device) ? (
+      {night.deleted.length > 0 && !reading && (frame.can.deleteAny || frame.device) ? (
         <Bin
           rows={night.deleted}
           onRestore={(row) => actions.restore(row.id, row.name ?? t('no_name'))}
@@ -539,7 +542,7 @@ export function NightList({
           onDecline={actions.decline}
           onDelete={actions.remove}
           onArrive={
-            mayTake
+            mayArrive
               ? (detail) =>
                   door.arrive({
                     reservationId: detail.row.id,
@@ -549,7 +552,7 @@ export function NightList({
                   })
               : null
           }
-          onGuests={mayTake ? (detail) => setCounting(detail) : null}
+          onGuests={mayArrive ? (detail) => setCounting(detail) : null}
           onPayRule={actions.payRule}
           onPrepaymentAmount={prepaymentAmount}
           onRecordMoney={recordMoney}
@@ -557,12 +560,12 @@ export function NightList({
           onPaidInCash={prepaymentPending.paidInCash}
           onCloseUnresolved={prepaymentPending.closeUnresolved}
           onChangeTables={
-            mayTake
+            mayMove
               ? (detail) => setMoving({ reservationId: detail.row.id, name: detail.row.name, day })
               : null
           }
           onFree={
-            mayTake
+            mayMove
               ? (detail) =>
                   door.free({
                     reservationId: detail.row.id,

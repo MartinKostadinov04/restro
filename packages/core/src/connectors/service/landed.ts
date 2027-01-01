@@ -143,13 +143,16 @@ export function closeProof(
  * The same proof for a whole bill closed on the guests' own table (D221, #1465). There a waiter can
  * close the same bill at the same total, so a closed bill, its receipt number and the references of
  * the orders on it say nothing about our payment. Only this close's own reference proves it: on the
- * bill's card payment, or on the tip's line.
+ * bill's card payment, or on the tip's line. Several guests' cards close it with one card payment
+ * each, and the bill must carry every one of their references.
  */
 export function wholeBillCloseProof(
   bill: ClosedBill | null,
-  close: { readonly ref: string; readonly amountMinor: number },
+  close: { readonly refs: readonly string[]; readonly amountMinor: number },
 ): { readonly receiptNumber: string | null } | null {
-  if (bill === null || bill.totalMinor !== close.amountMinor) return null
-  const ours = bill.restroRefs.includes(close.ref) || bill.paymentRefs?.includes(close.ref) === true
+  if (bill === null || bill.totalMinor !== close.amountMinor || close.refs.length === 0) return null
+  const ours = close.refs.every(
+    (ref) => bill.restroRefs.includes(ref) || bill.paymentRefs?.includes(ref) === true,
+  )
   return ours ? { receiptNumber: bill.receiptNumber } : null
 }

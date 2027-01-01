@@ -533,6 +533,8 @@ export interface PayingStrings {
   readonly refundedInFull: string
   readonly paidNumber: string
   readonly paidReceipt: string
+  /** In place of every receipt line, while the bill was paid twice and this card is not refunded (D221). */
+  readonly paidTwice: string
   /** The pay screen's optional email field (#186): "Receipt by email (optional)". */
   readonly receiptEmail: string
   /** Under the field when the address typed is not valid; Pay stays greyed (the lead's words, awaiting Martin). */
@@ -1526,6 +1528,8 @@ const EN: Strings = {
       refundedInFull:
         'Your card was refunded in full. If there is still something to pay, the staff will tell you.',
       paidNumber: 'Payment number',
+      paidTwice:
+        'The bill was paid twice, so the venue has to refund your card payment. Keep this number.',
       paidReceipt: 'Show this number to your waiter. Your waiter brings your receipt.',
       receiptEmail: 'Receipt by email (optional)',
       emailInvalid: 'Check the email address',
@@ -2347,6 +2351,8 @@ const BG: Strings = {
       refundedInFull:
         'Цялата сума е върната на картата ви. Ако остава нещо за плащане, персоналът ще ви каже.',
       paidNumber: 'Номер на плащането',
+      paidTwice:
+        'Сметката е платена два пъти и заведението трябва да ви върне плащането с карта. Запазете този номер.',
       paidReceipt: 'Покажете този номер на сервитьора. Сервитьорът ще ви донесе касовата бележка.',
       receiptEmail: 'Касова бележка по имейл (по желание)',
       emailInvalid: 'Проверете имейл адреса',

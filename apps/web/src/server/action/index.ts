@@ -13,6 +13,7 @@
 // area moves (§7).
 import type { Access, Can, OrgKey, PermissionKey, Where } from '@restro/core'
 import {
+  type PinFallAction,
   type PinIdentity,
   readStanding,
   type ServiceActor,
@@ -75,6 +76,16 @@ type Place<K extends PermissionKey, Input> = K extends OrgKey
 
 interface Named<K extends PermissionKey, Schema extends z.ZodType, Refused> {
   readonly permission: K
+  /**
+   * Another permission that lets them in too, where which of the two is needed depends on the row:
+   * the work asks for the right one with it in hand. Then `can` proves the one they hold.
+   */
+  readonly alternative?: PermissionKey | undefined
+  /**
+   * A reservation action the venue may move between a tap and a PIN (D141): where it is on one
+   * tap, a shared tablet may do it with nobody named.
+   */
+  readonly movable?: ((input: z.output<Schema>) => PinFallAction) | undefined
   readonly input: Schema
   /** What the caller gets instead, from every reason that stands in the way. */
   readonly refused: (why: readonly Refusal[], detail?: RefusalDetail) => Refused
@@ -174,9 +185,26 @@ async function check<K extends PermissionKey, Schema extends z.ZodType, Refused,
     named === null
       ? await signedInActor({ tenantId, userId: person.user.id, sessionId })
       : { kind: 'staff', staffMemberId: named.staffMemberId, sessionId }
-  const { access, whyNot } = await readStanding(getPool(), { tenantId, actor, signedInAt })
+  const movable =
+    spec.movable === undefined || venueId === null
+      ? undefined
+      : {
+          venueId,
+          action: spec.movable(input),
+          keys: [spec.permission, ...(spec.alternative === undefined ? [] : [spec.alternative])],
+        }
+  const { access, whyNot } = await readStanding(getPool(), {
+    tenantId,
+    actor,
+    signedInAt,
+    ...(movable === undefined ? {} : { movable }),
+  })
   const where = { venueId } as Where<K>
-  const can = access.check(spec.permission, where)
+  const can =
+    access.check(spec.permission, where) ??
+    (spec.alternative === undefined
+      ? null
+      : (access.check(spec.alternative as K, where) as Can<K> | null))
   if (can === null) {
     const why: readonly Refusal[] = whyNot(spec.permission, where)
     const another = remembered !== null && spec.pin !== undefined && why.includes('not_allowed')

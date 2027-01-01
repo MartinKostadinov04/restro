@@ -7,17 +7,12 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type {
-  RvCan,
-  RvFrame,
-  RvNightView,
-  RvRowView,
-  RvWaitingView,
-} from '@/server/reservations/view'
+import type { RvFrame, RvNightView, RvRowView, RvWaitingView } from '@/server/reservations/view'
 import { renderWithIntl } from '@/test-utils'
 
 import { NightList } from './night-list'
 import { RV_STATUSES } from './statuses'
+import { canOf, type HeldGroups } from './test-can'
 
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }))
 vi.mock('sonner', () => ({ toast }))
@@ -36,17 +31,7 @@ vi.mock('@/server/reservations/actions', () => ({
 
 const TODAY = '2026-11-09'
 
-const can = (over: Partial<RvCan> = {}): RvCan => ({
-  tonight: true,
-  manage: true,
-  block: false,
-  editPast: false,
-  endNight: false,
-  guests: false,
-  payRule: false,
-  plan: false,
-  ...over,
-})
+const can = (over: HeldGroups = {}) => canOf({ tonight: true, manage: true, ...over })
 
 const frame = (over: Partial<RvFrame> = {}): RvFrame => ({
   venueId: 'vn_demo',
@@ -273,7 +258,7 @@ describe('what the whole night is', () => {
   it('says the club allows corrections where it does and this role may make them', () => {
     draw(night({ day: '2026-11-08', today: false, passed: true, refusal: null }), {
       editPastNights: true,
-      can: can({ editPast: true }),
+      can: can({ pastNight: true }),
     })
     expect(screen.getByTestId('rv-banner').getAttribute('data-kind')).toBe('open')
     expect(screen.getByTestId('rv-banner').textContent).toContain('allows changes to it')

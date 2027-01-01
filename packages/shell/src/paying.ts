@@ -381,9 +381,11 @@ export function payStartCommand(
 /**
  * The Paid screen's second line (#186, D127): where the guest's electronic receipt went out, it
  * says to whom ("was sent" where Restro sent the POS's file, "was requested" where the POS sends it
- * itself); otherwise the waiter brings paper.
+ * itself); otherwise the waiter brings paper. A bill that was paid twice has no receipt for this
+ * card (D221).
  */
 export function paidReceiptText(payment: PaymentView, words: PayingStrings): string {
+  if (payment.paidTwice === true) return words.paidTwice
   const email = payment.receiptEmail
   if (payment.receiptEmailed === null || email === null || email === '') return words.paidReceipt
   return payment.receiptEmailed === 'sent'

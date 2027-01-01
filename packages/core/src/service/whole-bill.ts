@@ -41,6 +41,8 @@ export interface WholeBillFacts {
   readonly onBill: boolean
   /** Several guests' cards pay it (a group payment). */
   readonly severalCards: boolean
+  /** The POS takes several payments, one per card, in one close (`closeWithSeveralPayments`). */
+  readonly severalPayments: boolean
   /** Every line of the payment is on the payment's own table: no linked table is in it. */
   readonly oneTable: boolean
   /** The table's open bills, or null where the reading is not complete (rule 6). */
@@ -78,7 +80,7 @@ export function decideWholeBill(facts: WholeBillFacts): WholeBillDecision {
     ({ own: false, because }) as const
   if (!facts.supported) return no('not_supported')
   if (!facts.onBill) return no('not_on_bill')
-  if (facts.severalCards) return no('several_cards')
+  if (facts.severalCards && !facts.severalPayments) return no('several_cards')
   if (!facts.oneTable) return no('linked_tables')
   if (facts.bills === null) return no('incomplete')
   const [bill, ...others] = facts.bills
@@ -130,20 +132,24 @@ function isWhole(
 
 /** In the Log's details of `isolated`: nothing moved, the bill is still on the guests' own table. */
 export const OWN_TABLE_DETAIL = 'ownTable'
-/** In the Log's details of `checked`: paid, and its lines wait for a payment table after all. */
+/**
+ * In the Log's details of `checked`, or of `isolated` where a card of several is still to be charged:
+ * the payment left the guests' own table, and its lines wait for a payment table after all.
+ */
 export const LEFT_OWN_TABLE_DETAIL = 'leftOwnTable'
 
 /**
  * A payment's step as people are told it: its state, except where the whole bill is closed on the
  * guests' own table (D221). `own_table` was never "moved to a payment table"; one that leaves the
- * table after the money waits for a payment table and then moves there, both while `checked`.
+ * table after the money waits for a payment table and then moves there, both while `checked` (or
+ * `isolated`, where a card of several is still to be charged).
  */
 export function shownPaymentStep(
   toState: string | null,
   details: Readonly<Record<string, unknown>>,
 ): string | null {
   if (toState === 'isolated' && details[OWN_TABLE_DETAIL] === true) return 'own_table'
-  if (toState !== 'checked') return toState
+  if (toState !== 'checked' && toState !== 'isolated') return toState
   if (details[LEFT_OWN_TABLE_DETAIL] === true) return 'queued'
   return typeof details.paymentTableId === 'string' ? 'isolated' : toState
 }

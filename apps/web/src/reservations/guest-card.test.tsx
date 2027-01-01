@@ -12,6 +12,7 @@ import type { RvFrame, RvGuestCardView } from '@/server/reservations/view'
 import { renderWithIntl } from '@/test-utils'
 
 import { GuestCard } from './guest-card'
+import { canOf } from './test-can'
 
 vi.mock('@/server/reservations/actions', () => ({
   guestCardAction: vi.fn(),
@@ -31,16 +32,7 @@ const frame: RvFrame = {
   device: false,
   editPastNights: false,
   phoneRequired: true,
-  can: {
-    tonight: true,
-    manage: true,
-    block: false,
-    editPast: false,
-    endNight: false,
-    guests: false,
-    payRule: false,
-    plan: false,
-  },
+  can: canOf({ tonight: true, manage: true }),
 }
 
 const card: RvGuestCardView = {

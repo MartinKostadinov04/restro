@@ -68,9 +68,9 @@ describe('the payment state words', () => {
     expect(paymentStateKey({ state: 'isolated', payTable: '90' })).toBe('ps_isolated')
     expect(paymentStateKey({ state: 'isolated', payTable: null })).toBe('ps_own_table')
     expect(paymentStateKey({ state: 'checked', payTable: null })).toBe('ps_checked')
-    for (const locale of ['en', 'bg'] as const) {
-      expect(messages(locale)[PAYMENT_STATE_WORDS.own_table ?? '']).toBeTruthy()
-    }
+    expect(messages('en').ps_own_table).toBe("bill stays on the guests' table")
+    expect(messages('bg').ps_own_table).toBe('сметката остава на масата на гостите')
+    expect(PAYMENT_STATE_WORDS.own_table).toBe('ps_own_table')
   })
 
   it("has the plan's words", () => {

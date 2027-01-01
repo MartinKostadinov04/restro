@@ -3,8 +3,8 @@
 // door — an arrival, a walk-in, the guest count, undoing an arrival and freeing a table), server
 // side.
 // Every write is the service write path's (`applyService`, rule 1), which checks the permission
-// inside its own transaction (`reservations.block`) and appends the Log entry; this file only says
-// who is asking and shapes the answer. No POS is called: a reservation is Restro's own data (D134).
+// inside its own transaction and appends the Log entry; this file shapes the
+// answer for whoever the action (`server/action`) found is asking. No POS is called: a reservation is Restro's own data (D134).
 //
 // Who acts (D141, ticket #324): the signed-in account, or — on a shared device — the person whose
 // PIN came with the action, or with no PIN the person whose own short session is still on the
@@ -29,8 +29,6 @@ import { getPool } from '../db'
 import { enqueueJobIn, enqueuePaymentStepsIn } from '../jobs'
 import { logError } from '../log'
 import { requireTenant } from '../session'
-import { signedInActor } from '../staff/acting'
-import { identifyAtSharedDevice, personAtSharedDevice } from '../staff/service'
 import { getVenue } from '../venues'
 
 /** A command the reservations screens send; the venue is the scope's. */
@@ -287,12 +285,6 @@ export type RvWriteResult =
 /** The venue a command is built against: its clock decides the night a block falls on (D45). */
 export type RvWriteVenue = Pick<Venue, 'id' | 'timezone' | 'serviceDayEndsAt'>
 
-/** What a write needs of the request: the venue, and a PIN where a shared device asks for one. */
-export interface RvWriteInput {
-  readonly venueId: string
-  readonly pin?: string | undefined
-}
-
 const INVALID: RvWriteResult = { ok: false, error: 'invalid' }
 const NOT_FOUND: RvWriteResult = { ok: false, error: 'venue_missing' }
 
@@ -328,54 +320,30 @@ async function queueGuestEmail(
   await enqueueJobIn(queue, JOB_NAMES.guestEmail, job)
 }
 
+/** Who the wrapper found acting (`server/action`), and whether a PIN came with this very tap. */
+export interface RvActing {
+  readonly actor: ServiceActor
+  readonly named: string | null
+  readonly typed: boolean
+}
+
 /**
- * Runs one reservations command for a venue of the signed-in person's organisation, as the account
- * or as the person a PIN names. The tenant is the person's organisation, never the request's, and
- * another tenant's venue comes back as `venue_missing` (row-level security).
+ * Runs one reservations command for a venue of the signed-in person's organisation, as whoever the
+ * wrapper found: the account, or the person a PIN names. The tenant is the person's organisation,
+ * never the request's, and another tenant's venue comes back as `venue_missing` (row-level
+ * security).
  */
 export async function performReservationWrite(
-  input: RvWriteInput,
+  input: { readonly venueId: string } & RvActing,
   command: RvCommand | ((venue: RvWriteVenue) => RvCommand),
 ): Promise<RvWriteResult> {
   try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
+    const { organization, signedInAt } = await requireTenant()
     const venue = await getVenue(organization.id, input.venueId)
     if (!venue) return NOT_FOUND
-    let actor: ServiceActor = await signedInActor({
-      tenantId: organization.id,
-      userId: user.id,
-      sessionId,
-    })
-    let named: string | null = null
+    const { actor, named } = input
     /** True when the person acting is the one the device remembers, not a PIN typed just now. */
-    let fromSession = false
-    if (input.pin !== undefined) {
-      const identity = await identifyAtSharedDevice({
-        tenantId: organization.id,
-        venueId: venue.id,
-        userId: user.id,
-        sessionId,
-        pin: input.pin,
-      })
-      if (!identity.ok) {
-        return identity.code === 'device_waiting'
-          ? { ok: false, error: identity.code, retryAfterSeconds: identity.retryAfterSeconds }
-          : { ok: false, error: identity.code }
-      }
-      actor = { kind: 'staff', staffMemberId: identity.staffMemberId, sessionId }
-      named = identity.name
-    } else {
-      const person = await personAtSharedDevice({
-        tenantId: organization.id,
-        venueId: venue.id,
-        sessionId,
-      })
-      if (person !== null) {
-        actor = { kind: 'staff', staffMemberId: person.staffMemberId, sessionId }
-        named = person.name
-        fromSession = true
-      }
-    }
+    const fromSession = !input.typed && named !== null
     const scope = { tenantId: organization.id, venueId: venue.id }
     const { result } = await applyService(
       getPool(),

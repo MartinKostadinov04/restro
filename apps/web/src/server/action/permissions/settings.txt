@@ -1,1 +1,7 @@
 openModuleAction | restro.module_open | src/server/settings/modules-actions.ts
+removeSpotAction | booking_settings.plan | src/server/settings/plan-actions.ts
+removeSpotKindAction | booking_settings.plan | src/server/settings/plan-actions.ts
+savePlanAction | booking_settings.plan | src/server/settings/plan-actions.ts
+saveSpotAction | booking_settings.plan | src/server/settings/plan-actions.ts
+saveSpotKindAction | booking_settings.plan | src/server/settings/plan-actions.ts
+startPlanAction | booking_settings.plan | src/server/settings/plan-actions.ts

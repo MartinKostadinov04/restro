@@ -276,7 +276,7 @@ describe("a close's third proof (D127)", () => {
   })
 
   it('on the guests’ own table takes only this close’s own reference (D221)', () => {
-    const own = { ref: 'py_1-close', amountMinor: 2150 }
+    const own = { refs: ['py_1-close'], amountMinor: 2150 }
     const proof = (over: Parameters<typeof closed>[0]) => wholeBillCloseProof(closed(over), own)
     const amount = { totalMinor: 2150 }
     expect(proof({ ...amount, paymentRefs: ['py_1-close'], receiptNumber: 'R-1' })).toEqual({
@@ -289,5 +289,16 @@ describe("a close's third proof (D127)", () => {
     expect(proof({ ...amount, paymentRefs: ['py_2-close'] })).toBeNull()
     expect(proof({ totalMinor: 2100, paymentRefs: ['py_1-close'] })).toBeNull()
     expect(wholeBillCloseProof(null, own)).toBeNull()
+  })
+
+  it('on the guests’ own table several cards prove it only with every card’s own reference', () => {
+    const cards = { refs: ['ph_1', 'ph_2'], amountMinor: 2150 }
+    const proof = (paymentRefs: string[]) =>
+      wholeBillCloseProof(closed({ totalMinor: 2150, paymentRefs }), cards)
+    expect(proof(['ph_1', 'ph_2'])).toEqual({ receiptNumber: null })
+    expect(proof(['ph_1'])).toBeNull()
+    expect(proof([])).toBeNull()
+    const none = { refs: [], amountMinor: 2150 }
+    expect(wholeBillCloseProof(closed({ totalMinor: 2150 }), none)).toBeNull()
   })
 })

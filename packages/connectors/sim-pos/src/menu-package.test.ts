@@ -121,6 +121,12 @@ describe('the menu import package loader', () => {
     expect(counts).toEqual({ products: 4, bundles: 1, total: 5 })
     expect(scenario.name).toBe('test-bar')
     expect(scenario.extends).toBe('club-biad')
+    // It writes no switches of its own: what the base declares about closing bills holds here (D221).
+    expect(scenario).not.toHaveProperty('switches')
+    expect(resolveScenarioFile('test-bar', scenario, base).switches).toMatchObject({
+      closeRefusesChangedBill: true,
+      severalPaymentsPerClose: true,
+    })
     // Items come in the package's order, with the article the item's own id.
     expect(scenario.articles?.filter((a) => !a.tip).map((a) => a.id)).toEqual([
       'cola',

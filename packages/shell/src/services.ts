@@ -757,6 +757,8 @@ export interface PaymentView {
   readonly stopped?: PaymentStop
   /** All of what was taken is refunded (#1388): it no longer reads paid. */
   readonly refundedInFull?: true
+  /** The bill was also paid another way, and the venue has still to refund this card (D221). */
+  readonly paidTwice?: true
 }
 
 /** One line of the shared amount of a group payment: what the table is settling together. */
@@ -792,6 +794,8 @@ export interface ShareHoldView {
   readonly chargedMinor?: number
   /** This guest's card was charged, and all of it is refunded, bill paid or not (#1388). */
   readonly refundedInFull?: true
+  /** The bill was also paid another way, and the venue has still to refund this card (D221). */
+  readonly paidTwice?: true
 }
 
 /**

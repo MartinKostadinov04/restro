@@ -176,7 +176,7 @@ const BG: Words = {
     held: 'сумата е задържана',
     queued: 'чака маса за плащане',
     isolated: 'преместено на маса за плащане',
-    own_table: 'плаща се на масата на гостите',
+    own_table: 'сметката остава на масата на гостите',
     entered: 'въведено в касата',
     checked: 'проверено',
     closed: 'сметката е приключена',
@@ -193,6 +193,7 @@ const BG: Words = {
   answerWords: {
     receipt_printed: 'бележката е отпечатана',
     no_receipt: 'няма бележка',
+    paid_twice: 'платено два пъти, бележката е за другото плащане',
     on_till: 'в касата е',
     not_on_till: 'не е в касата',
   },
@@ -249,7 +250,7 @@ const EN: Words = {
     held: 'amount held',
     queued: 'waiting for a payment table',
     isolated: 'moved to a payment table',
-    own_table: "being paid on the guests' own table",
+    own_table: 'bill stays on the guests’ table',
     entered: 'entered on the till',
     checked: 'checked',
     closed: 'bill closed',
@@ -265,6 +266,7 @@ const EN: Words = {
   answerWords: {
     receipt_printed: 'receipt printed',
     no_receipt: 'no receipt',
+    paid_twice: 'paid twice, the receipt is for the other payment',
     on_till: 'on the till',
     not_on_till: 'not on the till',
   },

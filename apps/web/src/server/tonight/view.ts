@@ -297,6 +297,8 @@ export interface MoneyRow {
   readonly billOpen?: true
   /** The bill in question is on the guests' own table, not on a payment table (D221). */
   readonly ownTable?: true
+  /** Answered "Paid twice" (D221): nothing is asked, only the card's full refund is left. */
+  readonly paidTwice?: true
   /** What the table still owes of a group payment only some of whose cards were charged (#1290). */
   readonly toCollectMinor?: number
   /**
@@ -615,7 +617,7 @@ function moneyRowOf(
     alertId: alert.id,
     paymentId: alert.subjectId,
     question:
-      variant !== 'question'
+      variant !== 'question' || details.paidTwice === true
         ? null
         : alert.kind === 'payment_lines_not_back'
           ? 'lines_not_back'
@@ -639,6 +641,7 @@ function moneyRowOf(
     ...(provider === null ? {} : { provider }),
     ...(variant === 'capture_failed' && details.billClosed === false ? { billOpen: true } : {}),
     ...(variant === 'question' && details.ownTable === true ? { ownTable: true } : {}),
+    ...(variant === 'question' && details.paidTwice === true ? { paidTwice: true } : {}),
     ...(details.question === 'paid' && typeof details.toCollectMinor === 'number'
       ? { toCollectMinor: details.toCollectMinor }
       : {}),
