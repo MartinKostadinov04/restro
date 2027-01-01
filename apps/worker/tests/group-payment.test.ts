@@ -90,6 +90,7 @@ import { createLogger } from '../src/logger'
 import type { serviceConnectorFor } from '../src/service-connectors'
 import { accessWatch } from './access-watch'
 import { captureStops, duringTheFirstRead, duringTheHold } from './capture-stopped'
+import { checkFailedTold, toldEverywhere } from './check-failed-told'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -5455,6 +5456,149 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       expect(both.map(({ result }) => result.details?.changed).sort()).toEqual([false, true])
       expect(await cardStates(id)).toEqual(['outcome_unknown', 'not_charged'])
       expect(await alertsOf(id)).toEqual(['payment_outcome_unknown', 'payment_stranded'])
+    })
+  })
+
+  // What Tonight and the venue's Telegram group say of a group payment that stopped before its
+  // close: whether a card of it was charged, for whichever reason it stopped (#1516).
+  describe('what staff are told when a group payment stops before its close (#1516)', () => {
+    const told = checkFailedTold({
+      pool: () => pool,
+      query,
+      venue: () => ({ tenantId, venueId: demo.venueId }),
+      staff: () => staff().actor,
+    })
+    const access = removedAccess({
+      pool: () => pool,
+      query,
+      engine,
+      providerKind: SIM_PAY_KIND,
+      venue: () => ({ tenantId, venueId: demo.venueId }),
+    })
+    const { stop } = captureStops({
+      pool: () => pool,
+      venue: () => ({ tenantId, venueId: demo.venueId }),
+      ownerUrl: () => db.ownerUrl,
+    })
+    const own = () => providerRef(accountRef)
+    // Every test starts at an account that works.
+    afterEach(async () => {
+      engine.clearFaults()
+      const [account] = await query(
+        'select state from restro.payment_accounts where account_ref = $1',
+        [accountRef],
+      )
+      if (account?.state !== 'connected') accountRef = await access.reconnect()
+    })
+
+    /** One run of the worker, with `then` right after it first records `step` `outcome`. */
+    async function runActing(id: string, step: string, then: () => Promise<unknown>) {
+      let done = false
+      const acting = {
+        ...env(),
+        onStep: async (recorded: { readonly step: string; readonly outcome: string }) => {
+          if (done || `${recorded.step}:${recorded.outcome}` !== step) return
+          done = true
+          await then()
+        },
+      }
+      await preparePayment(acting, target(id), deps()).catch((error) => {
+        if (!(error instanceof PaymentStepRetry)) throw error
+      })
+    }
+    /** A waiter adds an item to the bill on the payment's table. */
+    const itemAdded = async () => {
+      const bill = sim.host.engine.state.bills.find(
+        (one) => PAYMENT_TABLES.includes(one.table) && one.state === 'open',
+      )
+      if (bill === undefined) throw new Error('nothing on a payment table')
+      sim.host.engine.waiter.addRound(bill.table, [{ article: '2001' }])
+    }
+
+    const alertKinds = async (id: string) =>
+      (
+        await query<{ kind: string }>(
+          `select kind from restro.alerts where subject_id = $1 order by kind`,
+          [id],
+        )
+      ).map((alert) => alert.kind)
+    /** Stopped with its items on the payment table, by each cause; `told` with no card charged. */
+    const causes = [
+      [
+        'the bill changed',
+        'not_charged',
+        (id: string) => runActing(id, 'isolateLines:done', itemAdded),
+      ],
+      [
+        'paying was stopped',
+        'not_charged',
+        (id: string) => runActing(id, 'isolateLines:done', () => stop(id)),
+      ],
+      [
+        'the provider refused Restro’s access',
+        'access_refused',
+        async () => engine.fault('capture', { kind: 'refuse', code: 'access_lost' }),
+      ],
+      [
+        'the venue removed Restro at the provider',
+        'access_removed',
+        (id: string) =>
+          runActing(id, 'isolateLines:done', async () => {
+            await access.remove(accountRef)
+            throw new PaymentStepRetry('the worker died here')
+          }),
+      ],
+    ] as const
+    it.each(causes)('%s, no card charged: says so', async (_name, expected, happens) => {
+      const moved = engine.movedMinor(own())
+      const id = await shared()
+      await holding(id, 6_000)
+      await holding(id, 'rest')
+      await happens(id)
+      await drive(id)
+      expect(engine.movedMinor(own())).toBe(moved)
+      expect(await told(id)).toEqual(toldEverywhere(expected))
+    })
+
+    it.each(causes)(
+      '%s, and a card its guest took back was charged: that card is refunded, and told of first',
+      async (_name, _expected, happens) => {
+        const id = await shared()
+        await holding(id, 6_000)
+        await chargedAfterWithdrawal(id, 2_000)
+        await holding(id, 'rest')
+        await happens(id)
+        await drive(id)
+        const charged = (await holdsOf(id)).filter((hold) => hold.state === 'captured')
+        expect(charged).toHaveLength(1)
+        // Every charged card, in full, and the provider took the refund.
+        expect(await refundRows(id)).toMatchObject([{ hold_id: charged[0]?.id, sent: true }])
+        expect(await told(id)).toEqual(toldEverywhere('charged'))
+      },
+    )
+
+    it('a card charged by hand after the alert: refunded as the others, and the alert says charged', async () => {
+      const id = await shared()
+      await holding(id, 6_000)
+      await holding(id, 'rest')
+      // The provider keeps one hold, so its card can still be charged on the provider's page.
+      engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+      await runActing(id, 'isolateLines:done', itemAdded)
+      expect(await told(id)).toEqual(toldEverywhere('not_charged'))
+      await drive(id, 1)
+      const kept = (await holdsOf(id)).find((hold) => hold.state !== 'released')
+      const holdId = kept?.id
+      engine.capture({
+        accountRef: own(),
+        paymentRef: providerRef(kept?.provider_payment_ref ?? ''),
+        amountMinor: Number(kept?.amount_minor),
+        idempotencyKey: `by-hand-${holdId}`,
+      })
+      await drive(id)
+      await refunds()
+      expect(await refundRows(id)).toMatchObject([{ hold_id: holdId, sent: true }])
+      expect(await alertKinds(id)).toEqual(['payment_check_failed'])
+      expect(await told(id)).toEqual(toldEverywhere('charged'))
     })
   })
 

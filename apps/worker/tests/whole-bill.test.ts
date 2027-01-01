@@ -79,6 +79,7 @@ import {
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import type { serviceConnectorFor } from '../src/service-connectors'
+import { checkFailedTold, toldEverywhere } from './check-failed-told'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -1965,6 +1966,12 @@ describe.skipIf(!hasDatabase)(
       })
 
       describe('the worker dies right after one card of two is charged', () => {
+        const told = checkFailedTold({
+          pool: () => pool,
+          query,
+          venue: () => ({ tenantId, venueId: demo.venueId }),
+          staff: () => staff().actor,
+        })
         /** One card charged, the other never asked for; the turn and the run are gone. */
         async function oneCharged(switches: Parameters<typeof reset>[0] = {}) {
           await several(switches)
@@ -2134,6 +2141,25 @@ describe.skipIf(!hasDatabase)(
             expect(await loggedSteps(id)).toEqual(await shownSteps(id))
           },
         )
+
+        it('one of three cards charged and the bill changed: both places say so, before and after the refund (#1516)', async () => {
+          await several()
+          const { id } = await shared([100, 200, 'rest'])
+          await killAfter(id, 'capture', 'done')
+          const already = charged()
+          const bill = sim.host.engine.state.bills.find((one) => one.id === billNow())
+          waiter().voidLine(bill?.id as string, bill?.rows[1]?.id as string)
+          await runs(id, 6)
+          expect((await holdsOf(id)).filter((hold) => hold.state === 'captured')).toHaveLength(1)
+          const refund = { amount_minor: String(already), origin: 'share_ended' }
+          expect(await refundsOf(id)).toMatchObject([refund])
+          expect(await told(id)).toEqual(toldEverywhere('charged'))
+          await sendRefunds()
+          await runs(id, 4)
+          expect(await stored(id)).toMatchObject({ state: 'released', reason: 'share_refunded' })
+          expect(await refundsOf(id)).toMatchObject([refund])
+          expect(await told(id)).toEqual(toldEverywhere('charged'))
+        })
 
         it('a waiter closed the bill meanwhile: nothing more is charged, and the charged card goes back', async () => {
           const { id } = await oneCharged()
