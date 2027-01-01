@@ -33,10 +33,11 @@ import {
   withTenant,
 } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
-import { and, asc, eq, gt, inArray, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, like, ne, or, type SQL, sql } from 'drizzle-orm'
 
 import type { AnyOf, Authority, Can } from '../access'
 import { parseAssetVariants } from '../asset-variants'
+import { type AttributeKey, isAttributeKey } from '../attributes'
 import {
   type Actor,
   type ChangeSetOp,
@@ -456,6 +457,8 @@ const textsAfter = (op: SlotWrite): LocalizedText =>
   (op.op === 'setField' ? op.value : {}) as LocalizedText
 
 const isText = (fieldKey: string): boolean =>
+  // A venue's attribute is a text, and is in no template every venue has.
+  isAttributeKey(fieldKey) ||
   FILLED_TYPES.some(
     (type) => findField(VENUE_MENU_TEMPLATE, type, fieldKey)?.type === 'localized_text',
   )
@@ -651,6 +654,11 @@ export interface EnrichmentUndoBatch {
   /** And how many sections. */
   readonly restoredSections: number
   readonly left: readonly EnrichmentLeft[]
+  /**
+   * With the last batch: the venue's attributes the upload wrote under that no item has a text under
+   * now. They stay in the venue's list (D220).
+   */
+  readonly emptied: readonly AttributeKey[]
   /** What to send as `from` for the next batch; null = the Undo has finished. */
   readonly next: number | null
 }
@@ -712,11 +720,40 @@ export async function undoEnrichmentRun(
           coalesce((${jobRuns.counters} ->> 'items_handled')::int, 0)))`,
       })
       .where(and(eq(jobRuns.id, undo.undoId), eq(jobRuns.status, 'running')))
-    if (finished) await closeRun(tx, undo.undoId, now)
-    return { ok: true } as const
+    if (!finished) return { ok: true, emptied: [] } as const
+    await closeRun(tx, undo.undoId, now)
+    return { ok: true, emptied: await emptiedAttributes(tx, input.runId, undo.itemIds) } as const
   })
   if (!closed.ok) return closed
-  return { ok: true, restored, restoredSections, left, next: finished ? null : handled }
+  const { emptied } = closed
+  return { ok: true, restored, restoredSections, left, emptied, next: finished ? null : handled }
+}
+
+/** The attributes a run wrote under that hold nothing now, on any item that is not deleted. */
+async function emptiedAttributes(
+  tx: WriteTx,
+  runId: string,
+  itemIds: readonly string[],
+): Promise<AttributeKey[]> {
+  const wrote = await tx
+    .selectDistinct({ key: events.fieldKey })
+    .from(events)
+    .where(
+      and(
+        inArray(events.nodeId, [...itemIds]),
+        eq(events.jobId, runId),
+        like(events.fieldKey, 'attr\\_%'),
+      ),
+    )
+  const keys = wrote.flatMap(({ key }) => (isAttributeKey(key) ? [key] : []))
+  if (keys.length === 0) return []
+  const holding = await tx
+    .selectDistinct({ key: fieldValues.fieldKey })
+    .from(fieldValues)
+    .innerJoin(nodes, eq(nodes.id, fieldValues.nodeId))
+    .where(and(inArray(fieldValues.fieldKey, keys), ne(nodes.status, 'archived')))
+  const held = new Set<string>(holding.map(({ key }) => key))
+  return keys.filter((key) => !held.has(key))
 }
 
 /** Notes on an Undo's run whether the item still holds a value its person may not change. */

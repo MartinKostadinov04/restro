@@ -5,12 +5,12 @@
 // Save goes on with the same run after a lost answer: it sends from the first row not answered, and
 // the server answers "saved" for what that run already wrote. An Undo that stopped goes on from the
 // last batch answered.
-import { tagNameKey } from '@restro/core'
+import { type AttributeKey, tagNameKey } from '@restro/core'
 
 import type { FillUndoBatch } from '@/server/fill/actions'
 import type { FillRowResult } from '@/server/fill/save'
 
-import { FILL_LIMITS } from './rows'
+import { attributesIn, FILL_LIMITS, type FillRow } from './rows'
 import type { FillWord } from './words'
 
 /** An action's body is 1 MB at most; a batch stays well under it. */
@@ -65,10 +65,22 @@ export interface SaveRun<T extends { readonly itemId: string }> {
   readonly runId: string | null
   /** What became of the first rows, in their order. */
   readonly answers: readonly FillRowResult[]
+  /** The attributes that were made for it, with their names. */
+  readonly made?: readonly FillMade[]
+}
+
+export interface FillMade {
+  readonly key: AttributeKey
+  readonly name: string
 }
 
 export interface SaveActions<T> {
-  readonly start: (itemIds: string[]) => Promise<{ ok: true; runId: string } | { ok: false }>
+  /** Opens the run; the rows come back with the keys of the attributes that were made for them. */
+  readonly start: (
+    rows: readonly T[],
+  ) => Promise<
+    { ok: true; runId: string; rows: readonly T[]; made: readonly FillMade[] } | { ok: false }
+  >
   readonly save: (
     runId: string,
     rows: T[],
@@ -91,10 +103,10 @@ export async function saveRun<T extends { readonly itemId: string }>(
   let run = from
   let { runId } = run
   if (runId === null) {
-    const started = await answered(() => actions.start(run.rows.map((row) => row.itemId)))
+    const started = await answered(() => actions.start(run.rows))
     if (started === null) return { end: 'stopped', run }
     runId = started.runId
-    run = { ...run, runId }
+    run = { ...run, runId, rows: started.rows, made: started.made }
     report(run)
   }
   const id = runId
@@ -118,6 +130,8 @@ export interface SaveSummary {
   readonly notAllowed: readonly string[]
   /** Words that name a tag archived after the preview, each once: the preview didn't show them. */
   readonly archivedTags: readonly string[]
+  /** The names of the attributes made for the upload under which nothing was written. */
+  readonly emptied: readonly string[]
   /** Our ids of the items left out, by why. */
   readonly changed: readonly string[]
   readonly gone: readonly string[]
@@ -128,7 +142,7 @@ export interface SaveSummary {
 }
 
 /** `isSection`: which of the rows are about a section; `shown`: the archived tags the person saw. */
-export function summaryOf<T extends { readonly itemId: string }>(
+export function summaryOf<T extends { readonly itemId: string; readonly cells?: FillRow }>(
   run: SaveRun<T>,
   isSection: (itemId: string) => boolean = () => false,
   shown: readonly FillWord[] = [],
@@ -140,6 +154,7 @@ export function summaryOf<T extends { readonly itemId: string }>(
   const notAllowed: string[] = []
   const archivedTags = new Map<string, string>()
   const seen = new Set(shown.map(({ key }) => key))
+  const used = new Set<AttributeKey>()
   let saved = 0
   let savedSections = 0
   run.answers.forEach((answer, at) => {
@@ -151,6 +166,7 @@ export function summaryOf<T extends { readonly itemId: string }>(
       if (!seen.has(key) && !archivedTags.has(key)) archivedTags.set(key, word)
     }
     if (answer.kind === 'saved') {
+      for (const key of attributesIn(run.rows[at]?.cells ?? {})) used.add(key)
       if (isSection(itemId)) savedSections += 1
       else saved += 1
     }
@@ -161,7 +177,8 @@ export function summaryOf<T extends { readonly itemId: string }>(
     else refused.push(itemId)
   })
   const closed = run.answers.some(isClosed)
-  const left = { notAllowed, archivedTags: [...archivedTags.values()] }
+  const emptied = (run.made ?? []).flatMap(({ key, name }) => (used.has(key) ? [] : [name]))
+  const left = { notAllowed, archivedTags: [...archivedTags.values()], emptied }
   return { saved, savedSections, ...left, changed, gone, notReady, refused, closed }
 }
 
@@ -175,6 +192,8 @@ export interface UndoState {
   readonly left: ReadonlyMap<string, string | undefined>
   /** Those of which something stays because this person may not change it. */
   readonly notAllowed: ReadonlyMap<string, string | undefined>
+  /** The names of the attributes that hold nothing now that it is done. */
+  readonly emptied: readonly string[]
 }
 
 type UndoAnswer = FillUndoBatch | { readonly ok: false; readonly error: string }
@@ -191,6 +210,7 @@ export async function undoRun(
     restoredSections: before?.restoredSections ?? 0,
     left: before?.left ?? new Map(),
     notAllowed: before?.notAllowed ?? new Map(),
+    emptied: before?.emptied ?? [],
     status: 'running',
   }
   report(state)
@@ -221,6 +241,7 @@ export async function undoRun(
       restoredSections: state.restoredSections + answer.restoredSections,
       left,
       notAllowed,
+      emptied: [...state.emptied, ...answer.emptied],
     }
     if (answer.next === null) return end('done')
     report(state)

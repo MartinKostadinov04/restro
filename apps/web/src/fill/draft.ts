@@ -4,12 +4,28 @@
 // Only what a person chose is stored. What Restro suggests is worked out again from it after every
 // choice (`rowViews`), so a choice never leaves a stale suggestion behind. One item takes one row
 // and one field one column, over the whole list: choosing something taken swaps the two.
-import { type Allergen, type FillListName, fillKindOf, fillsIn, type Locale } from '@restro/core'
+import {
+  type Allergen,
+  type AttributeKey,
+  type FillListName,
+  fillKindOf,
+  fillsIn,
+  isAttributeKey,
+  type Locale,
+  MAX_ATTRIBUTE_VALUE_LENGTH,
+} from '@restro/core'
 
 import type { FillAnswer } from '@/server/fill/plan'
 import { parsePercent, parsePortion, percentText, portionText } from '@/server/fill/portion'
 
-import { type FillColumnSuggestion, guessColumn, rowsOfTable, suggestColumns } from './columns'
+import {
+  type FillColumnSuggestion,
+  guessColumn,
+  holdsPrices,
+  isUnknown,
+  rowsOfTable,
+  suggestColumns,
+} from './columns'
 import type { FillTable } from './file'
 import { type FillCandidate, matchRow, rowsOnOneItem } from './match'
 import {
@@ -22,8 +38,8 @@ import {
 import { sameFile, suggestPictures } from './pictures'
 import type { FillRead } from './read'
 import {
-  FILL_KEYS,
   FILL_LIMITS,
+  type FillAttribute,
   type FillCell,
   type FillKey,
   type FillList,
@@ -47,6 +63,9 @@ export interface FillColumnState {
   readonly chosen: boolean
 }
 
+/** The columns a person may not fill in. */
+export type FillRefused = Pick<ReadonlySet<FillKey>, 'has'>
+
 /** A person's word on a row: an item, `null` = not used, `ask` = its item went to another row. */
 export type FillRowChoice = string | null
 
@@ -62,6 +81,10 @@ export interface FillPart {
   /** The same array for the life of the draft: the matching keeps its index with it. */
   readonly candidates: readonly FillCandidate[]
   readonly columns: readonly FillColumnState[]
+  /** What the cells of each column look like, where its heading says nothing Restro knows. */
+  readonly guesses: readonly (FillKey | undefined)[]
+  /** Whether each column says it holds prices. */
+  readonly prices: readonly boolean[]
   readonly choices: ReadonlyMap<number, FillRowChoice>
 }
 
@@ -76,7 +99,11 @@ export interface FillDraft extends FillPart {
   /** What this person may fill in at the venue (D220). */
   readonly may: MayFill
   /** The columns they may not fill in: shown, never used. */
-  readonly refused: ReadonlySet<FillKey>
+  readonly refused: FillRefused
+  /** The attributes the upload would make that only staff see. */
+  readonly staffOnly: ReadonlySet<AttributeKey>
+  /** What the person calls them, by the place of the column; none = as its heading. */
+  readonly attributeNames: ReadonlyMap<number, string>
   /**
    * What the person said the unknown words of allergens mean, by the words: an answer holds for
    * them in whichever column they stand. No allergens = the words are left out.
@@ -99,6 +126,12 @@ const textLanguage = (meaning: FillColumnSuggestion): Locale | undefined => {
   return kind?.key === 'description' || kind?.key === 'menu_name' ? locale : undefined
 }
 
+/** The attribute a column is of. */
+export function attributeOf(meaning: FillColumnSuggestion): AttributeKey | undefined {
+  const key = fillKindOf(meaning ?? '')?.kind.key
+  return isAttributeKey(key) ? key : undefined
+}
+
 const NO_TABLE: FillTable = { headings: [], rows: [] }
 
 function partOf(
@@ -106,18 +139,30 @@ function partOf(
   table: FillTable,
   candidates: readonly FillCandidate[],
   languages: readonly Locale[],
+  attributes: readonly FillAttribute[] = [],
 ): FillPart {
-  const meanings = suggestColumns(table.headings, languages, list, (at) =>
-    guessColumn(
-      table.rows.map((row) => row[at] ?? ''),
-      list,
-      candidates,
-    ),
+  const { headings, rows } = table
+  const cellsAt = (at: number) => rows.map((row) => row[at] ?? '')
+  const guesses = headings.map((heading, at) =>
+    isUnknown(heading) ? guessColumn(cellsAt(at), list, candidates) : undefined,
+  )
+  const prices = headings.map(
+    (heading, at) => guesses[at] === 'price' || holdsPrices(heading, cellsAt(at)),
+  )
+  const meanings = suggestColumns(
+    headings,
+    languages,
+    list,
+    (at) => guesses[at],
+    attributes,
+    (at) => prices[at] === true,
   )
   return {
     table,
     candidates,
     columns: meanings.map((meaning) => ({ meaning, chosen: false })),
+    guesses,
+    prices,
     choices: new Map(),
   }
 }
@@ -143,7 +188,7 @@ export function draftOf(
     sections: [],
     price: undefined,
   }))
-  const part = partOf('items', read.items ?? NO_TABLE, items, languages)
+  const part = partOf('items', read.items ?? NO_TABLE, items, languages, list.attributes)
   const described = part.columns
     .map((column) => textLanguage(column.meaning))
     .filter((language) => language !== undefined)
@@ -153,7 +198,9 @@ export function draftOf(
     sections: read.sections && partOf('sections', read.sections, sections, languages),
     list,
     may,
-    refused: new Set(FILL_KEYS.filter((key) => !may(key))),
+    refused: { has: (key) => !may(key) },
+    staffOnly: new Set(),
+    attributeNames: new Map(),
     answers: new Map(),
     options: { said: new Map(), left: new Set() },
     pictures: [],
@@ -171,7 +218,7 @@ export function draftOf(
  */
 export function filledRows(
   { table, columns }: Pick<FillPart, 'table' | 'columns'>,
-  refused: ReadonlySet<FillKey> = new Set(),
+  refused: FillRefused = new Set(),
 ) {
   const meanings = columns.map(({ meaning }) =>
     meaning !== null && meaning !== 'ask' && refused.has(meaning) ? null : meaning,
@@ -335,12 +382,15 @@ export function chooseColumn(
     meaning === null
       ? -1
       : part.columns.findIndex((column, one) => one !== at && column.meaning === meaning)
+  // A column takes an attribute's place only from another of an attribute: it may be one of prices.
+  const given =
+    attributeOf(before) !== undefined && attributeOf(meaning) === undefined ? null : before
   const columns = part.columns.map((column, one): FillColumnState => {
     if (one === at) return { meaning, chosen: true }
     if (one !== other) return column
-    return before === null || before === 'ask'
+    return given === null || given === 'ask'
       ? { meaning: 'ask', chosen: false }
-      : { meaning: before, chosen: true }
+      : { meaning: given, chosen: true }
   })
   const menuLanguage = textLanguage(meaning) ?? draft.menuLanguage
   return {
@@ -510,19 +560,21 @@ export interface FillSentRow {
 function cut(key: string, text: string): string {
   const { kind } = fillKindOf(key) ?? {}
   const max =
-    kind?.key === 'alt'
-      ? FILL_LIMITS.altLength
-      : kind?.cell === 'line'
-        ? FILL_LIMITS.nameLength
-        : kind?.cell === 'portion' || kind?.cell === 'number'
-          ? 100
-          : kind?.cell === 'picture'
-            ? 300
-            : kind?.cell === 'allergens' || kind?.cell === 'labels'
-              ? FILL_LIMITS.wordsLength
-              : kind?.cell === 'options' || key === 'options_now'
-                ? FILL_LIMITS.optionsLength
-                : FILL_LIMITS.descriptionLength
+    kind?.cell === 'attribute'
+      ? MAX_ATTRIBUTE_VALUE_LENGTH
+      : kind?.key === 'alt'
+        ? FILL_LIMITS.altLength
+        : kind?.cell === 'line'
+          ? FILL_LIMITS.nameLength
+          : kind?.cell === 'portion' || kind?.cell === 'number'
+            ? 100
+            : kind?.cell === 'picture'
+              ? 300
+              : kind?.cell === 'allergens' || kind?.cell === 'labels'
+                ? FILL_LIMITS.wordsLength
+                : kind?.cell === 'options' || key === 'options_now'
+                  ? FILL_LIMITS.optionsLength
+                  : FILL_LIMITS.descriptionLength
   const tidy = text.trim()
   return tidy.length > max ? `${tidy.slice(0, max)}…` : text
 }

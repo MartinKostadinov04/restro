@@ -8,6 +8,7 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority, seedCan } from '../access/seed-authority'
 
+import { newAttributeKey } from '../attributes'
 import type { ChangeSet, ClearField, FieldWrite } from '../change-set'
 import { type NodeId, newId } from '../ids'
 import { itemOptions } from '../item-options'
@@ -15,6 +16,7 @@ import { CHANGE_LOG_DAYS } from '../purge'
 import { untilWaitingBehind } from '../testing/lock-waits'
 import { prepareMenu, prepareTenant, prepareVenue } from '../testing/prepare-venue'
 import { apply } from './apply'
+import { findOrCreateAttribute } from './attributes'
 import {
   ENRICHMENT_UNDO_BATCH,
   type EnrichmentHeld,
@@ -1078,6 +1080,98 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
         ),
       ).toHaveLength(20)
     }, 60_000)
+  })
+
+  describe('a venue’s own attribute (#1448)', () => {
+    const attribute = async (name: string, at = scope) => {
+      const made = await findOrCreateAttribute(
+        app,
+        seedAuthority(tenant, 'edit', { venueId: at.venueId }),
+        { venueId: at.venueId, label: { bg_BG: name }, guestsSee: true },
+      )
+      if (!made.ok) throw new Error(made.reason)
+      return made.attribute.key
+    }
+    const undoFully = async (runId: string) => {
+      let batch = await undo(runId)
+      const emptied: string[] = []
+      for (;;) {
+        if (!batch.ok) throw new Error(batch.error)
+        emptied.push(...batch.emptied)
+        if (batch.next === null) return { emptied, left: batch.left }
+        batch = await undo(runId, { from: batch.next })
+      }
+    }
+
+    it('is written under the run, and one Undo takes the values back and names what is empty', async () => {
+      const [region, grape] = [await attribute('Регион'), await attribute('Сорт')]
+      const [one, two] = [await newItem(), await newItem()]
+      const byHand = { bg_BG: 'Мелник' }
+      await apply(
+        app,
+        tenant,
+        {
+          id: newId('cs'),
+          source: 'manual',
+          jobId: newId('jb'),
+          actor: 'user:us_somebody',
+          observedAt: new Date().toISOString(),
+          ops: [set(two, grape, byHand)],
+        } as ChangeSet,
+        seedAuthority(tenant, 'edit', { venueId: scope.venueId }),
+      )
+      const runId = await start([one, two])
+      const text = { bg_BG: 'Долината', en_US: 'The valley' }
+      expect(await write(runId, one, [set(one, region, text)])).toMatchObject({ kind: 'saved' })
+      expect(
+        await write(runId, two, [set(two, grape, { bg_BG: 'Мавруд' }, { expected: byHand })]),
+      ).toMatchObject({ kind: 'saved' })
+      expect((await stored(one, region))?.value).toEqual(text)
+
+      const undone = await undoFully(runId)
+      expect(undone).toEqual({ emptied: [region], left: [] })
+      expect(await stored(one, region)).toBeUndefined()
+      expect((await stored(two, grape))?.value).toEqual(byHand)
+      // The name stays.
+      const { rows } = await owner.query('select 1 from restro.attributes where key = any($1)', [
+        [region, grape],
+      ])
+      expect(rows).toHaveLength(2)
+    })
+
+    it('Undo keeps a text somebody changed since, language by language, and then it is not empty', async () => {
+      const region = await attribute('Произход')
+      const item = await newItem()
+      const runId = await start([item])
+      await write(runId, item, [set(item, region, { bg_BG: 'Наш', en_US: 'Ours' })])
+      await apply(
+        app,
+        tenant,
+        {
+          id: newId('cs'),
+          source: 'manual',
+          jobId: newId('jb'),
+          actor: 'user:us_somebody',
+          observedAt: new Date().toISOString(),
+          ops: [set(item, region, { bg_BG: 'Наш', en_US: 'Theirs' })],
+        } as ChangeSet,
+        seedAuthority(tenant, 'edit', { venueId: scope.venueId }),
+      )
+      const { emptied, left: kept } = await undoFully(runId)
+      expect(emptied).toEqual([])
+      expect(kept).toEqual([{ itemId: item, fieldKey: region, reason: 'changed_since' }])
+      expect((await stored(item, region))?.value).toMatchObject({ en_US: 'Theirs' })
+    })
+
+    it('one of another venue, or of none, is refused', async () => {
+      const item = await newItem()
+      const runId = await start([item])
+      const second = await attribute('Втори обект', secondVenue)
+      for (const key of [second, newAttributeKey()]) {
+        expect(await write(runId, item, [set(item, key, { bg_BG: 'А' })])).toEqual(left('refused'))
+        expect(await stored(item, key)).toBeUndefined()
+      }
+    })
   })
 
   it('a run holds ids and counts only, whatever was written under it (D190)', async () => {

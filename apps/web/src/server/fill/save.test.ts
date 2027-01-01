@@ -3,14 +3,19 @@
 // races are core's (`packages/core/src/apply/enrichment-runs.test.ts`). All made up (D190).
 
 import { type ChangeSet, filledFields, newId } from '@restro/core'
-import { apply, findOrCreateTags, undoEnrichmentRun } from '@restro/core/apply'
+import {
+  apply,
+  findOrCreateAttribute,
+  findOrCreateTags,
+  undoEnrichmentRun,
+} from '@restro/core/apply'
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { FILL_LIMITS, type FillRow } from '@/fill/rows'
+import { FILL_LIMITS, type FillAttribute, type FillRow } from '@/fill/rows'
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
 import { type FillSaveRow, saveFillRows, startFillRun } from './save'
 import { type FillMenu, type FillScope, type MayFill, previewRows, readFillMenu } from './service'
@@ -113,11 +118,13 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
   })
   const makeTags = (names: readonly string[]) =>
     findOrCreateTags(app, seedAuthority(tenant), { venueId: scope.venueId, names })
+  const makeAttribute = (attribute: Pick<FillAttribute, 'label' | 'guestsSee'>) =>
+    findOrCreateAttribute(app, seedAuthority(tenant), { venueId: scope.venueId, ...attribute })
   const start = async (itemIds: readonly string[]) => {
     const run = await startFillRun(
       scope,
       await menuOf(),
-      { itemIds, actor },
+      { itemIds, actor, attributes: [], may, makeAttribute },
       seedAuthority(tenant, 'fill', { venueId: scope.venueId }),
     )
     if (!run.ok) throw new Error(run.error)
@@ -307,7 +314,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       await startFillRun(
         scope,
         await menuOf(),
-        { itemIds: [there], actor },
+        { itemIds: [there], actor, attributes: [], may, makeAttribute },
         seedAuthority(tenant, 'fill', { venueId: scope.venueId }),
       ),
     ).toMatchObject({ ok: false })

@@ -47,13 +47,14 @@ const item = (
   layers: Readonly<Record<string, LayerView>> = {},
   linkedToTill = true,
   nodeType: FillNodeType = 'item',
-): FillItem => ({ nodeType, linkedToTill, layers })
+): FillItem => ({ nodeType, linkedToTill, layers, price: null })
 const OPTIONS: FillOptions = {
   languages: ['bg_BG', 'en_US'],
   replace: false,
   asset: null,
   tags: [],
   settled: [],
+  attributes: [],
   may: () => true,
 }
 const plan = (on: FillItem, row: FillRow, options: Partial<FillOptions> = {}) =>
@@ -522,6 +523,7 @@ describe('whatever the item and the row hold', () => {
     .map(({ linkedToTill, ...layers }) => ({
       nodeType: 'item' as const,
       linkedToTill,
+      price: null,
       layers: Object.fromEntries(
         Object.entries(layers).map(([key, view]) => [
           key,
@@ -557,6 +559,7 @@ describe('whatever the item and the row hold', () => {
       asset: fc.constantFrom(null, 'pending' as const, ASSET, OTHER_ASSET),
       tags: fc.constant(OPTIONS.tags),
       settled: fc.constant(OPTIONS.settled),
+      attributes: fc.constant(OPTIONS.attributes),
       may: fc.constant(OPTIONS.may),
     })
   const definitionOf = (key: string): FieldDefinition => {

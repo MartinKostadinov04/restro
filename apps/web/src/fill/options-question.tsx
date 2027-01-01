@@ -76,7 +76,9 @@ function Question({
           {fieldName(optionsCell(language))}
         </p>
         <p className="text-sm text-muted-foreground">
-          {t('optionsDiffer', { source, options: options.length, names: inFile })}
+          {inFile === options.length
+            ? t('optionsOrder')
+            : t('optionsDiffer', { source, options: options.length, names: inFile })}
         </p>
       </div>
       {groups.map((group) => (

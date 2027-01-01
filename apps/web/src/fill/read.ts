@@ -4,7 +4,7 @@ import type { FillListName } from '@restro/core'
 import type { z } from 'zod'
 
 import { listOf } from './columns'
-import { FILL_COLUMNS, type FillTable, JsonList } from './file'
+import { type FillTable, isAttributeHeading, JsonList, OWN_KEY } from './file'
 import { FILL_LIMITS } from './rows'
 
 export type FillRefusal =
@@ -76,11 +76,13 @@ function readJson(text: string): FillRead {
   }
   const list = JsonList.safeParse(json)
   if (!list.success) return refused('unreadable')
+  const named = list.data.attributes
   const tableIn = (rows: z.output<typeof JsonList>['items'] = []) => {
-    // One over the limit is enough to refuse it, and "" is no heading.
+    // "" is no heading.
     const all = new Set(rows.flatMap((row) => Object.keys(row)).filter((key) => key.trim() !== ''))
-    const keys = [...all].slice(0, FILL_LIMITS.columns + 1)
-    return tableOf([keys, ...rows.map((row) => keys.map((key) => String(row[key] ?? '')))])
+    const keys = upToLimit([...all], (key) => key)
+    const table = tableOf([keys, ...rows.map((row) => keys.map((key) => String(row[key] ?? '')))])
+    return table && named ? { ...table, named } : table
   }
   return within({ items: tableIn(list.data.items), sections: tableIn(list.data.sections) })
 }
@@ -118,16 +120,14 @@ function parseCsv(text: string, delimiter: string): Parsed {
 }
 
 const DELIMITERS = [';', '\t', ',']
-const OWN_DELIMITER = new RegExp(
-  `\\[(?:${FILL_COLUMNS.join('|').replaceAll('.', '\\.')})\\]"?([;,\\t])`,
-)
+const OWN_DELIMITER = new RegExp(`${OWN_KEY}"?(?<delimiter>[;,\\t])`)
 
 /**
  * A list Restro wrote shows its delimiter after its first key, however Excel saved it again. In
  * any other, it is the one that gives the most of the lines one and the same number of cells.
  */
 function delimiterOf(text: string): string {
-  const own = OWN_DELIMITER.exec(text)?.[1]
+  const own = OWN_DELIMITER.exec(text)?.groups?.delimiter
   if (own !== undefined) return own
   let best = { delimiter: ';', share: 0, cells: 0 }
   for (const delimiter of DELIMITERS) {
@@ -152,6 +152,20 @@ function csvGrid(text: string): string[][] | null {
   return open ? null : records
 }
 
+/** Those of the venue's attributes are not counted: a venue has as many as it made (#1448). */
+const counted = (headings: readonly string[]) =>
+  headings.filter((heading) => !isAttributeHeading(heading)).length
+
+/** The columns up to one over the limit, which is enough to refuse them. */
+function upToLimit<T>(columns: readonly T[], headingOf: (column: T) => string): T[] {
+  let room = FILL_LIMITS.columns + 1
+  return columns.filter((column) => {
+    if (isAttributeHeading(headingOf(column))) return true
+    room -= 1
+    return room >= 0
+  })
+}
+
 /**
  * The headings are the first row with text in two cells or more; in a list of one column, the
  * first row with text. A column with no heading and no text is not one. Of a list with too many
@@ -170,7 +184,10 @@ function tableOf(grid: readonly (readonly string[])[]): FillTable | undefined {
       if (cell.trim() !== '') withText.add(column)
     })
   }
-  const columns = [...withText].sort((a, b) => a - b).slice(0, FILL_LIMITS.columns + 1)
+  const columns = upToLimit(
+    [...withText].sort((a, b) => a - b),
+    (column) => headings[column] ?? '',
+  )
   const cut = (row: readonly string[]) => columns.map((column) => row[column] ?? '')
   return { headings: cut(headings), rows: rows.map(cut) }
 }
@@ -193,7 +210,7 @@ function listsOf(grids: readonly (readonly (readonly string[])[])[]): FillRead {
 function within(tables: { [list in FillListName]?: FillTable | undefined }): FillRead {
   const found = Object.entries(tables).filter(([, table]) => table !== undefined)
   if (found.length === 0) return refused('no_headings')
-  if (found.some(([, table]) => (table?.headings.length ?? 0) > FILL_LIMITS.columns)) {
+  if (found.some(([, table]) => counted(table?.headings ?? []) > FILL_LIMITS.columns)) {
     return refused('too_many_columns')
   }
   const rows = found.reduce((sum, [, table]) => sum + (table?.rows.length ?? 0), 0)

@@ -242,10 +242,25 @@ describe('a venue’s own attribute (#1447)', () => {
     expect(itemFieldKeys(key, MAIN, 'en_US')).toEqual(['menu.item_translate'])
   })
 
-  it('is left out of a copy, and no file fills it yet', () => {
-    for (const purpose of ['copy', 'fill', 'fill_undo'] as const) {
-      expect(needsOf(purpose, field('item', key, { isNew: purpose === 'copy' }), MAIN)).toBeNull()
+  it('is left out of a copy', () => {
+    expect(needsOf('copy', field('item', key, { isNew: true }), MAIN)).toBeNull()
+  })
+
+  it('a file fills it on an item alone, with what the same text asks by hand (#1448)', () => {
+    for (const purpose of ['fill', 'fill_undo'] as const) {
+      const needs = needsOf(purpose, field('item', key, { after: { bg_BG: 'Мелник' } }), MAIN)
+      expect(needs).toEqual(['menu.fill_from_file', 'menu.item_text'])
+      const english = needsOf(purpose, field('item', key, { after: { en_US: 'Melnik' } }), MAIN)
+      expect(english).toEqual(['menu.fill_from_file', 'menu.item_translate'])
+      expect(needsOf(purpose, field('section', key), MAIN)).toBeNull()
     }
+    const column = (locale: 'bg_BG' | 'en_US') => fillColumnNeeds(`${key}.${locale}`, MAIN)
+    expect(column('bg_BG')).toEqual([
+      { field: key, needs: ['menu.fill_from_file', 'menu.item_text'] },
+    ])
+    expect(column('en_US')).toEqual([
+      { field: key, needs: ['menu.fill_from_file', 'menu.item_translate'] },
+    ])
   })
 })
 

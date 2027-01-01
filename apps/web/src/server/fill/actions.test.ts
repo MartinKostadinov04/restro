@@ -166,6 +166,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
       restored: 1,
       restoredSections: 0,
       left: [],
+      emptied: [],
       next: null,
     })
     expect(await undoFillRunAction(run)).toEqual({ ok: false, error: 'already_undone' })
@@ -313,6 +314,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
       restored: 0,
       restoredSections: 0,
       left: [{ itemId: item, fieldKey: 'portion', reason: 'changed_since', name: 'FILL item' }],
+      emptied: [],
       next: null,
     })
   }, 30_000)

@@ -42,7 +42,7 @@ describe('Save', () => {
   it('goes on with the same run after an answer is lost', async () => {
     let calls = 0
     const actions: SaveActions<Row> = {
-      start: vi.fn(async () => ({ ok: true as const, runId: 'jb_1' })),
+      start: vi.fn(async (all) => ({ ok: true as const, runId: 'jb_1', rows: all, made: [] })),
       save: vi.fn(async (_runId, batch) => {
         calls += 1
         if (calls === 2) throw new Error('offline')
@@ -89,6 +89,7 @@ describe('Save', () => {
     const shown = [{ key: 'old', words: 'OLD', items: 1 }]
     expect(summaryOf(run, (itemId) => itemId === 'nd_5', shown)).toEqual({
       archivedTags: ['Gone'],
+      emptied: [],
       saved: 1,
       savedSections: 1,
       notAllowed: ['nd_0', 'nd_1'],
@@ -105,7 +106,14 @@ describe('Undo', () => {
   it('goes on from the last batch answered when pressed again', async () => {
     const send = vi
       .fn()
-      .mockResolvedValueOnce({ ok: true, restored: 25, restoredSections: 0, left: [], next: 25 })
+      .mockResolvedValueOnce({
+        ok: true,
+        restored: 25,
+        restoredSections: 0,
+        left: [],
+        emptied: [],
+        next: 25,
+      })
       .mockRejectedValueOnce(new Error('offline'))
     const stopped = await undoRun(undefined, send, () => undefined)
     expect(stopped).toMatchObject({ status: 'failed', handled: 25, restored: 25 })
@@ -118,6 +126,7 @@ describe('Undo', () => {
         { itemId: 'nd_9', fieldKey: 'portion', reason: 'changed_since', name: 'Soup' },
         { itemId: 'nd_8', fieldKey: 'name', reason: 'not_allowed', name: 'Cake' },
       ],
+      emptied: [],
       next: null,
     })
     const done = await undoRun(stopped, send, () => undefined)

@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type Authority, PERMISSION_LIST_VERSION, type PermissionKey } from '../../access'
 import { seedAuthority, seedCan } from '../../access/seed-authority'
 import { apply } from '../../apply/apply'
+import { findOrCreateAttribute } from '../../apply/attributes'
 import {
   ENRICHMENT_UNDO_BATCH,
   listEnrichmentRuns,
@@ -512,6 +513,29 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
       expect(await filling(namer, both, item)).toMatchObject({
         outcome: { changes: [{ nodeId: option, newValue: { bg_BG: 'Малка', en_US: 'Small' } }] },
       })
+    })
+
+    it('a venue’s own attribute asks what it asks by hand, language by language (#1448)', async () => {
+      const made = await findOrCreateAttribute(
+        world.app,
+        seedAuthority(world.tenantId, 'edit', { venueId: here }),
+        { venueId: here, label: { bg_BG: 'Регион' }, guestsSee: true },
+      )
+      if (!made.ok) throw new Error(made.reason)
+      const { key } = made.attribute
+      const text = { bg_BG: 'Мелник', en_US: 'Melnik' }
+      // Making attributes is no right to write a text under one.
+      const maker = await person({ [here]: ['menu.fill_from_file', 'menu.attributes_edit'] })
+      expect(await filling(maker, [set(mine, key, text)])).toMatchObject({
+        outcome: { kind: 'left_out' },
+      })
+      expect(await held(mine, key)).toBeUndefined()
+      const translator = await person({ [here]: ['menu.fill_from_file', 'menu.item_translate'] })
+      await filling(translator, [set(mine, key, text)])
+      expect(await held(mine, key)).toEqual({ en_US: 'Melnik' })
+      const writer = await person({ [here]: ['menu.fill_from_file', 'menu.item_text'] })
+      await filling(writer, [{ ...set(mine, key, text), expected: { en_US: 'Melnik' } }])
+      expect(await held(mine, key)).toEqual(text)
     })
 
     it('a picture asks for pictures, though a fill may upload one', async () => {

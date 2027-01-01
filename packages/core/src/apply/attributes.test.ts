@@ -286,6 +286,19 @@ describe.skipIf(!hasDatabase)('attributes against Postgres (as the restro_app ro
       expect(await list()).toHaveLength(4)
     })
 
+    it('refuses a name that says it is a price, in any of its languages (D220)', async () => {
+      const asked = (label: LocalizedText) =>
+        findOrCreateAttribute(app, edit(), { venueId: venue, label, guestsSee: false })
+      for (const label of [
+        { bg_BG: 'Ед. цена' },
+        { bg_BG: 'Бутилка', en_US: 'Price EUR' },
+        { bg_BG: 'Чаша €' },
+      ]) {
+        expect(await asked(label)).toMatchObject({ ok: false, error: 'price_name' })
+      }
+      expect(await list()).toHaveLength(4)
+    })
+
     it('says "the menus changed" once for a change, and not for one that changes nothing', async () => {
       const traced: unknown[] = []
       const trace = async (_tx: unknown, change: unknown) => void traced.push(change)

@@ -89,6 +89,7 @@ describe('a list written and read back', () => {
           items: rows.map((row) => item(row)),
           sections: [],
           tags: [],
+          attributes: [],
         }
         const expected = rows.map(
           (cells): FillRow => ({ ...cells, section: cells.section ?? WORDS.unsorted }),
@@ -105,6 +106,7 @@ describe('a list written and read back', () => {
     items: [item({ name: '=1+1', 'description.bg_BG': '\'-не; "да"\r\nред', picture_now: true })],
     sections: [{ code: 'nd_s', section: 'Напитки', 'section_name.en_US': 'Drinks', names: [] }],
     tags: [],
+    attributes: [],
   }
 
   it('writes the CSV as the spec says, and guards what Excel would run', () => {

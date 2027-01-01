@@ -6,7 +6,13 @@
 // preview of what the rows would do, and to write them, always in batches (`./run`). Pictures go
 // up while the person is choosing (`./use-pictures`), and Save waits for those of the ticked items
 // (`./wait`) before it opens the run.
-import { type FillListName, serviceDate, type VenueKey } from '@restro/core'
+import {
+  type AttributeKey,
+  type FillListName,
+  newAttributeKey,
+  serviceDate,
+  type VenueKey,
+} from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -14,6 +20,7 @@ import { toast } from 'sonner'
 import { UnsavedBadge } from '@/components/admin/unsaved-badge'
 import { Button } from '@/components/ui/button'
 import type { UploadFailure } from '@/composer/item-sheet-support'
+import { pickLocalized } from '@/fields/localized'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import {
   type FillRunView,
@@ -31,6 +38,7 @@ import type { FillRowPreview } from '@/server/fill/service'
 import { ChooseStep, type FillCheck, type FillEntry, isListed } from './choose-step'
 import { optionsNowOf } from './columns'
 import {
+  attributeOf,
   changesOf,
   chooseColumn,
   choosePicture,
@@ -65,12 +73,24 @@ import { useFieldName } from './field-name'
 import { fillFileName } from './file'
 import { FilesStep, type FillFileError } from './files-step'
 import { MatchStep } from './match-step'
+import {
+  type AttributeProblems,
+  attributeProblems,
+  chooseNew,
+  keyed,
+  type NewAttribute,
+  nameColumn,
+  newAttributes,
+  offersIn,
+  showTo,
+  withoutBlocked,
+} from './new-attributes'
 import { type FillOptionsItem, optionsIn } from './options'
 import { PictureWait } from './picture-wait'
 import { isPicture, sameFile, takePictures } from './pictures'
 import { type FillRead, readFillList } from './read'
 import { Result } from './result'
-import { FILL_LIMITS, type FillCell, type FillList } from './rows'
+import { attributesIn, FILL_LIMITS, type FillCell, type FillList } from './rows'
 import { previewAll, type SaveRun, saveRun, summaryOf, type UndoState, undoRun } from './run'
 import { PAGE_DEPS, usePictures } from './use-pictures'
 import { type FillToSave, picturesNow, readyRows, waitForPictures } from './wait'
@@ -126,11 +146,17 @@ type Notes = Pick<ReturnType<typeof takePictures>, 'refused' | 'tooMany'>
 
 /** The tables of a file. */
 type Tables = Parameters<typeof draftOf>[1]
-const NO_LIST: Pick<FillList, 'tags' | 'items' | 'languages'> = {
+const NO_LIST: Pick<FillList, 'tags' | 'items' | 'languages' | 'attributes'> = {
   tags: [],
   items: [],
   languages: [],
+  attributes: [],
 }
+/** And so without what the upload would make. */
+const NO_ATTRIBUTES: Omit<AttributeProblems, 'of'> & {
+  readonly made: readonly NewAttribute[]
+  readonly problems: AttributeProblems['of']
+} = { made: [], problems: new Map(), blocked: new Set() }
 const NO_NOTES: Notes = { refused: [], tooMany: false }
 
 const NONE: Pick<
@@ -139,6 +165,8 @@ const NONE: Pick<
   | 'columns'
   | 'candidates'
   | 'choices'
+  | 'guesses'
+  | 'prices'
   | 'sections'
   | 'may'
   | 'refused'
@@ -151,6 +179,8 @@ const NONE: Pick<
   columns: [],
   candidates: [],
   choices: new Map(),
+  guesses: [],
+  prices: [],
   sections: undefined,
   may: () => false,
   refused: new Set(),
@@ -167,7 +197,6 @@ export function FillPage(props: FillPageProps) {
   const tComposer = useTranslations('composer')
   const tUpload = useTranslations('itemSheet.media.errors')
   const tOwner = useTranslations('ownerSettings')
-  const fieldName = useFieldName()
   const { queue, states, reset: dropUploads } = usePictures(venueId)
 
   const [draft, setDraft] = useState<FillDraft | null>(null)
@@ -211,7 +240,7 @@ export function FillPage(props: FillPageProps) {
   )
 
   const { table, columns, candidates, choices, pictures: files, pictureChoices } = draft ?? NONE
-  const { sections, refused, answers, options: named, may } = draft ?? NONE
+  const { sections, refused, answers, options: named, may, guesses, prices } = draft ?? NONE
   const list = draft?.list ?? NO_LIST
   const { tags } = list
   const filled = useMemo(() => filledRows({ table, columns }, refused), [table, columns, refused])
@@ -228,14 +257,29 @@ export function FillPage(props: FillPageProps) {
           ),
     [sections, refused],
   )
+  const offers = useMemo(
+    () => offersIn('items', { table, guesses, prices }, list, views),
+    [table, guesses, prices, list, views],
+  )
+  const attributes = useMemo(() => {
+    if (draft === null) return NO_ATTRIBUTES
+    const { of: problems, blocked } = attributeProblems(draft, offers)
+    return { made: newAttributes(draft), problems, blocked }
+  }, [draft, offers])
+  const { made, problems } = attributes
+  // By what is in it, so that the rows are not worked out again for each letter of a name.
+  const waits = [...attributes.blocked].join()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `waits` is what `attributes.blocked` holds
+  const used = useMemo(() => withoutBlocked(views, attributes.blocked), [views, waits])
+  const fieldName = useFieldName([...list.attributes, ...made], list.languages[0])
   // Pictures the person may not change are neither matched nor sent.
   const pictured = useMemo(
     () => (refused.has('picture') ? [] : pictureViews(files, candidates, views, pictureChoices)),
     [files, candidates, views, pictureChoices, refused],
   )
   const unanswered = useMemo(
-    () => [...sentRows(views, pictured, optionsNowOf(table)), ...sentRows(sectionViews)],
-    [views, pictured, table, sectionViews],
+    () => [...sentRows(used, pictured, optionsNowOf(table)), ...sentRows(sectionViews)],
+    [used, pictured, table, sectionViews],
   )
   // Only the words of the rows that are sent: one that is not used asks nothing.
   const words = useMemo(() => wordsIn(unanswered, tags, may), [unanswered, tags, may])
@@ -299,14 +343,43 @@ export function FillPage(props: FillPageProps) {
   useEffect(() => {
     if (wanted === null) return undefined
     let stale = false
+    let taken = false
     setChecked(null)
-    previewAll(wanted, (batch) => previewFillAction({ ...scope, rows: batch })).then((answers) => {
-      if (!stale) setChecked({ rows: wanted, answers })
+    const asked = { attributes: wantedBy(wanted) }
+    previewAll(wanted, async (batch) => {
+      const answer = await previewFillAction({ ...scope, ...asked, rows: batch })
+      taken ||= !answer.ok && answer.error === 'name_taken'
+      return answer
+    }).then(async (answers) => {
+      if (stale || (taken && (await showTaken()))) return
+      setChecked({ rows: wanted, answers })
     })
     return () => {
       stale = true
     }
   }, [wanted, attempt, scope])
+
+  /** The attributes to be made for these rows, as the server is asked for them. */
+  function wantedBy(rows: readonly Pick<FillSentRow, 'cells'>[]) {
+    const named = new Set(rows.flatMap(({ cells }) => attributesIn(cells)))
+    return made.flatMap(({ key, label, guestsSee }) =>
+      named.has(key) ? [{ key, label, guestsSee }] : [],
+    )
+  }
+
+  /**
+   * Somebody made an attribute by a name of this upload in the meantime: the page goes back to where
+   * it is called something, and says so there. False = the venue's attributes could not be read.
+   */
+  async function showTaken(): Promise<boolean> {
+    const answer = await loadFillListAction(scope).catch(() => null)
+    if (!answer?.ok) return false
+    const { attributes } = answer.list
+    setDraft((before) => before && { ...before, list: { ...before.list, attributes } })
+    setSaving(null)
+    go('match')
+    return true
+  }
 
   const refreshRuns = useCallback(async () => {
     try {
@@ -434,7 +507,10 @@ export function FillPage(props: FillPageProps) {
           key === 'picture_now' ||
           key === 'options_now'
             ? t(`file.${key}`)
-            : fieldName(key),
+            : fieldName(key, false, 'items', {
+                attributes: list.attributes,
+                main: list.languages[0] ?? 'bg_BG',
+              }),
         ]),
       )
       const words = {
@@ -471,18 +547,42 @@ export function FillPage(props: FillPageProps) {
     if (sending.current) return
     sending.current = true
     setSaving({ run, status: 'saving' })
+    let taken = false
     const result = await saveRun(
       run,
       {
-        start: (itemIds) => startFillRunAction({ ...scope, itemIds }),
+        start: async (rows) => {
+          const attributes = wantedBy(rows)
+          const itemIds = rows.map(({ itemId }) => itemId)
+          const answer = await startFillRunAction({ ...scope, itemIds, attributes })
+          if (!answer.ok) {
+            taken = answer.error === 'name_taken'
+            return answer
+          }
+          const own = new Map(answer.attributes.map((one) => [one.asked, one.key]))
+          return {
+            ok: true,
+            runId: answer.runId,
+            rows: rows.map((row) => keyed(row, (key) => own.get(key) ?? key)),
+            made: answer.attributes.flatMap(({ asked, key, made }) =>
+              made ? [{ key, name: nameOfAttribute(asked) }] : [],
+            ),
+          }
+        },
         save: (runId, rows) => saveFillRowsAction({ ...scope, runId, rows }),
         finish: (runId) => finishFillRunAction({ ...scope, runId }),
       },
       (next) => setSaving({ run: next, status: 'saving' }),
     )
-    setSaving({ run: result.run, status: result.end === 'finished' ? 'done' : 'stopped' })
     sending.current = false
+    if (taken && (await showTaken())) return
+    setSaving({ run: result.run, status: result.end === 'finished' ? 'done' : 'stopped' })
     refreshRuns()
+  }
+
+  function nameOfAttribute(key: AttributeKey): string {
+    const label = made.find((one) => one.key === key)?.label ?? {}
+    return pickLocalized(label, list.languages[0] ?? 'bg_BG') ?? ''
   }
 
   async function undo(runId: string) {
@@ -627,7 +727,12 @@ export function FillPage(props: FillPageProps) {
       const key = pictureOf.get(row.itemId)
       const changes = changesOf(entry.cells).some((change) => change.cell === 'picture')
       const picture = key === undefined ? undefined : { key, changes }
-      return [{ row: { ...row, loaded, ...(options ? { options } : {}) }, picture }]
+      // A new attribute is made for a text it gets, not for one that can't be used.
+      const gets = new Set(changesOf(entry.cells).map(({ cell }) => attributeOf(cell)))
+      const kept = keyed({ ...row, loaded }, (one) =>
+        made.some((other) => other.key === one) && !gets.has(one) ? null : one,
+      )
+      return [{ row: { ...kept, ...(options ? { options } : {}) }, picture }]
     })
     if (chosen.length === 0) return
     if (chosen.some(({ picture }) => picture?.changes)) wait(chosen)
@@ -665,6 +770,7 @@ export function FillPage(props: FillPageProps) {
   const toChoose =
     columns.filter((column) => column.meaning === 'ask').length +
     (sections?.columns.filter((column) => column.meaning === 'ask').length ?? 0) +
+    problems.size +
     pictured.filter(rowWaits).length +
     views.filter(rowWaits).length +
     sectionViews.filter(rowWaits).length
@@ -780,6 +886,13 @@ export function FillPage(props: FillPageProps) {
                   source={props.source}
                   pictures={pictured}
                   uploads={states}
+                  offers={offers}
+                  problems={problems}
+                  made={made}
+                  fieldName={fieldName}
+                  onNew={(at) => chosen(chooseNew(draft, at, newAttributeKey()))}
+                  onName={(at, name) => setDraft(nameColumn(draft, at, name))}
+                  onSees={({ key }, guestsSee) => setDraft(showTo(draft, key, guestsSee))}
                   onColumn={(list, at, meaning) => chosen(chooseColumn(draft, at, meaning, list))}
                   onPicture={(index, itemId) =>
                     chosen(choosePicture(draft, pictured, index, itemId))
@@ -806,6 +919,7 @@ export function FillPage(props: FillPageProps) {
                   <ChooseStep
                     check={check}
                     entries={entries}
+                    fieldName={fieldName}
                     pictures={pictured.length > 0}
                     unchanged={unchanged}
                     gone={gone}

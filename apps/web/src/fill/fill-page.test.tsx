@@ -13,7 +13,13 @@ import { renderWithIntl } from '@/test-utils'
 import { text, workbook } from './excel-test-data'
 import { FillPage, type FillPageProps } from './fill-page'
 import { readFillList } from './read'
-import { FILL_LIMITS, type FillList, type FillListItem, type FillRow } from './rows'
+import {
+  FILL_LIMITS,
+  type FillAttribute,
+  type FillList,
+  type FillListItem,
+  type FillRow,
+} from './rows'
 
 const actions = vi.hoisted(() => ({
   loadFillListAction: vi.fn(),
@@ -37,8 +43,8 @@ vi.mock('./read', async (original) => {
 const drawn = vi.hoisted((): string[] => [])
 vi.mock('./field-name', async (original) => {
   const real = await original<typeof import('./field-name')>()
-  const useFieldName: typeof real.useFieldName = () => {
-    const name = real.useFieldName()
+  const useFieldName: typeof real.useFieldName = (...of) => {
+    const name = real.useFieldName(...of)
     return (key, ...rest) => {
       if (key.startsWith('options.')) drawn.push(key)
       return name(key, ...rest)
@@ -75,7 +81,11 @@ const list = (items = [LEMONADE, SOUP, CAKE]): FillList => ({
     { code: 'nd_kitchen', section: 'Kitchen', names: ['Kitchen'] },
   ],
   tags: [],
+  attributes: [],
 })
+
+/** The keys attributes get when they are made. */
+const MADE = ['a', 'b'].map((one) => `attr_${one.repeat(24)}` as const)
 
 /** Everything a file can fill in. */
 const HELD = PERMISSION_KEYS.filter((key) => key.startsWith('menu.'))
@@ -149,7 +159,15 @@ beforeEach(() => {
   current = list()
   actions.loadFillListAction.mockImplementation(async () => ({ ok: true, list: current }))
   actions.previewFillAction.mockImplementation((input) => previewOf(current)(input))
-  actions.startFillRunAction.mockResolvedValue({ ok: true, runId: 'jb_1' })
+  actions.startFillRunAction.mockImplementation(async ({ attributes = [] }) => ({
+    ok: true,
+    runId: 'jb_1',
+    attributes: (attributes as FillAttribute[]).map(({ key }, at) => ({
+      asked: key,
+      key: MADE[at],
+      made: true,
+    })),
+  }))
   actions.saveFillRowsAction.mockImplementation(saved)
   actions.finishFillRunAction.mockResolvedValue({ ok: true })
   actions.listFillRunsAction.mockResolvedValue({ ok: true, runs: [] })
@@ -158,6 +176,7 @@ beforeEach(() => {
     restored: 1,
     restoredSections: 0,
     left: [],
+    emptied: [],
     next: null,
   })
   store = new Map()
@@ -517,6 +536,7 @@ describe('step 3', () => {
       restored: 0,
       restoredSections: 0,
       left: [{ itemId: 'nd_cake', fieldKey: 'portion', reason: 'changed_since', name: 'Cake' }],
+      emptied: [],
       next: null,
     })
     const user = await open(described)
@@ -632,9 +652,23 @@ describe('earlier uploads', () => {
   it('goes on with an Undo that stopped halfway', async () => {
     actions.listFillRunsAction.mockResolvedValue({ ok: true, runs: [run('jb_1')] })
     actions.undoFillRunAction
-      .mockResolvedValueOnce({ ok: true, restored: 25, restoredSections: 0, left: [], next: 25 })
+      .mockResolvedValueOnce({
+        ok: true,
+        restored: 25,
+        restoredSections: 0,
+        left: [],
+        emptied: [],
+        next: 25,
+      })
       .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce({ ok: true, restored: 5, restoredSections: 0, left: [], next: null })
+      .mockResolvedValueOnce({
+        ok: true,
+        restored: 5,
+        restoredSections: 0,
+        left: [],
+        emptied: [],
+        next: null,
+      })
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
     await user.click(await screen.findByRole('button', { name: 'Undo' }))
@@ -714,6 +748,7 @@ describe('names, alcohol % and sections', () => {
       restored: 1,
       restoredSections: 2,
       left: [],
+      emptied: [],
       next: null,
     })
     await user.click(button('Undo'))
@@ -808,6 +843,7 @@ describe('without a permission', () => {
       restored: 1,
       restoredSections: 0,
       left: [{ itemId: 'nd_cake', fieldKey: 'name', reason: 'not_allowed', name: 'Cake' }],
+      emptied: [],
       next: null,
     })
     const user = await open(FILE)
@@ -835,6 +871,7 @@ describe('without a permission', () => {
       restored: 1,
       restoredSections: 0,
       left,
+      emptied: [],
       next: null,
     })
     const user = await open(FILE)
@@ -1373,7 +1410,9 @@ describe('the names of options (#1446)', () => {
       await user.click(button('Words'))
       expect(differing().getAllByText('Choose…')).toHaveLength(2)
       expect(
-        differing().getByText('Demo POS has 2, your file has 2. Say which is which.'),
+        differing().getByText(
+          'The order alone does not show which name goes with which option. Say which is which.',
+        ),
       ).toBeTruthy()
       // The numbers are equal, so the page doesn't say they differ.
       expect(differing().queryByText('The numbers differ')).toBeNull()
@@ -1483,7 +1522,7 @@ describe('the names of options (#1446)', () => {
     expect(text).toContain('Малка: Tiny\nГоляма: No name')
     expect(text).toContain('Малка: Small\nГоляма: Large\nОгромна: No name')
     expect(text).toMatch(/Options.*: The numbers differ/)
-    expect(text).toMatch(/Options, German: Left out/)
+    expect(text).toMatch(/Options, German: This item has more than 500 options, so their names are left out\./)
     await user.click(screen.getByRole('checkbox', { name: 'Tea' }))
     await user.click(button(/^Save/))
     await waitFor(() => expect(written()).toHaveLength(1))
@@ -1493,7 +1532,13 @@ describe('the names of options (#1446)', () => {
 
 describe('what an Undo says', () => {
   const undone = async (result: object) => {
-    actions.undoFillRunAction.mockResolvedValue({ ok: true, next: null, left: [], ...result })
+    actions.undoFillRunAction.mockResolvedValue({
+      ok: true,
+      emptied: [],
+      next: null,
+      left: [],
+      ...result,
+    })
     const user = await open()
     await toStep3(user)
     await user.click(button('Save'))
