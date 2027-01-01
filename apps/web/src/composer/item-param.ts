@@ -1,6 +1,6 @@
 // The open item lives in the URL: `?item=<nd_ id>`. The composer mounts <ItemSheet itemId=… />
-// while the parameter is there, and the sheet takes it out of the URL when it closes. (A plain
-// `history.replaceState`: Next.js keeps `useSearchParams` in step with it, and no page request is
+// for it (use-open-item.ts), and closing takes it out of the URL. (A plain
+// `history.replaceState`: `useSearchParams` follows with the page's next drawing, and no page request is
 // made.) The open section is `?section=<nd_ id | unsorted>`, kept the same way.
 import { isId, type NodeId } from '@restro/core'
 
@@ -22,11 +22,6 @@ export function replaceSearchParams(updates: Readonly<Record<string, string | nu
     else url.searchParams.set(name, value)
   }
   window.history.replaceState(null, '', url)
-}
-
-/** Closes the item sheet: removes `?item=` from the URL. */
-export function clearOpenItem(): void {
-  replaceSearchParams({ [ITEM_PARAM]: null })
 }
 
 /** The item id in a query parameter value, if it is one. */
