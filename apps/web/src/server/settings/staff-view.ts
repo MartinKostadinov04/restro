@@ -3,8 +3,6 @@
 // for the browser: our ids and public fields only (rule 3). No PIN, HMAC or seal is ever read.
 import {
   type DEFAULT_ROLE_KINDS,
-  DEFAULT_ROLE_PERMISSIONS,
-  type Permission,
   type PinFallSettings,
   readPinFallSettings,
   readStaffSettings,
@@ -24,26 +22,15 @@ import {
   pendingDevicesOf,
 } from '../staff/device-pairing'
 
-/** One role as the screen draws it. */
+/** One role of this venue: what a person's row calls it, and what a new person may be given. */
 export interface StaffRoleView {
   /** What a command names it by: its id, or for a default role the venue lacks yet, its kind. */
   readonly ref: string
   readonly name: string
   readonly defaultKind: (typeof DEFAULT_ROLE_KINDS)[number] | null
-  /** The Owner role only: it holds every ability and nothing comes off it (#366). */
-  readonly readOnly: boolean
-  readonly permissions: readonly Permission[]
-  /** A default role the venue has ticked itself: Reset puts back what Restro ships (#366). */
-  readonly edited: boolean
-  /** Abilities Restro added after the venue's edit: unticked, and marked as new (#366). */
-  readonly newPermissions: readonly Permission[]
-  /** What this default role holds as Restro ships it, for the Reset confirm; empty on own roles. */
-  readonly shipped: readonly Permission[]
   readonly people: number
-  /** True when the actor holds all it does, so may give or copy it. */
+  /** True when the actor holds all it does, so may give it. */
   readonly givable: boolean
-  /** False for a role of the whole organisation that the actor may not change from this venue. */
-  readonly changeable: boolean
 }
 
 /** What leaving would end for a person, for the words that say so (#1252). */
@@ -68,8 +55,8 @@ export interface StaffWithoutRoleView extends StaffLeavingView {
 
 /** One person working at the venue. */
 export interface StaffPersonView extends StaffLeavingView {
-  /** The role's `ref`. */
-  readonly roleRef: string
+  /** The roles they have at this venue, each by its `ref`. */
+  readonly roleRefs: readonly string[]
   /** They hold a role for the whole organisation too: off this venue, their account keeps it all. */
   readonly everywhere: boolean
   readonly hasPin: boolean
@@ -116,8 +103,6 @@ export interface StaffView {
   readonly may: readonly TeamKey[]
   /** The roles the actor may give a tablet; empty without `devices.add`. */
   readonly tabletRoles: readonly TabletRoleView[]
-  /** What the actor holds: a tick the actor doesn't hold can't be given. */
-  readonly held: readonly Permission[]
   /** True for Restro's team: it holds every right and never shares a device. */
   readonly operator: boolean
   /**
@@ -168,7 +153,6 @@ export async function buildStaffView(input: {
   readonly venueId: string
   readonly venueName: string
   readonly settings: StaffSettings
-  readonly held: readonly Permission[]
   readonly operator: boolean
   readonly email: string
   readonly pinFall: PinFallSettings
@@ -177,20 +161,15 @@ export async function buildStaffView(input: {
   readonly pairedDeviceIds?: ReadonlySet<string>
 }): Promise<StaffView> {
   const { settings } = input
+  const accounts = await organizationAccounts(input.tenantId)
   const count = new Map<string, number>()
   for (const person of settings.staff) {
-    count.set(person.roleId, (count.get(person.roleId) ?? 0) + 1)
+    for (const id of person.roleIds) count.set(id, (count.get(id) ?? 0) + 1)
   }
-  const accounts = await organizationAccounts(input.tenantId)
   const roles: StaffRoleView[] = settings.roles.map((role) => ({
     ref: role.id ?? role.defaultKind ?? '',
     name: role.name,
     defaultKind: role.defaultKind,
-    readOnly: role.readOnly,
-    permissions: role.permissions,
-    edited: role.edited,
-    newPermissions: role.newPermissions,
-    shipped: role.defaultKind === null ? [] : [...DEFAULT_ROLE_PERMISSIONS[role.defaultKind]],
     // The owners hold their role for the whole organisation, not at this venue.
     people:
       role.defaultKind === 'owner'
@@ -199,7 +178,6 @@ export async function buildStaffView(input: {
           ? 0
           : (count.get(role.id) ?? 0),
     givable: input.operator || settings.coveredRoles.has(role.id ?? role.defaultKind ?? ''),
-    changeable: input.operator || settings.changeableRoles.has(role.id ?? role.defaultKind ?? ''),
   }))
   const leaving = (
     person: StaffSettings['staff'][number] | StaffSettings['withoutRole'][number],
@@ -212,7 +190,7 @@ export async function buildStaffView(input: {
   const people = settings.staff.map((person): StaffPersonView => {
     return {
       ...leaving(person),
-      roleRef: person.roleId,
+      roleRefs: person.roleIds,
       everywhere: settings.everywhere.has(person.id),
       hasPin: person.hasPin,
       manageable: input.operator || settings.coveredPeople.has(person.id),
@@ -248,7 +226,6 @@ export async function buildStaffView(input: {
     pendingDevices: settings.may.includes('devices.see') ? (input.pendingDevices ?? []) : [],
     may: settings.may,
     tabletRoles: settings.tabletRoles,
-    held: input.held,
     operator: input.operator,
     pinFall: input.pinFall,
     mayMovePinFall: input.mayMovePinFall,
@@ -264,7 +241,6 @@ export async function loadStaffView(input: {
   readonly userId: string
   readonly sessionId: string
   readonly email: string
-  readonly held: readonly Permission[]
   readonly mayMovePinFall?: boolean
 }): Promise<StaffView | null> {
   const actor = await signedInActor(input)
@@ -285,7 +261,6 @@ export async function loadStaffView(input: {
     venueId: input.venueId,
     venueName: input.venueName,
     settings: read.settings,
-    held: input.held,
     operator,
     pinFall,
     mayMovePinFall: input.mayMovePinFall ?? false,

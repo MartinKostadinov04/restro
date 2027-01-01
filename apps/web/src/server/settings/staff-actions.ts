@@ -9,15 +9,22 @@
 import { idSchema } from '@restro/core'
 import {
   DEFAULT_ROLE_KINDS,
-  PERMISSIONS,
+  MAX_REVEALED_PINS,
+  type PersonPermissions,
   PIN_FALL_ACTIONS,
+  readPersonPermissions,
   TabletRoleSchema,
+  TICKABLE_PERMISSIONS,
 } from '@restro/core/service'
 import { z } from 'zod'
 import { action, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
+import { standingToShow } from '../composer/access'
+import { getPool } from '../db'
+import { heldAt } from '../held-keys'
 import { revealConfig, revealPinsFor } from '../reveal'
+import { signedInActor } from '../staff/acting'
 import {
   type AddDeviceResult,
   addDevice,
@@ -48,7 +55,14 @@ const name = z.string().trim().min(1).max(60)
 const OnPerson = z.strictObject({ venueId, staffMemberId })
 const AddPerson = z.strictObject({ venueId, displayName: name, roleId: roleRef })
 const RenamePerson = z.strictObject({ venueId, staffMemberId, displayName: name })
-const AssignRole = z.strictObject({ venueId, staffMemberId, roleId: roleRef })
+/** Where a role is given or ended: every venue of the organisation, or these. */
+const where = z.union([z.literal('organization'), z.array(venueId).min(1).max(200)])
+const GiveRole = z.strictObject({ venueId, staffMemberId, roleId: roleRef, where })
+const EndRole = z.strictObject({ venueId, staffMemberId, roleId, where })
+const NewPins = z.strictObject({
+  venueId,
+  staffMemberIds: z.array(staffMemberId).min(1).max(MAX_REVEALED_PINS),
+})
 const LinkAccount = z.strictObject({
   venueId,
   staffMemberId,
@@ -57,17 +71,21 @@ const LinkAccount = z.strictObject({
     .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
     .nullable(),
 })
-const CopyRole = z.strictObject({
+const DuplicateRole = z.strictObject({
   venueId,
   fromRoleId: roleRef,
   name: z.string().trim().min(1).max(40),
 })
-const UpdateRole = z.strictObject({
+const tick = z.array(z.enum(TICKABLE_PERMISSIONS as [string, ...string[]])).max(500)
+const SaveRole = z.strictObject({
   venueId,
-  // A default role too (#366), named by its kind while the venue has no row for it yet.
+  // A default role too, named by its kind while the venue has no row for it yet.
   roleId: roleRef,
+  version: z.int().positive(),
   name: z.string().trim().min(1).max(40).optional(),
-  permissions: z.array(z.enum(PERMISSIONS)).max(PERMISSIONS.length).optional(),
+  add: tick,
+  remove: tick,
+  exactly: z.literal(true).optional(),
 })
 const ResetRole = z.strictObject({ venueId, roleId: roleRef })
 const OnRole = z.strictObject({ venueId, roleId })
@@ -115,7 +133,7 @@ export type PinResult =
  * sign-in of the last 15 minutes and one `record` Log entry, "PIN shown") and only then opens the
  * sealed copy. Null when nothing could be shown.
  */
-async function revealPin(scope: SettingsScope, id: string): Promise<string | null> {
+async function revealPins(scope: SettingsScope, ids: readonly string[]) {
   const reveal = revealPinsFor(revealConfig(), {
     tenantId: scope.tenantId,
     venueId: scope.venueId,
@@ -126,7 +144,11 @@ async function revealPin(scope: SettingsScope, id: string): Promise<string | nul
       operator: scope.operator,
     },
   })
-  return (await reveal([id])).get(id) ?? null
+  return reveal(ids)
+}
+
+async function revealPin(scope: SettingsScope, id: string): Promise<string | null> {
+  return (await revealPins(scope, [id])).get(id) ?? null
 }
 
 /**
@@ -249,18 +271,43 @@ export const renamePersonAction = action(
 
 /** What giving a role answers: with `pin` when it drew another one, to show once. */
 export type GivenRole =
-  | { readonly ok: true; readonly details: ResultDetails; readonly pin?: string | null }
-  | { readonly ok: false; readonly error: string }
+  | {
+      readonly ok: true
+      readonly details: ResultDetails
+      readonly pin?: string | null
+      /** With `pin`: whether their role shows this person's PIN, so what a missing one means. */
+      readonly seesPin?: boolean
+    }
+  | { readonly ok: false; readonly error: string; readonly details?: ResultDetails }
+
+/** What a person holds, as core tells this viewer. */
+async function readPerson(scope: SettingsScope, id: string) {
+  return readPersonPermissions(getPool(), {
+    tenantId: scope.tenantId,
+    venueId: scope.venueId,
+    staffMemberId: id,
+    actor: await signedInActor(scope),
+  })
+}
+
+/** True when the viewer holds `people.pin` wherever the person has a role. */
+async function seesPinOf(scope: SettingsScope, id: string): Promise<boolean> {
+  const [read, standing] = await Promise.all([readPerson(scope, id), standingToShow()])
+  if (!read.ok || read.person.rolesElsewhere) return false
+  return read.person.roles.every(
+    ({ venue }) => heldAt(standing, venue?.id ?? scope.venueId, ['people.pin']).length > 0,
+  )
+}
 
 /**
- * Gives a person another role at this venue. When they hold more with it and somebody who holds less
- * had been shown their PIN, they have another one from now on (#1278): it comes back once, or as
- * null for somebody who may not see PINs.
+ * Gives a person one more role, at venues or for the whole organisation. When they hold more with it
+ * and somebody who holds less had been shown their PIN, they have another one from now on (#1278):
+ * it comes back once, or as null for somebody who may not see it.
  */
-export const assignRoleAction = action(
+export const giveRoleAction = action(
   {
-    permission: 'people.give_role',
-    input: AssignRole,
+    permission: 'people.see',
+    input: GiveRole,
     venue: (input) => input.venueId,
     refused: refusedSettings,
     event: 'owner_settings_action_failed',
@@ -270,16 +317,101 @@ export const assignRoleAction = action(
     const result = await inSettingsScope(venue, async (scope) => {
       const given = await runSettingsCommand(
         scope,
-        { type: 'staff.assign', ...rest },
+        { type: 'staff.give_role', ...rest },
         { service: staffServiceOptions() },
       )
       if (!given.ok) return given
       revalidateVenueScreens(scope.venueId)
-      return given.details.newPin === true
-        ? { ...given, pin: await revealPin(scope, input.staffMemberId) }
-        : given
+      if (given.details.newPin !== true) return given
+      const pin = await revealPin(scope, input.staffMemberId)
+      return {
+        ...given,
+        pin,
+        seesPin: pin !== null || (await seesPinOf(scope, input.staffMemberId)),
+      }
     })
     return result as GivenRole
+  },
+)
+
+/** Ends one role of a person; their other roles stay. */
+export const endRoleAction = action(
+  {
+    permission: 'people.see',
+    input: EndRole,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, ...rest } = input
+    return change(
+      { venueId: venue },
+      { type: 'staff.end_role', ...rest },
+      { after: (scope) => signOutStoppedDevices(scope.tenantId) },
+    )
+  },
+)
+
+export type PersonRead = PersonPermissions
+
+/** A person's roles and what they can do through each. */
+export type PersonResult =
+  | { readonly ok: true; readonly details: ResultDetails; readonly person: PersonPermissions }
+  | { readonly ok: false; readonly error: string }
+
+export const readPersonAction = action(
+  {
+    permission: 'people.see',
+    input: OnPerson,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<PersonResult> => {
+    const result = await inSettingsScope(input.venueId, async (scope) => {
+      const read = await readPerson(scope, input.staffMemberId)
+      return read.ok
+        ? { ok: true, details: {}, person: read.person }
+        : ({ ok: false, error: read.code } as const)
+    })
+    return result as PersonResult
+  },
+)
+
+/** New PINs for several people at once, shown together: all get one, or nobody does. */
+export type NewPinsResult =
+  | {
+      readonly ok: true
+      readonly details: ResultDetails
+      readonly pins: readonly { readonly staffMemberId: string; readonly pin: string | null }[]
+    }
+  | { readonly ok: false; readonly error: string }
+
+export const newPinsAction = action(
+  {
+    permission: 'people.pin',
+    input: NewPins,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<NewPinsResult> => {
+    const result = await inSettingsScope(input.venueId, async (scope) => {
+      const done = await runSettingsCommand(
+        scope,
+        { type: 'pin.reset_many', staffMemberIds: input.staffMemberIds },
+        { service: staffServiceOptions() },
+      )
+      if (!done.ok) return done
+      revalidateVenueScreens(scope.venueId)
+      const pins = await revealPins(scope, input.staffMemberIds)
+      return {
+        ...done,
+        pins: input.staffMemberIds.map((id) => ({ staffMemberId: id, pin: pins.get(id) ?? null })),
+      }
+    })
+    return result as NewPinsResult
   },
 )
 
@@ -347,37 +479,39 @@ export const linkAccountAction = action(
   },
 )
 
-/** Makes a venue's own role from a default role or another of its own. */
-export const copyRoleAction = action(
+/** Copies a role: the organisation's when the viewer may change those, else this venue's. */
+export const duplicateRoleAction = action(
   {
     permission: 'roles.edit',
-    input: CopyRole,
+    input: DuplicateRole,
     venue: (input) => input.venueId,
     refused: refusedSettings,
     event: 'owner_settings_action_failed',
   },
   async ({ input }): Promise<SettingsResult> => {
     const { venueId: venue, ...rest } = input
-    return change({ venueId: venue }, { type: 'role.copy', ...rest })
+    return change({ venueId: venue }, { type: 'role.duplicate', ...rest })
   },
 )
 
 /**
- * Changes what a role may do, and renames a venue's own role. The venue's Staff and Manager roles
- * are ticked here in place (#366); the Owner role and the three default names are refused by the
- * command itself (`role_read_only`).
+ * Ticks, unticks and renames a role in one write. The Owner role and the default names are refused
+ * by the command itself (`role_read_only`), and a version that isn't the role's any more as
+ * `role_changed`: the page is then read again, so the screen shows the role as it is now.
  */
-export const updateRoleAction = action(
+export const saveRoleAction = action(
   {
     permission: 'roles.edit',
-    input: UpdateRole,
+    input: SaveRole,
     venue: (input) => input.venueId,
     refused: refusedSettings,
     event: 'owner_settings_action_failed',
   },
   async ({ input }): Promise<SettingsResult> => {
     const { venueId: venue, ...rest } = input
-    return change({ venueId: venue }, { type: 'role.update', ...rest })
+    const result = await change({ venueId: venue }, { type: 'role.save', ...rest })
+    if (!result.ok && result.error === 'role_changed') revalidateVenueScreens(venue)
+    return result
   },
 )
 

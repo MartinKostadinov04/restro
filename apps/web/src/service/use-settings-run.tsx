@@ -40,7 +40,7 @@ export interface RunOptions<R extends Answer> {
   /** The success toast, or how to word it from the answer; none for a change that needs none. */
   readonly done?: string | ((answer: R) => string)
   /** A line of its own under the success toast. */
-  readonly note?: string
+  readonly note?: string | ((answer: R) => string)
   /** Puts the change back; the toast then carries "Undo". */
   readonly undo?: () => Promise<R>
   /** Called with the accepted answer. */
@@ -74,6 +74,7 @@ const KNOWN = new Set([
   'account_taken',
   'already_shared',
   'role_in_use',
+  'role_changed',
   'permission_not_held',
   'pins_exhausted',
   'telegram_taken',
@@ -141,7 +142,9 @@ export function useSettingsRun(email: string) {
         }
         options.onOk?.(answer)
         if (options.done === undefined) return
-        const { undo, note } = options
+        const { undo } = options
+        const note =
+          typeof options.note === 'function' ? options.note(answer) || undefined : options.note
         toast.success(typeof options.done === 'string' ? options.done : options.done(answer), {
           ...(note === undefined ? {} : { description: note }),
           ...(undo === undefined

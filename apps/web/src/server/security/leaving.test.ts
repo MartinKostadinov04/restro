@@ -645,7 +645,6 @@ describe.skipIf(!hasDatabase)(
             userId: a.ownerId,
             sessionId: 'the-owner',
             email: 'owner@example.test',
-            held: [],
           })
         )?.withoutRole.find((person) => person.id === staffMemberId)
       expect(await listed()).toEqual({

@@ -86,6 +86,8 @@ const WRITES_NOTHING = [
   'linkPersonAction',
   'testTelegramAction',
   'revealPinAction',
+  // A read of one person's roles.
+  'readPersonAction',
   'revealCodesAction',
   'tableBookedLaterAction',
   'nightEndPreviewAction',
@@ -138,7 +140,7 @@ const REFUSED_COMMANDS = [
   'startConnectionAction',
   'finishSimPayFormAction',
   'finishConnectionAction',
-  'assignRoleAction',
+  'giveRoleAction',
   'archiveRoleAction',
   'markSharedDeviceAction',
   'cancelDeviceCodeAction',
