@@ -28,6 +28,8 @@ export const PAYMENT_STATE_WORDS: Readonly<Record<string, string>> = {
   held: 'ps_held',
   queued: 'ps_queued',
   isolated: 'ps_isolated',
+  // No state of its own: `isolated` with nothing moved (D221, `shownPaymentStep`).
+  own_table: 'ps_own_table',
   entered: 'ps_entered',
   checked: 'ps_checked',
   closed: 'ps_closed',
@@ -62,6 +64,15 @@ export const PAYMENT_RELEASE_REASONS: Readonly<Record<string, string>> = {
   item_unavailable: 'pr_item_unavailable',
   enter_refused: 'pr_enter_refused',
   isolate_refused: 'pr_isolate_refused',
+}
+
+/** The word of where a payment stands now; one with no payment table has moved nothing (D221). */
+export function paymentStateKey(row: {
+  readonly state: string
+  readonly payTable: string | null
+}): string | undefined {
+  const own = row.state === 'isolated' && row.payTable === null
+  return PAYMENT_STATE_WORDS[own ? 'own_table' : row.state]
 }
 
 /** The state words of one language, for the Log's sentence context. */

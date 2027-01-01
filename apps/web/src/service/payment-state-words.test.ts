@@ -19,6 +19,7 @@ import {
   PAYMENT_ANSWER_WORDS,
   PAYMENT_RELEASE_REASONS,
   PAYMENT_STATE_WORDS,
+  paymentStateKey,
   reconnectHelps,
   releaseReasonWord,
 } from './payment-state-words'
@@ -60,6 +61,15 @@ describe('the payment state words', () => {
       for (const locale of ['en', 'bg'] as const) {
         expect(messages(locale)[key ?? ''], `${locale} ${state}`).toBeTruthy()
       }
+    }
+  })
+
+  it('never says "moved to a payment table" of a payment that has none (D221)', () => {
+    expect(paymentStateKey({ state: 'isolated', payTable: '90' })).toBe('ps_isolated')
+    expect(paymentStateKey({ state: 'isolated', payTable: null })).toBe('ps_own_table')
+    expect(paymentStateKey({ state: 'checked', payTable: null })).toBe('ps_checked')
+    for (const locale of ['en', 'bg'] as const) {
+      expect(messages(locale)[PAYMENT_STATE_WORDS.own_table ?? '']).toBeTruthy()
     }
   })
 

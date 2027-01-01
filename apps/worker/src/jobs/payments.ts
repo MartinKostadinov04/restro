@@ -82,6 +82,8 @@
 import {
   accessRemovedAt,
   addMinor,
+  type BillAsRead,
+  billAsReadOf,
   type ClosedBill,
   ClosedBillSchema,
   CURRENCIES,
@@ -119,22 +121,26 @@ import {
   type TableBills,
   TableBillsSchema,
   type WriteOutcome,
+  wholeBillCloseProof,
 } from '@restro/core'
 import {
   alertLocale,
   applyService,
   BUDGET_WAIT_MS,
+  BUSY_ANSWER,
   billClosedUntaken,
   billIdOf,
   billIsSentOrder,
   CAPTURE_STOPPED_STEP,
   CLOSE_PAYMENT_BILL_STEP,
   chargedAfterLetGo,
+  EMPTIED_BILL_BUSY,
   EMPTIED_BILL_TRIES,
   emptiedBillCloses,
   HOLD_READ_TRIES,
   isFinalPaymentState,
   LEASE_MARGIN_MS,
+  lastCheck as linesCheck,
   matchSentOrder,
   NO_TRY_ANSWERS,
   PAYMENT_CONFIRM_MS,
@@ -165,6 +171,10 @@ import {
   tableLabel,
   tablePaymentOf,
   UNDONE_REASONS,
+  WHOLE_BILL_CHANGED,
+  type WholeBillRoute,
+  wholeBillNow,
+  wholeBillRoute,
 } from '@restro/core/service'
 import {
   billReadings,
@@ -309,6 +319,8 @@ export interface PaymentJobDeps {
   readonly accessProofs?: AccessProofs
   /** The step's turn on the POS, among the instance's other chains of calls; set by the run. */
   readonly posTurn?: PosTurn
+  /** The real table's write turn, held from one step of a run to the next (D221); set by the run. */
+  readonly tableTurn?: TableTurn
   /**
    * Sends the POS's own receipt file to the guest, from the venue's name (#186); null or absent
    * where RECEIPT_FROM_ADDRESS is unset: a connector that returns the file is then never given
@@ -1683,7 +1695,8 @@ async function writePos<R>(
       // the POS refused it (nothing written): another run of this payment that got its turn
       // first has sent it.
       if (step === 'payAndClose' || step === 'addLines' || step === 'issueReceipt') {
-        const earlier = await callsOf(env, target, step)
+        // A close is sent once at each table: the guests' own, then a payment table (D221).
+        const earlier = await callsOf(env, target, step, step === 'payAndClose' ? ref : undefined)
         if (earlier !== null && (step !== 'addLines' || earlier.outcome !== 'refused')) {
           throw new PaymentStepRetry(`the ${step} was attempted already`)
         }
@@ -1762,6 +1775,90 @@ async function takeTurn(
   return taken.details.turn === 'taken' && typeof fence === 'number' ? fence : null
 }
 
+/**
+ * The real table's write turn while a run holds it from one step to the next: a whole bill is
+ * decided on, checked, paid and closed on the guests' own table in one turn (D221). A run that died
+ * leaves a turn that runs out.
+ */
+interface TableTurn {
+  fence: number | null
+}
+
+/**
+ * Takes the real table's turn for this run, or holds the one it has for longer. False while
+ * something else holds it. A turn that ran out under the run concludes nothing: it starts again
+ * from a fresh reading.
+ */
+async function keepTurn(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  { tableTurn }: PaymentJobDeps,
+): Promise<boolean> {
+  if (tableTurn === undefined) throw new Error('a run holds its table turn')
+  if (tableTurn.fence === null) {
+    tableTurn.fence = await takeTurn(env, target)
+    return tableTurn.fence !== null
+  }
+  const kept = await route(env, target, {
+    type: 'payment.turn',
+    release: null,
+    renew: tableTurn.fence,
+  })
+  if (kept.details.turn === 'renewed') return true
+  tableTurn.fence = null
+  throw new PaymentStepRetry("the table's turn ran out")
+}
+
+/** Gives the run's turn back, if it holds one. */
+async function releaseTurn(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  { tableTurn }: PaymentJobDeps,
+): Promise<void> {
+  const fence = tableTurn?.fence ?? null
+  if (tableTurn === undefined || fence === null) return
+  tableTurn.fence = null
+  await route(env, target, { type: 'payment.turn', release: fence })
+}
+
+/** Waits for the real table's turn: looked at again in a moment. */
+async function waitForTurn(env: PaymentEnvironment, target: PaymentJob): Promise<'wait'> {
+  await queuePrepare(env, target, WAIT_SECONDS)
+  return 'wait'
+}
+
+/** Where the payment stands with the guests' own bill (D221): only a bill's payment ever takes it. */
+async function wholeRouteOf(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+): Promise<WholeBillRoute> {
+  if (payment.kind !== 'on_bill') return { route: 'none', bill: null }
+  return withTenant(env.pool, target.tenantId, (tx) => wholeBillRoute({ tx }, payment.id))
+}
+
+/** A table's bills as the whole bill's commands take them. */
+function wholeReadings(bills: TableBills) {
+  return bills.bills.map((bill) => ({
+    pos: bill.ref.pos,
+    totalMinor: bill.totalMinor,
+    paidMinor: bill.paidMinor,
+    paymentInFlight: bill.paymentInFlight,
+    lines: bill.lines.map((line) => ({
+      pos: line.ref.pos,
+      quantity: line.quantity,
+      amountMinor: line.amountMinor,
+    })),
+  }))
+}
+
+/**
+ * The reference of a payment's close. A bill that changed on the guests' own table was refused there
+ * and nothing closed; the close of its paid lines on a payment table is another one (D221).
+ */
+const closeRefOf = (payment: PaymentRow, { route }: WholeBillRoute): string =>
+  route === 'left' ? `${payment.id}-table-close` : `${payment.id}-close`
+
 /** The calls of one POS write so far: how the latest ended, how long ago it and the first left. */
 interface StepCalls {
   /** The latest row: `attempting` (no answer recorded yet), `done`, `refused` or `unknown`. */
@@ -1837,11 +1934,57 @@ function mayStillLand(calls: StepCalls, timings: ServiceTimings): boolean {
 }
 
 /**
- * `held`, or `queued` without a table: free the payment tables whose payments are over and that read
- * empty, then ask for one of the tables read empty (`payment.claim_table`). Waiting, it looks again.
+ * `held`, or `queued` without a table: a payment of the whole bill stays on the guests' own table
+ * (D221) and needs no payment table, so it never waits for one; any other asks for one.
  */
 const queueStep: RouteStep = async (env, target, payment, deps) => {
   const pos = await posOf(env, target, payment, deps)
+  if (pos !== null && (await takesWholeBill(env, target, payment, pos, deps))) return 'next'
+  return claimTable(env, target, payment, pos)
+}
+
+/**
+ * Asks whether the payment takes the guests' whole bill (`payment.whole_bill`), on a reading made
+ * in their table's turn, which the run then keeps. Any doubt is a no: the payment goes over a
+ * payment table, as ever.
+ */
+async function takesWholeBill(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  pos: PaymentPos,
+  deps: PaymentJobDeps,
+): Promise<boolean> {
+  const supported = pos.connector.capabilities.closeRefusesChangedBill
+  if (!supported || pos.paused || payment.kind !== 'on_bill' || payment.sharedMinor !== null) {
+    return false
+  }
+  if (!(await keepTurn(env, target, deps))) return false
+  const bills = await readPos(pos, pos.table).catch((error: unknown) => {
+    if (error instanceof PaymentStepRetry) return null
+    throw error
+  })
+  const answer = await route(env, target, {
+    type: 'payment.whole_bill',
+    fence: deps.tableTurn?.fence,
+    supported,
+    bills: bills === null ? null : wholeReadings(bills),
+  })
+  if (answer.details.own === true) return true
+  await releaseTurn(env, target, deps)
+  return false
+}
+
+/**
+ * Frees the payment tables whose payments are over and that read empty, then asks for one of the
+ * tables read empty (`payment.claim_table`). Waiting, it looks again.
+ */
+async function claimTable(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  pos: PaymentPos | null,
+): Promise<StepDone> {
   const free: string[] = []
   if (pos !== null && !pos.paused) {
     const tables = await withTenant(env.pool, target.tenantId, (tx) =>
@@ -2511,7 +2654,8 @@ async function enteredBill(
  * the close was sent for, closed, for the amount, carrying the close's reference or a receipt
  * number (`closeProof`). The table's other closed bills are earlier payments': they prove nothing.
  * Null for everything else, a read that failed too: the close stays unknown. Never throws, so a
- * POS that can't be read never holds back asking a manager.
+ * POS that can't be read never holds back asking a manager. On the guests' own table only the
+ * close's own reference proves it (`wholeBillCloseProof`, D221).
  */
 async function closeProofOf(
   env: PaymentEnvironment,
@@ -2521,12 +2665,20 @@ async function closeProofOf(
 ): Promise<{ readonly receiptNumber: string | null; readonly advanceMinor: number | null } | null> {
   if (payment.amountMinor === null) return null
   const { amountMinor } = payment
+  const taken = await wholeRouteOf(env, target, payment)
   const read = await closedBillOf(env, target, payment, deps)
   if (read === null) return null
+  const ref = closeRefOf(payment, taken)
+  if (taken.route === 'own') {
+    // A waiter can close the guests' own bill too, for the same amount and with a receipt: only a
+    // bill that carries this payment's own reference was closed by it (D221).
+    const whole = wholeBillCloseProof(read.bill, { ref, amountMinor })
+    return whole === null ? null : { ...whole, advanceMinor: read.bill?.advanceMinor ?? null }
+  }
   const proof = closeProof(read.bill, {
     // What Restro puts on a POS line: a sent order's id, a pay-first sent order's or a tip's
     // reference.
-    refs: new Set([...read.sentOrders, `${payment.id}-enter`, `${payment.id}-close`]),
+    refs: new Set([...read.sentOrders, `${payment.id}-enter`, ref]),
     amountMinor,
   })
   return proof === null ? null : { ...proof, advanceMinor: read.bill?.advanceMinor ?? null }
@@ -2593,9 +2745,10 @@ async function closedBillOf(
     const pos = await posOf(env, target, payment, deps)
     const read = pos?.connector.readClosedBill
     if (pos === null || pos.paused || read === undefined) return null
+    const { route: taken } = await wholeRouteOf(env, target, payment)
     const handle = {
       ref: posRef(attempt.answer),
-      table: await paymentTableOf(env, target, payment),
+      table: taken === 'own' ? pos.table : await paymentTableOf(env, target, payment),
     }
     const answer = await bounded(pos.budget, pos.timings.readTimeoutMs, () =>
       read.call(pos.connector, pos.context, handle),
@@ -2621,12 +2774,27 @@ async function closedBillOf(
  * run that died between them).
  */
 const settleStep: RouteStep = async (env, target, payment, deps) => {
-  const close = await callsOf(env, target, 'payAndClose')
+  const taken = await wholeRouteOf(env, target, payment)
+  // The refused close on the guests' own table is over once the payment left it (D221).
+  const close = await callsOf(
+    env,
+    target,
+    'payAndClose',
+    taken.route === 'left' ? closeRefOf(payment, taken) : undefined,
+  )
   // A close attempted: under D202 after the capture, or under D127's earlier order before it.
-  if (close !== null) return closeOutcome(env, target, payment, deps, close)
+  if (close !== null) return closeOutcome(env, target, payment, deps, close, taken)
+  if (taken.route === 'left') return closeLeft(env, target, payment, deps, taken)
   // The money taken (one card, or every guest's hold of a group payment): the close.
-  if (payment.capturedMinor !== null) return closeStep(env, target, payment, deps)
+  if (payment.capturedMinor !== null) {
+    return taken.route === 'own'
+      ? closeWhole(env, target, payment, deps, taken)
+      : closeStep(env, target, payment, deps)
+  }
   if ((await latestStep(env, target, 'capture')) !== null) {
+    if (taken.route === 'own' && !(await keepTurn(env, target, deps))) {
+      return waitForTurn(env, target)
+    }
     return captureStep(env, target, payment, deps)
   }
   return checkAndCapture(env, target, payment, deps)
@@ -2639,12 +2807,43 @@ const settleStep: RouteStep = async (env, target, payment, deps) => {
  * The close follows on the next step, never before the capture.
  */
 const checkAndCapture: RouteStep = async (env, target, payment, deps) => {
-  if (!(await lastCheck(env, target, payment, deps))) return 'next'
+  const taken = await wholeRouteOf(env, target, payment)
+  if (taken.route === 'own' && !(await keepTurn(env, target, deps))) {
+    return waitForTurn(env, target)
+  }
+  const passed =
+    taken.route === 'own'
+      ? await wholeCheck(env, target, payment, deps)
+      : await lastCheck(env, target, payment, deps)
+  if (!passed) return 'next'
   // What follows is the provider: the POS's other tables go on.
   deps.posTurn?.release()
+  // The table's turn lasts through the money, so that the close follows in it (D221).
+  if (taken.route === 'own') await keepTurn(env, target, deps)
   const now = await paymentOf(env, target)
   if (now === null || now.state !== 'checked' || now.capturedMinor !== null) return 'next'
   return captureStep(env, target, now, deps)
+}
+
+/** A receipt number longer than Restro keeps is left out rather than cut. */
+const keptReceipt = (receipt: string | null | undefined): string | null =>
+  receipt !== null && receipt !== undefined && receipt.length <= 64 ? receipt : null
+
+/**
+ * A close the POS refused on the guests' own table, and whether the bill was closed by this payment
+ * all the same: only the closed bill itself can say so, for a waiter may have closed it (D221).
+ * Null where nothing shows it, for a bill that changed, and on a payment table.
+ */
+async function provenWhole(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+  { route: taken }: WholeBillRoute,
+  refusal: string | null,
+): Promise<{ readonly receiptNumber: string | null } | null> {
+  if (taken !== 'own' || refusal === WHOLE_BILL_CHANGED) return null
+  return closeProofOf(env, target, payment, deps)
 }
 
 /**
@@ -2659,18 +2858,27 @@ async function closeOutcome(
   payment: PaymentRow,
   deps: PaymentJobDeps,
   close: StepCalls,
+  taken: WholeBillRoute,
 ): Promise<StepDone> {
   if (close.outcome === 'done' || close.outcome === 'refused') {
     // The close's answer is recorded but its state is not (a run that died between them, or a
     // route that was refused): the answer is the outcome (#112, F4). `done`, or the POS's "already
-    // done", is proof; any other refusal is unconfirmed for a manager.
-    const proof = close.outcome === 'done' || close.answer === 'already_done'
+    // done", is proof; any other refusal is unconfirmed for a manager. On the guests' own table
+    // "already done" may be a waiter's close, so the closed bill itself is asked (D221).
+    const read =
+      close.outcome === 'refused'
+        ? await provenWhole(env, target, payment, deps, taken, close.answer)
+        : null
+    const proof =
+      close.outcome === 'done' ||
+      read !== null ||
+      (taken.route !== 'own' && close.answer === 'already_done')
     await route(env, target, {
       type: 'payment.closed',
       outcome: proof ? 'done' : 'refused',
       code: close.outcome === 'refused' ? close.answer : null,
       // A `done` close's answer is its receipt number, when the POS gave one (R8).
-      receiptNumber: close.outcome === 'done' ? close.answer : null,
+      receiptNumber: close.outcome === 'done' ? close.answer : keptReceipt(read?.receiptNumber),
       fiscalMemoryNumber: null,
       advanceMinor: proof ? await closedAdvanceOf(env, target, payment, deps) : null,
     })
@@ -2696,12 +2904,11 @@ async function closeOutcome(
       type: 'payment.closed',
       outcome: 'done',
       code: null,
-      // A receipt number longer than Restro keeps is left out rather than cut.
-      receiptNumber: receiptNumber !== null && receiptNumber.length <= 64 ? receiptNumber : null,
+      receiptNumber: keptReceipt(receiptNumber),
       fiscalMemoryNumber: null,
       // The same closed bill shows the prepayment discount, where the payment took one (D181).
       advanceMinor: payment.advanceMinor === 0 ? null : proof.advanceMinor,
-      step: { outcome: 'done', answer: null, idempotencyKey: `${payment.id}-close` },
+      step: { outcome: 'done', answer: null, idempotencyKey: closeRefOf(payment, taken) },
     })
     return 'next'
   }
@@ -2718,6 +2925,89 @@ async function closeOutcome(
     fiscalMemoryNumber: null,
   })
   return 'next'
+}
+
+/**
+ * What the payment's card, or cards, still hold at the provider, read right before the money is
+ * taken. Null where that could not be read for a bounded number of times; `gone` where one guest's
+ * hold of a group payment is, which has its own way on (`share.hold_gone`).
+ */
+async function heldNow(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+): Promise<number | null | 'gone'> {
+  // The hold, read again right before the close: one cancelled or run out at the provider stops
+  // the payment here, before a receipt is printed for a card that can't be charged.
+  // A group payment's cards, each held one read (#543): their parts sum to what the share holds,
+  // a card captured already (D202: a share covered again after one card was short) counted at
+  // what it took.
+  const shareHolds = payment.sharedMinor === null ? null : await holdsOf(env, target)
+  const asked =
+    shareHolds !== null || payment.providerPaymentRef === null
+      ? null
+      : await askAbout(env, target, payment, deps)
+  const hold =
+    asked?.kind === 'ask' && payment.providerPaymentRef !== null
+      ? await asked.provider.readPayment(asked.accountRef, providerRef(payment.providerPaymentRef))
+      : null
+  // A read that says nothing is tried again, a bounded number of times; then the check goes on with
+  // no hold, and fails. It never reads as a hold gone or one still there (D125, D127 3.10).
+  let heldMinor: number | null = null
+  if (shareHolds !== null) {
+    const share = await heldOfShare(env, target, payment, shareHolds, deps)
+    if (typeof share === 'object' && share !== null) {
+      // One guest's hold is gone (D202, #1068): the others stay held, and that guest gets the card
+      // form back (`share_short`). Where the payment can't wait so (a check run again from
+      // `checked`), the hold counts as nothing and the check fails as before.
+      const gone = await apply(env, target, {
+        type: 'share.hold_gone',
+        paymentId: target.paymentId,
+        holdId: share.gone,
+      })
+      if (gone.details.changed === true) return 'gone'
+      heldMinor = share.otherMinor
+    } else {
+      heldMinor = share
+    }
+  }
+  if (shareHolds === null && hold?.complete === true) {
+    heldMinor = hold.value.status === 'held' ? hold.value.heldMinor : 0
+  }
+  if (heldMinor === null) {
+    const { details } = await route(env, target, { type: 'payment.hold_unread' })
+    if (typeof details.tries !== 'number' || details.tries < HOLD_READ_TRIES) {
+      throw new PaymentStepRetry('the hold could not be read')
+    }
+  }
+  return heldMinor
+}
+
+/**
+ * The last check of a whole bill on the guests' own table (D221): every open bill there, read in the
+ * table's turn, and the hold. True when the payment is `checked` after it. A bill that changed, or
+ * is gone, ends the payment with nothing charged, and the guests see the bill as it is.
+ */
+async function wholeCheck(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+): Promise<boolean> {
+  const pos = await posOf(env, target, payment, deps)
+  if (pos === null) throw new PaymentStepRetry('the table has no POS any more')
+  const heldMinor = await heldNow(env, target, payment, deps)
+  if (heldMinor === 'gone') return false
+  const checked = await route(env, target, {
+    type: 'payment.checked',
+    isolated: null,
+    real: [],
+    wholeBill: wholeReadings(await readPos(pos, pos.table)),
+    partialCapture: providerOf(deps, payment.providerKind).capabilities.partialCapture,
+    heldMinor,
+  })
+  return checked.state === 'checked'
 }
 
 /**
@@ -2768,49 +3058,8 @@ async function lastCheck(
     throw new PaymentStepRetry('a table the payment covers has no POS any more')
   }
   const real = await sourceLines(sources)
-  // The hold, read again right before the close: one cancelled or run out at the provider stops
-  // the payment here, before a receipt is printed for a card that can't be charged.
-  // A group payment's cards, each held one read (#543): their parts sum to what the share holds,
-  // a card captured already (D202: a share covered again after one card was short) counted at
-  // what it took.
-  const shareHolds = payment.sharedMinor === null ? null : await holdsOf(env, target)
-  const asked =
-    shareHolds !== null || payment.providerPaymentRef === null
-      ? null
-      : await askAbout(env, target, payment, deps)
-  const hold =
-    asked?.kind === 'ask' && payment.providerPaymentRef !== null
-      ? await asked.provider.readPayment(asked.accountRef, providerRef(payment.providerPaymentRef))
-      : null
-  // A read that says nothing is tried again, a bounded number of times; then the check goes on with
-  // no hold, and fails. It never reads as a hold gone or one still there (D125, D127 3.10).
-  let heldMinor: number | null = null
-  if (shareHolds !== null) {
-    const share = await heldOfShare(env, target, payment, shareHolds, deps)
-    if (typeof share === 'object' && share !== null) {
-      // One guest's hold is gone (D202, #1068): the others stay held, and that guest gets the card
-      // form back (`share_short`). Where the payment can't wait so (a check run again from
-      // `checked`), the hold counts as nothing and the check fails as before.
-      const gone = await apply(env, target, {
-        type: 'share.hold_gone',
-        paymentId: target.paymentId,
-        holdId: share.gone,
-      })
-      if (gone.details.changed === true) return false
-      heldMinor = share.otherMinor
-    } else {
-      heldMinor = share
-    }
-  }
-  if (shareHolds === null && hold?.complete === true) {
-    heldMinor = hold.value.status === 'held' ? hold.value.heldMinor : 0
-  }
-  if (heldMinor === null) {
-    const { details } = await route(env, target, { type: 'payment.hold_unread' })
-    if (typeof details.tries !== 'number' || details.tries < HOLD_READ_TRIES) {
-      throw new PaymentStepRetry('the hold could not be read')
-    }
-  }
+  const heldMinor = await heldNow(env, target, payment, deps)
+  if (heldMinor === 'gone') return false
   const reading =
     isolated === null
       ? null
@@ -2874,16 +3123,135 @@ const closeStep: RouteStep = async (env, target, payment, deps) => {
   const onTable = await readPos(pos, paymentTable)
   const [first] = onTable.bills
   if (first === undefined || onTable.bills.length > 1) {
-    await route(env, target, {
-      type: 'payment.closed',
-      outcome: 'refused',
-      code: first === undefined ? 'bill_missing' : 'several_bills',
-      receiptNumber: null,
-      fiscalMemoryNumber: null,
-    })
-    return 'next'
+    return closeNotSent(env, target, first === undefined ? 'bill_missing' : 'several_bills')
   }
-  const isolated: IsolatedHandle = { ref: first.ref, table: paymentTable }
+  return sendClose(env, target, payment, deps, pos, {
+    isolated: { ref: first.ref, table: paymentTable },
+    billAsRead: null,
+    taken: { route: 'none', bill: null },
+  })
+}
+
+/** The close is never sent: the bill is not one this payment may close. What `code` says decides. */
+async function closeNotSent(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  code: string,
+): Promise<StepDone> {
+  await route(env, target, {
+    type: 'payment.closed',
+    outcome: 'refused',
+    code,
+    receiptNumber: null,
+    fiscalMemoryNumber: null,
+  })
+  return 'next'
+}
+
+/**
+ * The close of a whole bill on the guests' own table (D221), in the table's turn and on a fresh
+ * reading, which the POS compares with the bill as it closes it. A bill that changed since the money
+ * is not closed: the payment leaves it. One that is gone may have been paid to a waiter: a manager
+ * is asked.
+ */
+async function closeWhole(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+  taken: WholeBillRoute & { readonly route: 'own' },
+): Promise<StepDone> {
+  const pos = await posOf(env, target, payment, deps)
+  if (pos === null) throw new PaymentStepRetry('the table has no POS any more')
+  if (!(await keepTurn(env, target, deps))) return waitForTurn(env, target)
+  const onTable = await readPos(pos, pos.table)
+  const found = wholeBillNow(wholeReadings(onTable), taken.bill, await ownLines(env, target))
+  if (found !== 'same') {
+    return closeNotSent(env, target, found === 'gone' ? 'bill_missing' : WHOLE_BILL_CHANGED)
+  }
+  const bill = onTable.bills.find((candidate) => candidate.ref.pos === taken.bill)
+  if (bill === undefined) return closeNotSent(env, target, 'bill_missing')
+  return sendClose(env, target, payment, deps, pos, {
+    isolated: { ref: bill.ref, table: pos.table },
+    billAsRead: billAsReadOf(bill),
+    taken,
+  })
+}
+
+/**
+ * The bill changed between the money and the close, so the payment left the guests' own table
+ * (D221): its paid lines go to a payment table as any payment's do, and are closed there alone, for
+ * exactly what was taken. What changed stays with the guests. Nothing here charges, and a close is
+ * sent only where the payment table holds just those lines.
+ */
+async function closeLeft(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+  taken: WholeBillRoute & { readonly route: 'left' },
+): Promise<StepDone> {
+  const pos = await posOf(env, target, payment, deps)
+  if (payment.paymentTableId === null) return claimTable(env, target, payment, pos)
+  if (pos === null) throw new PaymentStepRetry('the payment table has no POS any more')
+  if (pos.paused) throw new PaymentStepRetry('the connection is paused')
+  if (!(await keepTurn(env, target, deps))) return waitForTurn(env, target)
+  const paymentTable = await paymentTableOf(env, target, payment)
+  const moved = await isolate(env, target, payment, pos, paymentTable)
+  if (moved === 'later') {
+    await queuePrepare(env, target, READ_BACK_SECONDS)
+    return 'wait'
+  }
+  if (moved.outcome !== 'moved') {
+    // Somebody has the bill open at the till: it is asked again for as long as a queue lasts.
+    const patient = payment.queueEndsAt !== null && env.now() < payment.queueEndsAt
+    if (moved.outcome === 'refused' && moved.code === 'busy' && patient) {
+      return waitForTurn(env, target)
+    }
+    return closeNotSent(env, target, moved.code ?? 'line_refused')
+  }
+  const onTable = await readPos(pos, paymentTable)
+  const [bill] = onTable.bills
+  if (bill === undefined || onTable.bills.length > 1) {
+    return closeNotSent(env, target, bill === undefined ? 'bill_missing' : 'several_bills')
+  }
+  const check = linesCheck({
+    confirmed: await ownLines(env, target),
+    isolated: {
+      bills: 1,
+      totalMinor: bill.totalMinor,
+      paidMinor: bill.paidMinor,
+      lines: bill.lines.map(({ quantity, amountMinor }) => ({ quantity, amountMinor })),
+    },
+    real: [],
+    partialCapture: false,
+  })
+  if (!check.ok) return closeNotSent(env, target, 'amount_mismatch')
+  return sendClose(env, target, payment, deps, pos, {
+    isolated: { ref: bill.ref, table: paymentTable },
+    billAsRead: null,
+    taken,
+  })
+}
+
+/** Sends the close of one bill, read right before, and records its answer with its state. */
+async function sendClose(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+  pos: PaymentPos,
+  {
+    isolated,
+    billAsRead,
+    taken,
+  }: {
+    readonly isolated: IsolatedHandle
+    /** The bill as it was read, on the guests' own table: the POS refuses one that changed (D221). */
+    readonly billAsRead: BillAsRead | null
+    readonly taken: WholeBillRoute
+  },
+): Promise<StepDone> {
   const now = await paymentOf(env, target)
   if (
     now === null ||
@@ -2907,13 +3275,17 @@ const closeStep: RouteStep = async (env, target, payment, deps) => {
     (!capabilities.electronicReceiptFile || (deps.receiptSender ?? null) !== null)
       ? now.receiptEmail
       : null
-  const ref = `${payment.id}-close`
+  const ref = closeRefOf(payment, taken)
   // One card payment per guest's card on the one close (#543, `closeWithSeveralPayments`): each its
   // part and its tip, named by the hold's id, so the till shows each guest's card on the one
-  // receipt. Every card was captured before it (D202).
+  // receipt. Every card was captured before it (D202). On the guests' own table one card's payment
+  // carries the close's reference too, where the POS keeps it: the closed bill then says whose
+  // close it was, when its answer is lost (D221).
   const closePayments =
     now.sharedMinor === null
-      ? null
+      ? taken.route === 'own' && capabilities.closeWithSeveralPayments
+        ? [{ amountMinor, tipMinor, ref }]
+        : null
       : (await holdsOf(env, target))
           .filter((row) => row.state === 'captured' && !chargedAfterLetGo(row))
           .map((row) => ({ amountMinor: row.amountMinor, tipMinor: row.tipMinor, ref: row.id }))
@@ -2934,6 +3306,7 @@ const closeStep: RouteStep = async (env, target, payment, deps) => {
         ...(now.advanceMinor > 0 ? { advanceMinor: now.advanceMinor } : {}),
         ...(receiptEmail === null ? {} : { receiptEmail }),
         ...(closePayments === null ? {} : { payments: closePayments }),
+        ...(billAsRead === null ? {} : { billAsRead }),
         ref,
       }),
     null,
@@ -2942,18 +3315,23 @@ const closeStep: RouteStep = async (env, target, payment, deps) => {
   )
   // What follows is the database and the receipt's email: the POS's other tables go on.
   deps.posTurn?.release()
-  const proof =
-    outcome.kind === 'done' ||
-    (outcome.kind === 'refused' && outcome.refusal.code === 'already_done')
   if (outcome.kind === 'unknown') {
     // It may still land: the next runs wait out the read-back window above, then ask a manager.
     await queuePrepare(env, target, READ_BACK_SECONDS)
     return 'wait'
   }
-  const receipt = outcome.kind === 'done' ? outcome.result.receiptNumber : null
-  // A receipt number longer than Restro keeps is left out rather than cut.
-  const receiptNumber = receipt !== null && receipt.length <= 64 ? receipt : null
   const answer = outcome.kind === 'refused' ? outcome.refusal.code : null
+  // "Already done" is this payment's on a payment table, where nobody else closes a bill. On the
+  // guests' own table a waiter may have closed it, so the closed bill itself is asked (D221).
+  const read =
+    outcome.kind === 'refused'
+      ? await provenWhole(env, target, now, deps, taken, outcome.refusal.code)
+      : null
+  const proof =
+    outcome.kind === 'done' || read !== null || (taken.route !== 'own' && answer === 'already_done')
+  const receiptNumber = keptReceipt(
+    outcome.kind === 'done' ? outcome.result.receiptNumber : read?.receiptNumber,
+  )
   // The closed bill read back for the prepayment discount (D181), where the payment took one.
   const advanceMinor = proof ? await closedAdvanceOf(env, target, now, deps) : null
   try {
@@ -3530,6 +3908,11 @@ const undoStep: RouteStep = async (env, target, payment, deps) => {
       return 'wait'
     }
   }
+  if ((await wholeRouteOf(env, target, payment)).route === 'own') {
+    // Nothing moved: the lines never left the guests' own table (D221).
+    await route(env, target, { type: 'payment.undone', outcome: 'returned' })
+    return 'next'
+  }
   const pos = await posOf(env, target, payment, deps)
   if (pos === null) {
     await route(env, target, { type: 'payment.undone', outcome: 'stranded' })
@@ -4091,7 +4474,11 @@ async function closeOwnBill(
     }
   }
   const calls = await closeCalls(env, target)
-  if (closes !== 'by_call' || calls.tries >= EMPTIED_BILL_TRIES) {
+  if (
+    closes !== 'by_call' ||
+    calls.tries >= EMPTIED_BILL_TRIES ||
+    calls.busy >= EMPTIED_BILL_BUSY
+  ) {
     if (deps.billIdKey === null || deps.billIdKey === undefined) return 'wait'
     await route(env, target, {
       type: 'payment.bill_left',
@@ -4137,11 +4524,11 @@ async function movedBackFrom(env: PaymentEnvironment, target: PaymentJob, bill: 
   return rows.length > 0
 }
 
-/** How often the POS was asked to close the payment table's emptied bill, and how many were tries. */
+/** How often the POS was asked to close the payment table's emptied bill, how many were tries, and how often it was busy. */
 async function closeCalls(
   env: PaymentEnvironment,
   target: PaymentJob,
-): Promise<{ readonly made: number; readonly tries: number }> {
+): Promise<{ readonly made: number; readonly tries: number; readonly busy: number }> {
   const rows = await withTenant(env.pool, target.tenantId, (tx) =>
     tx
       .select({ outcome: paymentSteps.outcome, answer: paymentSteps.answer })
@@ -4154,10 +4541,10 @@ async function closeCalls(
       ),
   )
   const made = rows.filter((row) => row.outcome === 'attempting').length
-  const none = rows.filter(
-    (row) => row.outcome !== 'attempting' && NO_TRY_ANSWERS.includes(row.answer ?? ''),
-  ).length
-  return { made, tries: made - none }
+  const answers = rows.filter((row) => row.outcome !== 'attempting').map((row) => row.answer ?? '')
+  const none = answers.filter((answer) => NO_TRY_ANSWERS.includes(answer)).length
+  const busy = answers.filter((answer) => answer === BUSY_ANSWER).length
+  return { made, tries: made - none, busy }
 }
 
 /**
@@ -5578,6 +5965,25 @@ export async function preparePayment(
   if (stored?.kind === 'prepayment') return preparePrepayment(prepaymentKit(env, target, deps))
   // One guest's song-request hold, likewise (#523): held at the ask, taken on the play-mark.
   if (stored?.kind === 'song_request') return prepareSongHold(songHoldKit(env, target, deps))
+  const held: TableTurn = { fence: null }
+  const run = { ...deps, tableTurn: held }
+  try {
+    return await runSteps(env, target, stored, run)
+  } finally {
+    // The turn is given back however the run ended; one that can't be runs out.
+    await releaseTurn(env, target, run).catch((error: unknown) => {
+      env.log.warn({ paymentId: target.paymentId, err: error }, "a table's turn was not given back")
+    })
+  }
+}
+
+/** The steps of one run, until the payment waits, is over, or the run's time is up. */
+async function runSteps(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  stored: StoredPayment | null,
+  deps: PaymentJobDeps,
+): Promise<PaymentRunOutcome> {
   let last: string | null = null
   let ended = false
   const started = env.now().getTime()
@@ -5602,8 +6008,9 @@ export async function preparePayment(
     const payment = await paymentOf(env, target)
     if (payment === null) return { kind: 'missing' }
     // A step that left the payment where it was is done for this run.
-    // The capture before the close leaves the state as it was and sets what was taken (D202).
-    const where = `${payment.state}:${payment.reason}:${payment.paymentTableId}:${payment.capturedMinor}`
+    // The capture before the close leaves the state as it was and sets what was taken (D202); so
+    // does leaving the guests' own table, which starts a wait for a payment table (D221).
+    const where = `${payment.state}:${payment.reason}:${payment.paymentTableId}:${payment.capturedMinor}:${payment.queueEndsAt?.getTime()}`
     if (where === last) return { kind: 'at', state: payment.state }
     // Ended in this run.
     if (last !== null && isFinalPaymentState(payment.state) && !ended) {

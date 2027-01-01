@@ -36,6 +36,7 @@ import { useMoney } from '@/service/money'
 import {
   PAYMENT_ANSWER_WORDS,
   PAYMENT_STATE_WORDS,
+  paymentStateKey,
   releaseReasonWord,
 } from '@/service/payment-state-words'
 import { readAttempt, readFailed } from '@/service/read-attempt'
@@ -217,7 +218,7 @@ function Body({
     0,
   )
   const say = (key: string, values?: Record<string, string | number>) => t(key, values)
-  const stateKey = PAYMENT_STATE_WORDS[row.state]
+  const stateKey = paymentStateKey(row)
   const reason = releaseReasonWord(say, row, frame.source)
 
   return (

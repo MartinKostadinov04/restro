@@ -32,13 +32,22 @@ export const CLOSE_PAYMENT_BILL_STEP = 'closePaymentBill'
 export const EMPTIED_BILL_CLOSES = ['itself', 'by_call', 'staff'] as const
 export type EmptiedBillCloses = (typeof EMPTIED_BILL_CLOSES)[number]
 
+/** The refusal of a POS that is busy: it looked at nothing. */
+export const BUSY_ANSWER = 'busy'
 /** Tries at the POS, or readings that still show a bill it should have closed, before staff are asked. */
 export const EMPTIED_BILL_TRIES = ADD_TRIES
 /**
  * Answers that make a call no try: it never left Restro, or the POS was busy and looked at nothing.
- * The bill is asked about again at the next reading (on a payment table, after the usual pause).
+ * The bill is asked about again at the next reading (on a payment table, after the usual pause), a
+ * busy POS up to `EMPTIED_BILL_BUSY` times.
  */
-export const NO_TRY_ANSWERS: readonly string[] = ['no_turn', 'busy']
+export const NO_TRY_ANSWERS: readonly string[] = ['no_turn', BUSY_ANSWER]
+/**
+ * How often the POS may say it is busy about one bill before staff are asked, as after the refused
+ * tries: busy for that long is not a moment any more, and without an end the table's visit would
+ * never end. The guests' bill is asked about once a reading, so this is some minutes.
+ */
+export const EMPTIED_BILL_BUSY = 10
 
 /** The connector's two declared facts as the one word the decision needs. */
 export function emptiedBillCloses(capabilities: {
@@ -99,6 +108,8 @@ export interface EmptiedBillFacts {
   readonly closes: EmptiedBillCloses
   /** Tries so far at this bill, or, where the POS closes it by itself, readings that showed it open. */
   readonly tries: number
+  /** How often the POS answered that it is busy since payments last emptied this bill. */
+  readonly busy: number
 }
 
 export type EmptiedBillDecision =
@@ -137,7 +148,7 @@ export function decideEmptiedBill(facts: EmptiedBillFacts): EmptiedBillDecision 
   }
   if (!facts.slotFree) return { do: 'wait', because: 'table_busy' }
   if (facts.closes === 'staff') return { do: 'staff' }
-  if (facts.tries >= EMPTIED_BILL_TRIES) return { do: 'staff' }
+  if (facts.tries >= EMPTIED_BILL_TRIES || facts.busy >= EMPTIED_BILL_BUSY) return { do: 'staff' }
   return facts.closes === 'by_call' ? { do: 'close' } : { do: 'wait', because: 'closes_itself' }
 }
 
