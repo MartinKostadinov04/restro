@@ -45,7 +45,7 @@ import { withTenant } from '@restro/db'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { suggestSlug } from '@/lib/slug'
-import { action, type Refusal, type RefusalDetail } from '@/server/action'
+import { action, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { requireTenant } from '@/server/session'
 
@@ -132,14 +132,16 @@ const refusedFor = (why: readonly Refusal[]) => {
  * As `refusedFor`, for an action that asks at a venue and has its own words for a deleted one: a
  * deleted venue gives nobody a permission, so the door refuses before the writer can say so.
  */
-const refusedAtVenue = async (why: readonly Refusal[], detail?: RefusalDetail) => {
+const refusedAtVenue = (why: readonly Refusal[], _detail?: unknown, venueId?: string) => {
   const answer = refusedFor(why)
   const unknown = answer.error === 'invalid' && why.includes('venue_missing')
-  if (!unknown || detail?.venueId === undefined) return answer
-  const { organization } = await requireTenant()
-  const venue = await getVenueInAnyState(organization.id, detail.venueId)
-  if (venue === null || venue.archivedAt === null) return answer
-  return { ok: false, error: 'venue_archived' } as const
+  // Only this case needs a read, so every other refusal is answered at once.
+  if (!unknown || venueId === undefined) return answer
+  return requireTenant().then(async ({ organization }) => {
+    const venue = await getVenueInAnyState(organization.id, venueId)
+    if (venue === null || venue.archivedAt === null) return answer
+    return { ok: false, error: 'venue_archived' } as const
+  })
 }
 
 /** The dialog's list is the person's organisation's; it says which one it was opened in. */
@@ -421,7 +423,7 @@ export const renameVenueAction = action(
     permission: 'venue.name',
     input: RenameVenueInput,
     venue: (input) => input.venueId,
-    refused: async (why, detail) => (await refusedAtVenue(why, detail)) as RenameVenueResult,
+    refused: (...refusal) => refusedAtVenue(...refusal) as RenameVenueResult,
     event: 'venue_rename_failed',
   },
   async ({
@@ -617,7 +619,7 @@ export const unpublishVenueAction = action(
     permission: 'venue.offline',
     input: UnpublishVenueInput,
     venue: (input) => input.venueId,
-    refused: async (why, detail) => (await refusedAtVenue(why, detail)) as UnpublishVenueResult,
+    refused: (...refusal) => refusedAtVenue(...refusal) as UnpublishVenueResult,
     event: 'venue_unpublish_failed',
   },
   async ({

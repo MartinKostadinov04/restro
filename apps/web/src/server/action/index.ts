@@ -44,8 +44,6 @@ export type Refusal =
 export interface RefusalDetail {
   /** For `device_waiting`: how long the device waits before the next PIN. */
   readonly retryAfterSeconds?: number
-  /** The venue the permission was asked at, where it was asked at one. */
-  readonly venueId?: string
 }
 
 /** The signed-in person and the organisation they are in. */
@@ -85,7 +83,12 @@ interface Named<K extends PermissionKey, Schema extends z.ZodType, Refused> {
   readonly act?: ActionName | undefined
   readonly input: Schema
   /** What the caller gets instead, from every reason that stands in the way. */
-  readonly refused: (why: readonly Refusal[], detail?: RefusalDetail) => Refused
+  readonly refused: (
+    why: readonly Refusal[],
+    detail?: RefusalDetail,
+    /** With `venue_missing`: the venue asked at, so a deleted one can have words of its own. */
+    venueId?: string,
+  ) => Refused
   /** The event a failure is logged under. */
   readonly event: string
   /**
@@ -193,9 +196,8 @@ async function check<K extends PermissionKey, Schema extends z.ZodType, Refused,
       act === undefined ? asked : asked.filter((one) => one !== 'sign_in_again')
     const another = remembered !== null && spec.pin !== undefined && why.includes('not_allowed')
     const reasons: readonly Refusal[] = another ? [...why, 'pin_required'] : why
-    // A venue nothing is known of is named, so that a deleted one can have words of its own.
     const unknown = venueId !== null && reasons.includes('venue_missing')
-    return unknown ? spec.refused(reasons, { venueId }) : spec.refused(reasons)
+    return unknown ? spec.refused(reasons, undefined, venueId) : spec.refused(reasons)
   }
   return work({
     input,
