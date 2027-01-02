@@ -2,7 +2,7 @@
 // inside the person's own venue instead of somebody else's), every route handler, every page and
 // Telegram's Done, the one way in of a person that is not a browser's.
 import { newId } from '@restro/core'
-import { applyService, SERVICE_COMMANDS } from '@restro/core/service'
+import { applyService, PHONE_CODE_POINTER_PREFIX, SERVICE_COMMANDS } from '@restro/core/service'
 
 import { getAuth } from '../auth'
 import { getPool } from '../db'
@@ -224,8 +224,11 @@ function routeQuestions(anybody: Person): Question[] {
 
 /** What the phones' own endpoints are asked (#1280), in the right shape and with nothing true in it. */
 const PASSKEY = { id: 'AA', rawId: 'AA', type: 'public-key' }
+const PHONE_CODE = 'ABC-DEF-GHJ'
+/** Where that code would be looked up (`code-pointers.ts`). */
+export const PHONE_CODE_POINTER = `${PHONE_CODE_POINTER_PREFIX}${PHONE_CODE.slice(0, 3)}`
 const PHONE_BODIES: Readonly<Record<string, object>> = {
-  '/phone/code': { code: 'ABC-DEF-GHJ' },
+  '/phone/code': { code: PHONE_CODE },
   '/phone/save': {
     passkey: { ...PASSKEY, response: { clientDataJSON: 'AA', attestationObject: 'AA' } },
   },
