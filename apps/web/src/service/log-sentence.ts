@@ -284,13 +284,15 @@ const GUEST_SENTENCES: Readonly<Record<string, string>> = {
   note_cleared: 'lg_guest_note_cleared',
 }
 
-/** What each step of setting up a phone or a tablet reads as (#1280). */
+/** What each step of setting up a phone, a tablet or a passkey reads as (#1280). */
 export const SET_UP_SENTENCES = {
   phone_code_issued: 'lg_ph_code',
   phone_code_cancelled: 'lg_ph_code_cancelled',
   phone_code_locked: 'lg_ph_code_locked',
   own_phone_added: 'lg_ph_added',
   own_phone_ended: 'lg_ph_ended',
+  passkey_added: 'lg_key_added',
+  passkey_removed: 'lg_key_removed',
   code_issued: 'lg_tab_code',
   code_cancelled: 'lg_tab_code_cancelled',
   code_locked: 'lg_tab_code_locked',
@@ -304,10 +306,10 @@ const PHONE_ENDED_WHY: Readonly<Record<string, string>> = {
   giver_holds_less: 'lg_ph_giver_less',
 }
 
-/** A step of setting up a phone or a tablet: whose or which, and who gave the code or why it ended. */
+/** A step of setting up a phone, a tablet or a passkey: whose or which, where the code came from, or why it ended. */
 function setUpText(
   line: LogLineView,
-  { step, device, giver, why, replaced }: NonNullable<LogLineView['setUp']>,
+  { step, device, giver, ownPhone, why, replaced }: NonNullable<LogLineView['setUp']>,
   c: SentenceContext,
 ): string {
   const name = line.subject ?? c.say('lg_someone')
@@ -320,11 +322,13 @@ function setUpText(
       ? replaced
         ? c.say('lg_ph_earlier_code')
         : null
-      : ended === 'lg_ph_giver_less' || ended === undefined
-        ? from === null
-          ? null
-          : c.say(ended ?? 'lg_ph_from', { giver: from })
-        : c.say(ended)
+      : ended === undefined && ownPhone
+        ? c.say('lg_ph_from_own')
+        : ended === 'lg_ph_giver_less' || ended === undefined
+          ? from === null
+            ? null
+            : c.say(ended ?? 'lg_ph_from', { giver: from })
+          : c.say(ended)
   return more === null ? said : `${said} · ${more}`
 }
 

@@ -223,8 +223,12 @@ describe("the Log's sentences", () => {
         line(kind, { soldOut: { names: ['A', 'B', 'C', 'D'], unnamed: 1, studio: true } }),
         line(kind, { soldOut: { names: [], unnamed: 3, studio: false } }),
         ...SET_UP_STEPS.flatMap((step) =>
-          [null, 'person_left', 'account_unlinked', 'giver_holds_less'].map((why) =>
-            line(kind, { setUp: { step, why, device: null, giver: BORIS, replaced: true } }),
+          [null, 'person_left', 'account_unlinked', 'giver_holds_less'].flatMap((why) =>
+            [false, true].map((ownPhone) =>
+              line(kind, {
+                setUp: { step, why, device: null, giver: BORIS, ownPhone, replaced: true },
+              }),
+            ),
           ),
         ),
       ]) {
@@ -525,16 +529,18 @@ describe("the Log's sentences", () => {
       more: Partial<NonNullable<LogLineView['setUp']>> = {},
     ) => {
       const phone = /phone/.test(step)
+      const person = phone || /passkey/.test(step)
       const setUp = {
         step,
         device: step.startsWith('own_phone') ? 'iPhone' : null,
         giver: phone ? BORIS : null,
+        ownPhone: false,
         why: null,
         replaced: false,
         ...more,
       }
-      const subject = phone ? 'Ana' : 'Bar tablet'
-      const kind = phone ? 'staff.changed' : 'device.changed'
+      const subject = person ? 'Ana' : 'Bar tablet'
+      const kind = person ? 'staff.changed' : 'device.changed'
       return logSentence(line(kind, { subject, setUp }), context(locale, new Set()))
     }
     const both = (...args: [SetUpStep, Parameters<typeof say>[2]?]) => [
@@ -577,6 +583,39 @@ describe("the Log's sentences", () => {
     expect(both('own_phone_ended', { why: 'giver_holds_less' })).toEqual([
       'Phone removed: Ana (iPhone) · Boris no longer has every permission they have',
       'Премахнат телефон: Ana (iPhone) · Boris вече няма всичките им права',
+    ])
+    // Made on a phone of their own: nobody gave it, though somebody answers for it.
+    for (const [step, more, en, bg] of [
+      ['phone_code_cancelled', {}, 'Phone code cancelled: Ana', 'Отменен код за телефон: Ana'],
+      [
+        'phone_code_locked',
+        {},
+        'Phone code stopped after too many wrong tries: Ana',
+        'Спрян код за телефон след твърде много грешни опити: Ana',
+      ],
+      ['own_phone_added', {}, 'Phone added: Ana (iPhone)', 'Добавен телефон: Ana (iPhone)'],
+      [
+        'own_phone_ended',
+        { why: 'removed' },
+        'Phone removed: Ana (iPhone)',
+        'Премахнат телефон: Ana (iPhone)',
+      ],
+    ] as const) {
+      expect(both(step, { ...more, ownPhone: true })).toEqual([
+        `${en} · code from their own phone`,
+        `${bg} · код от собствения им телефон`,
+      ])
+    }
+    expect(both('own_phone_ended', { why: 'giver_holds_less', ownPhone: true })).toEqual(
+      both('own_phone_ended', { why: 'giver_holds_less' }),
+    )
+    expect(both('passkey_added', { device: 'iPhone' })).toEqual([
+      'Passkey added: Ana (iPhone)',
+      'Добавен ключ за достъп: Ana (iPhone)',
+    ])
+    expect(both('passkey_removed')).toEqual([
+      'Passkey removed: Ana',
+      'Премахнат ключ за достъп: Ana',
     ])
     // Nobody to name any more: nothing is said of them.
     expect(both('own_phone_ended', { why: 'giver_holds_less', giver: null, device: null })).toEqual(

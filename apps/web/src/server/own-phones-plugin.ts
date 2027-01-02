@@ -29,8 +29,13 @@
 // Somebody's own passkeys change only after a fresh sign-in. An account made for a phone gets no
 // passkey this way: its phones come with codes, so that somebody answers for each.
 //
+// Every passkey added to an account with an email, or removed from it, leaves a line in the Log of each
+// organisation its person works in, written in the same step. Restro's team works in none: its own
+// leaves a line in the server's log.
+//
 // Only the page's own script may ask (`crossSitePairing`), and never on a shared tablet: a passkey
-// there would be everybody's. Nothing here logs a code, an address or a key.
+// there would be everybody's. So none is made on a browser that is a paired tablet either, whoever has
+// signed in on it. Nothing here logs a code, an address or a key.
 import { randomBytes } from 'node:crypto'
 
 import { newId } from '@restro/core'
@@ -68,7 +73,7 @@ import { crossSitePairing } from './device-pairing-plugin'
 import { clientAddressFrom, type PasskeySite, passkeySite } from './env'
 import { clientNetwork } from './guard/bad-codes'
 import { authModelId } from './ids'
-import { logError, logWarn } from './log'
+import { logError, logInfo, logWarn } from './log'
 import { actorOfSignIn } from './staff/acting'
 import { Alerts, alertsAreTheirs, endAlertsElsewhere, endAlertsHere } from './staff/alerts-here'
 import type { CodePlace } from './staff/code-pointers'
@@ -83,7 +88,7 @@ import {
   phoneBadCodes,
   phoneCodes,
 } from './staff/own-phones'
-import { type Ctx, type SignedInHere, signedInHere } from './staff/signed-in-here'
+import { type Ctx, onPairedTablet, type SignedInHere, signedInHere } from './staff/signed-in-here'
 import { organizationById } from './staff/team'
 
 /** Why a phone was not set up or signed in. */
@@ -426,24 +431,84 @@ async function signIn(
 }
 
 /**
+ * Writes the line about one of somebody's own passkeys in the Log of each organisation they work in.
+ * Asked inside the transaction that adds or ends it, and last there: when a line can't be written it
+ * throws, and the passkey stays as it was.
+ */
+async function logPasskey(
+  here: SignedInHere,
+  step: 'passkey_added' | 'passkey_removed',
+  device: ReturnType<typeof deviceNamed>,
+): Promise<void> {
+  for (const tenantId of here.organizations) {
+    const logged = await applyOrganization(
+      getPool(),
+      { type: 'passkey.log_mine', step, device },
+      {
+        tenantId,
+        origin: 'staff',
+        // Their own, whatever else the account is: nothing of the team's place opens it.
+        actor: actorOfSignIn(here, false),
+        signedInAt: here.signedInAt,
+        jobId: newId('jb'),
+      },
+    )
+    if (logged.status === 'refused') throw new Error(`no line in the Log: ${logged.code}`)
+  }
+}
+
+/** The team's own line, once the passkey is added or ended: which account, and on what. */
+function logTeamPasskey(
+  here: SignedInHere,
+  step: 'passkey_added' | 'passkey_removed',
+  device: string | null,
+): void {
+  if (here.team) logInfo(`team_${step}`, { account: here.userId, device: device ?? 'unknown' })
+}
+
+/**
  * Ends one of somebody's own passkeys, or says why not. One of anybody else's is gone, as one that
  * ended already is. A phone set up with a code is its club's too, so core ends it there, with what
- * was added from it and its entries in the Log.
+ * was added from it, its alerts and its entries in the Log.
+ *
+ * Of an account with an email, the passkey, the alerts it may have left on other browsers and the
+ * lines in the Log go in one step: when one fails the passkey still stands in the list, and trying
+ * again does all of it. The alerts go by whether it ever signed anybody in, not by the sign-ins that
+ * are left: those run out, and are tidied away, by themselves.
  */
-async function endMyPasskey(here: SignedInHere, id: string): Promise<PhoneError | null> {
+async function endMyPasskey(
+  here: SignedInHere,
+  id: string,
+  alerts: string | undefined,
+): Promise<PhoneError | null> {
   if (!isPhoneAccountEmail(here.email)) {
-    const ended = await getAuthDb()
-      .update(authPasskey)
-      .set({ revokedAt: sql`now()`, updatedAt: sql`now()` })
-      .where(
-        and(
-          eq(authPasskey.id, id),
-          eq(authPasskey.userId, here.userId),
-          isNull(authPasskey.revokedAt),
-        ),
-      )
-      .returning({ id: authPasskey.id })
-    return ended.length === 1 ? null : 'phone_gone'
+    const ended = await getAuthDb().transaction(async (tx) => {
+      const [key] = await tx
+        .update(authPasskey)
+        .set({ revokedAt: sql`now()`, updatedAt: sql`now()` })
+        .where(
+          and(
+            eq(authPasskey.id, id),
+            eq(authPasskey.userId, here.userId),
+            isNull(authPasskey.revokedAt),
+          ),
+        )
+        .returning({ device: authPasskey.device, lastUsedAt: authPasskey.lastUsedAt })
+      if (key === undefined) return null
+      if (key.lastUsedAt !== null) {
+        const ofThisSignIn = await tx
+          .select({ id: authSession.id })
+          .from(authSession)
+          .where(and(eq(authSession.id, here.sessionId), eq(authSession.passkeyId, id)))
+        const keep = ofThisSignIn.length === 0 ? (alerts ?? null) : null
+        if (!(await endAlertsElsewhere(here, keep))) throw new Error('its alerts may still come')
+      }
+      await logPasskey(here, 'passkey_removed', key.device as ReturnType<typeof deviceNamed>)
+      return key
+    })
+    if (ended === null) return 'phone_gone'
+    logTeamPasskey(here, 'passkey_removed', ended.device)
+    return null
   }
   // Such an account belongs to one person at one organisation.
   const [tenantId] = here.organizations
@@ -500,6 +565,8 @@ export function ownPhones() {
                 ? wrong(why)
                 : no('failed')
             }
+            // Asked only after the right code: it takes a question to every club with a tablet.
+            if (await onPairedTablet(ctx)) return no('unsupported')
             const { codeId, name, accountUserId } = tried.details ?? {}
             const club = await organizationById(place.tenantId)
             if (typeof codeId !== 'string' || typeof name !== 'string' || club === null) {
@@ -544,6 +611,7 @@ export function ownPhones() {
             if (site === null || before?.tablet === true) return no('unsupported')
             const question = await takeQuestion(ctx)
             if (question?.for !== 'set_up') return no('failed')
+            if (await onPairedTablet(ctx)) return no('unsupported')
             const proven = await provenPasskey(ctx.body.passkey, question.challenge, site)
             if (proven === null) return no('no_lock_or_unsupported')
             const { codeId, codeHash, userId, tenantId, venueId } = question
@@ -653,11 +721,14 @@ export function ownPhones() {
               .from(authPasskey)
               .where(and(eq(authPasskey.userId, here.userId), isNull(authPasskey.revokedAt)))
               .orderBy(desc(authPasskey.createdAt), authPasskey.id)
+            const byCode = isPhoneAccountEmail(here.email)
+            const onTablet = !byCode && (await onPairedTablet(ctx))
             return ctx.json({
               ok: true as const,
               passkeys: rows.map((row) => ({ ...row, addedAt: row.addedAt.toISOString() })),
-              mayAdd: passkeySite() !== null && !isPhoneAccountEmail(here.email),
-              byCode: isPhoneAccountEmail(here.email),
+              mayAdd: passkeySite() !== null && !byCode && !onTablet,
+              onTablet,
+              byCode,
             })
           } catch (error) {
             logError('my_passkeys_failed', error)
@@ -678,6 +749,7 @@ export function ownPhones() {
             if (here === null) return no('failed')
             // Its phones come with codes, so that somebody answers for each.
             if (isPhoneAccountEmail(here.email)) return no('unsupported')
+            if (await onPairedTablet(ctx)) return no('unsupported')
             if (!isFreshSignIn(here.signedInAt, new Date())) return no('sign_in_again')
             const { userId, sessionId, email, name } = here
             const options = await optionsToMake(
@@ -704,22 +776,28 @@ export function ownPhones() {
             const here = await signedInHere(ctx)
             if (site === null || here?.tablet === true) return no('unsupported')
             const question = await takeQuestion(ctx)
-            // For the sign-in that asked, which was fresh then, and no other.
-            if (question?.for !== 'add' || question.sessionId !== here?.sessionId) {
+            // For the sign-in that asked, and no other.
+            if (question?.for !== 'add' || here === null || question.sessionId !== here.sessionId) {
               return no('failed')
             }
+            if (await onPairedTablet(ctx)) return no('unsupported')
+            // It was fresh when it asked, and may have grown too old while the device was asked.
+            if (!isFreshSignIn(here.signedInAt, new Date())) return no('sign_in_again')
             const proven = await provenPasskey(ctx.body.passkey, question.challenge, site)
             if (proven === null) return no('no_lock_or_unsupported')
-            const added = await getAuthDb()
-              .insert(authPasskey)
-              .values({
-                id: authModelId('passkey'),
-                userId: question.userId,
-                ...keptOf(ctx, proven, ctx.body.passkey, site),
-              })
-              .onConflictDoNothing({ target: authPasskey.credentialId })
-              .returning({ id: authPasskey.id })
-            return added.length === 1 ? ctx.json({ ok: true as const }) : no('already_here')
+            const kept = keptOf(ctx, proven, ctx.body.passkey, site)
+            const added = await getAuthDb().transaction(async (tx) => {
+              const rows = await tx
+                .insert(authPasskey)
+                .values({ id: authModelId('passkey'), userId: here.userId, ...kept })
+                .onConflictDoNothing({ target: authPasskey.credentialId })
+                .returning({ id: authPasskey.id })
+              if (rows.length === 1) await logPasskey(here, 'passkey_added', kept.device)
+              return rows.length === 1
+            })
+            if (!added) return no('already_here')
+            logTeamPasskey(here, 'passkey_added', kept.device)
+            return ctx.json({ ok: true as const })
           } catch (error) {
             logError('passkey_add_failed', error)
             return no('failed')
@@ -740,17 +818,12 @@ export function ownPhones() {
             if (here === null) return no('failed')
             if (here.tablet) return no('unsupported')
             if (!isFreshSignIn(here.signedInAt, new Date())) return no('sign_in_again')
-            const trouble = await endMyPasskey(here, ctx.body.id)
+            const trouble = await endMyPasskey(here, ctx.body.id, ctx.body.alerts)
             if (trouble !== null) return no(trouble)
             // Whether this browser's own sign-in went with it, before the rows are tidied away.
             const signedOut = !keyHolds(await accountOf(here.userId, here.sessionId))
-            const ended = await dropEndedSignIns()
-            const { alerts } = ctx.body
-            const elsewhere = ended.some(
-              ({ id, passkeyId }) => passkeyId === ctx.body.id && id !== here.sessionId,
-            )
-            if (elsewhere) await endAlertsElsewhere(here, signedOut ? null : (alerts ?? null))
-            else if (signedOut && alerts !== undefined) await endAlertsHere(here, alerts)
+            // The passkey's sign-ins are refused from now on, whether or not their rows go at once.
+            await dropEndedSignIns().catch((error) => logError('ended_sign_ins_left', error))
             return ctx.json({ ok: true as const, signedOut })
           } catch (error) {
             logError('passkey_remove_failed', error)

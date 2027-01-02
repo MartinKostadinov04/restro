@@ -9,11 +9,13 @@ import type { DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { enterOrganization } from '../actions'
 import { createAuth } from '../auth'
 import { getPool } from '../db'
 import { getAccess } from '../session'
 import { runSettingsCommand, type SettingsScope } from '../settings/command'
 import { codePointers } from '../staff/code-pointers'
+import { addDevice } from '../staff/device-pairing'
 import {
   cancelPhoneCode,
   deviceNamed,
@@ -50,6 +52,19 @@ vi.mock('next/cache', async () => (await import('./attack-session')).cacheModule
 vi.mock('next-intl/server', async () => (await import('./attack-session')).intlModule)
 vi.mock('@/server/jobs', async () => (await import('./attack-session')).jobsModule)
 vi.mock('@/server/log', async () => (await import('./attack-session')).logModule)
+
+/** The ended sign-ins can't be tidied away: what the database's own failure looks like. */
+const tidying = vi.hoisted(() => ({ fails: false }))
+vi.mock('../staff/own-phones', async (original) => {
+  const real = await original<typeof import('../staff/own-phones')>()
+  return {
+    ...real,
+    dropEndedSignIns: async () => {
+      if (tidying.fails) throw new Error('connection lost')
+      return real.dropEndedSignIns()
+    },
+  }
+})
 
 const PASSWORD = 'a-test-password-1'
 const SITE = 'http://localhost:3000'
@@ -92,6 +107,7 @@ interface Answer {
   readonly mine?: boolean
   readonly passkeys?: readonly { id: string; device: string | null; addedAt: string }[]
   readonly mayAdd?: boolean
+  readonly onTablet?: boolean
   readonly signedOut?: boolean
   // biome-ignore lint/suspicious/noExplicitAny: what the browser gets, read by the software phone.
   readonly options?: any
@@ -231,8 +247,7 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
     return giver
   }
 
-  async function signedInWithPassword(userId: string): Promise<Browser> {
-    const browser = new Browser()
+  async function signedInWithPassword(userId: string, browser = new Browser()): Promise<Browser> {
     const response = await browser.send('/sign-in/email', {
       email: `${userId}@example.test`,
       password: PASSWORD,
@@ -992,6 +1007,7 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
         ok: true,
         passkeys: [],
         mayAdd: true,
+        onTablet: false,
         byCode: false,
       })
       const asked = await browser.ask('/passkey/new', {})
@@ -1162,23 +1178,242 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       expect(await sentTo(other)).toHaveLength(1)
     })
 
-    it('removing the one this browser is signed in with ends its alerts, and another’s only if it was used there', async () => {
+    it('removing the one this browser is signed in with ends its alerts too', async () => {
       const { userId, browser } = await somebody()
       const phone = new SoftwarePhone()
-      for (const usedElsewhere of [false, true]) {
-        await add(browser, phone)
-        const mine = new Browser()
-        await signIn(mine, phone)
-        if (usedElsewhere) await signIn(new Browser(), phone)
-        const here = await alertsOn(userId)
-        const there = await alertsOn(userId)
-        const [only] = await list(mine)
-        expect(await mine.ask('/passkey/remove', { id: only?.id, alerts: here })).toEqual({
+      await add(browser, phone)
+      const mine = new Browser()
+      await signIn(mine, phone)
+      const both = [await alertsOn(userId), await alertsOn(userId)]
+      const [only] = await list(mine)
+      expect(await mine.ask('/passkey/remove', { id: only?.id, alerts: both[0] })).toEqual({
+        ok: true,
+        signedOut: true,
+      })
+      for (const alerts of both) expect(await sentTo(alerts)).toEqual([])
+    })
+
+    it('a removed one ends the alerts elsewhere also when its sign-ins are gone already', async () => {
+      const { userId, browser } = await somebody()
+      const phone = new SoftwarePhone()
+      await add(browser, phone)
+      await signIn(new Browser(), phone)
+      // Run out and tidied away, or ended by the other browser a moment before.
+      await owner.query(
+        'delete from restro.auth_session where user_id = $1 and passkey_id is not null',
+        [userId],
+      )
+      const there = await alertsOn(userId)
+      const [only] = await list(browser)
+      expect(await browser.ask('/passkey/remove', { id: only?.id })).toEqual({
+        ok: true,
+        signedOut: false,
+      })
+      expect(await sentTo(there)).toEqual([])
+    })
+
+    it('one whose alerts can’t be ended stays, and trying again ends both', async () => {
+      const { userId, browser } = await somebody()
+      const phone = new SoftwarePhone()
+      await add(browser, phone)
+      const elsewhere = new Browser()
+      await signIn(elsewhere, phone)
+      const there = await alertsOn(userId)
+      const [only] = await list(browser)
+      const remove = () => browser.ask('/passkey/remove', { id: only?.id })
+      const other = await owner.connect()
+      try {
+        await other.query('begin')
+        await other.query(
+          'select 1 from restro.push_subscriptions where endpoint_hash = $1 for update',
+          [endpointHashOf(there)],
+        )
+        expect(await remove()).toEqual({ ok: false, error: 'failed' })
+      } finally {
+        await other.query('rollback')
+        other.release()
+      }
+      expect(await list(browser)).toEqual([only])
+      expect(await linesOf(userId)).toHaveLength(2)
+      expect(await remove()).toEqual({ ok: true, signedOut: false })
+      expect(await sentTo(there)).toEqual([])
+      expect(await elsewhere.opens(a)).toBe('/login')
+    })
+
+    it('one is removed, with its alerts, though its sign-ins can’t be tidied away', async () => {
+      const { userId, browser } = await somebody()
+      const phone = new SoftwarePhone()
+      await add(browser, phone)
+      const elsewhere = new Browser()
+      await signIn(elsewhere, phone)
+      const there = await alertsOn(userId)
+      const [only] = await list(browser)
+      tidying.fails = true
+      try {
+        expect(await browser.ask('/passkey/remove', { id: only?.id })).toEqual({
           ok: true,
-          signedOut: true,
+          signedOut: false,
         })
-        expect(await sentTo(here)).toEqual([])
-        expect(await sentTo(there)).toEqual(usedElsewhere ? [] : [userId])
+      } finally {
+        tidying.fails = false
+      }
+      expect(await sentTo(there)).toEqual([])
+      expect(await elsewhere.opens(a)).toBe('/login')
+    })
+
+    /** The Log's lines about somebody's passkeys, in every organisation. */
+    const linesOf = async (userId: string) =>
+      (
+        await owner.query<{
+          venue_id: string | null
+          step: string
+          details: object
+          actor: string
+        }>(
+          `select e.venue_id, e.to_state as step, e.details, e.actor
+             from restro.log_entries e
+             join restro.staff_members s on s.id = e.details ->> 'staffMemberId'
+            where s.user_id = $1 and e.to_state ~ '^passkey_' order by e.seq`,
+          [userId],
+        )
+      ).rows
+
+    it('adding and removing one is in the Log wherever the person works, without the key', async () => {
+      const { userId, browser } = await somebody()
+      await owner.query(
+        `insert into restro.auth_member (id, organization_id, user_id, role)
+         values ($1, $2, $3, 'member')`,
+        [`mb-${crypto.randomUUID()}`, b.tenantId, userId],
+      )
+      await roleRows(owner, b.tenantId).holdEverywhere(userId, 'owner')
+      const { options } = await browser.ask('/passkey/new', {})
+      const passkey = new SoftwarePhone().create(options)
+      secrets.push(passkey.id)
+      const made = await browser.send(
+        '/passkey/add',
+        { passkey },
+        { 'user-agent': 'x (iPhone; y)' },
+      )
+      expect(await made.json()).toEqual({ ok: true })
+      const [only] = await list(browser)
+      await browser.ask('/passkey/remove', { id: only?.id })
+      const lines = await linesOf(userId)
+      const places = [null, a.venues[0].id, null, ...b.venues.map(({ id }) => id)]
+      for (const step of ['passkey_added', 'passkey_removed']) {
+        const these = lines.filter((line) => line.step === step)
+        expect(these.map(({ venue_id }) => venue_id).toSorted(), step).toEqual(places.toSorted())
+        for (const { details, actor } of these) {
+          expect(details).toEqual({ staffMemberId: expect.any(String), device: 'iPhone' })
+          expect(actor).toBe(`user:${userId}`)
+        }
+      }
+    })
+
+    it('none is added or removed unseen: without its line in the Log it stays as it was', async () => {
+      const { userId, browser } = await somebody()
+      await add(browser, new SoftwarePhone())
+      const [only] = await list(browser)
+      const { options } = await browser.ask('/passkey/new', {})
+      const passkey = new SoftwarePhone().create(options)
+      const other = await owner.connect()
+      try {
+        await other.query('begin')
+        await other.query('select 1 from restro.venues where tenant_id = $1 for update', [
+          a.tenantId,
+        ])
+        const failed = { ok: false, error: 'failed' }
+        expect(await browser.ask('/passkey/add', { passkey })).toEqual(failed)
+        expect(await browser.ask('/passkey/remove', { id: only?.id })).toEqual(failed)
+      } finally {
+        await other.query('rollback')
+        other.release()
+      }
+      expect(await list(browser)).toEqual([only])
+      expect((await linesOf(userId)).map(({ step }) => step)).toEqual([
+        'passkey_added',
+        'passkey_added',
+      ])
+    })
+
+    it('one made too slowly for the sign-in asks for it again, and is not added', async () => {
+      const { userId, browser } = await somebody()
+      const { options } = await browser.ask('/passkey/new', {})
+      const passkey = new SoftwarePhone().create(options)
+      await grownOld(userId)
+      expect(await browser.ask('/passkey/add', { passkey })).toEqual({
+        ok: false,
+        error: 'sign_in_again',
+      })
+      expect(await list(browser)).toEqual([])
+    })
+
+    it('Restro’s team signs in with one, for 12 hours, and as nobody once its grant ends', async () => {
+      const { userId } = await withPassword(b, 'manager')
+      const granted = new Date(Date.now() - 48 * 3_600_000)
+      await owner.query(
+        "insert into restro.operators (user_id, granted_by, granted_at) values ($1, 'test', $2)",
+        [userId, granted],
+      )
+      try {
+        const phone = new SoftwarePhone()
+        const before = seen.infos.length
+        expect(await add(await signedInWithPassword(userId), phone)).toEqual({ ok: true })
+        expect(seen.infos.slice(before)).toEqual([
+          { event: 'team_passkey_added', account: userId, device: 'unknown' },
+        ])
+        const browser = new Browser()
+        const entered = async () => {
+          expect(await signIn(browser, phone)).toEqual({ ok: true })
+          asking.cookie = browser.cookie
+          const answer = await enterOrganization(a.tenantId)
+          return answer.ok
+        }
+        expect(await entered()).toBe(true)
+        expect((await browser.access())?.restroTeam).toBe(true)
+        expect(await browser.opens(a)).toBe(a.venues[0].id)
+        const began = (ago: number) =>
+          owner.query('update restro.auth_session set created_at = $2 where user_id = $1', [
+            userId,
+            new Date(Date.now() - ago),
+          ])
+        await began(12 * 3_600_000 - 60_000)
+        expect(await browser.opens(a)).toBe(a.venues[0].id)
+        await began(12 * 3_600_000)
+        expect(await browser.opens(a)).toBe('/login')
+        expect(await entered()).toBe(true)
+
+        const [only] = await list(browser)
+        const elsewhere = new Browser()
+        await signIn(elsewhere, phone)
+        await owner.query('update restro.operators set revoked_at = now() where user_id = $1', [
+          userId,
+        ])
+        for (const left of [browser, elsewhere]) {
+          expect(await left.opens(a)).not.toBe(a.venues[0].id)
+          expect((await left.access())?.restroTeam ?? false).toBe(false)
+        }
+        expect(await entered()).toBe(false)
+        expect(await browser.ask('/passkey/remove', { id: only?.id })).toMatchObject({ ok: true })
+      } finally {
+        await owner.query('delete from restro.operators where user_id = $1', [userId])
+      }
+    })
+
+    it('removing one of Restro’s team leaves a line in the server’s log, with no name', async () => {
+      const { userId, browser } = await somebody()
+      await add(browser, new SoftwarePhone())
+      await owner.query("insert into restro.operators (user_id, granted_by) values ($1, 'test')", [
+        userId,
+      ])
+      try {
+        const [only] = await list(browser)
+        const before = seen.infos.length
+        await browser.ask('/passkey/remove', { id: only?.id })
+        expect(seen.infos.slice(before)).toEqual([
+          { event: 'team_passkey_removed', account: userId, device: 'unknown' },
+        ])
+      } finally {
+        await owner.query('delete from restro.operators where user_id = $1', [userId])
       }
     })
 
@@ -1405,6 +1640,61 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
         expect(await tablet.ask(path, body), path).toEqual({ ok: false, error: 'unsupported' })
       }
       await readyToSave(new Browser(), new SoftwarePhone(), code)
+    })
+
+    it('no passkey is made on a paired tablet, whoever signs in on it, until it is removed', async () => {
+      const made = await addDevice(giverOf(a).scope, 'Bar tablet')
+      if (!made.ok) throw new Error(made.error)
+      secrets.push(made.code, made.code.replaceAll('-', ''))
+      const tablet = new Browser()
+      expect(await (await tablet.send('/device/pair', { code: made.code })).json()).toEqual({
+        ok: true,
+      })
+      const device = await owner.query<{ account_user_id: string }>(
+        'select account_user_id from restro.shared_devices where id = $1',
+        [made.deviceId],
+      )
+      accounts.push(device.rows[0]?.account_user_id ?? '')
+      // Somebody of this club, and somebody the tablet's own club doesn't know.
+      const no = { ok: false, error: 'unsupported' }
+      for (const org of [a, b]) {
+        const { userId } = await withPassword(org, 'manager')
+        await signedInWithPassword(userId, tablet)
+        expect(await tablet.opens(org)).toBe(org.venues[0].id)
+        expect(await tablet.ask('/passkey/new', {})).toEqual(no)
+        expect(await tablet.ask('/passkey/mine', {})).toMatchObject({
+          ok: true,
+          mayAdd: false,
+          onTablet: true,
+        })
+      }
+      const person = await waiter()
+      const { code } = await codeFor(person)
+      expect(await tablet.ask('/phone/code', { code })).toEqual(no)
+
+      // A question asked before the browser was paired is no way round it.
+      const key = [...tablet.jar].filter(([name]) => name.includes('device_key'))
+      expect(key).toHaveLength(1)
+      const phone = new Browser()
+      const ready = await readyToSave(phone, new SoftwarePhone(), code)
+      const { userId } = await withPassword(a, 'manager')
+      const own = await signedInWithPassword(userId)
+      const asked = await own.ask('/passkey/new', {})
+      for (const [name, value] of key) {
+        phone.jar.set(name, value)
+        own.jar.set(name, value)
+      }
+      expect(await phone.ask('/phone/save', { passkey: ready.passkey })).toEqual(no)
+      const passkey = new SoftwarePhone().create(asked.options)
+      expect(await own.ask('/passkey/add', { passkey })).toEqual(no)
+      expect(await phonesOf(person)).toEqual([])
+
+      await owner.query('update restro.shared_devices set revoked_at = now() where id = $1', [
+        made.deviceId,
+      ])
+      expect(await own.ask('/passkey/new', {})).toMatchObject({ ok: true })
+      expect(await own.ask('/passkey/mine', {})).toMatchObject({ mayAdd: true, onTablet: false })
+      await readyToSave(phone, new SoftwarePhone(), code)
     })
 
     it('not a tablet known only by the organisation its sign-in is in', async () => {

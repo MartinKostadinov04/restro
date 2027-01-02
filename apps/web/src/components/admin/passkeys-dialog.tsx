@@ -1,7 +1,8 @@
 'use client'
 
 // Somebody's own passkeys (#1280), from their name menu: what they are for, the ones they have, one
-// more for the device in hand, and ending one. Never on a shared device, whose menu has no such item.
+// more for the device in hand, and ending one. A shared device's menu has no such item; on a paired
+// tablet where somebody signed in themselves it says why none can be added.
 import { useRouter } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -68,7 +69,9 @@ export function PasskeysDialog({ open, onOpenChange, onClosed }: PasskeysDialogP
     })
   const sentence = (error: PhoneTrouble) => {
     if (error === 'already_here') return t('passkey_already_here')
-    if (error === 'no_lock_or_unsupported' || error === 'unsupported') return t('passkey_no_lock')
+    if (error === 'no_lock_or_unsupported') return t('passkey_no_lock')
+    // Where the list offers to add one, only a tablet paired since then is refused so.
+    if (error === 'unsupported') return t('passkey_on_tablet')
     return trouble(error === 'cancelled' || error === 'too_many' ? error : 'failed')
   }
 
@@ -165,7 +168,9 @@ export function PasskeysDialog({ open, onOpenChange, onClosed }: PasskeysDialogP
               ))}
             </ul>
           )}
-          {typeof mine === 'object' && mine.mayAdd && passkeysHere() ? (
+          {typeof mine === 'object' && mine.onTablet ? (
+            <p className="text-sm">{t('passkey_on_tablet')}</p>
+          ) : typeof mine === 'object' && mine.mayAdd && passkeysHere() ? (
             <DialogFooter>
               <Button disabled={busy} onClick={() => void add()}>
                 {t('passkey_add')}

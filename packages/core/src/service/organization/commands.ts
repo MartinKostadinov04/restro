@@ -1,11 +1,12 @@
 // Every command of the organisation form, by name. A venue's command is never one of them.
 
+import { PASSKEY_DEVICES } from '@restro/db'
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
 import { EndpointHash, pushEnd } from '../alerts'
 import { AccountIdSchema } from '../context'
-import { removeMyPhone } from '../own-phones'
+import { logMyPasskey, PASSKEY_STEPS, removeMyPhone } from '../own-phones'
 import { OWNERS_PERMISSION } from '../power'
 import { DisplayNameSchema } from '../staff'
 import { organizationCommand } from './definition'
@@ -44,6 +45,17 @@ export const ORGANIZATION_COMMANDS = {
     sender: { origin: 'staff', own: true },
     holds: 'same',
     handle: removeMyPhone,
+  }),
+  /** Somebody added a passkey to their own account, or removed one (#1280): the Log's line, and no more. */
+  'passkey.log_mine': organizationCommand({
+    schema: z.strictObject({
+      type: z.literal('passkey.log_mine'),
+      step: z.enum(PASSKEY_STEPS),
+      device: z.enum(PASSKEY_DEVICES).nullable(),
+    }),
+    sender: { origin: 'staff', own: true },
+    holds: 'same',
+    handle: logMyPasskey,
   }),
   /**
    * One account's alerts end on one device (#1280): it signed out there, or somebody else signed in.

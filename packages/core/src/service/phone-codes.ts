@@ -43,7 +43,7 @@ import { isPhoneAccountEmail, phoneAccountEmail } from '../phone-account'
 import { AccountIdSchema } from './context'
 import { defineCommand, type ServiceTx } from './definition'
 import { holdsOperatorGrant } from './grants'
-import { asRestroGiver, codeEntry, endOwnPhones, giverInLog, restroGiver } from './own-phones'
+import { asRestroGiver, codeEntry, endOwnPhones, givenInLog, restroGiver } from './own-phones'
 import { holdsMore, powerNextTo } from './pin-marks'
 import { accepted, refused, type ServiceResult } from './results'
 import { type HeldAssignment, rolesHeldBy } from './roles-held'
@@ -332,8 +332,9 @@ export async function issuePhoneCode(
     .onConflictDoNothing()
     .returning({ id: personPhoneCodes.id })
   if (row === undefined) return refused(null, 'code_taken')
-  const made = { staffMemberId: member.id, givenBy: giver.givenBy }
-  await stx.log(codeEntry(made, 'phone_code_issued', { replaced: earlier !== undefined }))
+  const made = { staffMemberId: member.id, ...giver }
+  const replaced = earlier !== undefined
+  await stx.log(await codeEntry(stx.tx, made, 'phone_code_issued', { replaced }))
   return accepted(null, { details: { codeId, expiresAt: expiresAt.toISOString() } })
 }
 
@@ -354,7 +355,7 @@ export async function cancelPhoneCode(
     return ended === undefined ? refused(null, 'code_missing') : accepted(null, { details })
   }
   await endCodes(stx, code, 'cancelled')
-  await stx.log(codeEntry(code, 'phone_code_cancelled'))
+  await stx.log(await codeEntry(stx.tx, code, 'phone_code_cancelled'))
   return accepted(null, { details })
 }
 
@@ -399,7 +400,9 @@ export async function tryPhoneCode(
       })
       .where(and(eq(personPhoneCodes.id, code.id), isNull(personPhoneCodes.endedAt)))
       .returning({ endReason: personPhoneCodes.endReason })
-    if (counted?.endReason === 'locked') await stx.log(codeEntry(code, 'phone_code_locked'))
+    if (counted?.endReason === 'locked') {
+      await stx.log(await codeEntry(stx.tx, code, 'phone_code_locked'))
+    }
   })
   return refused(null, locked ? 'code_locked' : 'code_wrong')
 }
@@ -484,12 +487,7 @@ export async function savePhone(
   await stx.log({
     kind: 'staff.changed',
     toState: 'own_phone_added',
-    details: {
-      staffMemberId: person.id,
-      phoneId,
-      device: command.passkey.device,
-      givenBy: giverInLog(code.givenBy),
-    },
+    details: { ...(await givenInLog(stx.tx, code)), phoneId, device: command.passkey.device },
   })
   return accepted(null, { details: { phoneId, passkeyId } })
 }

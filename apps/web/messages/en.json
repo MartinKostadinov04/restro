@@ -511,7 +511,8 @@
     "passkey_removed": "Passkey removed.",
     "passkey_device_other": "Another device",
     "passkey_already_here": "This device already has your passkey.",
-    "passkey_no_lock": "This device can't make a passkey. Check that it has a screen lock and try again."
+    "passkey_no_lock": "This device can't make a passkey. Check that it has a screen lock and try again.",
+    "passkey_on_tablet": "You can't add a passkey on a shared tablet. Add it on your own phone or computer."
   },
   "nav": {
     "venues": "Venues",
@@ -2790,9 +2791,12 @@
     "lg_ph_added": "Phone added: {who}",
     "lg_ph_ended": "Phone removed: {who}",
     "lg_ph_from": "code from {giver}",
+    "lg_ph_from_own": "code from their own phone",
     "lg_ph_left": "no longer on the staff",
     "lg_ph_unlinked": "their account was unlinked",
     "lg_ph_giver_less": "{giver} no longer has every permission they have",
+    "lg_key_added": "Passkey added: {who}",
+    "lg_key_removed": "Passkey removed: {who}",
     "lg_tab_code": "Tablet code made: {device}",
     "lg_tab_code_cancelled": "Tablet code cancelled: {device}",
     "lg_tab_code_locked": "Tablet code stopped after too many wrong tries: {device}",

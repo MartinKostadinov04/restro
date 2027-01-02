@@ -4,6 +4,7 @@ import { isDeviceAccountEmail } from '@restro/core/service'
 import { getSessionFromCtx } from 'better-auth/api'
 
 import type { AlertsOwner } from './alerts-here'
+import { deviceKeyOf, isPairedTablet } from './device-pairing'
 import { accountOf } from './leaving'
 import { keyHolds } from './own-phones'
 import { everSharedDevice } from './team'
@@ -17,9 +18,20 @@ export interface SignedInHere extends AlertsOwner {
   readonly sessionId: string
   readonly token: string
   readonly tablet: boolean
+  /** An account of Restro's team. */
+  readonly team: boolean
 }
 
-/** Who is signed in on this browser, if their sign-in still counts, and whether it is a tablet. */
+/** Whether this browser is a paired shared tablet, whoever is signed in on it (`isPairedTablet`). */
+export const onPairedTablet = (ctx: Ctx): Promise<boolean> =>
+  isPairedTablet(
+    deviceKeyOf(
+      (name) => ctx.getCookie(name) ?? undefined,
+      ctx.context.authCookies.sessionToken.attributes.secure === true,
+    ),
+  )
+
+/** Who is signed in on this browser, if their sign-in still counts, and whether it is a tablet's. */
 export async function signedInHere(ctx: Ctx): Promise<SignedInHere | null> {
   const found = await getSessionFromCtx(ctx)
   if (!found) return null
@@ -38,6 +50,7 @@ export async function signedInHere(ctx: Ctx): Promise<SignedInHere | null> {
     sessionId: session.id,
     token: session.token,
     organizations: [...organizations],
+    team: account.teamSince !== null,
     tablet:
       isDeviceAccountEmail(user.email) || (await everSharedDevice([...organizations], session.id)),
   }

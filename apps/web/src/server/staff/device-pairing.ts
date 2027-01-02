@@ -30,8 +30,15 @@ import {
   formatDeviceCode,
   type TabletRole,
 } from '@restro/core/service'
-import { authSession, devicePairingCodes, sharedDevices, withTenant } from '@restro/db'
-import { and, eq, gt, isNull, sql } from 'drizzle-orm'
+import {
+  authMember,
+  authSession,
+  authUser,
+  devicePairingCodes,
+  sharedDevices,
+  withTenant,
+} from '@restro/db'
+import { and, eq, gt, isNull, like, sql } from 'drizzle-orm'
 
 import { getAuthDb, getPool } from '../db'
 import { serverEnv } from '../env'
@@ -210,6 +217,34 @@ export async function deviceAccountHolds(input: {
   )
   if (device?.credentialHash == null) return false
   return sameHash(device.credentialHash, deviceKeyHash(input.deviceKey))
+}
+
+/**
+ * Whether the browser with this key is a paired tablet that nobody has removed, whoever is signed in on
+ * it now. The key doesn't say whose tablet it is, and nothing reads the devices of every organisation
+ * at once, so each one that has paired a tablet is asked.
+ */
+export async function isPairedTablet(deviceKey: string | undefined): Promise<boolean> {
+  if (deviceKey === undefined) return false
+  const credentialHash = deviceKeyHash(deviceKey)
+  const organizations = await getAuthDb()
+    .selectDistinct({ id: authMember.organizationId })
+    .from(authMember)
+    .innerJoin(authUser, eq(authUser.id, authMember.userId))
+    .where(like(authUser.email, `%@${DEVICE_ACCOUNT_EMAIL_DOMAIN}`))
+  for (const { id } of organizations) {
+    const found = await withTenant(getPool(), id, (tx) =>
+      tx
+        .select({ id: sharedDevices.id })
+        .from(sharedDevices)
+        .where(
+          and(eq(sharedDevices.credentialHash, credentialHash), isNull(sharedDevices.revokedAt)),
+        )
+        .limit(1),
+    )
+    if (found.length > 0) return true
+  }
+  return false
 }
 
 /** Signs a device account out everywhere: its sessions are deleted (Better Auth's own rows). */

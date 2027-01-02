@@ -651,8 +651,8 @@ export async function readSentOrderDetail(
 // ───────────────────────────────── the Log ─────────────────────────────────
 
 /**
- * The steps of setting up a person's own phone and a shared tablet (#1280), as their entries carry
- * them: the code, what became of it, and the device.
+ * The steps of setting up a person's own phone, a shared tablet and a passkey of somebody's own
+ * account (#1280), as their entries carry them: the code, what became of it, and the device.
  */
 export const SET_UP_STEPS = [
   'phone_code_issued',
@@ -660,6 +660,8 @@ export const SET_UP_STEPS = [
   'phone_code_locked',
   'own_phone_added',
   'own_phone_ended',
+  'passkey_added',
+  'passkey_removed',
   'code_issued',
   'code_cancelled',
   'code_locked',
@@ -669,10 +671,15 @@ export const SET_UP_STEPS = [
 /** One of those steps, on the line of the Log about it. Never the code. */
 export interface LogSetUp {
   readonly step: (typeof SET_UP_STEPS)[number]
-  /** What the phone is, where its browser said. */
+  /** What the phone, or the device of a passkey, is, where its browser said. */
   readonly device: string | null
-  /** Who gave a phone's code; null for a tablet, and where nobody is named any more. */
+  /**
+   * Who answers for a phone: whoever gave its code, or the phone the person made the code on
+   * (`ownPhone`). Null for everything else, and where nobody is named any more.
+   */
   readonly giver: Who | null
+  /** The person made the code on a phone of their own, so nobody gave it to them. */
+  readonly ownPhone: boolean
   /** Why a phone ended, in `PhoneEndReason`'s words. */
   readonly why: string | null
   /** The code took the place of one still waiting. */
@@ -926,6 +933,7 @@ function setUpOf(
           : name === undefined
             ? null
             : { kind: 'person', name },
+      ownPhone: row.details.ownPhone === true,
       why: step === 'own_phone_ended' ? row.reason : null,
       replaced: row.details.replaced === true,
     },

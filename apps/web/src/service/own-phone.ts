@@ -113,6 +113,8 @@ export interface MyPasskey {
 export interface MyPasskeys {
   readonly passkeys: readonly MyPasskey[]
   readonly mayAdd: boolean
+  /** This browser is a shared tablet, where nobody gets a passkey. */
+  readonly onTablet: boolean
   /** Theirs come with codes: they have no email to sign in with. */
   readonly byCode: boolean
 }

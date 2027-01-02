@@ -12,7 +12,13 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { SidebarProvider } from '@/components/ui/sidebar'
-import { addPasskey, myPasskeys, passkeysHere, removePasskey } from '@/service/own-phone'
+import {
+  addPasskey,
+  type MyPasskeys,
+  myPasskeys,
+  passkeysHere,
+  removePasskey,
+} from '@/service/own-phone'
 import { stopPushOnThisBrowser } from '@/service/push-device'
 import { MESSAGES, renderWithIntl } from '@/test-utils'
 
@@ -44,8 +50,12 @@ vi.mock('@/service/own-phone', () => ({
 
 const PHONE = { id: 'key-1', device: 'iPhone', addedAt: '2027-01-02T10:00:00.000Z' }
 const OTHER = { id: 'key-2', device: null, addedAt: '2026-12-20T10:00:00.000Z' }
-const has = (...passkeys: (typeof PHONE | typeof OTHER)[]) =>
-  vi.mocked(myPasskeys).mockResolvedValue({ ok: true, passkeys, mayAdd: true, byCode: false })
+type Key = typeof PHONE | typeof OTHER
+const listed = (passkeys: readonly Key[], mayAdd: boolean, more: Partial<MyPasskeys> = {}) =>
+  vi
+    .mocked(myPasskeys)
+    .mockResolvedValue({ ok: true, passkeys, mayAdd, onTablet: false, byCode: false, ...more })
+const has = (...passkeys: Key[]) => listed(passkeys, true)
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -109,7 +119,7 @@ describe('the Passkeys dialog', () => {
     ['failed', 'Setting up failed. Try again.'],
     ['too_many', 'Too many attempts. Wait a few minutes and try again.'],
     ['already_here', 'This device already has your passkey.'],
-    ['unsupported', MESSAGES.en.user.passkey_no_lock],
+    ['unsupported', MESSAGES.en.user.passkey_on_tablet],
     ['no_lock_or_unsupported', MESSAGES.en.user.passkey_no_lock],
   ] as const)('says why none was added: %s', async (error, sentence) => {
     vi.mocked(addPasskey).mockResolvedValue({ ok: false, error })
@@ -134,13 +144,7 @@ describe('the Passkeys dialog', () => {
 
   it.each([
     ['in a browser without passkeys', () => vi.mocked(passkeysHere).mockReturnValue(false)],
-    [
-      'to somebody whose phones come with codes',
-      () =>
-        vi
-          .mocked(myPasskeys)
-          .mockResolvedValue({ ok: true, passkeys: [PHONE], mayAdd: false, byCode: true }),
-    ],
+    ['to somebody whose phones come with codes', () => listed([PHONE], false, { byCode: true })],
   ])('offers no adding %s', async (_, given) => {
     has(PHONE)
     given()
@@ -148,6 +152,18 @@ describe('the Passkeys dialog', () => {
     await dialog.findByText('iPhone')
     expect(dialog.queryByRole('button', ADD)).toBeNull()
   })
+
+  it.each(['en', 'bg'] as const)(
+    'says why on a shared tablet, in place of adding (%s)',
+    async (locale) => {
+      listed([PHONE], false, { onTablet: true })
+      const { dialog } = await openDialog(locale)
+      const words = MESSAGES[locale].user
+      expect(await dialog.findByText(words.passkey_on_tablet)).toBeTruthy()
+      expect(dialog.queryByRole('button', { name: words.passkey_add })).toBeNull()
+      expect(dialog.getByText('iPhone')).toBeTruthy()
+    },
+  )
 
   it('asks before it ends one, and keeps it when they say so', async () => {
     has(PHONE, OTHER)
@@ -168,12 +184,7 @@ describe('the Passkeys dialog', () => {
   })
 
   it('says a phone set up with a code needs a new one', async () => {
-    vi.mocked(myPasskeys).mockResolvedValue({
-      ok: true,
-      passkeys: [PHONE],
-      mayAdd: false,
-      byCode: true,
-    })
+    listed([PHONE], false, { byCode: true })
     const { user, dialog } = await openDialog()
     await user.click(await dialog.findByRole('button', { name: /^Remove: iPhone/ }))
     expect(screen.getByText(MESSAGES.en.user.passkey_remove_body_no_email)).toBeTruthy()
