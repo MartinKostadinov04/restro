@@ -25,15 +25,15 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { PERMISSION_LIST, type ShippedRole, shippedRole } from '../../access'
 import { appDatabaseUrl, hasDatabase } from '../../apply/test-database'
+import { CONVERSION_CHECK_SQL, CONVERSION_SQL } from './conversion-sql'
+import { newPermissionsOfRole, oldPermissionsOfRole } from './convert'
 import {
   DEFAULT_ROLE_PERMISSIONS,
   type DefaultRoleKind,
   grantedPermissions,
   PERMISSIONS,
   type Permission,
-} from '../permissions'
-import { CONVERSION_CHECK_SQL, CONVERSION_SQL } from './conversion-sql'
-import { newPermissionsOfRole, oldPermissionsOfRole } from './convert'
+} from './list'
 
 const DB = new URL('../../../../db/', import.meta.url)
 const MIGRATIONS = fileURLToPath(new URL('migrations', DB))

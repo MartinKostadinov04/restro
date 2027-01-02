@@ -1,15 +1,12 @@
 // Staff PINs (D122 §7; #72): Restro draws four digits and never a weak one, the HMAC is keyed by
 // the pepper and bound to the tenant, a short pepper is refused without showing it, a session is
 // fresh for 15 minutes, and the default roles hold what the design's table says.
+
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS } from '../testing/old-permissions/list'
 
 import { FRESH_SIGN_IN_MINUTES, isFreshSignIn } from './context'
-import {
-  DEFAULT_ROLE_KINDS,
-  DEFAULT_ROLE_PERMISSIONS,
-  isDefaultRoleKind,
-  PERMISSIONS,
-} from './permissions'
+import { DEFAULT_ROLE_KINDS, isDefaultRoleKind } from './permissions'
 import { checkPinPepper, generatePin, isWeakPin, MIN_PIN_PEPPER_LENGTH, pinHmac } from './pins'
 
 const PEPPER = 'p'.repeat(MIN_PIN_PEPPER_LENGTH)

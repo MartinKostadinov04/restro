@@ -178,11 +178,9 @@ reservation_settings.set | from staff | by what it changes; a fresh sign-in
 reservation_website.add | from staff | booking_settings.online; a fresh sign-in
 reservation_website.remove | from staff | booking_settings.online; a fresh sign-in
 role.archive | from staff | roles.edit; a fresh sign-in
-role.copy | from staff | roles.edit; a fresh sign-in
 role.duplicate | from staff | roles.edit; a fresh sign-in
 role.reset | from staff | roles.edit; a fresh sign-in
 role.save | from staff | roles.edit; a fresh sign-in
-role.update | from staff | roles.edit; a fresh sign-in
 sent_order.answer | from staff | calls.order_found
 sent_order.expire | from worker | no permission
 sent_order.start | from worker | no permission
@@ -231,7 +229,7 @@ songs.mark_played | from staff | songs.play or songs.greeting; no PIN on a table
 songs.open_door | from staff | songs.door; no PIN on a tablet
 songs.release_expired | from worker | no permission
 songs.release_hold | from worker | no permission
-songs.reply_report | from staff | songs.queue
+songs.reply_report | from staff | songs.refuse
 songs.set_awaiting_size | from staff | songs.waiting_size; no PIN on a tablet
 songs.undo_mark | from staff | songs.play or songs.greeting; no PIN on a tablet
 spot.remove | from staff | booking_settings.plan

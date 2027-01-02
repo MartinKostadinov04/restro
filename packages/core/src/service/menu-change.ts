@@ -18,7 +18,7 @@ import { and, desc, eq, gte, isNotNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { newId } from '../ids'
-import { MENU_CHANGED_A_LOT_KIND } from './alert-rules'
+import { alertPermission, MENU_CHANGED_A_LOT_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { accepted, type ServiceResult } from './results'
 
@@ -114,7 +114,7 @@ export async function raiseMenuChangedALot(
     kind: MENU_CHANGED_A_LOT_KIND,
     audience: 'venue',
     subjectId: stx.venueId,
-    permission: 'alerts.answer',
+    permission: alertPermission(MENU_CHANGED_A_LOT_KIND, 'venue'),
     details: {
       hidden: command.hidden,
       added: command.added,
@@ -137,7 +137,6 @@ export const menuChangedALot = () =>
   defineCommand({
     schema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: raiseMenuChangedALot,
   })

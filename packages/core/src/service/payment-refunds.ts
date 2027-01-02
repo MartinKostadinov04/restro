@@ -34,7 +34,7 @@ import { z } from 'zod'
 import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor } from '../money'
 import { closeAlertRows, openAlertsOf } from './alert-rows'
-import { PAYMENT_REFUNDED_KIND } from './alert-rules'
+import { alertPermission, PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { paidTwice } from './paid-twice'
 import { type Locked, lockAccountRow, lockRoute, refusedLock } from './pay-route'
@@ -51,9 +51,6 @@ import { REFUND_CARD_TRIES } from './share-refund-state'
 import { changedSince, tokenEntry, UndoTokenSchema } from './undo'
 
 const refundId = idSchema('rf')
-
-/** The alert permission of a refund or a dispute: managers and owners (decision log 5.3). */
-export const FOLLOW_UP_ALERT_PERMISSION = 'money.follow_up' as const
 
 /** A refund row as the commands and the reads see it. */
 export type RefundRow = typeof paymentRefunds.$inferSelect
@@ -864,7 +861,7 @@ export async function insertRefundAlert(
     kind: PAYMENT_REFUNDED_KIND,
     audience: 'venue',
     subjectId: payment.id,
-    permission: FOLLOW_UP_ALERT_PERMISSION,
+    permission: alertPermission(PAYMENT_REFUNDED_KIND, 'venue'),
     details: {
       paymentId: payment.id,
       refundId,
@@ -999,7 +996,6 @@ export function paymentStornoDone() {
   return defineCommand({
     schema: StornoSchema('payment.storno_done'),
     origins: ['staff'],
-    permission: 'money.follow_up',
     asks: 'payments.storno',
     idempotency: 'by_nature',
     undoable: { kinds: ['payment.storno'] },
@@ -1017,7 +1013,6 @@ export function paymentStornoUndo() {
   return defineCommand({
     schema: StornoSchema('payment.storno_undo').extend({ undo: UndoTokenSchema }),
     origins: ['staff'],
-    permission: 'money.follow_up',
     asks: 'payments.storno',
     idempotency: 'by_nature',
     undoStale: (stx, command, entry) =>
@@ -1103,7 +1098,6 @@ export function paymentRefundFailedSeen() {
   return defineCommand({
     schema: FailedSeenSchema('payment.refund_failed_seen'),
     origins: ['staff'],
-    permission: 'money.follow_up',
     asks: 'payments.storno',
     idempotency: 'by_nature',
     undoable: { kinds: ['payment.refund_failed_seen'] },
@@ -1120,7 +1114,6 @@ export function paymentRefundFailedSeenUndo() {
   return defineCommand({
     schema: FailedSeenSchema('payment.refund_failed_seen_undo').extend({ undo: UndoTokenSchema }),
     origins: ['staff'],
-    permission: 'money.follow_up',
     asks: 'payments.storno',
     idempotency: 'by_nature',
     undoStale: (stx, command, entry) =>

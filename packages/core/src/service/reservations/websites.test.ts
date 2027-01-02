@@ -21,7 +21,7 @@ describe("the websites' commands", () => {
   it('are settings-class: the reservation settings, the password again, a person only', () => {
     for (const type of ['reservation_website.add', 'reservation_website.remove'] as const) {
       const definition = RESERVATION_COMMANDS[type]
-      expect(definition.permission, type).toBe('settings.reservations')
+      expect(definition.asks, type).toBe('booking_settings.online')
       expect(definition.freshSignIn, type).toBe(true)
       expect(definition.origins, type).toEqual(['staff'])
       expect(definition.venueLock, type).toBe('update')

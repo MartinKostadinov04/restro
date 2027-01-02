@@ -417,7 +417,7 @@ describe.skipIf(!hasDatabase)(
 
       const access = await as(phone, getAccess)
       expect(access?.organizations.map((org) => org.id)).toEqual([b.tenantId])
-      expect(access?.organization).toMatchObject({ id: b.tenantId, role: 'owner' })
+      expect(access?.organization).toMatchObject({ id: b.tenantId })
       expect(await as(phone, () => page(b))).toBe(b.venues[0].id)
       expect(await as(phone, () => page(a))).toBe('NEXT_HTTP_ERROR_FALLBACK;404')
       // The password prompt puts a new sign-in back in the organisation the old one names.

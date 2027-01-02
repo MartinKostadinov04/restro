@@ -34,7 +34,7 @@ import { venuePath } from '@restro/core'
 // the bill, pay first — one of which is always the one in force, so an empty rule reads "The club's
 // rule" and never as a blank. A tap writes at once with Undo on the toast; where a table of theirs
 // carries a pay-first setting of its own, one line says so, because that setting wins over the
-// party's (D122 §5). A role without `reservations.pay_rule` reads the rule as text and one line
+// party's (D122 §5). A role without `booking_money.rule` reads the rule as text and one line
 // saying who may; on a shared device the cards are there and the PIN sheet names the person (D141).
 //
 // A booking that asked for a prepayment has its Prepayment line under it (#582,

@@ -459,7 +459,6 @@ describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app 
       'test.write': defineCommand({
         schema: WRITER,
         origins: ['worker'],
-        permission: null,
         idempotency: 'by_nature',
         handle: async (stx, command) => {
           const row = await lockReservation(stx, command.reservationId)

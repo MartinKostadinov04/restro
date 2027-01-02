@@ -79,7 +79,6 @@ import { isLogGroup, type LogGroup, logKindsOf } from './log-view'
 import { becauseOf, cardsStopped, type LogCard, type PaymentBecause } from './payment-because'
 import { type PaymentSong, songOf } from './payment-song'
 import { NOT_ENDED_KIND, TEAM_TOLD_KIND } from './payment-trace'
-import type { Permission } from './permissions'
 import {
   noShowRatePercent,
   RESERVATION_COUNT_KEYS,
@@ -153,7 +152,6 @@ export interface Reader {
     readonly dayEndsAt: string
     readonly currency: string
   }
-  readonly held: ReadonlySet<Permission>
   /** Whether they hold this permission of the new list here (D212). */
   may(key: VenueKey): boolean
   /** A shared device's own account: a person's PIN names who answers (D122 §7). */
@@ -239,7 +237,6 @@ export async function open(tx: ReadTx, input: ReadInput): Promise<Opened> {
     facts: input.facts,
   })
   if (!grants.ok) return { ok: false, code: grants.code }
-  const held = grants.permissions
   if (!grants.reads) return { ok: false, code: 'permission_denied' }
   const { whyNot } = await standingIn(tx, {
     tenantId: input.tenantId,
@@ -263,7 +260,6 @@ export async function open(tx: ReadTx, input: ReadInput): Promise<Opened> {
         dayEndsAt: String(venue.serviceDayEndsAt).slice(0, 5),
         currency: venue.currency,
       },
-      held,
       may,
       device: grants.device === true,
       operator: input.actor.kind === 'operator',

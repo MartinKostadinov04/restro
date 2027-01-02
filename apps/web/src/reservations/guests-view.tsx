@@ -11,7 +11,7 @@
 // without a way on. Archive is one tap with Undo on the toast; a row's Restore brings him back.
 // Nothing here is ever wiped on a timer: a guest leaves the list only by an erasure.
 //
-// Working the list is "working tonight's reservations" (`reservations.tonight`), so a shared
+// Working the list is "working tonight's reservations" (`guests.see`), so a shared
 // device asks for a PIN: it touches a guest's details, and the Log names who did (D141).
 import { ChevronRightIcon, EllipsisIcon, UserPlusIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'

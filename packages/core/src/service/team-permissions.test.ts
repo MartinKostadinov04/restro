@@ -88,8 +88,8 @@ describe.skipIf(!hasDatabase)('the team, one permission at a time (as restro_app
     'staff.rename': { type: 'staff.rename', staffMemberId: target, displayName: 'Renamed' },
     'staff.assign': { type: 'staff.assign', staffMemberId: target, roleId: plainRole },
     'pin.reveal': { type: 'pin.reveal', staffMemberIds: [target] },
-    'role.copy': {
-      type: 'role.copy',
+    'role.duplicate': {
+      type: 'role.duplicate',
       fromRoleId: plainRole,
       name: `Copy ${randomUUID().slice(0, 8)}`,
     },
@@ -100,7 +100,7 @@ describe.skipIf(!hasDatabase)('the team, one permission at a time (as restro_app
     ['people.edit', 'staff.rename'],
     ['people.give_role', 'staff.assign'],
     ['people.pin', 'pin.reveal'],
-    ['roles.edit', 'role.copy'],
+    ['roles.edit', 'role.duplicate'],
     ['devices.add', 'device.code_cancel'],
   ])('%s alone does %s and nothing else of the others', async (key, does) => {
     const actor = await holding(key)
@@ -235,7 +235,11 @@ describe.skipIf(!hasDatabase)('the team, one permission at a time (as restro_app
   })
 
   it("gives a tablet no Owner or Admin role, and no venue's own Owner role", async () => {
-    await run({ type: 'role.copy', fromRoleId: 'owner', name: `Made ${randomUUID().slice(0, 8)}` })
+    await run({
+      type: 'role.duplicate',
+      fromRoleId: 'owner',
+      name: `Made ${randomUUID().slice(0, 8)}`,
+    })
     const { rows } = await world.owner.query<{ id: string; kind: string }>(
       `select id, kind from restro.roles
         where tenant_id = $1 and kind in ('owner', 'admin', 'venue_owner')`,

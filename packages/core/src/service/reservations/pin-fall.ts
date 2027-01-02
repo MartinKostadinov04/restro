@@ -227,7 +227,7 @@ export function pinFallActionOf(type: string, payload: unknown): PinFallAction |
     // A prepaid party's deduction in the POS (D180) is money on a reservation too.
     case 'reservation.deducted_at_pos':
       return 'pay_rule'
-    // Sending the payment link and recording cash (#583) need `reservations.manage`, not the pay
+    // Sending the payment link and recording cash (#583) need permissions of their own, not the pay
     // rule's key, so they have a line of their own: the screen names what it governs (#699).
     case 'reservation.send_payment_link':
     case 'reservation.paid_in_cash':

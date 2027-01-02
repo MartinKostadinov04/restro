@@ -1,6 +1,6 @@
 // Tonight's floor (ticket #323; D134, D135, D137, D138, D140, D141): the status moves, the spots a
-// party holds, the waiting list and the blocks. `reservations.tonight` for the hostess's taps,
-// `reservations.block` for a block — a tap, never a settings change, so a PIN on a shared device
+// party holds, the waiting list and the blocks. The `bookings` permissions for the hostess's taps,
+// `bookings.block` for a block — a tap, never a settings change, so a PIN on a shared device
 // reaches them (D141).
 //
 // **The bill is still not here** (D134, log 1.44): nothing in this module reads a bill, a payment
@@ -176,7 +176,7 @@ async function statusLines(
  *
  * Who may put it back depends on who ended it, read from the Log (D141): a hostess's own No-show
  * is her tap to undo, but a party **the night's end** marked is an admin's, one at a time (D138:
- * "put back one at a time by an admin") — the booking book's key, `reservations.manage`. There is
+ * "put back one at a time by an admin") — the booking book's key, `bookings.put_back`. There is
  * no bulk form of this command. It touches no table: a party still at its table keeps its code.
  */
 export async function putBackReservation(

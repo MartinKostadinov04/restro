@@ -1,6 +1,5 @@
-// Every permission there is (the permissions plan, §13), in the role editor's order. Nothing asks
-// this list yet: what decides today is `service/permissions.ts` and the web app's organisation
-// roles, and `today` on each entry says which of them. Pure data: no I/O.
+// Every permission there is (the permissions plan, §13), in the role editor's order: what a role
+// holds and what every check asks (D212). Pure data: no I/O.
 //
 // - A key is never renamed for better wording; only its label changes.
 // - A key that ends moves to `RETIRED_PERMISSIONS` and can't come back.
@@ -29,7 +28,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the menu and its draft', bg: 'Вижда менюто и черновата' },
-    today: 'beyond_staff',
   },
   'menu.item_text': {
     place: 'venue',
@@ -41,7 +39,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Descriptions, portions and notes', bg: 'Описания, порции и бележки' },
-    today: 'owner_or_admin',
   },
   'menu.item_diet': {
     place: 'venue',
@@ -53,7 +50,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Allergens and diets', bg: 'Алергени и хранителни режими' },
-    today: 'owner_or_admin',
   },
   'menu.item_options': {
     place: 'venue',
@@ -65,7 +61,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Options, choices and availability', bg: 'Добавки, избори и наличност' },
-    today: 'owner_or_admin',
   },
   'menu.item_translate': {
     place: 'venue',
@@ -77,7 +72,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Translations', bg: 'Преводи' },
-    today: 'owner_or_admin',
   },
   'menu.item_photo': {
     place: 'venue',
@@ -89,7 +83,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Pictures', bg: 'Снимки' },
-    today: 'owner_or_admin',
   },
   'menu.item_name': {
     place: 'venue',
@@ -101,7 +94,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Names', bg: 'Имена' },
-    today: 'owner_or_admin',
   },
   'menu.item_price': {
     place: 'venue',
@@ -116,7 +108,6 @@ export const PERMISSION_LIST = {
       en: 'Prices (only on a menu made by hand)',
       bg: 'Цени (само в меню, направено на ръка)',
     },
-    today: 'owner_or_admin',
   },
   'menu.item_tags': {
     place: 'venue',
@@ -128,7 +119,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Put tags on an item', bg: 'Слага тагове на артикул' },
-    today: 'owner_or_admin',
   },
   'menu.item_hide': {
     place: 'venue',
@@ -140,7 +130,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Hide and show', bg: 'Скрива и показва' },
-    today: 'owner_or_admin',
   },
   'menu.item_sold_out': {
     place: 'venue',
@@ -152,7 +141,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Mark sold out', bg: 'Отбелязва изчерпано' },
-    today: { anyOf: ['sold_out'] },
   },
   'menu.item_place': {
     place: 'venue',
@@ -164,7 +152,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Reorder and move', bg: 'Подрежда и мести' },
-    today: 'owner_or_admin',
   },
   'menu.item_add': {
     place: 'venue',
@@ -176,7 +163,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Add items', bg: 'Добавя артикули' },
-    today: 'owner_or_admin',
   },
   'menu.item_delete': {
     place: 'venue',
@@ -188,7 +174,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Delete and restore items', bg: 'Изтрива и връща артикули' },
-    today: 'owner_or_admin',
   },
   'menu.item_pay_rule': {
     place: 'venue',
@@ -200,7 +185,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'How an item is paid', bg: 'Как се плаща артикулът' },
-    today: 'owner_or_admin',
   },
 
   // Menu: Sections
@@ -214,7 +198,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Add sections', bg: 'Добавя секции' },
-    today: 'owner_or_admin',
   },
   'menu.section_name': {
     place: 'venue',
@@ -226,7 +209,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Rename sections', bg: 'Преименува секции' },
-    today: 'owner_or_admin',
   },
   'menu.section_move': {
     place: 'venue',
@@ -238,7 +220,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Reorder sections', bg: 'Подрежда секции' },
-    today: 'owner_or_admin',
   },
   'menu.section_hide': {
     place: 'venue',
@@ -250,7 +231,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Hide and show sections', bg: 'Скрива и показва секции' },
-    today: 'owner_or_admin',
   },
   'menu.section_layout': {
     place: 'venue',
@@ -262,7 +242,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'How a section is laid out', bg: 'Как изглежда секцията' },
-    today: 'owner_or_admin',
   },
   'menu.section_delete': {
     place: 'venue',
@@ -274,7 +253,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Delete and restore sections', bg: 'Изтрива и връща секции' },
-    today: 'owner_or_admin',
   },
 
   // Menu: Menus and tags
@@ -288,7 +266,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'The list of tags', bg: 'Списъкът с тагове' },
-    today: 'owner_or_admin',
   },
   'menu.attributes_edit': {
     place: 'venue',
@@ -300,7 +277,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 2,
     label: { en: 'The list of attributes', bg: 'Списъкът с атрибути' },
-    today: 'owner_or_admin',
   },
   'menu.menu_edit': {
     place: 'venue',
@@ -312,7 +288,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Create, rename and reorder menus', bg: 'Създава, преименува и подрежда менюта' },
-    today: 'owner_or_admin',
   },
   'menu.menu_delete': {
     place: 'venue',
@@ -324,7 +299,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Delete and restore menus', bg: 'Изтрива и връща менюта' },
-    today: 'owner_or_admin',
   },
   'menu.menu_live': {
     place: 'venue',
@@ -336,7 +310,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Choose the live menu', bg: 'Избира кое меню е активно' },
-    today: 'owner_or_admin',
   },
   'menu.menu_route': {
     place: 'venue',
@@ -349,7 +322,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Which menu each area and table shows', bg: 'Кое меню вижда всяка зона и маса' },
-    today: 'owner_or_admin',
   },
   'menu.menu_copy': {
     place: 'venue',
@@ -361,7 +333,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Copy a menu from another venue', bg: 'Копира меню от друго заведение' },
-    today: 'owner_or_admin',
   },
   'menu.fill_from_file': {
     place: 'venue',
@@ -373,7 +344,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Fill in from a file', bg: 'Попълване от файл' },
-    today: 'owner_or_admin',
   },
 
   // Menu: Design
@@ -387,7 +357,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the design', bg: 'Вижда дизайна' },
-    today: 'beyond_staff',
   },
   'design.edit': {
     place: 'venue',
@@ -399,7 +368,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Change the design', bg: 'Променя дизайна' },
-    today: 'owner_or_admin',
   },
 
   // Menu: Publishing
@@ -413,7 +381,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See versions and progress', bg: 'Вижда версиите и напредъка' },
-    today: 'beyond_staff',
   },
   'publish.now': {
     place: 'venue',
@@ -425,7 +392,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Publish', bg: 'Публикува' },
-    today: 'owner_or_admin',
   },
   'publish.held': {
     place: 'venue',
@@ -440,7 +406,6 @@ export const PERMISSION_LIST = {
       en: 'Approve or reject a held publish',
       bg: 'Одобрява или отказва спряно публикуване',
     },
-    today: 'owner_or_admin',
   },
   'publish.back': {
     place: 'venue',
@@ -452,7 +417,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Go back to an earlier version', bg: 'Връща по-стара версия' },
-    today: 'owner_or_admin',
   },
   'publish.auto': {
     place: 'venue',
@@ -467,7 +431,6 @@ export const PERMISSION_LIST = {
       en: 'Automatic publishing and syncing',
       bg: 'Автоматично публикуване и синхронизиране',
     },
-    today: 'owner_or_admin',
   },
 
   // Tables and codes: Tables and areas
@@ -481,7 +444,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the tables', bg: 'Вижда масите' },
-    today: 'beyond_staff',
   },
   'tables.area_edit': {
     place: 'venue',
@@ -493,7 +455,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Add and change areas', bg: 'Добавя и променя зони' },
-    today: 'owner_or_admin',
   },
   'tables.area_delete': {
     place: 'venue',
@@ -505,7 +466,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Delete areas', bg: 'Изтрива зони' },
-    today: 'owner_or_admin',
   },
   'tables.table_edit': {
     place: 'venue',
@@ -517,7 +477,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Add and change tables', bg: 'Добавя и променя маси' },
-    today: 'owner_or_admin',
   },
   'tables.table_delete': {
     place: 'venue',
@@ -529,7 +488,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Delete tables', bg: 'Изтрива маси' },
-    today: 'owner_or_admin',
   },
   'tables.payment_table': {
     place: 'venue',
@@ -542,7 +500,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Payment tables', bg: 'Служебни маси за плащане' },
-    today: { anyOf: ['settings.payment_tables'] },
   },
   'tables.pos_tables': {
     place: 'venue',
@@ -557,7 +514,6 @@ export const PERMISSION_LIST = {
       en: 'Link POS tables and remove missing ones',
       bg: 'Свързва маси от POS системата и маха изчезнали',
     },
-    today: { anyOf: ['settings.payment_tables'] },
   },
   'tables.pay_first': {
     place: 'venue',
@@ -569,7 +525,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Pay first for a table or area', bg: 'Плащане преди поръчка за маса или зона' },
-    today: { anyOf: ['settings.payment_tables'] },
   },
 
   // Tables and codes: QR codes
@@ -583,7 +538,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'See and print codes', bg: 'Вижда и печата кодове' },
-    today: 'owner_or_admin',
   },
   'codes.create': {
     place: 'venue',
@@ -595,7 +549,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Create codes', bg: 'Създава кодове' },
-    today: 'owner_or_admin',
   },
   'codes.replace': {
     place: 'venue',
@@ -607,7 +560,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Replace or switch off a code', bg: 'Сменя или спира код' },
-    today: 'owner_or_admin',
   },
 
   // Tonight: Tables and orders
@@ -621,7 +573,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'See tonight’s tables', bg: 'Вижда масите тази вечер' },
-    today: 'not_only_dj',
   },
   'tonight.bill_see': {
     place: 'venue',
@@ -633,7 +584,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'See a table’s bill', bg: 'Вижда сметката на маса' },
-    today: 'not_only_dj',
   },
   'tonight.orders_see': {
     place: 'venue',
@@ -645,7 +595,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'See sent orders', bg: 'Вижда изпратените поръчки' },
-    today: 'not_only_dj',
   },
   'tonight.table_open': {
     place: 'venue',
@@ -657,7 +606,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Open and close a table', bg: 'Отваря и затваря маса' },
-    today: { anyOf: ['tables.open_close'] },
   },
   'tonight.table_all': {
     place: 'venue',
@@ -669,7 +617,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Open and close all tables', bg: 'Отваря и затваря всички маси' },
-    today: { anyOf: ['tables.open_close'] },
   },
   'tonight.new_guests': {
     place: 'venue',
@@ -681,7 +628,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'New guests at a table', bg: 'Нови гости на масата' },
-    today: { anyOf: ['tables.open_close'] },
   },
   'tonight.share_cancel': {
     place: 'venue',
@@ -693,7 +639,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Cancel a shared payment', bg: 'Спира споделено плащане' },
-    today: { anyOf: ['tables.open_close'] },
   },
   'tonight.table_resume': {
     place: 'venue',
@@ -705,7 +650,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Resume a paused table', bg: 'Пуска спряна маса' },
-    today: { anyOf: ['tables.resume'] },
   },
   'tonight.pause': {
     place: 'venue',
@@ -717,7 +661,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Pause ordering', bg: 'Спира поръчките' },
-    today: { anyOf: ['ordering.pause'] },
   },
   'tonight.pause_lift': {
     place: 'venue',
@@ -729,7 +672,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Resume ordering', bg: 'Пуска поръчките отново' },
-    today: { anyOf: ['ordering.lift'] },
   },
 
   // Tonight: Calls and alerts
@@ -743,7 +685,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'See calls, receipts and alerts', bg: 'Вижда повиквания, бонове и известия' },
-    today: { anyOf: ['alerts.answer'] },
   },
   'calls.answer': {
     place: 'venue',
@@ -755,7 +696,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Answer waiter calls', bg: 'Отговаря на повиквания' },
-    today: { anyOf: ['alerts.answer'] },
   },
   'calls.alert_done': {
     place: 'venue',
@@ -767,7 +707,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Close alerts', bg: 'Затваря известия' },
-    today: { anyOf: ['alerts.answer'] },
   },
   'calls.order_found': {
     place: 'venue',
@@ -779,7 +718,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Say whether an order is on the bill', bg: 'Казва дали поръчка е на сметката' },
-    today: { anyOf: ['alerts.answer'] },
   },
   'calls.receipt': {
     place: 'venue',
@@ -791,7 +729,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Mark a receipt brought', bg: 'Отбелязва донесен бон' },
-    today: { anyOf: ['alerts.answer'] },
   },
   'calls.receipt_number': {
     place: 'venue',
@@ -803,7 +740,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Enter a receipt number', bg: 'Въвежда номер на бон' },
-    today: { anyOf: ['alerts.answer'] },
   },
   'calls.push': {
     place: 'venue',
@@ -815,7 +751,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Get alerts on their own phone', bg: 'Получава известия на телефона си' },
-    today: { anyOf: ['alerts.answer'] },
   },
 
   // Money and records: Payments and refunds
@@ -832,7 +767,6 @@ export const PERMISSION_LIST = {
       en: 'See stornos, disputes and failed refunds',
       bg: 'Вижда сторна, спорове и неуспешни връщания',
     },
-    today: { anyOf: ['money.follow_up'] },
   },
   'payments.see': {
     place: 'venue',
@@ -844,7 +778,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'See and find a payment', bg: 'Вижда и търси плащане' },
-    today: { anyOf: ['night.view', 'night.view_full', 'log.view'] },
   },
   'payments.find': {
     place: 'venue',
@@ -856,7 +789,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Find a payment by its number', bg: 'Намира плащане по номер' },
-    today: { allOf: ['log.view', 'money.follow_up'] },
   },
   'payments.refund_line': {
     place: 'venue',
@@ -868,7 +800,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Refund something not served', bg: 'Връща пари за несервирано' },
-    today: { anyOf: ['alerts.answer'] },
   },
   'payments.storno': {
     place: 'venue',
@@ -880,7 +811,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Close a storno or failed refund', bg: 'Приключва сторно и неуспешно връщане' },
-    today: { anyOf: ['money.follow_up'] },
   },
   'payments.answer': {
     place: 'venue',
@@ -892,7 +822,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Answer a payment question', bg: 'Отговаря на въпрос за плащане' },
-    today: { anyOf: ['money.follow_up'] },
   },
   'payments.dispute': {
     place: 'venue',
@@ -904,7 +833,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Evidence for a disputed payment', bg: 'Доказателства при оспорено плащане' },
-    today: { allOf: ['money.follow_up', 'night.view_full'] },
   },
   'payments.alerts': {
     place: 'venue',
@@ -919,7 +847,6 @@ export const PERMISSION_LIST = {
       en: 'Get money alerts on their own phone',
       bg: 'Получава известия за пари на телефона си',
     },
-    today: 'any_owner',
   },
 
   // Money and records: Log and night
@@ -933,7 +860,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the Log', bg: 'Вижда дневника' },
-    today: { anyOf: ['log.view'] },
   },
   'records.night': {
     place: 'venue',
@@ -945,7 +871,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'See the night summary', bg: 'Вижда отчета за нощта' },
-    today: { anyOf: ['night.view', 'night.view_full'] },
   },
   'records.past': {
     place: 'venue',
@@ -957,7 +882,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'See earlier nights', bg: 'Вижда минали нощи' },
-    today: { anyOf: ['night.view', 'night.view_full'] },
   },
   'records.tips': {
     place: 'venue',
@@ -969,7 +893,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See tips', bg: 'Вижда бакшишите' },
-    today: { anyOf: ['night.view_full'] },
   },
   'records.money': {
     place: 'venue',
@@ -981,7 +904,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the night’s money', bg: 'Вижда парите за нощта' },
-    today: { allOf: ['money.follow_up', 'night.view_full'] },
   },
   'records.download': {
     place: 'venue',
@@ -993,7 +915,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Download the night summary', bg: 'Сваля отчета за нощта' },
-    today: { anyOf: ['night.view_full'] },
   },
   'records.export': {
     place: 'venue',
@@ -1008,7 +929,6 @@ export const PERMISSION_LIST = {
       en: 'Download orders and the Log for a period',
       bg: 'Сваля поръчки и дневника за период',
     },
-    today: { allOf: ['log.view', 'night.view_full'] },
   },
 
   // Reservations: Bookings
@@ -1022,7 +942,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'See reservations', bg: 'Вижда резервациите' },
-    today: { anyOf: ['reservations.tonight'] },
   },
   'bookings.take': {
     place: 'venue',
@@ -1037,7 +956,6 @@ export const PERMISSION_LIST = {
       en: 'Take, copy and delete their own booking',
       bg: 'Записва, копира и трие своя резервация',
     },
-    today: { anyOf: ['reservations.tonight'] },
   },
   'bookings.edit': {
     place: 'venue',
@@ -1049,7 +967,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Change a booking', bg: 'Променя резервация' },
-    today: { anyOf: ['reservations.tonight', 'reservations.manage'] },
   },
   'bookings.cancel': {
     place: 'venue',
@@ -1061,7 +978,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Cancel a booking', bg: 'Отказва резервация' },
-    today: { anyOf: ['reservations.tonight', 'reservations.manage'] },
   },
   'bookings.online': {
     place: 'venue',
@@ -1076,7 +992,6 @@ export const PERMISSION_LIST = {
       en: 'Confirm or decline an online request',
       bg: 'Потвърждава или отказва онлайн заявка',
     },
-    today: { anyOf: ['reservations.tonight'] },
   },
   'bookings.arrive': {
     place: 'venue',
@@ -1091,7 +1006,6 @@ export const PERMISSION_LIST = {
       en: 'Arrivals, walk-ins and number of guests',
       bg: 'Пристигнали, без резервация и брой гости',
     },
-    today: { anyOf: ['reservations.tonight'] },
   },
   'bookings.no_show': {
     place: 'venue',
@@ -1103,7 +1017,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Mark a no-show and put it back', bg: 'Отбелязва неявили се и ги връща' },
-    today: { anyOf: ['reservations.tonight'] },
   },
   'bookings.tables': {
     place: 'venue',
@@ -1115,7 +1028,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Change tables', bg: 'Сменя маси' },
-    today: { anyOf: ['reservations.tonight'] },
   },
   'bookings.waiting': {
     place: 'venue',
@@ -1127,7 +1039,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Waiting list', bg: 'Списък с чакащи' },
-    today: { anyOf: ['reservations.tonight'] },
   },
   'bookings.delete_any': {
     place: 'venue',
@@ -1142,7 +1053,6 @@ export const PERMISSION_LIST = {
       en: 'Delete someone else’s booking and restore one',
       bg: 'Изтрива чужда резервация и връща изтрита',
     },
-    today: { allOf: ['reservations.tonight', 'reservations.manage'] },
   },
   'bookings.put_back': {
     place: 'venue',
@@ -1157,7 +1067,6 @@ export const PERMISSION_LIST = {
       en: 'Put back a booking the night’s end closed',
       bg: 'Връща резервация, приключена с нощта',
     },
-    today: { allOf: ['reservations.tonight', 'reservations.manage'] },
   },
   'bookings.block': {
     place: 'venue',
@@ -1169,7 +1078,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Block a table', bg: 'Блокира маса' },
-    today: { anyOf: ['reservations.block'] },
   },
   'bookings.past_night': {
     place: 'venue',
@@ -1181,7 +1089,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Change a night that has passed', bg: 'Променя минала нощ' },
-    today: { anyOf: ['reservations.edit_past'] },
   },
   'bookings.end_night': {
     place: 'venue',
@@ -1193,7 +1100,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'End the night', bg: 'Приключва нощта' },
-    today: { anyOf: ['reservations.end_night'] },
   },
 
   // Reservations: Money on bookings
@@ -1207,7 +1113,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Pay rule and prepayment amount', bg: 'Правило и сума за предплащане' },
-    today: { anyOf: ['reservations.pay_rule'] },
   },
   'booking_money.link': {
     place: 'venue',
@@ -1219,7 +1124,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Send a payment link', bg: 'Изпраща линк за плащане' },
-    today: { anyOf: ['reservations.manage'] },
   },
   'booking_money.cash': {
     place: 'venue',
@@ -1231,7 +1135,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Record paid in cash', bg: 'Отбелязва платено в брой' },
-    today: { anyOf: ['reservations.manage'] },
   },
   'booking_money.record': {
     place: 'venue',
@@ -1243,7 +1146,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Record money received and returned', bg: 'Записва получени и върнати пари' },
-    today: { anyOf: ['reservations.pay_rule'] },
   },
   'booking_money.till': {
     place: 'venue',
@@ -1258,7 +1160,6 @@ export const PERMISSION_LIST = {
       en: 'See prepayments and mark them taken off the bill',
       bg: 'Вижда и отбелязва предплащания по сметката',
     },
-    today: { anyOf: ['reservations.tonight'] },
   },
   'booking_money.close': {
     place: 'venue',
@@ -1270,7 +1171,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Close an unresolved prepayment', bg: 'Приключва неясно предплащане' },
-    today: { anyOf: ['settings.connect_payments'] },
   },
 
   // Reservations: Guests
@@ -1284,7 +1184,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'See guests', bg: 'Вижда гостите' },
-    today: { anyOf: ['reservations.tonight'] },
   },
   'guests.edit': {
     place: 'venue',
@@ -1296,7 +1195,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager', 'staff'],
     since: 1,
     label: { en: 'Add and change a guest', bg: 'Добавя и променя гост' },
-    today: { anyOf: ['reservations.tonight'] },
   },
   'guests.notes_see': {
     place: 'venue',
@@ -1308,7 +1206,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Read private notes', bg: 'Чете личните бележки' },
-    today: { anyOf: ['settings.guests'] },
   },
   'guests.notes_edit': {
     place: 'venue',
@@ -1320,7 +1217,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Write private notes', bg: 'Пише лични бележки' },
-    today: { anyOf: ['settings.guests'] },
   },
   'guests.erase': {
     place: 'venue',
@@ -1332,7 +1228,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Erase a guest’s details', bg: 'Изтрива данните на гост' },
-    today: { anyOf: ['settings.guests'] },
   },
 
   // Reservations: Reservation settings
@@ -1346,7 +1241,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the settings', bg: 'Вижда настройките' },
-    today: 'beyond_staff',
   },
   'booking_settings.rules': {
     place: 'venue',
@@ -1358,7 +1252,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Reservation rules', bg: 'Правила за резервациите' },
-    today: { anyOf: ['settings.reservations'] },
   },
   'booking_settings.plan': {
     place: 'venue',
@@ -1370,7 +1263,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Floor plan', bg: 'План на залата' },
-    today: { anyOf: ['settings.reservations'] },
   },
   'booking_settings.closed': {
     place: 'venue',
@@ -1382,7 +1274,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Closed dates', bg: 'Почивни дни' },
-    today: { anyOf: ['settings.reservations'] },
   },
   'booking_settings.online': {
     place: 'venue',
@@ -1394,7 +1285,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Online booking page', bg: 'Онлайн страница за резервации' },
-    today: { anyOf: ['settings.reservations'] },
   },
   'booking_settings.prepay': {
     place: 'venue',
@@ -1406,7 +1296,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Online prepayment', bg: 'Онлайн предплащане' },
-    today: { anyOf: ['settings.reservations'] },
   },
   'booking_settings.pin': {
     place: 'venue',
@@ -1418,7 +1307,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'When a PIN is asked', bg: 'Кога се иска ПИН' },
-    today: { anyOf: ['settings.reservations'] },
   },
 
   // Song requests: Song requests
@@ -1432,7 +1320,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the requests', bg: 'Вижда заявките' },
-    today: { anyOf: ['songs.queue'] },
   },
   'songs.play': {
     place: 'venue',
@@ -1444,7 +1331,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Mark a song played', bg: 'Отбелязва пусната песен' },
-    today: { anyOf: ['songs.queue'] },
   },
   'songs.refuse': {
     place: 'venue',
@@ -1455,8 +1341,10 @@ export const PERMISSION_LIST = {
     needs: ['songs.see'],
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
-    label: { en: 'Refuse a song', bg: 'Отказва песен' },
-    today: { anyOf: ['songs.queue'] },
+    label: {
+      en: "Refuse a song and answer guests' reports",
+      bg: 'Отказва песен и отговаря на сигнали от гости',
+    },
   },
   'songs.greeting': {
     place: 'venue',
@@ -1468,7 +1356,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Approve greetings', bg: 'Одобрява поздрави' },
-    today: { anyOf: ['songs.queue'] },
   },
   'songs.door': {
     place: 'venue',
@@ -1480,7 +1367,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'Stop and start new requests', bg: 'Спира и пуска нови заявки' },
-    today: { allOf: ['ordering.pause', 'songs.queue'] },
   },
   'songs.waiting_size': {
     place: 'venue',
@@ -1492,7 +1378,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'How many songs may wait', bg: 'Колко песни чакат' },
-    today: { anyOf: ['songs.queue'] },
   },
   'songs.settings': {
     place: 'venue',
@@ -1504,7 +1389,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Song settings', bg: 'Настройки за песните' },
-    today: { anyOf: ['settings.songs'] },
   },
   'songs.prices': {
     place: 'venue',
@@ -1516,7 +1400,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Song prices', bg: 'Цени на песните' },
-    today: { anyOf: ['settings.songs'] },
   },
 
   // Team: People
@@ -1530,7 +1413,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'See the team', bg: 'Вижда екипа' },
-    today: { anyOf: ['settings.roles'] },
   },
   'people.edit': {
     place: 'venue',
@@ -1545,7 +1427,6 @@ export const PERMISSION_LIST = {
       en: 'Add and rename people, unlink their Telegram',
       bg: 'Добавя и преименува хора, маха техния Telegram',
     },
-    today: { anyOf: ['settings.roles'] },
   },
   'people.give_role': {
     place: 'venue',
@@ -1557,7 +1438,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Give and change roles', bg: 'Дава и сменя роли' },
-    today: { anyOf: ['settings.roles'] },
   },
   'people.remove': {
     place: 'venue',
@@ -1572,7 +1452,6 @@ export const PERMISSION_LIST = {
       en: 'Remove people from the venue and for good',
       bg: 'Маха хора от заведението и съвсем',
     },
-    today: { anyOf: ['settings.roles'] },
   },
   'people.pin': {
     place: 'venue',
@@ -1584,7 +1463,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'See and change PINs', bg: 'Вижда и сменя ПИН' },
-    today: { anyOf: ['settings.roles'] },
   },
   'people.phone': {
     place: 'venue',
@@ -1596,7 +1474,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Add and remove a person’s phone', bg: 'Добавя и маха телефон на човек' },
-    today: { anyOf: ['settings.roles'] },
   },
 
   // Team: Roles
@@ -1610,7 +1487,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'See the roles', bg: 'Вижда ролите' },
-    today: { anyOf: ['settings.roles'] },
   },
   'roles.edit': {
     place: 'venue',
@@ -1622,7 +1498,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Make and change roles', bg: 'Създава и променя роли' },
-    today: { anyOf: ['settings.roles'] },
   },
 
   // Team: Tablets
@@ -1636,7 +1511,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'See the tablets', bg: 'Вижда таблетите' },
-    today: { anyOf: ['settings.roles'] },
   },
   'devices.add': {
     place: 'venue',
@@ -1648,7 +1522,6 @@ export const PERMISSION_LIST = {
     roles: ['owner'],
     since: 1,
     label: { en: 'Add a tablet', bg: 'Добавя таблет' },
-    today: 'owner_only',
   },
   'devices.remove': {
     place: 'venue',
@@ -1660,7 +1533,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Remove a tablet', bg: 'Маха таблет' },
-    today: { anyOf: ['settings.roles'] },
   },
 
   // Venue settings: Venue
@@ -1674,7 +1546,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the settings', bg: 'Вижда настройките' },
-    today: 'beyond_staff',
   },
   'venue.order_rules': {
     place: 'venue',
@@ -1686,7 +1557,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Ordering rules', bg: 'Правила за поръчките' },
-    today: { anyOf: ['settings.guards'] },
   },
   'venue.hours': {
     place: 'venue',
@@ -1698,7 +1568,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Opening hours', bg: 'Работно време' },
-    today: { anyOf: ['settings.guards'] },
   },
   'venue.alerts': {
     place: 'venue',
@@ -1710,7 +1579,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Who gets alerts', bg: 'Кой получава известия' },
-    today: { anyOf: ['settings.alerts'] },
   },
   'venue.telegram': {
     place: 'venue',
@@ -1722,7 +1590,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Telegram for the group and for people', bg: 'Telegram за групата и хората' },
-    today: { anyOf: ['settings.alerts'] },
   },
   'venue.features': {
     place: 'venue',
@@ -1734,7 +1601,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Guest features', bg: 'Функции за гостите' },
-    today: 'owner_or_admin',
   },
   'venue.name': {
     place: 'venue',
@@ -1746,7 +1612,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'The venue’s name and address', bg: 'Име и адрес на заведението' },
-    today: 'owner_or_admin',
   },
   'venue.offline': {
     place: 'venue',
@@ -1758,7 +1623,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Take the menu offline', bg: 'Сваля менюто от интернет' },
-    today: 'owner_or_admin',
   },
   'venue.modules': {
     place: 'venue',
@@ -1770,7 +1634,6 @@ export const PERMISSION_LIST = {
     roles: ['owner'],
     since: 1,
     label: { en: 'Switch modules on and off', bg: 'Включва и изключва модули' },
-    today: 'owner_only',
   },
 
   // Venue settings: Payment account
@@ -1784,7 +1647,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the account’s state', bg: 'Вижда състоянието на акаунта' },
-    today: 'beyond_staff',
   },
   'account.connect': {
     place: 'venue',
@@ -1796,7 +1658,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Connect and disconnect the account', bg: 'Свързва и прекъсва акаунта' },
-    today: { anyOf: ['settings.connect_payments'] },
   },
   'account.legal': {
     place: 'venue',
@@ -1808,7 +1669,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Company details', bg: 'Фирмени данни' },
-    today: { anyOf: ['settings.connect_payments'] },
   },
   'account.minimum': {
     place: 'venue',
@@ -1820,7 +1680,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Smallest card payment', bg: 'Най-малка сума с карта' },
-    today: { anyOf: ['settings.connect_payments'] },
   },
   'account.pay_first': {
     place: 'venue',
@@ -1832,7 +1691,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner'],
     since: 1,
     label: { en: 'Pay first for the venue', bg: 'Плащане преди поръчка за заведението' },
-    today: { anyOf: ['settings.connect_payments'] },
   },
 
   // Venue settings: The venue’s POS
@@ -1846,7 +1704,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the POS and its syncing', bg: 'Вижда POS системата и синхронизирането' },
-    today: 'beyond_staff',
   },
   'venue_pos.rules': {
     place: 'venue',
@@ -1858,7 +1715,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Sync rules', bg: 'Правила за синхронизация' },
-    today: 'owner_or_admin',
   },
   'venue_pos.now': {
     place: 'venue',
@@ -1870,7 +1726,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Sync now', bg: 'Синхронизира сега' },
-    today: 'owner_or_admin',
   },
 
   // Organisation: People across all venues
@@ -1884,7 +1739,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'See people in every venue', bg: 'Вижда хората във всички заведения' },
-    today: 'owner_or_admin',
   },
   'org_people.give': {
     place: 'org',
@@ -1896,7 +1750,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Give a role for every venue', bg: 'Дава роля за всички заведения' },
-    today: 'owner_or_admin',
   },
 
   // Organisation: Styles
@@ -1910,7 +1763,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Save Styles', bg: 'Запазва стилове' },
-    today: 'owner_or_admin',
   },
   'styles.delete': {
     place: 'org',
@@ -1925,7 +1777,6 @@ export const PERMISSION_LIST = {
       en: 'Change and delete Styles (shared by all venues)',
       bg: 'Променя и изтрива стилове (общи за всички заведения)',
     },
-    today: 'owner_or_admin',
   },
 
   // Organisation: POS connections
@@ -1942,7 +1793,6 @@ export const PERMISSION_LIST = {
       en: 'Rename, check and set up a connection',
       bg: 'Преименува, проверява и настройва връзка',
     },
-    today: 'owner_or_admin',
   },
   'pos.connect': {
     place: 'org',
@@ -1957,7 +1807,6 @@ export const PERMISSION_LIST = {
       en: 'Connect a POS and change its access',
       bg: 'Свързва POS система и променя достъпа',
     },
-    today: 'owner_or_admin',
   },
   'pos.remove': {
     place: 'org',
@@ -1969,7 +1818,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Remove a connection', bg: 'Маха връзка' },
-    today: 'owner_or_admin',
   },
   'pos.sync_all': {
     place: 'org',
@@ -1981,7 +1829,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Sync every venue', bg: 'Синхронизира всички заведения' },
-    today: 'owner_or_admin',
   },
 
   // Organisation: Venues
@@ -1995,7 +1842,6 @@ export const PERMISSION_LIST = {
     roles: ['owner', 'admin'],
     since: 1,
     label: { en: 'Create a venue', bg: 'Създава заведение' },
-    today: 'owner_or_admin',
   },
 
   // Owner only: Owner only
@@ -2009,7 +1855,6 @@ export const PERMISSION_LIST = {
     roles: ['owner'],
     since: 1,
     label: { en: 'Delete, restore and erase a venue', bg: 'Изтрива, връща и заличава заведение' },
-    today: 'owner_only',
   },
   'owner.rename': {
     place: 'org',
@@ -2024,7 +1869,6 @@ export const PERMISSION_LIST = {
       en: 'Change the organisation’s name and address',
       bg: 'Променя името и адреса на организацията',
     },
-    today: 'owner_only',
   },
   'owner.owners': {
     place: 'org',
@@ -2036,7 +1880,6 @@ export const PERMISSION_LIST = {
     roles: ['owner'],
     since: 1,
     label: { en: 'Add and remove an owner', bg: 'Добавя и маха собственик' },
-    today: 'nobody',
   },
 
   // Restro: Restro only
@@ -2050,7 +1893,6 @@ export const PERMISSION_LIST = {
     roles: [],
     since: 1,
     label: { en: 'Switch refunds back on', bg: 'Включва отново връщането на пари' },
-    today: 'restro',
   },
   'restro.module_open': {
     place: 'restro',
@@ -2062,7 +1904,6 @@ export const PERMISSION_LIST = {
     roles: [],
     since: 1,
     label: { en: 'Give or remove access to a module', bg: 'Дава и маха достъп до модул' },
-    today: 'restro',
   },
   'restro.pause_lift': {
     place: 'restro',
@@ -2074,7 +1915,6 @@ export const PERMISSION_LIST = {
     roles: [],
     since: 1,
     label: { en: 'Lift a pause Restro started', bg: 'Пуска пауза, започната от Restro' },
-    today: 'restro',
   },
   'restro.test_catalogue': {
     place: 'restro',
@@ -2086,7 +1926,6 @@ export const PERMISSION_LIST = {
     roles: [],
     since: 1,
     label: { en: 'Load a test catalogue', bg: 'Зарежда тестов каталог' },
-    today: 'restro',
   },
 } as const satisfies PermissionListWithout<typeof RETIRED_PERMISSIONS>
 

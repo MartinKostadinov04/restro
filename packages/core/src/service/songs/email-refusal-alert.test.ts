@@ -62,7 +62,7 @@ describe("the command that raises it carries nothing of the guest's", () => {
 
   it("is the worker's own, with no permission and no person to ask", () => {
     expect(definition.origins).toEqual(['worker'])
-    expect(definition.permission).toBeNull()
+    expect(definition.asks).toBeUndefined()
     expect(definition.handle).not.toBeNull()
   })
 

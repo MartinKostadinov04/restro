@@ -31,7 +31,7 @@ import { and, eq, sql } from 'drizzle-orm'
 
 import { newId } from '../../ids'
 import { SONG_REPORT_REPLY_MAX, type SongReportReason } from '../../song-report'
-import { SONG_REPORT_KIND } from '../alert-rules'
+import { alertPermission, SONG_REPORT_KIND } from '../alert-rules'
 import type { ServiceTx } from '../definition'
 import { accepted, type ServiceResult } from '../results'
 import { lockRequestOnItsNight, refuse, type SongRequest } from './rows'
@@ -117,8 +117,8 @@ export async function reportSongRequest(
     kind: SONG_REPORT_KIND,
     audience: 'venue',
     subjectId: request.id,
-    // The managers and owners who work the request queue answer it (`songs.queue`).
-    permission: 'songs.queue',
+    // Whoever may see the request queue is told of it; a reply asks `songs.refuse`.
+    permission: alertPermission(SONG_REPORT_KIND, 'venue'),
     details: {
       songRequestId: request.id,
       reason: command.reason,

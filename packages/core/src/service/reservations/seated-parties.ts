@@ -12,8 +12,8 @@
 // left a sitting that "New guests" ended are not named at the next one.
 //
 // **Who may read it is the caller's** — this module answers for the whole floor and checks no
-// permission. Tonight asks for it only where the actor holds `reservations.tonight`, the key that
-// "works tonight's reservations" (permissions.ts): a role without it sees no name, only the table.
+// permission. Tonight asks for it only where the actor holds `bookings.see`, the key that
+// "works tonight's reservations": a role without it sees no name, only the table.
 
 import type { ReadTx } from '@restro/db'
 import { guests, reservationSpots, reservations, sittings, spots } from '@restro/db'

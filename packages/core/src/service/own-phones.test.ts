@@ -74,7 +74,6 @@ describe('the code', () => {
       .filter(([type, command]) => /^(role|staff)\./.test(type) && !asks(command))
       .map(([type]) => type)
     expect(silent.sort()).toEqual([
-      'role.copy',
       'role.duplicate',
       'staff.add',
       'staff.link_account',
@@ -1314,7 +1313,6 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       { type: 'staff.link_telegram', staffMemberId, telegramUserId: null },
       { type: 'staff.link_account', staffMemberId, userId: null },
       { type: 'staff.add', displayName: 'Somebody new', roleId: small },
-      { type: 'role.copy', fromRoleId: small, name: 'A copy' },
       { type: 'role.duplicate', fromRoleId: small, name: 'Another copy' },
     ]
     for (const command of commands) {

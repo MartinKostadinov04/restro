@@ -1,7 +1,6 @@
 // The SQL of the migration that moves the roles of the venues to the organisation's (the
-// permissions plan, §7), written from the same rules as `convert.ts`: `today` on every entry of the
-// permission list. The migration holds this text exactly, and `conversion-sql.test.ts` runs it and
-// compares what it makes with `newPermissionsOfRole`. All of it goes with `convert.ts` in step 8.
+// permissions plan, §7), written from the same rules as `convert.ts`: `TODAY` in `list.ts`. The migration holds this text exactly, and `conversion-sql.test.ts` runs it and
+// compares what it makes with `newPermissionsOfRole`. All of it goes with the old tables.
 
 import {
   PERMISSION_KEYS,
@@ -9,7 +8,6 @@ import {
   type PermissionKey,
   type ShippedRole,
   shippedRole,
-  type TodayRule,
 } from '../../access'
 import {
   DEFAULT_ROLE_KINDS,
@@ -17,7 +15,9 @@ import {
   holdsStaffRightsOnly,
   PERMISSIONS,
   type Permission,
-} from '../permissions'
+  TODAY,
+  type TodayRule,
+} from './list'
 
 const BREAKPOINT = '--> statement-breakpoint'
 
@@ -68,7 +68,8 @@ function newPermissions(): string {
   // A permission added later stands anywhere in the list, so only the ones there then are counted.
   const then = PERMISSION_KEYS.filter((key) => PERMISSION_LIST[key].since <= LIST_VERSION)
   then.forEach((key, at) => {
-    const when = condition(PERMISSION_LIST[key].today)
+    const rule = TODAY[key]
+    const when = rule === undefined ? null : condition(rule)
     if (when === null) return
     byCondition.set(when, [...(byCondition.get(when) ?? []), `(${String(at)}, ${text(key)})`])
   })

@@ -7,6 +7,7 @@
 // page's row shows that module's sections only.
 import {
   MODULES_BEFORE_THE_SWITCH,
+  type VenueKey,
   type VenueModule,
   type VenueModules,
   type VenuePathQuery,
@@ -45,7 +46,7 @@ export interface WorkspaceTabDef {
 /**
  * The venue page's tabs (D97, #85): Studio, Table manager, Tonight, Reservations, Settings. Structure
  * and Design are the Studio's subtabs (D129); Reservations is its own tab (D141, #326), offered
- * only to a role that holds `reservations.tonight`. The Publishing tab is gone: the Publish button
+ * only to a role that holds `bookings.see`. The Publishing tab is gone: the Publish button
  * is in the header on every tab, and its settings are Settings › Publish and › Versioning.
  */
 export const WORKSPACE_TAB_DEFS = [
@@ -68,14 +69,14 @@ export function isWorkspaceTab(value: unknown): value is WorkspaceTabValue {
 
 /**
  * Which permission-gated tabs the signed-in person's role holds the key for. Reservations is
- * `reservations.tonight` (D141, #326): a role without it is not shown a tab it cannot open, on a
+ * `bookings.see` (D141, #326): a role without it is not shown a tab it cannot open, on a
  * shared device either.
  */
 export interface WorkspaceRights {
   readonly reservations: boolean
   /** False where the role doesn't hold `tonight.see`: a shared device then has no Tonight. */
   readonly tonight?: boolean
-  /** `songs.queue` (D171, #526): the song requests are a shared device's third screen (#717). */
+  /** `songs.see` (D171, #526): the song requests are a shared device's third screen (#717). */
   readonly songs?: boolean
 }
 
@@ -130,7 +131,7 @@ export function screenOfDeviceTab(tab: DeviceTabValue): VenueScreen {
  * The tabs a shared device offers (D122 §7, RR-83, RR-84, RR-85): Tonight, where it opens,
  * Reservations where the device's own account works them (D141, #326) — a tablet on the door is
  * what the night's list is for — and the song requests after them where the venue has the module
- * on and the account holds `songs.queue` (#717), so the DJ's screen has a way back. The Studio,
+ * on and the account holds `songs.see` (#717), so the DJ's screen has a way back. The Studio,
  * Table manager and Settings need the person's own sign-in, so they are not there at all.
  */
 export function sharedDeviceTabsOf(
@@ -156,8 +157,8 @@ export function sharedDeviceTabsOf(
  * own (General, Staff and roles, Publish only for a venue with a till, Versioning), Ordering's
  * (Hours, Ordering, Paying only where the venue's POS can take card payments, #116, and Alerts,
  * whose every alert is the night's), and Reservations' one section (#325, for every venue:
- * reservations are Restro's own, never a POS's; read-only without `settings.reservations`), and
- * Song requests' one section (#529, read-only without `settings.songs`, drawn only where the venue
+ * reservations are Restro's own, never a POS's; read-only without a `booking_settings` permission), and
+ * Song requests' one section (#529, read-only without `songs.settings`, drawn only where the venue
  * has the module on). Hours and Ordering are read-only without `venue.hours` and
  * `venue.order_rules`; Staff and roles, Alerts, Publish and Versioning are left out for somebody
  * without their permissions (`SettingsRights`).
@@ -257,9 +258,17 @@ export function moduleOfSection(
 export function firstSectionOf(
   module: SettingsModule,
   rights: SettingsRights = NO_SETTINGS_RIGHTS,
+  hasTill = false,
 ): SettingsSectionValue {
-  if (moduleOfSection('hours', rights) !== module) return FIRST_SECTION_OF[module]
-  return module === 'ordering' && rights.hoursOpened === false ? 'ordering' : 'hours'
+  const usual =
+    moduleOfSection('hours', rights) !== module
+      ? FIRST_SECTION_OF[module]
+      : module === 'ordering' && rights.hoursOpened === false
+        ? 'ordering'
+        : 'hours'
+  // Somebody who may not read it opens the first section they are offered.
+  if (rights.unreadable?.has(usual) !== true) return usual
+  return settingsSectionsOf(hasTill, rights, module)[0] ?? usual
 }
 
 /**
@@ -287,8 +296,37 @@ export function hoursQueryOf(
 /** The section shown when `?section=` is absent or unknown (an unoffered one opens its module's first). */
 export const DEFAULT_SETTINGS_SECTION: SettingsSectionValue = 'general'
 
+/**
+ * What the sections that draw a venue's data are read under, any one of them. The other sections are
+ * offered by their own flags in `SettingsRights`. General draws the cards the person may see: the
+ * venue's under `venue.see`, the menus' under `menu.see`, the menu source's (with a till) under
+ * `venue_pos.see`.
+ */
+export const SECTION_READS = {
+  general: ['venue.see', 'menu.see', 'venue_pos.see'],
+  hours: ['venue.see'],
+  ordering: ['venue.see'],
+  reservations: ['booking_settings.see'],
+  songs: ['venue.see'],
+} as const satisfies Partial<Record<SettingsSectionValue, readonly VenueKey[]>>
+
+/** The sections of `SECTION_READS` somebody holding what `holds` answers may not read. */
+export function unreadableSections(
+  holds: (key: VenueKey) => boolean,
+  hasTill: boolean,
+): ReadonlySet<SettingsSectionValue> {
+  return new Set(
+    (Object.keys(SECTION_READS) as (keyof typeof SECTION_READS)[]).filter(
+      (section) =>
+        !SECTION_READS[section].some((key) => (key !== 'venue_pos.see' || hasTill) && holds(key)),
+    ),
+  )
+}
+
 /** Which permission-gated sections the signed-in person's role holds the right for. */
 export interface SettingsRights {
+  /** The sections they may not read (`unreadableSections`); left out, they read every one. */
+  readonly unreadable?: ReadonlySet<SettingsSectionValue>
   /** `people.see`, `roles.see` or `devices.see`: Staff and roles. */
   readonly roles: boolean
   /** `venue.alerts` or `venue.telegram`: Alerts. */
@@ -297,7 +335,7 @@ export interface SettingsRights {
   readonly versions?: boolean
   /**
    * The venue's POS can take card payments (D122 §3, #116): Paying is listed for every role then,
-   * read-only without `settings.connect_payments`. Never at a venue no POS serves.
+   * read-only without an `account` permission. Never at a venue no POS serves.
    */
   readonly paying?: boolean
   /**
@@ -335,6 +373,7 @@ export function settingsSectionsOf(
     const switched = MODULE_OF_SETTINGS[home]
     if (switched !== null && modules[switched] !== true) return false
     if (module !== undefined && home !== module) return false
+    if (rights.unreadable?.has(value) === true) return false
     if (value === 'publish') return hasTill && rights.versions !== false
     if (value === 'versioning') return rights.versions !== false
     if (value === 'staff') return rights.roles
@@ -360,7 +399,7 @@ export function settingsSectionOf(
   if (offered !== undefined) return offered
   if (!isSettingsSection(requested)) return DEFAULT_SETTINGS_SECTION
   const home = moduleOfSection(requested, rights)
-  const first = home === null ? DEFAULT_SETTINGS_SECTION : firstSectionOf(home, rights)
+  const first = home === null ? DEFAULT_SETTINGS_SECTION : firstSectionOf(home, rights, hasTill)
   return sections.includes(first) ? first : DEFAULT_SETTINGS_SECTION
 }
 
@@ -469,7 +508,7 @@ export function settingsSectionAt(
   requested: unknown,
   offer: SettingsOffer,
 ): SettingsSectionValue {
-  if (!isSettingsSection(requested)) return firstSectionOf(module, offer.rights)
+  if (!isSettingsSection(requested)) return firstSectionOf(module, offer.rights, offer.hasTill)
   return settingsSectionOf(requested, offer.hasTill, offer.rights)
 }
 
@@ -479,10 +518,11 @@ function settingsQueryOf(
   connection: string | undefined,
   rights: SettingsRights = NO_SETTINGS_RIGHTS,
   role?: string,
+  hasTill = false,
 ): VenuePathQuery {
   const home = moduleOfSection(section, rights) ?? 'venue'
   return {
-    section: section === firstSectionOf(home, rights) ? undefined : section,
+    section: section === firstSectionOf(home, rights, hasTill) ? undefined : section,
     // The payment provider's return and refresh addresses (#116) are Paying's alone.
     connection: section === 'paying' ? connection : undefined,
     // The role opened on Staff and roles (#1279): a save, a reload and "back" keep it open.
@@ -512,7 +552,13 @@ export function canonicalScreenAddress(
   const section = settingsSectionAt(module, oneOf(query, 'section'), offer)
   return {
     screen: SETTINGS_SCREEN_OF[moduleOfSection(section, offer.rights) ?? 'venue'],
-    query: settingsQueryOf(section, oneOf(query, 'connection'), offer.rights, oneOf(query, 'role')),
+    query: settingsQueryOf(
+      section,
+      oneOf(query, 'connection'),
+      offer.rights,
+      oneOf(query, 'role'),
+      offer.hasTill,
+    ),
   }
 }
 

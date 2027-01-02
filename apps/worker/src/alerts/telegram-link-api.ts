@@ -1,7 +1,7 @@
 // The worker's side of "Link Telegram" in the owner's Alerts settings (#87): `POST /internal/telegram`
 // on the same private HTTP server as the reveal endpoint, for the web app's server only (same Host
 // rule and bearer token). The web app names the signed-in account and its session; `applyService`
-// checks it holds `settings.alerts` at the venue with a sign-in of the last 15 minutes (an empty
+// checks it holds `venue.telegram` at the venue with a sign-in of the last 15 minutes (an empty
 // `settings.alerts_set`, which changes nothing), and only then does the worker make a link (the
 // bot's username is only known here, and so is the signing key) or send the test message.
 // A link for a person also compares what both hold, as unlinking does (`refusalToLinkTelegram`).

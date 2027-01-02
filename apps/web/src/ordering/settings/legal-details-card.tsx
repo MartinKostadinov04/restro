@@ -64,7 +64,7 @@ export function LegalDetailsCard({
   venueId: string
   /** The saved details, or null until all four are filled in. */
   legal: LegalDetails | null
-  /** True when the person holds `settings.connect_payments`: otherwise read-only. */
+  /** True when the person holds `account.legal`: otherwise read-only. */
   canEdit: boolean
   runner: ReturnType<typeof useSettingsRun>
 }) {

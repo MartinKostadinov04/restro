@@ -7,6 +7,7 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { canOf, type MenuKey } from '@/lib/held'
 import { renderWithIntl } from '@/test-utils'
 
 import { ItemPane } from './item-pane'
@@ -160,6 +161,16 @@ describe('where the New item buttons are', () => {
     const empty = screen.getByTestId('item-list-empty').textContent ?? ''
     expect(empty).toContain('Use “Move to…” on an item in another section.')
     expect(empty).not.toContain('New item')
+  })
+
+  it('points somebody who may create but not move items at New item alone', () => {
+    const state = makeTestState({ can: canOf<MenuKey>(['menu.item_add']) })
+    state.selection = state.ids.stirred
+    pane(state)
+    expect(screen.getByTestId('item-list-empty').textContent).toContain(
+      'Create an item with New item.',
+    )
+    expect(screen.getByTestId('item-list-empty').textContent).not.toContain('drag')
   })
 
   it('has none for a person who may not create items, and the text does not mention it', () => {

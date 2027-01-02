@@ -3,7 +3,7 @@
 // manager's own private list.
 //
 // **Whose list is whose is decided here, on the read** — never only by what a screen leaves out:
-// - The venue's list is everyone's who works the door (`reservations.tonight`): every hostess reads
+// - The venue's list is everyone's who works the door (`guests.see`): every hostess reads
 //   the same guests. A role without the key is refused `permission_denied`, never emptied.
 // - A private list is one person's. `privateListOwner` answers who may read one, and every read of
 //   `guest_private_notes` below filters on **that** staff member's id: there is no query here that

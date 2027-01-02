@@ -4,16 +4,15 @@
 // taking a mark off is its own line, and one tap is one line however many items it names (#516),
 // as is a mark an owner makes in the Studio, which the line says. The mark itself is a menu change
 // and is tested in apply/sold-out.test.ts. The details' shape is tested without a database.
+
 import { randomUUID } from 'node:crypto'
-
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
+import { DEFAULT_ROLE_PERMISSIONS } from '../testing/old-permissions/list'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { type ServiceActor, type ServiceContext, ServiceContextSchema } from './context'
 import { applyService, type ServiceCommand } from './index'
-import { DEFAULT_ROLE_PERMISSIONS } from './permissions'
 import { itemIdsOfLogEntry, soldOutEntryDetails } from './sold-out-mark'
 
 describe("a sold-out entry's items", () => {

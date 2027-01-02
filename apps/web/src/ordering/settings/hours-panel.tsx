@@ -6,7 +6,7 @@
 // times to bring back opens its dialog, and tapping an open row opens it too.
 // Before opening: the pre-opening check's timing, only for a venue with a POS and Ordering on (with
 // Ordering off, Hours is Reservations' and says nothing of phones ordering, D155). Writes go through
-// `settings.ordering_set`, which checks `settings.guards` and the sign-in again.
+// `settings.ordering_set`, which checks the venue permissions and the sign-in again.
 import type { OrderingSettings, ServiceHours, ServiceHoursOfDay } from '@restro/core'
 import { PencilIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'

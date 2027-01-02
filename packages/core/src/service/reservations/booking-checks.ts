@@ -129,7 +129,7 @@ async function seatsOf(
 }
 
 /**
- * The advice for a booking as it is typed. Needs `reservations.tonight`, as the night's list does;
+ * The advice for a booking as it is typed. Needs `bookings.see`, as the night's list does;
  * the write itself asks for its own permission.
  */
 export async function readBookingChecks(

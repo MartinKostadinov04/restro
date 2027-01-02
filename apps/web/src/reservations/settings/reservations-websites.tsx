@@ -7,7 +7,7 @@
 // At most three; an address that is not `https://`, or has anything after the domain, is refused in
 // a line that names the fix, before anything is sent. Both save at once through the website
 // commands, which queue the venue's booking file: the page's framing rule follows once it is
-// published. A role without `settings.reservations` sees the list without the controls.
+// published. A role without `booking_settings.online` sees the list without the controls.
 import { VENUE_WEBSITES_MAX, websiteOriginOf } from '@restro/core'
 import { XIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'

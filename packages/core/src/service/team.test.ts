@@ -1,13 +1,13 @@
 // The commands and reads of the roles page (D212; the permissions plan, §5 and §7 step 8), on a real
 // Postgres as the restro_app role: what a save writes, answers and logs, one role of several given
 // and ended, and what a viewer is told. Who may is in `power.test.ts`.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PERMISSION_LIST_VERSION, type PermissionKey } from '../access'
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
+import { newPermissionsOfRole } from '../testing/old-permissions/convert'
 import { openTeamRows } from '../testing/team-world'
-import { newPermissionsOfRole } from './access'
 import type { ServiceCommand } from './commands'
 import { readPersonPermissions, readStaffSettings, readTeamRoles } from './index'
 import { withCommands } from './team-testing'
@@ -142,7 +142,10 @@ describe.skipIf(!hasDatabase)(
         // And through the people page's own command, for a role of this venue.
         const own = await world.role(['calls.see'], { venueId: first })
         const old = (await roleRow(own)).name
-        await world.accepted({ type: 'role.update', roleId: own, name: 'Renamed too' }, owner.as)
+        await world.accepted(
+          { type: 'role.save', roleId: own, version: 1, name: 'Renamed too', add: [], remove: [] },
+          owner.as,
+        )
         expect((await world.logOf('roleId', own)).at(-1)?.details).toMatchObject({
           nameBefore: old,
           nameAfter: 'Renamed too',
@@ -346,7 +349,6 @@ describe.skipIf(!hasDatabase)(
         )
         for (const command of [
           { type: 'role.duplicate', fromRoleId: later, name: 'Copied' },
-          { type: 'role.copy', fromRoleId: later, name: 'Copied here' },
         ] as ServiceCommand[]) {
           const { roleId } = await world.accepted(command, owner.as)
           const { permissions } = await roleRow(String(roleId))

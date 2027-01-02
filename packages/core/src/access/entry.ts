@@ -110,59 +110,6 @@ export type ShippedRole = (typeof SHIPPED_ROLES)[number]
 /** The shipped roles a person can have. What the shared tablet's holds is `TABLET_PERMISSIONS`. */
 export type ShippedPersonRole = Exclude<ShippedRole, 'shared_tablet'>
 
-/**
- * A permission of the list before this one, still what `service/permissions.ts` checks.
- * `service/access/today.test.ts` holds the two spellings together. Goes with `today`.
- */
-export type OldPermission =
-  | 'tables.open_close'
-  | 'tables.resume'
-  | 'ordering.pause'
-  | 'ordering.lift'
-  | 'alerts.answer'
-  | 'sold_out'
-  | 'log.view'
-  | 'night.view'
-  | 'night.view_full'
-  | 'money.follow_up'
-  | 'reservations.tonight'
-  | 'reservations.manage'
-  | 'reservations.pay_rule'
-  | 'reservations.block'
-  | 'reservations.edit_past'
-  | 'reservations.end_night'
-  | 'settings.guards'
-  | 'settings.codes'
-  | 'settings.payment_tables'
-  | 'settings.alerts'
-  | 'settings.connect_payments'
-  | 'settings.roles'
-  | 'settings.reservations'
-  | 'settings.guests'
-  | 'songs.queue'
-  | 'settings.songs'
-
-/**
- * Who has it today, before anything asks this list: what each person is converted by. It ends when
- * nothing reads the old permissions any more.
- */
-export type TodayRule =
-  /** The organisation's owner or admin. */
-  | 'owner_or_admin'
-  | 'owner_only'
-  /** The organisation's owner or admin, or a venue's Owner: by the role's kind, never by its ticks. */
-  | 'any_owner'
-  /** Whoever holds something the shipped Staff role doesn't. */
-  | 'beyond_staff'
-  /** Whoever holds something, except a role that has the song queue and nothing past a DJ's rights. */
-  | 'not_only_dj'
-  /** Nobody can do it in the app yet. */
-  | 'nobody'
-  /** Restro's team. */
-  | 'restro'
-  | { readonly anyOf: readonly OldPermission[] }
-  | { readonly allOf: readonly OldPermission[] }
-
 /** A group with the area it is in and that area's place: a wrong pairing does not compile. */
 type Shelf = {
   readonly [G in PermissionGroup]: {
@@ -187,7 +134,6 @@ export type PermissionEntry = Shelf & {
   /** The version of the list it came with (`PERMISSION_LIST_VERSION`). */
   readonly since: number
   readonly label: PermissionLabel
-  readonly today: TodayRule
 }
 
 /** What stays of a permission that ended: its name, so old Log entries can be read. */

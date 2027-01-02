@@ -4,14 +4,14 @@
 // permissions say, never its name, so the rows are the default roles' permission sets, the
 // organisation's owner and a role holding one permission only. It lives beside the page guard's
 // rules, which say what each of them opens: only server code reads the permissions.
+
 import { type VenueModules, venuePath } from '@restro/core'
 import {
   DEFAULT_ROLE_PERMISSIONS,
-  holdsSongRightsOnly,
-  holdsStaffRightsOnly,
+  newPermissionsOfRole,
   PERMISSIONS,
   type Permission,
-} from '@restro/core/service'
+} from '@restro/core/role-rows-testing'
 import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,7 +19,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppSidebar } from '@/components/admin/app-sidebar'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { renderWithIntl } from '@/test-utils'
-import { opensOrganizationSettings, type VenueViewer, venueScreensOf } from './venue-screen-rules'
+import {
+  opensBesideTheNight,
+  opensOrganizationSettings,
+  SETTINGS_SEES,
+  type SettingsScreenWithSees,
+  type VenueViewer,
+  venueScreensOf,
+} from './venue-screen-rules'
 
 const navigation = vi.hoisted(() => ({ pathname: '/venues/vn_1/studio' }))
 vi.mock('next/navigation', () => ({
@@ -37,30 +44,38 @@ vi.mock('@/lib/auth-client', () => ({ authClient: { signOut: vi.fn() } }))
 
 const ALL_ON: VenueModules = { ordering: true, reservations: true, song_requests: true }
 
-function viewerOf(held: readonly Permission[], everyVenue: boolean): VenueViewer {
+function viewerOf(held: readonly Permission[]): VenueViewer {
+  const keys = newPermissionsOfRole(held)
+  const has = (key: (typeof keys)[number]) => keys.includes(key)
   return {
     sharedDevice: false,
-    venueRole: held.length > 0,
-    menu: true,
-    design: true,
-    tables: true,
-    tonight: !holdsSongRightsOnly(held),
-    staffOnly: !everyVenue && holdsStaffRightsOnly(held),
-    songsOnly: !everyVenue && holdsSongRightsOnly(held),
-    reservations: held.includes('reservations.tonight'),
-    songs: held.includes('songs.queue'),
+    venueRole: keys.length > 0,
+    menu: has('menu.see'),
+    design: has('menu.see') && has('design.see'),
+    tables: has('tables.see'),
+    tonight: has('tonight.see'),
+    reservations: has('bookings.see') || has('guests.see'),
+    songs: has('songs.see'),
+    settings: new Set(
+      (Object.keys(SETTINGS_SEES) as SettingsScreenWithSees[]).filter((screen) =>
+        SETTINGS_SEES[screen].some(has),
+      ),
+    ),
+    songsHeld: has('songs.see'),
     modules: ALL_ON,
   }
 }
 
 /** The addresses the side menu leads to, everything that opens in place opened. */
 async function reach(held: readonly Permission[], everyVenue = false, pathname?: string) {
-  const viewer = viewerOf(held, everyVenue)
+  const viewer = viewerOf(held)
+  // Only somebody with no role for the whole organisation and nothing beyond the night.
+  const nightOnly = !everyVenue && viewer.venueRole && !opensBesideTheNight(viewer)
   const screens = venueScreensOf(viewer)
   const organizationSettings = opensOrganizationSettings({
     sharedDevice: false,
-    everyVenue,
-    serviceOnlyAt: viewer.venueRole ? [viewer.staffOnly || viewer.songsOnly] : [],
+    ofOrganization: everyVenue,
+    serviceOnlyAt: viewer.venueRole ? [!opensBesideTheNight(viewer)] : [],
   })
   navigation.pathname = pathname ?? venuePath('vn_1', 'studio')
   renderWithIntl(
@@ -83,7 +98,7 @@ async function reach(held: readonly Permission[], everyVenue = false, pathname?:
         organizations={[{ id: 'tn_1', name: 'Group' }]}
         activeOrganizationId="tn_1"
         canCreateVenue={everyVenue}
-        staffOnly={viewer.staffOnly || viewer.songsOnly}
+        staffOnly={nightOnly}
         organizationSettings={organizationSettings}
         user={{ name: 'Maria', email: 'maria@example.com' }}
       />

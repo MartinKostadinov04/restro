@@ -3,8 +3,8 @@
 // own choice (the Table manager). One command, patch-shaped: it changes exactly one thing and merges it
 // into the saved settings under the venue's row lock (core/apply's `patchPayFirstSettingsIn`), so two
 // saves of different tables both stay and a deleted table never blocks one. A settings change: the
-// person's own sign-in of the last 15 minutes. The venue's choices need `settings.connect_payments`
-// (Paying), an area's or a table's `settings.payment_tables` (the Table manager). One `settings.changed`
+// person's own sign-in of the last 15 minutes. The venue's choices need `account.pay_first`
+// (Paying), an area's or a table's `tables.pay_first` (the Table manager). One `settings.changed`
 // `record` Log entry per change. Undo calls the same command with the previous value.
 
 import { areas, type DbPool, integrations, places, venueTables, withTenant } from '@restro/db'
@@ -24,7 +24,6 @@ import { readServiceCapabilities } from '../service-capabilities-config'
 import { PAYMENT_MODES } from '../templates/venue-menu'
 import type { CommandDefinition, ServiceTx } from './definition'
 import { payFirstPossibleAt } from './pay-first'
-import type { Permission } from './permissions'
 import { accepted, refused, type ServiceResult } from './results'
 
 /** What `pay_first.set` changes: exactly one of these. `value: null` takes the choice away. */
@@ -56,15 +55,7 @@ function describe(change: SetPayFirst['change']): {
   return { level: 'table', value: change.value }
 }
 
-/** The permission a change needs: the venue's choices by paying, an area's or a table's by tables. */
-export function payFirstPermissionOf(command: SetPayFirst): Permission {
-  const { level } = describe(command.change)
-  return level === 'item_mode' || level === 'venue'
-    ? 'settings.connect_payments'
-    : 'settings.payment_tables'
-}
-
-/** What that permission stands for in the new list (D212). */
+/** What a change asks (D212): the venue's choices by paying, an area's or a table's by tables. */
 export function payFirstProofOf(command: SetPayFirst): NonNullable<CommandDefinition['proves']> {
   return { key: payFirstKeyOf(command.change) }
 }

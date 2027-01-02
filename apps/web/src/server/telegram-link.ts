@@ -2,7 +2,7 @@
 // worker). The bot's token and the link-signing key are the worker's alone: the Alerts settings ask
 // it, over the private network (`WORKER_REVEAL_URL`, with `REVEAL_SERVICE_TOKEN` as a bearer), for a
 // link to open or to send a test message. The worker checks the signed-in person holds
-// `settings.alerts` with a sign-in of the last 15 minutes. Nothing here stores or logs a link.
+// `venue.telegram` with a sign-in of the last 15 minutes. Nothing here stores or logs a link.
 import { z } from 'zod'
 
 import { logError } from './log'

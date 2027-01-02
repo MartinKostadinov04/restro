@@ -82,8 +82,10 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
   const emptyDescription =
     sectionId === null
       ? 'empty.noUnsorted.description'
-      : !can('menu.item_place') && !canCreateItem
-        ? 'empty.noItems.descriptionMember'
+      : !can('menu.item_place')
+        ? canCreateItem
+          ? 'empty.noItems.descriptionCreate'
+          : 'empty.noItems.descriptionMember'
         : hasTill
           ? 'empty.noItems.descriptionTill'
           : canCreateItem
