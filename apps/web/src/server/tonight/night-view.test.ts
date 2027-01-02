@@ -601,6 +601,32 @@ describe('a Log line', () => {
     expect(under?.parts).toEqual([part])
   })
 
+  it('says why a card wasn’t charged on that card only, where others of the group were (#1412)', () => {
+    const card = { amountMinor: 1200, refundFailed: false, providerKind: 'stripe' }
+    const cards = [
+      { ...card, state: 'captured', reason: null },
+      { ...card, state: 'not_charged', reason: 'capture_refused' },
+    ]
+    for (const toState of ['captured', 'unconfirmed', 'not_charged', 'outcome_unknown']) {
+      const view = logLineView(
+        line({
+          kind: 'payment.state',
+          toState,
+          paymentId: 'py_1',
+          providerKind: 'stripe',
+          cards,
+          because: { reason: 'capture_refused', pausedBy: null, by: null },
+        } as Partial<LogLine>),
+        input,
+      )
+      expect(
+        view.parts?.map((part) => part.because !== undefined),
+        toState,
+      ).toEqual([false, true])
+      expect(view.because, toState).toBeUndefined()
+    }
+  })
+
   it('says who cancelled a group payment, on it and on each of its cards (#1290)', () => {
     const mira = { kind: 'person', name: 'Мира' } as const
     const card = { amountMinor: 1200, state: 'released', refundFailed: false, reason: 'cancelled' }
@@ -810,6 +836,24 @@ describe('a Log line', () => {
       ).alertTitle
     expect(titled({ outcome: 'unknown' })).toMatch(/not known/i)
     expect(titled()).not.toMatch(/not known/i)
+  })
+
+  it('asks for the storno only if a receipt was printed, on each line that closes the alert (#1412)', () => {
+    const titled = (kind: 'alert.done' | 'alert.cleared', table: string | null) =>
+      logLineView(
+        line({
+          kind,
+          reason: 'payment_refunded',
+          table,
+          paymentId: 'py_1',
+          alertSaid: { receiptNotKnown: true } as LogLine['alertSaid'],
+        }),
+        input,
+      ).alertTitle
+    for (const kind of ['alert.done', 'alert.cleared'] as const) {
+      expect(titled(kind, '7'), kind).toMatch(/if a receipt was printed/i)
+      expect(titled(kind, null), `${kind}, a booking`).toMatch(/if a receipt was printed/i)
+    }
   })
 
   it('titles a stuck song payment on the Log by its code, as the message does (#1214)', () => {

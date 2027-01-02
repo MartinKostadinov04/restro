@@ -14,6 +14,7 @@ import type { ServiceActor, ServiceContext } from './context'
 import {
   applyService,
   heldRefundReads,
+  nightlyRefundReads,
   pendingRefunds,
   readNightPayments,
   readPaymentDetail,
@@ -541,6 +542,16 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
   const readAgain = async (paymentId: string) =>
     (await heldRefundReads(world.app)).find((one) => one.paymentId === paymentId)
 
+  /** The payments any reading takes in the 24 hours that begin so many days from now. */
+  const readInTheNightOf = async (days: number) => {
+    const found = (await heldRefundReads(world.app)).map((one) => one.paymentId)
+    for (let hour = 0; hour < 24; hour += 1) {
+      const now = new Date(Date.now() + (days * 24 + hour) * 3_600_000)
+      for (const one of await nightlyRefundReads(world.app, now)) found.push(one.paymentId)
+    }
+    return found
+  }
+
   describe.each([
     ['asked for by Restro', () => asked()],
     ['made outside Restro', () => outside()],
@@ -622,6 +633,34 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
       await read()
       expect((await seen(payment.id, refundId)).sheet).toMatchObject({ held: false, failed: false })
       expect((await rowOf(payment.id, refundId)).pending_at).toBeNull()
+    })
+
+    it('is read again after its own service day where the provider’s list no longer holds it', async () => {
+      const { payment, refundId, read } = await start()
+      await read({ pending: true })
+      await observe(payment, [])
+      await said(refundId, false)
+      const ordinary = await paid()
+      expect(await readInTheNightOf(3)).toContain(payment.id)
+      expect(await readInTheNightOf(3)).not.toContain(ordinary.id)
+    })
+
+    it('asks a person how it ended once the provider’s complete list no longer holds it', async () => {
+      const { payment, refundId, read } = await start()
+      await read({ pending: true })
+      expect(await observe(payment, [])).toMatchObject({ status: 'accepted' })
+      await said(refundId, false)
+      const tonight = await readTonight(world.app, { ...reader(), actor: user(annId) })
+      if (!tonight.ok) throw new Error(tonight.code)
+      expect((tonight.tonight.refunds?.unknown ?? []).map((row) => row.refundId)).toContain(
+        refundId,
+      )
+      const now = await seen(payment.id, refundId)
+      expect(now.night).toMatchObject({ held: false })
+      expect(now.sheet).toMatchObject({ held: false })
+      expect(
+        await run({ type: 'payment.refund_answer', refundId, answer: 'not_refunded' }, by(annId)),
+      ).toMatchObject({ status: 'accepted' })
     })
   })
 

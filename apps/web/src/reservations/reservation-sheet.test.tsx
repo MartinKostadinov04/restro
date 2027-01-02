@@ -488,6 +488,12 @@ describe('the sheet, on a booking with money (#584)', () => {
       expect(lineOf()).toContain(said)
     })
 
+    it('says what is still on its way too, with one refund made and another held', async () => {
+      await openPaid({ ...online, refundedMinor: 3000, refundHeldMinor: 1000 })
+      expect(lineOf()).toContain('€20.00 of €50.00 given back')
+      expect(lineOf()).toContain('€10.00')
+    })
+
     it('says only what went back, with one refund made and another held', async () => {
       await openPaid({
         ...online,

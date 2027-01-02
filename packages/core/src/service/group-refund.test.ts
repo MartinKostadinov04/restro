@@ -512,22 +512,33 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
          from restro.payments where id = $1`,
       [bill.id, newId('al')],
     )
+    // An earlier question about the payment, answered: it is not "Paid twice", and stays closed.
+    await world.owner.query(
+      `insert into restro.alerts
+         (id, tenant_id, venue_id, service_date, kind, audience, subject_id, details, done_at, source,
+          actor, job_id)
+       select $2, tenant_id, venue_id, service_date, 'payment_unconfirmed', 'venue', id,
+              '{"ownTable":true}'::jsonb, now(), 'restro', 'system', 'test-seed'
+         from restro.payments where id = $1`,
+      [bill.id, newId('al')],
+    )
     const open = async () =>
       (
         await world.owner.query<{ open: boolean }>(
           `select done_at is null as open from restro.alerts
-            where subject_id = $1 and kind = 'payment_unconfirmed'`,
+            where subject_id = $1 and kind = 'payment_unconfirmed'
+            order by details ? 'paidTwice' desc`,
           [bill.id],
         )
       ).rows.map((row) => row.open)
     const [first, second] = bill.cards as [Card, Card]
     await observe(bill.id, first, [{ ref: 're_twice_1', amountMinor: 6_000 }])
-    expect(await open()).toEqual([true])
+    expect(await open()).toEqual([true, false])
     await observe(bill.id, second, [{ ref: 're_twice_2', amountMinor: 4_000, pending: true }])
-    expect(await open()).toEqual([false])
+    expect(await open()).toEqual([false, false])
     for (const _again of [1, 2]) {
       await observe(bill.id, second, [{ ref: 're_twice_2', amountMinor: 4_000, failed: true }])
-      expect(await open()).toEqual([true])
+      expect(await open()).toEqual([true, false])
     }
   })
 

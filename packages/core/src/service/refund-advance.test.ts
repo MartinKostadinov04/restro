@@ -537,6 +537,37 @@ describe.skipIf(!hasDatabase)(
       expect((await moneyOf(ivan.reservationId)).credit).toBe(8_000)
     })
 
+    it('one refund made and another held, the prepayment counts each once (#1412)', async () => {
+      const ivan = await advanced({ table: 3 })
+      await tap(ivan.bill.id)
+      const [booking] = await rowsOf(ivan.prepayment.id)
+      if (booking === undefined) throw new Error('no row')
+      await sent(booking.id, 're_booking_two')
+      const made = { ref: 're_booking_two', amountMinor: 2_000, rf: booking.id }
+      await observe(ivan.prepayment, [made])
+      const before = await moneyOf(ivan.reservationId)
+
+      const other = { ref: 're_booking_outside', amountMinor: 1_500 }
+      for (let reading = 0; reading < 2; reading += 1) {
+        await observe(ivan.prepayment, [made, { ...other, pending: true }])
+        expect((await moneyOf(ivan.reservationId)).money).toMatchObject({
+          refundedMinor: 3_500,
+          refundHeldMinor: 1_500,
+          returned: 'none',
+        })
+      }
+      // Only the one made is told as given back.
+      expect(before.money).toMatchObject({ refundedMinor: 2_000, refundHeldMinor: 0 })
+      expect(await moneyLog(ivan.reservationId)).toHaveLength(1)
+
+      await observe(ivan.prepayment, [made, other])
+      expect((await moneyOf(ivan.reservationId)).money).toMatchObject({
+        refundedMinor: 3_500,
+        refundHeldMinor: 0,
+      })
+      expect(await moneyLog(ivan.reservationId)).toHaveLength(2)
+    })
+
     it('held by the provider, a line counts once against what the prepayment can give back (#1398)', async () => {
       const ivan = await advanced({ table: 5, lines: [11_000, 10_000] })
       await tap(ivan.bill.id, 1)

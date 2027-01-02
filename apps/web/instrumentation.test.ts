@@ -37,6 +37,32 @@ describe('the start-up check', () => {
     expect(() => register()).toThrow('PASSKEY_RP_ID')
   })
 
+  describe('PAYMENTS_ENV (#1412)', () => {
+    it.each(['prod', 'live', 'productoin'])(
+      'stops the app on "%s", naming the setting only',
+      (value) => {
+        vi.stubEnv('PAYMENTS_ENV', value)
+        let message = ''
+        try {
+          register()
+        } catch (error) {
+          message = (error as Error).message
+        }
+        expect(message).toContain('PAYMENTS_ENV')
+        expect(message).not.toContain(value)
+      },
+    )
+
+    it('starts with the setting unset or empty, and with each known value', () => {
+      vi.stubEnv('PAYMENTS_ENV', undefined)
+      expect(() => register()).not.toThrow()
+      for (const value of ['', 'development', 'test', 'staging', 'production']) {
+        vi.stubEnv('PAYMENTS_ENV', value)
+        expect(() => register(), value).not.toThrow()
+      }
+    })
+  })
+
   describe('a Turnstile test secret where money is real (#1029)', () => {
     // Cloudflare's three published test secrets: always passes, always fails, token already spent.
     const testSecrets = [

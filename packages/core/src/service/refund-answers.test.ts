@@ -15,6 +15,7 @@ import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import {
   applyService,
+  readLog,
   readNightPayments,
   readPaymentDetail,
   readTonight,
@@ -1283,6 +1284,131 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       expect(await gotItTakenFor(payment.id)).toEqual([first.id])
     })
 
+    /** The refund asked again goes out and is read back as made. */
+    async function goesThrough(payment: Paid, refundId: string) {
+      const ref = `re_${randomUUID()}`
+      await begun(refundId)
+      await sent(refundId, ref)
+      await observe(payment, [{ ref, amountMinor: 1_200, rf: refundId }])
+      expect((await rowOf(payment.id, refundId)).confirmed_at).not.toBeNull()
+    }
+    /** What asks for a refund's storno: Tonight's to-do, and the alert to the venue's group. */
+    async function asksStorno(paymentId: string, refundId: string) {
+      const { rows } = await world.owner.query<{ details: Record<string, unknown> }>(
+        `select details from restro.alerts
+          where kind = 'payment_refunded' and subject_id = $1 and details->>'refundId' = $2`,
+        [paymentId, refundId],
+      )
+      return {
+        todo: (await seen(paymentId, refundId)).asks.storno,
+        group: rows.some((row) => row.details.noReceipt !== true),
+      }
+    }
+
+    it.each(['the provider', 'a person'])(
+      'money asked back again after the storno was made needs no second storno (%s said it failed)',
+      async (whose) => {
+        const { payment } = await failedAfterStorno(whose)
+        const next = await askAgain(payment.id)
+        expect(await asksStorno(payment.id, next)).toEqual({ todo: false, group: false })
+        await goesThrough(payment, next)
+        expect(await asksStorno(payment.id, next)).toEqual({ todo: false, group: false })
+      },
+    )
+
+    it('money asked back again with no storno made yet needs its storno', async () => {
+      const { payment } = await notMade()
+      const next = await askAgain(payment.id)
+      expect(await asksStorno(payment.id, next)).toEqual({ todo: true, group: true })
+      await goesThrough(payment, next)
+      expect(await asksStorno(payment.id, next)).toEqual({ todo: true, group: true })
+    })
+
+    it('a storno too many is told where a person said the first refund wasn’t made', async () => {
+      const { payment, refundId } = await failedAfterStorno('a person')
+      const next = await askAgain(payment.id)
+      await goesThrough(payment, next)
+      expect(await storno(next)).toMatchObject({ details: { changed: true } })
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      expect(await gotItTakenFor(payment.id)).toEqual([refundId])
+    })
+
+    it('a storno too many is told where a person said the new refund was made', async () => {
+      const { payment, refundId } = await failedAfterStorno()
+      const next = await askedAndNotKnown(payment.id)
+      await answer(next, 'refunded')
+      expect(await storno(next)).toMatchObject({ details: { changed: true } })
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      expect(await gotItTakenFor(payment.id)).toEqual([refundId])
+    })
+
+    it('a storno too many is told where a refund in between failed without one', async () => {
+      const { payment, refundId } = await failedAfterStorno()
+      const between = await askedAndNotKnown(payment.id)
+      await answer(between, 'not_refunded')
+      const last = await askAgain(payment.id)
+      await goesThrough(payment, last)
+      expect(await storno(last)).toMatchObject({ details: { changed: true } })
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      expect(await gotItTakenFor(payment.id)).toEqual([refundId])
+    })
+
+    it('"Got it" pressed as the money is asked back again says that the payment has moved on', async () => {
+      const { payment, refundId } = await notMade()
+      await askAgain(payment.id)
+      // A code the screen answers with "This payment has moved on".
+      expect(await gotIt(refundId)).toMatchObject({ status: 'refused', code: 'refund_settled' })
+    })
+
+    /** The alerts raised about a payment beside "a refund was made", the open ones, oldest first. */
+    async function otherAlerts(paymentId: string) {
+      const { rows } = await world.owner.query<{ kind: string }>(
+        `select a.kind from restro.alerts a
+          where a.subject_id = $1 and a.kind <> 'payment_refunded'
+            and a.done_at is null
+          order by a.raised_at, a.id`,
+        [paymentId],
+      )
+      return rows.map((row) => row.kind)
+    }
+
+    it.each(['made', 'held'])(
+      'a refund the provider lists as %s, then as failed, is on Tonight and told once',
+      async (listed) => {
+        const payment = await paid()
+        const refundId = refundIdOf(await tap(payment.id))
+        const ref = `re_${randomUUID()}`
+        await begun(refundId)
+        await sent(refundId, ref)
+        const one = { ref, amountMinor: 1_200, rf: refundId }
+        await observe(payment, [{ ...one, pending: listed === 'held' }])
+        expect(await otherAlerts(payment.id)).toEqual([])
+        for (let reading = 0; reading < 2; reading += 1) {
+          await observe(payment, [{ ...one, failed: true }])
+        }
+        expect((await rowOf(payment.id, refundId)).failed_at).not.toBeNull()
+        expect(await rowsFor('failed', payment.id)).toMatchObject([
+          { refundId, stornoMade: false, wholeCard: false, recorded: null },
+        ])
+        expect(await otherAlerts(payment.id)).toHaveLength(1)
+      },
+    )
+
+    it('the same money refunded twice is told once, when the provider lists both', async () => {
+      const { payment, refundId } = await notMade()
+      const next = await askAgain(payment.id)
+      await begun(next)
+      await sent(next, 're_double_2')
+      const both = [
+        { ref: 're_double_1', amountMinor: 1_200, rf: refundId },
+        { ref: 're_double_2', amountMinor: 1_200, rf: next },
+      ]
+      await observe(payment, both.slice(1))
+      expect(await otherAlerts(payment.id)).toEqual([])
+      for (let reading = 0; reading < 2; reading += 1) await observe(payment, both)
+      expect(await otherAlerts(payment.id)).toHaveLength(1)
+    })
+
     it('another line’s refund does not end it', async () => {
       const { payment, refundId } = await notMade()
       await connected()
@@ -1479,6 +1605,31 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       for (const { id } of [own, outside]) {
         expect(await alertOf(id)).not.toHaveProperty('receiptNotKnown')
       }
+    })
+
+    it('the Log keeps it too, on the line that closed the alert', async () => {
+      const { payment } = await givenBack()
+      const { rows } = await world.owner.query<{ id: string }>(
+        "select id from restro.alerts where kind = 'payment_refunded' and subject_id = $1",
+        [payment.id],
+      )
+      expect(
+        await run(
+          { type: 'alert.done', alertId: rows[0]?.id },
+          by(await person('Dora', ['night.view_full', 'alerts.answer', 'money.follow_up'])),
+        ),
+      ).toMatchObject({ status: 'accepted', details: { changed: true } })
+      const log = await readLog(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actor: user(milaId),
+      })
+      if (!log.ok) throw new Error(log.code)
+      const done = log.page.rows.find((row) => row.kind === 'alert.done')
+      expect(done).toMatchObject({
+        reason: 'payment_refunded',
+        alertSaid: { receiptNotKnown: true },
+      })
     })
 
     it('so does a booking’s prepayment', async () => {
