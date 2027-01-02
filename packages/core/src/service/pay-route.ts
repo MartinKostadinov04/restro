@@ -595,6 +595,9 @@ async function accountEnds(stx: ServiceTx): Promise<QueueEnding | null> {
   return { reason: account?.state === 'lost_access' ? 'paying_paused' : 'paying_not_offered' }
 }
 
+/** How long a wait was, for the Log and the worker's count. */
+const waitOf = (waitedMs: number) => ({ waitedMs, longWait: waitedMs > PAYMENT_LONG_WAIT_MS })
+
 /**
  * The payment's one wait, for its payment table and then for a POS that is busy (#1521): since when
  * it waits, whether a pause holds it, and how it ends once the wait is used up.
@@ -605,8 +608,7 @@ async function queueWait(stx: ServiceTx, payment: PaymentRow) {
   const restroPaused = await payingPaused(stx)
   const orderingPause = await orderingPauseId(stx, payment.tableId, payment.barId)
   const paused = restroPaused || orderingPause !== null
-  const waitedMs = Math.max(0, now - (endsAt.getTime() - PAYMENT_QUEUE_MS))
-  const waited = { waitedMs, longWait: waitedMs > PAYMENT_LONG_WAIT_MS }
+  const waited = waitOf(Math.max(0, now - (endsAt.getTime() - PAYMENT_QUEUE_MS)))
   const ended: QueueEnding = {
     reason: paused ? 'paying_paused' : 'busy',
     details: {
@@ -624,26 +626,39 @@ async function queueWait(stx: ServiceTx, payment: PaymentRow) {
 
 /**
  * Why a payment whose POS stayed busy ends (#1521): as its stop says where Restro will never charge
- * it, as its account says where that takes no payments, and otherwise as a wait that is used up.
+ * it, as its account says where that takes no payments, and otherwise as a wait that is used up,
+ * with how long the POS was busy (`busyWait`).
  */
-export async function busyEnding(stx: ServiceTx, payment: PaymentRow): Promise<QueueEnding> {
+export async function busyEnding(
+  stx: ServiceTx,
+  payment: PaymentRow,
+  step: PosWrite,
+): Promise<QueueEnding> {
   const stopped = await stoppedEnding(stx, payment)
   if (stopped !== null) return { reason: stopped.why, details: stopped.logged }
-  return (await accountEnds(stx)) ?? (await queueWait(stx, payment)).ended
+  const account = await accountEnds(stx)
+  if (account !== null) return account
+  const { ended } = await queueWait(stx, payment)
+  return { ...ended, details: { ...ended.details, ...(await busyWait(stx, payment, step)) } }
 }
 
+/** The step that puts a payment's items on its payment table: a move, or a pay-first entry. */
+type PosWrite = 'isolateLines' | 'addLines'
+
 /**
- * How long a payment waited until the POS took its `step`, for the Log and the worker's count
- * (#1521): nothing for one the POS never answered "busy".
+ * How long a payment waited for a busy POS, for the Log and the worker's count (#1521): since the
+ * POS first answered its `step` "busy", never the wait for its payment table before that, which
+ * `payment.claim_table` tells. Nothing for one the POS never answered "busy".
  */
 export async function busyWait(
   stx: ServiceTx,
   payment: PaymentRow,
-  step: 'isolateLines' | 'addLines',
-): Promise<{ readonly waitedMs: number; readonly longWait: boolean } | undefined> {
+  step: PosWrite,
+): Promise<ReturnType<typeof waitOf> | undefined> {
   const calls = await stepsNamed(stx, payment.id, step)
-  if (!calls.some((call) => call.answer === BUSY_ANSWER)) return undefined
-  return (await queueWait(stx, payment)).waited
+  const first = calls.find((call) => call.answer === BUSY_ANSWER)
+  if (first === undefined) return undefined
+  return waitOf(Math.max(0, (await stx.dbNow()).getTime() - first.at.getTime()))
 }
 
 /**
@@ -1203,7 +1218,8 @@ export function paymentIsolated() {
         await move(stx, locked, 'isolated', {}, waited)
         return at(payment, 'isolated', true, waited)
       }
-      const busy = command.code === BUSY_ANSWER ? await busyEnding(stx, payment) : null
+      const busy =
+        command.code === BUSY_ANSWER ? await busyEnding(stx, payment, 'isolateLines') : null
       if (command.outcome === 'partly') {
         // Never charged, or its account gone: the command that ends such a payment takes it back.
         if (busy !== null && (await neverCharged(stx, payment))) {

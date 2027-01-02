@@ -984,6 +984,11 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
           )
         for (const part of [{ kind: 'amount', minor: 500 }, { kind: 'rest' }]) {
           await act({ type: 'share.hold', paymentId: id, part, tipMinor: null, tipPercent: null })
+          // The time to gather, on the clock its runs read: earlier tests moved it on.
+          await query('update restro.payments set gathering_ends_at = $2 where id = $1', [
+            id,
+            new Date(clock.getTime() + 600_000),
+          ])
           await preparePayment(env(), target(id), deps())
           engine.guest.pay(providerRef((await cards()).at(-1)?.ref ?? ''))
           await checkPayment(env(), target(id), deps())

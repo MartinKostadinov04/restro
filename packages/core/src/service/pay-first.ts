@@ -481,7 +481,8 @@ export function paymentEntered() {
       }
       if (command.outcome === 'refused' && !attempted) {
         // A POS that stayed busy ends it with what ended its wait (#1521).
-        const busy = command.code === BUSY_ANSWER ? await busyEnding(stx, payment) : null
+        const busy =
+          command.code === BUSY_ANSWER ? await busyEnding(stx, payment, 'addLines') : null
         const reason = busy?.reason ?? enterRefusalReason(command.code)
         await move(stx, locked, 'cancelling', { reason }, busy?.details)
         return at(payment, 'cancelling', true, busy?.details)

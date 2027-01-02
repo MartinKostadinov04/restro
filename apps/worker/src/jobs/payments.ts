@@ -1797,7 +1797,10 @@ async function route(
   return answer
 }
 
-/** Counts a wait over `PAYMENT_LONG_WAIT_MS` (#111): the Log's line carries `longWait` too. */
+/**
+ * Counts the wait that `answer` tells of where it is over `PAYMENT_LONG_WAIT_MS` (#111): the Log's
+ * line carries `longWait` too.
+ */
 function countLongWait(
   env: PaymentEnvironment,
   payment: PaymentRow,
@@ -1809,7 +1812,10 @@ function countLongWait(
   env.log.info({ paymentId: payment.id, waitedMs }, words)
 }
 
-/** What became of a payment's move or entry at the POS; a long wait for a busy one is counted. */
+/**
+ * What became of a payment's move or entry at the POS. A long wait for a busy one is counted where
+ * the POS then said yes, or where the wait was used up; a payment something else ended tells of none.
+ */
 async function tellWrite(
   env: PaymentEnvironment,
   target: PaymentJob,
