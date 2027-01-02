@@ -215,6 +215,9 @@ async function notEnded(
  * or never made (its capture ends it), or a move to the payment table still under way
  * (`lines_moving`). A refusal would leave no trace, so the command is accepted, changes nothing on the
  * payment, answers why (`notEnded`), and keeps it on the payment (`logNotEnded`).
+ *
+ * A shared payment already undone, its charged cards given back and no card left to ask of, is left
+ * for `payment.settle` to end, and nothing is written about it.
  */
 export function paymentAccountGone() {
   return defineCommand({
@@ -260,9 +263,11 @@ export function paymentAccountGone() {
       if (away && (await closeAttempted(stx, payment.id))) {
         return notEnded(stx, payment, 'close_attempted')
       }
-      // Every card was charged already: the bill closes as it always does.
+      // Nothing is left to ask of a card, and one was charged: the bill closes as it always does. A
+      // shared payment already undone is past its bill and its refunds: `payment.settle` ends it next.
       const left = facts.cards.some(({ hold }) => !isFinalHold(hold.state))
       if (facts.taken && !left && !facts.unanswered && !undoing && payment.reason !== SHARE_SHORT) {
+        if (payment.state === 'cancelling') return at(payment, payment.state, false)
         return notEnded(stx, payment, 'payment_captured')
       }
       const back = await linesBack(stx, payment, facts)

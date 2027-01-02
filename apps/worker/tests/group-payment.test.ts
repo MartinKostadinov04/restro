@@ -80,6 +80,7 @@ import { RELEASE_READ_BACK_SECONDS, recoverPayments } from '../src/jobs/payment-
 import { runPaymentRefunds } from '../src/jobs/payment-refunds'
 import {
   checkPayment,
+  PAYMENT_RUN_MS,
   type PaymentJobDeps,
   PaymentStepRetry,
   preparePayment,
@@ -5517,6 +5518,107 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         expect(await claimed(id)).toEqual([true])
       },
     )
+
+    it.each([
+      ['back', { state: 'released', reason: 'share_refunded' }, []],
+      [
+        'left on the payment table',
+        { state: 'stranded', reason: 'stranded' },
+        ['payment_stranded'],
+      ],
+    ] as const)(
+      'the charged card refunded and the items %s, removed just before the payment closes: it closes as it would have, one refund, and nothing says it could not (#1523)',
+      async (left, last, alerts) => {
+        const before = rowsOn(POS_TABLE)
+        const { id, first, second } = await oneUnanswered()
+        for (let run = 0; run < 3; run += 1) {
+          refuseNext()
+          await drive(id, 1)
+        }
+        engine.clearFaults()
+        expect((await answersOf(first.holdId)).at(-1)).toBe('release:done')
+        expect(await cardStates(id)).toEqual(['released', 'captured'])
+        await overdue(id)
+        if (left !== 'back') {
+          const fault = { kind: 'refuse', code: 'bill_locked' } as const
+          sim.host.engine.faults.add({ on: 'moveRows', fault, times: 20 })
+        }
+        // The worker stops once the undo is settled, before its next step.
+        for (let run = 0; run < 60 && (await stored(id))?.state !== 'cancelling'; run += 1) {
+          await pass(id, BETWEEN_RUNS_MS)
+          await refunds()
+          let reads = 0
+          const began = clock.getTime()
+          const oneStep = {
+            ...env(),
+            now: () => new Date(began + (reads++ > 1 ? PAYMENT_RUN_MS : 0)),
+          }
+          await preparePayment(oneStep, target(id), deps()).catch((error) => {
+            if (!(error instanceof PaymentStepRetry)) throw error
+          })
+        }
+        expect(await stored(id)).toMatchObject({ state: 'cancelling', reason: last.reason })
+
+        await removed()
+        // The provider's notice comes again, and the payment is looked at from both roads.
+        await access.noticeOfRemoval(accountRef)
+        await checkPayment(env(), target(id), deps())
+        await drive(id, 1)
+        expect(await stored(id)).toMatchObject({ ...last, captured_minor: null, settled: true })
+        await checkPayment(env(), target(id), deps())
+        await drive(id, 2)
+        expect(await stored(id)).toMatchObject({ ...last, settled: true })
+        expect(await cardStates(id)).toEqual(['released', 'captured'])
+        expect(await refundRows(id)).toMatchObject([
+          { origin: 'share_ended', hold_id: second.holdId },
+        ])
+        expect(await claimed(id)).toEqual([false])
+        expect(await alertsOf(id)).toEqual(alerts)
+        if (left === 'back') expect(rowsOn(POS_TABLE)).toEqual(before)
+        expect(await notEnded(id)).toEqual([])
+        // It was ending before the removal, so it is not one that the removal's entry counts.
+        expect((await causesOf(id)).filter((link) => link.endsWith(STOPPED_BY.removal))).toEqual([])
+      },
+    )
+
+    it('every card charged, the bill not closed yet, then removed: not ended, the Log says why, and the bill closes', async () => {
+      const id = await shared()
+      await holding(id, 6_000)
+      await holding(id, 'rest')
+      let charged = 0
+      const dying = {
+        ...env(),
+        onStep: async ({ step, outcome }: { step: string; outcome: string }) => {
+          // The next step after the last charge: that charge is recorded by then.
+          if (charged === 2) throw new Error('killed')
+          if (step === 'capture' && outcome === 'done') charged += 1
+        },
+      }
+      await expect(preparePayment(dying, target(id), deps())).rejects.toThrow('killed')
+      expect(await cardStates(id)).toEqual(['captured', 'captured'])
+      // The payment's own total is recorded with the last charge, and the close is asked for next:
+      // neither is there yet, so that only the cards say what was charged.
+      const total = (minor: number | null) =>
+        query('update restro.payments set captured_minor = $2 where id = $1', [id, minor])
+      await query(
+        "delete from restro.payment_steps where payment_id = $1 and step = 'payAndClose'",
+        [id],
+      )
+      await total(null)
+      await removed()
+      const { result } = await access.asWorker({ type: 'payment.account_gone', paymentId: id })
+      expect(result).toMatchObject({
+        status: 'accepted',
+        details: { changed: false, notEnded: 'payment_captured' },
+      })
+      expect(await stored(id)).toMatchObject({ state: 'checked', settled: false })
+      await total(10_000)
+      await drive(id, 3)
+      expect(await notEnded(id)).toEqual(['payment_captured'])
+      expect(await stored(id)).toMatchObject({ captured_minor: '10000', settled: true })
+      expect(await cardStates(id)).toEqual(['captured', 'captured'])
+      expect(await refundRows(id)).toEqual([])
+    })
 
     it('the bill closed already, a card’s attempt unanswered and its hold let go just before the removal: it ends, and is not asked for ever (#1523)', async () => {
       const id = await closedOnTheTill()
