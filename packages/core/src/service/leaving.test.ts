@@ -813,6 +813,7 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
             what: 'person',
             staffMemberId: staffId,
             telegramUserId: String(Math.floor(Math.random() * 1e12)),
+            madeBy: (await everywhere('owner')).staffId,
           } as const
           expect(await link()).toMatchObject({ code: 'staff_missing' })
 

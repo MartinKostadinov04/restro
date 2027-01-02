@@ -197,6 +197,7 @@ describe.skipIf(!hasDatabase)('RR-9 and RR-10 (as restro_app)', () => {
   let table: string
   let ownerId: string
   let person: string
+  let madeBy: string
   const telegram = {
     sendMessage: async (_chat: string, text: string) => {
       said.push(text)
@@ -208,6 +209,11 @@ describe.skipIf(!hasDatabase)('RR-9 and RR-10 (as restro_app)', () => {
   beforeAll(async () => {
     world = await openServiceWorld('internal')
     ownerId = await world.addUser('owner')
+    const owners = await world.owner.query<{ id: string }>(
+      'select id from restro.staff_members where user_id = $1',
+      [ownerId],
+    )
+    madeBy = owners.rows[0]?.id as string
     table = world.tables[0] as string
     person = await world.addStaff(['alerts.answer'])
     const code = `code${randomUUID().replaceAll('-', '')}`
@@ -253,6 +259,7 @@ describe.skipIf(!hasDatabase)('RR-9 and RR-10 (as restro_app)', () => {
         purpose: 'person',
         venueId: world.venueId as never,
         staffMemberId: staffMember as never,
+        madeBy,
         now,
       })
     const privately = (userId: string, code: string) => ({
@@ -335,6 +342,7 @@ describe.skipIf(!hasDatabase)('RR-9 and RR-10 (as restro_app)', () => {
       const code = makeLinkCode(BOT_TOKEN, {
         purpose: 'group',
         venueId: world.venueId as never,
+        madeBy,
         now,
       })
       const inGroup = (chatId: string) => ({
@@ -431,6 +439,7 @@ describe.skipIf(!hasDatabase)('RR-9 and RR-10 (as restro_app)', () => {
         purpose: 'person',
         venueId: world.venueId as never,
         staffMemberId: person as never,
+        madeBy,
         now: new Date(),
       })
       expect(openLinkCode(secret as string, forged, new Date())).toBeNull()
@@ -438,6 +447,7 @@ describe.skipIf(!hasDatabase)('RR-9 and RR-10 (as restro_app)', () => {
         purpose: 'person',
         venueId: world.venueId as never,
         staffMemberId: person as never,
+        madeBy,
         now: new Date(),
       })
       expect(openLinkCode(secret as string, genuine, new Date())).toMatchObject({

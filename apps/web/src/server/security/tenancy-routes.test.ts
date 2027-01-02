@@ -29,12 +29,18 @@ import {
   removeFromVenueAction,
   saveRoleAction,
 } from '../settings/staff-actions'
-import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { hasDatabase, openOwnerPool } from '../test-database'
 import { paymentEvidenceAction } from '../tonight/payment-actions'
 import { venueViewerFor } from '../venue-viewer'
 import { getVenue } from '../venues'
 import { asked, refusingFetch } from './attack-session'
-import { linkAccount, removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
+import {
+  linkAccount,
+  removeOrgs,
+  type SeededOrg,
+  seedOrg,
+  useAttackEnvironment,
+} from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
 vi.mock('next/cache', async () => (await import('./attack-session')).cacheModule)
@@ -70,9 +76,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
   }
 
   beforeAll(async () => {
-    useTestServerEnvironment()
-    process.env.WORKER_REVEAL_URL = 'http://localhost:9/attack-no-worker'
-    process.env.REVEAL_SERVICE_TOKEN = 'attack-test-token-attack-test-token-000'
+    useAttackEnvironment()
     vi.stubGlobal('fetch', refusingFetch)
     owner = openOwnerPool()
     app = getPool()

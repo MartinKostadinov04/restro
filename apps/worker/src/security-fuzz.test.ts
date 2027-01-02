@@ -9,6 +9,7 @@ import { RevealRequestSchema } from './reveal'
 const SEED = { seed: 20261030, numRuns: 500 }
 const SECRET = 'attack-service-token-attack-service-token'
 const VENUE = `vn_${'0'.repeat(21)}1`
+const madeBy = `sm_${'0'.repeat(21)}1`
 
 describe('the worker schemas', () => {
   it('arbitrary JSON never throws', () => {
@@ -34,7 +35,7 @@ describe('a Telegram link code', () => {
 
   it('a flipped character, or another key, opens to nothing', () => {
     const now = new Date()
-    const code = makeLinkCode(SECRET, { purpose: 'group', venueId: VENUE as never, now })
+    const code = makeLinkCode(SECRET, { purpose: 'group', venueId: VENUE as never, madeBy, now })
     expect(openLinkCode(SECRET, code, now)).not.toBeNull()
     expect(openLinkCode(`${SECRET}x`, code, now)).toBeNull()
     fc.assert(
@@ -49,7 +50,7 @@ describe('a Telegram link code', () => {
 
   it('an old code is expired', () => {
     const now = new Date('2026-10-30T10:00:00Z')
-    const code = makeLinkCode(SECRET, { purpose: 'group', venueId: VENUE as never, now })
+    const code = makeLinkCode(SECRET, { purpose: 'group', venueId: VENUE as never, madeBy, now })
     const later = new Date(now.getTime() + 8 * 24 * 60 * 60 * 1000)
     expect(openLinkCode(SECRET, code, later)).toBe('expired')
   })

@@ -1,9 +1,10 @@
 // Linking Telegram, heard by the same long poll as "Done" (#87): the owner opened Restro's link, so
 // the bot sees `/start CODE` in a group it was just added to (the venue's group) or in a person's
 // private chat (their own Telegram), or sees itself removed from the group. A code is Restro's
-// signed link (telegram-link.ts); a valid one is the authority to write the group's chat id or the
-// person's Telegram user id, through the service write path (`telegram.link`, a `record` Log entry),
-// never a person's rights. Nothing here logs a code, a Telegram user's name or a message's text.
+// signed link (telegram-link.ts); a valid one, while its maker may still make it, is the authority to
+// write the group's chat id or the person's Telegram user id, through the service write path
+// (`telegram.link`, a `record` Log entry, which asks that). Nothing here logs a code, a Telegram
+// user's name or a message's text.
 
 import { randomUUID } from 'node:crypto'
 
@@ -12,15 +13,24 @@ import {
   type AlertLocale,
   alertLocale,
   applyService,
+  asRestroGiver,
   type TelegramLinkSaying,
   telegramLinkText,
 } from '@restro/core/service'
-import { authOrganization, type DbPool, venues, withSystem, withTenant } from '@restro/db'
+import {
+  authOrganization,
+  type DbPool,
+  operators,
+  staffMembers,
+  venues,
+  withSystem,
+  withTenant,
+} from '@restro/db'
 import { eq } from 'drizzle-orm'
 
 import type { Logger } from '../logger'
 import type { MembershipChange, StartMessage, TelegramClient } from './telegram'
-import { type LinkClaims, linkIssuedAt, openLinkCode } from './telegram-link'
+import { type LinkClaims, linkIssuedAt, linkTag, openLinkCode } from './telegram-link'
 
 /** What linking needs besides the pool and the bot. */
 export interface LinkingDeps {
@@ -117,6 +127,34 @@ export async function handleStart(deps: LinkingDeps, start: StartMessage): Promi
   }
 }
 
+/** The one of these with this tag, or null. */
+function named(tag: string | null, ids: readonly string[]): string | null {
+  const found = ids.filter((id) => linkTag(id) === tag)
+  return found.length === 1 ? (found[0] ?? null) : null
+}
+
+/**
+ * Whom the link names: who made it and, for a person's link, the person. Those who have left or are
+ * no longer of Restro's team are named too; `telegram.link` says what a link of theirs is worth.
+ */
+async function namedBy(
+  pool: DbPool,
+  tenantId: string,
+  claims: LinkClaims,
+): Promise<{ readonly madeBy: string | null; readonly staffMemberId: string | null }> {
+  const people = await withTenant(pool, tenantId, (tx) =>
+    tx.select({ id: staffMembers.id }).from(staffMembers),
+  )
+  const team = await withSystem(pool, (tx) =>
+    tx.select({ userId: operators.userId }).from(operators),
+  )
+  const staff = people.map(({ id }) => id)
+  return {
+    madeBy: named(claims.maker, [...staff, ...team.map(({ userId }) => asRestroGiver(userId))]),
+    staffMemberId: named(claims.person, staff),
+  }
+}
+
 /** Writes what the link names; `ok`, or what the bot should say instead. */
 async function link(
   deps: LinkingDeps,
@@ -125,6 +163,9 @@ async function link(
   start: StartMessage,
 ): Promise<'ok' | 'link_expired' | 'person_taken' | 'not_working_here' | 'failed'> {
   const issued = linkIssuedAt(claims).toISOString()
+  const { madeBy, staffMemberId } = await namedBy(deps.pool, venue.tenantId, claims)
+  if (madeBy === null) return 'link_expired'
+  if (claims.purpose === 'person' && staffMemberId === null) return 'not_working_here'
   const { result } = await applyService(
     deps.pool,
     claims.purpose === 'group'
@@ -133,13 +174,15 @@ async function link(
           what: 'group',
           chatId: start.chatId,
           title: start.title,
+          madeBy,
           linkIssuedAt: issued,
         }
       : {
           type: 'telegram.link',
           what: 'person',
-          staffMemberId: claims.staffMemberId,
+          staffMemberId,
           telegramUserId: start.userId,
+          madeBy,
           linkIssuedAt: issued,
         },
     {

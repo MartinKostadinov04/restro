@@ -64,9 +64,11 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
     pool: app,
     tenantId: tenant,
     venueId,
-    actor: 'user:us_publisher',
     canPublish: true,
-    authority: seedAuthority(overrides.tenantId ?? tenant),
+    authority: seedAuthority(overrides.tenantId ?? tenant, 'edit', {
+      venueId: overrides.venueId ?? venueId,
+      author: 'user:us_publisher',
+    }),
     ...overrides,
   })
 
@@ -169,7 +171,7 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
   })
 
   describe('publishNow', () => {
-    it('queues a manual publish of the venue’s menu, with the person as the actor', async () => {
+    it('queues a manual publish of the venue’s menu, by whoever the authority is of', async () => {
       sent.length = 0
       expect(await publishNow(scope(), services)).toEqual({ ok: true, queued: true })
       expect(sent).toEqual([

@@ -139,6 +139,7 @@ describe('the Telegram poller', () => {
             code: makeLinkCode('a-reveal-token-of-at-least-32-characters', {
               purpose: 'group',
               venueId: 'vn_0000000000000000000001',
+              madeBy: 'sm_0000000000000000000001',
               now: new Date(),
             }),
           },

@@ -47,11 +47,14 @@ import { dropAlertRecipientIn } from '../apply/ordering-settings'
 import { idSchema, newId } from '../ids'
 import { isPhoneAccountEmail } from '../phone-account'
 import { sealStaffPin } from '../seal/staff-pin'
+import { powerOfRoles } from './access'
 import type { ServiceTx } from './definition'
 import { isDeviceAccountEmail } from './device-account'
 import { postgresCode } from './engine'
+import { holdsOperatorGrant } from './grants'
 import {
   accountOfStaff,
+  canSignIn,
   endPhonesOf,
   holdsEverywhere,
   keepAccountEnded,
@@ -68,7 +71,7 @@ import {
   listDetails,
   recordRetainUntil,
 } from './log'
-import { endOwnPhonesAndCodes, renamePhoneAccount } from './own-phones'
+import { endOwnPhonesAndCodes, renamePhoneAccount, restroGiver } from './own-phones'
 import { watchOwners } from './owners'
 import { DEFAULT_ROLE_KINDS, isDefaultRoleKind } from './permissions'
 import { holdsMore, markShown, shownToLess } from './pin-marks'
@@ -84,7 +87,7 @@ import {
   roleWriteRefusal,
   standingOf,
 } from './role-use'
-import { type HeldAssignment, logRole, rolesHeld, rolesHeldBy } from './roles-held'
+import { type HeldAssignment, logRole, ROLE_COLUMNS, rolesHeld, rolesHeldBy } from './roles-held'
 import { defaultRoleOf, organizationRoleOf } from './shipped-roles'
 
 /** The most people one `pin.reveal` shows: a venue's whole team. */
@@ -143,7 +146,11 @@ export async function lockStaffRows(
   const found = { roles: new Map(), members: new Map(), devices: new Map() }
   for (const key of stx.rows.claim('staff', keys)) {
     if (key.startsWith('rl_')) {
-      const [row] = await stx.tx.select().from(roles).where(eq(roles.id, key)).for('update')
+      const [row] = await stx.tx
+        .select(ROLE_COLUMNS)
+        .from(roles)
+        .where(eq(roles.id, key))
+        .for('update')
       if (row !== undefined) found.roles.set(key, row)
     } else if (key.startsWith('sm_')) {
       const [row] = await stx.tx
@@ -335,7 +342,10 @@ async function writeNewPin(
     const sealed = sealStaffPin(sealKey, pin, { tenantId: stx.tenantId, staffMemberId })
     await stx.tx.execute(sql`savepoint staff_pin`)
     try {
-      await write({ pinHmac: hmac, pinSealed: sealed, pinSetAt: stx.now, pinSeenBy: [] })
+      // The moment it is written, not when the command began: it may have waited for the person's row,
+      // and whoever typed their old PIN meanwhile is on a device with that one (`PIN_STILL_THEIRS`).
+      const pinSetAt = new Date(Math.max(stx.now.getTime(), Date.now()))
+      await write({ pinHmac: hmac, pinSealed: sealed, pinSetAt, pinSeenBy: [] })
       await stx.tx.execute(sql`release savepoint staff_pin`)
       return true
     } catch (error) {
@@ -1192,24 +1202,63 @@ export async function linkStaffTelegram(
   return writeTelegramId(stx, found.member, command.telegramUserId)
 }
 
+/** The staff row to lock for whoever made a link; none for Restro's team. */
+export const linkMakerKeys = (madeBy: string): string[] =>
+  restroGiver(madeBy) === null ? [madeBy] : []
+
 /**
- * The worker's side of `staff.link_telegram`: the person pressed Start on the link the owner made
- * for them (a signed code the worker checked). The person must still work at this venue.
+ * Whether whoever made a Telegram link could make it now, as they were asked when they did
+ * (`telegram-link-api.ts` of the worker): they can still sign in and have `venue.telegram` at this
+ * venue and, for somebody else's link, that person holds nothing they don't. Asked once their row is
+ * locked.
+ */
+export async function mayStillLink(
+  stx: ServiceTx,
+  madeBy: string,
+  person?: { readonly id: string; readonly held: readonly HeldAssignment[] },
+): Promise<boolean> {
+  const team = restroGiver(madeBy)
+  if (team !== null) return holdsOperatorGrant(stx.tx, team)
+  const [maker] = await stx.tx
+    .select({ id: staffMembers.id })
+    .from(staffMembers)
+    .where(and(eq(staffMembers.id, madeBy), isNull(staffMembers.archivedAt)))
+  if (maker === undefined || !(await canSignIn(stx, maker.id))) return false
+  const held = await rolesHeld(stx.tx, maker.id)
+  const here = { venueId: stx.venueId, keys: ['venue.telegram'] }
+  const power = powerOfRoles({ tenantId: stx.tenantId, venueIds: [stx.venueId], roles: held })
+  if (!power.holdsAllOf([here])) return false
+  return (
+    person === undefined || person.id === maker.id || !holdsMore(stx.tenantId, held, person.held)
+  )
+}
+
+/**
+ * The worker's side of `staff.link_telegram`: the person pressed Start on the link somebody made
+ * for them (a signed code the worker checked). The person must still work at this venue, and whoever
+ * made the link must still be able to.
  */
 export async function telegramLinkPerson(
   stx: ServiceTx,
   command: {
     readonly staffMemberId: string
     readonly telegramUserId: string
+    /** Who made the link. */
+    readonly madeBy: string
     /** When the link was made: a link older than the person's current link is spent (RR-9). */
     readonly linkIssuedAt?: Date
   },
 ): Promise<ServiceResult> {
-  const { members } = await lockStaffRows(stx, [command.staffMemberId])
+  const keys = new Set([command.staffMemberId, ...linkMakerKeys(command.madeBy)])
+  const { members } = await lockStaffRows(stx, [...keys])
   const member = members.get(command.staffMemberId)
   if (member === undefined || member.archivedAt !== null) return refused(null, 'staff_missing')
-  const at = venuesOf(await rolesHeld(stx.tx, member.id))
+  const held = await rolesHeld(stx.tx, member.id)
+  const at = venuesOf(held)
   if (!at.has(stx.venueId)) return refused(null, 'staff_missing')
+  if (!(await mayStillLink(stx, command.madeBy, { id: member.id, held }))) {
+    return refused(null, 'link_spent')
+  }
   if (
     command.linkIssuedAt !== undefined &&
     member.telegramUserId !== command.telegramUserId &&

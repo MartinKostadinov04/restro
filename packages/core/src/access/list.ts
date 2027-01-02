@@ -900,7 +900,7 @@ export const PERMISSION_LIST = {
     group: 'records',
     module: 'ordering',
     signIn: 'pin',
-    needs: ['records.night'],
+    needs: ['records.tips'],
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the night’s money', bg: 'Вижда парите за нощта' },

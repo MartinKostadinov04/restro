@@ -344,13 +344,13 @@ const PUBLISHING: Readonly<Record<string, Asking<Authority<'edit'>, PublishRows>
   ],
   rejectHeld: [
     'publish.held',
-    (by, { venueId, menuId, heldId: snapshotId }, actor) =>
-      rejectHeld(world.app, by, { venueId, menuId, snapshotId, actor }),
+    (by, { venueId, menuId, heldId: snapshotId }) =>
+      rejectHeld(world.app, by, { venueId, menuId, snapshotId }),
   ],
   rollbackTo: [
     'publish.back',
-    (by, { venueId, menuId, firstId: snapshotId }, actor) =>
-      rollbackTo(world.app, by, { venueId, menuId, snapshotId, actor }),
+    (by, { venueId, menuId, firstId: snapshotId }) =>
+      rollbackTo(world.app, by, { venueId, menuId, snapshotId }),
   ],
 }
 

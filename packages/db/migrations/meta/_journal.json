@@ -750,6 +750,13 @@
       "when": 1798860208798,
       "tag": "0106_own_phones",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1798890777155,
+      "tag": "0107_log_by_service_day",
+      "breakpoints": true
     }
   ]
 }

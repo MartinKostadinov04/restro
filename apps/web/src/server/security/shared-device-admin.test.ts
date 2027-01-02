@@ -20,7 +20,7 @@ import * as languages from '../languages-actions'
 import * as organization from '../organization-actions'
 import * as modules from '../settings/modules-actions'
 import * as tables from '../tables/actions'
-import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { hasDatabase, openOwnerPool } from '../test-database'
 import * as venues from '../venues-actions'
 import { asked, refusingFetch, seen } from './attack-session'
 import { ATTACKS } from './attack-table'
@@ -31,6 +31,7 @@ import {
   removeOrgs,
   type SeededOrg,
   seedOrg,
+  useAttackEnvironment,
 } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
@@ -80,7 +81,7 @@ describe.skipIf(!hasDatabase)('the shared tablet and the admin writes (RR-84)', 
   let app: DbPool
 
   beforeAll(() => {
-    useTestServerEnvironment()
+    useAttackEnvironment()
     vi.stubGlobal('fetch', refusingFetch)
     owner = openOwnerPool()
     app = getPool()

@@ -4,7 +4,7 @@
 // refund, alert, call, pause, snapshots, asset, integration, bar, reservation. Every name carries a marker, so a
 // leak in an answer shows; `fingerprint` hashes every tenant-bound row, so a write shows.
 
-import { randomUUID } from 'node:crypto'
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import {
   BASIC_DESIGN_VALUES,
   DEFAULT_ORDERING_SETTINGS,
@@ -42,9 +42,29 @@ import { createItemAction, createSectionAction } from '@/composer/actions'
 import { createTagAction } from '@/composer/tag-actions'
 
 import { openHoursAround } from '../../../../../../packages/core/src/testing/open-hours'
+import { useTestServerEnvironment } from '../../test-database'
 import { asked } from '../attack-session'
 
 const SEED = ['restro', 'system', 'attack-seed'] as const
+
+/**
+ * The server's environment for a call of the attack table. Every key a write needs is there: without
+ * one it answers `failed` and writes nothing, whoever asks, so a refusal would show nothing.
+ * `tenancy-control.test.ts` holds that no call fails for want of one.
+ */
+export function useAttackEnvironment(): void {
+  useTestServerEnvironment()
+  // The worker is never reached.
+  process.env.WORKER_REVEAL_URL = 'http://localhost:9/attack-no-worker'
+  process.env.REVEAL_SERVICE_TOKEN = 'attack-test-token-attack-test-token-000'
+  // The booking link's key, so the payment link's attack reaches the booking's own check.
+  process.env.GUEST_LINK_KEY ??= `attack-test-guest-link-key-${'k'.repeat(32)}`
+  // What a new person, a PIN and a table code are looked up and sealed with.
+  process.env.STAFF_PIN_PEPPER = 'a-test-pepper-of-at-least-32-characters'
+  process.env.SEAL_PUBLIC_KEY = generateKeyPairSync('x25519')
+    .publicKey.export({ type: 'spki', format: 'der' })
+    .toString('base64url')
+}
 
 export interface SeededVenue {
   readonly id: string

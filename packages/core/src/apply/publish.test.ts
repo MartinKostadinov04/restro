@@ -328,7 +328,6 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     const result = await rollbackTo(app, seedAuthority(tenant), {
       ...scope(),
       snapshotId: versions.v1 as SnapshotId,
-      actor: 'user:us_test',
     })
     expect(result.status).toBe('rolled_back')
     expect(result.snapshot.id).toBe(versions.v1)
@@ -360,14 +359,12 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
       rollbackTo(app, seedAuthority(tenant), {
         ...scope(),
         snapshotId: versions.v1 as SnapshotId,
-        actor: 'system',
       }),
     ).resolves.toMatchObject({ status: 'unchanged', record: null })
     await expect(
       rollbackTo(app, seedAuthority(tenant), {
         ...scope(),
         snapshotId: result.record?.id as SnapshotId,
-        actor: 'system',
       }),
     ).rejects.toMatchObject({ code: 'not_restorable' })
 
@@ -479,7 +476,6 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     await rejectHeld(app, seedAuthority(tenant), {
       ...scope(),
       snapshotId: held.snapshot.id,
-      actor: 'system',
     })
   })
 
@@ -492,14 +488,12 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     const rejected = await rejectHeld(app, seedAuthority(tenant), {
       ...scope(),
       snapshotId: held.snapshot.id,
-      actor: 'user:us_test',
     })
-    expect(rejected).toMatchObject({ status: 'rejected', decidedBy: 'user:us_test' })
+    expect(rejected).toMatchObject({ status: 'rejected', decidedBy: 'system' })
     await expect(
       rejectHeld(app, seedAuthority(tenant), {
         ...scope(),
         snapshotId: held.snapshot.id,
-        actor: 'system',
       }),
     ).rejects.toMatchObject({ code: 'held_not_found' })
     // A manual publish is never held: it publishes the current document.

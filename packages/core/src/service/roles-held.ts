@@ -1,12 +1,25 @@
 // The organisation's roles a person holds now (`role_assignments`, D212), and the Log entries that
 // say one began or ended. Shared by the organisation form, which makes and ends owners, and by the
-// venue's commands that give and end every other role.
+// venue's commands that give and end every other role. What a stored role counts for is settled here
+// too, for everybody who reads one (`ROLE_COLUMNS`).
 
 import { roleAssignments, roles, venues } from '@restro/db'
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm'
 
+import { countedKeys } from '../access/closure'
 import type { ReadOnly } from './grants'
 import { type LogEntryInput, listDetails } from './log'
+
+/**
+ * The columns of a role, its permissions as they count (`countedKeys`): every read of a role's
+ * permissions takes them from here, so that two people with one role always hold the same, whoever
+ * is asked about. Only the facts of a sign-in (`access/facts.ts`) are read in SQL of their own, and
+ * counted there. `roles-held.test.ts` looks for any other.
+ */
+export const ROLE_COLUMNS = {
+  ...getTableColumns(roles),
+  permissions: sql`${roles.permissions}`.mapWith((stored: string[]) => [...countedKeys(stored)]),
+}
 
 export interface HeldAssignment {
   readonly id: string
@@ -39,7 +52,7 @@ export async function rolesHeldBy(
       kind: roles.kind,
       venueId: roleAssignments.venueId,
       deleted: sql<boolean>`${venues.archivedAt} is not null`,
-      permissions: roles.permissions,
+      permissions: ROLE_COLUMNS.permissions,
     })
     .from(roleAssignments)
     .innerJoin(roles, eq(roles.id, roleAssignments.roleId))

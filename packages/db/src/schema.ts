@@ -2506,6 +2506,8 @@ export const logEntries = restro.table(
   (t) => [
     venueFk('log_entries', t),
     index('log_entries_venue_id_at_idx').on(t.venueId, t.at.desc()),
+    // One venue's one service day, newest first (#1553): Tonight's Log, the Log screen and its days.
+    index('log_entries_venue_date_seq_idx').on(t.venueId, t.serviceDate, t.seq),
     index('log_entries_sent_order_id_idx')
       .on(t.sentOrderId, t.seq)
       .where(sql`${t.sentOrderId} is not null`),

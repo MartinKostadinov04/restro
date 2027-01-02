@@ -37,6 +37,7 @@ import { z } from 'zod'
 import type { Authority, Can } from '../access'
 import { parseAssetVariants } from '../asset-variants'
 import { venueTemplate } from '../attributes'
+import type { Actor } from '../change-set'
 import type { DesignValues } from '../design/contract'
 import { designThemeOf, hasInvalidDesign, readDesign } from '../design/record'
 import { mergeDocumentParts } from '../document/merge'
@@ -90,7 +91,7 @@ import {
 import { readAttributes } from './attribute-rows'
 import { readMenuDocument } from './load-document'
 import { readOptionHeadings } from './option-headings'
-import { placeOf, requireAt, requireJob } from './place-check'
+import { placeOf, recordedAs, requireAt, requireJob } from './place-check'
 import { type DraftProof, type PublishStateProof, placeOfPublishing } from './publish-proof'
 import { type QueueExecutor, queueExecutorOf } from './queue-executor'
 import { loadTagVocabulary } from './tags'
@@ -135,12 +136,9 @@ const PublishMenuInputSchema = z
 /** What `publishMenu` needs. */
 export type PublishMenuInput = z.input<typeof PublishMenuInputSchema>
 
-const DecisionInputSchema = ScopeSchema.extend({
-  snapshotId: idSchema('sn'),
-  actor: ActorSchema,
-})
+const DecisionInputSchema = ScopeSchema.extend({ snapshotId: idSchema('sn') })
 
-/** What `rollbackTo` and `rejectHeld` need. */
+/** What `rollbackTo` and `rejectHeld` need. Who decided is the authority's own author. */
 export type SnapshotDecisionInput = z.input<typeof DecisionInputSchema>
 
 /** Settings of one publish that tests and later tasks inject. */
@@ -919,9 +917,10 @@ export type RequestPublishInput = z.input<typeof RequestInputSchema>
 
 /**
  * The publish a tap owes, queued in the transaction that asked for it (the outbox pattern, #592):
- * the caller's job insert, on `queue`. A throw leaves nothing queued.
+ * the caller's job insert, on `queue`, for the `author` of the authority that was asked. A throw
+ * leaves nothing queued.
  */
-export type PublishOwedJobs = (queue: QueueExecutor) => Promise<void>
+export type PublishOwedJobs = (queue: QueueExecutor, author: Actor) => Promise<void>
 
 /**
  * Asks whether this person may publish the menu, and queues it in the same transaction. The publish
@@ -935,6 +934,7 @@ export async function requestPublish(
   owed: PublishOwedJobs,
 ): Promise<void> {
   const { menuId, venueId, approveHold } = parsed(RequestInputSchema, input)
+  const author = recordedAs(authority)
   await withTenantWrite(pool, authority.tenantId, async (tx) => {
     await refuseArchivedVenue(tx, venueId)
     await requireAt(
@@ -957,7 +957,7 @@ export async function requestPublish(
         throw new PublishError('held_not_found', `no held snapshot ${approveHold} for this menu`)
       }
     }
-    await owed(queueExecutorOf(tx))
+    await owed(queueExecutorOf(tx), author)
   })
 }
 
@@ -978,7 +978,8 @@ export async function rollbackTo(
   input: SnapshotDecisionInput,
   options: Pick<PublishOptions, 'now'> = {},
 ): Promise<RollbackResult> {
-  const { menuId, venueId, snapshotId, actor } = parsed(DecisionInputSchema, input)
+  const { menuId, venueId, snapshotId } = parsed(DecisionInputSchema, input)
+  const actor = recordedAs(authority)
   const { tenantId } = authority
   const now = options.now ?? new Date()
   return withTenantWrite(pool, tenantId, async (tx) => {
@@ -1081,7 +1082,8 @@ export async function rejectHeld(
   input: SnapshotDecisionInput,
   options: Pick<PublishOptions, 'now'> = {},
 ): Promise<SnapshotRecord> {
-  const { menuId, venueId, snapshotId, actor } = parsed(DecisionInputSchema, input)
+  const { menuId, venueId, snapshotId } = parsed(DecisionInputSchema, input)
+  const actor = recordedAs(authority)
   const { tenantId } = authority
   const now = options.now ?? new Date()
   return withTenantWrite(pool, tenantId, async (tx) => {

@@ -28,6 +28,7 @@ import { z } from 'zod'
 
 import type { Authority, Can, VenueKey } from '../access'
 import {
+  type Actor,
   ActorSchema,
   type ChangeSet,
   type ChangeSetOp,
@@ -45,7 +46,7 @@ import { readMenuDocument } from './load-document'
 import { lockTenantDocument } from './lock'
 import { adoptLiveMenu, insertMenuRow, venueMenuOrder } from './menu-rows'
 import { isNotCopied } from './needs'
-import { placeOf, requireAt } from './place-check'
+import { placeOf, recordedAs, requireAt } from './place-check'
 import type { PublishOwedJobs } from './publish'
 import { type PublishStateProof, placeOfPublishing } from './publish-proof'
 import { queueExecutorOf } from './queue-executor'
@@ -423,10 +424,9 @@ export async function restoreMenu(
 }
 
 /** Queues what a write owes in a savepoint of it, so a queue that fails leaves the write standing. */
-async function queuedBeside(tx: WriteTx, owed: PublishOwedJobs | undefined): Promise<boolean> {
-  if (owed === undefined) return false
+async function queuedBeside(tx: WriteTx, owed: PublishOwedJobs, author: Actor): Promise<boolean> {
   try {
-    await tx.transaction((inner) => owed(queueExecutorOf(inner)))
+    await tx.transaction((inner) => owed(queueExecutorOf(inner), author))
     return true
   } catch {
     // The caller made the insert that threw, so the caller has already written down why.
@@ -481,7 +481,7 @@ export async function setLiveMenu(
       }
       await tx.update(venues).set({ liveMenuId: row.id }).where(eq(venues.id, input.venueId))
       await trace?.(tx, { venueId: input.venueId, what: 'menus' })
-      const queued = await queuedBeside(tx, owed)
+      const queued = owed !== undefined && (await queuedBeside(tx, owed, recordedAs(authority)))
       return { ok: true, menu: toSummary(row, row.id), changed: true, previous, queued }
     },
   )

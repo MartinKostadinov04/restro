@@ -9,7 +9,7 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from '../db'
-import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { hasDatabase, openOwnerPool } from '../test-database'
 import { asked, refusingFetch, seen } from './attack-session'
 import { ATTACKS, MIXED } from './attack-table'
 import {
@@ -19,6 +19,7 @@ import {
   removeOrgs,
   type SeededOrg,
   seedOrg,
+  useAttackEnvironment,
 } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
@@ -41,6 +42,12 @@ const INVALID_ON_OWN_IDS = new Set<string>([
   "mixed: createTagAction (with the victim's tag id)",
 ])
 
+/**
+ * What a call may log on one's own ids: the worker is not there, and one's own section can't go under
+ * another. Anything else broke on the way, as for want of a key, and an attack with it shows nothing.
+ */
+const MAY_LOG = /the worker answered 500$|^composer_change_rejected rejected: invalid_parent$/
+
 describe.skipIf(!hasDatabase)("the attack calls, on the caller's own ids", () => {
   let owner: pg.Pool
   let app: DbPool
@@ -49,9 +56,7 @@ describe.skipIf(!hasDatabase)("the attack calls, on the caller's own ids", () =>
   let writes = 0
 
   beforeAll(async () => {
-    useTestServerEnvironment()
-    process.env.WORKER_REVEAL_URL = 'http://localhost:9/attack-no-worker'
-    process.env.REVEAL_SERVICE_TOKEN = 'attack-test-token-attack-test-token-000'
+    useAttackEnvironment()
     vi.stubGlobal('fetch', refusingFetch)
     owner = openOwnerPool()
     app = getPool()
@@ -105,11 +110,17 @@ describe.skipIf(!hasDatabase)("the attack calls, on the caller's own ids", () =>
           (answer as { error?: unknown }).error === 'invalid' &&
           !INVALID_ON_OWN_IDS.has(label)
         expect(refusedByShape, `answered ${JSON.stringify(answer)}`).toBe(false)
+        const { error, thrown } = (answer ?? {}) as { error?: unknown; thrown?: unknown }
+        const broke = thrown ?? (error === 'failed' ? error : undefined)
+        expect(broke, 'it broke, so it writes nothing for anybody').toBeUndefined()
+        expect(seen.errors.filter((logged) => !MAY_LOG.test(logged))).toEqual([])
       }, 30_000)
     }
   }
 
-  it('saw writes, so a fingerprint can see one', () => {
-    expect(writes).toBeGreaterThan(50)
+  // 230 of the calls wrote when this was set. Many that stop at once means the seed or the
+  // environment lacks something they need.
+  it('saw them write, so an attack that changes nothing was refused', () => {
+    expect(writes).toBeGreaterThan(215)
   })
 })

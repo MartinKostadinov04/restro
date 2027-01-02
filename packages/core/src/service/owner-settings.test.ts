@@ -16,12 +16,18 @@ import { applyService, readVenueAccess, type ServiceCommand } from './index'
 describe.skipIf(!hasDatabase)('the owner settings commands (as the restro_app role)', () => {
   let world: ServiceWorld
   let ownerId: string
+  let ownerStaffId: string
   let managerId: string
   let managerStaffId: `sm_${string}`
 
   beforeAll(async () => {
     world = await openServiceWorld('owner-settings', { dayEndsAt: '07:00' })
     ownerId = await world.addUser('owner')
+    const { rows: owners } = await world.owner.query<{ id: string }>(
+      'select id from restro.staff_members where user_id = $1',
+      [ownerId],
+    )
+    ownerStaffId = owners[0]?.id as string
     managerId = await world.addUser('member')
     // A manager without `settings.guards`, with `settings.alerts`.
     managerStaffId = (await world.addStaff(
@@ -253,6 +259,7 @@ describe.skipIf(!hasDatabase)('the owner settings commands (as the restro_app ro
       what: 'group',
       chatId: '-100123456',
       title: 'Club Nova staff',
+      madeBy: ownerStaffId,
     })
     expect(linked).toMatchObject({ status: 'accepted' })
     expect((await settings()).telegramChatId).toBe('-100123456')
@@ -269,6 +276,22 @@ describe.skipIf(!hasDatabase)('the owner settings commands (as the restro_app ro
     })
     expect((await settings()).telegramChatId).toBeNull()
     expect((await logOf('telegram_left'))[0]?.retention).toBe('record')
+  })
+
+  it('asks who made a link', async () => {
+    const group = { type: 'telegram.link', what: 'group', chatId: '-100123456' } as const
+    const person = {
+      type: 'telegram.link',
+      what: 'person',
+      staffMemberId: managerStaffId,
+      telegramUserId: '776',
+    } as const
+    for (const command of [group, person]) {
+      expect(await worker(command)).toMatchObject({ code: 'invalid_command' })
+      expect(await worker({ ...command, madeBy: 'operator:nobody' })).toMatchObject({
+        code: 'link_spent',
+      })
+    }
   })
 
   it('refuses the worker’s link from a staff origin, and a staff command from the worker', async () => {
@@ -288,7 +311,13 @@ describe.skipIf(!hasDatabase)('the owner settings commands (as the restro_app ro
 
   it('links a person’s Telegram id for one person only, and unlinks it from the settings', async () => {
     const link = (staffMemberId: string, telegramUserId: string) =>
-      worker({ type: 'telegram.link', what: 'person', staffMemberId, telegramUserId })
+      worker({
+        type: 'telegram.link',
+        what: 'person',
+        staffMemberId,
+        telegramUserId,
+        madeBy: ownerStaffId,
+      })
     expect(await link(managerStaffId, '777')).toMatchObject({
       status: 'accepted',
       details: { changed: true },
