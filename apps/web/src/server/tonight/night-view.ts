@@ -756,13 +756,16 @@ function endingOf(
           ? { kind: 'charge_not_recorded' }
           : { kind: 'not_moving', state: line.toState }
   // A line that already says why has no second one: the stop's own line, a refused access, a step
-  // that is no new state of the money.
+  // that is no new state of the money, a line that lists its cards.
   const said =
     line.why !== undefined ||
     line.cause === 'access_refused' ||
     line.reason === 'table_freed' ||
     line.reason === 'release_refused' ||
-    stuck?.kind === 'charge_not_recorded'
+    stuck?.kind === 'charge_not_recorded' ||
+    // Each card the line lists says its own why, and the others were charged; who cancelled ended them
+    // all (#1412).
+    (line.cards !== undefined && line.cards.length > 0 && line.because?.reason !== 'cancelled')
   const because =
     said || line.because === undefined
       ? null
