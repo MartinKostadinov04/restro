@@ -7,10 +7,8 @@
 //     async ({ input, can, person, actor }) => { … },
 //   )
 //
-// An action that isn't made this way fails `made.test.ts`, unless it is on the list of those not
-// moved yet (`not-moved.json`), which only shrinks. The wrapper changes no answer: `refused` turns
-// the reasons into what the screen already knows, and today's checks stay behind it until each
-// area moves (§7).
+// An action that isn't made this way fails `made.test.ts`. The wrapper changes no answer:
+// `refused` turns the reasons into what the screen already knows.
 import {
   type Access,
   type ActionName,
@@ -36,6 +34,7 @@ import { getAccess, type Organization, requireTenant, type SignedIn } from '../s
 import { signedInActor } from '../staff/acting'
 import { identifyAtSharedDevice, personAtSharedDevice } from '../staff/service'
 import { getVenue, listVenues } from '../venues'
+import { declared, open, type Public, saidBy } from './open'
 
 /** One reason the work did not run, or did not end. */
 export type Refusal =
@@ -146,30 +145,15 @@ export type PermissionRoute<
   readonly read: (request: Request, params: Params) => unknown
 }
 
-/** Why anybody may call it, signed in or not. */
-export interface Public {
-  readonly public: string
-}
-
 /** What an action or a route said of itself when it was made. */
 export type Declaration = Public | PermissionAction<PermissionKey, z.ZodType, unknown>
 
-const declarations = new WeakMap<object, Declaration>()
-
 /** What `made` said of itself, or undefined where it wasn't made by `action` or `route`. */
 export function declarationOf(made: object): Declaration | undefined {
-  return declarations.get(made)
+  return saidBy(made) as Declaration | undefined
 }
 
-function declared<Made extends object>(made: Made, declaration: unknown): Made {
-  declarations.set(made, declaration as Declaration)
-  return made
-}
-
-function open<Made extends object>(made: Made, { public: reason }: Public): Made {
-  if (reason.trim() === '') throw new Error('Write the reason why anybody may call this')
-  return declared(made, { public: reason })
-}
+export type { Public }
 
 /** redirect() and notFound() are control flow, not failures. */
 const isControlFlow = (error: unknown) => error instanceof Error && 'digest' in error

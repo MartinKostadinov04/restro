@@ -42,7 +42,6 @@ import { z } from 'zod'
 import {
   isPermissionKey,
   PERMISSION_LIST_VERSION,
-  type PermissionKey,
   type ShippedRole,
   shippedRole,
   type VenueKey,
@@ -75,7 +74,6 @@ import {
 import { watchOwners } from './owners'
 import {
   DEFAULT_ROLE_KINDS,
-  holdsStaffRightsOnly,
   isDefaultRoleKind,
   PERMISSIONS,
   type Permission,
@@ -1140,59 +1138,6 @@ export async function revealPins(
 }
 
 // --- shared devices ---------------------------------------------------------------------------
-
-/**
- * The one permission a tablet gets by marking that whoever marks it needn't hold: what is waiting
- * about money, which every tablet shows and the Staff role Restro ships doesn't contain. Marking is
- * for a staff account only, so asking for it would leave nobody who could. It goes when marking goes
- * (#1281), which leaves pairing with a code; pairing asks for all of them.
- */
-const NOT_ASKED_OF_A_MARKER = 'payments.todo_see' satisfies PermissionKey
-
-/** Of what a tablet's role contains, what somebody has to hold to mark their own browser as one. */
-export const askedOfAMarker = <K extends string>(keys: readonly K[]): K[] =>
-  keys.filter((key) => key !== NOT_ASKED_OF_A_MARKER)
-
-/**
- * `device.mark_shared`: the actor's own browser session becomes a shared device of the venue.
- * Restro's team can't, though it may make a tablet's code (`device.code_issue`): the browser it is
- * signed in with is its own way in to every organisation, never a bar's device.
- * Only a staff-only account may (RR-O35, Martin 11-06): an owner's, an admin's or a manager's would
- * ring with the money alerts and show the tips on the bar's screen (RR-92); they get
- * `staff_account_required`. The owner still sees and stops every shared device in Settings.
- */
-export async function markSharedDevice(
-  stx: ServiceTx,
-  command: { readonly name: string },
-): Promise<ServiceResult> {
-  if (stx.actor.kind !== 'user') return refused(null, 'own_session_required')
-  if (!holdsStaffRightsOnly(stx.permissions)) return refused(null, 'staff_account_required')
-  const id = newId('dv')
-  const roleId = await organizationRoleOf(stx, 'shared_tablet', (entry) =>
-    appendOrganizationLogEntry(stx.tx, stx, entry),
-  )
-  // It asks what pairing asks: everything the tablet will hold, held by whoever makes it one.
-  const { roles: found } = await lockStaffRows(stx, [roleId])
-  const asked = askedOfAMarker(found.get(roleId)?.permissions ?? [])
-  if (!(await holdsHere(stx, asked))) return refused(null, 'permission_not_held')
-  const [row] = await stx.tx
-    .insert(sharedDevices)
-    .values({
-      id,
-      tenantId: stx.tenantId,
-      venueId: stx.venueId,
-      name: command.name,
-      sessionId: stx.actor.sessionId,
-      roleId,
-      roleHolder: 'tablet',
-      ...stx.provenance,
-    })
-    .onConflictDoNothing()
-    .returning({ id: sharedDevices.id })
-  if (row === undefined) return refused(null, 'already_shared')
-  await stx.log({ kind: 'device.changed', toState: 'shared', details: { deviceId: id } })
-  return accepted(null, { details: { deviceId: id } })
-}
 
 /**
  * `device.revoke`: the browser is no shared device any more, and its sign-in is over (#1252): the

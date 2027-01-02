@@ -10,6 +10,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PERMISSION_LIST_VERSION } from '../access'
 import { hasDatabase } from '../apply/test-database'
+import { newId } from '../ids'
 import { PinGuard } from '../pin-guard'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
@@ -433,58 +434,6 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     await accepted({ type: 'role.archive', roleId: rl(roleId) })
   })
 
-  it('makes a browser the bar tablet only for a staff-only account (RR-O35), with a fresh sign-in', async () => {
-    const person = async (
-      orgRole: 'owner' | 'admin' | 'member' | null,
-      venueRole: 'staff' | 'manager' | null,
-    ): Promise<ServiceActor> => {
-      const userId = await world.addUser(orgRole ?? undefined)
-      if (venueRole !== null) await world.addStaff(DEFAULT_ROLE_PERMISSIONS[venueRole], userId)
-      return { kind: 'user', userId, sessionId: `sess-${randomUUID()}` }
-    }
-    const mark = { type: 'device.mark_shared', name: 'Bar tablet' } as const
-    const devices = async () =>
-      (
-        await world.owner.query<{ n: number }>(
-          'select count(*)::int as n from restro.shared_devices where venue_id = $1',
-          [world.venueId],
-        )
-      ).rows[0]?.n
-    const before = await devices()
-
-    // Owner, admin and manager hold more than staff: one refusal that names the account to use.
-    for (const actor of [
-      owner(),
-      await person('admin', null),
-      await person('owner', 'staff'),
-      await person('member', 'manager'),
-    ]) {
-      expect(await run(mark, actor)).toMatchObject({
-        status: 'refused',
-        code: 'staff_account_required',
-      })
-    }
-    // A plain member holds nothing here; Restro's team never marks a venue's device.
-    expect(await run(mark, await person('member', null))).toMatchObject({
-      status: 'refused',
-      code: 'permission_denied',
-    })
-    const operatorId = await world.addUser()
-    await world.addOperator(operatorId)
-    expect(
-      await run(mark, { kind: 'operator', userId: operatorId, sessionId: 'sess-operator' }),
-    ).toMatchObject({ status: 'refused', code: 'own_session_required' })
-    expect(await devices()).toBe(before)
-
-    // The staff account: only with the password of the last 15 minutes.
-    const waiter = await person('member', 'staff')
-    expect(await run(mark, waiter, new Date(Date.now() - 20 * 60_000))).toMatchObject({
-      code: 'sign_in_again',
-    })
-    expect(await run(mark, waiter)).toMatchObject({ status: 'accepted' })
-    expect(await devices()).toBe((before ?? 0) + 1)
-  })
-
   describe("linking a person's own sign-in (#311: never a paired device's account)", () => {
     /** A paired tablet's own account and its shared device, live or removed. */
     const deviceAccount = async (removed: boolean): Promise<string> => {
@@ -550,11 +499,14 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     const bar: ServiceActor = { kind: 'user', userId: barId, sessionId: barSession }
     // The bar tablet's account: a staff-only one (RR-O35).
     await world.addStaff(DEFAULT_ROLE_PERMISSIONS.staff, barId)
-    const { deviceId } = await accepted({ type: 'device.mark_shared', name: 'Bar tablet' }, bar)
+    const deviceId = newId('dv')
+    await world.owner.query(
+      `insert into restro.shared_devices
+         (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
+       values ($1, $2, $3, 'Bar tablet', $4, 'restro', 'system', 'test-seed')`,
+      [deviceId, world.tenantId, world.venueId, barSession],
+    )
     // The bar device's own sign-in no longer counts: every write there asks for a PIN.
-    expect(await run({ type: 'device.mark_shared', name: 'Again' }, bar)).toMatchObject({
-      code: 'pin_required',
-    })
     expect(
       await run({ type: 'staff.add', displayName: 'Gosho', roleId: 'staff' }, bar),
     ).toMatchObject({ code: 'pin_required' })

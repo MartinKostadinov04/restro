@@ -74,7 +74,11 @@ describe('one role’s row of changes', () => {
             row = result.row
           } else if (said === 'refused' || said === 'failed' || said === 'changed') {
             if (said === 'changed') {
-              server = { ...server, version: server.version + 1, permissions: ['design.see'] }
+              server = {
+                ...server,
+                version: server.version + 1,
+                permissions: withNeeds(['design.see']),
+              }
             }
             const error = said === 'changed' ? 'role_changed' : said
             const result = settle(row, { ok: false, error })
@@ -114,7 +118,11 @@ describe('one role’s row of changes', () => {
           if ('said' in move) answerWith(move.said)
           else if ('other' in move) {
             for (const { id } of row.steps) stale.add(id)
-            server = { ...server, version: server.version + 1, permissions: ['design.see'] }
+            server = {
+              ...server,
+              version: server.version + 1,
+              permissions: withNeeds(['design.see']),
+            }
             row = adopt(row, server)
           } else if (move.press.kind === 'undo-of') {
             const undo = undos[move.press.at % Math.max(1, undos.length)]

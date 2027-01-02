@@ -61,7 +61,6 @@ function tonight(overrides: Partial<Tonight> = {}): Tonight {
   return {
     serviceDate: '2026-10-27',
     keys: STAFF,
-    mayBecomeTablet: false,
     device: false,
     bars: [
       { id: BAR1, name: 'Main bar' },
@@ -1428,28 +1427,6 @@ describe('the paying banner (#115)', () => {
 
   it('is absent while paying flows', () => {
     expect(view(tonight()).paying).toBeNull()
-  })
-})
-
-describe('"Make this the bar tablet" (RR-O35)', () => {
-  it('is offered to whoever core says may make their browser one, and to nobody else', () => {
-    expect(view(tonight({ mayBecomeTablet: true })).barTablet).toBe(true)
-    expect(view(tonight({ mayBecomeTablet: false })).barTablet).toBe(false)
-  })
-
-  it('is not offered on a shared device, nor to Restro’s admin team', () => {
-    expect(view(tonight({ mayBecomeTablet: true, device: true })).barTablet).toBe(false)
-    const operator = buildTonightView({
-      tonight: tonight({ mayBecomeTablet: true }),
-      venueId: VENUE,
-      timezone: 'Europe/Sofia',
-      source: 'The till',
-      currency: 'EUR',
-      clock: clockOf(),
-      now: NOW,
-      operator: true,
-    })
-    expect(operator.barTablet).toBe(false)
   })
 })
 

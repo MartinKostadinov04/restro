@@ -90,7 +90,6 @@ const KNOWN = new Set([
   'telegram_failed',
   'no_group',
   'privacy_missing',
-  'staff_account_required',
   'settings_missing',
   'closed_dates_full',
   'websites_full',

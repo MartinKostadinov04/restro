@@ -152,7 +152,7 @@ describe.skipIf(!hasDatabase)('one fine permission at a time, on Tonight', () =>
       .filter(([, command]) => command.permission !== null)
       .filter(([, command]) => !('asks' in command) && !('asksOf' in command))
       .map(([type]) => type)
-    // Marking a tablet (#1281), and the answer to a guest's report of a song, ask none of these yet.
-    expect(silent).toEqual(['device.mark_shared', 'songs.reply_report'])
+    // The answer to a guest's report of a song asks none of these yet (#1281).
+    expect(silent).toEqual(['songs.reply_report'])
   })
 })

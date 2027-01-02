@@ -5,6 +5,7 @@
 // to sign in again while the person on it stays signed in elsewhere; and when the sign-out itself
 // fails they are out all the same, and the next request or the same removal finishes it.
 import { generateKeyPairSync } from 'node:crypto'
+import { newId } from '@restro/core'
 import { roleRows } from '@restro/core/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import pg from 'pg'
@@ -16,7 +17,6 @@ import { getAccess } from '../session'
 import {
   addPersonAction,
   linkAccountAction,
-  markSharedDeviceAction,
   removeForGoodAction,
   removeFromVenueAction,
   revokeSharedDeviceAction,
@@ -155,6 +155,27 @@ describe.skipIf(!hasDatabase)(
         .map((line) => line.split(';')[0])
         .join('; ')
     }
+    /**
+     * A browser of a person's own made into a shared device, as the ones marked before marking was
+     * taken away (#1281) still are: their rows stay until somebody stops them.
+     */
+    async function markedBrowser(cookie: string, venueId: string, name: string): Promise<string> {
+      const token = decodeURIComponent(cookie.split('session_token=')[1] ?? '').split('.')[0]
+      const { rows } = await owner.query<{ id: string }>(
+        'select id from restro.auth_session where token = $1',
+        [token],
+      )
+      const role = await roleRows(owner, a.tenantId).organizationRole('shared_tablet')
+      const deviceId = newId('dv')
+      await owner.query(
+        `insert into restro.shared_devices
+           (id, tenant_id, venue_id, name, session_id, role_id, role_holder, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, $6, 'tablet', 'restro', 'system', 'test-seed')`,
+        [deviceId, a.tenantId, venueId, name, rows[0]?.id, role],
+      )
+      return deviceId
+    }
+
     const sessionsOf = async (userId: string) =>
       (
         await owner.query<{ id: string; active_organization_id: string | null }>(
@@ -418,9 +439,7 @@ describe.skipIf(!hasDatabase)(
       const tablet = await signIn(userId)
       const phone = await signIn(userId)
       const venueId = a.venues[0].id
-      const marked = await as(tablet, () => markSharedDeviceAction({ venueId, name: 'Bar' }))
-      if (!marked.ok) throw new Error(marked.error)
-      const deviceId = String(marked.details.deviceId)
+      const deviceId = await markedBrowser(tablet, venueId, 'Bar')
       expect(await as(tablet, () => page(a))).toBe(venueId)
 
       // The sign-out fails first: the tablet is refused all the same.
@@ -448,7 +467,7 @@ describe.skipIf(!hasDatabase)(
       const tablet = await signIn(userId)
       const phone = await signIn(userId)
       const venueId = a.venues[0].id
-      await as(tablet, () => markSharedDeviceAction({ venueId, name: 'Door' }))
+      await markedBrowser(tablet, venueId, 'Door')
 
       expect(
         await asOwner(a, () => removeFromVenueAction({ venueId, staffMemberId })),
@@ -619,9 +638,7 @@ describe.skipIf(!hasDatabase)(
       const tablet = await signIn(userId)
       const phone = await signIn(userId)
       const venueId = a.venues[0].id
-      expect(
-        await as(tablet, () => markSharedDeviceAction({ venueId, name: 'Bar' })),
-      ).toMatchObject({ ok: true })
+      await markedBrowser(tablet, venueId, 'Bar')
       during.signOutFails = true
       expect(await remove(a, staffMemberId)).toMatchObject({ ok: false })
       during.signOutFails = false
