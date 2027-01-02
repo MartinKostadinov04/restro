@@ -40,7 +40,7 @@ import {
   releaseReasonWord,
 } from '@/service/payment-state-words'
 import { readAttempt, readFailed } from '@/service/read-attempt'
-import { refundStateText } from '@/service/refund-state'
+import { refundIsMade, refundStateText } from '@/service/refund-state'
 import { FailedBlock, ReadFailed } from '@/service/tab-parts'
 import { offered, pinFor } from '@/service/tonight-asks'
 import { useWho } from '@/service/who'
@@ -212,11 +212,10 @@ function Body({
   const dateText = useDateText()
   const { row } = detail
   const provider = detail.provider ?? t('pb_provider_none')
-  // What the venue refunded at the provider, not counting a refund that did not go through, nor one
-  // nobody knows the end of (#1290).
+  // What went back, and nothing that is still on its way: a refund being sent or held is told on its
+  // own row (#1398).
   const refundedMinor = detail.refunds.reduce(
-    (total, refund) =>
-      refund.failed || refund.unknown === true ? total : total + refund.amountMinor,
+    (total, refund) => (refundIsMade(refund) ? total + refund.amountMinor : total),
     0,
   )
   const say = (key: string, values?: Record<string, string | number>) => t(key, values)

@@ -400,6 +400,13 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
         total: 0,
       })
       expect(await states(payment.id)).toEqual(['held'])
+      // The line is stored under its payment, found here by the refund it names.
+      const written = await world.owner.query<{ payment_id: string | null; to_state: string }>(
+        `select payment_id, to_state from restro.log_entries
+          where venue_id = $1 and details->>'refundId' = $2`,
+        [world.venueId, refundId],
+      )
+      expect(written.rows).toEqual([{ payment_id: payment.id, to_state: 'held' }])
       expect(await storno(refundId)).toMatchObject({ status: 'refused' })
       expect(await noReceipt(refundId)).toMatchObject({ status: 'refused' })
       const [alert, ...others] = await alertsOf(payment.id)

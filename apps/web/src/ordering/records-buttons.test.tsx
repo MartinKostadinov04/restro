@@ -214,6 +214,28 @@ describe.each([
   })
 })
 
+it.each([
+  ['en', 'Not made yet: held by Stripe'],
+  ['bg', 'Още не е направено: задържано е от Stripe'],
+] as const)(
+  'says on End of night that a held refund isn’t made yet (%s, #1398)',
+  (locale, said) => {
+    const held = refunds.map((refund) => ({ ...refund, held: true, provider: 'Stripe' }))
+    renderWithIntl(
+      <NightRefunds
+        refunds={held}
+        frame={frame(['records.night'])}
+        provider={null}
+        alarm={false}
+      />,
+      { locale },
+    )
+    const row = screen.getByTestId('night-refund').textContent ?? ''
+    expect(row).toContain(said)
+    expect(row.toLowerCase()).not.toMatch(/storno|сторно/)
+  },
+)
+
 const log = {
   day: DAY,
   today: DAY,

@@ -63,12 +63,17 @@ const detail = (over: Partial<PaymentDetailView> = {}): PaymentDetailView => ({
 const can = { refundLine: true } as never
 const frame = { venueId: 'vn_0123456789ABCDEFGHIJKL', currency: 'EUR', can, device: false }
 
-async function open(view: PaymentDetailView, withFrame: object = frame) {
+async function open(
+  view: PaymentDetailView,
+  withFrame: object = frame,
+  locale: 'en' | 'bg' = 'en',
+) {
   paymentDetailAction.mockResolvedValue({ ok: true, detail: view })
   renderWithIntl(
     <RunProvider>
       <PaymentSheet frame={withFrame as never} paymentId="py_1" onClose={vi.fn()} />
     </RunProvider>,
+    { locale },
   )
   await screen.findByTestId('payment-sheet-body')
 }
@@ -383,6 +388,41 @@ describe('the Not served control', () => {
       const list = screen.getByTestId('payment-refunds').textContent
       expect(list).toContain('storno only if a receipt was printed')
       expect(list).toContain('No receipt was printed, no storno needed · Mira, 13:05')
+    })
+  })
+
+  // A refund the provider holds (#1398): told on its own row, and no part of what was refunded.
+  describe('a refund the provider holds', () => {
+    const made = { amountMinor: 400, time: '10:00', failed: false, storno: null }
+    const held = { ...made, amountMinor: 500, held: true }
+
+    it.each([
+      ['en', 'Not made yet: held by Stripe', 'efunded'],
+      ['bg', 'Още не е направено: задържано е от Stripe', 'Върнато'],
+    ] as const)(
+      'is not made yet, with no total and no storno asked for (%s)',
+      async (locale, said, never) => {
+        await open(detail({ refunds: [held] }), frame, locale)
+        expect(screen.getByTestId('payment-refunds').textContent).toContain(said)
+        const sheet = screen.getByTestId('payment-sheet').textContent ?? ''
+        expect(sheet).not.toContain(never)
+        expect(sheet.toLowerCase()).not.toMatch(/storno|сторно/)
+      },
+    )
+
+    it('leaves the total at what was made, and a full refund partly made', async () => {
+      await open(detail({ refunds: [made, { ...held, amountMinor: 800 }] }))
+      const sheet = screen.getByTestId('payment-sheet').textContent ?? ''
+      expect(sheet).toContain('Partly refunded')
+      expect(sheet).toContain('€4.00')
+      expect(sheet).not.toMatch(/€12\.00 refunded|Refunded €12\.00/)
+    })
+
+    it('counts neither one that is still being sent', async () => {
+      await open(detail({ refunds: [{ ...made, sending: true }] }))
+      expect(screen.getByTestId('payment-sheet').textContent).not.toMatch(
+        /Refunded|Partly refunded/,
+      )
     })
   })
 

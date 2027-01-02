@@ -384,6 +384,13 @@ describe('a Log line', () => {
     ).toBe('Ordering is paused at Club Nova')
   })
 
+  it('tells a refund its provider held from one it made (#1398)', () => {
+    const heldOf = (toState: string) =>
+      logLineView(line({ kind: 'payment.refund_seen', toState }), input).refundHeld
+    expect(heldOf('held')).toBe(true)
+    expect(heldOf('seen')).toBeUndefined()
+  })
+
   it('tells a stop of card payments by Restro’s own key from one by the venue’s account (#1290)', () => {
     const keyOf = (kind: LogLine['kind'], reason: string) =>
       logLineView(line({ kind, reason }), input).restroKey

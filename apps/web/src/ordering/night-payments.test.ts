@@ -219,6 +219,16 @@ describe('refunds and disputes in the CSV (#222)', () => {
       state: say('py_refund_waiting', { provider: 'Stripe' }),
     })
   })
+  it('says a refund isn’t made yet while its provider holds it, and names that provider (#1398)', () => {
+    const [refund] = money.refunds
+    if (refund === undefined) throw new Error('no refund')
+    const held = { ...refund, storno: null, held: true, provider: 'Revolut' }
+    const view: MoneySectionsView = { ...money, refunds: [held] }
+    expect(moneyCsvRows(view, { say, provider: 'Stripe', amount })[0]).toMatchObject({
+      state: say('py_refund_held', { provider: 'Revolut' }),
+      amountMinor: 500,
+    })
+  })
   // Rows A3, A4, A6, B3 and the short form of the final words (#1290, D214).
   describe('a refund whose result nobody knows, and one whose receipt nobody knows (#1290)', () => {
     const by = { who: { kind: 'person' as const, name: 'Mira' }, telegram: false }
