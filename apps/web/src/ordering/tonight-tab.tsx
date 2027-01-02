@@ -41,7 +41,6 @@ export async function TonightTab({
   tenantId,
   venue,
   userId,
-  email,
   sessionId,
   view,
   day,
@@ -53,8 +52,6 @@ export async function TonightTab({
   tenantId: string
   venue: Venue
   userId: string
-  /** The account's, for the password asked again when it makes this browser the bar tablet. */
-  email: string
   sessionId: string
   /** `?view=`: which of Tonight's screens is open. */
   view?: string | undefined
@@ -113,7 +110,6 @@ export async function TonightTab({
         mark={mark}
         // Push alerts belong to the venue's own people: core refuses Restro's team the address.
         pushKey={result.view.can.push && !result.view.operator ? webPushPublicKey() : undefined}
-        tablet={result.view.barTablet ? { email } : undefined}
       />
     ) : (
       <Empty>

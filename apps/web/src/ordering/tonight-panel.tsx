@@ -44,7 +44,6 @@ import { useMoney } from '@/service/money'
 import { CLOSE_44, TabHeading } from '@/service/tab-parts'
 import { offered, pinFor } from '@/service/tonight-asks'
 import { ActionRowItem, OutOfStockNotice, refundFailedTitleKey, useAgo } from './action-rows'
-import { MakeTablet } from './make-tablet'
 import { moneyTitleKey } from './money-rows'
 import { NightEndDialog, NightEndedBanner } from './night-end'
 import { OfflineLine } from './offline-line'
@@ -156,12 +155,10 @@ function PauseMenu({ view }: { view: TonightView }) {
 function Content({
   view,
   pushKey,
-  tablet,
   mark,
 }: {
   view: TonightView
   pushKey: string | undefined
-  tablet: Tablet | undefined
   mark: string | null
 }) {
   const t = useTranslations('tonight')
@@ -499,7 +496,6 @@ function Content({
       {pushKey === undefined ? null : (
         <PushControl venueId={view.venueId} pushKey={pushKey} sharedDevice={view.device} />
       )}
-      {tablet === undefined ? null : <MakeTablet venueId={view.venueId} email={tablet.email} />}
       <p role="status" aria-live="polite" className="sr-only" data-testid="announcement">
         {announcement}
       </p>
@@ -569,17 +565,10 @@ function Content({
   )
 }
 
-/** A staff-only account on a browser that is not shared yet (RR-O35): it may make it the bar tablet. */
-export interface Tablet {
-  /** The account's, for the password asked again. */
-  readonly email: string
-}
-
 /** The Tonight screen for one venue. */
 export function TonightPanel({
   view,
   pushKey,
-  tablet,
   mark,
 }: {
   view: TonightView
@@ -587,15 +576,13 @@ export function TonightPanel({
   mark: string | null
   /** The Web Push public key, for whoever may answer alerts; without it the control doesn't show. */
   pushKey?: string | undefined
-  /** Set when "Make this the bar tablet" is offered. */
-  tablet?: Tablet | undefined
 }) {
   const t = useTranslations('tonight')
   // A venue with no POS still reads right where a sentence names its system.
   const named = view.source === '' ? { ...view, source: t('source_none') } : view
   return (
     <RunProvider asks={view.asks} device={view.device} source={view.source}>
-      <Content view={named} pushKey={pushKey} tablet={tablet} mark={mark} />
+      <Content view={named} pushKey={pushKey} mark={mark} />
     </RunProvider>
   )
 }

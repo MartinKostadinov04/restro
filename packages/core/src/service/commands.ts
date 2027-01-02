@@ -164,12 +164,10 @@ import {
   archiveStaff,
   assignStaff,
   copyRole,
-  DeviceNameSchema,
   DisplayNameSchema,
   linkStaffAccount,
   linkStaffTelegram,
   MAX_REVEALED_PINS,
-  markSharedDevice,
   PermissionListSchema,
   RoleNameSchema,
   RoleRefSchema,
@@ -884,20 +882,6 @@ export const SERVICE_COMMANDS = {
     revealPins,
     { asks: 'people.pin' },
   ),
-  // #72: shared devices (the signed-in session marks itself; revoking is done from another). A
-  // staff-only account marks its own browser the bar tablet (RR-O35, Martin 11-06): it holds no
-  // `settings.roles`, so marking needs `night.view` (which the Staff role holds), the handler
-  // refuses every account that holds more than staff, and the password of the last 15 minutes
-  // stays. Stopping one stays the owner's, in Settings.
-  'device.mark_shared': defineCommand({
-    schema: z.strictObject({ type: z.literal('device.mark_shared'), name: DeviceNameSchema }),
-    origins: ['staff'],
-    permission: 'night.view',
-    organizationLock: 'share',
-    freshSignIn: true,
-    idempotency: 'by_nature',
-    handle: markSharedDevice,
-  }),
   'device.revoke': rolesChange('device.revoke', { deviceId: idSchema('dv') }, revokeSharedDevice, {
     asks: 'devices.remove',
   }),

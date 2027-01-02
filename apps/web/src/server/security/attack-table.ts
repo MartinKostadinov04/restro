@@ -1162,10 +1162,6 @@ export const ATTACKS: readonly Attack[] = [
     call: (v) => staff.setPinFallAction({ venueId: v.venues[0].id, action: 'cancel', fall: 'tap' }),
   },
   {
-    action: 'markSharedDeviceAction',
-    call: (v) => staff.markSharedDeviceAction({ venueId: v.venues[0].id, name: 'attack' }),
-  },
-  {
     action: 'revokeSharedDeviceAction',
     call: (v) => {
       const x = v.venues[0]
