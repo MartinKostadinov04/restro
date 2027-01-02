@@ -20,7 +20,7 @@ import {
   PAYMENT_STRANDED_KIND,
   PAYMENT_UNCONFIRMED_KIND,
 } from './alert-rules'
-import { accessRefused, captureStopped, stepsNamed } from './capture-state'
+import { accessRefused, captureStopped } from './capture-state'
 import {
   ACCESS_REFUSED_REASON,
   PAUSED_REASON,
@@ -45,6 +45,7 @@ import {
 } from './pay-route'
 import { refused } from './results'
 import { standingCause } from './stop-cause'
+import { mayHaveMoved } from './whole-bill-route'
 
 /**
  * Why Restro will never charge a payment: the provider refuses Restro's access, or paying is paused.
@@ -99,11 +100,14 @@ function paymentStopCapture() {
   })
 }
 
-/** True where nothing of the payment ever moved on the POS: its items are where they were. */
+/**
+ * True where nothing of the payment ever moved on the POS: its items are where they were. A move the
+ * POS plainly refused moved nothing ("busy" included, #1521).
+ */
 async function untouchedOnPos(stx: ServiceTx, payment: PaymentRow): Promise<boolean> {
   return payment.kind === 'pay_first'
     ? !(await enterAttempted(stx, payment.id))
-    : (await stepsNamed(stx, payment.id, 'isolateLines')).length === 0
+    : !(await mayHaveMoved(stx, [payment.id])).has(payment.id)
 }
 
 /**
