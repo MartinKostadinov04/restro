@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { authClient } from '@/lib/auth-client'
-import { passkeysHere, signInByPasskey } from '@/lib/own-phone'
+import { passkeysHere, signInByPasskey } from '@/service/own-phone'
 import { keepOnlyMyAlertsHere } from '@/service/push-device'
 import { renderWithIntl } from '@/test-utils'
 
@@ -16,8 +16,8 @@ const replace = vi.fn()
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace, refresh: vi.fn(), push: vi.fn() }),
 }))
-vi.mock('@/lib/own-phone', async (original) => ({
-  ...(await original<typeof import('@/lib/own-phone')>()),
+vi.mock('@/service/own-phone', async (original) => ({
+  ...(await original<typeof import('@/service/own-phone')>()),
   passkeysHere: vi.fn(() => true),
   signInByPasskey: vi.fn(),
 }))

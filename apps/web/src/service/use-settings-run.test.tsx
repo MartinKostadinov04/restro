@@ -7,8 +7,8 @@ import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { authClient } from '@/lib/auth-client'
-import { signInByPasskey } from '@/lib/own-phone'
 import { returnToOrganization } from '@/server/actions'
+import { signInByPasskey } from '@/service/own-phone'
 import { renderWithIntl } from '@/test-utils'
 
 import { type Answer, type RunOptions, useSettingsRun } from './use-settings-run'
@@ -16,8 +16,8 @@ import { type Answer, type RunOptions, useSettingsRun } from './use-settings-run
 vi.mock('@/lib/auth-client', () => ({
   authClient: { getSession: vi.fn(), signIn: { email: vi.fn() } },
 }))
-vi.mock('@/lib/own-phone', async (original) => ({
-  ...(await original<typeof import('@/lib/own-phone')>()),
+vi.mock('@/service/own-phone', async (original) => ({
+  ...(await original<typeof import('@/service/own-phone')>()),
   signInByPasskey: vi.fn(),
 }))
 vi.mock('@/server/actions', () => ({ returnToOrganization: vi.fn() }))

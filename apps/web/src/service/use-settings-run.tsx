@@ -25,8 +25,8 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { authClient } from '@/lib/auth-client'
-import { signInByPasskey, signInTrouble } from '@/lib/own-phone'
 import { returnToOrganization } from '@/server/actions'
+import { signInByPasskey, signInTrouble } from '@/service/own-phone'
 
 /** An error toast stays until it is closed. */
 export const STAYS = { duration: Number.POSITIVE_INFINITY, closeButton: true }

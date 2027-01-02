@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { authClient } from '@/lib/auth-client'
-import { passkeysHere, signInByPasskey, signInTrouble } from '@/lib/own-phone'
+import { passkeysHere, signInByPasskey, signInTrouble } from '@/service/own-phone'
 import { keepOnlyMyAlertsHere } from '@/service/push-device'
 
 const LoginSchema = z.object({
