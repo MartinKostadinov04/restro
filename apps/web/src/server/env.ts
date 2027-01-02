@@ -210,9 +210,7 @@ function paymentsEnvOf(source: Readonly<Record<string, string | undefined>>): st
  * Throws where PAYMENTS_ENV is set to none of the environments a provider may run in (#1412), naming
  * the setting, never its value: a misspelt `production` would pass as not meaning real money.
  */
-export function refuseUnknownPaymentsEnv(
-  source: Readonly<Record<string, string | undefined>> = process.env,
-): void {
+function refuseUnknownPaymentsEnv(source: Readonly<Record<string, string | undefined>>): void {
   const environment = paymentsEnvOf(source)
   if (environment === '' || (PAYMENTS_ENVS as readonly string[]).includes(environment)) return
   throw new Error(

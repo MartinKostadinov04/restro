@@ -855,6 +855,18 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
           },
         )
 
+        it('a part that failed is not told while a later refund is of as much; an earlier one does not count', async () => {
+          const part = { amountMinor: 1500 }
+          const id = await addStopped({ state: 'not_charged', alert: removed })
+          await reads(id, [{ ...part, failed: true }, part])
+          expect(await failedTold(id)).toEqual([])
+          await reads(id, [{ ...part, failed: true }, { amountMinor: 1499 }])
+          expect(await failedTold(id)).toEqual([true])
+          const other = await addStopped({ state: 'not_charged', alert: removed })
+          await reads(other, [part, { ...part, failed: true }])
+          expect(await failedTold(other)).toEqual([true])
+        })
+
         it('the alert closes once the money is refunded again, and is raised again if that fails', async () => {
           const id = await addStopped({ state: 'not_charged', alert: removed })
           const first = { amountMinor: 4000, failed: true }

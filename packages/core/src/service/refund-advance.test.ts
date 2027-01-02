@@ -812,6 +812,32 @@ describe.skipIf(!hasDatabase)(
       expect(all[0]?.done_at).not.toBeNull()
     })
 
+    it('nobody is told any longer that either part failed once the line is sent again (#1412)', async () => {
+      const ivan = await advanced({ table: 11 })
+      await tap(ivan.bill.id)
+      for (const part of [ivan.bill, ivan.prepayment]) {
+        const listed: Parameters<typeof observe>[1][number][] = []
+        for (let tries = 1; tries <= REFUND_CARD_TRIES; tries += 1) {
+          const live = (await rowsOf(part.id)).find((row) => row.failed_at === null)
+          if (live === undefined) break
+          const one = { ref: `re_${live.id}`, amountMinor: Number(live.amount_minor), rf: live.id }
+          await sent(live.id, one.ref)
+          await observe(part, [...listed, one])
+          listed.push({ ...one, failed: true })
+          await observe(part, listed)
+        }
+      }
+      const open = async () =>
+        (
+          await Promise.all(
+            [ivan.bill.id, ivan.prepayment.id].map((id) => alertsOf('payment_refund_failed', id)),
+          )
+        ).map((told) => told.filter((alert) => alert.done_at === null).length)
+      expect(await open()).toEqual([1, 1])
+      expect(await tap(ivan.bill.id)).toMatchObject({ status: 'accepted' })
+      expect(await open()).toEqual([0, 0])
+    })
+
     it('splits the card part across a group payment in proportion, then the rest to the prepayment', async () => {
       const group = await advanced({ table: 8, shared: [600, 400] })
       expect(await tap(group.bill.id)).toMatchObject({

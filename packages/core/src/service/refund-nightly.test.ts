@@ -340,6 +340,16 @@ describe.skipIf(!hasDatabase)('the nightly read (as the restro_app role)', () =>
     expect(await readAtDue(group.id)).toEqual([])
   })
 
+  it('reads the night itself before earlier nights, so the limit never leaves it out', async () => {
+    const earlier = await payment({ table: 0, day: '2026-11-02' })
+    await notKnown(earlier.id, earlier.ref, 2000)
+    const tonight = await payment({ table: 0 })
+    expect((await readAtDue(earlier.id, tonight.id)).map(([id]) => id)).toEqual([
+      tonight.id,
+      earlier.id,
+    ])
+  })
+
   it('reads it no more once Restro is removed from the account', async () => {
     const single = await payment({ table: 0, day: '2026-11-03' })
     await notKnown(single.id, single.ref, 2000)

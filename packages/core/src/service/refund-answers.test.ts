@@ -453,6 +453,31 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
     })
   })
 
+  /** A refund of line 1 that the provider took and named; Restro was removed before it was read back. */
+  async function namedAndNotKnown() {
+    const payment = await paid()
+    const refundId = refundIdOf(await tap(payment.id))
+    await begun(refundId)
+    await sent(refundId, `re_${randomUUID()}`)
+    await removed()
+    expect(await unread(refundId)).toMatchObject({
+      status: 'accepted',
+      details: { changed: true, unknown: true },
+    })
+    return { payment, refundId }
+  }
+
+  it('one the provider named and nobody read back counts as refunded until somebody says it wasn’t (#1412)', async () => {
+    const { payment, refundId } = await namedAndNotKnown()
+    expect(await refundedMinor(payment.id)).toBe(1_200)
+    const row = await rowOf(payment.id, refundId)
+    expect([row.failed_at, row.confirmed_at]).toEqual([null, null])
+    expect((await seen(payment.id, refundId)).asks.unknown).toBe(true)
+    expect(await tap(payment.id)).toMatchObject({ status: 'refused', code: 'refund_already' })
+    await answer(refundId, 'not_refunded')
+    expect(await refundedMinor(payment.id)).toBe(0)
+  })
+
   describe('while nobody knows', () => {
     it('one question on Tonight, no storno, and the guest’s money counted once', async () => {
       const { payment, refundId } = await notKnown()
@@ -859,6 +884,20 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
         { ref: 're_undo_1', amountMinor: 1_200, rf: settled.refundId },
       ])
       expect(await takeBack(settled.refundId, entryOf(yes))).toMatchObject({ code: 'undo_stale' })
+    })
+
+    it('"It wasn’t refunded" is not taken back once the card has less left than that refund (#1412)', async () => {
+      const { payment, refundId } = await namedAndNotKnown()
+      const no = await answer(refundId, 'not_refunded')
+      await observe(payment, [{ ref: `re_${randomUUID()}`, amountMinor: 1_001 }])
+      expect(await takeBack(refundId, entryOf(no))).toMatchObject({ code: 'undo_stale' })
+      expect(await refundedMinor(payment.id)).toBe(1_001)
+      // With as much left as it was, the answer is taken back, and its money counts again.
+      const other = await namedAndNotKnown()
+      const said = await answer(other.refundId, 'not_refunded')
+      await observe(other.payment, [{ ref: `re_${randomUUID()}`, amountMinor: 1_000 }])
+      expect(await takeBack(other.refundId, entryOf(said))).toMatchObject({ status: 'accepted' })
+      expect(await refundedMinor(other.payment.id)).toBe(2_200)
     })
 
     it('not with another refund’s entry, and not after its time', async () => {
@@ -1333,6 +1372,16 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       expect(await said()).toBeUndefined()
     })
 
+    it('a storno made for less than what goes back now does not cover it (#1412)', async () => {
+      const { payment, refundId } = await failedAfterStorno()
+      await world.owner.query(
+        'update restro.payment_refunds set amount_minor = amount_minor - 200 where id = $1',
+        [refundId],
+      )
+      const next = await askAgain(payment.id)
+      expect(await asksStorno(payment.id, next)).toEqual({ todo: true, group: true })
+    })
+
     it('money asked back again with no storno made yet needs its storno', async () => {
       const { payment } = await notMade()
       const next = await askAgain(payment.id)
@@ -1447,6 +1496,13 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       return { payment, refundId, listed }
     }
 
+    it('nor once the venue gives as much back in the provider’s dashboard', async () => {
+      const { payment, listed } = await failedAfterListed()
+      await observe(payment, [listed, { ref: `re_${randomUUID()}`, amountMinor: 1_200 }])
+      expect(await otherAlerts(payment.id)).toEqual([])
+      expect(await stillOwed(payment.id)).toEqual([false])
+    })
+
     it.each(['asked for', 'held', 'not known', 'made'])(
       'nobody is told any longer that a refund failed once the money is asked back again: %s',
       async (state) => {
@@ -1486,6 +1542,20 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
         expect(await stillOwed(payment.id)).toEqual([true])
       },
     )
+
+    it('the next refund fails while the alert of the first is open all the same: nobody is told twice', async () => {
+      const { payment } = await failedAfterListed()
+      const next = await askAgain(payment.id)
+      // An app that doesn't close it beside the new refund left it open.
+      await world.owner.query(
+        `update restro.alerts set done_at = null, done_by = null
+          where subject_id = $1 and kind = $2`,
+        [payment.id, FAILED],
+      )
+      await begun(next)
+      await step(next, 'failed', { code: 'declined' })
+      expect(await otherAlerts(payment.id)).toEqual([FAILED])
+    })
 
     it.each(['made', 'held'])(
       'a refund that fails is not told while the venue’s own of as much is %s, and is once that fails',
@@ -1539,8 +1609,17 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       const read = async (...list: Parameters<typeof observe>[1][number][]) => {
         expect(await observe(payment, list)).toMatchObject({ status: 'accepted' })
       }
+      // The second is sent, and no list has it yet.
+      await read(first)
+      expect(await otherAlerts(payment.id)).toEqual([])
       await read(second)
       await read({ ...first, pending: true }, second)
+      await read(first, { ...second, pending: true })
+      // The app before migration 0108 writes a held one as confirmed too.
+      await world.owner.query(
+        'update restro.payment_refunds set confirmed_at = now() where id = $1',
+        [next],
+      )
       await read(first, { ...second, pending: true })
       expect(await otherAlerts(payment.id)).toEqual([])
       for (let reading = 0; reading < 2; reading += 1) await read(first, second)

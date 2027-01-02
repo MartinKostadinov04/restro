@@ -722,6 +722,16 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
       expect(await storno(refundId)).toMatchObject({ status: 'accepted' })
     })
 
+    it('the provider lists it after its storno was made: nobody is told to make one', async () => {
+      const { payment, refundId, read } = await lost()
+      await answer(refundId, 'refunded')
+      expect(await storno(refundId)).toMatchObject({ status: 'accepted' })
+      await read()
+      expect((await rowOf(payment.id, refundId)).pending_at).toBeNull()
+      expect((await seen(payment.id, refundId)).storno).toBe(false)
+      expect(await openAlerts(payment.id)).toEqual([])
+    })
+
     it('nobody reads the money as given back before somebody says so', async () => {
       const { payment, refundId } = await lost(2_200)
       expect(await seen(payment.id, refundId)).toMatchObject({

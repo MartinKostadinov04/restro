@@ -661,6 +661,52 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
     expect(await tap(bill.id)).toMatchObject({ status: 'refused', code: 'refund_already' })
   })
 
+  it.each([
+    ['one card’s part', 1],
+    ['every card’s part', 2],
+  ])(
+    'nobody is told any longer that a refund failed once the line is sent again: %s (#1412)',
+    async (_, failing) => {
+      const bill = await sharedBill([6_000, 4_000])
+      await tap(bill.id)
+      for (const [index, card] of bill.cards.entries()) {
+        const fails = index < failing
+        const listed: { ref: string; amountMinor: number; rf: string; failed: boolean }[] = []
+        for (let tries = 1; tries <= (fails ? REFUND_CARD_TRIES : 1); tries += 1) {
+          const live = (await rowsOf(bill.id)).find(
+            (row) => row.hold_id === card.id && row.failed_at === null,
+          )
+          if (live === undefined) break
+          const ref = `re_${live.id}`
+          await run(
+            {
+              type: 'payment.refund_sent',
+              refundId: live.id,
+              outcome: 'sent',
+              providerRefundRef: ref,
+            },
+            worker(),
+          )
+          const one = { ref, amountMinor: Number(live.amount_minor), rf: live.id, failed: false }
+          await observe(bill.id, card, [...listed, one])
+          listed.push({ ...one, failed: fails })
+          if (fails) await observe(bill.id, card, listed)
+        }
+      }
+      const open = async () =>
+        (
+          await world.owner.query(
+            `select id from restro.alerts where kind = 'payment_refund_failed'
+                and subject_id = $1 and done_at is null`,
+            [bill.id],
+          )
+        ).rows
+      expect(await open()).toHaveLength(failing)
+      expect(await tap(bill.id)).toMatchObject({ status: 'accepted', details: { cards: failing } })
+      expect(await open()).toEqual([])
+    },
+  )
+
   it('keeps every card’s refund shut to a second try while nobody knows how one card’s ended (#1290)', async () => {
     const bill = await sharedBill([4_000, 3_000, 1_500, 1_500])
     await tap(bill.id)
