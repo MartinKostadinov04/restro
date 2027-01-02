@@ -90,7 +90,9 @@ function refused(answer: unknown): boolean {
 const CROSSES_VENUES: ReadonlySet<string> = new Set([
   // The organisation's people are the organisation's, at any of its venues (D122 §7).
   'giveRoleAction',
-  'linkAccountAction',
+  'unlinkAccountAction',
+  'addPhoneAction',
+  'endPhoneAction',
   'setRecipientsAction',
   // Copying one venue's menu into another is what import is for (D88).
   'importMenuAction',

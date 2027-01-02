@@ -11,7 +11,9 @@
 // whole organisation can be had at any venue, so it is listed at each.
 
 import {
+  authUser,
   type DbPool,
+  personPhones,
   roleAssignments,
   roles,
   sharedDevices,
@@ -23,11 +25,17 @@ import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
 
 import { shippedRole, type VenueKey } from '../access'
 import { readOrderingSettings } from '../ordering-settings'
+import { isPhoneAccountEmail } from '../phone-account'
 import { standingIn } from './access'
 import type { ActorFacts } from './access/facts'
 import type { ServiceActor } from './context'
 import { type ReadOnly, resolveGrants } from './grants'
-import { mayRemoveWithoutRole, peopleWithoutRole, removesEverywhere } from './leaving'
+import {
+  holdsEverywhere,
+  mayRemoveWithoutRole,
+  peopleWithoutRole,
+  removesEverywhere,
+} from './leaving'
 import { ownersWhoCanSignIn } from './owners'
 import { DEFAULT_ROLE_KINDS, DEFAULT_ROLE_NAMES, type DefaultRoleKind } from './permissions'
 import { mayChangePerson, mayGive } from './power'
@@ -65,8 +73,10 @@ export interface StaffView {
   readonly roleIds: readonly string[]
   readonly hasPin: boolean
   readonly pinSetAt: Date | null
-  /** True when the person has their own sign-in. */
+  /** True when the person can sign in on their own: with an account of theirs, or on a phone. */
   readonly hasAccount: boolean
+  /** True when that is an account of theirs, with an email, and not one made for their phones. */
+  readonly ownAccount: boolean
   /** The account (Better Auth user id) the person signs in with, or null. */
   readonly accountUserId: string | null
   /** True when a venue they have or had a role at has a Telegram group linked. */
@@ -148,13 +158,6 @@ export interface StaffSettings {
    * leaves their alerts and shared browsers here as they are.
    */
   readonly everywhere: ReadonlySet<string>
-  /**
-   * Who already signs in with which account, by account: the people listed here, and for somebody
-   * who sees people and links their phones in the whole organisation, everybody.
-   */
-  readonly accountHolders: ReadonlyMap<string, string>
-  /** The accounts of people the reader isn't shown: offered in no list and named nowhere. */
-  readonly hiddenAccounts: ReadonlySet<string>
   /** True when the venue has a Telegram group linked for its alerts. */
   readonly telegramGroup: boolean
   readonly devices: readonly DeviceView[]
@@ -265,8 +268,10 @@ export async function readStaffSettings(
         displayName: staffMembers.displayName,
         pinSetAt: staffMembers.pinSetAt,
         userId: staffMembers.userId,
+        email: authUser.email,
       })
       .from(staffMembers)
+      .leftJoin(authUser, eq(authUser.id, staffMembers.userId))
       .where(isNull(staffMembers.archivedAt))
       .orderBy(asc(staffMembers.displayName), asc(staffMembers.id))
     // The venues with a Telegram group, and who has or had a role there: Restro takes nobody out
@@ -299,13 +304,24 @@ export async function readStaffSettings(
     const ableOwners = ends ? await ownersWhoCanSignIn(tx, input.tenantId) : []
     const staff: StaffView[] = []
     const withoutRole: WithoutRoleView[] = []
+    const withPhone = new Set(
+      (
+        await tx
+          .select({ id: personPhones.staffMemberId })
+          .from(personPhones)
+          .where(isNull(personPhones.revokedAt))
+      ).map(({ id }) => id),
+    )
     for (const person of people) {
+      const ownAccount = person.email !== null && !isPhoneAccountEmail(person.email)
       const shown = {
         id: person.id,
         displayName: person.displayName,
         hasPin: person.pinSetAt !== null,
         pinSetAt: person.pinSetAt,
-        hasAccount: person.userId !== null,
+        // The account made for somebody's phones stays when the last of them ends, and opens nothing.
+        hasAccount: ownAccount || withPhone.has(person.id),
+        ownAccount,
         accountUserId: person.userId,
         telegramGroup: inGroups.has(person.id),
       }
@@ -332,20 +348,25 @@ export async function readStaffSettings(
       }
       const last = without.get(person.id)
       if (last === undefined) continue
-      const answer = mayRemoveWithoutRole(last, {
-        venueId: venue.id,
-        may: sees.has('people.remove'),
-        holdsAll: (keys) => standing.holdsAllOf([{ venueId: venue.id, keys }]),
-        everywhere,
-      })
-      // A role at a deleted venue counts for the removal as for everything else.
-      const changes = mayChangePerson(standing, has) && (everywhere || has.length === 0)
-      if (answer === 'yes' && changes)
+      // A role at a deleted venue counts here as for everything else.
+      const reaches = (key: 'people.remove' | 'people.phone') => {
+        const wide = holdsEverywhere(standing, key)
+        const answer = mayRemoveWithoutRole(last, {
+          venueId: venue.id,
+          may: sees.has(key),
+          holdsAll: (keys) => standing.holdsAllOf([{ venueId: venue.id, keys }]),
+          everywhere: wide,
+        })
+        return answer === 'yes' && mayChangePerson(standing, has) && (wide || has.length === 0)
+      }
+      // Removed, or for a phone they still have, for whoever may end it.
+      const removable = reaches('people.remove')
+      if (removable || (withPhone.has(person.id) && reaches('people.phone')))
         withoutRole.push({
           ...shown,
           organizationRole: null,
           organizationRoles: [],
-          removable: true,
+          removable,
         })
     }
 
@@ -385,19 +406,6 @@ export async function readStaffSettings(
         .map((role) => role.id ?? role.defaultKind ?? ''),
     )
     const seesPeople = sees.has('people.see')
-    const seesEverybody = standing.holdsAllOf([
-      { venueId: null, keys: ['people.see', 'people.phone'] },
-    ])
-    const listedHere = new Set(
-      seesPeople ? [...staff, ...withoutRole].map(({ id }) => id) : ([] as string[]),
-    )
-    const accountHolders = new Map<string, string>()
-    const hiddenAccounts = new Set<string>()
-    for (const { id, userId, displayName } of people) {
-      if (userId === null) continue
-      if (seesEverybody || listedHere.has(id)) accountHolders.set(userId, displayName)
-      else hiddenAccounts.add(userId)
-    }
     const tabletRoles = sees.has('devices.add') ? await rolesForTablet(tx, venue.id, covers) : []
 
     return {
@@ -417,8 +425,6 @@ export async function readStaffSettings(
         owners: [...holders.values()].filter((has) => has.some(({ kind }) => kind === 'owner'))
           .length,
         everywhere: new Set(holders.keys()),
-        accountHolders,
-        hiddenAccounts,
         telegramGroup: groups.includes(venue.id),
         devices: (sees.has('devices.see') ? devices : []).map((device) => ({
           id: device.id,

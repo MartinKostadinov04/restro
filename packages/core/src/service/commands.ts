@@ -61,7 +61,7 @@ import { SHARE_COMMANDS } from './group-payment'
 import { menuChangedALot } from './menu-change'
 import { markNightReportSent } from './night-report-sent'
 import { editOrder, type OrderEditCommand, tidyTableOrder } from './order'
-import { endOutgrownPhonesAfter } from './own-phones'
+import { endOutgrownPhonesAfter, whichPhones } from './own-phones'
 import {
   AlertChangesSchema,
   OrderingChangesSchema,
@@ -138,6 +138,7 @@ import { REFUND_ANSWER_COMMANDS } from './refund-answers'
 import { paymentRefundLine, paymentRefundRouteOn, paymentRefundSent } from './refund-line'
 import { RESERVATION_COMMANDS } from './reservations/commands'
 import { PREPAYMENT_RECEIPT_COMMANDS } from './reservations/prepayment-receipt'
+import { refused } from './results'
 import { sendOrder } from './send'
 import { SENT_ORDER_COMMANDS } from './sent-order'
 import { sentOrderAnswer } from './sent-order-answer'
@@ -297,17 +298,22 @@ function staffOnVenue<T extends string>(
   })
 }
 
+type TeamChange = Pick<
+  CommandDefinition,
+  'venueLock' | 'organizationLock' | 'proves' | 'asks' | 'asksOf'
+>
+
 /**
  * A change to the venue's roles, staff, PINs or shared devices (#72): its own permission of the list, with the
  * password entered within the last 15 minutes (D122 §7). A repeat makes the change again, or finds
  * it made and changes nothing. The organisation is locked with it, so who holds what stands still
- * while `power.ts` compares.
+ * while `power.ts` compares. One that changes what somebody holds is a `holdsChange`.
  */
 function rolesChange<T extends string, F extends z.ZodRawShape>(
   type: T,
   fields: F,
   handle: CommandHandler<z.infer<z.ZodObject<F & { type: z.ZodLiteral<T> }>>>,
-  more: Pick<CommandDefinition, 'venueLock' | 'organizationLock' | 'proves' | 'asks' | 'asksOf'>,
+  more: TeamChange,
 ) {
   return defineCommand({
     schema: z.strictObject({ type: z.literal(type), ...fields }),
@@ -317,15 +323,44 @@ function rolesChange<T extends string, F extends z.ZodRawShape>(
     ...more,
     freshSignIn: true,
     idempotency: 'by_nature',
-    // Asked after every one of them, so that no change of who holds what can forget it.
-    handle: async (stx, command) => {
-      const result = await handle(stx, command)
-      if (result.status === 'refused') return result
-      const ownPhonesEnded = await endOutgrownPhonesAfter(stx)
-      if (ownPhonesEnded === 0) return result
-      return { ...result, details: { ...result.details, ownPhonesEnded } }
-    },
+    handle: (stx, command) => handle(stx, command as Parameters<typeof handle>[1]),
   })
+}
+
+/**
+ * One of those after which somebody who is there already may hold more or less: whoever gets or loses
+ * a role, and whoever has a role that changes. A phone whose giver then holds less than its person
+ * ends with it (#1280). A phone can't be brought back, so the change is refused with which ones they
+ * are, and nothing of it stays, until it comes with the very phones somebody was asked about; any
+ * other set is asked about anew.
+ */
+function holdsChange<T extends string, F extends z.ZodRawShape>(
+  type: T,
+  fields: F,
+  handle: CommandHandler<z.infer<z.ZodObject<F & { type: z.ZodLiteral<T> }>>>,
+  more: TeamChange,
+) {
+  /** The phones whoever asks has agreed to end with it: the `which` of `phones_would_end`. */
+  const endsPhones = z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional()
+  return rolesChange(
+    type,
+    { ...fields, endsPhones },
+    async (stx, command) => {
+      const result = await handle(stx, command as Parameters<typeof handle>[1])
+      if (result.status === 'refused') return result
+      const ended = await endOutgrownPhonesAfter(stx)
+      if (ended.length === 0) return result
+      const which = whichPhones(ended)
+      if ((command as { endsPhones?: string }).endsPhones !== which) {
+        return refused(null, 'phones_would_end', { phones: ended.length, which })
+      }
+      return { ...result, details: { ...result.details, ownPhonesEnded: ended.length } }
+    },
+    more,
+  )
 }
 
 /** The keys a change asks for; one that changes nothing asks for `otherwise`, never for nothing. */
@@ -724,15 +759,15 @@ export const SERVICE_COMMANDS = {
   }),
   // #72: roles. A default role is named by its kind (`staff`, `manager`, `owner`).
   /** Puts a default role back as Restro ships it (#366). */
-  'role.reset': rolesChange('role.reset', { roleId: RoleRefSchema }, resetRole, {
+  'role.reset': holdsChange('role.reset', { roleId: RoleRefSchema }, resetRole, {
     asks: 'roles.edit',
   }),
-  'role.archive': rolesChange('role.archive', { roleId: idSchema('rl') }, archiveRole, {
+  'role.archive': holdsChange('role.archive', { roleId: idSchema('rl') }, archiveRole, {
     asks: 'roles.edit',
   }),
   // #1278: a role in single permissions. A Staff or Manager role is ticked in place (#366), named
   // by its kind when the venue has no row for it yet.
-  'role.save': rolesChange('role.save', ROLE_SAVE_FIELDS, saveRole, { asks: 'roles.edit' }),
+  'role.save': holdsChange('role.save', ROLE_SAVE_FIELDS, saveRole, { asks: 'roles.edit' }),
   'role.duplicate': rolesChange(
     'role.duplicate',
     { fromRoleId: RoleRefSchema, name: RoleNameSchema },
@@ -752,7 +787,7 @@ export const SERVICE_COMMANDS = {
     renameStaff,
     { asks: 'people.edit' },
   ),
-  'staff.assign': rolesChange(
+  'staff.assign': holdsChange(
     'staff.assign',
     { staffMemberId, roleId: RoleRefSchema },
     assignStaff,
@@ -760,11 +795,11 @@ export const SERVICE_COMMANDS = {
   ),
   // #1252: these two and `staff.link_account` also rewrite the alert recipients in
   // `venues.settings`, so they queue on the row.
-  'staff.unassign': rolesChange('staff.unassign', { staffMemberId }, unassignStaff, {
+  'staff.unassign': holdsChange('staff.unassign', { staffMemberId }, unassignStaff, {
     ...LEAVING,
     asks: 'people.remove',
   }),
-  'staff.archive': rolesChange('staff.archive', { staffMemberId }, archiveStaff, {
+  'staff.archive': holdsChange('staff.archive', { staffMemberId }, archiveStaff, {
     ...LEAVING_ALL,
     asks: 'people.remove',
   }),
@@ -782,13 +817,13 @@ export const SERVICE_COMMANDS = {
   ),
   // #1278: one more or one less role for a person, at chosen venues or for the whole organisation.
   // The engine asks for what opens the page, and the handler for the permission at each place.
-  'staff.give_role': rolesChange(
+  'staff.give_role': holdsChange(
     'staff.give_role',
     { staffMemberId, roleId: RoleRefSchema, where: WhereSchema },
     giveRole,
     { asks: 'people.see' },
   ),
-  'staff.end_role': rolesChange(
+  'staff.end_role': holdsChange(
     'staff.end_role',
     { staffMemberId, roleId: idSchema('rl'), where: WhereSchema },
     endRole,

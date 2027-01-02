@@ -182,6 +182,8 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
         'owner.add',
         'owner.first',
         'owner.remove',
+        // The worker's: an account's own alerts on one device.
+        'push.end',
       ])
     })
 

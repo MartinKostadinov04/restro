@@ -2,10 +2,10 @@
 // Postgres, with the browser's push APIs stubbed: headless Chromium has no push service, so no real
 // subscribe and no real buzz. Those are on Martin's hands-on script, on a real phone over HTTPS.
 import { type Browser, type BrowserContext, expect, type Page, test } from '@playwright/test'
-import pg from 'pg'
 
 import { runScriptWith } from './global-setup'
 import { addressOfVenue } from './menu-path'
+import { endpointFor, rowOf, stubPush } from './push-stub'
 import { signInAs } from './sign-in'
 import {
   GUEST_SLUG,
@@ -19,73 +19,12 @@ test.setTimeout(180_000)
 
 const PHONE = { width: 390, height: 844 }
 const TABLET = { width: 1180, height: 820 }
-const P256DH = `B${'q'.repeat(86)}`
-const AUTH = 'a'.repeat(22)
 
 function seed(...args: string[]): string {
   return runScriptWith(
     { STAFF_PIN_PEPPER: TONIGHT_PIN_PEPPER },
     './scripts/seed-tonight-e2e.ts',
     ...args,
-  )
-}
-
-/** The browser's push APIs, stubbed before any page runs. */
-async function stubPush(
-  context: BrowserContext,
-  options: { permission: string; endpoint: string },
-): Promise<void> {
-  await context.addInitScript(
-    ({ permission, endpoint, p256dh, auth }) => {
-      const store = window.sessionStorage
-      const read = (key: string, fallback: string) => store.getItem(key) ?? fallback
-      const held = () => {
-        if (read('push.held', '0') !== '1') return null
-        return {
-          endpoint,
-          options: { applicationServerKey: null },
-          toJSON: () => ({ endpoint, expirationTime: null, keys: { p256dh, auth } }),
-          unsubscribe: async () => {
-            store.setItem('push.held', '0')
-            return true
-          },
-        }
-      }
-      const registration = {
-        pushManager: {
-          getSubscription: async () => held(),
-          subscribe: async () => {
-            store.setItem('push.held', '1')
-            return held()
-          },
-        },
-      }
-      Object.defineProperty(window, 'Notification', {
-        configurable: true,
-        value: {
-          get permission() {
-            return read('push.permission', permission)
-          },
-          requestPermission: async () => {
-            store.setItem('push.permission', 'granted')
-            return 'granted'
-          },
-        },
-      })
-      Object.defineProperty(window, 'PushManager', { configurable: true, value: class {} })
-      Object.defineProperty(navigator, 'serviceWorker', {
-        configurable: true,
-        value: {
-          register: async (url: string, opts: { scope: string }) => {
-            store.setItem('push.registered', `${url} ${opts.scope}`)
-            return registration
-          },
-          getRegistration: async () => registration,
-          ready: Promise.resolve(registration),
-        },
-      })
-    },
-    { ...options, p256dh: P256DH, auth: AUTH },
   )
 }
 
@@ -116,25 +55,9 @@ async function person(
   return { context, page }
 }
 
-async function rowOf(endpoint: string) {
-  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL_OWNER, max: 1 })
-  try {
-    const { rows } = await pool.query<{ email: string; revoked_at: Date | null }>(
-      `select u.email, s.revoked_at from restro.push_subscriptions s
-         join restro.auth_user u on u.id = s.user_id where s.endpoint = $1`,
-      [endpoint],
-    )
-    return rows
-  } finally {
-    await pool.end()
-  }
-}
-
 const control = (page: Page) => page.getByTestId('push-control')
 const inState = (page: Page, state: string) =>
   expect(control(page)).toHaveAttribute('data-state', state)
-const endpointFor = (name: string) =>
-  `https://fcm.googleapis.com/fcm/send/${name}-${Date.now()}-${'x'.repeat(30)}`
 
 async function isTappable(page: Page, name: string) {
   const box = await page.getByRole('button', { name }).boundingBox()

@@ -44,7 +44,7 @@ interface AppSidebarProps {
   staffOnly: boolean
   /** The organisation's Settings open for this person (D157); "Settings" lists them only then. */
   organizationSettings: boolean
-  user: { name: string; email: string }
+  user: { name: string; email: string | null }
 }
 
 export function AppSidebar({

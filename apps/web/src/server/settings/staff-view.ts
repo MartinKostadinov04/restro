@@ -10,17 +10,10 @@ import {
   type TabletRoleView,
   type TeamKey,
 } from '@restro/core/service'
-import { authMember, authUser } from '@restro/db'
-import { eq } from 'drizzle-orm'
 
-import { getAuthDb, getPool } from '../db'
+import { getPool } from '../db'
 import { signedInActor } from '../staff/acting'
-import {
-  isDeviceAccountEmail,
-  type PendingDevice,
-  pairedDeviceIdsOf,
-  pendingDevicesOf,
-} from '../staff/device-pairing'
+import { type PendingDevice, pairedDeviceIdsOf, pendingDevicesOf } from '../staff/device-pairing'
 
 /** One role of this venue: what a person's row calls it, and what a new person may be given. */
 export interface StaffRoleView {
@@ -37,8 +30,10 @@ export interface StaffRoleView {
 export interface StaffLeavingView {
   readonly id: string
   readonly name: string
-  /** They have their own sign-in. */
+  /** They have their own sign-in: an account of theirs, or a phone. */
   readonly hasAccount: boolean
+  /** It is an account of theirs, with an email. */
+  readonly ownAccount: boolean
   /** A venue they have or had a role at has a Telegram group, which Restro takes nobody out of. */
   readonly telegramGroup: boolean
 }
@@ -64,15 +59,6 @@ export interface StaffPersonView extends StaffLeavingView {
   readonly manageable: boolean
 }
 
-/** An account of the organisation a person can be linked to. */
-export interface StaffAccountView {
-  readonly userId: string
-  readonly name: string
-  readonly email: string
-  /** The person it is linked to already, or null. */
-  readonly linkedTo: string | null
-}
-
 /** A shared device of the venue. */
 export interface StaffDeviceView {
   readonly id: string
@@ -89,13 +75,14 @@ export interface StaffDeviceView {
 export interface StaffView {
   readonly venueId: string
   readonly venueName: string
+  /** The venue's: every time and date in the section is its own clock's. */
+  readonly timeZone: string
   readonly roles: readonly StaffRoleView[]
   readonly people: readonly StaffPersonView[]
   /** People with no role at any venue, to give one here or remove for good. */
   readonly withoutRole: readonly StaffWithoutRoleView[]
   /** This venue has a Telegram group linked for its alerts. */
   readonly telegramGroup: boolean
-  readonly accounts: readonly StaffAccountView[]
   readonly devices: readonly StaffDeviceView[]
   /** Codes made for a tablet and not used yet (#311): never the code itself. */
   readonly pendingDevices: readonly PendingDevice[]
@@ -116,42 +103,11 @@ export interface StaffView {
   readonly email: string
 }
 
-/** An account of the organisation as read. */
-interface AccountRow {
-  readonly userId: string
-  readonly name: string
-  readonly email: string
-}
-
-/**
- * The people's accounts among the organisation's, by name: a paired tablet's own account (#311) is
- * a device's, never a person's, so it is in no list of people, no count and no picker.
- */
-export function peopleAccounts(rows: readonly AccountRow[]): AccountRow[] {
-  return rows
-    .filter((row) => !isDeviceAccountEmail(row.email))
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-}
-
-/** The people's accounts of the organisation, by name. */
-async function organizationAccounts(tenantId: string): Promise<AccountRow[]> {
-  const rows = await getAuthDb()
-    .select({
-      userId: authUser.id,
-      name: authUser.name,
-      email: authUser.email,
-    })
-    .from(authMember)
-    .innerJoin(authUser, eq(authUser.id, authMember.userId))
-    .where(eq(authMember.organizationId, tenantId))
-  return peopleAccounts(rows)
-}
-
 /** The section's view from the service read side. */
-export async function buildStaffView(input: {
-  readonly tenantId: string
+export function buildStaffView(input: {
   readonly venueId: string
   readonly venueName: string
+  readonly timeZone: string
   readonly settings: StaffSettings
   readonly operator: boolean
   readonly email: string
@@ -159,9 +115,8 @@ export async function buildStaffView(input: {
   readonly mayMovePinFall: boolean
   readonly pendingDevices?: readonly PendingDevice[]
   readonly pairedDeviceIds?: ReadonlySet<string>
-}): Promise<StaffView> {
+}): StaffView {
   const { settings } = input
-  const accounts = await organizationAccounts(input.tenantId)
   const count = new Map<string, number>()
   for (const person of settings.staff) {
     for (const id of person.roleIds) count.set(id, (count.get(id) ?? 0) + 1)
@@ -185,6 +140,7 @@ export async function buildStaffView(input: {
     id: person.id,
     name: person.displayName,
     hasAccount: person.hasAccount,
+    ownAccount: person.ownAccount,
     telegramGroup: person.telegramGroup,
   })
   const people = settings.staff.map((person): StaffPersonView => {
@@ -201,6 +157,7 @@ export async function buildStaffView(input: {
   return {
     venueId: input.venueId,
     venueName: input.venueName,
+    timeZone: input.timeZone,
     roles,
     people,
     withoutRole: settings.withoutRole.map((person) => ({
@@ -210,16 +167,6 @@ export async function buildStaffView(input: {
       removable: person.removable,
     })),
     telegramGroup: settings.telegramGroup,
-    // Names and addresses of the accounts are for whoever may add a person's phone.
-    accounts:
-      settings.may.includes('people.phone') && settings.may.includes('people.see')
-        ? accounts
-            .filter((account) => !settings.hiddenAccounts.has(account.userId))
-            .map((account) => ({
-              ...account,
-              linkedTo: settings.accountHolders.get(account.userId) ?? null,
-            }))
-        : [],
     devices: settings.devices.map((device) => ({
       id: device.id,
       name: device.name,
@@ -243,6 +190,7 @@ export async function loadStaffView(input: {
   readonly tenantId: string
   readonly venueId: string
   readonly venueName: string
+  readonly timeZone: string
   readonly userId: string
   readonly sessionId: string
   readonly email: string
@@ -262,9 +210,9 @@ export async function loadStaffView(input: {
     pairedDeviceIdsOf(input.tenantId, input.venueId),
   ])
   return buildStaffView({
-    tenantId: input.tenantId,
     venueId: input.venueId,
     venueName: input.venueName,
+    timeZone: input.timeZone,
     settings: read.settings,
     operator,
     pinFall,

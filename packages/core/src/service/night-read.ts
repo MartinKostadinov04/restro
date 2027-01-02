@@ -859,6 +859,18 @@ const detailText = (details: Record<string, unknown>, key: string): string | nul
 }
 
 /**
+ * Who an entry about a person's own phone is by, where the phone wrote it before anybody was signed
+ * in on it (#1280): the person whose phone it is now, or Restro, which ended a code after too many
+ * wrong tries. Null for every other entry: its actor says it.
+ */
+function whoOfPhone(row: LogRow, subjectName: ReadonlyMap<string, string>): Who | null {
+  if (row.kind !== 'staff.changed' || row.actor !== 'guest') return null
+  if (row.toState !== 'own_phone_added') return RESTRO
+  const name = subjectName.get(detailText(row.details, 'staffMemberId') ?? '')
+  return name === undefined ? RESTRO : { kind: 'person', name }
+}
+
+/**
  * The amounts payments had before Restro stopped them with some cards charged (#1290), which left the
  * payment only what was charged, and the entry that says so: every entry before it was about these.
  */
@@ -1153,7 +1165,7 @@ async function logLinesOf(
           ? shownPaymentStep(row.toState, row.details, moved.has(row.paymentId ?? ''))
           : row.toState,
       reason: row.reason,
-      who: names.get(row.actor) ?? RESTRO,
+      who: whoOfPhone(row, subjectName) ?? names.get(row.actor) ?? RESTRO,
       via: row.via,
       scope: !isPause
         ? null

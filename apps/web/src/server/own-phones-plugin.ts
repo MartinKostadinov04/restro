@@ -7,6 +7,10 @@
 //   POST /passkey/options  what the phone needs to use a passkey it has: to sign in, or for somebody
 //                          signed in already to show it is still them
 //   POST /passkey/verify   what the phone answered: a new sign-in
+//   POST /alerts/mine      whether the alerts this browser gets are those of whoever is signed in
+//
+// Whoever's sign-in ends here, by signing out or by somebody else's taking its place, gets no more
+// alerts on this browser (`alerts-here.ts`).
 //
 // **The code is the proof, not the sign-in.** Whoever types a live code sets up a phone for the person
 // it was made for, whoever was signed in on that browser. Core decides everything about the code, and
@@ -57,6 +61,7 @@ import { clientAddressFrom, type PasskeySite, passkeySite } from './env'
 import { clientNetwork } from './guard/bad-codes'
 import { authModelId } from './ids'
 import { logError, logWarn } from './log'
+import { type AlertsOwner, alertsAreTheirs, endAlertsHere } from './staff/alerts-here'
 import type { CodePlace } from './staff/code-pointers'
 import { accountOf } from './staff/leaving'
 import {
@@ -99,7 +104,11 @@ const PATHS = {
   save: '/phone/save',
   options: '/passkey/options',
   verify: '/passkey/verify',
+  alerts: '/alerts/mine',
 } as const
+
+/** Where this browser's alerts are sent, if somebody switched them on here. */
+const Alerts = z.string().min(1).max(2048)
 
 /** What a question was asked for. Kept on its row, never sent to the browser. */
 const Question = z.discriminatedUnion('for', [
@@ -172,13 +181,14 @@ function ownScriptOnly(ctx: Ctx): void {
   }
 }
 
-/** Who is signed in on this browser, if their sign-in still counts, and whether it is a tablet. */
-async function signedInHere(ctx: Ctx): Promise<{
-  readonly userId: string
+interface SignedInHere extends AlertsOwner {
   readonly sessionId: string
   readonly token: string
   readonly tablet: boolean
-} | null> {
+}
+
+/** Who is signed in on this browser, if their sign-in still counts, and whether it is a tablet. */
+async function signedInHere(ctx: Ctx): Promise<SignedInHere | null> {
   const found = await getSessionFromCtx(ctx)
   if (!found) return null
   const { user, session } = found
@@ -192,6 +202,7 @@ async function signedInHere(ctx: Ctx): Promise<{
     userId: user.id,
     sessionId: session.id,
     token: session.token,
+    organizations: [...organizations],
     tablet:
       isDeviceAccountEmail(user.email) || (await everSharedDevice([...organizations], session.id)),
   }
@@ -348,11 +359,15 @@ async function provenUse(
   return counted.length === 1 ? { passkeyId: key.id, userId: key.userId } : null
 }
 
-/** Signs the person in with their passkey, and ends whatever sign-in this browser had before. */
+/**
+ * Signs the person in with their passkey, and ends whatever sign-in this browser had before, with its
+ * alerts if it was somebody else's.
+ */
 async function signIn(
   ctx: Ctx,
   key: { readonly passkeyId: string; readonly userId: string },
-  before: { readonly token: string } | null,
+  before: SignedInHere | null,
+  alerts: string | undefined,
 ): Promise<void> {
   const { internalAdapter } = ctx.context
   const user = await internalAdapter.findUserById(key.userId)
@@ -364,7 +379,9 @@ async function signIn(
     true,
   )
   await setSessionCookie(ctx, { session, user }, false)
-  if (before !== null) await internalAdapter.deleteSession(before.token)
+  if (before === null) return
+  await internalAdapter.deleteSession(before.token)
+  if (alerts !== undefined && before.userId !== user.id) await endAlertsHere(before, alerts)
 }
 
 export function ownPhones() {
@@ -445,7 +462,7 @@ export function ownPhones() {
       ),
       savePhone: createAuthEndpoint(
         PATHS.save,
-        { ...jsonOnly, body: z.object({ passkey: Made }) },
+        { ...jsonOnly, body: z.object({ passkey: Made, alerts: Alerts.optional() }) },
         async (ctx) => {
           ownScriptOnly(ctx)
           const no = (error: PhoneError) => ctx.json({ ok: false as const, error })
@@ -491,7 +508,7 @@ export function ownPhones() {
           }
           // The phone is saved: from here on the person can sign in with it, whatever fails.
           try {
-            await signIn(ctx, saved, before)
+            await signIn(ctx, saved, before, ctx.body.alerts)
             return ctx.json({ ok: true as const, signedIn: true })
           } catch (error) {
             logError('phone_first_sign_in_failed', error)
@@ -535,7 +552,7 @@ export function ownPhones() {
       ),
       verifyPasskey: createAuthEndpoint(
         PATHS.verify,
-        { ...jsonOnly, body: z.object({ passkey: Used }) },
+        { ...jsonOnly, body: z.object({ passkey: Used, alerts: Alerts.optional() }) },
         async (ctx) => {
           ownScriptOnly(ctx)
           const no = (error: PhoneError) => ctx.json({ ok: false as const, error })
@@ -551,7 +568,7 @@ export function ownPhones() {
             }
             const key = await provenUse(ctx.body.passkey, question, site)
             if (key === null) return no('phone_gone')
-            await signIn(ctx, key, here)
+            await signIn(ctx, key, here, ctx.body.alerts)
             return ctx.json({ ok: true as const })
           } catch (error) {
             logError('passkey_sign_in_failed', error)
@@ -559,9 +576,28 @@ export function ownPhones() {
           }
         },
       ),
+      alertsMine: createAuthEndpoint(
+        PATHS.alerts,
+        { ...jsonOnly, body: z.object({ alerts: Alerts }) },
+        async (ctx) => {
+          ownScriptOnly(ctx)
+          const here = await signedInHere(ctx)
+          return ctx.json({ mine: here !== null && (await alertsAreTheirs(here, ctx.body.alerts)) })
+        },
+      ),
     },
     hooks: {
       before: [
+        {
+          // Signing out ends this browser's alerts on our side too: the browser may fail to. Before the
+          // session goes, because afterwards nobody knows whose they were.
+          matcher: (ctx) => ctx.path === '/sign-out',
+          handler: createAuthMiddleware(async (ctx) => {
+            const alerts = Alerts.safeParse(ctx.body?.alerts)
+            const here = alerts.success ? await signedInHere(ctx) : null
+            if (here !== null && alerts.success) await endAlertsHere(here, alerts.data)
+          }),
+        },
         {
           // Better Auth's own answer about a session asks nothing about its passkey, so a sign-in whose
           // passkey has ended is deleted first and the answer is nobody. Over HTTP only: server code
@@ -592,7 +628,8 @@ export function ownPhones() {
         max: 10,
       },
       {
-        pathMatcher: (path: string) => path === PATHS.options || path === PATHS.verify,
+        pathMatcher: (path: string) =>
+          path === PATHS.options || path === PATHS.verify || path === PATHS.alerts,
         window: 60,
         max: 300,
       },

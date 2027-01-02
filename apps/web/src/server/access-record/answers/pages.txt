@@ -77,6 +77,9 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner, DJ, staff, marked | sent to /
 ordering off | staff without reservations.tonight | sent to /
 
+## /phone
+everybody | ok
+
 ## /settings
 own sign-in | owner, admin, venue owner, manager, staff and log, reservations only, reservations.manage only, manager elsewhere, Restro's team, Restro's team as member, another organisation | sent to /settings/general
 own sign-in | member, empty role | not found

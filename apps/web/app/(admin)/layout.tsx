@@ -8,6 +8,7 @@ import { DrawnOrganization } from '@/components/admin/drawn-organization'
 import { TeamBar } from '@/components/admin/team-bar'
 import { VenueBottomBar } from '@/components/admin/venue-bottom-bar'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
+import { shownEmail } from '@/lib/shown-email'
 import { reservationsOfferedAt } from '@/server/reservations/load'
 import { requireTenant } from '@/server/session'
 import { organizationKeysShown } from '@/server/settings/rights'
@@ -110,7 +111,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
             canCreateVenue={(await organizationKeysShown(['venues.create'])).length > 0}
             staffOnly={staffOnly}
             organizationSettings={organizationSettings}
-            user={{ name: user.name, email: user.email }}
+            user={{ name: user.name, email: shownEmail(user.email) }}
           />
           <SidebarInset className="min-w-0">
             {restroTeam ? <TeamBar organization={organization.name} /> : null}

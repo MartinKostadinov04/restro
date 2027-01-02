@@ -23,8 +23,8 @@ vi.mock('next-intl/server', async () => (await import('./attack-session')).intlM
 vi.mock('@/server/jobs', async () => (await import('./attack-session')).jobsModule)
 vi.mock('@/server/log', async () => (await import('./attack-session')).logModule)
 
-/** Just under how many actions there are (241), so that a way of finding them that loses some is seen. */
-const FLOOR = 235
+/** Just under how many actions there are (253), so that a way of finding them that loses some is seen. */
+const FLOOR = 245
 
 /** Every action of every 'use server' file, declared or wrapped, with the path to import it from. */
 const everyAction = (): readonly [string, string][] =>

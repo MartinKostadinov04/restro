@@ -35,6 +35,8 @@ export type OrganizationSender =
 export interface OrganizationCommandDefinition<Schema extends z.ZodType = z.ZodType> {
   readonly schema: Schema
   readonly sender: OrganizationSender
+  /** Whether somebody may hold more or less after it: only then are phones ended that outgrew who gave them. */
+  readonly holds: 'changed' | 'same'
   readonly handle: (otx: OrganizationTx, command: z.output<Schema>) => Promise<ServiceResult>
 }
 

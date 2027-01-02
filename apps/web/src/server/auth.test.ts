@@ -188,6 +188,7 @@ describe.skipIf(!hasDatabase)('organisation = tenant (Better Auth over the app r
       'POST /phone/save', // and the passkey the phone made
       'POST /passkey/options', // signing in with that phone
       'POST /passkey/verify',
+      'POST /alerts/mine', // whose alerts this browser gets, asked once somebody signed in
     ]
     type Endpoint = {
       path?: string

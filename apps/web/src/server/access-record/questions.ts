@@ -236,6 +236,7 @@ const PHONE_BODIES: Readonly<Record<string, object>> = {
       response: { clientDataJSON: 'AA', authenticatorData: 'AA', signature: 'AA' },
     },
   },
+  '/alerts/mine': { alerts: 'https://push.example.test/nobody' },
 }
 
 /** Better Auth's own address: each of its endpoints, open or closed. */

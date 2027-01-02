@@ -11,8 +11,10 @@ import {
   DEFAULT_ROLE_KINDS,
   MAX_REVEALED_PINS,
   type PersonPermissions,
+  type PhoneCodeState,
   PIN_FALL_ACTIONS,
   readPersonPermissions,
+  readPhoneCodeState,
   readTeamRoles,
   TabletRoleSchema,
   TICKABLE_PERMISSIONS,
@@ -34,6 +36,13 @@ import {
   signOutDeviceAccount,
 } from '../staff/device-pairing'
 import { settleMemberships, signOutStoppedDevices } from '../staff/leaving'
+import {
+  cancelPhoneCode,
+  dropEndedSignIns,
+  endOwnPhone,
+  type IssuedPhoneCode,
+  issuePhoneCode,
+} from '../staff/own-phones'
 import { staffServiceOptions } from '../staff/service'
 import {
   inSettingsScope,
@@ -52,24 +61,25 @@ const deviceId = idSchema('dv')
 const roleRef = z.union([roleId, z.enum(DEFAULT_ROLE_KINDS)])
 const name = z.string().trim().min(1).max(60)
 
+/** The phones the person agreed to end with a change: the `which` they were asked about (`phones_would_end`). */
+const endsPhones = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/)
+  .optional()
+
 const OnPerson = z.strictObject({ venueId, staffMemberId })
+const LeavingPerson = z.strictObject({ venueId, staffMemberId, endsPhones })
+const OnPhone = z.strictObject({ venueId, phoneId: idSchema('pn') })
+const OnPhoneCode = z.strictObject({ venueId, codeId: idSchema('pc') })
 const AddPerson = z.strictObject({ venueId, displayName: name, roleId: roleRef })
 const RenamePerson = z.strictObject({ venueId, staffMemberId, displayName: name })
 /** Where a role is given or ended: every venue of the organisation, or these. */
 const where = z.union([z.literal('organization'), z.array(venueId).min(1).max(200)])
-const GiveRole = z.strictObject({ venueId, staffMemberId, roleId: roleRef, where })
-const EndRole = z.strictObject({ venueId, staffMemberId, roleId, where })
+const GiveRole = z.strictObject({ venueId, staffMemberId, roleId: roleRef, where, endsPhones })
+const EndRole = z.strictObject({ venueId, staffMemberId, roleId, where, endsPhones })
 const NewPins = z.strictObject({
   venueId,
   staffMemberIds: z.array(staffMemberId).min(1).max(MAX_REVEALED_PINS),
-})
-const LinkAccount = z.strictObject({
-  venueId,
-  staffMemberId,
-  userId: z
-    .string()
-    .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
-    .nullable(),
 })
 const DuplicateRole = z.strictObject({
   venueId,
@@ -86,8 +96,9 @@ const SaveRole = z.strictObject({
   add: tick,
   remove: tick,
   exactly: z.literal(true).optional(),
+  endsPhones,
 })
-const ResetRole = z.strictObject({ venueId, roleId: roleRef })
+const ResetRole = z.strictObject({ venueId, roleId: roleRef, endsPhones })
 const OnRole = z.strictObject({ venueId, roleId })
 /** One line of "Where the PIN falls" (D141, #324): one action, moved one way or the other. */
 const PinFall = z.strictObject({
@@ -165,6 +176,7 @@ async function change(
     })
     if (result.ok) {
       await options.after?.(scope)
+      if (result.details.ownPhonesEnded !== undefined) await dropEndedSignIns()
       revalidateVenueScreens(scope.venueId)
     }
     return result
@@ -320,6 +332,7 @@ export const giveRoleAction = action(
         { service: staffServiceOptions() },
       )
       if (!given.ok) return given
+      if (given.details.ownPhonesEnded !== undefined) await dropEndedSignIns()
       revalidateVenueScreens(scope.venueId)
       if (given.details.newPin !== true) return given
       const pin = await revealPin(scope, input.staffMemberId)
@@ -421,17 +434,19 @@ export const newPinsAction = action(
 export const removeFromVenueAction = action(
   {
     permission: 'people.remove',
-    input: OnPerson,
+    input: LeavingPerson,
     venue: (input) => input.venueId,
     refused: refusedSettings,
     event: 'owner_settings_action_failed',
   },
-  async ({ input }): Promise<SettingsResult> =>
-    change(
-      input,
-      { type: 'staff.unassign', staffMemberId: input.staffMemberId },
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, ...rest } = input
+    return change(
+      { venueId: venue },
+      { type: 'staff.unassign', ...rest },
       { after: (scope) => signOutStoppedDevices(scope.tenantId) },
-    ),
+    )
+  },
 )
 
 /**
@@ -442,28 +457,7 @@ export const removeFromVenueAction = action(
 export const removeForGoodAction = action(
   {
     permission: 'people.remove',
-    input: OnPerson,
-    venue: (input) => input.venueId,
-    refused: refusedSettings,
-    event: 'owner_settings_action_failed',
-  },
-  async ({ input }): Promise<SettingsResult> =>
-    change(
-      input,
-      { type: 'staff.archive', staffMemberId: input.staffMemberId },
-      { after: (scope) => settleMemberships(scope.tenantId) },
-    ),
-)
-
-/**
- * Links a person to an account of the organisation (their own phone), or unlinks. The account they
- * had until then ends here as if its person had left (#1252), and is signed out; `signIn` in the
- * answer says so. An account linked again is a member again.
- */
-export const linkAccountAction = action(
-  {
-    permission: 'people.phone',
-    input: LinkAccount,
+    input: LeavingPerson,
     venue: (input) => input.venueId,
     refused: refusedSettings,
     event: 'owner_settings_action_failed',
@@ -472,10 +466,114 @@ export const linkAccountAction = action(
     const { venueId: venue, ...rest } = input
     return change(
       { venueId: venue },
-      { type: 'staff.link_account', ...rest },
+      { type: 'staff.archive', ...rest },
       { after: (scope) => settleMemberships(scope.tenantId) },
     )
   },
+)
+
+/**
+ * Takes a person's own account from them. It ends here as if its person had left (#1252) and is
+ * signed out; `signIn` in the answer says so. No screen gives it back: from then on they sign in with
+ * a phone, by a code (#1280).
+ */
+export const unlinkAccountAction = action(
+  {
+    permission: 'people.phone',
+    input: OnPerson,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> =>
+    change(
+      input,
+      { type: 'staff.link_account', staffMemberId: input.staffMemberId, userId: null },
+      { after: (scope) => settleMemberships(scope.tenantId) },
+    ),
+)
+
+/**
+ * "Add a phone" (#1280): a one-time code for one person's own phone, shown once, valid ten minutes,
+ * in place of one they may still have. Nothing here stores or logs the code.
+ */
+export const addPhoneAction = action(
+  {
+    permission: 'people.phone',
+    input: OnPerson,
+    venue: (input) => input.venueId,
+    refused: refusedSettings as (why: readonly Refusal[]) => IssuedPhoneCode & SettingsResult,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<IssuedPhoneCode> => {
+    let issued: IssuedPhoneCode = { ok: false, error: 'failed' }
+    const result = await inSettingsScope(input.venueId, async (scope): Promise<SettingsResult> => {
+      issued = await issuePhoneCode(scope, input.staffMemberId)
+      return issued.ok ? { ok: true, details: {} } : { ok: false, error: issued.error }
+    })
+    return result.ok ? issued : { ok: false, error: result.error }
+  },
+)
+
+/** Takes back a phone's code nobody has used yet. */
+export const cancelPhoneCodeAction = action(
+  {
+    permission: 'people.phone',
+    input: OnPhoneCode,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> =>
+    inSettingsScope(input.venueId, (scope) => cancelPhoneCode(scope, input.codeId)),
+)
+
+/** What became of a phone's code, for the dialog that waits for the phone. */
+export type PhoneCodeRead =
+  | { readonly ok: true; readonly details: ResultDetails; readonly state: PhoneCodeState }
+  | { readonly ok: false; readonly error: string }
+
+export const readPhoneCodeAction = action(
+  {
+    // The read itself asks `people.phone`. Asked here it would want a fresh sign-in too, and the
+    // dialog would hear nothing more once that grew old, with the code still good.
+    permission: 'people.see',
+    input: OnPhoneCode,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<PhoneCodeRead> => {
+    const result = await inSettingsScope(input.venueId, async (scope) => {
+      const read = await readPhoneCodeState(scope.pool, {
+        tenantId: scope.tenantId,
+        venueId: scope.venueId,
+        actor: await signedInActor(scope),
+        codeId: input.codeId,
+      })
+      return read.ok
+        ? { ok: true, details: {}, state: read.state }
+        : ({ ok: false, error: read.code } as const)
+    })
+    return result as PhoneCodeRead
+  },
+)
+
+/** Ends one of a person's phones, with what was set up from it. */
+export const endPhoneAction = action(
+  {
+    permission: 'people.phone',
+    input: OnPhone,
+    venue: (input) => input.venueId,
+    refused: refusedSettings,
+    event: 'owner_settings_action_failed',
+  },
+  async ({ input }): Promise<SettingsResult> =>
+    inSettingsScope(input.venueId, async (scope) => {
+      const result = await endOwnPhone(scope, input.phoneId)
+      if (result.ok) revalidateVenueScreens(scope.venueId)
+      return result
+    }),
 )
 
 /** Copies a role: the organisation's when the viewer may change those, else this venue's. */
@@ -557,8 +655,10 @@ export const resetRoleAction = action(
     refused: refusedSettings,
     event: 'owner_settings_action_failed',
   },
-  async ({ input }): Promise<SettingsResult> =>
-    change({ venueId: input.venueId }, { type: 'role.reset', roleId: input.roleId }),
+  async ({ input }): Promise<SettingsResult> => {
+    const { venueId: venue, ...rest } = input
+    return change({ venueId: venue }, { type: 'role.reset', ...rest })
+  },
 )
 
 /**
