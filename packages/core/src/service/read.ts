@@ -83,7 +83,8 @@ import {
   type LineRefundState,
   parseStoredBills,
 } from './bill'
-import { type CheckFailedCase, checkFailedCase, paymentsWithChargedCard } from './check-failed'
+import { paymentsWithChargedCard } from './charged-cards'
+import { type CheckFailedCase, checkFailedCase } from './check-failed'
 import type { ServiceActor } from './context'
 import { groupPaysAcross } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
@@ -1604,8 +1605,8 @@ export async function readTonight(
             )
             .orderBy(logEntries.at)
 
-    // The payments stopped before their close, for who reads that alert: whether a card was charged,
-    // and whether the provider said so only later.
+    // The payments stopped before their close, for who reads that alert: whether a card was charged
+    // and where guests pay now, and whether the provider said so only later.
     const checkFailedNeeds = alertPermission(PAYMENT_CHECK_FAILED_KIND, 'venue')
     const seesCheckFailed = checkFailedNeeds === null || may(checkFailedNeeds)
     const stoppedIds = openAlerts.flatMap((alert) =>
@@ -1897,7 +1898,7 @@ export async function readTonight(
             ...alert,
             checkFailed: checkFailedCase(
               alert.details,
-              withChargedCard.has(alert.subjectId),
+              withChargedCard.get(alert.subjectId),
               lateProviderKind !== undefined,
             ),
             ...(lateProviderKind === undefined ? {} : { lateProviderKind }),

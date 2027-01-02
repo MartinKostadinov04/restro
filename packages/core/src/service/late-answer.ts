@@ -13,7 +13,7 @@ import {
   type ReadTx,
 } from '@restro/db'
 import { and, type Column, eq, exists, gt, inArray, isNull, type SQL, sql } from 'drizzle-orm'
-
+import { closeAlertRows, openAlertsOf } from './alert-rows'
 import { PAYMENT_CHECK_FAILED_KIND } from './alert-rules'
 import { billClosedUntaken, captureAnswers, isFinalPaymentState } from './capture-state'
 import type { ServiceTx } from './definition'
@@ -144,14 +144,18 @@ export async function logLateStep(stx: ServiceTx, id: string, step: StepOutcome)
  * is answered and none was charged. One card's payment whose bill was closed first
  * (`billClosedUntaken`) still waits for its money: that charge is no late answer, and
  * `payment.captured` records it. A charge staff were told would not come is told them too
- * (`tellLateCharge`).
+ * (`tellLateCharge`). `givenBack`: the provider has refunded the whole charge (`refundsCoverCharge`),
+ * so nobody is told, and an alert that says so is closed (`endLateCharge`).
  */
 export async function logLateAnswer(
   stx: ServiceTx,
   id: string,
   holdId: string | null,
   answer: 'charged' | 'not_charged',
+  givenBack = false,
 ): Promise<void> {
+  // An alert is locked before its payment, as Done does it (`alertDone`).
+  if (givenBack) await lockStoppedAlerts(stx, id)
   // Locked, so two readings at once write one entry.
   const [payment] = await stx.tx
     .select()
@@ -176,10 +180,22 @@ export async function logLateAnswer(
       ? entry.answer === 'charged' && entry.holdId === holdId
       : entry.answer !== null,
   )
-  if (already) return
+  if (!already) await writeLateAnswer(stx, payment, holdId, answer)
+  if (answer !== 'charged') return
+  if (givenBack) await endLateCharge(stx, payment)
+  else if (!already) await tellLateCharge(stx, payment)
+}
+
+/** The Log's entry of a late answer. */
+async function writeLateAnswer(
+  stx: ServiceTx,
+  payment: typeof payments.$inferSelect,
+  holdId: string | null,
+  answer: 'charged' | 'not_charged',
+): Promise<void> {
   await stx.log({
     kind: LATE_ANSWER_KIND,
-    paymentId: id,
+    paymentId: payment.id,
     ...(payment.tableId === null ? {} : { tableId: payment.tableId }),
     ...(payment.sittingId === null ? {} : { sittingId: payment.sittingId }),
     ...(payment.reservationId === null ? {} : { reservationId: payment.reservationId }),
@@ -190,7 +206,33 @@ export async function logLateAnswer(
       ...(answer === 'charged' && holdId !== null ? { [LATE_HOLD_DETAIL]: holdId } : {}),
     },
   })
-  if (answer === 'charged') await tellLateCharge(stx, payment)
+}
+
+/** Locks the open alerts `endLateCharge` may close. */
+async function lockStoppedAlerts(stx: ServiceTx, paymentId: string): Promise<void> {
+  await stx.tx
+    .select({ id: alerts.id })
+    .from(alerts)
+    .where(
+      and(
+        eq(alerts.venueId, stx.venueId),
+        eq(alerts.kind, PAYMENT_CHECK_FAILED_KIND),
+        eq(alerts.subjectId, paymentId),
+        isNull(alerts.doneAt),
+      ),
+    )
+    .orderBy(alerts.id)
+    .for('update')
+}
+
+/**
+ * The provider gave the whole late charge back, so nobody has to follow it up: Restro closes the open
+ * alert that says so (#1529). No permission is asked, as no person does it. A refund that fails
+ * afterwards raises nothing: the charge is in the Log already.
+ */
+async function endLateCharge(stx: ServiceTx, payment: typeof payments.$inferSelect): Promise<void> {
+  if (!(await chargedAfterNotCharged(stx.tx, stx.venueId, [payment.id])).has(payment.id)) return
+  await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_CHECK_FAILED_KIND))
 }
 
 /**

@@ -29,6 +29,7 @@ import {
   alertMessage,
   alertPermission,
   applyService,
+  type ChargedCard,
   CLEARED_AT_DAY_CLOSE,
   CONNECTIONS_PAUSED_TOGETHER_KIND,
   chargedAfterNotCharged,
@@ -431,8 +432,8 @@ async function deliverForVenue(
 interface Words {
   readonly source: string
   readonly tableLabels: ReadonlyMap<string, string>
-  /** The payments stopped before their close that had a card charged (#1516). */
-  readonly withChargedCard: ReadonlySet<string>
+  /** The payments stopped before their close that had a card charged, each with its account now (#1516, #1529). */
+  readonly withChargedCard: ReadonlyMap<string, ChargedCard>
   /** Those whose provider said later that the card was charged, with its kind (#1529). */
   readonly chargedLate: ReadonlyMap<string, string>
 }
@@ -549,7 +550,7 @@ function messageOf(input: StepInput, alert: LoadedAlert): AlertMessage {
     {
       kind: alert.planned.kind,
       details: alert.details,
-      cardCharged: words.withChargedCard.has(alert.subjectId),
+      cardCharged: words.withChargedCard.get(alert.subjectId),
       chargedLate: lateProvider !== undefined,
     },
     context,

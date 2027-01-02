@@ -183,6 +183,17 @@ export function refundTotalMinor(refunds: readonly ObservedRefund[]): number {
     .reduce((total, refund) => addMinor(total, refund.amountMinor), 0)
 }
 
+/**
+ * Whether the provider gave a whole charge back: its refunds that count (`refundTotalMinor`) come to
+ * all of it. Refunds that were not read (null) say nothing.
+ */
+export function refundsCoverCharge(
+  refunds: readonly ObservedRefund[] | null,
+  capturedMinor: number,
+): boolean {
+  return refunds !== null && refundTotalMinor(refunds) >= capturedMinor
+}
+
 /** `a - b`, stopping at nothing: a total from before the ids may be less than its rows. */
 function lessMinor(a: number, b: number): number {
   return b > a ? 0 : subtractMinor(a, b)

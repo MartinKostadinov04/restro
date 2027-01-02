@@ -3,15 +3,17 @@
 // card turns out to be charged. The payments' own roads to the alert are in the worker's tests.
 // Skipped without a database.
 import { createHash, randomUUID } from 'node:crypto'
+import type { ReadTx } from '@restro/db'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
+import { startedBehind } from '../testing/lock-waits'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { quietReceivers } from './alert-rules'
 import { applyService } from './apply-service'
-import { paymentsWithChargedCard } from './check-failed'
+import { paymentsWithChargedCard } from './charged-cards'
 import type { ServiceActor } from './context'
 import { readTonight, type ServiceCommand } from './index'
 import { chargedAfterNotCharged } from './late-answer'
@@ -28,6 +30,8 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
 
   const run = (text: string, values: unknown[] = []) => world.owner.query(text, values)
   const tableId = () => world.tables[0] as string
+  /** Reads as the owner role, which no row rule of the database narrows. */
+  const ownerTx = () => drizzle(world.owner) as unknown as ReadTx
 
   beforeAll(async () => {
     world = await openServiceWorld('check-failed')
@@ -194,19 +198,161 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
     it('reads the cards of the payments asked about, and of no other', async () => {
       const asked = await addStopped({ cards: [2000] })
       const other = await addStopped({ cards: [2000] })
+      // No payment account at the venue: nothing was removed, and nobody can pay in the app.
+      const charged = { accountRemoved: false, guestsCanPayAgain: false }
       const read = (ids: readonly string[]) =>
-        paymentsWithChargedCard(drizzle(world.owner), world.venueId, ids)
-      expect(await read([asked])).toEqual(new Set([asked]))
-      expect(await read([asked, other])).toEqual(new Set([asked, other]))
+        paymentsWithChargedCard(ownerTx(), world.venueId, ids)
+      expect(await read([asked])).toEqual(new Map([[asked, charged]]))
+      expect(await read([asked, other])).toEqual(
+        new Map([
+          [asked, charged],
+          [other, charged],
+        ]),
+      )
     })
 
     // As the owner role, which no row rule of the database narrows: the venue is the read's own.
     it('reads nothing of a payment of another venue', async () => {
       const asked = await addStopped({ cards: [2000] })
       const another = newId('vn')
-      expect(await paymentsWithChargedCard(drizzle(world.owner), another, [asked])).toEqual(
-        new Set(),
+      expect(await paymentsWithChargedCard(ownerTx(), another, [asked])).toEqual(new Map())
+    })
+  })
+
+  // The alert keeps the reason it was raised for; what staff read follows the account as it is now.
+  describe('the venue removes Restro after a card of a shared payment was charged (#1529)', () => {
+    const PAID_AT = 'simacct_check'
+    const accepted = async (command: Record<string, unknown>, staff = false) => {
+      const { result } = await applyService(world.app, command as unknown as ServiceCommand, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        origin: staff ? 'staff' : 'worker',
+        actor: staff ? owner : { kind: 'system' },
+        jobId: `job-${randomUUID()}`,
+        ...(staff ? { signedInAt: new Date() } : {}),
+      })
+      expect(result, String(command.type)).toMatchObject({ status: 'accepted' })
+    }
+    /** The venue connects this account, and guests can pay with it. */
+    const connects = async (accountRef: string) => {
+      await accepted({ type: 'payment_account.connect', providerKind: 'sim-pay' }, true)
+      await accepted({ type: 'payment_account.started', accountRef, guestHost: null })
+      await accepted({
+        type: 'payment_account.observed',
+        accountRef,
+        canTakePayments: true,
+        missing: [],
+        afterReturn: true,
+        guestHost: null,
+        displayName: null,
+      })
+      for (const check of ['cardTypeInTill', 'receiptEmailsOff']) {
+        await accepted({ type: 'payment_account.tick', check, done: true }, true)
+      }
+    }
+    const removes = (accountRef: string) =>
+      accepted({ type: 'payment_account.lost', accountRef, reason: 'access_removed' })
+
+    beforeEach(async () => {
+      await run('delete from restro.payment_accounts where venue_id = $1', [world.venueId])
+      await run("update restro.tables set tag = 'payment' where id = $1", [world.tables[3]])
+      await run('update restro.venues set settings = settings || $2::jsonb where id = $1', [
+        world.venueId,
+        JSON.stringify({
+          legalDetails: {
+            name: 'Club EOOD',
+            eik: '123456789',
+            address: 'Sofia, 1 Vitosha Blvd',
+            privacyUrl: 'https://club.example/privacy',
+          },
+        }),
+      ])
+      await connects(PAID_AT)
+    })
+    afterAll(async () => {
+      await run('delete from restro.payment_accounts where venue_id = $1', [world.venueId])
+    })
+
+    it('while the payment is still open: staff take the payment in the POS', async () => {
+      const id = await addStopped({ state: 'cancelling', cards: [2000, null] })
+      // Its other card is not let go yet.
+      await run(
+        "update restro.payment_holds set state = 'held', settled_at = null where payment_id = $1 and state = 'released'",
+        [id],
       )
+      expect(await caseOf(id)).toBe('charged')
+      await removes(PAID_AT)
+      expect(await caseOf(id)).toBe('charged_pos')
+      await accepted({ type: 'payment.account_gone', paymentId: id })
+      const { rows } = await run('select state from restro.payments where id = $1', [id])
+      expect(rows).toEqual([{ state: 'not_charged' }])
+      expect(await caseOf(id)).toBe('charged_pos')
+    })
+
+    it.each([
+      ['another reason', { reason: 'paying_paused' }],
+      ['no reason', {}],
+    ])('once the payment has ended, its alert raised for %s', async (_, alert) => {
+      const id = await addStopped({ state: 'not_charged', cards: [2000, null], alert })
+      expect(await caseOf(id)).toBe('charged')
+      await removes(PAID_AT)
+      expect(await caseOf(id)).toBe('charged_pos')
+    })
+
+    it('reads the account of a payment from before its own was recorded as the venue’s', async () => {
+      const id = await addStopped({ cards: [2000, null] })
+      for (const [table, column] of [
+        ['payments', 'id'],
+        ['payment_holds', 'payment_id'],
+      ]) {
+        await run(`update restro.${table} set provider_account_ref = null where ${column} = $1`, [
+          id,
+        ])
+      }
+      await removes(PAID_AT)
+      expect(await caseOf(id)).toBe('charged_pos')
+    })
+
+    it('guests can pay again at another account: the line says so, whatever the alert keeps', async () => {
+      const ids = [
+        await addStopped({ cards: [2000, null] }),
+        await addStopped({ cards: [2000, null], alert: { reason: 'access_removed' } }),
+      ]
+      await removes(PAID_AT)
+      for (const id of ids) expect(await caseOf(id)).toBe('charged_pos')
+      await accepted({ type: 'payment_account.connect', providerKind: 'sim-pay' }, true)
+      for (const id of ids) expect(await caseOf(id)).toBe('charged_pos')
+      await connects('simacct_after')
+      for (const id of ids) expect(await caseOf(id)).toBe('charged')
+      // Paying paused at the new account: nobody can pay again in the app.
+      await run('update restro.payment_accounts set paying_paused_at = now() where venue_id = $1', [
+        world.venueId,
+      ])
+      for (const id of ids) expect(await caseOf(id)).toBe('charged_pos')
+    })
+
+    it('a refused access while paying is still on: today’s line only once an account is connected since', async () => {
+      const id = await addStopped({ cards: [2000, null], alert: { reason: 'access_refused' } })
+      expect(await caseOf(id)).toBe('charged_pos')
+      await accepted({ type: 'payment_account.disconnect' }, true)
+      expect(await caseOf(id)).toBe('charged_pos')
+      await connects(PAID_AT)
+      expect(await caseOf(id)).toBe('charged')
+    })
+
+    it('reads the accounts once, however many such alerts there are', async () => {
+      await addStopped({ cards: [2000, null] })
+      await removes(PAID_AT)
+      const one = await counted()
+      await addStopped({ cards: [2000, null] })
+      await addStopped({ cards: [2000, 2000], alert: { reason: 'access_removed' } })
+      const told = (await alertsOnTonight()).filter((each) => each.kind === CHECK_FAILED)
+      expect(told.map((each) => each.checkFailed)).toEqual([
+        'charged_pos',
+        'charged_pos',
+        'charged_pos',
+      ])
+      expect(await counted()).toBe(one)
     })
   })
 
@@ -454,6 +600,33 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       expect(await openId(id)).toBeUndefined()
     })
 
+    it('a charge recorded while somebody else clears the alert is seen by them first', async () => {
+      const entryOf = await addStopped({ state: 'not_charged', alert: removed })
+      await chargedLate(entryOf)
+      const id = await addStopped({ state: 'not_charged', alert: removed })
+      const alertId = await openId(id)
+      const waiter = await staffWith()
+      // The other connection records the charge as `logLateAnswer` does: under the payment's lock.
+      const answer = await startedBehind(
+        world.owner,
+        ['select id from restro.payments where id = $1 for update', [id]],
+        () => markDone(alertId, waiter),
+        (recording) =>
+          recording.query(
+            `insert into restro.log_entries
+               (tenant_id, venue_id, kind, payment_id, to_state, details, service_date, retention,
+                source, actor, job_id)
+             select tenant_id, venue_id, kind, $2, to_state, details, service_date, retention,
+                    source, actor, job_id
+               from restro.log_entries where payment_id = $1 and kind = 'payment.late_answer'`,
+            [entryOf, id],
+          ),
+      )
+      expect(answer).toMatchObject({ status: 'refused', code: 'permission_denied' })
+      expect(await openId(id)).toBe(alertId)
+      expect(await caseOf(id)).toBe('late')
+    }, 30_000)
+
     it('whoever clears alerts still clears one whose card was not charged', async () => {
       const waiter = await staffWith()
       for (const alert of [removed, {}]) {
@@ -491,6 +664,115 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       await chargedLate(done, other.id)
       expect(await lateEntries(done)).toBe(1)
       expect((await alertIds(done)).map((row) => row.open)).toEqual([false])
+    })
+
+    describe('and its provider’s reading shows refunds', () => {
+      /** The worker's reading of the payment, whose card of 40.00 was charged, after its end. */
+      const reads = async (
+        paymentId: string,
+        refunds: readonly { amountMinor: number; failed?: boolean }[] | null,
+      ) => {
+        const ref = `simpay_${paymentId}`
+        await run('update restro.payments set provider_payment_ref = $2 where id = $1', [
+          paymentId,
+          ref,
+        ])
+        expect(
+          await send({
+            type: 'payment.observe',
+            paymentId,
+            providerKind: 'sim-pay',
+            providerPaymentRef: ref,
+            capturedMinor: 4000,
+            refunds:
+              refunds?.map(({ amountMinor, failed = false }, index) => ({
+                ref: `simre_${index}`,
+                amountMinor,
+                failed,
+              })) ?? null,
+            dispute: null,
+          }),
+        ).toMatchObject({ status: 'refused', code: 'payment_not_captured' })
+      }
+      const opens = async (paymentId: string) => (await alertIds(paymentId)).map((row) => row.open)
+      const full = [{ amountMinor: 1500 }, { amountMinor: 2500 }]
+
+      it('the whole charge, learned with it: logged once, the open alert closed by Restro', async () => {
+        const id = await addStopped({ state: 'not_charged', alert: removed })
+        await reads(id, full)
+        expect(await opens(id)).toEqual([false])
+        const [closed] = (
+          await run('select done_by from restro.alerts where subject_id = $1', [id])
+        ).rows
+        expect(closed.done_by).toBe('system')
+        await reads(id, full)
+        expect(await opens(id)).toEqual([false])
+        expect(await lateEntries(id)).toBe(1)
+      })
+
+      it('the whole charge, while somebody clears the alert: waits for them, and never for each other', async () => {
+        const id = await addStopped({ state: 'not_charged', alert: removed })
+        // The other connection is Done: the alert first, then its payment, which nobody may hold.
+        await startedBehind(
+          world.owner,
+          ['select id from restro.alerts where subject_id = $1 for update', [id]],
+          () => reads(id, full),
+          (done) =>
+            done.query('select id from restro.payments where id = $1 for update nowait', [id]),
+        )
+        expect(await opens(id)).toEqual([false])
+        expect(await lateEntries(id)).toBe(1)
+      }, 30_000)
+
+      it('the whole charge, learned with it: a done alert is not raised again', async () => {
+        const id = await addStopped({ state: 'not_charged', alert: removed })
+        await markDone(await openId(id))
+        await reads(id, full)
+        expect(await opens(id)).toEqual([false])
+        expect(await lateEntries(id)).toBe(1)
+      })
+
+      it('the whole charge, in a later reading: the alert with the late words is closed', async () => {
+        const id = await addStopped({ state: 'not_charged', alert: removed })
+        await chargedLate(id)
+        expect(await caseOf(id)).toBe('late')
+        await reads(id, full)
+        expect(await opens(id)).toEqual([false])
+
+        const again = await addStopped({ state: 'not_charged', alert: removed })
+        await markDone(await openId(again))
+        await reads(again, [])
+        expect((await opens(again)).sort()).toEqual([false, true])
+        await reads(again, full)
+        expect(await opens(again)).toEqual([false, false])
+        expect(await lateEntries(again)).toBe(1)
+      })
+
+      it.each([
+        ['a part of it', [{ amountMinor: 3999 }]],
+        ['a refund that failed', [{ amountMinor: 4000, failed: true }]],
+        ['nothing, as they were not read', null],
+      ])('%s: the alert stays, and one that is done is raised again', async (_, refunds) => {
+        const open = await addStopped({ state: 'not_charged', alert: removed })
+        await reads(open, refunds)
+        await reads(open, refunds)
+        expect(await opens(open)).toEqual([true])
+        expect(await caseOf(open)).toBe('late')
+
+        const done = await addStopped({ state: 'not_charged', alert: removed })
+        await markDone(await openId(done))
+        await reads(done, refunds)
+        expect((await opens(done)).sort()).toEqual([false, true])
+        expect(await lateEntries(done)).toBe(1)
+      })
+
+      it('of a payment that ended another way: its alert stays as it is', async () => {
+        const id = await addStopped({ state: 'released', alert: removed })
+        await reads(id, full)
+        expect(await lateEntries(id)).toBe(1)
+        expect(await opens(id)).toEqual([true])
+        expect(await caseOf(id)).toBe('access_removed')
+      })
     })
 
     it('reads them in one statement, however many, and of this venue only', async () => {

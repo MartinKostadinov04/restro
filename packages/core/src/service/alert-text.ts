@@ -21,7 +21,7 @@ import { type PauseCause, pauseCauseOf } from '../pause-causes'
 import { wallClock } from '../service-day'
 import type { Receiver, Step } from './alert-delivery'
 import { RECOVERY_PHASES, type RecoveryPhase, somethingToCollect } from './alert-rules'
-import { checkFailedCase } from './check-failed'
+import { type ChargedCard, checkFailedCase } from './check-failed'
 import { type GroupReason, groupReasonOf } from './pause-group'
 
 /** The two pilot languages. */
@@ -60,7 +60,7 @@ export interface AlertWords {
   readonly kind: string
   readonly details: Readonly<Record<string, unknown>>
   /** `payment_check_failed` only: a card of its payment was charged (`paymentsWithChargedCard`). */
-  readonly cardCharged?: boolean
+  readonly cardCharged?: ChargedCard | undefined
   /** `payment_check_failed` only: the provider said so later (`chargedAfterNotCharged`, #1529). */
   readonly chargedLate?: boolean
 }
@@ -1251,11 +1251,7 @@ export function alertMessage(
         body: words.paymentLinesNotBackBody(source),
       }
     case 'payment_check_failed': {
-      const why = checkFailedCase(
-        alert.details,
-        alert.cardCharged === true,
-        alert.chargedLate === true,
-      )
+      const why = checkFailedCase(alert.details, alert.cardCharged, alert.chargedLate === true)
       if (why === 'access_refused') return refusedAccess(words, venueName, table, provider, source)
       const body = {
         charged: words.paymentCheckFailedChargedBody,

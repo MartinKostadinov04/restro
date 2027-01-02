@@ -58,6 +58,7 @@ import {
   type RefundLocked,
   reconcileRefunds,
   refundPlaceOf,
+  refundsCoverCharge,
   refundTotalMinor,
 } from './payment-refunds'
 import { tripStrayRefund } from './refund-line'
@@ -230,17 +231,19 @@ async function endPaidTwice(stx: ServiceTx, payment: Locked['payment']): Promise
 
 /**
  * Refused: Restro has no record of the money, so the notice waits. Where the payment had already
- * ended, the provider's word that it was charged is kept in the Log all the same (#1290).
+ * ended, the provider's word that it was charged is kept in the Log all the same (#1290), and staff
+ * are told of it unless the same reading shows all of it given back (#1529).
  * `holdId`: the card of a group payment it is about; null for any other payment.
  */
 function notCaptured(
   stx: ServiceTx,
   id: string,
   holdId: string | null,
-  command: { readonly capturedMinor: number },
+  command: Pick<ObserveCommand, 'capturedMinor' | 'refunds'>,
 ) {
   if (command.capturedMinor > 0) {
-    stx.keepOnRefusal(() => logLateAnswer(stx, id, holdId, 'charged'))
+    const givenBack = refundsCoverCharge(command.refunds, command.capturedMinor)
+    stx.keepOnRefusal(() => logLateAnswer(stx, id, holdId, 'charged', givenBack))
   }
   return refused(null, 'payment_not_captured')
 }

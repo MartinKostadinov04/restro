@@ -5951,6 +5951,20 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       },
     )
 
+    it('the venue removes Restro after such a stop: staff are sent to the POS, until guests can pay again', async () => {
+      const id = await shared()
+      await holding(id, 6_000)
+      await chargedAfterWithdrawal(id, 2_000)
+      await holding(id, 'rest')
+      await runActing(id, 'isolateLines:done', itemAdded)
+      await drive(id)
+      expect(await told(id)).toEqual(toldEverywhere('charged'))
+      await access.remove(accountRef)
+      expect(await told(id)).toEqual(toldEverywhere('charged_pos'))
+      accountRef = await access.reconnect()
+      expect(await told(id)).toEqual(toldEverywhere('charged'))
+    })
+
     it('a card charged by hand after the alert: refunded as the others, and the alert says charged', async () => {
       const id = await shared()
       await holding(id, 6_000)

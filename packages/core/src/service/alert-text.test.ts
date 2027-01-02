@@ -596,6 +596,8 @@ describe('a payment Restro stopped because the provider refused its access (#129
 })
 
 describe('a payment Restro stopped after a card was charged (#1516)', () => {
+  const working = { accountRemoved: false, guestsCanPayAgain: true }
+  const over = { accountRemoved: true, guestsCanPayAgain: false }
   const words = {
     en: {
       title: 'Table 7: a card payment was stopped before closing',
@@ -613,7 +615,7 @@ describe('a payment Restro stopped after a card was charged (#1516)', () => {
     ['en', { reason: 'paying_paused' }],
     ['bg', { reason: 'paying_paused' }],
   ] as const)('says so where the app still takes payments (%s, %o)', (locale, details) => {
-    const alert = { kind: 'payment_check_failed', details, cardCharged: true }
+    const alert = { kind: 'payment_check_failed', details, cardCharged: working }
     expect(alertMessage(alert, withProvider(locale), 'new')).toEqual(words[locale])
   })
 
@@ -628,11 +630,16 @@ describe('a payment Restro stopped after a card was charged (#1516)', () => {
       en: 'At least one card was already charged. Restro will try to refund each charged card in full. Take the payment in barsy.',
       bg: 'Поне една карта вече е таксувана. За всяка таксувана карта Restro ще опита да върне цялата сума. Приемете плащането в barsy.',
     }
-    const alert = { kind: 'payment_check_failed', details: { reason }, cardCharged: true }
-    expect(alertMessage(alert, withProvider(locale), 'new')).toEqual({
-      title: words[locale].title,
-      body: body[locale],
-    })
+    const pos = { title: words[locale].title, body: body[locale] }
+    const alert = { kind: 'payment_check_failed', details: { reason } }
+    const unpayable = { ...alert, cardCharged: { accountRemoved: false, guestsCanPayAgain: false } }
+    expect(alertMessage(unpayable, withProvider(locale), 'new')).toEqual(pos)
+    // The venue removed Restro after the alert was raised for another reason.
+    const removedLater = { ...alert, details: { reason: 'paying_paused' }, cardCharged: over }
+    expect(alertMessage(removedLater, withProvider(locale), 'new')).toEqual(pos)
+    // Guests can pay in the app again, at another account.
+    const again = { ...alert, cardCharged: { accountRemoved: true, guestsCanPayAgain: true } }
+    expect(alertMessage(again, withProvider(locale), 'new')).toEqual(words[locale])
   })
 
   it('keeps the words of a removed account where no card was charged', () => {
