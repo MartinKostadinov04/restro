@@ -44,6 +44,7 @@ import {
   eq,
   ilike,
   inArray,
+  isNotNull,
   isNull,
   notInArray,
   or,
@@ -1337,8 +1338,18 @@ export async function readLog(
     const day = dayOf(input.day, reader.today)
     const group: LogGroup | null = isLogGroup(input.group) ? input.group : null
     const q = (input.search ?? '').trim()
+    const byRef = q !== '' && reader.may('payments.find')
     const asked = and(
       logOf(reader, group),
+      // Said again where the Log's own columns are, so a search too is read by the indexes (#1553):
+      // the other half of the condition names a column of the joined payment.
+      byRef
+        ? or(
+            eq(logEntries.serviceDate, day),
+            sql`${logEntries.paymentId} = any(array(select ${payments.id} from ${payments}
+              where ${payments.providerPaymentRef} = ${q}))`,
+          )
+        : undefined,
       or(
         and(
           eq(logEntries.serviceDate, day),
@@ -1352,7 +1363,7 @@ export async function readLog(
         ),
         // The provider's payment id, typed exactly, which the provider's dispute shows: it
         // finds the payment on any day of the venue (log 5.14).
-        q !== '' && reader.may('payments.find') ? eq(payments.providerPaymentRef, q) : undefined,
+        byRef ? eq(payments.providerPaymentRef, q) : undefined,
       ),
     )
     const down = input.reach === undefined ? 0 : await rowsDownTo(tx, asked, input.reach)
@@ -1362,12 +1373,7 @@ export async function readLog(
       .orderBy(desc(logEntries.seq))
       .limit(limit + 1)
 
-    const dayRows = await tx
-      .selectDistinct({ day: logEntries.serviceDate })
-      .from(logEntries)
-      .where(and(eq(logEntries.venueId, reader.venue.id), venueSeesOnly(reader)))
-      .orderBy(desc(logEntries.serviceDate))
-      .limit(60)
+    const days = await logDays(tx, reader)
 
     return {
       ok: true,
@@ -1376,12 +1382,32 @@ export async function readLog(
         day,
         today: day === reader.today,
         hasMore: found.length > limit,
-        // An entry of a venue always has its day; only the organisation's own have none.
-        days: dayRows.flatMap((row) => row.day ?? []),
+        days,
         rows: await logLinesOf(tx, reader, found.slice(0, limit)),
       },
     } as const
   })
+}
+
+/**
+ * The newest 60 service days the venue's Log has a line of for this reader, newest first. Each is
+ * found from the one before it by the index, so the cost is the days', not the lines' (#1553). An
+ * entry of a venue always has its day; only the organisation's own have none.
+ */
+async function logDays(tx: ReadTx, reader: Reader): Promise<string[]> {
+  const newest = (older: SQL | undefined) =>
+    sql`(select ${logEntries.serviceDate} from ${logEntries}
+      where ${and(eq(logEntries.venueId, reader.venue.id), venueSeesOnly(reader), older)}
+      order by ${logEntries.serviceDate} desc limit 1)`
+  const found = await tx.execute<{ day: string }>(sql`
+    with recursive found(day) as (
+      select ${newest(isNotNull(logEntries.serviceDate))}
+      union all
+      select ${newest(sql`${logEntries.serviceDate} < found.day`)} from found
+      where found.day is not null
+    )
+    select day::text as day from found where day is not null limit 60`)
+  return found.rows.map((row) => row.day)
 }
 
 /** How many rows a read must hold to reach this entry, or 0 where it is none of them. */
