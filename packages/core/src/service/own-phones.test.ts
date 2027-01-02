@@ -637,6 +637,41 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       ])
     })
 
+    it('its alerts stop with it', async () => {
+      const giver = await world.person([managing, null])
+      const alertsOf = async (userId: string) =>
+        (
+          await world.owner.query<{ live: boolean }>(
+            'select revoked_at is null as live from restro.push_subscriptions where user_id = $1',
+            [userId],
+          )
+        ).rows
+      const withAlerts = async () => {
+        const phone = await phoneOf(await somebody(), giver.as)
+        await world.owner.query(
+          `insert into restro.push_subscriptions
+             (tenant_id, user_id, endpoint_hash, endpoint, p256dh, auth, source, actor, job_id)
+           values ($1, $2, $3, $4, $5, $6, 'restro', 'system', 'test-seed')`,
+          [
+            world.tenantId,
+            phone.userId,
+            randomUUID().replaceAll('-', '').repeat(2),
+            `https://push.example/${phone.phoneId}`,
+            'p'.repeat(60),
+            'a'.repeat(22),
+          ],
+        )
+        return phone
+      }
+      const removed = await withAlerts()
+      const outgrown = await withAlerts()
+      await world.accepted({ type: 'phone.end', phoneId: removed.phoneId }, owner.as)
+      expect(await alertsOf(removed.userId)).toEqual([{ live: false }])
+      expect(await alertsOf(outgrown.userId)).toEqual([{ live: true }])
+      await world.accepted({ type: 'staff.archive', staffMemberId: giver.id }, owner.as)
+      expect(await alertsOf(outgrown.userId)).toEqual([{ live: false }])
+    })
+
     it('not a phone of another organisation', async () => {
       const boss = await elsewhere.everywhere('owner')
       const phone = await phoneOf(await somebody())

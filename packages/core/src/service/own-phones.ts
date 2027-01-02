@@ -2,13 +2,16 @@
 // writes the end. A phone is ended together with its passkey, and every request asks whether the
 // passkey still counts, so its sessions are over from the commit on. The rows stay as history.
 //
-// "Phones" alone means the devices that get alerts (`endPhonesOf` in leaving.ts).
+// "Phones" alone means the devices that get alerts (`endPhonesOf` in leaving.ts). They end with it: an
+// alert device's row doesn't say which phone it is on, so a person who keeps another phone switches
+// its alerts on again, and an ended phone is never told of a table any more.
 
 import { authPasskey, authUser, personPhoneCodes, personPhones } from '@restro/db'
 import { and, asc, eq, inArray, isNull, like, type SQL, sql } from 'drizzle-orm'
 
 import type { ServiceTx } from './definition'
 import type { ReadOnly } from './grants'
+import { endPhonesOf } from './leaving'
 import type { LogEntryInput } from './log'
 import type { OrganizationTx } from './organization/definition'
 import { PHONE_ACCOUNT_EMAIL_DOMAIN } from './phone-account'
@@ -24,6 +27,8 @@ export interface OwnPhone {
   readonly id: string
   readonly staffMemberId: string
   readonly passkeyId: string
+  /** The account it signs in to. */
+  readonly userId: string
   readonly givenBy: string
   readonly device: string | null
 }
@@ -52,6 +57,7 @@ async function livePhones(
       id: personPhones.id,
       staffMemberId: personPhones.staffMemberId,
       passkeyId: personPhones.passkeyId,
+      userId: authPasskey.userId,
       givenBy: personPhones.givenBy,
       device: authPasskey.device,
     })
@@ -63,12 +69,13 @@ async function livePhones(
 
 /** Ends these phones with their passkeys, and logs each. */
 async function endThem(
-  { tx, provenance }: Pick<ServiceTx, 'tx' | 'provenance'>,
+  at: Pick<ServiceTx, 'tx' | 'provenance'>,
   phones: readonly OwnPhone[],
   reason: PhoneEndReason,
   log: (phone: OwnPhone, entry: LogEntryInput) => Promise<unknown>,
 ): Promise<void> {
   if (phones.length === 0) return
+  const { tx, provenance } = at
   const ended = { revokedAt: sql`now()`, updatedAt: sql`now()` }
   await tx
     .update(personPhones)
@@ -88,6 +95,10 @@ async function endThem(
         phones.map(({ passkeyId }) => passkeyId),
       ),
     )
+  // Whoever left or was unlinked loses them all in the same step, counted there (`endAccountHere`).
+  if (reason === 'removed' || reason === 'giver_holds_less') {
+    for (const userId of new Set(phones.map((phone) => phone.userId))) await endPhonesOf(at, userId)
+  }
   for (const phone of phones) {
     await log(phone, {
       kind: 'staff.changed',

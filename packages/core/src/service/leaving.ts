@@ -85,7 +85,10 @@ export async function markedDevicesOf(
 }
 
 /** Ends the account's installed devices for alerts in this organisation; how many there were. */
-export async function endPhonesOf(stx: ServiceTx, userId: string): Promise<number> {
+export async function endPhonesOf(
+  stx: Pick<ServiceTx, 'tx' | 'provenance'>,
+  userId: string,
+): Promise<number> {
   const ended = await stx.tx
     .update(pushSubscriptions)
     .set({ revokedAt: sql`now()`, ...stx.provenance, updatedAt: sql`now()` })
