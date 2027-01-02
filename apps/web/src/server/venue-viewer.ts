@@ -145,8 +145,13 @@ async function settingsOf(
     alerts: held.has('venue.alerts') || held.has('venue.telegram'),
     versions: held.has('publish.see'),
     paying,
-    // Where Hours is follows them; whether a module's screen opens is `opensVenueScreen`'s.
-    modules: readModules(venue.settings),
+    // Where Hours is follows Ordering (with it off, the hours are Reservations' Settings').
+    // Whether a module's screen opens is `opensVenueScreen`'s, not this.
+    modules: {
+      ordering: readModules(venue.settings).ordering,
+      reservations: true,
+      song_requests: true,
+    },
     unreadable: unreadableSections((key) => held.has(key), hasTill),
   }
   return new Set(
