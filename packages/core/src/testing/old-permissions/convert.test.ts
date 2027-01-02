@@ -3,7 +3,7 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
-import { PERMISSION_LIST, shippedRole, TABLET_PERMISSIONS } from '../../access'
+import { shippedRole, TABLET_PERMISSIONS } from '../../access'
 import { newPermissionsOfRole, oldPermissionsOfRole, oldPermissionsOfTablet } from './convert'
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type Permission, TODAY } from './list'
 

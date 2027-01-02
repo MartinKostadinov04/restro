@@ -3,9 +3,12 @@
 
 import { newId } from '@restro/core'
 import { finishJobRun, startJobRun } from '@restro/core/apply'
-import { roleRows } from '@restro/core/role-rows-testing'
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  newPermissionsOfRole,
+  roleRows,
+} from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
-import { DEFAULT_ROLE_PERMISSIONS, newPermissionsOfRole } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'

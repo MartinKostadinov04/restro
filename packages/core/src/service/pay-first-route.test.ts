@@ -5,22 +5,21 @@
 // releases it on its own (a lower POS total is captured, a higher one or an unknown entry is
 // `unconfirmed` for a manager, whose answer settles the sent order's sent order). Skipped without a
 // database.
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { hashTableCode } from '../qr'
+import { DEFAULT_ROLE_PERMISSIONS } from '../testing/old-permissions/list'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceContext } from './context'
 import { guestPayment, paymentWorkerJob, projectGuestState } from './guest'
 import { GuestLimiter } from './guest-limits'
 import { payFirstPossibleAt } from './pay-first'
-import { DEFAULT_ROLE_PERMISSIONS } from './permissions'
 import { readTableState } from './read'
 import type { SendMenu } from './send-menu'
 import { shownAt } from './testing'

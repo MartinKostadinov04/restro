@@ -6,9 +6,10 @@
 // Pure data: no I/O.
 
 import type { PermissionKey } from '../../access'
-import type { DefaultRoleKind } from '../../service/permissions'
 
-export type { DefaultRoleKind }
+/** The default roles of the old list, as the conversion knows them. */
+export const DEFAULT_ROLE_KINDS = ['staff', 'manager', 'owner'] as const
+export type DefaultRoleKind = (typeof DEFAULT_ROLE_KINDS)[number]
 
 /** Every permission a command may need or a role may hold. */
 export const PERMISSIONS = [

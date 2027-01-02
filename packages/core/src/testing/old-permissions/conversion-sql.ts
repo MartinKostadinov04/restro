@@ -9,8 +9,8 @@ import {
   type ShippedRole,
   shippedRole,
 } from '../../access'
-import { DEFAULT_ROLE_KINDS } from '../../service/permissions'
 import {
+  DEFAULT_ROLE_KINDS,
   DEFAULT_ROLE_PERMISSIONS,
   holdsStaffRightsOnly,
   PERMISSIONS,

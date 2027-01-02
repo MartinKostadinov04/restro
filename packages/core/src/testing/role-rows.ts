@@ -9,7 +9,8 @@ import { newId } from '../ids'
 import { newPermissionsOfRole } from './old-permissions/convert'
 import type { Permission } from './old-permissions/list'
 
-export { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS } from './old-permissions/list'
+export { newPermissionsOfRole } from './old-permissions/convert'
+export { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type Permission } from './old-permissions/list'
 
 /** The database owner's connection: these rows are written past row-level security. */
 export interface OwnerConnection {

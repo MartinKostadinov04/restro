@@ -2,15 +2,14 @@
 // every command that acts on a person, a role or a tablet, against everybody who must be refused,
 // and the cases where two changes meet. What everybody holds is read from the rows by the tests' own
 // account (`testing/team-world.ts`). The random cases are in `power-random.test.ts`.
+
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
 import { type PermissionKey, SHIPPED_ROLES } from '../access'
 import { hasDatabase } from '../apply/test-database'
+import { newPermissionsOfRole } from '../testing/old-permissions/convert'
 import { openTeamRows } from '../testing/team-world'
-import { newPermissionsOfRole } from './access'
 import { SERVICE_COMMANDS, type ServiceCommand } from './commands'
 import {
   DEVICE_ACCOUNT_EMAIL_DOMAIN,
@@ -92,14 +91,7 @@ const NOT_ON_A_PERSON: readonly Type[] = [
 ]
 
 /** The commands that change a role or who has one, by the permission that opens them. */
-const ON_A_ROLE: readonly Type[] = [
-  'role.copy',
-  'role.update',
-  'role.reset',
-  'role.archive',
-  'role.save',
-  'role.duplicate',
-]
+const ON_A_ROLE: readonly Type[] = ['role.reset', 'role.archive', 'role.save', 'role.duplicate']
 
 describe('the one rule', () => {
   it('knows one role by name, the Owner’s: every other is what it contains', () => {
@@ -155,9 +147,14 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
       })
       expect(naming.sort()).toEqual([...Object.keys(ON_A_PERSON), ...NOT_ON_A_PERSON].sort())
       // And the ones that go by the same permission: each of them is asked below.
-      const byRole = Object.entries(SERVICE_COMMANDS).flatMap(([type, { permission }]) =>
-        permission === 'settings.roles' && !naming.includes(type) ? [type] : [],
-      )
+      const byRole = Object.entries(SERVICE_COMMANDS).flatMap(([type, definition]) => {
+        const { asks } = definition as { asks?: unknown }
+        const ofPeople =
+          'asksOf' in definition
+            ? type.startsWith('staff.')
+            : typeof asks === 'string' && /^(roles|people|devices)\./.test(asks)
+        return ofPeople && !naming.includes(type) ? [type] : []
+      })
       expect(byRole.sort()).toEqual(
         [
           ...ON_A_ROLE,
@@ -369,7 +366,7 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
       const here = await world.person([managing, first])
       for (const command of [
         save(used, 1, { remove: ['calls.see'] }),
-        { type: 'role.update', roleId: used, permissions: [] } satisfies ServiceCommand,
+        save(used, 1, { remove: ['tonight.see'] }),
       ]) {
         await refusedAndUnchanged(command, here.as, 'permission_denied')
       }
@@ -398,7 +395,7 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
       await world.person([staff, first])
       const changes = (roleId: `rl_${string}`): ServiceCommand[] => [
         save(roleId, 1, { add: ['calls.see'] }),
-        { type: 'role.update', roleId, name: 'Renamed' },
+        { type: 'role.save', roleId, version: 1, name: 'Renamed', add: [], remove: [] },
         { type: 'role.archive', roleId },
       ]
       for (const command of [...changes(staff), ...changes(unused)]) {
@@ -434,7 +431,7 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
       const shared = await world.role(answering)
       const here = await world.person([managing, first], [shared, first])
       const wide = await world.person([managing, null])
-      for (const type of ['role.copy', 'role.duplicate'] as const) {
+      for (const type of ['role.duplicate'] as const) {
         const { roleId } = await world.accepted(
           { type, fromRoleId: shared, name: `Ours ${type}` },
           here.as,
@@ -499,7 +496,7 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
       const actor = await world.person([managing, null])
       for (const command of [
         save(shared, 1, { remove: ['calls.see'] }),
-        { type: 'role.update', roleId: shared, permissions: [] } satisfies ServiceCommand,
+        save(shared, 1, { remove: ['tonight.see', 'calls.see'] }),
       ]) {
         await refusedAndUnchanged(command, actor.as, 'permission_denied')
       }
@@ -525,7 +522,7 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
     it('is copied only by somebody who holds all of it', async () => {
       const wide = await world.role(['tonight.see', 'menu.item_price'])
       const actor = await world.person([managing, null])
-      for (const type of ['role.copy', 'role.duplicate'] as const) {
+      for (const type of ['role.duplicate'] as const) {
         await refusedAndUnchanged(
           { type, fromRoleId: wide, name: `Copy ${type}` },
           actor.as,

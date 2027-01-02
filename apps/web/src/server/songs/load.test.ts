@@ -8,8 +8,7 @@ import {
   prepareTenant,
   prepareVenue,
 } from '@restro/core/prepare-venue'
-import { roleRows } from '@restro/core/role-rows-testing'
-import type { Permission } from '@restro/core/service'
+import { type Permission, roleRows } from '@restro/core/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'

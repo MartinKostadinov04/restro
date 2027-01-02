@@ -21,7 +21,7 @@ import {
 } from '@restro/db'
 import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
 
-import { PERMISSION_LIST, type PermissionKey, shippedRole, type VenueKey } from '../access'
+import { shippedRole, type VenueKey } from '../access'
 import { readOrderingSettings } from '../ordering-settings'
 import { standingIn } from './access'
 import type { ActorFacts } from './access/facts'

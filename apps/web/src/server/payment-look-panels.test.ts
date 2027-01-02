@@ -13,9 +13,8 @@ import {
   prepareTenant,
   prepareVenue,
 } from '@restro/core/prepare-venue'
-import { roleRows } from '@restro/core/role-rows-testing'
+import { type Permission, roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority, seedCan } from '@restro/core/seed-authority'
-import type { Permission } from '@restro/core/service'
 import type { DbPool, Venue } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'

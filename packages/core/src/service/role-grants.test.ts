@@ -7,15 +7,13 @@
 // rather than deciding again. The alerts ask the new list (#1275), which the old one can't answer:
 // the worker reads `rolesHold`, may name no kind of role, and is shown to answer as the permission
 // check does. Only tightens (D67).
+
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-
 import { withTenant } from '@restro/db'
 import fc from 'fast-check'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
 import {
   PERMISSION_KEYS,
   PERMISSION_LIST,
@@ -29,14 +27,16 @@ import {
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { newPermissionsOfRole, oldPermissionsOfRoles } from '../testing/old-permissions/convert'
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  PERMISSIONS,
+  type Permission,
+} from '../testing/old-permissions/list'
 import { prepareVenue } from '../testing/prepare-venue'
 import { roleRows } from '../testing/role-rows'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { readStanding, rolesHold, rolesOfEverybodyAt } from './access'
-import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type Permission } from './permissions'
-import { addedSince } from './staff-read'
 
-const serviceDir = fileURLToPath(new URL('.', import.meta.url))
 const workerDeliver = fileURLToPath(
   new URL('../../../../apps/worker/src/alerts/deliver.ts', import.meta.url),
 )
@@ -97,58 +97,9 @@ describe('what a role holds (#366)', () => {
       'log.view',
     ])
   })
-
-  // The property the next person to add a permission needs to know about. Whatever that key is,
-  // an edited role does not gain it: the venue's own ticks stand, and the editor marks it new.
-  it('marks what Restro added after the last edit as new, and nothing the role holds', () => {
-    fc.assert(
-      fc.property(
-        fc.subarray(PERMISSIONS.filter((key) => key !== 'settings.codes')),
-        fc.constantFrom(...PERMISSIONS),
-        (ticked, added) => {
-          const its = new Set<string>(
-            newPermissionsOfRole([added]).filter(
-              (key) =>
-                !PERMISSIONS.some((p) => p !== added && newPermissionsOfRole([p]).includes(key)),
-            ),
-          )
-          const role = {
-            kind: 'staff',
-            permissions: newPermissionsOfRole(ticked),
-            catalogueSeen: PERMISSION_LIST_VERSION,
-          }
-          const since = (key: string) => PERMISSION_LIST_VERSION + (its.has(key) ? 1 : 0)
-          const holdsIt = holds('staff', role.permissions).includes(added)
-          const edited = addedSince({ ...role, editedAt: new Date() }, since)
-          expect(edited).toEqual(its.size > 0 && !holdsIt ? [added] : [])
-          expect(addedSince({ ...role, editedAt: null }, since)).toEqual([])
-        },
-      ),
-    )
-  })
 })
 
 describe('one authority, read by everything (#366)', () => {
-  /** The readers that answer "what may this role do?", and the write path that hands rights out. */
-  const readers = [
-    join(serviceDir, 'grants.ts'),
-    join(serviceDir, 'staff-read.ts'),
-    join(serviceDir, 'staff.ts'),
-  ]
-
-  it('leaves the decision to `oldPermissionsOfRoles`: nobody answers from a role’s kind', () => {
-    const found = readers.flatMap((file) => {
-      const text = readFileSync(file, 'utf8')
-      expect(text.length).toBeGreaterThan(100)
-      // Indexing the shipped table by a row's kind is the substitution #366 removed: whoever does
-      // it decides for itself, and its answer can drift from the role editor's.
-      const substitutes = /DEFAULT_ROLE_PERMISSIONS\[/.test(text)
-      const reads = /\boldPermissionsOfRoles\b/.test(text)
-      return substitutes || !reads ? [file] : []
-    })
-    expect(found).toEqual([])
-  })
-
   /**
    * What in the text of `deliver.ts` would decide from a role itself. It may say
    * `staff` of who pressed Done, and for a name it can't find: neither is what a role holds.

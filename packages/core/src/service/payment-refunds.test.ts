@@ -11,11 +11,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import fc from 'fast-check'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
-
 import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { STAFF_UNDO_WINDOW_MS } from '../table-order'
+import { DEFAULT_ROLE_PERMISSIONS } from '../testing/old-permissions/list'
 import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { alertMessage } from './alert-text'
@@ -29,7 +29,6 @@ import {
   type ServiceCommand,
 } from './index'
 import { disputeRetainUntil } from './payment-observe'
-import { DEFAULT_ROLE_PERMISSIONS } from './permissions'
 
 type Listed = { ref: string; amountMinor: number; failed: boolean }
 

@@ -6,8 +6,7 @@
 // manager is refused at the venue where they hold no role (step 0's S4). The page guard's own table,
 // every screen × every visitor, is `venue-page-guard.test.ts`.
 import { songsOffPath, VENUE_SCREENS, type VenueScreen, venuePath } from '@restro/core'
-import { roleRows } from '@restro/core/role-rows-testing'
-import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '@restro/core/service'
+import { DEFAULT_ROLE_PERMISSIONS, type Permission, roleRows } from '@restro/core/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'

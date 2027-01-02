@@ -16,7 +16,6 @@ import {
   isPermission,
   isSettingsPermission,
   PERMISSIONS,
-  type Permission,
   TODAY,
 } from './list'
 

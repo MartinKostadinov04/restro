@@ -336,33 +336,16 @@ describe.skipIf(!hasDatabase)('the owner settings commands (as the restro_app ro
     expect(log[0]?.retention).toBe('record')
   })
 
-  it('reads what a person holds here, and that a shared device holds no settings right', async () => {
-    const owner = await readVenueAccess(world.app, {
-      tenantId: world.tenantId,
-      venueId: world.venueId,
-      actor: user(ownerId),
-    })
-    expect(owner).toMatchObject({ ok: true, device: false })
-    expect(owner.ok && owner.permissions).toContain('settings.guards')
-
-    const manager = await readVenueAccess(world.app, {
-      tenantId: world.tenantId,
-      venueId: world.venueId,
-      actor: user(managerId),
-    })
-    expect(manager.ok && [...manager.permissions].sort()).toEqual([
-      'settings.alerts',
-      'tables.open_close',
-    ])
+  it('says whether the sign-in is a shared device', async () => {
+    const read = (actor: Parameters<typeof readVenueAccess>[1]['actor']) =>
+      readVenueAccess(world.app, { tenantId: world.tenantId, venueId: world.venueId, actor })
+    expect(await read(user(ownerId))).toMatchObject({ ok: true, device: false })
 
     const sessionId = `sess-${randomUUID()}`
     await world.addSharedDevice(sessionId)
-    const device = await readVenueAccess(world.app, {
-      tenantId: world.tenantId,
-      venueId: world.venueId,
-      actor: { kind: 'user', userId: ownerId, sessionId },
+    expect(await read({ kind: 'user', userId: ownerId, sessionId })).toMatchObject({
+      ok: true,
+      device: true,
     })
-    expect(device).toMatchObject({ ok: true, device: true })
-    expect(device.ok && device.permissions.some((p) => p.startsWith('settings.'))).toBe(false)
   })
 })

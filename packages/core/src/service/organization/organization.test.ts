@@ -1,17 +1,16 @@
 // The organisation form of the service path (D212; ticket #1270) on a real Postgres, as the
 // restro_app role: owners are made and ended, the last one who can sign in stays, a half-made
 // owner is repaired, and neither form takes the other one's commands. Skipped without a database.
+
 import { randomUUID } from 'node:crypto'
-
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-
 import { PERMISSION_LIST_VERSION, SHIPPED_ROLES, type ShippedRole, shippedRole } from '../../access'
 import { hasDatabase, testSlug } from '../../apply/test-database'
 import { newId } from '../../ids'
+import { newPermissionsOfRole } from '../../testing/old-permissions/convert'
 import { withoutTimeLimits } from '../../testing/overlap'
 import { prepareVenue } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
-import { newPermissionsOfRole } from '../access'
 import type { ServiceActor, ServiceContext } from '../context'
 import { DEVICE_ACCOUNT_EMAIL_DOMAIN } from '../device-pairing'
 import { applyOrganization, applyService, type ServiceCommand } from '../index'

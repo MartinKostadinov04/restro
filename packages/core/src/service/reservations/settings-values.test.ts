@@ -126,7 +126,9 @@ describe("ticket #325's commands", () => {
   it('need the reservation settings and the password again, from a person only', () => {
     for (const type of SETTINGS_CLASS) {
       const definition = RESERVATION_COMMANDS[type]
-      expect(definition.permission, type).toBe('settings.reservations')
+      expect('asks' in definition ? definition.asks : 'asksOf', type).toMatch(
+        /^(booking_settings\.|asksOf$)/,
+      )
       expect(definition.freshSignIn, type).toBe(true)
       expect(definition.origins, type).toEqual(['staff'])
       expect(definition.handle, type).not.toBeNull()

@@ -30,10 +30,10 @@ import {
   upsertBarsyVenues,
 } from '@restro/core/apply'
 import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
-  DEFAULT_ROLE_PERMISSIONS,
   forgetGuestCodes,
   GUEST_LIMITS,
   type GuestLimit,
