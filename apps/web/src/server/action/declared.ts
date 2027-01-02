@@ -35,7 +35,11 @@ function makersIn(source: ts.SourceFile, file: string): Set<string> {
     }
     const from = target(file, statement.moduleSpecifier.text)
     const named = statement.importClause?.namedBindings
-    if (![WRAPPER, `${WRAPPER}/index`].includes(from) || !named || !ts.isNamedImports(named)) {
+    if (
+      ![WRAPPER, `${WRAPPER}/index`, `${WRAPPER}/open`].includes(from) ||
+      !named ||
+      !ts.isNamedImports(named)
+    ) {
       continue
     }
     for (const { name, propertyName } of named.elements) {
