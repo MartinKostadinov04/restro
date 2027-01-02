@@ -1377,8 +1377,8 @@ const CloseUnresolved = z.strictObject({ venueId, reservationId: idSchema('rv') 
 /**
  * "Close as unresolved" (#661): a prepayment whose payment never settled, 7 days past its capture
  * deadline, is closed in Restro only; nothing is sent to the payment provider, whose dashboard
- * says how it ended. It needs (`booking_money.close`) on a fresh sign-in, as disconnecting
- * the provider is: no PIN is ever taken here, and a shared device is answered
+ * says how it ended. It needs `booking_money.close` on a fresh sign-in, as disconnecting the
+ * provider does: no PIN is ever taken here, and a shared device is answered
  * `own_sign_in_required`.
  */
 export const closeUnresolvedPrepaymentAction = action(

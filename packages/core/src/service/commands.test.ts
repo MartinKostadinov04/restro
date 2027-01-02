@@ -136,7 +136,8 @@ describe('the service commands', () => {
       // A settings change needs the person's own sign-in: no quick command asks for one.
       const { asks } = definition as { asks?: string | { any: readonly string[] } }
       for (const key of typeof asks === 'string' ? [asks] : (asks?.any ?? [])) {
-        expect(PERMISSION_LIST[key as PermissionKey].signIn, type).not.toBe('own')
+        const { signIn } = PERMISSION_LIST[key as PermissionKey]
+        expect(['own', 'fresh'], `${type}: ${key}`).not.toContain(signIn)
       }
       expect('freshSignIn' in definition && definition.freshSignIn, type).toBeFalsy()
     }

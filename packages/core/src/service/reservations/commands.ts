@@ -879,9 +879,8 @@ export const RESERVATION_COMMANDS = {
       reservationId,
     }),
     origins: ['staff'],
-    // The hostess's own No-show is hers to put back; one the night's end marked asks the handler
-    // for the booking book's key (`reservations.manage`), read from the Log (#332).
-    // Their own no-show; one the night's end closed is asked inside, from the Log.
+    // Their own No-show is theirs to put back; one the night's end marked asks the handler for
+    // `bookings.put_back`, read from the Log (#332).
     asks: { any: ['bookings.no_show', 'bookings.put_back'] },
     idempotency: 'by_nature',
     handle: putBackReservation,
