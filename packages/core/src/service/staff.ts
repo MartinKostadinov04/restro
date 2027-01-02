@@ -48,6 +48,7 @@ import {
 } from '../access'
 import { dropAlertRecipientIn } from '../apply/ordering-settings'
 import { idSchema, newId } from '../ids'
+import { isPhoneAccountEmail } from '../phone-account'
 import { sealStaffPin } from '../seal/staff-pin'
 import { newPermissionsOfRole } from './access'
 import { oldPermissionsOfRoles } from './access/convert'
@@ -81,7 +82,6 @@ import {
   type Permission,
   PermissionSchema,
 } from './permissions'
-import { isPhoneAccountEmail } from './phone-account'
 import { holdsMore, markShown, shownToLess } from './pin-marks'
 import { generatePin, pinHmac } from './pins'
 import { mayGive, type Place, powerRefusal, refusedBy } from './power'

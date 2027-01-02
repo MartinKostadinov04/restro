@@ -13,7 +13,7 @@ import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { readDelivery } from './alert-delivery'
 import { endpointHashOf, PushSubscribeSchema } from './alerts'
-import { applyService, type ServiceContext } from './index'
+import { applyOrganization, applyService, type ServiceContext } from './index'
 import { readTonight } from './read'
 
 describe('the push services a device may name (RR-86)', () => {
@@ -634,6 +634,30 @@ describe.skipIf(!hasDatabase)('alerts (as the restro_app role)', () => {
         expect(result).toMatchObject({ status: 'refused', code: 'actor_unknown' })
         expect(await stored(device.endpoint)).toBeUndefined()
       })
+    })
+
+    it('ends one account’s alerts on a device it signed out on, and nobody else’s', async () => {
+      const device = subscription(8)
+      await applyService(world.app, { type: 'push.subscribe', ...device }, user(answererId))
+      const end = (userId: string) =>
+        applyOrganization(
+          world.app,
+          { type: 'push.end', userId, endpointHash: endpointHashOf(device.endpoint) },
+          {
+            tenantId: world.tenantId,
+            origin: 'worker',
+            actor: { kind: 'system' },
+            jobId: newId('jb'),
+          },
+        )
+      expect(await end(ownerId)).toMatchObject({ status: 'accepted' })
+      expect((await stored(device.endpoint))?.revoked_at).toBeNull()
+      expect(await end(answererId)).toMatchObject({ status: 'accepted' })
+      const ended = (await stored(device.endpoint))?.revoked_at
+      expect(ended).not.toBeNull()
+      // Asked again it changes nothing.
+      expect(await end(answererId)).toMatchObject({ status: 'accepted' })
+      expect((await stored(device.endpoint))?.revoked_at).toEqual(ended)
     })
 
     it('ends a device for its own account, never for another, and for the worker', async () => {

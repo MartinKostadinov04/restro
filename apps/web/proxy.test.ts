@@ -64,6 +64,7 @@ describe('proxy (the optimistic sign-in gate)', () => {
       '/login',
       // A tablet pairs before it has any sign-in (#311).
       '/pair',
+      '/phone',
       // Restro's notice and terms for guests are public (#812).
       '/legal/privacy',
       '/legal/terms',

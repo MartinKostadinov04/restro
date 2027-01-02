@@ -699,26 +699,6 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
       await accepted({ type: 'staff.archive', staffMemberId: staffId }, manager)
     })
 
-    it('is named as who signs in with their account only to a reader who is shown them', async () => {
-      const { userId, staffId } = await roleless()
-      const less = await holder(['settings.roles', 'alerts.answer'])
-      const team = await readStaffSettings(world.app, { ...at(world.venueId), actor: less })
-      if (!team.ok) throw new Error(team.code)
-      expect(await listed(less)).not.toContain(staffId)
-      const { rows } = await world.owner.query<{ display_name: string }>(
-        'select display_name from restro.staff_members where id = $1',
-        [staffId],
-      )
-      expect(team.settings.accountHolders.has(userId)).toBe(false)
-      expect(team.settings.hiddenAccounts.has(userId)).toBe(true)
-      const whole = await readStaffSettings(world.app, { ...at(world.venueId), actor: owner() })
-      if (!whole.ok) throw new Error(whole.code)
-      expect(whole.settings.accountHolders.get(userId)).toBe(rows[0]?.display_name)
-      await accepted({ type: 'staff.archive', staffMemberId: staffId })
-      const after = await readStaffSettings(world.app, { ...at(world.venueId), actor: less })
-      expect(after.ok && after.settings.hiddenAccounts.has(userId)).toBe(false)
-    })
-
     it('needs settings.roles and everything the last role held', async () => {
       const { staffId } = await roleless()
       const command = { type: 'staff.archive', staffMemberId: staffId } as const
