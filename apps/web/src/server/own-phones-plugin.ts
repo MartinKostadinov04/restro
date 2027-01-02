@@ -396,7 +396,8 @@ async function provenUse(
 
 /**
  * Signs the person in with their passkey, and ends whatever sign-in this browser had before, with its
- * alerts if it was somebody else's.
+ * alerts if it was somebody else's. Once the new cookie is set the person is in, so nothing about the
+ * one before makes it fail.
  */
 async function signIn(
   ctx: Ctx,
@@ -415,8 +416,13 @@ async function signIn(
   )
   await setSessionCookie(ctx, { session, user }, false)
   if (before === null) return
-  await internalAdapter.deleteSession(before.token)
   if (alerts !== undefined && before.userId !== user.id) await endAlertsHere(before, alerts)
+  try {
+    await internalAdapter.deleteSession(before.token)
+  } catch (error) {
+    // This browser no longer has that sign-in's cookie; its row runs out by itself.
+    logError('sign_in_before_not_ended', error)
+  }
 }
 
 /**

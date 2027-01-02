@@ -879,6 +879,51 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       expect(await sentTo(alerts)).toEqual([])
     })
 
+    it('end, and the new person is in, also when the sign-in before can’t be deleted', async () => {
+      const before = giverOf(a)
+      const browser = await signedInWithPassword(before.userId)
+      const phone = new SoftwarePhone()
+      const { code } = await codeFor(await waiter())
+      const { passkey } = await readyToSave(browser, phone, code)
+      const other = await withPhone()
+      const { internalAdapter } = await auth.$context
+      const failing = vi.spyOn(internalAdapter, 'deleteSession')
+      const undeletable = async (ask: (alerts: string) => Promise<unknown>, whose: string) => {
+        const alerts = await alertsOn(whose)
+        failing.mockRejectedValueOnce(new Error('connection lost'))
+        const calls = failing.mock.calls.length
+        const answer = await ask(alerts)
+        expect(failing.mock.calls.length).toBe(calls + 1)
+        expect(await sentTo(alerts)).toEqual([])
+        expect(await browser.opens(a)).toBe(a.venues[0].id)
+        return answer
+      }
+      try {
+        expect(
+          await undeletable(
+            (alerts) => browser.ask('/phone/save', { passkey, alerts }),
+            before.userId,
+          ),
+        ).toEqual({ ok: true, signedIn: true })
+        const [saved] = (
+          await owner.query<{ user_id: string }>(
+            'select user_id from restro.auth_passkey where credential_id = $1',
+            [phone.keys[0]?.id],
+          )
+        ).rows
+        const asked = await browser.ask('/passkey/options', { for: 'sign_in' })
+        const used = other.phone.use(asked.options)
+        expect(
+          await undeletable(
+            (alerts) => browser.ask('/passkey/verify', { passkey: used, alerts }),
+            saved?.user_id ?? '',
+          ),
+        ).toEqual({ ok: true })
+      } finally {
+        failing.mockRestore()
+      }
+    })
+
     it('end at both clubs of an account as it signs out, and only its own', async () => {
       const ana = await withPhone()
       const boris = await withPhone()
