@@ -53,6 +53,8 @@ export interface RunOptions<R extends Answer> {
    */
   readonly gives?: string
   readonly undoGives?: string
+  /** The change is to a role itself: whoever holds it gains or loses, on either side of a code. */
+  readonly editsRole?: boolean
   /** Called with the accepted answer. */
   readonly onOk?: (answer: R) => void
   /** Called when the change did not happen (the control returns to its saved value). */
@@ -134,6 +136,7 @@ export function useSettingsRun(email: string) {
     readonly {
       phones: number
       gives: string | undefined
+      editsRole: boolean | undefined
       go: () => void
       cancel: (() => void) | undefined
     }[]
@@ -189,8 +192,8 @@ export function useSettingsRun(email: string) {
           const phones = phonesIn(answer.details)
           if (error === 'phones_would_end' && phones !== null) {
             const go = () => run(action, options, phones)
-            const { gives, onCancel: cancel } = options
-            setEnding((all) => [...all, { phones, gives, go, cancel }])
+            const { gives, editsRole, onCancel: cancel } = options
+            setEnding((all) => [...all, { phones, gives, editsRole, go, cancel }])
             options.onFail?.(error)
             return
           }
@@ -240,9 +243,11 @@ export function useSettingsRun(email: string) {
               <DialogHeader>
                 <DialogTitle>{t('sf_phones_end_q', { n: first.phones })}</DialogTitle>
                 <DialogDescription>
-                  {first.gives === undefined
-                    ? t('sf_phones_end_body', { n: first.phones })
-                    : t('sf_phones_end_given', { n: first.phones, name: first.gives })}
+                  {first.gives !== undefined
+                    ? t('sf_phones_end_given', { n: first.phones, name: first.gives })
+                    : t(first.editsRole ? 'sf_phones_end_role' : 'sf_phones_end_body', {
+                        n: first.phones,
+                      })}
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>

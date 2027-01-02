@@ -145,6 +145,7 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
       },
       {
         background: true,
+        editsRole: true,
         words: (error) =>
           words.words?.(error) ?? (error === 'invalid_command' ? t('err.invalid') : undefined),
         onOk: (answer) => {

@@ -100,6 +100,16 @@ describe('a change that would end phones', () => {
     expect(again.textContent).toContain('someone with fewer permissions than Ana will have')
   })
 
+  it('names neither side when a role itself changes', async () => {
+    action.mockResolvedValue(ends(1))
+    await change({ editsRole: true })
+    const dialog = await screen.findByRole('dialog', { name: 'Remove 1 phone too?' })
+    expect(dialog.textContent).toContain(
+      'someone who will have fewer permissions than the person using it',
+    )
+    expect(dialog.textContent).toContain("This can't be undone.")
+  })
+
   it('is not made when they keep it as it is', async () => {
     action.mockResolvedValue(ends(1))
     const onCancel = vi.fn()

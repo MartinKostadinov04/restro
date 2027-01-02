@@ -441,6 +441,23 @@ describe('saving a role', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
+  it('says why phones would go, and takes the tick back when the role stays as it is', async () => {
+    vi.mocked(saveRoleAction).mockResolvedValue({
+      ok: false,
+      error: 'phones_would_end',
+      details: { phones: 1 },
+    })
+    const { user } = await open()
+    await openGroup(user)
+    const key = three[0] as PermissionKey
+    await user.click(box(key))
+    const dialog = await screen.findByRole('dialog', { name: 'Remove 1 phone too?' })
+    expect(dialog.textContent).toContain('fewer permissions than the person using it')
+    await user.click(screen.getByRole('button', { name: 'Keep as it is' }))
+    await waitFor(() => expect(box(key).getAttribute('aria-checked')).toBe('false'))
+    expect(saveRoleAction).toHaveBeenCalledTimes(1)
+  })
+
   it('puts back its own tick when the save fails', async () => {
     vi.mocked(saveRoleAction).mockResolvedValue({ ok: false, error: 'failed' })
     const { user } = await open()

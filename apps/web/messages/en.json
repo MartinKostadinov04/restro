@@ -4189,6 +4189,7 @@
     "sf_phones_end_q": "Remove {n, plural, one {# phone} other {# phones}} too?",
     "sf_phones_end_body": "{n, plural, one {This phone was added with a code from someone who will now have fewer permissions. It is signed out at once and needs a new code.} other {These phones were added with a code from someone who will now have fewer permissions. They are signed out at once and need a new code.}} This can't be undone.",
     "sf_phones_end_given": "{n, plural, one {This phone was added with a code from someone with fewer permissions than {name} will have. It is signed out at once and needs a new code.} other {These phones were added with a code from someone with fewer permissions than {name} will have. They are signed out at once and need a new code.}} This can't be undone.",
+    "sf_phones_end_role": "{n, plural, one {This phone was added with a code from someone who will have fewer permissions than the person using it. It is signed out at once and needs a new code.} other {These phones were added with a code from someone who will have fewer permissions than the person using them. They are signed out at once and need a new code.}} This can't be undone.",
     "sf_phones_end_go": "{n, plural, one {Change and remove phone} other {Change and remove phones}}",
     "sf_keep_role": "Keep as it is",
     "sf_fail": "Couldn't load the staff. Check the connection; it tries again by itself.",
