@@ -18,10 +18,7 @@
 // device (the tablet mode of RR-O35), or with a person's PIN.
 //
 // The code itself is never stored or logged: its keyed hash goes to the service, and a pointer
-// from its selector to the organisation and venue (a Better Auth `verification` row, the one table
-// read before anyone's organisation is known) lets the tablet find its venue. The pointer lives
-// as long as the code and is deleted once the code is used, cancelled or locked; one that simply
-// ran out is removed by the worker's daily sweep (`pairing-pointer-sweep`, #873).
+// (`code-pointers.ts`) lets the tablet find its venue.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
@@ -29,25 +26,18 @@ import {
   DEVICE_CODE_VALID_SECONDS,
   DEVICE_PAIRING_POINTER_PREFIX,
   deviceCodeHash,
-  deviceCodeSelector,
   deviceKeyHash,
   formatDeviceCode,
-  generateDeviceCode,
   type TabletRole,
 } from '@restro/core/service'
-import {
-  authSession,
-  authVerification,
-  devicePairingCodes,
-  sharedDevices,
-  withTenant,
-} from '@restro/db'
+import { authSession, devicePairingCodes, sharedDevices, withTenant } from '@restro/db'
 import { and, eq, gt, isNull, sql } from 'drizzle-orm'
 
 import { getAuthDb, getPool } from '../db'
 import { serverEnv } from '../env'
 import { BadCodeLimiter } from '../guard/bad-codes'
 import { runSettingsCommand, type SettingsResult, type SettingsScope } from '../settings/command'
+import { codePointers } from './code-pointers'
 
 export { DEVICE_ACCOUNT_NAME, isDeviceAccountEmail } from '@restro/core/service'
 
@@ -77,52 +67,8 @@ export function deviceCodeKey(): string {
   return serverEnv().BETTER_AUTH_SECRET
 }
 
-/** The pointer's identifier for a selector. */
-export function pointerIdentifier(selector: string): string {
-  return `${DEVICE_PAIRING_POINTER_PREFIX}${selector}`
-}
-
-/** Where a pointer leads: the organisation and venue of the code. */
-export interface CodePlace {
-  readonly tenantId: string
-  readonly venueId: string
-}
-
-const PLACE = /^(tn_[0-9A-Za-z]+) (vn_[0-9A-Za-z]+)$/
-
-/** The live pointers of a selector (one, unless two codes were being made at once). */
-export async function codePlacesOf(selector: string): Promise<CodePlace[]> {
-  const rows = await getAuthDb()
-    .select({ value: authVerification.value })
-    .from(authVerification)
-    .where(
-      and(
-        eq(authVerification.identifier, pointerIdentifier(selector)),
-        gt(authVerification.expiresAt, sql`now()`),
-      ),
-    )
-  return rows.flatMap((row) => {
-    const match = PLACE.exec(row.value)
-    return match?.[1] === undefined || match[2] === undefined
-      ? []
-      : [{ tenantId: match[1], venueId: match[2] }]
-  })
-}
-
-/** Deletes the pointer of a selector at a place (the code was used, cancelled or locked). */
-export async function dropPointer(selector: string, place: CodePlace): Promise<void> {
-  await getAuthDb()
-    .delete(authVerification)
-    .where(
-      and(
-        eq(authVerification.identifier, pointerIdentifier(selector)),
-        eq(authVerification.value, `${place.tenantId} ${place.venueId}`),
-      ),
-    )
-}
-
-/** How many codes "Add a device" tries before giving up (a selector clash is 1 in 32,768). */
-const ISSUE_ATTEMPTS = 5
+/** From a tablet's code to its venue (`code-pointers.ts`). */
+export const tabletCodes = codePointers(DEVICE_PAIRING_POINTER_PREFIX)
 
 /** What "Add a device" answers: the code to show once, and until when it works. */
 export type AddDeviceResult =
@@ -134,52 +80,32 @@ export type AddDeviceResult =
     }
   | { readonly ok: false; readonly error: string }
 
-/**
- * A new code for a new device of the venue. The selector must be free among the live codes of
- * every organisation: the pointer is written first and counted, and a clash (or core's
- * `code_taken`) drops this pointer and draws another code, never touching the other code.
- */
+/** A new code for a new device of the venue. */
 export async function addDevice(
   scope: SettingsScope,
   name: string,
   roleId?: TabletRole,
 ): Promise<AddDeviceResult> {
   const key = deviceCodeKey()
-  for (let attempt = 0; attempt < ISSUE_ATTEMPTS; attempt++) {
-    const code = generateDeviceCode()
-    const selector = deviceCodeSelector(code)
-    const place = { tenantId: scope.tenantId, venueId: scope.venueId }
-    const db = getAuthDb()
-    await db.insert(authVerification).values({
-      id: `dp_${randomBytes(16).toString('hex')}`,
-      identifier: pointerIdentifier(selector),
-      value: `${place.tenantId} ${place.venueId}`,
-      expiresAt: new Date(Date.now() + DEVICE_CODE_VALID_SECONDS * 1000),
-    })
-    if ((await codePlacesOf(selector)).length > 1) {
-      await dropPointer(selector, place)
-      continue
-    }
-    const result: SettingsResult = await runSettingsCommand(scope, {
-      type: 'device.code_issue',
-      name,
-      selector,
-      codeHash: deviceCodeHash(key, code),
-      ...(roleId === undefined ? {} : { roleId }),
-    })
-    if (!result.ok) {
-      await dropPointer(selector, place)
-      if (result.error === 'code_taken') continue
-      return { ok: false, error: result.error }
-    }
-    return {
-      ok: true,
-      deviceId: String(result.details?.deviceId ?? ''),
-      code: formatDeviceCode(code),
-      expiresAt: String(result.details?.expiresAt ?? ''),
-    }
+  const { code, result } = await tabletCodes.issue(
+    { tenantId: scope.tenantId, venueId: scope.venueId },
+    DEVICE_CODE_VALID_SECONDS,
+    (code, selector) =>
+      runSettingsCommand(scope, {
+        type: 'device.code_issue',
+        name,
+        selector,
+        codeHash: deviceCodeHash(key, code),
+        ...(roleId === undefined ? {} : { roleId }),
+      }),
+  )
+  if (!result.ok) return { ok: false, error: result.error }
+  return {
+    ok: true,
+    deviceId: String(result.details?.deviceId ?? ''),
+    code: formatDeviceCode(code),
+    expiresAt: String(result.details?.expiresAt ?? ''),
   }
-  return { ok: false, error: 'failed' }
 }
 
 /** Takes back a code nobody has used, and its pointer. */
@@ -200,7 +126,7 @@ export async function cancelDevice(
   )
   const result = await runSettingsCommand(scope, { type: 'device.code_cancel', deviceId })
   if (result.ok && code !== undefined) {
-    await dropPointer(code.selector, { tenantId: scope.tenantId, venueId: scope.venueId })
+    await tabletCodes.drop(code.selector, { tenantId: scope.tenantId, venueId: scope.venueId })
   }
   return result
 }

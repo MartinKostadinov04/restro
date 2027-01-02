@@ -112,6 +112,11 @@ payment_account.tick | from staff | account.connect; a fresh sign-in
 payment_account.watched | from worker | no permission
 payment_recovery.failing | from worker | no permission
 payment_recovery.recovered | from worker | no permission
+phone.code_cancel | from staff | people.phone; a fresh sign-in
+phone.code_issue | from staff | people.phone; a fresh sign-in
+phone.code_try | from guest | no permission
+phone.end | from staff | people.phone; a fresh sign-in
+phone.save | from guest | no permission
 pin.reset | from staff | people.pin; a fresh sign-in
 pin.reset_many | from staff | people.pin; a fresh sign-in
 pin.reveal | from staff | people.pin; a fresh sign-in

@@ -120,7 +120,7 @@ One function holds these rules for every people and role command, always on `Hel
 - **Why not the PIN on phones,** as I first said: the US sign-in standard accepts a four-digit code only when it unlocks a key inside the phone, not when a server checks it. A passkey is that, and is quicker than typing.
 - **Owners** keep email and password and can add a passkey. **Restro's team** must have one before the first real club.
 - Each person's phones are listed under their name and can be ended there, with their sessions. Leaving ends all of them. The phone shows the passkey as "person · club", so somebody who works at two clubs can tell them apart.
-- **Built as our own route** on `@simplewebauthn/server` and `@simplewebauthn/browser`, the library underneath Better Auth's passkey add-on. The add-on, at our version, doesn't insist on the phone's lock and lets any open session add a phone.
+- **Built as our own route** on `@simplewebauthn/server` and `@simplewebauthn/browser`, the library underneath Better Auth's passkey add-on. The add-on, at our version, adds a phone to whoever is signed in on it, where ours goes by the code whoever is signed in, and it saves the passkey apart from our own step, so the code couldn't be spent in the same one.
 
 ## 7. What happens to what exists
 

@@ -27,11 +27,12 @@ import { devicePairing } from './device-pairing-plugin'
 import { clientAddressFrom, serverEnv } from './env'
 import { authModelId } from './ids'
 import { logError } from './log'
+import { ownPhones } from './own-phones-plugin'
 import { firstOrganizationOf } from './staff/leaving'
 
 /**
  * Paths of Better Auth's HTTP API that the admin does not offer (server code is unaffected). The
- * browser uses only sign-in, sign-out, its session and tablet pairing; everything else is closed,
+ * browser uses only sign-in, sign-out, its session, tablet pairing and people's own phones; everything else is closed,
  * here or in `CLOSED_HTTP_PREFIXES`. A test holds both lists against the library's own endpoints.
  */
 const DISABLED_HTTP_PATHS = [
@@ -121,13 +122,15 @@ export const SESSION_OPTIONS = {
     // How the session was made (D212), kept on its row only: no request sets it and no answer
     // of Better Auth's carries it.
     madeBy: { type: 'string', required: false, input: false, returned: false },
+    // The passkey it was made with (#1280); `accountOf` asks on every request whether that one counts.
+    passkeyId: { type: 'string', required: false, input: false, returned: false },
   },
 } as const
 
 /** How long a person's name may be in the staff list. */
 const MAX_PERSON_NAME_LENGTH = 60
 
-/** Better Auth's own path of the password sign-in, the one way a person starts a session today. */
+/** Better Auth's own path of the password sign-in; the other way in is a passkey (`ownPhones`). */
 const PASSWORD_SIGN_IN_PATH = '/sign-in/email'
 
 /** `scripts: true` leaves out the Next.js cookie plugin, which only works inside a request. */
@@ -156,7 +159,7 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
           // A new session starts in the person's first organisation (the one they joined first),
           // of those they have not left (#1252); a sign-in of Restro's team starts in none (D211).
           // The row says how the session was made (D212): the maker names it, as a tablet's
-          // pairing does, or the path does. Made any other way, it stays empty and counts for
+          // pairing and a passkey do, or the path does. Made any other way, it stays empty and counts for
           // nothing that asks how.
           before: async (session, context) => ({
             data: {
@@ -206,6 +209,8 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
       }),
       // A bar tablet pairs with the owner's one-time code (D153, #311): `/device/pair`.
       devicePairing(),
+      // People's own phones (#1280): `/phone/…` and `/passkey/…`.
+      ownPhones(),
       closedPrefixes,
       // Must be last: lets server actions that call `auth.api` set cookies.
       ...(scripts ? [] : [nextCookies()]),

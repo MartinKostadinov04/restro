@@ -54,9 +54,8 @@ import { clientAddressFrom } from './env'
 import { clientNetwork } from './guard/bad-codes'
 import { authModelId } from './ids'
 import { logError, logWarn } from './log'
+import type { CodePlace } from './staff/code-pointers'
 import {
-  type CodePlace,
-  codePlacesOf,
   DEVICE_ACCOUNT_NAME,
   DEVICE_COOKIE_MAX_AGE_SECONDS,
   DEVICE_SESSION_YEARS,
@@ -65,11 +64,11 @@ import {
   deviceCodeKey,
   deviceKeyCookieName,
   deviceKeyOf,
-  dropPointer,
   isDeviceAccountEmail,
   newDeviceKey,
   pairingBadCodes,
   signOutDeviceAccount,
+  tabletCodes,
 } from './staff/device-pairing'
 
 /** What the tablet is told. */
@@ -142,7 +141,7 @@ export function devicePairing() {
           const code = normalizeDeviceCode(ctx.body.code)
           if (code === null) return wrong()
           const selector = deviceCodeSelector(code)
-          const [place] = await codePlacesOf(selector)
+          const [place] = await tabletCodes.placesOf(selector)
           if (place === undefined) return wrong()
           const key = deviceCodeKey()
           const codeHash = deviceCodeHash(key, code)
@@ -157,7 +156,7 @@ export function devicePairing() {
           ).result
           if (tried.status !== 'accepted') {
             if (tried.code === 'code_locked' || tried.code === 'code_expired') {
-              await dropPointer(selector, place)
+              await tabletCodes.drop(selector, place)
             }
             if (
               tried.code === 'code_wrong' ||
@@ -216,7 +215,7 @@ export function devicePairing() {
             ).result
             if (paired.status !== 'accepted') {
               await dropAttempt()
-              if (paired.code === 'code_expired') await dropPointer(selector, place)
+              if (paired.code === 'code_expired') await tabletCodes.drop(selector, place)
               return answer({
                 ok: false,
                 error:
@@ -225,7 +224,7 @@ export function devicePairing() {
                     : 'failed',
               })
             }
-            await dropPointer(selector, place)
+            await tabletCodes.drop(selector, place)
             await setSessionCookie(ctx, { session, user }, false, {
               maxAge: DEVICE_COOKIE_MAX_AGE_SECONDS,
             })

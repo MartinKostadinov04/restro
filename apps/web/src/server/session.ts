@@ -19,6 +19,7 @@ import {
 } from './staff/device-pairing'
 import { factsOfSignIn } from './staff/facts'
 import { accountOf, endSession, finishLeaving, isUnfinished, placeOf } from './staff/leaving'
+import { keyHolds } from './staff/own-phones'
 import { organizationById, teamSignInOf } from './staff/team'
 
 /** An organisation the person belongs to, or as Restro's team is in. `id` is the tenant id (`tn_…`). */
@@ -43,7 +44,8 @@ export interface SignedIn {
    */
   readonly sessionId: string
   /**
-   * When this session began, i.e. when the person last entered their password (#72): a settings
+   * When this session began, i.e. when the person last entered their password or used their
+   * passkey (#72, #1280): a settings
    * change asks for it again after 15 minutes (`FRESH_SIGN_IN_MINUTES`, D122 §7).
    */
   readonly signedInAt: Date
@@ -76,6 +78,9 @@ export interface SignedIn {
  * work in is asked about (`placeOf`), so `organizations` may still name another one they have left:
  * it is a list to switch between and gives nothing, because switching to it asks then.
  *
+ * A sign-in made with a passkey (#1280) lasts only as long as the passkey: once a phone is ended, every
+ * sign-in made with it is refused here at its next request.
+ *
  * Restro's team (D211) is in the organisation its session entered (`enterOrganization`) and in no
  * other, a membership of their own included. Their grant is read here on every request, and a
  * sign-in older than 12 hours, or than the grant, is ended.
@@ -91,7 +96,11 @@ export const getAccess = cache(async (): Promise<SignedIn | null> => {
     sessionId: session.session.id,
     signedInAt: new Date(session.session.createdAt),
   }
-  const account = await accountOf(session.user.id)
+  const account = await accountOf(session.user.id, session.session.id)
+  if (!keyHolds(account)) {
+    await endSession(session.session.id)
+    return null
+  }
   const team = await teamSignInOf(account, signedIn)
   if (team === 'over') {
     await endSession(session.session.id)
