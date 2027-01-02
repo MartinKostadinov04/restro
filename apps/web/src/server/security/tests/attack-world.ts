@@ -792,8 +792,13 @@ export async function rowsMentioning(
   return found
 }
 
+/** What removing an organisation needs to know of it. */
+type RemovableOrg = Pick<SeededOrg, 'tenantId' | 'ownerId' | 'adminId' | 'memberId'> & {
+  readonly venues: readonly Pick<SeededVenue, 'phoneAccount'>[]
+}
+
 /** Removes the organisations and everything they hold (owner pool, foreign keys off). */
-export async function removeOrgs(owner: pg.Pool, orgs: readonly SeededOrg[]): Promise<void> {
+export async function removeOrgs(owner: pg.Pool, orgs: readonly RemovableOrg[]): Promise<void> {
   const client = await owner.connect()
   try {
     await client.query("set session_replication_role = 'replica'")

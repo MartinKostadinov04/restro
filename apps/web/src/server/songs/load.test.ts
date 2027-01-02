@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { holdRoleAtVenue } from '../../../scripts/lib/seed-venue-role'
 import { getPool } from '../db'
-import { removeOrgs, type SeededOrg } from '../security/tests/attack-world'
+import { removeOrgs } from '../security/tests/attack-world'
 import { hasDatabase, openOwnerPool, testSlug, useTestServerEnvironment } from '../test-database'
 import { loadDjView } from './load'
 
@@ -92,7 +92,7 @@ describe.skipIf(!hasDatabase)('the DJ’s view: who may change the switch (as re
   afterAll(async () => {
     if (owner) {
       await removeOrgs(owner, [
-        { tenantId: tenant, ownerId, adminId: ownerId, memberId } as SeededOrg,
+        { tenantId: tenant, ownerId, adminId: ownerId, memberId, venues: [] },
       ])
       await owner.end()
     }

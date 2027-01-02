@@ -176,6 +176,8 @@ export function PersonPhones({
 
       <Dialog open={open && code !== null} onOpenChange={setOpen}>
         <DialogContent
+          // What to do with a code is said only while there is one.
+          {...(code?.state === 'waiting' ? {} : { 'aria-describedby': undefined })}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             adding.current?.focus()
@@ -185,9 +187,11 @@ export function PersonPhones({
             <>
               <DialogHeader>
                 <DialogTitle className="break-words">{t('sf_ph_code_title', { name })}</DialogTitle>
-                <DialogDescription>
-                  {t('sf_ph_code_body', { name, address, time: time(code.expiresAt) })}
-                </DialogDescription>
+                {code.state === 'waiting' ? (
+                  <DialogDescription>
+                    {t('sf_ph_code_body', { name, address, time: time(code.expiresAt) })}
+                  </DialogDescription>
+                ) : null}
               </DialogHeader>
               {code.state !== 'waiting' ? null : (
                 <p

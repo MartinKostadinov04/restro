@@ -12,6 +12,7 @@ import { isPhoneAccountEmail, PHONE_ACCOUNT_EMAIL_DOMAIN } from '../phone-accoun
 import { openTeamRows } from '../testing/team-world'
 import { deviceCodeHash, deviceCodeSelector, generateDeviceCode } from './device-pairing'
 import { applyService, SERVICE_COMMANDS, type ServiceCommand } from './index'
+import { readLog } from './night-read'
 import {
   NewPasskeySchema,
   PHONE_CODE_LIVE_MAX,
@@ -655,6 +656,31 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
         expect(saved).toMatchObject(refused('code_expired'))
       }
     }, 30_000)
+  })
+
+  it("the Log names the person for their phone, and nobody's phone as a guest's", async () => {
+    const who = await somebody()
+    await phoneOf(who)
+    const code = await codeFor(who)
+    const wrong = { ...code, codeHash: '0'.repeat(64) }
+    for (let tries = 0; tries < PHONE_CODE_MAX_WRONG_TRIES; tries += 1) {
+      await asPhone(trying(wrong))
+    }
+    const read = await readLog(world.app, {
+      tenantId: world.tenantId,
+      venueId: first,
+      actor: owner.as,
+    })
+    if (!read.ok) throw new Error(read.code)
+    const mine = read.page.rows.filter(
+      ({ toState }) => toState === 'own_phone_added' || toState === 'phone_code_locked',
+    )
+    // The newest first.
+    expect(mine.slice(0, 2).map(({ toState, who: by }) => [toState, by])).toEqual([
+      ['phone_code_locked', { kind: 'restro' }],
+      ['own_phone_added', { kind: 'person', name: 'Test person' }],
+    ])
+    expect(read.page.rows.some(({ who: by }) => by.kind === 'guest')).toBe(false)
   })
 
   describe('what ends a phone', () => {

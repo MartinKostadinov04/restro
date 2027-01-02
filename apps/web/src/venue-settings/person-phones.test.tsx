@@ -186,6 +186,7 @@ describe('the code', () => {
     await later()
     expect(readPhoneCodeAction).toHaveBeenCalledWith({ venueId: VENUE, codeId: CODE })
     expect(within(dialog).getByRole('status').textContent).toBe('Phone added.')
+    expect(dialog.textContent).not.toContain('type the code')
     expect(screen.queryByTestId('person-phone-code')).toBeNull()
     expect(within(dialog).queryByRole('button', { name: 'Cancel the code' })).toBeNull()
     expect(refresh).toHaveBeenCalledTimes(1)
@@ -211,6 +212,7 @@ describe('the code', () => {
     expect(within(dialog).getByRole('status').textContent).toBe(
       'The code no longer works. Close this and add the phone again.',
     )
+    expect(dialog.textContent).not.toContain('type the code')
     expect(screen.queryByTestId('person-phone-code')).toBeNull()
     expect(refresh).not.toHaveBeenCalled()
   })
