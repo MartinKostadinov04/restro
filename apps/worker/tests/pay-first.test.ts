@@ -973,7 +973,8 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
             `select to_state as to, details->>'pausedBy' as by, details->>'pauseId' as pause
                from restro.log_entries
               where payment_id = $1 and kind = 'payment.state'
-                and to_state in ('cancelling', 'released') order by seq`,
+                and to_state in ('cancelling', 'released')
+                and from_state <> to_state order by seq`,
             [id],
           ),
         ).toEqual([

@@ -50,6 +50,7 @@ import { PAYMENT_UNCONFIRMED_KIND } from './alert-rules'
 import type { AlertLocale } from './alert-text'
 import { paymentLineName } from './bill'
 import { defineCommand, type ServiceTx } from './definition'
+import { BUSY_ANSWER } from './emptied-bill'
 import { type EnterRefusalReason, PRICE_CHANGED_REASON } from './end-reasons'
 import { writeOrder } from './order'
 import {
@@ -66,6 +67,8 @@ import {
 import { keepNewPrices, movePayFirstSentOrder } from './pay-first-sent-order'
 import {
   at,
+  busyEnding,
+  busyWait,
   CodeSchema,
   type Locked,
   lockRoute,
@@ -413,7 +416,7 @@ const paymentId = idSchema('py')
 /** What a refusal of the entry means for the guest (the template words each). */
 function enterRefusalReason(code: string | null): EnterRefusalReason {
   // Another bill on the payment table (a waiter's), or the POS said it is busy: the queue's answer.
-  if (code === 'payment_table_busy' || code === 'busy') return 'busy'
+  if (code === 'payment_table_busy' || code === BUSY_ANSWER) return 'busy'
   if (code === 'line_refused' || code === 'item_unavailable') return 'item_unavailable'
   return 'enter_refused'
 }
@@ -468,16 +471,20 @@ export function paymentEntered() {
       const queued = payment.state === 'queued' && payment.paymentTableId !== null
       if (!queued && !cancelled) return at(payment, payment.state, false)
       if (command.outcome === 'entered') {
-        await move(stx, locked, 'entered')
+        const waited = await busyWait(stx, payment, 'addLines')
+        await move(stx, locked, 'entered', {}, waited)
         await movePayFirstSentOrder(stx, payment, ['waiting'], 'added', {
           posBillRef: command.billRef,
         })
         await dropLines(stx, locked)
-        return at(payment, 'entered', true)
+        return at(payment, 'entered', true, waited)
       }
       if (command.outcome === 'refused' && !attempted) {
-        await move(stx, locked, 'cancelling', { reason: enterRefusalReason(command.code) })
-        return at(payment, 'cancelling', true)
+        // A POS that stayed busy ends it with what ended its wait (#1521).
+        const busy = command.code === BUSY_ANSWER ? await busyEnding(stx, payment) : null
+        const reason = busy?.reason ?? enterRefusalReason(command.code)
+        await move(stx, locked, 'cancelling', { reason }, busy?.details)
+        return at(payment, 'cancelling', true, busy?.details)
       }
       await move(stx, locked, 'unconfirmed', { reason: 'enter_unknown' }, { code: command.code })
       await raise(

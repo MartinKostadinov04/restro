@@ -1797,6 +1797,29 @@ async function route(
   return answer
 }
 
+/** Counts a wait over `PAYMENT_LONG_WAIT_MS` (#111): the Log's line carries `longWait` too. */
+function countLongWait(
+  env: PaymentEnvironment,
+  payment: PaymentRow,
+  answer: Awaited<ReturnType<typeof route>>,
+  words: string,
+): void {
+  const { waitedMs } = answer.details
+  if (typeof waitedMs !== 'number' || waitedMs <= PAYMENT_LONG_WAIT_MS) return
+  env.log.info({ paymentId: payment.id, waitedMs }, words)
+}
+
+/** What became of a payment's move or entry at the POS; a long wait for a busy one is counted. */
+async function tellWrite(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  command: Record<string, unknown> & { readonly type: 'payment.isolated' | 'payment.entered' },
+): Promise<void> {
+  const answer = await route(env, target, command)
+  countLongWait(env, payment, answer, 'a payment waited long for a busy POS')
+}
+
 /**
  * The provider says a card was charged above its part, which core never records: since when is kept,
  * and Restro's team is told once, after 30 minutes (`payment.charge_refused`, #1290).
@@ -2154,11 +2177,7 @@ async function claimTable(
     }
   }
   const claimed = await route(env, target, { type: 'payment.claim_table', freeTables: free })
-  const waitedMs = claimed.details.waitedMs
-  if (typeof waitedMs === 'number' && waitedMs > PAYMENT_LONG_WAIT_MS) {
-    // Counted (#111): the Log's `payment.state` line carries `longWait` too.
-    env.log.info({ paymentId: payment.id, waitedMs }, 'a payment waited long for a payment table')
-  }
+  countLongWait(env, payment, claimed, 'a payment waited long for a payment table')
   if (claimed.details.waiting === true) {
     await queuePrepare(env, target, WAIT_SECONDS)
     return 'wait'
@@ -2173,26 +2192,28 @@ async function claimTable(
  * two tries the payment keeps its payment table, and nobody's turn (#1521).
  */
 const isolateStep: RouteStep = async (env, target, payment, deps) => {
+  const isolated = (answer: { readonly outcome: string; readonly code: string | null }) =>
+    tellWrite(env, target, payment, { type: 'payment.isolated', ...answer })
   const pos = await posOf(env, target, payment, deps)
   if (pos === null) {
     // No POS to read: after a move it did not plainly refuse, nothing shows that nothing moved.
     const earlier = await callsOf(env, target, 'isolateLines')
     const outcome = earlier?.unrefused === true ? 'partly' : 'refused'
-    await route(env, target, { type: 'payment.isolated', outcome, code: 'bill_closed' })
+    await isolated({ outcome, code: 'bill_closed' })
     return 'next'
   }
   const again = await afterBusy(env, target, payment, 'isolateLines')
   if (again.next === 'wait') return waitForTurn(env, target)
   // Every move was plainly refused: nothing to look for, so a paused connection is not waited for.
   if (again.next === 'end' && !again.unrefused) {
-    await route(env, target, { type: 'payment.isolated', outcome: 'refused', code: BUSY_ANSWER })
+    await isolated({ outcome: 'refused', code: BUSY_ANSWER })
     return 'next'
   }
   if (pos.paused) throw new PaymentStepRetry('the connection is paused')
   const sources = await sourcesOf(env, target, payment, pos)
   if (again.next === 'end') {
     const outcome = await stopped(true, sources, await ownLines(env, target))
-    await route(env, target, { type: 'payment.isolated', outcome, code: BUSY_ANSWER })
+    await isolated({ outcome, code: BUSY_ANSWER })
     return 'next'
   }
   const paymentTable = await paymentTableOf(env, target, payment)
@@ -2208,7 +2229,7 @@ const isolateStep: RouteStep = async (env, target, payment, deps) => {
       return 'wait'
     }
     if (isBusy(outcome) && timeLeft(env, payment)) return waitForTurn(env, target)
-    await route(env, target, { type: 'payment.isolated', ...outcome })
+    await isolated({ ...outcome })
     return 'next'
   }
   const fence = await takeTurn(env, target)
@@ -2223,7 +2244,7 @@ const isolateStep: RouteStep = async (env, target, payment, deps) => {
       return 'wait'
     }
     if (isBusy(outcome) && timeLeft(env, payment)) return await waitForTurn(env, target)
-    await route(env, target, { type: 'payment.isolated', ...outcome })
+    await isolated({ ...outcome })
     return 'next'
   } finally {
     await route(env, target, { type: 'payment.turn', release: fence })
@@ -2542,7 +2563,7 @@ const enterStep: RouteStep = async (env, target, payment, deps) => {
   if (again.next === 'wait') return waitForTurn(env, target)
   if (again.next === 'end') {
     // The latest call is the only one that counts here: one with no answer is never sent again.
-    await route(env, target, {
+    await tellWrite(env, target, payment, {
       type: 'payment.entered',
       outcome: 'refused',
       billRef: null,
@@ -2562,7 +2583,7 @@ const enterStep: RouteStep = async (env, target, payment, deps) => {
     return 'next'
   }
   if (isBusy(entry) && timeLeft(env, payment)) return waitForTurn(env, target)
-  await route(env, target, { type: 'payment.entered', ...entry })
+  await tellWrite(env, target, payment, { type: 'payment.entered', ...entry })
   return 'next'
 }
 

@@ -76,6 +76,7 @@ import { ReadingBudgets, readTableOf, TABLE_READ_MIN_GAP_MS } from '../src/jobs/
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import { serviceConnectorFor } from '../src/service-connectors'
+import { captureStops } from './capture-stopped'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -85,7 +86,6 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
-import { captureStops } from './capture-stopped'
 import { removedAccess } from './removed-access'
 import { simBudgets, TEST_WRITE_TIMEOUT_MS } from './sim-pace'
 
@@ -867,7 +867,8 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
           `select to_state as to, details->>'pausedBy' as by, details->>'pauseId' as pause
              from restro.log_entries
             where payment_id = $1 and kind = 'payment.state'
-              and to_state in ('isolated', 'cancelling', 'released') order by seq`,
+              and to_state in ('isolated', 'cancelling', 'released')
+                and from_state <> to_state order by seq`,
           [id],
         )
 

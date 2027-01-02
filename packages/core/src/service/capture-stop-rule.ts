@@ -32,6 +32,13 @@ export const ACCESS_REFUSED_REASON = 'access_refused'
 /** Why a payment is recorded when paying is stopped at the venue: its guest is told it is paused. */
 export const PAUSED_REASON = 'paying_paused'
 
+/**
+ * Why Restro will never charge a payment: the provider refuses Restro's access, or paying is paused.
+ * Either way its guest is told that paying is paused.
+ */
+export const STOPPED_REASONS = [ACCESS_REFUSED_REASON, PAUSED_REASON] as const
+type StoppedReason = (typeof STOPPED_REASONS)[number]
+
 /** What the rule reads of a payment. */
 type Stoppable = Pick<
   typeof payments.$inferSelect,
@@ -73,6 +80,29 @@ export async function stopRefusal(stx: ServiceTx, payment: Stoppable): Promise<S
 export async function stoppedWhy(stx: ServiceTx, id: string): Promise<string | null> {
   const [record] = await stepsNamed(stx, id, CAPTURE_STOPPED_STEP)
   return record === undefined ? null : (record.answer ?? PAUSED_REASON)
+}
+
+/** How a payment that Restro will never charge ends. */
+export interface StoppedEnding {
+  /** Why Restro stopped, as the record says it: every ending says the same, whoever carries it out. */
+  readonly why: StoppedReason
+  /** The provider as it was then, where it refused Restro's access: the alert and the Log name it. */
+  readonly provider: Readonly<Record<string, string>>
+  /** What the Log's line of the ending says. */
+  readonly logged: Readonly<Record<string, string>>
+}
+
+/** What the record makes of the payment's ending; null while it may still be charged. */
+export async function stoppedEnding(
+  stx: ServiceTx,
+  payment: Pick<typeof payments.$inferSelect, 'id' | 'providerKind'>,
+): Promise<StoppedEnding | null> {
+  const said = await stoppedWhy(stx, payment.id)
+  if (said === null) return null
+  const why = STOPPED_REASONS.find((reason) => reason === said) ?? PAUSED_REASON
+  const provider: Record<string, string> =
+    why === ACCESS_REFUSED_REASON ? { providerKind: payment.providerKind } : {}
+  return { why, provider, logged: { cause: why, ...provider } }
 }
 
 /**
