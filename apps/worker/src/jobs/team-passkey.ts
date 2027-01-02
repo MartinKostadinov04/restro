@@ -40,7 +40,7 @@ export function teamPasskeyMessage(name: string, { step, device, at }: TeamPassk
   // As the passkey list says a kind of device it has no name for.
   const what = `${device ?? 'Another device'}, ${readable(at)}`
   return step === 'added'
-    ? `${name} added a passkey to a Restro team account: ${what}. If that wasn’t them, remove it and end their sign-ins.`
+    ? `${name} added a passkey to a Restro team account: ${what}. If that wasn’t them, end that account’s access to Restro’s team now.`
     : `${name} removed a passkey from a Restro team account: ${what}.`
 }
 

@@ -117,7 +117,7 @@ describe.skipIf(!hasDatabase)('a team account’s passkey, told to the team (#15
     await allSent()
     expect(failures).toBe(0)
     expect(sent.splice(0)).toEqual([
-      'Ana Petrova added a passkey to a Restro team account: iPhone, 2 January 2027, 12:00. If that wasn’t them, remove it and end their sign-ins.',
+      'Ana Petrova added a passkey to a Restro team account: iPhone, 2 January 2027, 12:00. If that wasn’t them, end that account’s access to Restro’s team now.',
     ])
   })
 
