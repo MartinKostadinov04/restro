@@ -31,7 +31,7 @@ Four people were tried: somebody who was dismissed (or dismissed at one of two v
 
 - `apps/web/src/server/security/second-look.test.ts`: every action at a second venue of the same organisation.
 - `packages/core/src/service/second-look.test.ts`: who a change is recorded as, tables, a stored role, copying a menu, the tablet after its person has left.
-- New cases in the tests of Telegram links, phones, tablet codes and PINs. The attack tests' stand-in for the job queue takes the payment jobs as the real one does, all of them run with one set of keys (`useAttackEnvironment`), and `tenancy-control.test.ts` fails when a call breaks on the caller's own ids or when many stop writing.
+- New cases in the tests of Telegram links, phones, tablet codes and PINs. The attack tests' stand-in for the job queue takes the payment jobs as the real one does, all of them run with one set of keys (`useAttackEnvironment`), and `tenancy-control.test.ts` names every call that writes nothing on the caller's own ids: any other that stops writing fails it, and so does one that breaks.
 
 ## Looked at shorter in the second look
 
