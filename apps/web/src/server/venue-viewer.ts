@@ -116,7 +116,7 @@ export async function holdsOrIsTeam(
  */
 async function settingsOf(
   person: VenuePerson,
-  venue: { readonly id: string },
+  venue: { readonly id: string; readonly settings?: unknown },
 ): Promise<ReadonlySet<SettingsScreenWithSees>> {
   const keys = [
     ...new Set<VenueKey>([
@@ -145,8 +145,13 @@ async function settingsOf(
     alerts: held.has('venue.alerts') || held.has('venue.telegram'),
     versions: held.has('publish.see'),
     paying,
-    // Which modules are on is `opensVenueScreen`'s to answer, not this.
-    modules: { ordering: true, reservations: true, song_requests: true },
+    // Where Hours is follows Ordering (with it off, the hours are Reservations' Settings').
+    // Whether a module's screen opens is `opensVenueScreen`'s, not this.
+    modules: {
+      ordering: readModules(venue.settings).ordering,
+      reservations: true,
+      song_requests: true,
+    },
     unreadable: unreadableSections((key) => held.has(key), hasTill),
   }
   return new Set(

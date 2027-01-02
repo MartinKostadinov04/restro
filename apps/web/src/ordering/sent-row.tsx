@@ -55,7 +55,8 @@ export function SentRow({
   row: SentRowView
   source: string
   currency: string
-  onOpen: (id: string) => void
+  /** Left out for somebody who may not open the order: the row is then plain text. */
+  onOpen?: ((id: string) => void) | undefined
 }) {
   const t = useTranslations('tonight')
   const money = useMoney()
@@ -73,18 +74,28 @@ export function SentRow({
           who: who(row.answer.by),
         })
 
+  const Row = onOpen === undefined ? 'div' : 'button'
+  const box = cn(
+    'flex min-h-14 w-full items-start gap-3 rounded-lg border p-3 text-left text-card-foreground',
+    needsAnswer ? 'border-info/40 bg-info/10' : 'bg-card',
+  )
+
   return (
     <li>
-      <button
-        type="button"
+      <Row
         data-testid="sent-row"
         data-state={row.state}
         data-reference={row.reference}
-        onClick={() => onOpen(row.id)}
-        className={cn(
-          'flex min-h-14 w-full items-start gap-3 rounded-lg border p-3 text-left text-card-foreground outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
-          needsAnswer ? 'border-info/40 bg-info/10' : 'bg-card',
-        )}
+        {...(onOpen === undefined
+          ? { className: box }
+          : {
+              type: 'button' as const,
+              onClick: () => onOpen(row.id),
+              className: cn(
+                box,
+                'outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+              ),
+            })}
       >
         <span
           className={cn(
@@ -127,7 +138,7 @@ export function SentRow({
             </span>
           )}
         </span>
-      </button>
+      </Row>
     </li>
   )
 }

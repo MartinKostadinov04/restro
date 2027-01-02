@@ -146,7 +146,15 @@ describe('the one-shot "show all" read of the end of the night', () => {
       <RunProvider>
         <NightPaymentsList
           initial={initial}
-          frame={{ venueId: 'vn_1', source: 'Till', currency: 'EUR', device: false } as never}
+          frame={
+            {
+              venueId: 'vn_1',
+              source: 'Till',
+              currency: 'EUR',
+              device: false,
+              can: canOf(['payments.see']),
+            } as never
+          }
         />
       </RunProvider>,
     )
@@ -189,7 +197,15 @@ describe("a booking's prepayment on its night (#690)", () => {
       <RunProvider>
         <NightPaymentsList
           initial={view}
-          frame={{ venueId: 'vn_1', source: 'Till', currency: 'EUR', device: false } as never}
+          frame={
+            {
+              venueId: 'vn_1',
+              source: 'Till',
+              currency: 'EUR',
+              device: false,
+              can: canOf(['payments.see']),
+            } as never
+          }
         />
       </RunProvider>,
     )
@@ -223,7 +239,14 @@ describe('a refund no receipt covers, on the night (#1290)', () => {
       const shown = renderWithIntl(
         <NightRefunds
           refunds={[refund]}
-          frame={{ venueId: 'vn_1', currency: 'EUR', source: 'Till' } as unknown as Frame}
+          frame={
+            {
+              venueId: 'vn_1',
+              currency: 'EUR',
+              source: 'Till',
+              can: canOf(['payments.see']),
+            } as unknown as Frame
+          }
           provider="Stripe"
         />,
         { locale: 'en' },
@@ -239,7 +262,12 @@ describe('a refund no receipt covers, on the night (#1290)', () => {
 })
 
 describe('a group payment that ended with a card still charged (#1290)', () => {
-  const frame = { venueId: 'vn_1', source: 'Till', currency: 'EUR' } as unknown as Frame
+  const frame = {
+    venueId: 'vn_1',
+    source: 'Till',
+    currency: 'EUR',
+    can: canOf(['payments.see']),
+  } as unknown as Frame
   const cards = [
     {
       amountMinor: 1200,
@@ -302,7 +330,14 @@ describe('why a payment ended, on the night (#1290)', () => {
           { ...read([]), rows: [{ ...paymentRow('py_1'), state, reason }] },
           'Europe/Sofia',
         )}
-        frame={{ venueId: 'vn_1', source: 'Till', currency: 'EUR' } as unknown as Frame}
+        frame={
+          {
+            venueId: 'vn_1',
+            source: 'Till',
+            currency: 'EUR',
+            can: canOf(['payments.see']),
+          } as unknown as Frame
+        }
       />,
     )
     const text = screen.getByTestId('night-pay-row').textContent
@@ -332,7 +367,14 @@ describe('who cancelled a payment, on the night (#1290)', () => {
           { ...read([]), rows: [cancelledBy === undefined ? row : { ...row, cancelledBy }] },
           'Europe/Sofia',
         )}
-        frame={{ venueId: 'vn_1', source: 'Till', currency: 'EUR' } as unknown as Frame}
+        frame={
+          {
+            venueId: 'vn_1',
+            source: 'Till',
+            currency: 'EUR',
+            can: canOf(['payments.see']),
+          } as unknown as Frame
+        }
       />,
     )
     const text = screen.getByTestId('night-pay-row').textContent

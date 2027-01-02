@@ -574,4 +574,35 @@ describe.skipIf(!hasDatabase)('the payment reads of Tonight (as the restro_app r
     await answered('refused', 'account_restricted', `${refundId}:2`)
     expect(await waiting()).toEqual([true, true])
   })
+
+  // The night summary is totals: single payments are for who may see or count them (#1281).
+  describe('the list of single payments', () => {
+    const holder = async (keys: readonly string[]) => {
+      const userId = await world.addUser('member')
+      const staffMemberId = await world.addStaff([], userId)
+      await world.owner.query(
+        `update restro.roles set permissions = $1 where id in
+           (select role_id from restro.role_assignments where staff_member_id = $2)`,
+        [keys, staffMemberId],
+      )
+      const read = await readNightPayments(world.app, { ...input(user(userId)), all: 100 })
+      if (!read.ok) throw new Error(read.code)
+      return read.payments
+    }
+
+    it('is not sent for the night summary alone', async () => {
+      const payments = await holder(['records.night'])
+      expect(payments.unlisted).toBe(true)
+      expect([payments.rows, payments.prepayments, payments.songPayments]).toEqual([[], [], []])
+    })
+
+    it.each([
+      ['payments.see', ['tonight.see', 'payments.see', 'records.night']],
+      ['records.money', ['records.night', 'records.money']],
+    ])('is sent with %s', async (_, keys) => {
+      const payments = await holder(keys)
+      expect(payments.unlisted).toBeUndefined()
+      expect(payments.rows.length).toBeGreaterThan(0)
+    })
+  })
 })

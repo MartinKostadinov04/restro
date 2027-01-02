@@ -48,10 +48,12 @@ export const nightPaymentsAction = action(
     answer<{ payments: PaymentsView }>(PAYMENTS_FAILED, async () => {
       const scope = await scopeOf(input.venueId)
       if (scope === null) return REFUSED
-      return loadNightPayments(scope, {
+      const read = await loadNightPayments(scope, {
         ...(input.day === undefined ? {} : { day: input.day }),
         all: input.all,
       })
+      // The list is what this action is for: nobody who may not see it is answered.
+      return read.ok && read.payments.unlisted === true ? REFUSED : read
     }),
 )
 

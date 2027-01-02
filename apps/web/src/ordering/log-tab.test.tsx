@@ -106,7 +106,7 @@ const frame = {
   currency: 'EUR',
   device: false,
   asks: false,
-  can: canOf([]),
+  can: canOf(['payments.see']),
   canConnect: false,
   canExport: false,
   canDownload: false,

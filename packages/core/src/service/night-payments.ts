@@ -417,6 +417,11 @@ export interface NightDispute {
 export interface NightPayments {
   readonly day: string
   readonly full: boolean
+  /**
+   * Set for a reader of the night summary alone (#1281): the single payments (`rows`,
+   * `prepayments`, `songPayments`) are for `payments.see` or `records.money`.
+   */
+  readonly unlisted?: true
   readonly counts: {
     readonly all: number
     readonly captured: number
@@ -863,8 +868,9 @@ export async function readNightPayments(
       return { ...rowOf(row, full, cancels), ...(its === undefined ? {} : { cards: its }) }
     })
 
-    const prepayments = await readPrepayments(tx, venue.id, day)
-    const songPayments = await readSongPayments(tx, venue.id, day)
+    const single = reader.may('payments.see') || reader.may('records.money')
+    const prepayments = single ? await readPrepayments(tx, venue.id, day) : []
+    const songPayments = single ? await readSongPayments(tx, venue.id, day) : []
     const notBrought = (await receiptsNotBrought(tx, venue.id, day)).rows
     const unknown = sees ? await readUnknownPayments(tx, venue.id, day, reader.today) : []
     const stornoFix =
@@ -903,10 +909,11 @@ export async function readNightPayments(
         notBrought,
         stornoFix,
         cardRefunds,
-        rows,
+        ...(single ? {} : { unlisted: true as const }),
+        rows: single ? rows : [],
         prepayments,
         songPayments,
-        hasMore: listed.length > pageSize,
+        hasMore: single && listed.length > pageSize,
         paying,
         cardsStopped: now?.cardsStopped ?? null,
         providerKind,

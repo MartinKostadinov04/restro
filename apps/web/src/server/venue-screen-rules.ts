@@ -53,7 +53,8 @@ export const SCREEN_MODULE: Readonly<Record<VenueScreen, VenueModule | null>> = 
 export const SETTINGS_SEES = {
   settings: ['venue.see', 'venue_pos.see', 'publish.see', 'people.see', 'roles.see', 'devices.see'],
   'ordering-settings': ['venue.see', 'account.see'],
-  'reservations-settings': ['booking_settings.see'],
+  // `venue.see` too: with Ordering off the hours are this screen's (#1281).
+  'reservations-settings': ['booking_settings.see', 'venue.see'],
   'songs-settings': ['venue.see'],
 } as const satisfies Partial<Record<VenueScreen, readonly VenueKey[]>>
 
@@ -106,10 +107,10 @@ const OPEN: VenueScreenAnswer = { kind: 'open' }
 const NOT_FOUND: VenueScreenAnswer = { kind: 'not-found' }
 const NOTHING_TO_OPEN: VenueScreenAnswer = { kind: 'nothing-to-open' }
 
-/** The service screens: all a shared device opens (D122 §7). */
 /** Any one opens Tonight; each of its views asks its own. */
 export const TONIGHT_SEES = ['tonight.see', 'records.night', 'records.log'] as const
 
+/** The service screens: all a shared device opens (D122 §7). */
 const SERVICE_SCREENS: ReadonlySet<VenueScreen> = new Set(['tonight', 'reservations', 'songs'])
 
 /** The order the screens are listed in (`venueScreensOf`): the sidebar's. */
