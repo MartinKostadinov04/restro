@@ -18,6 +18,7 @@ import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import { applyService, readPaymentDetail, type ServiceCommand } from './index'
+import { stoppedCardsOf } from './payment-because'
 import { REFUND_CARD_TRIES } from './payment-refunds'
 import { refundsFailed, refundsToDo } from './payment-todos'
 import { refundKey } from './refund-steps'
@@ -637,9 +638,25 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       bill.cards.map((card) => [card.id, 600]),
     )
     // Money it got back is no refund of the bill.
+    const charged = async () =>
+      (
+        await withTenant(world.app, world.tenantId, (tx) =>
+          stoppedCardsOf(tx, world.venueId, [bill.id], true),
+        )
+      )
+        .get(bill.id)
+        ?.map((card) => card.state) ?? []
+    expect(await charged()).toEqual(['captured'])
+    // The provider holds its refund (#1398): the card still reads as charged.
+    expect(
+      await observe(bill.id, letGo, [{ ref: 're_let_go', amountMinor: 2_000, pending: true }]),
+    ).toMatchObject({ status: 'accepted' })
+    expect((await refundedOf(bill.id)).cards.get(letGo.id)).toBe(2_000)
+    expect(await charged()).toEqual(['captured'])
     expect(await observe(bill.id, letGo, [{ ref: 're_let_go', amountMinor: 2_000 }])).toMatchObject(
       { status: 'accepted' },
     )
+    expect(await charged()).toEqual([])
     const refunded = await refundedOf(bill.id)
     expect(refunded.cards.get(letGo.id)).toBe(2_000)
     expect(refunded.payment).toBe(0)
