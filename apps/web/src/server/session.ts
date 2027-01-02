@@ -45,8 +45,8 @@ export interface SignedIn {
   readonly sessionId: string
   /**
    * When this session began, i.e. when the person last entered their password or used their
-   * passkey (#72, #1280): a settings
-   * change asks for it again after 15 minutes (`FRESH_SIGN_IN_MINUTES`, D122 §7).
+   * passkey (#72, #1280): a settings change asks for it again after 15 minutes
+   * (`FRESH_SIGN_IN_MINUTES`, D122 §7).
    */
   readonly signedInAt: Date
   readonly organizations: readonly Organization[]

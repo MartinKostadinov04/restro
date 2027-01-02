@@ -86,7 +86,8 @@ export async function removeOwner(
 
 /**
  * Whether the account may be a person of this organisation: a member who has not left, not a
- * tablet's own account, not one made for the phones of somebody who is no longer linked to it, and not on Restro's team (D212: the team's access is never a club's role).
+ * tablet's own account, not one made for the phones of somebody who is no longer linked to it, and
+ * not on Restro's team (D212: the team's access is never a club's role).
  */
 async function mayBeAPerson(otx: OrganizationTx, userId: string): Promise<boolean> {
   const { tx, tenantId } = otx
