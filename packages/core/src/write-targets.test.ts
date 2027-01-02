@@ -322,6 +322,15 @@ describe('the write-target guard', () => {
     ).toBe(true)
   })
 
+  // Everybody else writes in one organisation at a time. A second one that writes in several is for
+  // the lead to agree to first.
+  it('only a person’s own passkey is written in several organisations at once', () => {
+    const found = sourceFiles(srcRoot)
+      .filter((file) => dbImports(readFileSync(file, 'utf8')).includes('withTenantsWrite'))
+      .map(rel)
+    expect(found).toEqual(['service/organization/my-passkey.ts'])
+  })
+
   it('core/apply imports no service table from the db package', () => {
     const found = applyFiles.flatMap((file) =>
       dbImports(readFileSync(file, 'utf8'))

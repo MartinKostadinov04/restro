@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { enterOrganization } from '../actions'
 import { createAuth } from '../auth'
-import { getPool } from '../db'
+import { getAuthDb, getPool } from '../db'
 import { getAccess } from '../session'
 import { runSettingsCommand, type SettingsScope } from '../settings/command'
 import { codePointers } from '../staff/code-pointers'
@@ -1278,14 +1278,44 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
         )
       ).rows
 
-    it('adding and removing one is in the Log wherever the person works, without the key', async () => {
-      const { userId, browser } = await somebody()
+    /** Somebody who works at both clubs. */
+    const atBoth = async () => {
+      const who = await somebody()
       await owner.query(
         `insert into restro.auth_member (id, organization_id, user_id, role)
          values ($1, $2, $3, 'member')`,
-        [`mb-${crypto.randomUUID()}`, b.tenantId, userId],
+        [`mb-${crypto.randomUUID()}`, b.tenantId, who.userId],
       )
-      await roleRows(owner, b.tenantId).holdEverywhere(userId, 'owner')
+      await roleRows(owner, b.tenantId).holdEverywhere(who.userId, 'owner')
+      return who
+    }
+    /** Keeps a club's rows locked while `work` runs, which may ask how many wait for them. */
+    const whileBusy = async (
+      org: SeededOrg,
+      work: (waiting: () => Promise<number>) => Promise<void>,
+    ) => {
+      const other = await owner.connect()
+      try {
+        await other.query('begin')
+        const { rows } = await other.query<{ pid: number }>('select pg_backend_pid() as pid')
+        await other.query('select 1 from restro.venues where tenant_id = $1 for update', [
+          org.tenantId,
+        ])
+        await work(async () => {
+          const waiting = await owner.query<{ n: number }>(
+            'select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+            [rows[0]?.pid],
+          )
+          return waiting.rows[0]?.n ?? 0
+        })
+      } finally {
+        await other.query('rollback')
+        other.release()
+      }
+    }
+
+    it('adding and removing one is in the Log wherever the person works, without the key', async () => {
+      const { userId, browser } = await atBoth()
       const { options } = await browser.ask('/passkey/new', {})
       const passkey = new SoftwarePhone().create(options)
       secrets.push(passkey.id)
@@ -1315,24 +1345,103 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       const [only] = await list(browser)
       const { options } = await browser.ask('/passkey/new', {})
       const passkey = new SoftwarePhone().create(options)
-      const other = await owner.connect()
-      try {
-        await other.query('begin')
-        await other.query('select 1 from restro.venues where tenant_id = $1 for update', [
-          a.tenantId,
-        ])
+      await whileBusy(a, async () => {
         const failed = { ok: false, error: 'failed' }
         expect(await browser.ask('/passkey/add', { passkey })).toEqual(failed)
         expect(await browser.ask('/passkey/remove', { id: only?.id })).toEqual(failed)
-      } finally {
-        await other.query('rollback')
-        other.release()
-      }
+      })
       expect(await list(browser)).toEqual([only])
       expect((await linesOf(userId)).map(({ step }) => step)).toEqual([
         'passkey_added',
         'passkey_added',
       ])
+    })
+
+    it('at two clubs, one of them busy: no line in the Log of either, and it stays as it was', async () => {
+      const { userId, browser } = await atBoth()
+      const phone = new SoftwarePhone()
+      await add(browser, phone)
+      await signIn(new Browser(), phone)
+      const alerts = await alertsOn(userId)
+      const [only] = await list(browser)
+      const before = await linesOf(userId)
+      // Each in turn, so that the other one always comes first once.
+      for (const busy of [a, b]) {
+        const { options } = await browser.ask('/passkey/new', {})
+        const passkey = new SoftwarePhone().create(options)
+        await whileBusy(busy, async () => {
+          const failed = { ok: false, error: 'failed' }
+          expect(await browser.ask('/passkey/add', { passkey })).toEqual(failed)
+          expect(await browser.ask('/passkey/remove', { id: only?.id })).toEqual(failed)
+        })
+        expect(await linesOf(userId)).toEqual(before)
+        expect(await list(browser)).toEqual([only])
+        expect(await sentTo(alerts)).toEqual([userId])
+      }
+      expect(await browser.ask('/passkey/remove', { id: only?.id })).toMatchObject({ ok: true })
+      expect(await linesOf(userId)).toHaveLength(before.length * 2)
+      expect(await sentTo(alerts)).toEqual([])
+    })
+
+    it('after a passkey ends, no alert device made before that stays on, but this browser’s', async () => {
+      const { userId, browser } = await atBoth()
+      const phone = new SoftwarePhone()
+      await add(browser, phone)
+      await signIn(new Browser(), phone)
+      const [only] = await list(browser)
+      // The clubs are taken in the order of their ids: the removal has the first and waits for the last.
+      const [first, last] = a.tenantId < b.tenantId ? [a, b] : [b, a]
+      const here = await alertsOn(userId, first)
+      const made: string[] = []
+      let removed: Promise<Answer> | undefined
+      await whileBusy(last, async (waiting) => {
+        removed = browser.ask('/passkey/remove', { id: only?.id, alerts: here })
+        await vi.waitFor(async () => expect(await waiting()).toBe(1), { interval: 20 })
+        made.push(await alertsOn(userId, first), await alertsOn(userId, last))
+      })
+      expect(await removed).toEqual({ ok: true, signedOut: false })
+      for (const alerts of made) expect(await sentTo(alerts)).toEqual([])
+      expect(await sentTo(here)).toEqual([userId])
+    })
+
+    it('one that waits for a busy club keeps no sign-in connection meanwhile', async () => {
+      const { browser } = await somebody()
+      await add(browser, new SoftwarePhone())
+      const [only] = await list(browser)
+      const { options } = await browser.ask('/passkey/new', {})
+      const passkey = new SoftwarePhone().create(options)
+      const signIns = (getAuthDb() as unknown as { $client: pg.Pool }).$client
+      const asks = [
+        () => browser.ask('/passkey/add', { passkey }),
+        () => browser.ask('/passkey/remove', { id: only?.id }),
+      ]
+      for (const ask of asks) {
+        await whileBusy(a, async (waiting) => {
+          const answer = ask()
+          await vi.waitFor(async () => expect(await waiting()).toBe(1), { interval: 20 })
+          expect(signIns.totalCount - signIns.idleCount).toBe(0)
+          await answer
+        })
+      }
+    })
+
+    it('one that signs somebody in for the first time as it is removed stays, and goes next time', async () => {
+      const { userId, browser } = await somebody()
+      const phone = new SoftwarePhone()
+      await add(browser, phone)
+      const there = await alertsOn(userId)
+      const [only] = await list(browser)
+      const remove = () => browser.ask('/passkey/remove', { id: only?.id })
+      let first: Promise<Answer> | undefined
+      await whileBusy(a, async (waiting) => {
+        first = remove()
+        await vi.waitFor(async () => expect(await waiting()).toBe(1), { interval: 20 })
+        expect(await signIn(new Browser(), phone)).toEqual({ ok: true })
+      })
+      expect(await first).toEqual({ ok: false, error: 'failed' })
+      expect(await list(browser)).toEqual([only])
+      expect(await remove()).toEqual({ ok: true, signedOut: false })
+      expect(await sentTo(there)).toEqual([])
     })
 
     it('one made too slowly for the sign-in asks for it again, and is not added', async () => {
