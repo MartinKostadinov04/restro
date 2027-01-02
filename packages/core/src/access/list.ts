@@ -383,7 +383,7 @@ export const PERMISSION_LIST = {
     group: 'design',
     module: null,
     signIn: 'own',
-    needs: [],
+    needs: ['menu.see'],
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the design', bg: 'Вижда дизайна' },

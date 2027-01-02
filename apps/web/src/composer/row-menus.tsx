@@ -34,6 +34,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
+import { mayRename } from '@/lib/held'
+
 import { useComposer } from './composer-context'
 import { itemName, sectionTitle } from './labels'
 import { canDeleteSection, depthOf, moveTargets } from './tree'
@@ -69,6 +71,8 @@ export function ItemMenu({
     moveItemUp,
     moveItemDown,
     narrowed,
+    locale,
+    languages,
   } = useComposer()
   // "Rename" opens the name field in the row. The field starts once the menu has closed: while the
   // menu is open it holds the focus, and when it closes it gives the focus back to its button (S7).
@@ -76,7 +80,7 @@ export function ItemMenu({
   const name = itemName(view, itemId, t('unnamedItem'))
   const targets = listedSections(view).filter(({ id }) => id !== sectionId)
   const item = view.items[itemId]
-  // Sold out tonight (D46): managers mark and unmark; an item the till has off sale has no control,
+  // Sold out tonight (D46): marked and unmarked with its own permission; an item the till has off sale has no control,
   // since ours can only add caution (rule 5) and "back on sale" would be a lie.
   const soldOutControl =
     can('menu.item_sold_out') && item !== undefined && item.offSale === null
@@ -123,7 +127,7 @@ export function ItemMenu({
         <DropdownMenuItem onSelect={() => openItem(itemId)}>
           {t('actions.open', { name })}
         </DropdownMenuItem>
-        {can('menu.item_name') && handMade ? (
+        {mayRename(can, 'menu.item_name', languages, locale) && handMade ? (
           <DropdownMenuItem
             data-testid="item-rename"
             onSelect={() => {
@@ -225,6 +229,7 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
     can,
     languages,
     openNames,
+    locale,
   } = useComposer()
   // As in the item's menu: the title field starts once the menu has closed (S7).
   const renameAfterClose = useRef(false)
@@ -240,14 +245,16 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
   const targets = moveTargets(view, sectionId).filter(({ id }) => id === null || !folded.has(id))
   const siblings = shownChildIds(view, section.parentId)
   const place = siblings.indexOf(sectionId)
-  const renames = can('menu.section_name')
+  // The names dialog holds every language; renaming in place writes one.
+  const names = can('menu.section_name') || can('menu.item_translate')
+  const renames = mayRename(can, 'menu.section_name', languages, locale)
   // Hide and show go with the switch: not offered where it cannot be pressed.
   const canToggle = can('menu.section_hide') && !sectionSwitch(view, sectionId).blocked
   const lays = can('menu.section_layout')
   const adds = can('menu.section_add') && !gone
   const moves = can('menu.section_move')
   const deletes = can('menu.section_delete') && canDeleteSection(view, sectionId)
-  if (!renames && !canToggle && !lays && !adds && !moves && !deletes) return null
+  if (!names && !renames && !canToggle && !lays && !adds && !moves && !deletes) return null
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -293,7 +300,7 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
             {t('actions.rename')}
           </DropdownMenuItem>
         ) : null}
-        {renames &&
+        {names &&
         !gone &&
         section.names &&
         (languages.length > 1 || (section.names.stale?.length ?? 0) > 0) ? (
