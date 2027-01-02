@@ -514,7 +514,12 @@ export const SENTENCES = {
   'payment.storno': (l, c) => c.say(l.stornoUndone ? 'lg_pay_storno_undone' : 'lg_pay_storno'),
   // A refund whose result nobody knows (#1290, D214): Restro says so, a person records what they
   // found or takes it back, and a person says that no receipt was printed.
-  'payment.refund_unknown': (l, c) => c.say('lg_ref_unknown', { amt: c.money(l.amountMinor ?? 0) }),
+  'payment.refund_unknown': (l, c) => {
+    const amt = c.money(l.amountMinor ?? 0)
+    return l.refundNotListed === true
+      ? c.say('lg_ref_unlisted', { amt, provider: l.provider ?? c.say('pb_provider_none') })
+      : c.say('lg_ref_unknown', { amt })
+  },
   'payment.refund_answered': (l, c) =>
     c.say(
       l.refundAnswer === 'refunded'

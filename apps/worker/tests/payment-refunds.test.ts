@@ -671,6 +671,74 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       expect(await stateOf(target.paymentId)).toEqual(['held'])
       expect(await heldAlerts(target.paymentId)).toEqual([])
     })
+
+    /** The venue's removal of Restro is recorded while `act` runs. */
+    async function whileRemoved(act: () => Promise<unknown>) {
+      const say = (reason: string | null) =>
+        query(
+          `update restro.payment_accounts set state = $2, checks = $3::jsonb where venue_id = $1`,
+          [
+            venueId,
+            reason === null ? 'connected' : 'lost_access',
+            JSON.stringify(reason === null ? {} : { lostReason: reason }),
+          ],
+        )
+      await say('access_removed')
+      try {
+        await act()
+      } finally {
+        await say(null)
+      }
+    }
+    const notKnown = async (paymentId: string) =>
+      (
+        await query<{ unknown: boolean; failed: boolean; made: boolean }>(
+          `select unknown_at is not null as unknown, failed_at is not null as failed,
+                  confirmed_at is not null as made
+             from restro.payment_refunds where payment_id = $1`,
+          [paymentId],
+        )
+      ).map(({ unknown, failed, made }) => unknown && !failed && !made)
+    /** A refund the provider named, whose end no reading told yet. */
+    async function askedAndNamed() {
+      const target = await asked()
+      answers = [made(target.refundId, `re_${target.refundId}`)]
+      requests.length = 0
+      onAnswer = () => {
+        unread = true
+      }
+      expect(await run()).toMatchObject({ sent: 1, readBack: 0, failed: 0 })
+      return target
+    }
+
+    it.each([
+      ['asked for by Restro and named, not read back', askedAndNamed],
+      ['asked for by Restro and held', askedAndHeld],
+      ['made outside Restro and held', outsideAndHeld],
+    ] as const)(
+      'nobody knows how it ended once Restro was removed from the account: %s',
+      async (_, start) => {
+        const target = await start()
+        await heldEarlier(25)
+        await pass(new Map([[`${target.paymentId}|`, 0]]), Date.now())
+        await whileRemoved(run)
+        expect(await notKnown(target.paymentId)).toEqual([true])
+        expect(await heldAlerts(target.paymentId)).not.toContain(true)
+      },
+    )
+
+    it.each([
+      ['asked for by Restro', askedAndHeld],
+      ['made outside Restro', outsideAndHeld],
+    ] as const)(
+      'nobody knows how it ended once a complete list no longer holds it: %s',
+      async (_, start) => {
+        const target = await start()
+        listed.set(target.ref, [])
+        await pass(new Map([[`${target.paymentId}|`, 0]]), Date.now())
+        expect(await notKnown(target.paymentId)).toEqual([true])
+      },
+    )
   })
 
   // #1290: a refusal of Restro's access says nothing about the refund, so it is no try of it; nor

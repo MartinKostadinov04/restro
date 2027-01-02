@@ -14,6 +14,7 @@ import type { ServiceActor, ServiceContext } from './context'
 import {
   applyService,
   heldRefundReads,
+  nightlyRefundReads,
   pendingRefunds,
   readNightPayments,
   readPaymentDetail,
@@ -529,7 +530,7 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
 
   const HELD = 'payment_refund_held'
   /** What the worker says after a reading of a held refund. */
-  const said = (refundId: string, listed = true) =>
+  const said = (refundId: string, listed: boolean | null = true) =>
     run({ type: 'payment.refund_held', refundId, listed }, worker())
   /** The refund was found held this many hours earlier than it was. */
   const heldEarlier = (refundId: string, hours: number) =>
@@ -540,6 +541,16 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
   /** The card's held refunds as the hourly reading takes them; undefined where it reads no more. */
   const readAgain = async (paymentId: string) =>
     (await heldRefundReads(world.app)).find((one) => one.paymentId === paymentId)
+
+  /** The payments any reading takes in the 24 hours that begin so many days from now. */
+  const readInTheNightOf = async (days: number) => {
+    const found = (await heldRefundReads(world.app)).map((one) => one.paymentId)
+    for (let hour = 0; hour < 24; hour += 1) {
+      const now = new Date(Date.now() + (days * 24 + hour) * 3_600_000)
+      for (const one of await nightlyRefundReads(world.app, now)) found.push(one.paymentId)
+    }
+    return found
+  }
 
   describe.each([
     ['asked for by Restro', () => asked()],
@@ -584,44 +595,172 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
       expect(await said(refundId)).toMatchObject({ details: { changed: false } })
     })
 
-    it('is not read again once Restro is gone from the account, and nothing says it was made or failed', async () => {
+    it('ends as not known once Restro is gone from the account, and nothing says it was made or failed', async () => {
       const { payment, refundId, read } = await start()
       await read({ pending: true })
       await heldEarlier(refundId, 25)
-      const before = await rowOf(payment.id, refundId)
+      const refunded = await refundedMinor(payment.id)
       await removed()
-      expect(await readAgain(payment.id)).toBeUndefined()
+      expect(await readAgain(payment.id)).toMatchObject({ removed: true })
+      // Not for a day's alert: nobody can read it any more.
       expect(await said(refundId)).toMatchObject({ details: { changed: false } })
       expect(await alertsOf(payment.id, HELD)).toEqual([])
-      expect(await rowOf(payment.id, refundId)).toEqual(before)
-      expect(before).toMatchObject({ confirmed_at: null, failed_at: null })
+      expect(await said(refundId, null)).toMatchObject({ details: { changed: true } })
+      expect(await said(refundId, null)).toMatchObject({ details: { changed: false } })
+      expect(await readAgain(payment.id)).toBeUndefined()
+      const row = await rowOf(payment.id, refundId)
+      expect(row).toMatchObject({ confirmed_at: null, failed_at: null })
+      expect(row.unknown_at).not.toBeNull()
+      // It still counts as asked for.
+      expect(await refundedMinor(payment.id)).toBe(refunded)
     })
 
-    it('is not read again once the provider’s list no longer holds it, and nothing says it was made or failed', async () => {
+    it('goes on while Restro still reaches the account, whoever says it can’t be read', async () => {
+      const { payment, refundId, read } = await start()
+      await read({ pending: true })
+      await removed('key_refused')
+      expect(await said(refundId, null)).toMatchObject({ details: { changed: false } })
+      expect((await rowOf(payment.id, refundId)).unknown_at).toBeNull()
+      expect(await readAgain(payment.id)).toMatchObject({ removed: false })
+    })
+
+    it('ends as not known once the provider’s list no longer holds it, and nothing says it was made or failed', async () => {
       const { payment, refundId, read } = await start()
       await read({ pending: true })
       await heldEarlier(refundId, 25)
       await said(refundId)
-      const before = await rowOf(payment.id, refundId)
+      const refunded = await refundedMinor(payment.id)
       const logged = (await logOf(payment.id, 'payment.refund_seen')).length
       expect(await observe(payment, [])).toMatchObject({ status: 'accepted' })
       expect(await said(refundId, false)).toMatchObject({ details: { changed: true } })
       expect(await said(refundId, false)).toMatchObject({ details: { changed: false } })
       expect(await readAgain(payment.id)).toBeUndefined()
-      expect(await rowOf(payment.id, refundId)).toEqual(before)
+      const row = await rowOf(payment.id, refundId)
+      expect(row).toMatchObject({ confirmed_at: null, failed_at: null, answer: null })
+      expect(row.unknown_at).not.toBeNull()
+      expect(await refundedMinor(payment.id)).toBe(refunded)
       expect(await logOf(payment.id, 'payment.refund_seen')).toHaveLength(logged)
       expect(await openAlerts(payment.id, HELD)).toEqual([])
-      const steps = await world.owner.query(
-        'select step, outcome, answer, idempotency_key from restro.payment_steps where payment_id = $1 and step = $2',
-        [payment.id, 'refundNotListed'],
-      )
-      expect(steps.rows).toEqual([
-        { step: 'refundNotListed', outcome: 'done', answer: null, idempotency_key: refundId },
-      ])
-      // Should a notice's reading show it after all, what the provider says is recorded.
+      // Held again on a later list: read every hour again, and nobody is asked.
+      await read({ pending: true })
+      expect((await seen(payment.id, refundId)).sheet).toMatchObject({ held: true })
+      expect(await readAgain(payment.id)).toBeDefined()
+      expect(await refundedMinor(payment.id)).toBe(refunded)
+      // And once made, what the provider says is recorded.
       await read()
       expect((await seen(payment.id, refundId)).sheet).toMatchObject({ held: false, failed: false })
+      expect(await rowOf(payment.id, refundId)).toMatchObject({ pending_at: null, failed_at: null })
+      expect(await refundedMinor(payment.id)).toBe(refunded)
+    })
+
+    it('is read again after its own service day where the provider’s list no longer holds it', async () => {
+      const { payment, refundId, read } = await start()
+      await read({ pending: true })
+      await observe(payment, [])
+      await said(refundId, false)
+      const ordinary = await paid()
+      expect(await readInTheNightOf(3)).toContain(payment.id)
+      expect(await readInTheNightOf(3)).not.toContain(ordinary.id)
+    })
+
+    it('asks a person how it ended once the provider’s complete list no longer holds it', async () => {
+      const { payment, refundId, read } = await start()
+      await read({ pending: true })
+      expect(await observe(payment, [])).toMatchObject({ status: 'accepted' })
+      await said(refundId, false)
+      const tonight = await readTonight(world.app, reader())
+      if (!tonight.ok) throw new Error(tonight.code)
+      expect((tonight.tonight.refunds?.unknown ?? []).map((row) => row.refundId)).toContain(
+        refundId,
+      )
+      const now = await seen(payment.id, refundId)
+      expect(now.night).toMatchObject({ held: false })
+      expect(now.sheet).toMatchObject({ held: false })
+      expect(
+        await run({ type: 'payment.refund_answer', refundId, answer: 'not_refunded' }, by(milaId)),
+      ).toMatchObject({ status: 'accepted' })
+    })
+  })
+
+  describe('a refund made on the provider’s own page that nobody knows the end of (#1412)', () => {
+    /** One of this amount, held, that the provider's complete list no longer holds. */
+    async function lost(amountMinor = 500) {
+      const payment = await paid()
+      const ref = `re_${randomUUID()}`
+      const read = (more: { failed?: boolean; pending?: boolean } = {}) =>
+        observe(payment, [{ ref, amountMinor, ...more }])
+      await read({ pending: true })
+      const refundId = (await rowsOf(payment.id))[0]?.id ?? ''
+      await observe(payment, [])
+      expect(await said(refundId, false)).toMatchObject({ details: { changed: true } })
+      return { payment, refundId, ref, read }
+    }
+    const answer = (refundId: string, value: 'refunded' | 'not_refunded') =>
+      run({ type: 'payment.refund_answer', refundId, answer: value }, by(milaId))
+
+    it('stays on the list of a later night until somebody answers', async () => {
+      const { payment, refundId } = await lost()
+      for (const table of ['payments', 'payment_refunds']) {
+        await world.owner.query(
+          `update restro.${table} set service_date = service_date - 1
+            where ${table === 'payments' ? 'id' : 'payment_id'} = $1`,
+          [payment.id],
+        )
+      }
+      expect((await seen(payment.id, refundId)).night).toMatchObject({ held: false, failed: false })
+      await answer(refundId, 'not_refunded')
+      expect((await seen(payment.id, refundId)).night).toBeUndefined()
+    })
+
+    it('takes no storno before somebody says that it was refunded', async () => {
+      const { payment, refundId } = await lost()
+      expect((await seen(payment.id, refundId)).storno).toBe(false)
+      expect(await storno(refundId)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect((await rowOf(payment.id, refundId)).storno_at).toBeNull()
+      await answer(refundId, 'refunded')
+      expect((await seen(payment.id, refundId)).storno).toBe(true)
+      expect(await storno(refundId)).toMatchObject({ status: 'accepted' })
+    })
+
+    it('the provider lists it after its storno was made: nobody is told to make one', async () => {
+      const { payment, refundId, read } = await lost()
+      await answer(refundId, 'refunded')
+      expect(await storno(refundId)).toMatchObject({ status: 'accepted' })
+      await read()
       expect((await rowOf(payment.id, refundId)).pending_at).toBeNull()
+      expect((await seen(payment.id, refundId)).storno).toBe(false)
+      expect(await openAlerts(payment.id)).toEqual([])
+    })
+
+    it('nobody reads the money as given back before somebody says so', async () => {
+      const { payment, refundId } = await lost(2_200)
+      expect(await seen(payment.id, refundId)).toMatchObject({
+        sheet: { confirmed: false },
+        total: 0,
+      })
+      await answer(refundId, 'refunded')
+      expect(await seen(payment.id, refundId)).toMatchObject({ total: 2_200 })
+      // A person's word is never shown as the provider's.
+      expect((await rowOf(payment.id, refundId)).confirmed_at).toBeNull()
+    })
+
+    it('holds its money back from every other refund until somebody says that it wasn’t refunded', async () => {
+      const { payment, refundId, ref } = await lost(1_500)
+      expect(await refundedMinor(payment.id)).toBe(1_500)
+      const tooMuch = { status: 'refused', code: 'refund_above_payment' }
+      expect(await tap(payment.id, 1)).toMatchObject(tooMuch)
+      expect(await tap(payment.id, 2)).toMatchObject(tooMuch)
+      await answer(refundId, 'not_refunded')
+      expect(await refundedMinor(payment.id)).toBe(0)
+      expect(await tap(payment.id, 1)).toMatchObject({ status: 'accepted' })
+      // The provider lists the first one after all: it counts again, and nothing more can be asked for.
+      await observe(payment, [{ ref, amountMinor: 1_500 }])
+      expect(await refundedMinor(payment.id)).toBe(1_500)
+      expect(await tap(payment.id, 2)).toMatchObject(tooMuch)
+      expect((await seen(payment.id, refundId)).sheet).toMatchObject({
+        confirmed: true,
+        failed: false,
+      })
     })
   })
 

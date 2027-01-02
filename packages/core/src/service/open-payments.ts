@@ -19,7 +19,6 @@ import { accessRemovedAt } from '../payment-connection'
 import { paidTwiceEndedSql } from './paid-twice'
 import { OWN_REFUND_ORIGINS } from './refund-origins'
 import { refundGivenUpSql } from './refund-result'
-import { refundNotListedSql } from './refund-steps'
 
 /** What a payment that is still open is called: everything the deletion names but a refund. */
 export type OpenVenuePayment = Exclude<OpenCardPayment, { readonly what: 'refund' }>
@@ -127,7 +126,7 @@ export async function openCardPayment(
  * can read that refund again, and waiting for it would keep the venue for good. Restro's team is told
  * of it a day after it was sent, where the venue still stands then. Over means the recorded removal
  * (`accessRemovedAt`) of the account the card was charged at, never a refused key or a pause. So is
- * one the provider held and no longer lists (#1398): it is not read again either.
+ * one that ended as not known after the provider had it (#1412): a person's answer ends it.
  *
  * One not sent yet at such an account does hold the deletion back: the worker's next run records that
  * it did not go through, or that its result isn't known, and tells whom it concerns. Once it is
@@ -157,7 +156,6 @@ async function refundStillOpen(
         isNull(paymentRefunds.failedAt),
         isNull(paymentRefunds.confirmedAt),
         sql`not ${refundGivenUpSql}`,
-        sql`not ${refundNotListedSql}`,
       ),
     )
   if (waiting.length === 0) return false

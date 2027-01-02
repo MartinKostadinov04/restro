@@ -796,6 +796,105 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
         expect(await lateEntries(id)).toBe(1)
       })
 
+      describe('and one of them fails afterwards (#1412)', () => {
+        /** The alerts that a refund failed: each one's open or done, oldest first. */
+        const failedTold = async (paymentId: string) =>
+          (
+            await run(
+              `select done_at is null as open from restro.alerts
+                where subject_id = $1 and kind = 'payment_refund_failed' order by raised_at, id`,
+              [paymentId],
+            )
+          ).rows.map((row) => row.open as boolean)
+
+        it('held, then no longer listed: the charge is not taken for given back', async () => {
+          const id = await addStopped({ state: 'not_charged', alert: removed })
+          await reads(id, [{ amountMinor: 4000, pending: true }])
+          expect(await opens(id)).toEqual([true])
+          await reads(id, [])
+          expect(await opens(id)).toEqual([true])
+        })
+
+        it('held, its alert marked Seen, then failed: somebody is told once', async () => {
+          const id = await addStopped({ state: 'not_charged', alert: removed })
+          await reads(id, [{ amountMinor: 4000, pending: true }])
+          expect(await failedTold(id)).toEqual([])
+          await markDone(await openId(id))
+          await reads(id, [{ amountMinor: 4000, pending: true }])
+          expect(await failedTold(id)).toEqual([])
+          await reads(id, [{ amountMinor: 4000, failed: true }])
+          await reads(id, [{ amountMinor: 4000, failed: true }])
+          expect(await failedTold(id)).toEqual([true])
+        })
+
+        it('made in full, which closed the alert, then failed: somebody is told once', async () => {
+          const id = await addStopped({ state: 'not_charged', alert: removed })
+          await reads(id, full)
+          expect(await opens(id)).toEqual([false])
+          const second = [{ amountMinor: 1500 }, { amountMinor: 2500, failed: true }]
+          await reads(id, second)
+          await reads(id, second)
+          expect(await failedTold(id)).toEqual([true])
+        })
+
+        it.each([
+          ['made', {}],
+          ['held', { pending: true }],
+        ])(
+          'nobody is told while another refund of the money is %s; once that fails too, once',
+          async (_, other) => {
+            const id = await addStopped({ state: 'not_charged', alert: removed })
+            await reads(id, [{ amountMinor: 4000, pending: true }])
+            await markDone(await openId(id))
+            const first = { amountMinor: 4000, failed: true }
+            await reads(id, [first, { amountMinor: 4000, ...other }])
+            expect(await failedTold(id)).toEqual([])
+            await reads(id, [first, first])
+            await reads(id, [first, first])
+            expect(await failedTold(id)).toEqual([true])
+          },
+        )
+
+        it('a part that failed is not told while a later refund is of as much; an earlier one does not count', async () => {
+          const part = { amountMinor: 1500 }
+          const id = await addStopped({ state: 'not_charged', alert: removed })
+          await reads(id, [{ ...part, failed: true }, part])
+          expect(await failedTold(id)).toEqual([])
+          await reads(id, [{ ...part, failed: true }, { amountMinor: 1499 }])
+          expect(await failedTold(id)).toEqual([true])
+          const other = await addStopped({ state: 'not_charged', alert: removed })
+          await reads(other, [part, { ...part, failed: true }])
+          expect(await failedTold(other)).toEqual([true])
+        })
+
+        it('the alert closes once the money is refunded again, and is raised again if that fails', async () => {
+          const id = await addStopped({ state: 'not_charged', alert: removed })
+          const first = { amountMinor: 4000, failed: true }
+          await reads(id, [first])
+          expect(await failedTold(id)).toEqual([true])
+          // Not read: it says nothing.
+          await reads(id, null)
+          expect(await failedTold(id)).toEqual([true])
+          await reads(id, [first, { amountMinor: 4000, pending: true }])
+          expect(await failedTold(id)).toEqual([false])
+          await reads(id, [first, first])
+          await reads(id, [first, first])
+          expect((await failedTold(id)).sort()).toEqual([false, true])
+        })
+
+        it('one that is done is not raised again by a later reading', async () => {
+          const id = await addStopped({ state: 'not_charged', alert: removed })
+          await reads(id, [{ amountMinor: 4000, failed: true }])
+          await run(
+            `update restro.alerts set done_at = now(), done_by = 'system'
+              where subject_id = $1 and kind = 'payment_refund_failed'`,
+            [id],
+          )
+          await reads(id, [{ amountMinor: 4000, failed: true }])
+          expect(await failedTold(id)).toEqual([false])
+        })
+      })
+
       it('of a payment that ended another way: its alert stays as it is', async () => {
         const id = await addStopped({ state: 'released', alert: removed })
         await reads(id, full)

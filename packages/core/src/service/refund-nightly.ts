@@ -15,6 +15,11 @@
 // is read too, on its booking's night (the payment's `service_date`, #584): `payment.observe` keeps
 // its refunds like a table's and marks the reservation's money given back, and keeps its dispute
 // like a table's (#656), so a dispute no longer holds the rest of its reading.
+//
+// A refund nobody knows the end of (`refundNotKnown`) is read on every night after its own too, for
+// `NOT_KNOWN_READ_DAYS` days, at an account Restro still reaches: the provider may hold it again, make
+// it or fail it after the night it belongs to was read (#1412).
+//
 // Provider ids stay here and in the worker (rule 3).
 
 import {
@@ -22,15 +27,18 @@ import {
   type DbPool,
   paymentAccounts,
   paymentHolds,
+  paymentRefunds,
   payments,
   venues,
   withSystem,
   withTenant,
 } from '@restro/db'
-import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 
+import { accessRemovedAt } from '../payment-connection'
 import { addDaysToDay, serviceDate, serviceDayStartsAt } from '../service-day'
 import { moneyTakenSql } from './pay'
+import { refundNotKnownSql } from './refund-result'
 
 /** The read comes this long after the venue's service day ended. */
 export const NIGHTLY_READ_AFTER_MS = 2 * 3_600_000
@@ -40,6 +48,12 @@ export const NIGHTLY_READ_WINDOW_MS = 3_600_000
 
 /** The most provider payments of one venue's night one read takes (a club night holds far fewer). */
 export const NIGHTLY_READ_CAP = 2_000
+
+/**
+ * For how long a refund that ended as not known is read again every night. Stripe says a card refund
+ * it holds fails after 45 days at the latest (docs.stripe.com/refunds), so nothing new comes later.
+ */
+export const NOT_KNOWN_READ_DAYS = 60
 
 /**
  * The service day a venue's nightly read is due for at `now`, or null when none is: the day that
@@ -57,6 +71,7 @@ export function nightlyReadDay(now: Date, timeZone: string, dayEndsAt: string): 
 export interface NightlyRefundRead {
   readonly tenantId: string
   readonly venueId: string
+  /** The payment's own service day: the night read, or an earlier one with a refund not known. */
   readonly serviceDate: string
   readonly paymentId: string
   /** The card of a group payment; null on a payment of one card. */
@@ -88,9 +103,49 @@ export async function nightlyRefundReads(
           eq(paymentAccounts.venueId, payments.venueId),
           eq(paymentAccounts.providerKind, payments.providerKind),
         )
+        const notKnown = await tx
+          .select({
+            paymentId: paymentRefunds.paymentId,
+            holdId: paymentRefunds.holdId,
+            providerKind: payments.providerKind,
+            chargedAt: sql<
+              string | null
+            >`coalesce(${paymentHolds.providerAccountRef}, ${payments.providerAccountRef}, ${paymentAccounts.accountRef})`,
+            accountKind: paymentAccounts.providerKind,
+            accountRef: paymentAccounts.accountRef,
+            checks: paymentAccounts.checks,
+          })
+          .from(paymentRefunds)
+          .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+          .innerJoin(paymentAccounts, account)
+          .leftJoin(paymentHolds, eq(paymentHolds.id, paymentRefunds.holdId))
+          .where(
+            and(
+              eq(paymentRefunds.venueId, venue.id),
+              refundNotKnownSql,
+              gt(
+                paymentRefunds.unknownAt,
+                new Date(now.getTime() - NOT_KNOWN_READ_DAYS * 86_400_000),
+              ),
+            ),
+          )
+          .limit(NIGHTLY_READ_CAP)
+        const reached = notKnown.filter(
+          ({ chargedAt, providerKind, accountKind, accountRef, checks }) =>
+            chargedAt !== null &&
+            !accessRemovedAt(
+              { providerKind: accountKind, accountRef, checks },
+              { providerKind, accountRef: chargedAt },
+            ),
+        )
+        const again = reached.filter((row) => row.holdId === null).map((row) => row.paymentId)
+        const cardsAgain = reached.flatMap((row) => row.holdId ?? [])
+        // The night itself comes first under the cap: it is read this once.
+        const nightFirst = desc(eq(payments.serviceDate, day))
         const single = await tx
           .select({
             paymentId: payments.id,
+            serviceDate: payments.serviceDate,
             providerKind: payments.providerKind,
             // The account that charged the card, which may not be the venue's by now (D213 §1).
             accountRef: sql<
@@ -103,18 +158,21 @@ export async function nightlyRefundReads(
           .where(
             and(
               eq(payments.venueId, venue.id),
-              eq(payments.serviceDate, day),
-              // Its close not proven counts too (D202): the money was taken all the same.
-              moneyTakenSql(),
+              or(
+                // Its close not proven counts too (D202): the money was taken all the same.
+                and(eq(payments.serviceDate, day), moneyTakenSql()),
+                inArray(payments.id, again),
+              ),
               isNull(payments.sharedMinor),
               isNotNull(payments.providerPaymentRef),
             ),
           )
-          .orderBy(asc(payments.id))
+          .orderBy(nightFirst, asc(payments.id))
           .limit(NIGHTLY_READ_CAP)
         const cards = await tx
           .select({
             paymentId: payments.id,
+            serviceDate: payments.serviceDate,
             holdId: paymentHolds.id,
             providerKind: paymentHolds.providerKind,
             accountRef: sql<
@@ -128,19 +186,22 @@ export async function nightlyRefundReads(
           .where(
             and(
               eq(payments.venueId, venue.id),
-              eq(payments.serviceDate, day),
+              or(
+                and(eq(payments.serviceDate, day), eq(paymentHolds.state, 'captured')),
+                inArray(paymentHolds.id, cardsAgain),
+              ),
               isNotNull(payments.sharedMinor),
-              eq(paymentHolds.state, 'captured'),
               isNotNull(paymentHolds.providerPaymentRef),
             ),
           )
-          .orderBy(asc(payments.id), asc(paymentHolds.id))
+          .orderBy(nightFirst, asc(payments.id), asc(paymentHolds.id))
           .limit(NIGHTLY_READ_CAP)
-        const base = { tenantId: organisation.id, venueId: venue.id, serviceDate: day }
+        const base = { tenantId: organisation.id, venueId: venue.id }
         for (const row of single) {
           if (row.accountRef === null || row.providerPaymentRef === null) continue
           found.push({
             ...base,
+            serviceDate: row.serviceDate,
             paymentId: row.paymentId,
             holdId: null,
             providerKind: row.providerKind,
@@ -152,6 +213,7 @@ export async function nightlyRefundReads(
           if (row.accountRef === null || row.providerPaymentRef === null) continue
           found.push({
             ...base,
+            serviceDate: row.serviceDate,
             paymentId: row.paymentId,
             holdId: row.holdId,
             providerKind: row.providerKind,

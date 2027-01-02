@@ -1,11 +1,13 @@
 // What a person records about a refund that Restro can't settle by itself (#1290, D214).
 //
-// `payment.refund_answer`: Restro was removed from the payment account after a call that nothing
-// answered, so nobody knows whether the refund went through (`unknown_at`). A person looks in the
-// account at the provider and records "It was refunded" or "It wasn't refunded". The answer is never
-// the provider's confirmation: `confirmed_at` stays empty, and the provider's own word, if it comes,
-// wins over it. "It wasn't refunded" marks the row failed, which leads into everything a failed refund
-// does today, except that nothing sends it again by itself.
+// `payment.refund_answer`: nobody knows whether the refund went through (`unknown_at`). Restro was
+// removed from the payment account before it could know, or the provider's list doesn't hold a refund
+// it held, one made outside Restro too (#1412). A person looks in the account at the provider and
+// records "It was refunded" or "It wasn't refunded". The answer is never the provider's confirmation:
+// `confirmed_at` stays empty, and the provider's own word, if it comes, wins over it. "It wasn't
+// refunded" marks the row failed, which leads into everything a failed refund does today, except that
+// nothing sends it again by itself. A refund the provider had is counted in
+// `refunded_minor` until then; this answer takes it off, so the money can be given back again.
 //
 // `payment.no_receipt`: money went back before anybody knew whether a receipt was printed
 // (`receiptNotKnown`), and a person records that none was: no storno is needed. It counts only while no
@@ -15,18 +17,20 @@
 // taken back with the token its answer gave (as the storno is, `payment-refunds.ts`). Every step is
 // its own Log entry. Locks: the refund's payment and its refund alerts (`lockRefundRoute`), then the row.
 
-import { logEntries, paymentRefunds } from '@restro/db'
-import { and, eq, type SQL, sql } from 'drizzle-orm'
+import { logEntries, paymentHolds, paymentRefunds } from '@restro/db'
+import { and, eq, isNull, ne, type SQL, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema } from '../ids'
+import { addMinor } from '../money'
 import { closeAlertRows, openAlertsOf } from './alert-rows'
-import { PAYMENT_REFUNDED_KIND } from './alert-rules'
+import { PAYMENT_REFUNDED_KIND, PAYMENT_UNCONFIRMED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { refusedLock } from './pay-route'
 import {
   askedAgain,
   cardOf,
+  countRefund,
   lockRefundRoute,
   noReceiptOf,
   type RefundLocked,
@@ -60,7 +64,10 @@ async function lockRefund(
     .from(paymentRefunds)
     .where(and(eq(paymentRefunds.id, id), eq(paymentRefunds.venueId, stx.venueId)))
   if (found === undefined) return refused(null, 'refund_missing')
-  const locked = await lockRefundRoute(stx, found.paymentId, [PAYMENT_REFUNDED_KIND])
+  const locked = await lockRefundRoute(stx, found.paymentId, [
+    PAYMENT_REFUNDED_KIND,
+    PAYMENT_UNCONFIRMED_KIND,
+  ])
   if (refusedLock(locked)) return locked
   const [refund] = await stx.tx
     .select()
@@ -118,6 +125,38 @@ async function logStep(
 }
 
 /**
+ * Whether what is left of the refund's card, after every refund made or asked for, still holds its
+ * amount. Always so for one the provider never had: its amount was in no total.
+ */
+async function roomFor(
+  stx: ServiceTx,
+  payment: RefundLocked['payment'],
+  refund: RefundRow,
+): Promise<boolean> {
+  if (refund.pendingAt === null) return true
+  const [hold] =
+    refund.holdId === null
+      ? []
+      : await stx.tx.select().from(paymentHolds).where(eq(paymentHolds.id, refund.holdId))
+  const { capturedMinor, refundedMinor } = hold ?? payment
+  const unsent = await stx.tx
+    .select({ amountMinor: paymentRefunds.amountMinor })
+    .from(paymentRefunds)
+    .where(
+      and(
+        eq(paymentRefunds.paymentId, payment.id),
+        refund.holdId === null ? undefined : eq(paymentRefunds.holdId, refund.holdId),
+        ne(paymentRefunds.origin, 'provider'),
+        isNull(paymentRefunds.failedAt),
+        isNull(paymentRefunds.confirmedAt),
+        isNull(paymentRefunds.pendingAt),
+      ),
+    )
+  const taken = unsent.reduce((total, one) => addMinor(total, one.amountMinor), refundedMinor)
+  return addMinor(taken, refund.amountMinor) <= (capturedMinor ?? 0)
+}
+
+/**
  * `payment.refund_answer`: a person found out how a refund ended that nobody knew the end of. The same
  * answer again changes nothing; a different one is refused `refund_answered` with the first person's.
  * Refused `refund_settled` once the provider itself said how it ended, and `refund_not_asked` for a
@@ -137,7 +176,7 @@ function paymentRefundAnswer() {
     async handle(stx, command) {
       const got = await lockRefund(stx, command.refundId)
       if (isRefused(got)) return got
-      const { refund } = got
+      const { payment, refund } = got
       const standing: RefundAnswer | null = standingAnswer(refund)
       if (standing !== null) {
         return standing === command.answer
@@ -159,6 +198,9 @@ function paymentRefundAnswer() {
           updatedAt: sql`now()`,
         })
         .where(eq(paymentRefunds.id, refund.id))
+      if (command.answer === 'not_refunded' && refund.pendingAt !== null) {
+        await countRefund(stx, payment, refund, 'take')
+      }
       await logStep(stx, got, ANSWERED, command.answer)
       return accepted(null, {
         details: { refundId: refund.id, answer: command.answer, changed: true },
@@ -170,7 +212,8 @@ function paymentRefundAnswer() {
 /**
  * `payment.refund_answer_undo`: nobody knows again. Refused `undo_expired` after 30 seconds, and
  * `undo_stale` where the refund was answered again, the provider's own word came, or the money was
- * asked back again since: a refund that stands beside it would then be a second one.
+ * given back again since: a refund that stands beside it would then be a second one. For a refund the
+ * provider had, that is so where less than its amount is left of the card.
  */
 function paymentRefundAnswerUndo() {
   return defineCommand({
@@ -193,8 +236,10 @@ function paymentRefundAnswerUndo() {
       const { payment, refund } = got
       if (
         standingAnswer(refund) === null ||
-        refund.providerRefundRef !== null ||
-        (refund.failedAt !== null && (await askedAgain(stx, payment, refund)) !== null)
+        (refund.providerRefundRef !== null && refund.pendingAt === null) ||
+        (refund.failedAt !== null &&
+          ((await askedAgain(stx, payment, refund)) !== null ||
+            !(await roomFor(stx, payment, refund))))
       ) {
         return refused(null, 'undo_stale')
       }
@@ -209,6 +254,9 @@ function paymentRefundAnswerUndo() {
           updatedAt: sql`now()`,
         })
         .where(eq(paymentRefunds.id, refund.id))
+      if (refund.failedAt !== null && refund.pendingAt !== null) {
+        await countRefund(stx, payment, refund, 'add')
+      }
       await logStep(stx, got, ANSWERED, 'open')
       return accepted(null, { details: { refundId: refund.id, changed: true } })
     },

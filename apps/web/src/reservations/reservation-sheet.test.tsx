@@ -339,6 +339,7 @@ describe('the sheet, on a booking with money (#584)', () => {
     returned: 'none',
     refundedMinor: 0,
     refundHeldMinor: 0,
+    refundNotKnownMinor: 0,
     taking: false,
     dispute: null,
   } as const satisfies NonNullable<RvDetailView['money']>
@@ -488,15 +489,47 @@ describe('the sheet, on a booking with money (#584)', () => {
       expect(lineOf()).toContain(said)
     })
 
-    it('says only what went back, with one refund made and another held', async () => {
+    it.each([
+      ['en', '€20.00 of €50.00 given back · €10.00 of €50.00 being given back'],
+      ['bg', 'върнати 20,00\u00a0€ от 50,00\u00a0€ · връщат се 10,00\u00a0€ от 50,00\u00a0€'],
+    ] as const)(
+      'says what went back, then what is still on its way, with one made and another held (#1412, %s)',
+      async (locale, said) => {
+        await openPaid({ ...online, refundedMinor: 3000, refundHeldMinor: 1000 }, { locale })
+        expect(lineOf()).toContain(said)
+      },
+    )
+
+    it('says both parts where together they are all of it, and never that all went back (#1412)', async () => {
       await openPaid({
         ...online,
         returned: 'given_back',
         refundedMinor: 5000,
         refundHeldMinor: 3000,
       })
-      expect(lineOf()).toContain('€20.00 of €50.00 given back')
+      expect(lineOf()).toContain('€20.00 of €50.00 given back · €30.00 of €50.00 being given back')
       expect(lineOf()).not.toMatch(/Given back|Being given back/)
+    })
+
+    it('never says that money nobody knows the end of is being given back (#1412)', async () => {
+      await openPaid({
+        ...online,
+        refundedMinor: 3000,
+        refundHeldMinor: 1000,
+        refundNotKnownMinor: 1000,
+      })
+      expect(lineOf()).toContain('€20.00 of €50.00 given back')
+      expect(lineOf()).not.toContain('being given back')
+      cleanup()
+      await openPaid({
+        ...online,
+        returned: 'to_give_back',
+        refundedMinor: 5000,
+        refundHeldMinor: 5000,
+        refundNotKnownMinor: 5000,
+      })
+      expect(lineOf()).not.toMatch(/given back/i)
+      expect(screen.queryByTestId('rv-money-to-give-back')).toBeNull()
     })
   })
 

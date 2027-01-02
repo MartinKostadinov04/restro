@@ -253,6 +253,19 @@ export const PAYMENT_REFUNDED_KIND = 'payment_refunded'
  */
 export const PAYMENT_REFUND_HELD_KIND = 'payment_refund_held'
 /**
+ * The provider listed a refund and then said that it failed, and the guest still has to get the money
+ * back (#1412): the people who see the refund that failed are told. It closes once another refund of
+ * the same money is made, under way or not known (`settleFailedAlerts`).
+ */
+export const PAYMENT_REFUND_FAILED_KIND = 'payment_refund_failed'
+/**
+ * The provider lists two refunds of the same money, both made (#1412): the same people are told, once
+ * per refund for good. It closes where a later list no longer says so (`settleTwiceAlerts`).
+ */
+export const PAYMENT_REFUND_TWICE_KIND = 'payment_refund_twice'
+/** What a reading of a payment's refunds may raise or close besides the alert of the refund itself. */
+export const REFUND_ALERT_KINDS = [PAYMENT_REFUND_FAILED_KIND, PAYMENT_REFUND_TWICE_KIND] as const
+/**
  * A venue's refunds Restro sent in one night passed the alarm (the 11-18 refund decision,
  * 148; `REFUND_ALARM`): owners and managers, and Restro's team, are told. It is a signal to look, never
  * a block; a person presses Done once they have.
@@ -690,6 +703,20 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // night, so nothing is sent outside service hours; the alert stays open until the refund is made or
   // failed.
   [PAYMENT_REFUND_HELD_KIND]: {
+    ...NOBODY,
+    permission: 'payments.todo_see',
+    push: { firstDelayMs: 0, minGapMs: 0, reminder: null, asks: MONEY_PUSH },
+    keptPastDay: true,
+  },
+  // A refund that failed after the provider listed it, and the same money refunded twice (#1412): told
+  // as the one held for a day, and as little for the till.
+  [PAYMENT_REFUND_FAILED_KIND]: {
+    ...NOBODY,
+    permission: 'payments.todo_see',
+    push: { firstDelayMs: 0, minGapMs: 0, reminder: null, asks: MONEY_PUSH },
+    keptPastDay: true,
+  },
+  [PAYMENT_REFUND_TWICE_KIND]: {
     ...NOBODY,
     permission: 'payments.todo_see',
     push: { firstDelayMs: 0, minGapMs: 0, reminder: null, asks: MONEY_PUSH },

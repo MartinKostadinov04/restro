@@ -886,7 +886,7 @@ describe.skipIf(!hasDatabase)('refunds and disputes (as the restro_app role)', (
       expect(await failedRows(user(managerId), target.id)).toHaveLength(0)
     })
 
-    it('refuses a waiter, a refund that is not failed or failed before its storno, and one this venue does not have', async () => {
+    it('refuses a waiter, a refund that is not failed, and one this venue does not have', async () => {
       const { target, refundId } = await failedAfterStorno()
       expect(await run(seen(refundId), context(user(staffUserId)))).toMatchObject({
         status: 'refused',
@@ -904,17 +904,19 @@ describe.skipIf(!hasDatabase)('refunds and disputes (as the restro_app role)', (
         status: 'refused',
         code: 'refund_not_failed',
       })
-      // A refund that failed before its storno was made is not on Tonight's list, so no Got it.
+    })
+
+    it('is taken for a refund the provider listed and then said failed, with no storno made (#1412)', async () => {
       const early = await captured()
       await run(observe(early, { refunds: [made(400)] }), worker())
       await run(observe(early, { refunds: [failedAtProvider(400)] }), worker())
       const earlyId = (await refundRows(early.id))[0]?.id as string
       expect((await refundRows(early.id))[0]?.failed_at).toBeInstanceOf(Date)
+      expect(await failedRows(user(managerId), early.id)).toHaveLength(1)
       expect(await run(seen(earlyId), context(user(managerId)))).toMatchObject({
-        status: 'refused',
-        code: 'invalid_command',
+        status: 'accepted',
       })
-      expect(await logKinds(early.id, 'payment.refund_failed_seen')).toHaveLength(0)
+      expect(await logKinds(early.id, 'payment.refund_failed_seen')).toHaveLength(1)
     })
 
     // RR-59's four paths (#261).

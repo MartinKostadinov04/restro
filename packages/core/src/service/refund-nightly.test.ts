@@ -275,4 +275,95 @@ describe.skipIf(!hasDatabase)('the nightly read (as the restro_app role)', () =>
     )
     expect(rows.rows).toEqual([{ hold_id: one.id }])
   })
+
+  /** What the nightly read at DUE takes of these payments, as payment and card. */
+  const readAtDue = async (...ids: string[]) =>
+    (await nightlyRefundReads(world.app, DUE))
+      .filter((read) => ids.includes(read.paymentId))
+      .map((read) => [read.paymentId, read.holdId, read.serviceDate])
+  /** A dashboard refund the provider held and its complete list then no longer showed. */
+  async function notKnown(paymentId: string, ref: string | null, capturedMinor: number) {
+    const reading = (refunds: readonly object[]) =>
+      run({
+        type: 'payment.observe',
+        paymentId,
+        providerKind: 'sim-pay',
+        providerPaymentRef: ref,
+        capturedMinor,
+        refunds,
+        dispute: null,
+        disputeDueAt: null,
+        check: 'nightly',
+      })
+    const held = { ref: `re_${randomUUID()}`, amountMinor: 250, failed: false, pending: true }
+    expect(await reading([held])).toMatchObject({ status: 'accepted' })
+    const row = await world.owner.query<{ id: string }>(
+      'select id from restro.payment_refunds where payment_id = $1',
+      [paymentId],
+    )
+    const refundId = row.rows[0]?.id ?? ''
+    expect(await run({ type: 'payment.refund_held', refundId, listed: false })).toMatchObject({
+      details: { changed: true },
+    })
+    return { refundId, reading, held }
+  }
+
+  it('reads an earlier night’s payment again while a refund of it is not known, for 60 days', async () => {
+    const earlier = '2026-11-02'
+    const single = await payment({ table: 0, day: earlier })
+    const ordinary = await payment({ table: 2, day: earlier })
+    const group = await payment({ table: 1, day: earlier, shared: 2000 })
+    const one = await card(group.id, 'captured', 0)
+    await card(group.id, 'captured', 1)
+    const ids = [single.id, ordinary.id, group.id]
+    expect(await readAtDue(...ids)).toEqual([])
+    const { refundId } = await notKnown(single.id, single.ref, 2000)
+    const ofCard = await notKnown(group.id, one.ref, 1000)
+    expect(await readAtDue(...ids)).toEqual([
+      [single.id, null, earlier],
+      [group.id, one.id, earlier],
+    ])
+
+    const endedDaysAgo = (days: number) =>
+      world.owner.query(
+        `update restro.payment_refunds set pending_at = $2::timestamptz - interval '1 hour',
+           unknown_at = $2::timestamptz where id = $1`,
+        [refundId, new Date(DUE.getTime() - days * 86_400_000)],
+      )
+    await endedDaysAgo(59)
+    expect(await readAtDue(single.id)).toHaveLength(1)
+    await endedDaysAgo(61)
+    expect(await readAtDue(single.id)).toEqual([])
+
+    // The provider's word ends it.
+    await ofCard.reading([{ ...ofCard.held, pending: false }])
+    expect(await readAtDue(group.id)).toEqual([])
+  })
+
+  it('reads the night itself before earlier nights, so the limit never leaves it out', async () => {
+    const earlier = await payment({ table: 0, day: '2026-11-02' })
+    await notKnown(earlier.id, earlier.ref, 2000)
+    const tonight = await payment({ table: 0 })
+    expect((await readAtDue(earlier.id, tonight.id)).map(([id]) => id)).toEqual([
+      tonight.id,
+      earlier.id,
+    ])
+  })
+
+  it('reads it no more once Restro is removed from the account', async () => {
+    const single = await payment({ table: 0, day: '2026-11-03' })
+    await notKnown(single.id, single.ref, 2000)
+    expect(await readAtDue(single.id)).toHaveLength(1)
+    const account = (state: string, checks: object) =>
+      world.owner.query(
+        'update restro.payment_accounts set state = $2, checks = $3::jsonb where venue_id = $1',
+        [world.venueId, state, JSON.stringify(checks)],
+      )
+    await account('lost_access', { lostReason: 'access_removed' })
+    try {
+      expect(await readAtDue(single.id)).toEqual([])
+    } finally {
+      await account('connected', {})
+    }
+  })
 })

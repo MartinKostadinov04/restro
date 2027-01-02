@@ -1685,7 +1685,13 @@ export async function readTonight(
             storno: reads[0].map(shown),
             unknown: reads[3].map(shown),
             // A refund that failed and still asks for a person stays for three days, whatever the night.
-            failed: reads[1].map(shown),
+            failed: reads[1].map((row) => ({
+              ...shown(row),
+              twoStornosMinor:
+                row.twoStornosMinor === null || readsTips
+                  ? row.twoStornosMinor
+                  : refundShownMinor(row.twoStornosMinor, row.capturedMinor, row.tipMinor),
+            })),
             disputes: readsTips
               ? reads[2]
               : reads[2].map((row) => ({

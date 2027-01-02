@@ -116,12 +116,27 @@ export type ActionRowView = MoneyFrame
 
 /**
  * The words of a refund that did not go through, for the row and its announcement: a card's whole
- * refund owed no storno and is made by hand (D202, #1068); one whose storno was made asks for the
- * accountant; the rest say only that it wasn't made (#1290).
+ * refund owed no storno and is made by hand (D202, #1068); money that went back once with two stornos
+ * recorded, and one whose storno was made, ask for the accountant; the rest say only that it wasn't
+ * made (#1290).
  */
-export function refundFailedTitleKey(refund: NonNullable<ActionRow['refundFailed']>): string {
-  if (refund.wholeCard) return 'rf_card_t'
-  return refund.stornoMade ? 'rf_fail_t' : 'rf_none_t'
+export function refundFailedTitle(
+  refund: NonNullable<ActionRow['refundFailed']>,
+  view: Pick<MoneyFrame, 'currency' | 'source'>,
+  t: (key: string, values: Record<string, string>) => string,
+  money: (minor: number, currency: string) => string,
+): string {
+  if (refund.twoStornosMinor !== null) {
+    return t('rf_two_t', {
+      amt: money(refund.twoStornosMinor, view.currency),
+      source: view.source,
+    })
+  }
+  const key = refund.wholeCard ? 'rf_card_t' : refund.stornoMade ? 'rf_fail_t' : 'rf_none_t'
+  return t(key, {
+    amt: money(refund.amountMinor, view.currency),
+    provider: refund.provider ?? t('pb_provider_none', {}),
+  })
 }
 
 /** One row of "Needs you". `primary` is true only for the first. */
@@ -499,6 +514,7 @@ export function ActionRowItem({
               returned: 'none',
               refundedMinor: 0,
               refundHeldMinor: 0,
+              refundNotKnownMinor: 0,
               taking: false,
               dispute: null,
             }}
@@ -616,14 +632,14 @@ export function ActionRowItem({
     // (#234; it leaves by itself after three days): a PIN on the shared tablet, one tap on the own
     // session of somebody whose role includes it; the Undo gets the same PIN. The PIN sheet's body is the title's words.
     const { refundFailed } = row
-    title = t(refundFailedTitleKey(refundFailed), {
-      amt: money(refundFailed.amountMinor, view.currency),
-      provider: refundFailed.provider ?? t('pb_provider_none'),
-    })
+    title = refundFailedTitle(refundFailed, view, t, money)
     // A person looked and recorded that it wasn't refunded (#1290): who and when, under the payment.
+    // Where nobody did, the same place says that the guest still has to get the money (#1412).
     const recorded =
       refundFailed.recorded === null
-        ? null
+        ? refundFailed.stillOwed && !refundFailed.wholeCard
+          ? t('rf_owed')
+          : null
         : t('ru_said_no', {
             who: who(refundFailed.recorded.by),
             time: refundFailed.recorded.time,

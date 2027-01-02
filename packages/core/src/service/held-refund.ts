@@ -2,14 +2,14 @@
 // says when it is made or fails; besides that the worker reads it again, at most once an hour.
 //
 // The reading has an end, whatever becomes of the notice:
-//   - made or failed: `payment.observe` empties `pending_at`, and the row is not read again;
+//   - made or failed: `payment.observe` records it, and the row is not read again;
 //   - the venue removed Restro at the account the card was charged at, or that account is closed
 //     (`accessRemovedAt`): it never comes back (D213), so nothing can be read there any more;
-//   - the provider's complete list of the card's refunds no longer holds it: one step keeps that
-//     (`REFUND_NOT_LISTED_STEP`);
+//   - the provider's complete list of the card's refunds doesn't hold it;
 //   - the venue is deleted.
-// None of the last three writes that the refund was made or that it failed: only the provider says so.
-// Should a later notice's reading show it after all, `payment.observe` records it as ever.
+// The second and the third end it as not known (`recordNotKnown`, #1412): nothing says that it was made
+// or that it failed, and a person finds out at the provider (`payment.refund_answer`). Should a later
+// reading show it after all, `payment.observe` records it as ever, and one held again is read again.
 //
 // A day after it was found held the people who hold `payments.todo_see` are told once
 // (`PAYMENT_REFUND_HELD_KIND`): the usual cause, too little money in the account, is theirs to mend.
@@ -21,24 +21,23 @@ import {
   paymentAccounts,
   paymentHolds,
   paymentRefunds,
-  paymentSteps,
   payments,
   venues,
   withSystem,
   withTenant,
 } from '@restro/db'
-import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { accessRemovedAt } from '../payment-connection'
 import { refundAccountRemoved } from './access-wait'
-import { closeAlertRows, openAlertsOf } from './alert-rows'
 import { alertPermission, PAYMENT_REFUND_HELD_KIND } from './alert-rules'
 import { defineCommand } from './definition'
 import { refusedLock } from './pay-route'
-import { lockRefundRoute } from './payment-refunds'
-import { REFUND_NOT_LISTED_STEP, refundHeldUntoldSql, refundNotListedSql } from './refund-steps'
+import { lockRefundRoute, NOT_KNOWN_ALERT_KINDS, recordNotKnown } from './payment-refunds'
+import { refundHeld, refundHeldSql } from './refund-result'
+import { refundHeldUntoldSql } from './refund-steps'
 import { accepted, refused } from './results'
 
 /** One refund the provider holds. */
@@ -63,11 +62,13 @@ export interface HeldRefundRead {
   /** *Backend*: the provider's ids; only the worker reads them. */
   readonly accountRef: string
   readonly providerPaymentRef: string
+  /** Restro was removed from the account: nothing is read there, and its refunds end as not known. */
+  readonly removed: boolean
   /** Longest held first. */
   readonly refunds: readonly [HeldRefund, ...HeldRefund[]]
 }
 
-/** The provider payments whose held refunds can still be read again, of every venue. */
+/** The provider payments with refunds the provider holds, of every venue that still stands. */
 export async function heldRefundReads(pool: DbPool): Promise<readonly HeldRefundRead[]> {
   const organisations = await withSystem(pool, (tx) =>
     tx.select({ id: authOrganization.id }).from(authOrganization),
@@ -101,14 +102,7 @@ export async function heldRefundReads(pool: DbPool): Promise<readonly HeldRefund
         .innerJoin(venues, eq(venues.id, paymentRefunds.venueId))
         .leftJoin(paymentHolds, eq(paymentHolds.id, paymentRefunds.holdId))
         .leftJoin(paymentAccounts, eq(paymentAccounts.venueId, paymentRefunds.venueId))
-        .where(
-          and(
-            isNotNull(paymentRefunds.pendingAt),
-            isNull(paymentRefunds.failedAt),
-            isNull(venues.archivedAt),
-            sql`not ${refundNotListedSql}`,
-          ),
-        )
+        .where(and(refundHeldSql, isNull(venues.archivedAt)))
         .orderBy(asc(paymentRefunds.pendingAt), asc(paymentRefunds.id)),
     )
     for (const row of rows) {
@@ -121,7 +115,6 @@ export async function heldRefundReads(pool: DbPool): Promise<readonly HeldRefund
       const accountRef =
         row.chargedAt ?? (account?.providerKind === providerKind ? account.accountRef : null)
       if (accountRef === null || providerPaymentRef === null || pendingAt === null) continue
-      if (accessRemovedAt(account, { providerKind, accountRef })) continue
       const refund: HeldRefund = {
         refundId: row.refundId,
         providerRefundRef: row.providerRefundRef,
@@ -138,6 +131,7 @@ export async function heldRefundReads(pool: DbPool): Promise<readonly HeldRefund
         providerKind,
         accountRef,
         providerPaymentRef,
+        removed: accessRemovedAt(account, { providerKind, accountRef }),
         refunds: earlier === undefined ? [refund] : [...earlier.refunds, refund],
       })
     }
@@ -146,16 +140,17 @@ export async function heldRefundReads(pool: DbPool): Promise<readonly HeldRefund
 }
 
 /**
- * `payment.refund_held` (the worker), after a reading of a held refund: `listed: false` keeps that the
- * provider's complete list no longer holds it, so it is not read again; otherwise, once it is held for
- * a day, the venue is told, once per refund for good. No amount and no state of the refund changes.
+ * `payment.refund_held` (the worker), of a refund the provider holds: `listed` is whether the
+ * provider's complete list holds it, null where Restro was removed from the account and nothing can be
+ * read. One it doesn't hold, or that can't be read any more, ends as not known. A listed one is told
+ * to the venue once it is held for a day, once per refund for good.
  */
 export function paymentRefundHeld() {
   return defineCommand({
     schema: z.strictObject({
       type: z.literal('payment.refund_held'),
       refundId: idSchema('rf'),
-      listed: z.boolean(),
+      listed: z.boolean().nullable(),
     }),
     origins: ['worker'],
     idempotency: 'by_state',
@@ -169,43 +164,22 @@ export function paymentRefundHeld() {
         .from(paymentRefunds)
         .where(own)
       if (found === undefined) return refused(null, 'refund_missing')
-      const locked = await lockRefundRoute(stx, found.paymentId, [PAYMENT_REFUND_HELD_KIND])
+      const locked = await lockRefundRoute(stx, found.paymentId, NOT_KNOWN_ALERT_KINDS)
       if (refusedLock(locked)) return locked
       const { payment } = locked
       const [row] = await stx.tx
-        .select({
-          holdId: paymentRefunds.holdId,
-          held: sql<boolean>`${paymentRefunds.pendingAt} is not null and ${paymentRefunds.failedAt} is null`,
-          notListed: refundNotListedSql,
-          untoldForADay: refundHeldUntoldSql,
-        })
+        .select({ refund: paymentRefunds, untoldForADay: refundHeldUntoldSql })
         .from(paymentRefunds)
         .where(own)
+        .for('update')
       const unchanged = accepted(null, { details: { changed: false } })
-      if (row?.held !== true || row.notListed) return unchanged
-      if (!command.listed) {
-        await stx.tx.insert(paymentSteps).values({
-          tenantId: stx.tenantId,
-          venueId: stx.venueId,
-          paymentId: payment.id,
-          holdId: null,
-          step: REFUND_NOT_LISTED_STEP,
-          outcome: 'done',
-          answer: null,
-          idempotencyKey: command.refundId,
-          lines: null,
-          ...stx.provenance,
-        })
-        // What it says, that the provider holds the refund, is not known any more.
-        await closeAlertRows(
-          stx,
-          await openAlertsOf(stx, payment.id, PAYMENT_REFUND_HELD_KIND, command.refundId),
-        )
+      if (row === undefined || !refundHeld(row.refund)) return unchanged
+      const removed = await refundAccountRemoved(stx, payment, row.refund.holdId)
+      if (command.listed === false || (command.listed === null && removed)) {
+        await recordNotKnown(stx, payment, row.refund, removed ? 'access_lost' : 'not_listed')
         return accepted(null, { details: { changed: true } })
       }
-      if (!row.untoldForADay || (await refundAccountRemoved(stx, payment, row.holdId))) {
-        return unchanged
-      }
+      if (command.listed === null || !row.untoldForADay || removed) return unchanged
       await stx.tx.insert(alerts).values({
         id: newId('al'),
         tenantId: stx.tenantId,

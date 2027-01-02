@@ -34,14 +34,20 @@ import { z } from 'zod'
 import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor } from '../money'
 import { readDelivery } from './alert-delivery'
-import { closeAlertRows, openAlertsOf } from './alert-rows'
-import { alertPermission, PAYMENT_REFUND_HELD_KIND, PAYMENT_REFUNDED_KIND } from './alert-rules'
+import { closeAlertRows, openAlertsOf, reopenAlertRows } from './alert-rows'
+import {
+  alertPermission,
+  PAYMENT_REFUND_HELD_KIND,
+  PAYMENT_REFUNDED_KIND,
+  PAYMENT_UNCONFIRMED_KIND,
+} from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
-import { paidTwice } from './paid-twice'
+import { PAID_TWICE_DETAIL, paidTwice, paidTwiceEnded } from './paid-twice'
 import { type Locked, lockAccountRow, lockRoute, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf } from './payment-kind'
 import { failedRefundSeen, failedRefundStanding } from './payment-todos'
 import { advancePrepaymentOf } from './refund-advance'
+import { settleFailedAlerts, settleTwiceAlerts } from './refund-alerts'
 import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
 import { noReceiptFor, receiptNotKnown } from './refund-receipt'
 import {
@@ -211,6 +217,25 @@ export function refundsCoverCharge(
   )
 }
 
+/**
+ * Whether one reading shows a refund of a charge that failed while nothing speaks for its money: the
+ * refunds made or held do not come to the whole charge, and none that the provider lists after it is of
+ * as much. The provider lists the oldest first.
+ */
+export function refundFailedForGood(
+  refunds: readonly ObservedRefund[],
+  capturedMinor: number,
+): boolean {
+  if (refundTotalMinor(refunds) >= capturedMinor) return false
+  return refunds.some(
+    (refund, index) =>
+      refund.failed &&
+      !refunds
+        .slice(index + 1)
+        .some((later) => !later.failed && later.amountMinor >= refund.amountMinor),
+  )
+}
+
 /** `a - b`, stopping at nothing: a total from before the ids may be less than its rows. */
 function lessMinor(a: number, b: number): number {
   return b > a ? 0 : subtractMinor(a, b)
@@ -247,6 +272,10 @@ export interface ReconciledRefunds {
  *   left for the accountant (Tonight reads it from the row).
  * - A refund the list says is held (`pending`, #1398) is on record as held, and told as held: nothing
  *   asks for its storno and no line says it was made. The reading that finds it made tells that.
+ * - A refund that ended as not known (#1412) and is listed again is what the list says of it: held,
+ *   made or failed, whatever a person answered meanwhile.
+ * - A held one the list doesn't hold stays as it is, and `totalMinor` counts it (`unlistedRefundsMinor`):
+ *   only `payment.refund_held` ends it, as not known.
  * - A row the list contradicts (back after failing, or more on the rows than the list adds up to:
  *   neither documented) is left as it is and counted `unmatched`, and the worker logs it.
  *
@@ -264,6 +293,7 @@ export async function reconcileRefunds(
   stx: ServiceTx,
   locked: RefundLocked,
   refunds: readonly ObservedRefund[],
+  /** What the payment's total becomes: what the list adds up to, and `unlistedRefundsMinor`. */
   totalMinor: number,
   /**
    * For a reading of one card of a group payment (#546): that card's rows only, and what the card
@@ -376,11 +406,11 @@ export async function reconcileRefunds(
       rowsMinor = subtractMinor(rowsMinor, row.amountMinor)
       failed += 1
     } else if (refund.pending && !refund.failed && row.failedAt === null) {
-      if (row.pendingAt !== null) continue
+      if (refundHeld(row)) continue
       await holdRefund(stx, locked, row)
       held += 1
     } else if (!refund.failed && row.failedAt === null && row.pendingAt !== null) {
-      // Held until now, and made.
+      // Held until now, or not known for a while, and made.
       if (ownRefund(row)) {
         await confirmRefund(stx, locked, row)
         confirmed += 1
@@ -408,9 +438,15 @@ export async function reconcileRefunds(
         if (refund.pending) {
           await holdRefund(stx, locked, row)
           held += 1
-        } else {
+        } else if (ownRefund(row)) {
           await confirmRefund(stx, locked, row)
           confirmed += 1
+        } else {
+          await releaseOutside(stx, locked, row, found)
+          madeOutside += 1
+          released += 1
+          const since = row.pendingAt ?? row.seenAt
+          if (outsideSince === null || since > outsideSince) outsideSince = since
         }
         rowsMinor = addMinor(rowsMinor, row.amountMinor)
       } else {
@@ -421,6 +457,16 @@ export async function reconcileRefunds(
   // Last, once every other row stands as the list says: the next try's amount is worked out from
   // what this reading leaves of the card (`nextTryMinor`).
   for (const row of notThrough) await markRefundFailed(stx, locked, row, totalMinor)
+  await settleTwiceAlerts(
+    stx,
+    payment,
+    refunds.flatMap((refund) => {
+      const row = byRef.get(refund.ref)
+      if (row === undefined || row.failedAt === null) return []
+      return [{ refundId: row.id, made: !refund.failed && !refund.pending }]
+    }),
+  )
+  await settleFailedAlerts(stx, payment)
   if (rowsMinor > totalMinor) unmatched += 1
   return {
     added,
@@ -461,7 +507,9 @@ async function holdRefund(stx: ServiceTx, locked: RefundLocked, row: RefundRow):
  * that was made at its first reading, its storno is asked for in the service day it was first seen
  * on, and the venue's group is told. The owners were told that it was started, where that push went
  * out; then they get no second one. Where the refund was told as made before (by the app before
- * migration 0108, or by a newer reading written first), nobody is told again.
+ * migration 0108, or by a newer reading written first), nobody is told again; nor where somebody
+ * recorded its storno, or that no receipt was printed, while nobody knew how it ended (#1412). What a
+ * person answered about it then is over: the provider says it.
  */
 async function releaseOutside(
   stx: ServiceTx,
@@ -472,10 +520,19 @@ async function releaseOutside(
   const { payment } = locked
   await stx.tx
     .update(paymentRefunds)
-    .set({ pendingAt: null, ...stx.provenance, updatedAt: sql`now()` })
+    .set({
+      pendingAt: null,
+      unknownAt: null,
+      answer: null,
+      answeredAt: null,
+      answeredBy: null,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
     .where(eq(paymentRefunds.id, row.id))
   await closeHeldAlert(stx, row)
   await logSeen(stx, locked, row, 'seen')
+  if (row.stornoAt !== null || row.noReceiptAt !== null) return
   const told = await stx.tx
     .select({ id: alerts.id, details: alerts.details, doneAt: alerts.doneAt })
     .from(alerts)
@@ -507,7 +564,178 @@ async function releaseOutside(
   })
 }
 
-/** Closes the alert that a refund was held for a day (#1398): it is made, or it failed. */
+/**
+ * Records that nobody knows how a refund ended that the provider has (#1412): Restro was removed from
+ * the account (`access_lost`), or the provider's complete list doesn't hold a refund it held
+ * (`not_listed`). Nothing says that it was made or that it failed, so its amount goes on counting as
+ * asked for: `pending_at` stays, or is set for one of Restro's own that no reading ever showed, whose
+ * amount then joins `refunded_minor`. A person finds out at the provider (`payment.refund_answer`), and
+ * a later reading that shows the refund wins over both. The caller locked the payment, the row and the
+ * alerts of `NOT_KNOWN_ALERT_KINDS`.
+ */
+export async function recordNotKnown(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  row: RefundRow,
+  reason: 'access_lost' | 'not_listed',
+): Promise<void> {
+  await stx.tx
+    .update(paymentRefunds)
+    .set({
+      unknownAt: sql`now()`,
+      pendingAt: sql`coalesce(${paymentRefunds.pendingAt}, now())`,
+      confirmedAt: null,
+      answer: null,
+      answeredAt: null,
+      answeredBy: null,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(paymentRefunds.id, row.id))
+  if (row.pendingAt === null) await countRefund(stx, payment, row, 'add')
+  await logNotKnown(stx, payment, row, reason)
+  await closeHeldAlert(stx, row)
+  await closeRefundAlert(stx, payment, row)
+}
+
+/** The alerts that `recordNotKnown` and `countRefund` may close or bring back. */
+export const NOT_KNOWN_ALERT_KINDS = [
+  PAYMENT_REFUNDED_KIND,
+  PAYMENT_REFUND_HELD_KIND,
+  PAYMENT_UNCONFIRMED_KIND,
+] as const
+
+/** The Log's line that nobody knows whether a refund went through. */
+export async function logNotKnown(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  row: Pick<RefundRow, 'id' | 'amountMinor' | 'holdId'>,
+  reason: 'access_lost' | 'not_listed',
+): Promise<void> {
+  await stx.log({
+    kind: 'payment.refund_unknown',
+    paymentId: payment.id,
+    ...refundPlaceOf(payment),
+    toState: 'unknown',
+    reason,
+    details: {
+      refundId: row.id,
+      amountMinor: row.amountMinor,
+      providerKind: payment.providerKind,
+      ...cardOf(row),
+    },
+  })
+}
+
+/**
+ * What `refunded_minor` still counts of a card or a payment of one card although the provider's
+ * complete list doesn't hold it: refunds it held before. Leaving them out would let the same money be
+ * given back twice, for nobody knows how they ended (#1412). Nothing where the list holds them all.
+ */
+export async function unlistedRefundsMinor(
+  stx: ServiceTx,
+  paymentId: string,
+  holdId: string | null,
+  refunds: readonly ObservedRefund[],
+): Promise<number> {
+  const rows = await stx.tx
+    .select({ ref: paymentRefunds.providerRefundRef, amountMinor: paymentRefunds.amountMinor })
+    .from(paymentRefunds)
+    .where(
+      and(
+        eq(paymentRefunds.paymentId, paymentId),
+        holdId === null ? undefined : eq(paymentRefunds.holdId, holdId),
+        isNotNull(paymentRefunds.providerRefundRef),
+        isNotNull(paymentRefunds.pendingAt),
+        isNull(paymentRefunds.failedAt),
+      ),
+    )
+  return rows
+    .filter((row) => !refunds.some((refund) => refund.ref === row.ref))
+    .reduce((total, row) => addMinor(total, row.amountMinor), 0)
+}
+
+/**
+ * Adds a refund to `refunded_minor`, of its card and of the payment, or takes it off, when no reading
+ * of the provider does it: nobody can read how it ended (#1412). Never above what was charged, and never
+ * below what the other refunds on record come to. A card that is no part of what the payment took
+ * (`observeCard`) leaves the payment's total as it is. The caller locked the payment and the alerts.
+ */
+export async function countRefund(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  row: Pick<RefundRow, 'id' | 'holdId' | 'amountMinor'>,
+  way: 'add' | 'take',
+): Promise<void> {
+  const [hold] =
+    row.holdId === null
+      ? []
+      : await stx.tx.select().from(paymentHolds).where(eq(paymentHolds.id, row.holdId))
+  const { capturedMinor, refundedMinor } = hold ?? payment
+  if (capturedMinor === null) return
+  const others =
+    way === 'add'
+      ? []
+      : await stx.tx
+          .select({ amountMinor: paymentRefunds.amountMinor })
+          .from(paymentRefunds)
+          .where(
+            and(
+              eq(paymentRefunds.paymentId, payment.id),
+              row.holdId === null ? undefined : eq(paymentRefunds.holdId, row.holdId),
+              ne(paymentRefunds.id, row.id),
+              isNull(paymentRefunds.failedAt),
+              or(
+                eq(paymentRefunds.origin, 'provider'),
+                isNotNull(paymentRefunds.confirmedAt),
+                isNotNull(paymentRefunds.pendingAt),
+              ),
+            ),
+          )
+  const standing = others.reduce((total, other) => addMinor(total, other.amountMinor), 0)
+  const next = Math.min(
+    capturedMinor,
+    way === 'add'
+      ? addMinor(refundedMinor, row.amountMinor)
+      : Math.max(standing, lessMinor(refundedMinor, row.amountMinor)),
+  )
+  if (hold !== undefined) {
+    await stx.tx
+      .update(paymentHolds)
+      .set({ refundedMinor: next, ...stx.provenance, updatedAt: sql`now()` })
+      .where(eq(paymentHolds.id, hold.id))
+    if (payment.capturedMinor === null || noReceiptFor(payment, hold)) return
+  }
+  const total =
+    hold === undefined ? next : addMinor(lessMinor(payment.refundedMinor, refundedMinor), next)
+  await stx.tx
+    .update(payments)
+    .set({ refundedMinor: total, ...stx.provenance, updatedAt: sql`now()` })
+    .where(eq(payments.id, payment.id))
+  await followPaidTwice(stx, payment, total)
+}
+
+/**
+ * The row of a payment answered "Paid twice" follows its refunded total (D221). Once all of it is
+ * asked for or made, the row leaves Tonight, so nobody refunds it a second time. Where a refund then
+ * did not go through and less than all of it is left (#1398), the same row comes back as it was, and
+ * told to nobody again. `payment` is as stored before this total, so the same reading written
+ * twice brings it back once. Only the full refund ever closes this row: it has no Done button, and
+ * the end of the day leaves it.
+ */
+export async function followPaidTwice(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  refundedMinor: number,
+): Promise<void> {
+  if (paidTwiceEnded({ ...payment, refundedMinor })) {
+    await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_UNCONFIRMED_KIND))
+  } else if (paidTwiceEnded(payment)) {
+    await reopenAlertRows(stx, payment.id, PAYMENT_UNCONFIRMED_KIND, PAID_TWICE_DETAIL)
+  }
+}
+
+/** Closes the alert that a refund was held for a day (#1398): it is made, failed, or not known. */
 async function closeHeldAlert(
   stx: ServiceTx,
   row: Pick<RefundRow, 'id' | 'paymentId'>,
@@ -630,6 +858,8 @@ export async function askedAgain(
   payment: RefundPayment,
   row: RefundRow,
 ): Promise<RefundRow | null> {
+  // One made outside Restro names no line: nothing says that another gave the same money back.
+  if (!ownRefund(row)) return null
   const [other] = await stx.tx
     .select()
     .from(paymentRefunds)
@@ -775,6 +1005,8 @@ async function nextTryMinor(
  * there is no new try. One whose result was not known for a while (`unknown_at`, #1290) is never
  * tried again by itself: a person may have given that money back meanwhile. The alert about the
  * refund closes only once no row of the line stands any more; on a payment with one card, at once.
+ * Where no try is left and the guest still has to get money back that the provider had listed as
+ * refunded, the venue's people are told (#1412, `settleFailedAlerts`).
  */
 export async function afterRefundFailed(
   stx: ServiceTx,
@@ -782,6 +1014,17 @@ export async function afterRefundFailed(
   row: RefundRow,
   /** What a reading just showed as refunded of the card; left out, what is stored. */
   refundedMinor?: number,
+): Promise<void> {
+  await tryAgainOrEnd(stx, locked, row, refundedMinor)
+  await settleFailedAlerts(stx, locked.payment, { payment: locked.payment, row })
+}
+
+/** `afterRefundFailed`: the next try, or the end of the refund's alert. */
+async function tryAgainOrEnd(
+  stx: ServiceTx,
+  locked: RefundLocked,
+  row: RefundRow,
+  refundedMinor: number | undefined,
 ): Promise<void> {
   const { payment } = locked
   if (row.unknownAt !== null) return closeRefundAlert(stx, payment, row)
@@ -1102,6 +1345,8 @@ async function markStorno(
     // Held by the provider (#1398): no money moved yet, so its storno is asked for once it is made.
     // Restro's own refund of a line takes its storno when it is sent, as ever.
     if (!ownRefund(refund) && refundHeld(refund)) return refused(null, 'refund_held')
+    // Made outside Restro, and nobody knows whether it went through (#1412): the answer comes first.
+    if (!ownRefund(refund) && refundNotKnown(refund)) return refused(null, 'invalid_command')
     // No receipt covers the card's money (#1290): there is no storno to record.
     if (await noReceiptOf(stx, payment, refund.holdId)) return refused(null, 'invalid_command')
     // A second answer is refused: the first person's is kept (decision log 5.4).
@@ -1256,8 +1501,9 @@ async function markFailedSeen(
   const { payment } = locked
   // And only one that has its row on Tonight (`refundsFailed`), which a song request's payment never
   // has (#869).
-  const listed = payment.songRequestId === null && (await is(failedRefundStanding))
-  if (!listed) return refused(null, 'invalid_command')
+  if (payment.songRequestId !== null) return refused(null, 'invalid_command')
+  // The row was there and is gone: the same money was asked for again, or went back (#1412).
+  if (!(await is(failedRefundStanding))) return refused(null, 'refund_settled')
   // A second answer changes nothing: the first person's is kept, and no Undo is offered for it.
   if ((await is(failedRefundSeen)) === seen) {
     return accepted(null, { details: { refundId: refund.id, seen, changed: false } })

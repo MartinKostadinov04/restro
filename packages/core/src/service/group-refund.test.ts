@@ -512,22 +512,33 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
          from restro.payments where id = $1`,
       [bill.id, newId('al')],
     )
+    // An earlier question about the payment, answered: it is not "Paid twice", and stays closed.
+    await world.owner.query(
+      `insert into restro.alerts
+         (id, tenant_id, venue_id, service_date, kind, audience, subject_id, details, done_at, source,
+          actor, job_id)
+       select $2, tenant_id, venue_id, service_date, 'payment_unconfirmed', 'venue', id,
+              '{"ownTable":true}'::jsonb, now(), 'restro', 'system', 'test-seed'
+         from restro.payments where id = $1`,
+      [bill.id, newId('al')],
+    )
     const open = async () =>
       (
         await world.owner.query<{ open: boolean }>(
           `select done_at is null as open from restro.alerts
-            where subject_id = $1 and kind = 'payment_unconfirmed'`,
+            where subject_id = $1 and kind = 'payment_unconfirmed'
+            order by details ? 'paidTwice' desc`,
           [bill.id],
         )
       ).rows.map((row) => row.open)
     const [first, second] = bill.cards as [Card, Card]
     await observe(bill.id, first, [{ ref: 're_twice_1', amountMinor: 6_000 }])
-    expect(await open()).toEqual([true])
+    expect(await open()).toEqual([true, false])
     await observe(bill.id, second, [{ ref: 're_twice_2', amountMinor: 4_000, pending: true }])
-    expect(await open()).toEqual([false])
+    expect(await open()).toEqual([false, false])
     for (const _again of [1, 2]) {
       await observe(bill.id, second, [{ ref: 're_twice_2', amountMinor: 4_000, failed: true }])
-      expect(await open()).toEqual([true])
+      expect(await open()).toEqual([true, false])
     }
   })
 
@@ -649,6 +660,52 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
     expect(refunded.payment).toBe(1_200)
     expect(await tap(bill.id)).toMatchObject({ status: 'refused', code: 'refund_already' })
   })
+
+  it.each([
+    ['one card’s part', 1],
+    ['every card’s part', 2],
+  ])(
+    'nobody is told any longer that a refund failed once the line is sent again: %s (#1412)',
+    async (_, failing) => {
+      const bill = await sharedBill([6_000, 4_000])
+      await tap(bill.id)
+      for (const [index, card] of bill.cards.entries()) {
+        const fails = index < failing
+        const listed: { ref: string; amountMinor: number; rf: string; failed: boolean }[] = []
+        for (let tries = 1; tries <= (fails ? REFUND_CARD_TRIES : 1); tries += 1) {
+          const live = (await rowsOf(bill.id)).find(
+            (row) => row.hold_id === card.id && row.failed_at === null,
+          )
+          if (live === undefined) break
+          const ref = `re_${live.id}`
+          await run(
+            {
+              type: 'payment.refund_sent',
+              refundId: live.id,
+              outcome: 'sent',
+              providerRefundRef: ref,
+            },
+            worker(),
+          )
+          const one = { ref, amountMinor: Number(live.amount_minor), rf: live.id, failed: false }
+          await observe(bill.id, card, [...listed, one])
+          listed.push({ ...one, failed: fails })
+          if (fails) await observe(bill.id, card, listed)
+        }
+      }
+      const open = async () =>
+        (
+          await world.owner.query(
+            `select id from restro.alerts where kind = 'payment_refund_failed'
+                and subject_id = $1 and done_at is null`,
+            [bill.id],
+          )
+        ).rows
+      expect(await open()).toHaveLength(failing)
+      expect(await tap(bill.id)).toMatchObject({ status: 'accepted', details: { cards: failing } })
+      expect(await open()).toEqual([])
+    },
+  )
 
   it('keeps every card’s refund shut to a second try while nobody knows how one card’s ended (#1290)', async () => {
     const bill = await sharedBill([4_000, 3_000, 1_500, 1_500])
@@ -950,7 +1007,7 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       expect(await listedOf(bill.id)).toEqual([second.id])
       const gotIt = (refundId: string) =>
         run({ type: 'payment.refund_failed_seen', refundId }, context(user(managerId)))
-      expect(await gotIt(first.id)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await gotIt(first.id)).toMatchObject({ status: 'refused', code: 'refund_settled' })
       expect(await gotIt(second.id)).toMatchObject({ status: 'accepted' })
       expect(await listedOf(bill.id)).toEqual([])
     })
@@ -989,7 +1046,7 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       expect(await listedOf(bill.id)).toEqual([second.id])
       const gotIt = (refundId: string) =>
         run({ type: 'payment.refund_failed_seen', refundId }, context(user(managerId)))
-      expect(await gotIt(first.id)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await gotIt(first.id)).toMatchObject({ status: 'refused', code: 'refund_settled' })
       expect(await gotIt(second.id)).toMatchObject({ status: 'accepted' })
       expect(await listedOf(bill.id)).toEqual([])
     })
@@ -1005,7 +1062,7 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       expect(await listedOf(tried.bill.id)).toEqual([])
       expect(await gotIt(tried.refundId)).toMatchObject({
         status: 'refused',
-        code: 'invalid_command',
+        code: 'refund_settled',
       })
       // A person recorded that it wasn’t refunded: nothing sends it again.
       const said = await wholeCard(true)
@@ -1034,7 +1091,7 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       expect(await listed()).toEqual([first.id])
       const gotIt = (refundId: string) =>
         run({ type: 'payment.refund_failed_seen', refundId }, context(user(managerId)))
-      expect(await gotIt(second.id)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await gotIt(second.id)).toMatchObject({ status: 'refused', code: 'refund_settled' })
       expect(await gotIt(first.id)).toMatchObject({ status: 'accepted' })
       expect(await listed()).toEqual([])
     })

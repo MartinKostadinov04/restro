@@ -1,6 +1,6 @@
-// The server's start-up check: a bad BOOKING_FRAME_ANCESTORS (#581, D178), or a Cloudflare test
-// secret for the human check where money is real (#1029), stops the app before it answers anything,
-// naming the variable and never its value.
+// The server's start-up check: a bad BOOKING_FRAME_ANCESTORS (#581, D178), a PAYMENTS_ENV that is no
+// environment (#1412), or a Cloudflare test secret for the human check where money is real (#1029),
+// stops the app before it answers anything, naming the variable and never its value.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { register } from './instrumentation'
@@ -35,6 +35,32 @@ describe('the start-up check', () => {
     expect(() => register()).not.toThrow()
     vi.stubEnv('PASSKEY_RP_ID', 'other.example')
     expect(() => register()).toThrow('PASSKEY_RP_ID')
+  })
+
+  describe('PAYMENTS_ENV (#1412)', () => {
+    it.each(['prod', 'live', 'productoin'])(
+      'stops the app on "%s", naming the setting only',
+      (value) => {
+        vi.stubEnv('PAYMENTS_ENV', value)
+        let message = ''
+        try {
+          register()
+        } catch (error) {
+          message = (error as Error).message
+        }
+        expect(message).toContain('PAYMENTS_ENV')
+        expect(message).not.toContain(value)
+      },
+    )
+
+    it('starts with the setting unset or empty, and with each known value', () => {
+      vi.stubEnv('PAYMENTS_ENV', undefined)
+      expect(() => register()).not.toThrow()
+      for (const value of ['', 'development', 'test', 'staging', 'production']) {
+        vi.stubEnv('PAYMENTS_ENV', value)
+        expect(() => register(), value).not.toThrow()
+      }
+    })
   })
 
   describe('a Turnstile test secret where money is real (#1029)', () => {

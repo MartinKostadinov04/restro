@@ -189,6 +189,10 @@ export interface ActionRow {
     readonly wholeCard: boolean
     /** Whether its storno was made: only then does the row send to the accountant (#1290). */
     readonly stornoMade: boolean
+    /** What went back to the guest once, where two stornos are recorded for it; else null (#1412). */
+    readonly twoStornosMinor: number | null
+    /** The guest still has to get the money back, and nobody recorded an answer (#1412). */
+    readonly stillOwed: boolean
     /** As `storno.booking`: the party of a booking's prepayment, else null (#584). */
     readonly booking: string | null
     readonly serviceDate: string
@@ -972,6 +976,8 @@ export function buildTonightView(input: {
         amountMinor: refund.amountMinor,
         wholeCard: refund.wholeCard,
         stornoMade: refund.stornoMade,
+        twoStornosMinor: refund.twoStornosMinor,
+        stillOwed: refund.stillOwed,
         booking: refund.booking?.partyLabel ?? null,
         serviceDate: refund.serviceDate,
         provider: providerDisplayName(refund.providerKind),

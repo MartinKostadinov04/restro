@@ -10,6 +10,8 @@
 // a database.
 import { createHash, randomUUID } from 'node:crypto'
 
+import { reservations, withTenant } from '@restro/db'
+import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { hasDatabase, testSlug } from '../../apply/test-database'
@@ -24,6 +26,7 @@ import type { ServiceActor, ServiceContext } from '../context'
 import { forgetGuestCodes, type GuestTableState, guestAct, guestState } from '../guest'
 import { GUEST_LIMITS, type GuestLimit, GuestLimiter, type GuestLimitName } from '../guest-limits'
 import type { ServiceCommand } from '../index'
+import { readMoney } from './money'
 
 const KEY = 'prepayment-deduction-test-key-'.padEnd(48, 'x')
 const ACCOUNT = `acct_${randomUUID().replaceAll('-', '')}`
@@ -745,6 +748,45 @@ describe.skipIf(!hasDatabase)("a party's prepayment off the bill (as the restro_
           returned: 'given_back',
         })
       }
+    },
+  )
+
+  it.each([
+    ['refunded', { refundedMinor: 20_000, refundHeldMinor: 0, returned: 'given_back' }],
+    ['not_refunded', { refundedMinor: 0, refundHeldMinor: 0, returned: 'none' }],
+  ] as const)(
+    'a refund Restro can no longer follow is not known on the booking until somebody says "%s" (#1412)',
+    async (answer, then) => {
+      const party = await prepaidOnline(['C1'])
+      const moneyNow = () =>
+        withTenant(world.app, world.tenantId, async (tx) => {
+          const [row] = await tx.select().from(reservations).where(eq(reservations.id, party))
+          return row === undefined ? null : readMoney(tx, row)
+        })
+      await observePrepayment(party, {
+        refunds: [{ ref: 're_lost', amountMinor: 20_000, pending: true }],
+      })
+      expect(await moneyNow()).toMatchObject({ refundHeldMinor: 20_000, refundNotKnownMinor: 0 })
+      await observePrepayment(party, { refunds: [] })
+      const { rows } = await world.owner.query<{ id: string }>(
+        'select id from restro.payment_refunds where payment_id = $1',
+        [prepayments.get(party)?.id],
+      )
+      const refundId = rows[0]?.id
+      const { result } = await applyService(
+        world.app,
+        { type: 'payment.refund_held', refundId, listed: false } as never,
+        worker(),
+      )
+      expect(result).toMatchObject({ status: 'accepted', details: { changed: true } })
+      expect(await moneyNow()).toMatchObject({
+        refundedMinor: 20_000,
+        refundHeldMinor: 20_000,
+        refundNotKnownMinor: 20_000,
+        returned: 'none',
+      })
+      await accept({ type: 'payment.refund_answer', refundId, answer } as never)
+      expect(await moneyNow()).toMatchObject({ ...then, refundNotKnownMinor: 0 })
     },
   )
 

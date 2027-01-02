@@ -1424,42 +1424,57 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     return { id, charged, other }
   }
 
-  it('"No receipt", then a card charged after all whose refund nobody knows the end of: said on its own phone alone, until a person records it (#1290)', async () => {
-    const { id, charged, other } = await chargedAfterNoReceipt()
-    const [live] = await query<{ id: string }>(
-      `select id from restro.payment_refunds
+  it.each([
+    ['its sending wasn’t answered', false],
+    ['the provider had it, and Restro can no longer read it (#1412)', true],
+  ])(
+    '"No receipt", then a card charged after all whose refund nobody knows the end of: said on its own phone alone, until a person records it, %s (#1290)',
+    async (_, had) => {
+      const { id, charged, other } = await chargedAfterNoReceipt()
+      const [live] = await query<{ id: string }>(
+        `select id from restro.payment_refunds
         where payment_id = $1 and origin = 'share_ended' and failed_at is null`,
-      [id],
-    )
-    const refundId = live?.id ?? ''
-    await query('update restro.payment_refunds set unknown_at = now() where id = $1', [refundId])
-    expect(await ownReason(charged.handle)).toBe('refund_unknown')
-    expect(await ownReason(other.handle)).not.toBe('refund_unknown')
+        [id],
+      )
+      const refundId = live?.id ?? ''
+      await query(
+        had
+          ? `update restro.payment_refunds
+              set unknown_at = now(), pending_at = now() - interval '1 day',
+                  provider_refund_ref = 're_' || id
+            where id = $1`
+          : 'update restro.payment_refunds set unknown_at = now() where id = $1',
+        [refundId],
+      )
+      expect(await ownReason(charged.handle)).toBe('refund_unknown')
+      expect(await ownCard(charged.handle)).toBe('releasing')
+      expect(await ownReason(other.handle)).not.toBe('refund_unknown')
 
-    const record = async (answer: 'refunded' | 'not_refunded') =>
-      (await applyService(pool, { type: 'payment.refund_answer', refundId, answer }, staff()))
-        .result
-    const yes = await record('refunded')
-    expect(yes).toMatchObject({ status: 'accepted' })
-    expect(await ownReason(charged.handle)).not.toMatch(/^refund_/)
-    // Not being given back any more, exactly as once a refund was sent.
-    expect(await ownCard(charged.handle)).toBe('outcome_unknown')
-    const { result: back } = await applyService(
-      pool,
-      {
-        type: 'payment.refund_answer_undo',
-        refundId,
-        undo: { entry: Number(yes.details?.undoEntry) },
-      },
-      staff(),
-    )
-    expect(back).toMatchObject({ status: 'accepted' })
-    expect(await ownReason(charged.handle)).toBe('refund_unknown')
-    expect(await ownCard(charged.handle)).toBe('releasing')
+      const record = async (answer: 'refunded' | 'not_refunded') =>
+        (await applyService(pool, { type: 'payment.refund_answer', refundId, answer }, staff()))
+          .result
+      const yes = await record('refunded')
+      expect(yes).toMatchObject({ status: 'accepted' })
+      expect(await ownReason(charged.handle)).not.toMatch(/^refund_/)
+      // Not being given back any more, exactly as once a refund was sent.
+      expect(await ownCard(charged.handle)).toBe('outcome_unknown')
+      const { result: back } = await applyService(
+        pool,
+        {
+          type: 'payment.refund_answer_undo',
+          refundId,
+          undo: { entry: Number(yes.details?.undoEntry) },
+        },
+        staff(),
+      )
+      expect(back).toMatchObject({ status: 'accepted' })
+      expect(await ownReason(charged.handle)).toBe('refund_unknown')
+      expect(await ownCard(charged.handle)).toBe('releasing')
 
-    expect(await record('not_refunded')).toMatchObject({ status: 'accepted' })
-    expect(await ownReason(charged.handle)).toBe('refund_failed')
-  })
+      expect(await record('not_refunded')).toMatchObject({ status: 'accepted' })
+      expect(await ownReason(charged.handle)).toBe('refund_failed')
+    },
+  )
 
   it('"No receipt", then a card charged after all whose refund fails: said on its own phone alone, until the money is back (#1290)', async () => {
     const { id, charged, other } = await chargedAfterNoReceipt()

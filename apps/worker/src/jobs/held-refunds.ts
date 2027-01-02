@@ -1,7 +1,8 @@
 // The refunds a payment provider holds (#1398): asked for, by Restro or outside it, and not made.
 // Their notice says when they are made or fail. Besides it the refund job (`payment-refunds.ts`)
 // reads each card that has one again, at most once an hour, for as long as `heldRefundReads` names
-// it; that file says what ends the reading.
+// it; that file says what ends the reading. One at an account Restro was removed from ends at once,
+// with no call.
 //
 // It runs after the refunds that wait to be sent, in what is left of the run's time, and reads at
 // least one card whose hour has come: neither holds the other back. Nothing here logs an amount or a
@@ -44,6 +45,26 @@ function firstTime(row: HeldRefundRead, now: number): number {
   return since + hours * HELD_REFUND_READ_EVERY_MS
 }
 
+const asWorker = (env: Env, row: HeldRefundRead) => ({
+  tenantId: row.tenantId,
+  venueId: row.venueId,
+  origin: 'worker' as const,
+  actor: { kind: 'system' as const },
+  jobId: env.jobId,
+  via: 'worker' as const,
+})
+
+/** Ends the refunds of a card that can't be read any more: nobody knows how they ended. */
+async function endUnread(env: Env, row: HeldRefundRead): Promise<void> {
+  for (const { refundId } of row.refunds) {
+    await applyService(
+      env.pool,
+      { type: 'payment.refund_held', refundId, listed: null },
+      asWorker(env, row),
+    )
+  }
+}
+
 /** Reads one card's payment and refunds and records them; then what is left to say of the held ones. */
 async function readOne(
   env: Env,
@@ -59,14 +80,7 @@ async function readOne(
     env.log.warn(about, 'a refund the provider holds could not be read again')
     return 'unread'
   }
-  const as = {
-    tenantId: row.tenantId,
-    venueId: row.venueId,
-    origin: 'worker' as const,
-    actor: { kind: 'system' as const },
-    jobId: env.jobId,
-    via: 'worker' as const,
-  }
+  const as = asWorker(env, row)
   const { result } = await applyService(
     env.pool,
     {
@@ -103,7 +117,7 @@ async function readOne(
     if (!listed) {
       env.log.warn(
         { ...about, refundId: held.refundId },
-        "a refund the provider held is not on its list any more; it isn't read again",
+        'a refund the provider held is not on its list; it ends as not known',
       )
     }
     // Core looks again: nothing is said of one that this reading just showed made or failed.
@@ -128,9 +142,20 @@ export async function readHeldRefunds(
   now: () => number = Date.now,
 ): Promise<{ read: number; unread: number }> {
   const did = { read: 0, unread: 0 }
-  const rows = await heldRefundReads(env.pool)
-  const named = new Set(rows.map(keyOf))
-  for (const key of times.keys()) if (!named.has(key)) times.delete(key)
+  const named = await heldRefundReads(env.pool)
+  for (const row of named.filter(({ removed }) => removed)) {
+    try {
+      await endUnread(env, row)
+    } catch (error) {
+      env.log.warn(
+        { paymentId: row.paymentId, holdId: row.holdId, err: describeError(error) },
+        'a refund at an account Restro was removed from could not be ended',
+      )
+    }
+  }
+  const rows = named.filter(({ removed }) => !removed)
+  const keys = new Set(rows.map(keyOf))
+  for (const key of times.keys()) if (!keys.has(key)) times.delete(key)
   for (const row of rows) {
     if (!times.has(keyOf(row))) times.set(keyOf(row), firstTime(row, now()))
   }

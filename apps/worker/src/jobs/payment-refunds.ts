@@ -236,7 +236,7 @@ async function readBack(
 }
 
 /**
- * `readBack` for a refund the provider has not named: one that throws says as little as one the
+ * `readBack` for a refund whose result isn't known: one that throws says as little as one the
  * provider answered in part, and the wait's clock runs for both.
  */
 async function lookFor(
@@ -423,8 +423,20 @@ async function runOne(
     did.sent += 1
     current = { ...row, providerRefundRef: answer.result.ref.provider }
   }
-  if ((await readBack(env, provider, current))?.recorded === true) did.readBack += 1
-  else did.waiting += 1
+  const read = await lookFor(env, provider, current)
+  if (read?.recorded === true) {
+    did.readBack += 1
+    return
+  }
+  // Core ends it where Restro was removed from the account: nothing can be read there any more.
+  const ended = read === null ? await recordNotSent(env, current, { outcome: 'unread' }) : null
+  if (ended === 'unknown') {
+    env.log.warn(
+      { refundId: row.refundId },
+      'a refund ended with nobody knowing whether it went through',
+    )
+  }
+  did[ended ?? 'waiting'] += 1
 }
 
 /**

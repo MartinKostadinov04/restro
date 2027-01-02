@@ -1208,6 +1208,28 @@ describe('a refund outside Restro reaches the owners (#503)', () => {
     })
   })
 
+  it('says that a refund failed afterwards, and that the same money went back twice (#1412)', () => {
+    const details = { paymentId: 'py_1', refundId: 'rf_1', providerKind: 'stripe' }
+    const failed = { kind: 'payment_refund_failed', details }
+    expect(alertMessage(failed, sofia('en'), 'new', 'push')).toEqual({
+      title: 'Club Nova: a refund didn’t go through',
+      body: 'Stripe now says it failed. The guest still has to get the money back. Check it in Stripe. Payment py_1.',
+    })
+    expect(alertMessage(failed, sofia('bg'), 'new', 'push')).toEqual({
+      title: 'Club Nova: връщане не е минало',
+      body: 'Според Stripe то вече е неуспешно. Парите още трябва да се върнат на госта. Проверете в Stripe. Плащане py_1.',
+    })
+    const twice = { kind: 'payment_refund_twice', details }
+    expect(alertMessage(twice, sofia('en'), 'new', 'push')).toEqual({
+      title: 'Club Nova: the same money was refunded twice',
+      body: 'Stripe lists two refunds of the same money, so the guest gets it back twice. Check both in Stripe. Payment py_1.',
+    })
+    expect(alertMessage(twice, sofia('bg'), 'new', 'push')).toEqual({
+      title: 'Club Nova: едно и също връщане е направено два пъти',
+      body: 'В Stripe има две връщания на едни и същи пари, така че гостът ги получава два пъти. Проверете и двете в Stripe. Плащане py_1.',
+    })
+  })
+
   it('says the same to the owners where Restro did not know of a receipt (#1290)', () => {
     const unknown = { ...outside, details: { ...outside.details, receiptNotKnown: true } }
     for (const locale of ['en', 'bg'] as const) {

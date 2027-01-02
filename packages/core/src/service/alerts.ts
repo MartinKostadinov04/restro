@@ -19,7 +19,7 @@ import { RECEIVERS, readDelivery, recordStep, STEPS, withDelivery } from './aler
 import { alertPermission, PAUSED_KIND, PAYMENT_CHECK_FAILED_KIND, ruleOf } from './alert-rules'
 import type { ServiceTx } from './definition'
 import { chargedAfterNotCharged } from './late-answer'
-import { tableOfAlert } from './log'
+import { saidAtClosing, tableOfAlert } from './log'
 import type { OrganizationTx } from './organization/definition'
 import { pausesOfVenue } from './pause-scope'
 import { accepted, refused, type ServiceResult } from './results'
@@ -159,12 +159,14 @@ export async function alertDone(
       updatedAt: sql`now()`,
     })
     .where(eq(alerts.id, alert.id))
+  const said = saidAtClosing(alert.details)
   await stx.log({
     kind: 'alert.done',
     // A table's alert names its table on the done line as on the raised one (RR-91).
     ...tableOfAlert(alert.details),
     reason: alert.kind,
-    details: { alertId: alert.id },
+    ...said,
+    details: { alertId: alert.id, ...said.details },
   })
   return accepted(null, { details: { state: 'done', changed: true, kind: alert.kind } })
 }

@@ -7,6 +7,8 @@ export function register(): void {
   // The sites that may frame the booking page (#581, D178): throws, naming the variable and never
   // its value, when it is not up to three origins.
   bookingFrameAncestors()
+  // A PAYMENTS_ENV that is none of the four environments (#1412): throws, naming it, since a misspelt
+  // `production` would switch off the next check and every card payment. Unset is allowed.
   // A Cloudflare test secret for the human check where money is real (#1029, RR-6): the app stops
   // here, naming TURNSTILE_SECRET_KEY, instead of starting healthy and failing its first page.
   refuseTestValuesInProduction()

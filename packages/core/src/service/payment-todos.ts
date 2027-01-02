@@ -47,7 +47,7 @@ import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core'
 import { addMinor } from '../money'
 import { paymentNumberOf } from './payment-number'
 import { type PaymentSong, songColumns, songOf } from './payment-song'
-import { receiptNotKnownSql, refundHasNoReceipt } from './refund-receipt'
+import { receiptNotKnownSql, refundOwesNoStorno } from './refund-receipt'
 import {
   heldOutsideSql,
   refundNotKnownSql,
@@ -164,13 +164,21 @@ export interface RefundBooking {
  * A refund that did not go through and still asks for a person. After its storno was made
  * (`stornoMade`): check with the accountant. Or (`wholeCard`, D202, #1068) a card's whole capture
  * that could not be given back after its group payment ended before the bill was paid, its tries run
- * out: the venue refunds that guest itself. Or neither (#1290): a person recorded that it wasn't
- * refunded, and the guest still has to get the money back.
+ * out: the venue refunds that guest itself. Or neither: a person recorded that it wasn't refunded
+ * (#1290), or the provider listed it and then said it failed (#1412), and the guest still has to get
+ * the money back. Or its money went back by another refund, and both have a storno (`twoStornos`).
  */
 export interface RefundFailed {
   readonly refundId: string
   /** Whether its storno was made before it failed. */
   readonly stornoMade: boolean
+  /**
+   * The money went back once, by another refund, and both have a storno: that refund's amount, as the
+   * reader may see it (#1412). Null where this one's storno is the only one.
+   */
+  readonly twoStornosMinor: number | null
+  /** The guest still has to get the money back, and nobody recorded an answer (`refundStillOwed`). */
+  readonly stillOwed: boolean
   /** A card's whole refund (`share_ended`) whose tries ran out; no storno was ever owed. */
   readonly wholeCard: boolean
   readonly paymentId: string
@@ -191,7 +199,10 @@ export interface RefundFailed {
   readonly paymentNumber: string
   /** The provider the card was charged at, whatever the venue is connected to now. */
   readonly providerKind: string
-  /** The person who recorded that it wasn't refunded (#1290); null where the provider said so. */
+  /**
+   * The person who recorded that it wasn't refunded (#1290); null where the provider said so, and
+   * where another refund gave the money back (#1412).
+   */
   readonly recorded: { readonly who: Who; readonly at: Date } | null
 }
 
@@ -294,9 +305,9 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
         not(heldOutsideSql),
         // A song request's payment has no receipt to storno (#869).
         isNull(payments.songRequestId),
-        // No receipt covers the card's money, whoever gave it back (D202, #1068, #1290): there is no
-        // storno to make.
-        not(refundHasNoReceipt(tx)),
+        // No receipt covers the card's money, whoever gave it back (D202, #1068, #1290), or its
+        // storno is made already (#1412): there is none to make.
+        not(refundOwesNoStorno(tx)),
         not(noReceiptSaidSql),
       ),
     )
@@ -508,42 +519,83 @@ const cardGivenBack = sql`(${paymentRefunds.origin} = 'share_ended'
 /** Another refund, read beside the one a query is about: its table is `r` in the SQL. */
 const otherRefund = alias(paymentRefunds, 'r')
 
-/** A refund that failed after its storno was made, or that a person recorded as not made (#1290). */
+/**
+ * A refund that failed after its storno was made, that a person recorded as not made (#1290), or that
+ * the provider listed and then said failed (#1412): it has the provider's id, where one the provider
+ * declined at once has none. A card's whole refund is told by `wholeCardRanOut` instead.
+ */
 const failedWithRow = (
-  refund: Record<'answer' | 'failedAt' | 'confirmedAt' | 'stornoAt', AnyPgColumn>,
+  refund: Record<
+    'origin' | 'answer' | 'failedAt' | 'confirmedAt' | 'stornoAt' | 'providerRefundRef',
+    AnyPgColumn
+  >,
 ): SQL<boolean> => sql<boolean>`(${refund.failedAt} is not null
-  and (${refund.stornoAt} is not null or ${refundSaidNotMadeSql(refund)}))`
+  and (${refund.stornoAt} is not null or ${refundSaidNotMadeSql(refund)}
+    or (${refund.origin} <> 'share_ended' and ${refund.providerRefundRef} is not null)))`
+
+/** `r` is another refund of the same money: of the same payment, line and card. */
+const sameMoney = sql`r.payment_id = "payment_refunds"."payment_id"
+  and r.line_position is not distinct from "payment_refunds"."line_position"
+  and r.hold_id is not distinct from "payment_refunds"."hold_id"
+  and r.id <> "payment_refunds"."id"`
+
+/** `r` is newer than the refund a query is about. */
+const newer = sql`(r.seen_at, r.id) > ("payment_refunds"."seen_at", "payment_refunds"."id")`
 
 /**
- * A failed refund whose storno was made, beside another that was made and has its storno too: two
- * stornos for money that went back once, which the manager is told by the failed one's row. Not where
- * a person recorded the failed one as not made: its row would say that the guest still has to get the
- * money back. Read only for a refund `failedWithRow` takes, so one no person spoke of has its storno.
+ * What the refund gave back that made this one's storno one too many (#1412): this one failed after
+ * its storno, and another of the same money was made, or recorded as made by a person, and has its
+ * storno too. Null where there is none, and for all but the newest failed one that has a storno.
  */
-const oneStornoTooMany = sql<boolean>`(not ${refundSaidNotMadeSql()}
-  and r.confirmed_at is not null and r.storno_at is not null)`
+const twoStornosMinorSql = sql<number | null>`(select r.amount_minor from ${paymentRefunds} r
+  where "payment_refunds"."origin" = 'line' and "payment_refunds"."failed_at" is not null
+    and "payment_refunds"."storno_at" is not null
+    and ${sameMoney} and r.origin = 'line' and r.failed_at is null and r.storno_at is not null
+    and (r.pending_at is null and (r.confirmed_at is not null or r.answer = 'refunded')
+      or r.answer = 'refunded' and r.unknown_at >= r.pending_at)
+    and not exists (select 1 from ${paymentRefunds} s
+      where s.payment_id = r.payment_id
+        and s.line_position is not distinct from r.line_position
+        and s.hold_id is not distinct from r.hold_id
+        and s.failed_at is not null and s.storno_at is not null
+        and (s.seen_at, s.id) > ("payment_refunds"."seen_at", "payment_refunds"."id"))
+  limit 1)`.mapWith(Number)
 
 /**
  * A refund that did not go through and has its row on Tonight, which "Got it" answers: the list and
- * the command both read this. A card's whole refund is `wholeCardRanOut`. Any other failed after
- * its storno was made, or a person recorded it as not made (`failedWithRow`), and its row stands
- * until another refund of the same payment, line and card speaks for the money: one that is under
- * way, made or not known, or a newer one that failed with a row of its own. A newer one that failed
- * without a row, as when the provider declines it, changes nothing. So a line and card have one row
- * at most, the newest that has one, and none once the money went back, but for `oneStornoTooMany`.
+ * the command both read this. A card's whole refund is `wholeCardRanOut`. Any other is one
+ * `failedWithRow` takes, and its row stands until another refund of the same payment, line and card
+ * speaks for the money: one that is under way, made or not known, or a newer one that failed with a
+ * row of its own. A newer one that failed without a row, as when the provider declines it, changes
+ * nothing. So a line and card have one row at most, the newest that has one. Once the money went back
+ * there is none, but for the one that says that two stornos were made for it (`twoStornosMinorSql`).
  * A refund made in the provider's dashboard is of no line, so no other refund speaks for it
  * (#1290). No row stands for a card whose money the venue gave back in full (`cardGivenBack`).
  */
 export const failedRefundStanding = sql<boolean>`(not ${cardGivenBack}
-  and (${wholeCardRanOut} or (${failedWithRow(paymentRefunds)}
+  and (${wholeCardRanOut} or ${twoStornosMinorSql} is not null or (${failedWithRow(paymentRefunds)}
   and (${paymentRefunds.origin} = 'provider' or not exists (select 1 from ${paymentRefunds} r
-    where r.payment_id = ${paymentRefunds.paymentId}
-      and r.line_position is not distinct from ${paymentRefunds.linePosition}
-      and r.hold_id is not distinct from ${paymentRefunds.holdId}
-      and r.id <> ${paymentRefunds.id}
-      and ((r.failed_at is null and not ${oneStornoTooMany})
-        or ((r.seen_at, r.id) > (${paymentRefunds.seenAt}, ${paymentRefunds.id})
-          and ${failedWithRow(otherRefund)})))))))`
+    where ${sameMoney}
+      and (r.failed_at is null or (${newer} and ${failedWithRow(otherRefund)})))))))`
+
+/**
+ * Whether the guest still has to get a failed refund's money back, as the provider's own word left it
+ * (#1412): the provider listed the refund and then said it failed, no storno was made for it, no
+ * person's "It wasn't refunded" says it already, and no other refund of the same money is made, under
+ * way or not known. The people who answer for the money are told, and Tonight says so under the
+ * payment, where nobody recorded an answer. A refund of no line may
+ * be of the same money as any newer one of its payment and card that gives back at least as much, and
+ * a line's refund as such a one made in the provider's dashboard: nothing is claimed then.
+ */
+export const refundStillOwed = sql<boolean>`(${failedRefundStanding}
+  and "payment_refunds"."provider_refund_ref" is not null
+  and "payment_refunds"."storno_at" is null and not ${refundSaidNotMadeSql()}
+  and not exists (select 1 from ${paymentRefunds} r
+    where r.payment_id = "payment_refunds"."payment_id"
+      and r.hold_id is not distinct from "payment_refunds"."hold_id"
+      and (r.line_position is null or "payment_refunds"."line_position" is null)
+      and r.failed_at is null and ${newer}
+      and r.amount_minor >= "payment_refunds"."amount_minor"))`
 
 /**
  * What the refund's charge took, and the tip in it: a card's whole refund is of that card alone, as
@@ -561,12 +613,12 @@ export const refundedOf = {
 /**
  * The refunds that did not go through and still ask for a person, failed after `failedFrom` whatever
  * their night (`failedRefundStanding`). One whose storno was made: the venue checks with its
- * accountant (decision log 5.7). One a person recorded as not made, with no storno (#1290). And a
- * card's whole refund of a group payment that ended before its close whose tries ran out
- * (`share_ended`, D202, #1068): its last try, once, so a guest's charged card never goes unnoticed; no
- * storno was owed for it. A refund the provider itself says failed, with no storno made, is not
- * listed. One a manager has seen ("Got it") is left out; the one that was not leaves after
- * `failedFrom`.
+ * accountant (decision log 5.7). One a person recorded as not made, with no storno (#1290), or that
+ * the provider listed and then said failed (#1412). And a card's whole refund of a group payment that
+ * ended before its close whose tries ran out (`share_ended`, D202, #1068): its last try, once, so a
+ * guest's charged card never goes unnoticed; no storno was owed for it. One the provider declined at
+ * once, with no storno made, is not listed. One a manager has seen ("Got it") is left out; the one
+ * that was not leaves after `failedFrom`.
  */
 export async function refundsFailed(
   tx: ReadTx,
@@ -579,6 +631,8 @@ export async function refundsFailed(
       paymentId: paymentRefunds.paymentId,
       wholeCard: sql<boolean>`${paymentRefunds.origin} = 'share_ended'`,
       stornoMade: sql<boolean>`${paymentRefunds.stornoAt} is not null`,
+      twoStornosMinor: twoStornosMinorSql,
+      stillOwed: sql<boolean>`(${refundStillOwed} and ${paymentRefunds.answer} is null)`,
       tableId: payments.tableId,
       name: venueTables.name,
       number: venueTables.number,
@@ -629,6 +683,8 @@ export async function refundsFailed(
             paymentId: row.paymentId,
             wholeCard: row.wholeCard,
             stornoMade: row.stornoMade,
+            twoStornosMinor: row.twoStornosMinor,
+            stillOwed: row.stillOwed,
             tableId: row.tableId,
             name: row.name,
             number: row.number,
@@ -643,7 +699,10 @@ export async function refundsFailed(
             paymentNumber: paymentNumberOf(row.paymentId),
             providerKind: row.providerKind,
             recorded:
-              standingAnswer(row) === null || row.answeredBy === null || row.answeredAt === null
+              row.twoStornosMinor !== null ||
+              standingAnswer(row) === null ||
+              row.answeredBy === null ||
+              row.answeredAt === null
                 ? null
                 : { who: names.get(row.answeredBy) ?? RESTRO, at: row.answeredAt },
           },

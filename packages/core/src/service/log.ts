@@ -13,7 +13,7 @@ import { logEntries } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
 import { z } from 'zod'
 
-import { idSchema } from '../ids'
+import { idSchema, isId } from '../ids'
 import { serviceDate } from '../service-day'
 import { type Provenance, VIA_VALUES, type Via } from './context'
 
@@ -221,7 +221,14 @@ export const TIP_BEFORE_DETAIL = 'tipBeforeMinor'
 export const PAYING_STOPPED_DETAIL = 'payingStopped'
 
 /** The details of a payment's alert that choose its words (`alertMessage`), kept on the Log's line. */
-export const ALERT_SAID = ['reason', 'outcome', 'billClosed', 'step', 'code'] as const
+export const ALERT_SAID = [
+  'reason',
+  'outcome',
+  'billClosed',
+  'step',
+  'code',
+  'receiptNotKnown',
+] as const
 
 /** What a writer logs; the appender adds the venue, the day, the time and the provenance. */
 export const LogEntryInputSchema = z.strictObject({
@@ -251,6 +258,26 @@ export const LogEntryInputSchema = z.strictObject({
 export function tableOfAlert(details: Record<string, unknown>): { tableId?: string } {
   const table = details.tableId
   return typeof table === 'string' && /^tb_[0-9A-Za-z]+$/.test(table) ? { tableId: table } : {}
+}
+
+/**
+ * What the line that closes an alert keeps of it (#1412): a refund's alert that asks for a storno only
+ * "if a receipt was printed" is closed in the same words, naming the same provider, for a table and for
+ * a booking, whose line is told from a table's by its payment.
+ */
+export function saidAtClosing(details: Record<string, unknown>): {
+  paymentId?: string
+  details: Record<string, string | boolean>
+} {
+  if (details.receiptNotKnown !== true) return { details: {} }
+  const { paymentId, providerKind } = details
+  return {
+    ...(isId('py', paymentId) ? { paymentId } : {}),
+    details: {
+      receiptNotKnown: true,
+      ...(typeof providerKind === 'string' ? { providerKind } : {}),
+    },
+  }
 }
 
 /** What a writer logs. */

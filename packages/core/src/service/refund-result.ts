@@ -8,6 +8,10 @@
 // for or made (`refunded_minor`) decides money: what can still be given back, and every sum. What was
 // made (`refundMadeMinor`) is what people are told was refunded. Pure, with the SQL twins the lists
 // need.
+//
+// A refund the provider has may end as not known too (#1412): Restro can't follow it any more. It keeps
+// `pending_at`, so its amount stays in `refunded_minor` and nobody gives the same money back twice by
+// accident. Of `pending_at` and `unknown_at` the later one stands: a reading that shows it again wins.
 
 import { paymentHolds, paymentRefunds, payments, type ReadTx } from '@restro/db'
 import { eq, type SQL, sql } from 'drizzle-orm'
@@ -49,16 +53,32 @@ export const refundAnswerColumns = {
 
 /**
  * True while the provider holds the refund: asked for, and neither made nor failed by the last
- * reading (#1398). `confirmed_at` beside it is not read: the app before migration 0108 writes one for
- * a refund that is held.
+ * reading (#1398), and Restro can still follow it (#1412). `confirmed_at` beside it is not read: the
+ * app before migration 0108 writes one for a refund that is held.
  */
-export function refundHeld(row: Pick<RefundResultRow, 'pendingAt' | 'failedAt'>): boolean {
-  return row.pendingAt !== null && row.failedAt === null
+export function refundHeld(
+  row: Pick<RefundResultRow, 'pendingAt' | 'failedAt' | 'unknownAt'>,
+): boolean {
+  return (
+    row.pendingAt !== null &&
+    row.failedAt === null &&
+    (row.unknownAt === null || row.unknownAt < row.pendingAt)
+  )
 }
 
 /** `refundHeld` in SQL. */
 export const refundHeldSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.pendingAt} is not null
-  and ${paymentRefunds.failedAt} is null)`
+  and ${paymentRefunds.failedAt} is null
+  and (${paymentRefunds.unknownAt} is null
+    or ${paymentRefunds.unknownAt} < ${paymentRefunds.pendingAt}))`
+
+/**
+ * True where the refund's amount is in `refunded_minor` although nothing says that it was made: the
+ * provider holds it, or held it until Restro could not follow it any more. It decides money only.
+ */
+export function refundCounted(row: Pick<RefundResultRow, 'pendingAt' | 'failedAt'>): boolean {
+  return row.pendingAt !== null && row.failedAt === null
+}
 
 /**
  * A refund made outside Restro that the provider still holds: no money moved yet, so no storno is asked
@@ -70,7 +90,8 @@ export const heldOutsideSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.origi
 /**
  * True while nobody knows whether the refund went through: Restro recorded that, no person answered,
  * and the provider has said nothing since. Nothing sends such a refund again, and it stands in the
- * way of a second one (`failed_at` is null).
+ * way of a second one (`failed_at` is null, and its amount stays asked for). One that the provider
+ * named only after that is under way again, until it is read back.
  */
 export function refundNotKnown(row: RefundResultRow): boolean {
   return (
@@ -78,7 +99,8 @@ export function refundNotKnown(row: RefundResultRow): boolean {
     row.answer === null &&
     row.failedAt === null &&
     row.confirmedAt === null &&
-    (row.providerRefundRef ?? null) === null
+    ((row.providerRefundRef ?? null) === null ||
+      (row.pendingAt !== null && row.unknownAt >= row.pendingAt))
   )
 }
 
@@ -107,7 +129,8 @@ export function refundUnderWay(row: RefundResultRow): boolean {
 /** `refundNotKnown` in SQL. */
 export const refundNotKnownSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.unknownAt} is not null
   and ${paymentRefunds.answer} is null and ${paymentRefunds.failedAt} is null
-  and ${paymentRefunds.confirmedAt} is null and ${paymentRefunds.providerRefundRef} is null)`
+  and ${paymentRefunds.confirmedAt} is null and (${paymentRefunds.providerRefundRef} is null
+    or coalesce(${paymentRefunds.unknownAt} >= ${paymentRefunds.pendingAt}, false)))`
 
 /**
  * A person's "It wasn't refunded" that stands (`standingAnswer`), in SQL. A query that reads a
@@ -120,25 +143,35 @@ export const refundSaidNotMadeSql = (
 
 /**
  * True where Restro gave up on ever knowing by itself, whatever a person answered, and the provider
- * never named the refund: no call is made for it, and it keeps nothing waiting.
+ * said nothing of the refund since: no call is made for it, and it keeps nothing waiting.
  */
 export const refundGivenUpSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.unknownAt} is not null
-  and ${paymentRefunds.providerRefundRef} is null)`
+  and (${paymentRefunds.providerRefundRef} is null
+    or coalesce(${paymentRefunds.unknownAt} >= ${paymentRefunds.pendingAt}, false)))`
+
+/** `refundCounted` of a refund `r`, less one that a person recorded as refunded (#1412). */
+const notMadeSql = sql`(r.pending_at is not null and r.failed_at is null
+  and not (r.answer is not distinct from 'refunded' and r.unknown_at >= r.pending_at))`
 
 /**
- * What the provider holds of a payment's `refunded_minor`, for a select from `payments` (the table
- * under its own name). A card whose money is no part of what the payment took (`observeCard`) is left
- * out there, so its held refund is left out here.
+ * What a payment's `refunded_minor` counts and nobody was told is made, for a select from `payments`
+ * (the table under its own name): what the provider holds, and what ended as not known. A card whose
+ * money is no part of what the payment took (`observeCard`) is left out there, so its refund is left
+ * out here.
  */
 export const refundsHeldSql: SQL<number> = sql<number>`coalesce((select sum(r.amount_minor)
   from ${paymentRefunds} r left join ${paymentHolds} h on h.id = r.hold_id
-  where r.payment_id = "payments"."id" and r.pending_at is not null and r.failed_at is null
+  where r.payment_id = "payments"."id" and ${notMadeSql}
     and (h.id is null or h.state <> 'captured' or h.reason is null)), 0)::int`
 
-/** What the provider holds of one card's `refunded_minor`, for a select from `payment_holds`. */
+/** What of `refundsHeldSql` nobody knows the end of (#1412): it is not on its way either. */
+export const refundsNotKnownSql: SQL<number> = sql<number>`coalesce((select sum(r.amount_minor)
+  from ${paymentRefunds} r where r.payment_id = "payments"."id" and r.failed_at is null
+    and r.confirmed_at is null and r.answer is null and r.unknown_at >= r.pending_at), 0)::int`
+
+/** `refundsHeldSql` of one card's `refunded_minor`, for a select from `payment_holds`. */
 export const cardRefundsHeldSql: SQL<number> = sql<number>`coalesce((select sum(r.amount_minor)
-  from ${paymentRefunds} r where r.hold_id = "payment_holds"."id" and r.pending_at is not null
-    and r.failed_at is null), 0)::int`
+  from ${paymentRefunds} r where r.hold_id = "payment_holds"."id" and ${notMadeSql}), 0)::int`
 
 /** `refundsHeldSql` of one payment. */
 export async function refundsHeldOf(
@@ -151,6 +184,18 @@ export async function refundsHeldOf(
     .where(eq(payments.id, paymentId))
   return row?.heldMinor ?? 0
 }
+
+/**
+ * Whether another refund of Restro's own of the same money (the payment, line and card) was made, is
+ * under way or isn't known (#1412), for a select that joins it to others. While it is, no list says
+ * that the guest still has to get this one's money back.
+ */
+export const refundAskedAgainSql: SQL<boolean> = sql<boolean>`("payment_refunds"."origin" <> 'provider'
+  and exists (select 1 from ${paymentRefunds} r
+    where r.payment_id = "payment_refunds"."payment_id" and r.origin = "payment_refunds"."origin"
+      and r.line_position is not distinct from "payment_refunds"."line_position"
+      and r.hold_id is not distinct from "payment_refunds"."hold_id"
+      and r.id <> "payment_refunds"."id" and r.failed_at is null))`
 
 /** A payment's or a card's refunded total, with what the provider holds of it. */
 export interface RefundedRow {

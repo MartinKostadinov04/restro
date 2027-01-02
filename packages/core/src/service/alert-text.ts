@@ -314,6 +314,12 @@ interface Strings {
   /** A refund the provider has held for a day (#1398). */
   readonly refundHeld: (venue: string) => string
   readonly refundHeldBody: (provider: string, paymentId: string) => string
+  /** A refund that failed after the provider had listed it (#1412). */
+  readonly refundFailed: (venue: string) => string
+  readonly refundFailedBody: (provider: string, paymentId: string) => string
+  /** Two refunds of the same money, both made (#1412). */
+  readonly refundTwice: (venue: string) => string
+  readonly refundTwiceBody: (provider: string, paymentId: string) => string
   /** A card dispute (#222): the table and the payment's day, with no amount. */
   readonly paymentDisputed: (table: string, date: string) => string
   /**
@@ -632,6 +638,12 @@ const EN: Strings = {
   refundHeld: (venue) => `${venue}: a refund still isn’t made after a day`,
   refundHeldBody: (provider, paymentId) =>
     `It’s held by ${provider}, usually because the balance in the account doesn’t cover it. Check the balance in ${provider}: if it stays too low, the refund fails. Payment ${paymentId}.`,
+  refundFailed: (venue) => `${venue}: a refund didn’t go through`,
+  refundFailedBody: (provider, paymentId) =>
+    `${provider} now says it failed. The guest still has to get the money back. Check it in ${provider}. Payment ${paymentId}.`,
+  refundTwice: (venue) => `${venue}: the same money was refunded twice`,
+  refundTwiceBody: (provider, paymentId) =>
+    `${provider} lists two refunds of the same money, so the guest gets it back twice. Check both in ${provider}. Payment ${paymentId}.`,
   paymentDisputed: (table, date) =>
     `${table}: card dispute on a payment of ${date}. The evidence is in Restro.`,
   prepaymentDisputed: (date, provider) =>
@@ -941,6 +953,12 @@ const BG: Strings = {
   refundHeld: (venue) => `${venue}: връщане все още не е направено след един ден`,
   refundHeldBody: (provider, paymentId) =>
     `Задържано е от ${provider}, обикновено защото наличността в сметката не стига. Проверете наличността в ${provider}: ако остане недостатъчна, връщането няма да мине. Плащане ${paymentId}.`,
+  refundFailed: (venue) => `${venue}: връщане не е минало`,
+  refundFailedBody: (provider, paymentId) =>
+    `Според ${provider} то вече е неуспешно. Парите още трябва да се върнат на госта. Проверете в ${provider}. Плащане ${paymentId}.`,
+  refundTwice: (venue) => `${venue}: едно и също връщане е направено два пъти`,
+  refundTwiceBody: (provider, paymentId) =>
+    `В ${provider} има две връщания на едни и същи пари, така че гостът ги получава два пъти. Проверете и двете в ${provider}. Плащане ${paymentId}.`,
   paymentDisputed: (table, date) =>
     `${table}: спор по картово плащане от ${date}. Доказателствата са в Restro.`,
   prepaymentDisputed: (date, provider) =>
@@ -1557,6 +1575,16 @@ export function alertMessage(
       return {
         title: words.refundHeld(venueName),
         body: words.refundHeldBody(provider, asText(alert.details.paymentId) ?? ''),
+      }
+    case 'payment_refund_failed':
+      return {
+        title: words.refundFailed(venueName),
+        body: words.refundFailedBody(provider, asText(alert.details.paymentId) ?? ''),
+      }
+    case 'payment_refund_twice':
+      return {
+        title: words.refundTwice(venueName),
+        body: words.refundTwiceBody(provider, asText(alert.details.paymentId) ?? ''),
       }
     case 'payment_refund_alarm':
       return { title: words.refundAlarm(venueName), body: words.refundAlarmBody }

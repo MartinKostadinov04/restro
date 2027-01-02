@@ -3,6 +3,7 @@
 import { isLocalHost } from '@restro/core'
 import { z } from 'zod'
 
+import { PAYMENTS_ENVS } from '../connectors/notice-types'
 import type { ClientAddressSource } from './guard/bad-codes'
 
 /**
@@ -200,6 +201,23 @@ export function isTurnstileTestSecret(secret: string): boolean {
   return /^[123]x0{31}AA$/.test(secret)
 }
 
+/** `PAYMENTS_ENV` as it is read everywhere: trimmed, in small letters; '' where it is unset. */
+function paymentsEnvOf(source: Readonly<Record<string, string | undefined>>): string {
+  return (source.PAYMENTS_ENV ?? '').trim().toLowerCase()
+}
+
+/**
+ * Throws where PAYMENTS_ENV is set to none of the environments a provider may run in (#1412), naming
+ * the setting, never its value: a misspelt `production` would pass as not meaning real money.
+ */
+function refuseUnknownPaymentsEnv(source: Readonly<Record<string, string | undefined>>): void {
+  const environment = paymentsEnvOf(source)
+  if (environment === '' || (PAYMENTS_ENVS as readonly string[]).includes(environment)) return
+  throw new Error(
+    'Invalid setting: PAYMENTS_ENV (its values are in .env.example; or leave it unset).',
+  )
+}
+
 /**
  * The settings that may never reach the environment meaning real money: under a test secret
  * every Send and Pay passes the human check with any token. `PAYMENTS_ENV` is what says so, as for
@@ -212,8 +230,8 @@ export function isTurnstileTestSecret(secret: string): boolean {
 export function refuseTestValuesInProduction(
   source: Readonly<Record<string, string | undefined>> = process.env,
 ): void {
-  const environment = (source.PAYMENTS_ENV ?? '').trim().toLowerCase()
-  if (environment !== 'production') return
+  refuseUnknownPaymentsEnv(source)
+  if (paymentsEnvOf(source) !== 'production') return
   const secret = source.TURNSTILE_SECRET_KEY?.trim()
   if (secret !== undefined && isTurnstileTestSecret(secret)) {
     throw new Error('A test value in production for setting(s): TURNSTILE_SECRET_KEY.')
@@ -251,7 +269,7 @@ export function passkeySite(
           'no https:// and no path; or leave it unset).',
       )
     }
-  } else if ((source.PAYMENTS_ENV ?? '').trim().toLowerCase() === 'production') {
+  } else if (paymentsEnvOf(source) === 'production') {
     return null
   }
   if (url === null || !HOST_NAME.test(url.hostname)) return null
