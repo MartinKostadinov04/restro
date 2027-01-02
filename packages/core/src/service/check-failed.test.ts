@@ -678,7 +678,7 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       /** The worker's reading of the payment, whose card of 40.00 was charged, after its end. */
       const reads = async (
         paymentId: string,
-        refunds: readonly { amountMinor: number; failed?: boolean }[] | null,
+        refunds: readonly { amountMinor: number; failed?: boolean; pending?: boolean }[] | null,
       ) => {
         const ref = `simpay_${paymentId}`
         await run('update restro.payments set provider_payment_ref = $2 where id = $1', [
@@ -693,10 +693,11 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
             providerPaymentRef: ref,
             capturedMinor: 4000,
             refunds:
-              refunds?.map(({ amountMinor, failed = false }, index) => ({
+              refunds?.map(({ amountMinor, failed = false, pending = false }, index) => ({
                 ref: `simre_${index}`,
                 amountMinor,
                 failed,
+                pending,
               })) ?? null,
             dispute: null,
           }),
@@ -759,6 +760,7 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       it.each([
         ['a part of it', [{ amountMinor: 3999 }]],
         ['a refund that failed', [{ amountMinor: 4000, failed: true }]],
+        ['a refund the provider still holds', [{ amountMinor: 4000, pending: true }]],
         ['nothing, as they were not read', null],
       ])('%s: the alert stays, and one that is done is raised again', async (_, refunds) => {
         const open = await addStopped({ state: 'not_charged', alert: removed })
@@ -772,6 +774,26 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
         await reads(done, refunds)
         expect((await opens(done)).sort()).toEqual([false, true])
         expect(await lateEntries(done)).toBe(1)
+      })
+
+      it('the whole charge, held by the provider first: closed once the refund is made', async () => {
+        const id = await addStopped({ state: 'not_charged', alert: removed })
+        await reads(id, [{ amountMinor: 1500 }, { amountMinor: 2500, pending: true }])
+        expect(await opens(id)).toEqual([true])
+        expect(await caseOf(id)).toBe('late')
+        await reads(id, full)
+        expect(await opens(id)).toEqual([false])
+        expect(await lateEntries(id)).toBe(1)
+      })
+
+      it('the whole charge, held by the provider first, then failed: the alert never closed', async () => {
+        const id = await addStopped({ state: 'not_charged', alert: removed })
+        await reads(id, [{ amountMinor: 4000, pending: true }])
+        expect(await opens(id)).toEqual([true])
+        await reads(id, [{ amountMinor: 4000, failed: true }])
+        expect(await opens(id)).toEqual([true])
+        expect(await caseOf(id)).toBe('late')
+        expect(await lateEntries(id)).toBe(1)
       })
 
       it('of a payment that ended another way: its alert stays as it is', async () => {
