@@ -199,6 +199,11 @@ export const TABLE_ACCESS = {
     app: ['SELECT', 'INSERT', 'UPDATE'],
     purge: PURGED,
   },
+  // A person's own phones and the one-time codes for them (migration 0106, D212, #1280): a phone is
+  // ended and a code marked, never deleted by the app; both are erased with the person, and a code
+  // with the venue it was made at too.
+  person_phones: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  person_phone_codes: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   push_subscriptions: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   // Restro's admin team (D122 §7): the app only reads it; granting is an operator task.
   operators: { tenancy: 'system', app: ['SELECT'] },
@@ -281,16 +286,18 @@ export const TABLE_ACCESS = {
   // included; that is what "not tenant-scoped" means, so keep Better Auth's endpoints narrow.
   // DELETE is granted only where a flow we keep needs it: `auth_session` (sign-out, revoking a
   // session, clearing expired ones) and `auth_verification` (single-use tokens are consumed by
-  // deleting them; nothing writes there yet). Users, accounts, organisations, members and
-  // invitations are never deleted by the app: removing a person or an organisation is an
-  // operator task (apps/web switches off Better Auth's endpoints that would delete them). The
-  // purge role holds no privilege on any of them; its only reach into them is two pinned
+  // deleting them). Users, accounts, passkeys, organisations, members and invitations are never
+  // deleted by the app: a passkey ends by `revoked_at`, and removing a person or an organisation
+  // is an operator task (apps/web switches off Better Auth's endpoints that would delete them). The
+  // purge role holds no privilege on any of them; its only reach into them is three pinned
   // routines (ROUTINE_ACCESS below): `purge_device_accounts` (#863), which erases a purged venue's
-  // tablet accounts, and `purge_orphan_device_accounts` (#935), which erases the tablet accounts a
-  // refused pairing left behind, and nobody else's.
+  // tablet accounts, `purge_orphan_device_accounts` (#935), which erases the tablet accounts a
+  // refused pairing left behind, and `purge_phone_accounts` (#1280), which erases the account a
+  // person's own phone signed in with once the person is erased, and nobody else's.
   auth_user: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE'] },
   auth_session: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] },
   auth_account: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE'] },
+  auth_passkey: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE'] },
   auth_verification: { tenancy: 'system', app: ['SELECT', 'INSERT', 'DELETE'] },
   auth_organization: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE'] },
   auth_member: { tenancy: 'system', app: ['SELECT', 'INSERT', 'UPDATE'] },
@@ -315,17 +322,19 @@ export const APP_DELETE_TABLES = [
 
 /**
  * The only routines in `restro` a role may EXECUTE, by signature, with their grantees; `pnpm
- * db:roles` revokes EXECUTE on every other routine. Today three, all pinned SECURITY DEFINER
+ * db:roles` revokes EXECUTE on every other routine. Today four, all pinned SECURITY DEFINER
  * functions (tests/rls-guard.test.ts): D121's guest lookup (migration 0029), for the app role;
  * and, for the purge role alone, which otherwise touches no `auth_*` table, the venue purge's
- * erasing of its tablets' own accounts (migration 0075, #863) and the daily erasing of the tablet
- * accounts a refused pairing left behind (migration 0077, #935). Adding one is a guardrail change.
+ * erasing of its tablets' own accounts (migration 0075, #863), the daily erasing of the tablet
+ * accounts a refused pairing left behind (migration 0077, #935), and that of the accounts of erased
+ * people's own phones (migration 0106, #1280). Adding one is a guardrail change.
  * The key is `name(argument types)` as Postgres prints them (`oidvectortypes`).
  */
 export const ROUTINE_ACCESS = {
   'guest_table_by_code_hash(text)': [APP_ROLE],
   'purge_device_accounts(text, text)': [PURGE_ROLE],
   'purge_orphan_device_accounts(text)': [PURGE_ROLE],
+  'purge_phone_accounts(text)': [PURGE_ROLE],
 } as const satisfies Record<string, readonly string[]>
 
 /** Schema privileges of the app role. It may never CREATE in `restro`. */

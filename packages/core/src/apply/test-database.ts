@@ -122,6 +122,8 @@ const TABLES_CHILDREN_FIRST = [
   'staff_assignments',
   'shared_devices',
   'device_pairing_codes',
+  'person_phone_codes',
+  'person_phones',
   'roles',
   'venue_roles',
   'staff_members',

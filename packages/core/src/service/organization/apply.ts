@@ -12,6 +12,7 @@ import { serviceDate } from '../../service-day'
 import { provenanceOf, type Via } from '../context'
 import { postgresCode, SERVICE_LOCK_TIMEOUT, SERVICE_STATEMENT_TIMEOUT } from '../engine'
 import { appendLogEntry, appendOrganizationLogEntry } from '../log'
+import { endOutgrownPhones } from '../own-phones'
 import { lockWholeOrganization } from '../owners'
 import { type RefusalCode, refused, type ServiceResult } from '../results'
 import { ORGANIZATION_COMMANDS, type OrganizationCommand } from './commands'
@@ -84,6 +85,8 @@ export async function applyOrganization(
       }
       const result = await definition.handle(otx, parsed.data)
       if (result.status === 'refused') throw new Refusal(result)
+      // Every one of these changes who holds what.
+      await endOutgrownPhones(otx)
       return result
     })
   } catch (error) {

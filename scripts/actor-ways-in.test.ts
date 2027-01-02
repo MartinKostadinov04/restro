@@ -49,6 +49,8 @@ const PLACES: Record<string, readonly string[]> = {
   'apps/web/src/server/action/index.ts': ['tablet_pin'],
   'apps/web/src/server/auth.ts': ['system'],
   'apps/web/src/server/device-pairing-plugin.ts': ['guest', 'guest'],
+  // A phone with a code (#1280): nobody until it is saved, and its two commands need no permission.
+  'apps/web/src/server/own-phones-plugin.ts': ['guest'],
   'apps/web/src/server/restro-record.ts': [SESSION, 'restro'],
   'apps/web/src/server/seed/service.ts': ['guest', 'system', 'integration'],
   'apps/web/src/server/songs/catalogue.ts': ['guest'],

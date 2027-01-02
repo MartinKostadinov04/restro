@@ -17,6 +17,9 @@
 //   - A tablet's own sign-in account that a refused pairing left behind (no device row names it)
 //     goes a day after it was made (#935: the routine `purge_orphan_device_accounts`, migration
 //     0077, which holds the rule; the worker's daily tick calls it).
+//   - A person's own phones and the codes for them (#1280) go with the person, and the account only
+//     those phones signed in to goes once nobody is linked to it (the routine
+//     `purge_phone_accounts`, migration 0106).
 //   - A photo nothing uses goes once nobody uploaded, processed or picked it for 7 days (#830; what
 //     counts as a use is in the worker's `purge-photos.ts`).
 

@@ -65,6 +65,14 @@ const DEVICE_ACCOUNTS_BODY =
 const ORPHAN_DEVICE_ACCOUNTS_BODY =
   "DECLARE erased integer; BEGIN IF purge_orphan_device_accounts.tenant_id IS NULL OR purge_orphan_device_accounts.tenant_id IS DISTINCT FROM nullif(pg_catalog.current_setting('app.tenant_id', true), '') THEN RAISE EXCEPTION 'purge_orphan_device_accounts: not called in the scope of tenant %', purge_orphan_device_accounts.tenant_id USING ERRCODE = 'insufficient_privilege'; END IF; WITH users AS ( DELETE FROM restro.auth_user AS u WHERE u.id IN ( SELECT m.user_id FROM restro.auth_member AS m WHERE m.organization_id = purge_orphan_device_accounts.tenant_id ) AND u.email LIKE '%@devices.restro.invalid' AND u.created_at < pg_catalog.now() - interval '1 day' AND NOT EXISTS ( SELECT 1 FROM restro.auth_member AS m WHERE m.user_id = u.id AND m.organization_id <> purge_orphan_device_accounts.tenant_id ) AND NOT EXISTS (SELECT 1 FROM restro.shared_devices AS s WHERE s.account_user_id = u.id) AND NOT EXISTS (SELECT 1 FROM restro.staff_members AS sm WHERE sm.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM restro.operators AS o WHERE o.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM restro.push_subscriptions AS p WHERE p.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM restro.auth_invitation AS i WHERE i.inviter_id = u.id) RETURNING u.id ) SELECT count(*)::integer INTO erased FROM users; RETURN erased; END"
 
+/**
+ * Migration 0106's body, whitespace collapsed (#1280): the accounts people's own phones signed in
+ * with, once the person is erased. It may erase `auth_user` rows, which no role may delete
+ * otherwise: changing it is a guardrail change (D67).
+ */
+const PHONE_ACCOUNTS_BODY =
+  "DECLARE account_ids text[]; erased integer; BEGIN IF purge_phone_accounts.tenant_id IS NULL OR purge_phone_accounts.tenant_id IS DISTINCT FROM nullif(pg_catalog.current_setting('app.tenant_id', true), '') THEN RAISE EXCEPTION 'purge_phone_accounts: not called in the scope of tenant %', purge_phone_accounts.tenant_id USING ERRCODE = 'insufficient_privilege'; END IF; SELECT coalesce(array_agg(u.id), '{}') INTO account_ids FROM restro.auth_user AS u WHERE u.id IN ( SELECT m.user_id FROM restro.auth_member AS m WHERE m.organization_id = purge_phone_accounts.tenant_id ) AND u.email LIKE '%@people.restro.invalid' AND NOT EXISTS ( SELECT 1 FROM restro.auth_member AS m WHERE m.user_id = u.id AND m.organization_id <> purge_phone_accounts.tenant_id ) AND NOT EXISTS (SELECT 1 FROM restro.staff_members AS sm WHERE sm.user_id = u.id) AND NOT EXISTS ( SELECT 1 FROM restro.person_phones AS pp JOIN restro.auth_passkey AS k ON k.id = pp.passkey_id WHERE k.user_id = u.id ) AND NOT EXISTS (SELECT 1 FROM restro.shared_devices AS s WHERE s.account_user_id = u.id) AND NOT EXISTS (SELECT 1 FROM restro.operators AS o WHERE o.user_id = u.id) AND NOT EXISTS ( SELECT 1 FROM restro.push_subscriptions AS p WHERE p.user_id = u.id AND p.tenant_id <> purge_phone_accounts.tenant_id ) AND NOT EXISTS (SELECT 1 FROM restro.auth_invitation AS i WHERE i.inviter_id = u.id); DELETE FROM restro.push_subscriptions AS p WHERE p.tenant_id = purge_phone_accounts.tenant_id AND p.user_id = ANY (account_ids); WITH users AS ( DELETE FROM restro.auth_user AS u WHERE u.id = ANY (account_ids) RETURNING u.id ) SELECT count(*)::integer INTO erased FROM users; RETURN erased; END"
+
 describe.skipIf(!hasDatabase)('row-level security guard', () => {
   const access: Record<string, TableAccess> = TABLE_ACCESS
   let owner: pg.Pool
@@ -198,7 +206,7 @@ describe.skipIf(!hasDatabase)('row-level security guard', () => {
     expect(rows.map((row) => row.problem)).toEqual([])
   })
 
-  it('the only SECURITY DEFINER functions are the pinned guest lookup (D121) and the two device-account purges (#863, #935)', async () => {
+  it('the only SECURITY DEFINER functions are the pinned guest lookup (D121) and the three account purges (#863, #935, #1280)', async () => {
     const { rows } = await owner.query<DefinerRow>(
       `select p.oid::regprocedure::text as signature, l.lanname as language,
               p.provolatile as volatility, p.proconfig as config,
@@ -252,6 +260,18 @@ describe.skipIf(!hasDatabase)('row-level security guard', () => {
         result: 'integer',
         body: ORPHAN_DEVICE_ACCOUNTS_BODY,
         // Like the venue purge's: it refuses unless `app.tenant_id` is its tenant.
+        ownerBypassesRls: true,
+        // The purge role alone (D83): not the app, not PUBLIC.
+        callers: ['restro_purge'],
+      },
+      {
+        signature: 'restro.purge_phone_accounts(text)',
+        language: 'plpgsql',
+        volatility: 'v',
+        config: ['search_path=pg_catalog, restro'],
+        result: 'integer',
+        body: PHONE_ACCOUNTS_BODY,
+        // Like the two before it: it refuses unless `app.tenant_id` is its tenant.
         ownerBypassesRls: true,
         // The purge role alone (D83): not the app, not PUBLIC.
         callers: ['restro_purge'],

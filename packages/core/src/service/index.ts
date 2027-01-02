@@ -602,6 +602,15 @@ export {
   type DefaultRoleKind,
   isDefaultRoleKind,
 } from './permissions'
+export { isPhoneAccountEmail, PHONE_ACCOUNT_EMAIL_DOMAIN } from './phone-account'
+export {
+  PASSKEY_CHALLENGE_PREFIX,
+  PHONE_CODE_LIVE_MAX,
+  PHONE_CODE_MAX_WRONG_TRIES,
+  PHONE_CODE_POINTER_PREFIX,
+  PHONE_CODE_VALID_SECONDS,
+  phoneCodeHash,
+} from './phone-codes'
 export { checkPinPepper, MIN_PIN_PEPPER_LENGTH } from './pins'
 export { changedPrices, priceChangesOf, type SeenPriceLine } from './price-check'
 export {

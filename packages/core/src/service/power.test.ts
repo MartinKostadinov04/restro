@@ -82,7 +82,17 @@ const ON_A_PERSON: Partial<Record<Type, (who: Person, role: `rl_${string}`) => S
   'pin.reset': ({ id }) => ({ type: 'pin.reset', staffMemberId: id }),
   'pin.reset_many': ({ id }) => ({ type: 'pin.reset_many', staffMemberIds: [id] }),
   'pin.reveal': ({ id }) => ({ type: 'pin.reveal', staffMemberIds: [id] }),
+  'phone.code_issue': ({ id }) => ({
+    type: 'phone.code_issue',
+    staffMemberId: id,
+    selector: deviceCodeSelector(generateDeviceCode()),
+    codeHash: 'c'.repeat(64),
+  }),
 }
+
+/** Only somebody without an account of their own gets a code for their phone (#1280). */
+const madeFor = (world: TeamWorld, type: Type) =>
+  type === 'phone.code_issue' ? world.withoutAccount : world.person
 
 /** Named here because they only look like it, each with why the comparison isn't theirs. */
 const NOT_ON_A_PERSON: readonly Type[] = [
@@ -163,6 +173,9 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
           'device.code_issue',
           'device.code_cancel',
           'device.set_role',
+          // In `own-phones.test.ts`, with the phones and codes they name.
+          'phone.code_cancel',
+          'phone.end',
         ].sort(),
       )
       expect(Object.keys(ORGANIZATION_COMMANDS).sort()).toEqual([
@@ -177,19 +190,20 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
       (who: Person, role: string) => ServiceCommand,
     ][]
 
-    it.each(commands)('%s: not on somebody who holds more at any place', async (_type, of) => {
+    it.each(commands)('%s: not on somebody who holds more at any place', async (type, of) => {
+      const somebody = madeFor(world, type)
       const actor = await world.person([managing, null])
       const more = await world.role(['tonight.see', 'menu.item_price'])
       for (const target of [
-        await world.person([more, first]),
+        await somebody([more, first]),
         // The same at a venue the command does not name, and for the whole organisation.
-        await world.person([small, first], [more, second]),
-        await world.person([small, first], [more, null]),
+        await somebody([small, first], [more, second]),
+        await somebody([small, first], [more, null]),
       ]) {
         await refusedAndUnchanged(of(target, small), actor.as, 'permission_denied')
       }
       // It is the comparison that stopped them: with one role less it goes through.
-      const same = await world.person([small, first], [small, second])
+      const same = await somebody([small, first], [small, second])
       await world.accepted(of(same, small), actor.as)
     })
 
@@ -198,7 +212,7 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
       async (type, of) => {
         const gone = await world.thirdVenue()
         const more = await world.role(['tonight.see', 'menu.item_price'])
-        const target = await world.person([small, first], [more, gone.id])
+        const target = await madeFor(world, type)([small, first], [more, gone.id])
         const before = (await world.holdings()).get(target.id)
         const wide = await world.person([managing, null])
         const here = await world.person([managing, first], [more, first])
@@ -254,17 +268,19 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
       },
     )
 
-    it.each(commands)(
-      '%s: by Restro’s team, who hold everything, on anybody',
-      async (_type, of) => {
-        const team = await world.operator()
-        const boss = await world.everywhere('owner')
-        await world.rows.holdAtVenue(boss.id, first, small)
-        for (const target of [await world.person([small, first]), boss]) {
-          await world.accepted(of(target, small), team)
-        }
-      },
-    )
+    it.each(commands)('%s: by Restro’s team, who hold everything, on anybody', async (type, of) => {
+      const team = await world.operator()
+      const boss = await world.everywhere('owner')
+      await world.rows.holdAtVenue(boss.id, first, small)
+      if (type === 'phone.code_issue') {
+        await world.owner.query('update restro.staff_members set user_id = null where id = $1', [
+          boss.id,
+        ])
+      }
+      for (const target of [await madeFor(world, type)([small, first]), boss]) {
+        await world.accepted(of(target, small), team)
+      }
+    })
   })
 
   describe('giving', () => {

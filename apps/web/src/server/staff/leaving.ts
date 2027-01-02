@@ -25,6 +25,7 @@ import {
 import {
   authMember,
   authOrganization,
+  authPasskey,
   authSession,
   authUser,
   operators,
@@ -55,10 +56,18 @@ export interface Account {
   readonly email: string | null
   /** When its grant of Restro's team was given (`staff/team.ts` says whether it holds); null for none. */
   readonly teamSince: Date | null
+  /**
+   * The passkey this sign-in was made with (#1280): `live` or `ended`, and `none` for a sign-in
+   * made another way, or when no sign-in was asked about. `keyHolds` says what it means.
+   */
+  readonly key: 'none' | 'live' | 'ended'
 }
 
-/** Reads an account's memberships and grant in one question, because every request asks both. */
-export async function accountOf(userId: string): Promise<Account> {
+/**
+ * Reads an account's memberships and grant, and the passkey of the sign-in that asks, in one
+ * question, because every request asks them all.
+ */
+export async function accountOf(userId: string, sessionId = ''): Promise<Account> {
   const rows = await getAuthDb()
     .select({
       email: authUser.email,
@@ -69,19 +78,27 @@ export async function accountOf(userId: string): Promise<Account> {
         slug: authOrganization.slug,
       },
       role: authMember.role,
+      passkeyId: authSession.passkeyId,
+      keyOwner: authPasskey.userId,
+      keyEnded: authPasskey.revokedAt,
     })
     .from(authUser)
     .leftJoin(operators, and(eq(operators.userId, authUser.id), isNull(operators.revokedAt)))
     .leftJoin(authMember, eq(authMember.userId, authUser.id))
     .leftJoin(authOrganization, eq(authOrganization.id, authMember.organizationId))
+    .leftJoin(authSession, and(eq(authSession.id, sessionId), eq(authSession.userId, authUser.id)))
+    .leftJoin(authPasskey, eq(authPasskey.id, authSession.passkeyId))
     .where(eq(authUser.id, userId))
     .orderBy(asc(authMember.createdAt))
+  const [first] = rows
+  const counts = first?.keyOwner === userId && first.keyEnded === null
   return {
     memberships: rows.flatMap(({ membership, role }) =>
       membership === null || role === null ? [] : [{ ...membership, role }],
     ),
-    email: rows[0]?.email ?? null,
-    teamSince: rows[0]?.teamSince ?? null,
+    email: first?.email ?? null,
+    teamSince: first?.teamSince ?? null,
+    key: (first?.passkeyId ?? null) === null ? 'none' : counts ? 'live' : 'ended',
   }
 }
 

@@ -54,6 +54,7 @@ export const NON_CORE_TABLE_AREAS = {
   auth_user: 'auth',
   auth_session: 'auth',
   auth_account: 'auth',
+  auth_passkey: 'auth',
   auth_verification: 'auth',
   auth_organization: 'auth',
   auth_member: 'auth',

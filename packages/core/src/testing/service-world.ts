@@ -345,6 +345,12 @@ export async function openServiceWorld(
       await app.end()
       await cleanUp(owner, [tenantId])
       await owner.query('delete from restro.operators where user_id = any($1)', [users])
+      // The accounts `phone.save` made, which the world never saw.
+      await owner.query(
+        `delete from restro.auth_user u using restro.auth_member m
+          where m.user_id = u.id and m.organization_id = $1 and u.email like '%@people.restro.invalid'`,
+        [tenantId],
+      )
       await owner.query('delete from restro.auth_member where organization_id = $1', [tenantId])
       await owner.query('delete from restro.auth_organization where id = $1', [tenantId])
       await owner.query('delete from restro.auth_user where id = any($1)', [users])

@@ -222,6 +222,22 @@ function routeQuestions(anybody: Person): Question[] {
     })
 }
 
+/** What the phones' own endpoints are asked (#1280), in the right shape and with nothing true in it. */
+const PASSKEY = { id: 'AA', rawId: 'AA', type: 'public-key' }
+const PHONE_BODIES: Readonly<Record<string, object>> = {
+  '/phone/code': { code: 'ABC-DEF-GHJ' },
+  '/phone/save': {
+    passkey: { ...PASSKEY, response: { clientDataJSON: 'AA', attestationObject: 'AA' } },
+  },
+  '/passkey/options': { for: 'confirm' },
+  '/passkey/verify': {
+    passkey: {
+      ...PASSKEY,
+      response: { clientDataJSON: 'AA', authenticatorData: 'AA', signature: 'AA' },
+    },
+  },
+}
+
 /** Better Auth's own address: each of its endpoints, open or closed. */
 function signInQuestions(): Question[] {
   const [door] = routes().filter(({ name }) => name.includes('/api/auth/'))
@@ -243,7 +259,7 @@ function signInQuestions(): Question[] {
             'content-type': 'application/json',
             'x-forwarded-for': newAddress(),
           },
-          ...(method === 'GET' ? {} : { body: '{}' }),
+          ...(method === 'GET' ? {} : { body: JSON.stringify(PHONE_BODIES[path] ?? {}) }),
         })
         return module[method === 'GET' ? 'GET' : 'POST']?.(request, {
           params: Promise.resolve({}),

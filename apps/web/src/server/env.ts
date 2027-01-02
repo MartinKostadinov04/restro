@@ -167,6 +167,19 @@ export const ServerEnvSchema = z.object({
       return trimmed === undefined || trimmed === '' ? undefined : trimmed
     })
     .pipe(z.email().optional()),
+  /**
+   * The name people's passkeys are made for (#1280): this site's host, or a domain above it, so that
+   * they go on working if the host's first part changes. **A passkey works for this name only, and a
+   * new name makes every phone set up before it useless.** Unset means the host of BETTER_AUTH_URL,
+   * except where money is real: there it must be set, or no phone can be set up (`passkeySite`).
+   */
+  PASSKEY_RP_ID: z
+    .string()
+    .optional()
+    .transform((value) => {
+      const trimmed = value?.trim().toLowerCase()
+      return trimmed === undefined || trimmed === '' ? undefined : trimmed
+    }),
   /** The bearer token the reveal endpoint expects (the worker's REVEAL_SERVICE_TOKEN). */
   REVEAL_SERVICE_TOKEN: z
     .string()
@@ -205,6 +218,44 @@ export function refuseTestValuesInProduction(
   if (secret !== undefined && isTurnstileTestSecret(secret)) {
     throw new Error('A test value in production for setting(s): TURNSTILE_SECRET_KEY.')
   }
+}
+
+/** What passkeys are made for and checked against. */
+export interface PasskeySite {
+  /** The name they belong to (the standard's RP ID). */
+  readonly rpId: string
+  /** The one address they may be used from. */
+  readonly origin: string
+}
+
+/** A host name of letters; an IP address can't have passkeys. */
+const HOST_NAME = /^(?=.{1,253}$)(?:[a-z0-9-]+\.)*[a-z][a-z0-9-]*$/
+
+/**
+ * What passkeys belong to here, or null where nobody can make one: no address of our own is set, it
+ * is an IP address, or money is real and PASSKEY_RP_ID was not chosen on purpose. Throws, naming
+ * the setting, when PASSKEY_RP_ID isn't this site's host or a domain above it: every phone would
+ * refuse it. Read on its own, as `refuseTestValuesInProduction` is, so start-up can ask too.
+ */
+export function passkeySite(
+  source: Readonly<Record<string, string | undefined>> = process.env,
+): PasskeySite | null {
+  const named = source.PASSKEY_RP_ID?.trim().toLowerCase() || undefined
+  const address = source.BETTER_AUTH_URL?.trim() || undefined
+  const url = address !== undefined && URL.canParse(address) ? new URL(address) : null
+  if (named !== undefined) {
+    const above = url !== null && named.includes('.') && url.hostname.endsWith(`.${named}`)
+    if (!HOST_NAME.test(named) || (url?.hostname !== named && !above)) {
+      throw new Error(
+        'Invalid setting: PASSKEY_RP_ID (the host of BETTER_AUTH_URL, or a domain above it, with ' +
+          'no https:// and no path; or leave it unset).',
+      )
+    }
+  } else if ((source.PAYMENTS_ENV ?? '').trim().toLowerCase() === 'production') {
+    return null
+  }
+  if (url === null || !HOST_NAME.test(url.hostname)) return null
+  return { rpId: named ?? url.hostname, origin: url.origin }
 }
 
 export function serverEnv(): ServerEnv {
