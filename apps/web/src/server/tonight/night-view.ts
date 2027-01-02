@@ -924,6 +924,10 @@ export function logLineView(
                         ...(line.alertSaid?.code === undefined
                           ? {}
                           : { code: line.alertSaid.code }),
+                        // A refund with nobody knowing of a receipt (#1412).
+                        ...(line.alertSaid?.receiptNotKnown === undefined
+                          ? {}
+                          : { receiptNotKnown: line.alertSaid.receiptNotKnown }),
                       }
                     : // A floor alert's count of tables (#960).
                       typeof line.alertCount === 'number'

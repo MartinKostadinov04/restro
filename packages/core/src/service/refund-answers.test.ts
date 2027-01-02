@@ -1747,6 +1747,10 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       expect(done).toMatchObject({
         reason: 'payment_refunded',
         alertSaid: { receiptNotKnown: true },
+        // The sentence names the provider too, and the line moved no money.
+        providerKind: 'sim-pay',
+        paymentId: payment.id,
+        amountMinor: null,
       })
     })
 

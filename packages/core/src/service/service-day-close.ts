@@ -50,7 +50,7 @@ import { guestEventCountsOfDay } from '../events'
 import { CLEARED_AT_DAY_CLOSE } from './alert-delivery'
 import { ruleOf } from './alert-rules'
 import type { ServiceTx } from './definition'
-import { appendLogEntry, recordRetainUntil, tableOfAlert } from './log'
+import { appendLogEntry, recordRetainUntil, saidAtClosing, tableOfAlert } from './log'
 import { writeNightItems } from './night-items'
 import { PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
 import { isTablePaymentKind } from './payment-kind'
@@ -477,6 +477,7 @@ export async function closeServiceDay(
         updatedAt: sql`now()`,
       })
       .where(eq(alerts.id, alert.id))
+    const said = saidAtClosing(alert.details)
     // The line belongs to the night the alert was raised in (not the day the worker runs).
     await appendLogEntry(
       stx.tx,
@@ -491,7 +492,8 @@ export async function closeServiceDay(
         kind: 'alert.cleared',
         ...tableOfAlert(alert.details),
         reason: alert.kind,
-        details: { alertId: alert.id, at: CLEARED_AT_DAY_CLOSE },
+        ...said,
+        details: { alertId: alert.id, at: CLEARED_AT_DAY_CLOSE, ...said.details },
       },
     )
   }

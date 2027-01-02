@@ -265,4 +265,35 @@ describe.skipIf(!hasDatabase)('closing a service day clears its open alerts (res
     expect((await alertRow(billToClose))?.done_at).toBeNull()
     expect((await alertRow(unconfirmedThen))?.done_at).not.toBeNull()
   })
+
+  it('keeps on a refund’s line that nobody knew of a receipt, and nothing more on others (#1412)', async () => {
+    const day = '2026-02-06'
+    const paymentId = newId('py')
+    const of = (more: Record<string, unknown>) => ({
+      details: { paymentId, providerKind: 'stripe', ...more },
+    })
+    const notKnown = await seed('payment_refunded', day, of({ receiptNotKnown: true }))
+    const ordinary = await seed('payment_refunded', day, of({}))
+    expect(await close(day)).toMatchObject({ status: 'accepted', details: { alertsCleared: 2 } })
+    const { rows } = await world.owner.query(
+      `select payment_id, details from restro.log_entries
+        where kind = 'alert.cleared' and service_date = $1 and venue_id = $2`,
+      [day, world.venueId],
+    )
+    expect(rows).toHaveLength(2)
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        {
+          payment_id: paymentId,
+          details: {
+            alertId: notKnown,
+            at: 'day_close',
+            receiptNotKnown: true,
+            providerKind: 'stripe',
+          },
+        },
+        { payment_id: null, details: { alertId: ordinary, at: 'day_close' } },
+      ]),
+    )
+  })
 })

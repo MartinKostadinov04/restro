@@ -839,20 +839,25 @@ describe('a Log line', () => {
   })
 
   it('asks for the storno only if a receipt was printed, on each line that closes the alert (#1412)', () => {
-    const titled = (kind: 'alert.done' | 'alert.cleared', table: string | null) =>
+    const titled = (kind: 'alert.raised' | 'alert.done' | 'alert.cleared', table: string | null) =>
       logLineView(
         line({
           kind,
           reason: 'payment_refunded',
           table,
           paymentId: 'py_1',
-          alertSaid: { receiptNotKnown: true } as LogLine['alertSaid'],
+          providerKind: 'stripe',
+          alertSaid: { receiptNotKnown: true },
         }),
         input,
       ).alertTitle
-    for (const kind of ['alert.done', 'alert.cleared'] as const) {
-      expect(titled(kind, '7'), kind).toMatch(/if a receipt was printed/i)
-      expect(titled(kind, null), `${kind}, a booking`).toMatch(/if a receipt was printed/i)
+    for (const kind of ['alert.raised', 'alert.done', 'alert.cleared'] as const) {
+      expect(titled(kind, '7'), kind).toMatch(
+        /^Table 7: a refund was made in Stripe\. If a receipt was printed for the payment, make the storno in /,
+      )
+      expect(titled(kind, null), `${kind}, a booking`).toMatch(
+        /^A booking’s prepayment was refunded in Stripe\. If a receipt was printed for it, make the storno in /,
+      )
     }
   })
 

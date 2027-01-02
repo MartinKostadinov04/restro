@@ -1211,6 +1211,7 @@ async function logLinesOf(
     const barId = pause?.scope === 'bar' ? pause.targetId : detailText(row.details, 'barId')
     const scopeText = detailText(row.details, 'scope') ?? pause?.scope ?? null
     const isPause = row.kind === 'pause.started' || row.kind === 'pause.lifted'
+    const closesAlert = row.kind === 'alert.done' || row.kind === 'alert.cleared'
     const people = peopleOf(row.details)
     // An entry about a tablet names its role too, and is about the tablet.
     const subjectKey = detailText(row.details, 'deviceId') ?? detailText(row.details, 'roleId')
@@ -1263,7 +1264,7 @@ async function logLinesOf(
         row.kind === 'alert.raised' && typeof row.details.count === 'number'
           ? row.details.count
           : null,
-      ...(row.kind === 'alert.raised'
+      ...(row.kind === 'alert.raised' || closesAlert
         ? {
             alertSaid: Object.fromEntries(
               ALERT_SAID.flatMap((key) =>
@@ -1277,9 +1278,12 @@ async function logLinesOf(
         (REFUND_LOG_KINDS as readonly string[]).includes(row.kind) &&
         typeof row.details.amountMinor === 'number'
           ? row.details.amountMinor
-          : fullNight
-            ? (then.amountMinor ?? null)
-            : withoutTipMinor(then.amountMinor ?? null, then.tipMinor ?? 0),
+          : // What closes an alert moved no money (#1412).
+            closesAlert
+            ? null
+            : fullNight
+              ? (then.amountMinor ?? null)
+              : withoutTipMinor(then.amountMinor ?? null, then.tipMinor ?? 0),
       providerKind:
         detailText(row.details, 'providerKind') ??
         (PAYMENT_SAID_KINDS.includes(row.kind) ? row.paymentProvider : null),
