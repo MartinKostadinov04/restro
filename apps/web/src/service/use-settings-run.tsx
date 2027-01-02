@@ -49,6 +49,11 @@ export interface RunOptions<R extends Answer> {
   readonly onFail?: (error: string) => void
   /** The password was asked for and not given: the change will not be made. */
   readonly onCancel?: () => void
+  /**
+   * Runs outside a transition, and `pending` stays false: a transition that lasts as long as the
+   * action holds back every other one, the router's move to another screen with it.
+   */
+  readonly background?: boolean
   /** A sentence for a refusal this screen words itself (it names a person or a role). */
   readonly words?: Words
 }
@@ -120,7 +125,10 @@ export function useSettingsRun(email: string) {
 
   const run = useCallback(
     <R extends Answer>(action: () => Promise<R>, options: RunOptions<R> = {}) => {
-      startTransition(async () => {
+      const start = options.background
+        ? (work: () => Promise<void>) => void work()
+        : startTransition
+      start(async () => {
         let answer: R
         try {
           answer = await action()

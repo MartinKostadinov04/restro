@@ -105,8 +105,9 @@ export function settle(row: Row, outcome: Outcome): Settled {
   if (!outcome.ok) {
     // The password is asked for and the row goes on: nothing is lost.
     if (outcome.error === 'sign_in_again') return { row, dropped: [] }
-    // Somebody else's change: nothing that was made over the old role is written over theirs.
-    if (outcome.error === 'role_changed') {
+    // Somebody else's change: nothing that was made over the old role is written over theirs. A
+    // role that is gone takes the rest with it, said once.
+    if (outcome.error === 'role_changed' || outcome.error === 'role_missing') {
       return { row: { ...row, steps: [] }, dropped: row.steps }
     }
     return { row: { ...row, steps: rest }, dropped: [step] }

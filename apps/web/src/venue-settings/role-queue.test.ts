@@ -60,6 +60,8 @@ describe('one role’s row of changes', () => {
         const stored: number[] = []
         const told: number[] = []
         const undos: Change[] = []
+        /** Made over the role as it was before somebody else changed it. */
+        const stale = new Set<number>()
         const answerWith = (said: string) => {
           const step = row.steps[0]
           const asked = request(row)
@@ -96,6 +98,7 @@ describe('one role’s row of changes', () => {
               permissions: done.keys,
             }
             stored.push(step.id)
+            expect(stale.has(step.id)).toBe(false)
             const result = settle(row, {
               ok: true,
               roleId: server.ref,
@@ -110,6 +113,7 @@ describe('one role’s row of changes', () => {
         for (const move of all) {
           if ('said' in move) answerWith(move.said)
           else if ('other' in move) {
+            for (const { id } of row.steps) stale.add(id)
             server = { ...server, version: server.version + 1, permissions: ['design.see'] }
             row = adopt(row, server)
           } else if (move.press.kind === 'undo-of') {

@@ -83,8 +83,10 @@ export function RoleView({
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<ReadonlySet<PermissionGroup>>(new Set())
   const [draft, setDraft] = useState<string | null>(null)
-  /** Why the typed name is not stored. */
-  const [nameError, setNameError] = useState<string | null>(null)
+  /** The name that isn't stored and why: said only while the field still holds it. */
+  const [refused, setRefused] = useState<{ name: string; error: string } | null>(null)
+  /** The name sent last: an older one's refusal changes nothing in the field. */
+  const sentName = useRef<string | null>(null)
   const [copying, setCopying] = useState(false)
   const [resetting, setResetting] = useState(false)
   useEffect(() => heading.current?.focus(), [])
@@ -153,23 +155,25 @@ export function RoleView({
   }
 
   function rename(next: string) {
-    if (next === '') return setNameError('name_missing')
-    setNameError(null)
+    if (next === '') return setRefused({ name: '', error: 'name_missing' })
+    setRefused(null)
     setDraft(null)
     if (next === state.name) return
+    sentName.current = next
     queue.rename(next, {
       ...words(null),
       words: (error) => (error === 'role_name_taken' ? t('sf_e_taken', { name: next }) : undefined),
-      // What was typed stays, marked with why it isn't stored.
+      // What was typed stays, marked with why it isn't stored, unless something newer was typed.
       dropped: (error) => {
-        if (error === 'cancelled') return
-        setDraft(next)
-        setNameError(error)
+        if (error === 'cancelled' || sentName.current !== next) return
+        setDraft((typed) => typed ?? next)
+        setRefused({ name: next, error })
       },
     })
   }
 
   const used = usedLine(t, role)
+  const nameError = refused !== null && (draft ?? state.name) === refused.name ? refused : null
   const top = notice()
   // The venues a switched-off module is named for: where the role is used, else this one.
   const places: readonly TeamVenueView[] = team.venues.filter((venue) =>
@@ -225,7 +229,7 @@ export function RoleView({
               maxLength={40}
               onChange={(event) => {
                 setDraft(event.target.value)
-                setNameError(null)
+                setRefused(null)
               }}
               // Only what was typed here: a name the row brought back is not sent again by passing.
               onBlur={() => {
@@ -234,17 +238,17 @@ export function RoleView({
               onKeyDown={(event) => {
                 if (event.key !== 'Escape') return
                 setDraft(null)
-                setNameError(null)
+                setRefused(null)
               }}
               aria-invalid={nameError !== null || undefined}
             />
             {nameError === null ? null : (
               <p className="text-sm text-destructive" role="alert">
-                {nameError === 'name_missing'
+                {nameError.error === 'name_missing'
                   ? t('sf_name_missing')
-                  : runner.sentence(nameError, (error) =>
+                  : runner.sentence(nameError.error, (error) =>
                       error === 'role_name_taken'
-                        ? t('sf_e_taken', { name: draft ?? '' })
+                        ? t('sf_e_taken', { name: nameError.name })
                         : undefined,
                     )}
               </p>
@@ -253,7 +257,12 @@ export function RoleView({
         ) : null}
         <div className="flex flex-wrap gap-2">
           {team.copyable.includes(role.ref) ? (
-            <Button variant="outline" size="sm" onClick={() => setCopying(true)}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={queue.waiting}
+              onClick={() => setCopying(true)}
+            >
               {t('sf_copy')}
             </Button>
           ) : null}
@@ -272,7 +281,7 @@ export function RoleView({
               variant="outline"
               size="sm"
               className={WRAPS_FORM}
-              disabled={pending}
+              disabled={pending || queue.waiting}
               onClick={() =>
                 run(() => archiveRoleAction({ venueId: here, roleId: role.ref }), {
                   done: t('st_saved'),

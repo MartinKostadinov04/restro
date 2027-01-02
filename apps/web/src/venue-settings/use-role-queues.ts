@@ -41,6 +41,8 @@ export interface StepWords {
 interface Queue {
   row: Row
   busy: boolean
+  /** The password is being asked for. */
+  asked: boolean
   /** Something of this role was stored while the page was open. */
   saved: boolean
   readonly venueId: string
@@ -58,6 +60,19 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
   const [, setDrawn] = useState(0)
   const redraw = () => setDrawn((drawn) => drawn + 1)
 
+  /** Everything waiting goes back, and the page says so. */
+  function takeBack(queue: Queue) {
+    const result = cancel(queue.row)
+    queue.row = result.row
+    queue.busy = false
+    queue.asked = false
+    for (const one of result.dropped) queue.words.get(one.id)?.dropped?.('cancelled')
+    toast.error(queue.saved ? t('sf_not_saved') : nothing('cancelled'), STAYS)
+    redraw()
+  }
+  const leave = useRef(takeBack)
+  leave.current = takeBack
+
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       if ([...queues.current.values()].some(({ row }) => row.steps.length > 0)) {
@@ -68,6 +83,8 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
     gone.current = false
     return () => {
       gone.current = true
+      // The dialog leaves with the page: nobody is left to answer it.
+      for (const queue of queues.current.values()) if (queue.asked) leave.current(queue)
       window.removeEventListener('beforeunload', warn)
     }
   }, [])
@@ -112,19 +129,9 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
     if (queue.busy || step === undefined) return
     queue.busy = true
     const words = queue.words.get(step.id) as StepWords
-    const drop = (error: string, dropped: Row['steps']) => {
-      for (const one of dropped) queue.words.get(one.id)?.dropped?.(error)
-    }
-    const takeBack = () => {
-      const result = cancel(queue.row)
-      queue.row = result.row
-      queue.busy = false
-      drop('cancelled', result.dropped)
-      toast.error(queue.saved ? t('sf_not_saved') : nothing('cancelled'), STAYS)
-      redraw()
-    }
     runner.run(
       () => {
+        queue.asked = false
         const next = request(queue.row)
         if (next === null) return Promise.resolve({ ok: true as const, details: {} })
         const { kind, ...input } = next
@@ -133,6 +140,7 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
           : saveRoleAction({ venueId: queue.venueId, ...(input as Omit<SaveInput, 'venueId'>) })
       },
       {
+        background: true,
         words: (error) =>
           words.words?.(error) ?? (error === 'invalid_command' ? t('err.invalid') : undefined),
         onOk: (answer) => {
@@ -164,16 +172,20 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
         },
         onFail: (error) => {
           // The password is asked for; the row waits, still busy, and goes on after it.
-          if (error === 'sign_in_again') return gone.current ? takeBack() : redraw()
+          if (error === 'sign_in_again') {
+            if (gone.current) return takeBack(queue)
+            queue.asked = true
+            return redraw()
+          }
           const result = settle(queue.row, { ok: false, error })
           queue.row = result.row
           queue.busy = false
-          drop(error, result.dropped)
+          for (const one of result.dropped) queue.words.get(one.id)?.dropped?.(error)
           prune(queue)
           redraw()
           pump(queue)
         },
-        onCancel: takeBack,
+        onCancel: () => takeBack(queue),
       },
     )
   }
@@ -186,6 +198,7 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
       queue = {
         row: newRow(page),
         busy: false,
+        asked: false,
         saved: false,
         venueId,
         words: new Map(),
@@ -197,6 +210,7 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
     const own = queue
     return {
       state: shown(own.row),
+      waiting: own.row.steps.length > 0,
       ticks: (
         added: readonly PermissionKey[],
         removed: readonly PermissionKey[],

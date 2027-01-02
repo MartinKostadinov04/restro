@@ -534,6 +534,38 @@ describe('saving a role', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
+  it('never writes a refused name over a newer one, waiting or being typed', async () => {
+    const { server, user } = await openBookings()
+    const name = screen.getByLabelText('Name') as HTMLInputElement
+    const send = async (typed: string) => {
+      await user.clear(name)
+      await user.type(name, `${typed}{Enter}`)
+    }
+    await send('Taken')
+    await send('Night bar')
+    await server.answer('role_name_taken')
+    await server.answerAll()
+    expect(name.value).toBe('Night bar')
+    expect(screen.queryByRole('alert')).toBeNull()
+    await send('Taken')
+    await user.type(name, ' two')
+    await server.answer('role_name_taken')
+    expect(name.value).toBe('Taken two')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('drops the rest and says once that an archived role is gone', async () => {
+    const { server, user } = await openBookings()
+    await tick(user, 'bookings.see')
+    await tick(user, 'bookings.edit')
+    await server.answer('role_missing')
+    await server.answerAll()
+    expect(server.calls).toBe(1)
+    expect(vi.mocked(toast.error).mock.calls.map(([said]) => said)).toEqual([
+      'That role is gone. The list reloads.',
+    ])
+  })
+
   it('stores what waits after the person went back to the list, and warns before a reload', async () => {
     const { server, user } = await openBookings()
     const leave = () => {
@@ -586,6 +618,18 @@ describe('saving a role', () => {
       expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Bar lead')
       expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe('Nothing was changed.')
       expect(server.now.permissions).toEqual([])
+      // The row goes on: the next tick is saved.
+      server.old = false
+      await user.click(box('bookings.see'))
+      await server.answerAll()
+      expect(server.now.permissions).toEqual(['bookings.see'])
+    })
+
+    it('says they weren’t stored when the page is left with the password still asked', async () => {
+      const { unmount } = await wait()
+      await screen.findByRole('dialog')
+      unmount()
+      expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe('Nothing was changed.')
     })
 
     it('says only the waiting changes are lost when an earlier one is stored', async () => {

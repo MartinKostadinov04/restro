@@ -525,7 +525,8 @@ async function mayPutBack(venue: string, details: ResultDetails): Promise<boolea
 /**
  * Ticks, unticks and renames a role in one write. The Owner role and the default names are refused
  * by the command itself (`role_read_only`), and a version that isn't the role's any more as
- * `role_changed`: the page is then read again, so the screen shows the role as it is now.
+ * `role_changed`: the page is then read again, so the screen shows the role as it is now, as it is
+ * for a role that is gone.
  */
 export const saveRoleAction = action(
   {
@@ -539,7 +540,9 @@ export const saveRoleAction = action(
     const { venueId: venue, ...rest } = input
     const result = await change({ venueId: venue }, { type: 'role.save', ...rest })
     if (!result.ok) {
-      if (result.error === 'role_changed') revalidateVenueScreens(venue)
+      if (result.error === 'role_changed' || result.error === 'role_missing') {
+        revalidateVenueScreens(venue)
+      }
       return result
     }
     const undoable = await mayPutBack(venue, result.details)
