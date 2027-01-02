@@ -295,7 +295,7 @@ describe('My styles', () => {
       expect(screen.queryByTestId('design-save-style') !== null).toBe(save)
       expect(screen.queryByTestId('design-my-style-menu') !== null).toBe(menu)
       expect(screen.getByTestId('design-read-only').textContent).toBe(
-        "You can change the Style here. Your role doesn't include the other design settings.",
+        "You can work with the saved styles in My styles here. Your role doesn't include changing this venue's design.",
       )
     },
   )

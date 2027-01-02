@@ -2110,7 +2110,7 @@
   },
   "design": {
     "readOnly": "You can look at the design here. Your role doesn't include changing it.",
-    "readOnlyStyle": "You can change the Style here. Your role doesn't include the other design settings.",
+    "readOnlyStyle": "You can work with the saved styles in My styles here. Your role doesn't include changing this venue's design.",
     "saving": "Saving…",
     "saved": "Design saved. Guests see it on the next publish.",
     "status": {
