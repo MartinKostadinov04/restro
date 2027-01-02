@@ -30,64 +30,95 @@ const ALSO_OTHER_THINGS: readonly string[] = ['ordering.pause', 'ordering.lift',
 const OLD_KEYS = PERMISSIONS.filter((key) => !ALSO_OTHER_THINGS.includes(key))
 
 /**
- * Where a role's kind is read, how many times in each file, and why. The Owner safeguards of the
- * permissions plan (§2, §5, §6) and the few other places that say so. A hit more or a hit fewer
- * is red: nothing is added to let code through.
+ * Where a role's kind is read, the words matched in each file, and why. The Owner safeguards of the
+ * permissions plan (§2, §5, §6) and the few other places that say so. A hit more, fewer
+ * or different is red: nothing is added to let code through.
  */
-const KIND_READ_AT: Readonly<Record<string, readonly [hits: number, why: string]>> = {
+const KIND_READ_AT: Readonly<Record<string, readonly [hits: readonly string[], why: string]>> = {
   'apps/web/src/server/settings/staff-view.ts': [
-    1,
+    ["defaultKind === 'owner'"],
     'the owners hold their role for the organisation',
   ],
   'apps/web/src/server/staff/leaving.ts': [
-    1,
+    ['eq(authMember.role'],
     'what a member who left keeps in the organisation’s own table',
   ],
   'apps/web/src/venue-settings/role-view.tsx': [
-    2,
+    ["kind === 'owner'", 'shippedRole(role.kind as Parameters<typeof shippedRole>[0]).permissions'],
     'the Owner role is shown as fixed; a default role shows what it shipped with',
   ],
   'apps/web/src/venue-settings/staff-people.tsx': [
-    1,
+    ["candidate.defaultKind === 'staff'"],
     'which role the "add a person" form offers first',
   ],
   'packages/core/src/access/closed.ts': [
-    3,
+    ["kind !== 'admin'", "kind !== 'owner'", "kind === 'owner'"],
     'the Owner role holds everything; a PIN carries no Owner or Admin role',
   ],
   'packages/core/src/service/access/facts.ts': [
-    4,
+    ["case 'admin':", "case 'manager':", "case 'owner':", "case 'venue_owner':"],
     'which of the held roles a stored row is: only the Owner’s and the tablet’s differ',
   ],
-  'packages/core/src/service/access/place.ts': [3, 'the Owner role holds everything'],
+  'packages/core/src/service/access/place.ts': [
+    ["kind === 'owner'", "kind === 'owner'", "kind === 'owner'"],
+    'the Owner role holds everything',
+  ],
   'packages/core/src/service/device-pairing.ts': [
-    2,
+    ['eq(roles.kind', "kind === 'manager'"],
     'a joined Staff or Manager role is found again for its tablet code; no Owner safeguard',
   ],
   'packages/core/src/service/grants.ts': [
-    3,
+    ["kind !== 'admin'", "kind !== 'owner'", "kind === 'owner'"],
     'the Owner role holds everything; a PIN carries no Owner or Admin role',
   ],
-  'packages/core/src/service/organization/owner.ts': [1, 'adding and removing an owner'],
-  'packages/core/src/service/owners.ts': [1, 'the last owner who can sign in stays'],
-  'packages/core/src/service/power.ts': [1, 'only an owner changes an owner'],
+  'packages/core/src/service/organization/owner.ts': [
+    ["kind === 'owner'"],
+    'adding and removing an owner',
+  ],
+  'packages/core/src/service/owners.ts': [
+    ['eq(roles.kind'],
+    'the last owner who can sign in stays',
+  ],
+  'packages/core/src/service/power.ts': [["kind === 'owner'"], 'only an owner changes an owner'],
   'packages/core/src/service/shipped-roles.ts': [
-    4,
+    [
+      'eq(roles.kind',
+      'eq(roles.kind',
+      "kind === 'manager'",
+      "kind === 'venue_owner'",
+      '{ name, permissions } = shippedRole(',
+    ],
     'which default role of a venue a stored role is; no Owner safeguard',
   ],
   'packages/core/src/service/staff-read.ts': [
-    8,
+    [
+      "defaultKind !== 'owner'",
+      "defaultKind === 'owner'",
+      'inArray(roles.kind',
+      "kind === 'owner'",
+      "kind === 'owner'",
+      'shippedRole(SHIPPED_KIND[role.defaultKind as DefaultRoleKind]).permissions',
+      'shippedRole(kind).permissions',
+      'shippedRole(kind).permissions',
+    ],
     'the Owner role is fixed and its holders counted; a default role not made yet shows what it would ship with',
   ],
   'packages/core/src/service/staff.ts': [
-    3,
+    [
+      "kind !== 'venue_owner'",
+      "kind === 'owner'",
+      'shippedRole(role.kind as ShippedRole).permissions',
+    ],
     'the Owner role is fixed; no tablet runs on a venue’s Owner role; a default role is reset to what it shipped with',
   ],
   'packages/core/src/service/team-read.ts': [
-    4,
+    ["kind !== 'owner'", "kind !== 'owner'", "kind === 'owner'", 'shippedRole(kind).permissions'],
     'the Owner role is fixed and holds everything; a default role not made yet shows what it would ship with',
   ],
-  'packages/core/src/service/team.ts': [2, 'an owner is added and removed by their own command'],
+  'packages/core/src/service/team.ts': [
+    ["kind === 'owner'", "kind === 'owner'"],
+    'an owner is added and removed by their own command',
+  ],
 }
 
 /** Sentences about the Owner role itself. Named one by one, in both languages alike. */
@@ -142,15 +173,27 @@ describe('no old question is asked again (#1281)', () => {
     expect(found(oldKeys)).toEqual([])
   })
 
-  it('picks nobody by the kind of their role, but where it is listed, that many times', () => {
+  /** What a file reads of a kind, as written, one line each and in one order. */
+  const readOf = (code: string) =>
+    byRoleKind(code)
+      .map((hit) => hit.replace(/\s+/g, ' '))
+      .sort()
+
+  it('picks nobody by the kind of their role, but by the words listed for a file', () => {
     const read = Object.fromEntries(
       product.flatMap(({ path, code }) => {
-        const hits = byRoleKind(code).length
-        return hits === 0 ? [] : [[path, hits]]
+        const hits = readOf(code)
+        return hits.length === 0 ? [] : [[path, hits]]
       }),
     )
     expect(read).toEqual(
       Object.fromEntries(Object.entries(KIND_READ_AT).map(([path, [hits]]) => [path, hits])),
+    )
+  })
+
+  it('sees one listed question swapped for another in the same file', () => {
+    expect(readOf("if (kind !== 'admin') return")).not.toEqual(
+      readOf("if (kind !== 'manager') return"),
     )
   })
 
@@ -187,6 +230,12 @@ describe('each old question written again goes red', () => {
     ['a query by what it is not', "where(ne(roles.kind, 'staff'))", byRoleKind],
     ['SQL by kind', "sql`role.kind in ('owner', 'admin')`", byRoleKind],
     ['the shipped list', 'return shippedRole(role.kind).permissions', byRoleKind],
+    ['the shipped list, taken apart', 'const { permissions } = shippedRole(row.kind)', byRoleKind],
+    [
+      'the shipped list of a kind worked out',
+      'return shippedRole(defaultKindOf(row)).permissions',
+      byRoleKind,
+    ],
     ['people picked by a name for it', 'const tell = people.filter(ownersOnly)', byRoleKind],
     ['anything beyond Staff', 'if (!holdsStaffRightsOnly(held)) openEverything()', guesses],
     ['only the DJ’s', 'if (viewer.songsOnly) return booth', guesses],

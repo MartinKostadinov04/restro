@@ -125,6 +125,7 @@ export function PayingPayFirstCard({
               checked={shown.applies}
               disabled={pending}
               onCheckedChange={setApplies}
+              aria-describedby={shown.applies ? undefined : 'pay-first-applies-description'}
               data-testid="paying-pf-applies"
             />
           ) : (
@@ -134,7 +135,11 @@ export function PayingPayFirstCard({
           )}
         </div>
         {shown.applies ? null : (
-          <p className="text-sm text-muted-foreground" data-testid="paying-pf-off-d">
+          <p
+            id="pay-first-applies-description"
+            className="text-sm text-muted-foreground"
+            data-testid="paying-pf-off-d"
+          >
             {t('pf_applies_off_d')}
           </p>
         )}

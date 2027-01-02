@@ -117,6 +117,7 @@ const view = (
         name: 'Ana',
         roleRefs: [BAR],
         hasPin: true,
+        hasPhone: false,
         hasAccount: false,
         ownAccount: false,
         everywhere: false,

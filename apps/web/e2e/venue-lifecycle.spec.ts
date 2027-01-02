@@ -36,8 +36,7 @@ const RENAMED = 'Lifecycle Lounge'
 const KEEPER = 'Lifecycle Keeper'
 const PURGED = 'Lifecycle Purge'
 const ITEM = 'Lifecycle Negroni'
-// The guest face writes item names in capitals: compare without case.
-const hasItem = (text: string) => text.toLowerCase().includes(ITEM.toLowerCase())
+const hasItem = (text: string) => text.includes(ITEM)
 
 interface Seed {
   readonly organizationId: string
@@ -96,18 +95,22 @@ const VENUE_PATHS = [
   '/reservations/settings',
 ] as const
 
-/** What a guest sees at an address, in a browser that has never been there (no cached files). */
+/**
+ * The answer a guest gets at an address, in a browser that has never been there (no cached files):
+ * the item's name, or the title of the notice.
+ */
 async function guestText(browser: Browser, address: string): Promise<string> {
   const context = await browser.newContext()
   try {
     const guest = await context.newPage()
     await guest.goto(address)
-    // The page loads its files after it is up: wait for one of its two answers.
-    await guest
-      .getByText(/Lifecycle Negroni|This menu is not available/)
-      .first()
-      .waitFor({ timeout: 20_000 })
-    return await guest.locator('body').innerText()
+    // The page loads its files after it is up: wait for one of its two answers, and read the one
+    // that came. Not the body's `innerText`: the template draws an item only when it is on the screen
+    // (`content-visibility: auto`), so until the first frame is drawn the name already counts as
+    // visible and `innerText` still leaves it out.
+    const answer = guest.getByText(/Lifecycle Negroni|This menu is not available/).first()
+    await answer.waitFor({ timeout: 20_000 })
+    return (await answer.textContent()) ?? ''
   } finally {
     await context.close()
   }

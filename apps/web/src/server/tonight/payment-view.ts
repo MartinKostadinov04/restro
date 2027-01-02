@@ -244,6 +244,8 @@ export interface RefundRowView extends RefundRecordView {
 export interface PaymentsView {
   readonly day: string
   readonly full: boolean
+  /** The single payments aren't this reader's: none are listed (#1281). */
+  readonly unlisted?: true
   readonly counts: NightPayments['counts']
   /** Section 1's rows for payments: the same row and answer as Tonight's. */
   readonly fix: readonly ActionRow[]
@@ -416,6 +418,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
       dispute: payment.dispute,
       time: clock(payment.at) ?? '',
     })),
+    ...(read.unlisted === true ? { unlisted: true as const } : {}),
     hasMore: read.hasMore,
     paying: read.paying,
     stopped:

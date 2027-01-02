@@ -5,6 +5,7 @@ import type { OrgKey } from '../../access'
 import type { Provenance } from '../context'
 import type { LogEntryInput } from '../log'
 import type { ServiceResult } from '../results'
+import type { OrganizationContext } from './context'
 
 /** One live venue of the organisation, with what its Log needs. */
 export interface OrganizationVenue {
@@ -19,6 +20,8 @@ export interface OrganizationTx {
   readonly tenantId: string
   readonly now: Date
   readonly provenance: Provenance
+  /** Who sent it. */
+  readonly actor: OrganizationContext['actor']
   /** Every venue that is not deleted, in id order. */
   readonly venues: readonly OrganizationVenue[]
   /** Appends an entry that belongs to the organisation and to no venue. */
@@ -27,9 +30,14 @@ export interface OrganizationTx {
   readonly logAt: (venue: OrganizationVenue, entry: LogEntryInput) => Promise<void>
 }
 
-/** Who may send it: a person with this permission for the whole organisation, or only the worker. */
+/**
+ * Who may send it: a person with this permission for the whole organisation, a person about
+ * something of their own, or only the worker. `own` asks for no permission, so its handler takes
+ * nothing but what is the sender's.
+ */
 export type OrganizationSender =
   | { readonly origin: 'staff'; readonly permission: OrgKey }
+  | { readonly origin: 'staff'; readonly own: true }
   | { readonly origin: 'worker' }
 
 export interface OrganizationCommandDefinition<Schema extends z.ZodType = z.ZodType> {

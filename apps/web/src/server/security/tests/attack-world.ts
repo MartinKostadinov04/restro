@@ -135,6 +135,18 @@ export function idsOf(org: SeededOrg): string[] {
   return ids
 }
 
+const selectors = new Set<string>()
+/**
+ * The first three characters of a code, never the same twice: an organisation's live codes may not
+ * share them, and two drawn at random are the same once in 32,768 times.
+ */
+function newSelector(): string {
+  const selector = deviceCodeSelector(generateDeviceCode())
+  if (selectors.has(selector)) return newSelector()
+  selectors.add(selector)
+  return selector
+}
+
 /** A random 64-character hash, as the hash columns want. */
 function hex64(): string {
   return `${randomUUID()}${randomUUID()}`.replaceAll('-', '')
@@ -186,7 +198,7 @@ async function seedOwnPhone(
       at.staff,
       at.venueId,
       'operator:attack-seed',
-      deviceCodeSelector(generateDeviceCode()),
+      newSelector(),
       hex64(),
       ...SEED,
     ],

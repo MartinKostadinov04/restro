@@ -13,7 +13,7 @@
 
 import { createHash } from 'node:crypto'
 
-import { authPasskey, authUser, personPhoneCodes, personPhones } from '@restro/db'
+import { authPasskey, authUser, personPhoneCodes, personPhones, staffMembers } from '@restro/db'
 import { and, asc, eq, gt, inArray, isNull, like, or, type SQL, sql } from 'drizzle-orm'
 import { PHONE_ACCOUNT_EMAIL_DOMAIN } from '../phone-account'
 import type { ServiceTx } from './definition'
@@ -22,6 +22,7 @@ import { endPhonesOf } from './leaving'
 import type { LogEntryInput } from './log'
 import type { OrganizationTx } from './organization/definition'
 import { holdsMore } from './pin-marks'
+import { accepted, refused, type ServiceResult } from './results'
 import { roleLogsOf } from './role-use'
 import { type HeldAssignment, rolesHeldBy } from './roles-held'
 
@@ -40,6 +41,10 @@ export interface OwnPhone {
   readonly givenFrom: string | null
   readonly device: string | null
 }
+
+/** What may happen to a passkey of somebody's own account, as its Log entry says it. */
+export const PASSKEY_STEPS = ['passkey_added', 'passkey_removed'] as const
+type PasskeyStep = (typeof PASSKEY_STEPS)[number]
 
 /** Somebody of Restro's team gave it: `operator:` and their account. */
 const BY_RESTRO = 'operator:'
@@ -80,15 +85,39 @@ type Ending = Pick<ServiceTx, 'tx' | 'tenantId' | 'provenance'>
 /** Writes a Log entry about somebody. */
 type LogOf = (staffMemberId: string, entry: LogEntryInput) => Promise<unknown>
 
+/** Whose a phone or its code is, who answers for it, and the passkey the code was made with. */
+type Given = Pick<OwnPhone, 'staffMemberId' | 'givenBy' | 'givenFrom'>
+
+/**
+ * What a Log entry keeps of whose a phone or its code is and who gave it. `ownPhone` where the person
+ * made the code on a phone of their own: whoever gave them that one answers for this one too, and
+ * gave no code for it.
+ */
+export async function givenInLog(
+  tx: ReadOnly,
+  { staffMemberId, givenBy, givenFrom }: Given,
+): Promise<{ staffMemberId: string; givenBy: string; ownPhone?: true }> {
+  const given = { staffMemberId, givenBy: giverInLog(givenBy) }
+  if (givenFrom === null) return given
+  const own = await tx
+    .select({ id: personPhones.id })
+    .from(personPhones)
+    .where(
+      and(eq(personPhones.passkeyId, givenFrom), eq(personPhones.staffMemberId, staffMemberId)),
+    )
+  return own.length === 0 ? given : { ...given, ownPhone: true }
+}
+
 /** A Log entry about a code: whose, and who gave it. Never the code. */
-export const codeEntry = (
-  { staffMemberId, givenBy }: { readonly staffMemberId: string; readonly givenBy: string },
+export const codeEntry = async (
+  tx: ReadOnly,
+  code: Given,
   toState: 'phone_code_issued' | 'phone_code_cancelled' | 'phone_code_locked',
   more: Readonly<Record<string, boolean>> = {},
-): LogEntryInput => ({
+): Promise<LogEntryInput> => ({
   kind: 'staff.changed',
   toState,
-  details: { staffMemberId, givenBy: giverInLog(givenBy), ...more },
+  details: { ...(await givenInLog(tx, code)), ...more },
 })
 
 /** Takes back every code still waiting for one of these people, or made with one of these passkeys. */
@@ -115,9 +144,10 @@ async function cancelWaitingCodes(
     .returning({
       staffMemberId: personPhoneCodes.staffMemberId,
       givenBy: personPhoneCodes.givenBy,
+      givenFrom: personPhoneCodes.givenFrom,
     })
   for (const code of cancelled) {
-    await log(code.staffMemberId, codeEntry(code, 'phone_code_cancelled'))
+    await log(code.staffMemberId, await codeEntry(tx, code, 'phone_code_cancelled'))
   }
 }
 
@@ -178,10 +208,9 @@ async function endThem(
       toState: 'own_phone_ended',
       reason,
       details: {
-        staffMemberId: phone.staffMemberId,
+        ...(await givenInLog(tx, phone)),
         phoneId: phone.id,
         device: phone.device,
-        givenBy: giverInLog(phone.givenBy),
       },
     })
   }
@@ -266,12 +295,80 @@ export async function endOutgrownPhones(
   const outgrown = phones.filter(({ staffMemberId, givenBy }) =>
     outgrew(tenantId, of(givenBy), of(staffMemberId)),
   )
-  return endThem(at, outgrown, 'giver_holds_less', async (staffMemberId, entry) => {
+  return endThem(at, outgrown, 'giver_holds_less', whereTheyWork(at, of))
+}
+
+/** Logs an entry about somebody for the organisation and at every venue they work at. */
+const whereTheyWork =
+  (
+    at: Pick<OrganizationTx, 'venues' | 'log' | 'logAt'>,
+    of: (staffMemberId: string) => readonly HeldAssignment[],
+  ): LogOf =>
+  async (staffMemberId, entry) => {
     await at.log(entry)
     for (const venue of at.venues) {
       if (worksAt(of(staffMemberId), venue.id)) await at.logAt(venue, entry)
     }
+  }
+
+/**
+ * `phone.end_mine`: somebody ends one of their own phones, with what they added from it. Whose phone
+ * it is, is the whole question: one of anybody else's is missing, as one that ended already is.
+ */
+export async function removeMyPhone(
+  otx: OrganizationTx,
+  command: { readonly passkeyId: string },
+): Promise<ServiceResult> {
+  const { tx, tenantId, actor } = otx
+  if (actor.kind !== 'user') return refused(null, 'own_session_required')
+  const phones = await livePhones(
+    tx,
+    tenantId,
+    and(eq(personPhones.passkeyId, command.passkeyId), eq(authPasskey.userId, actor.userId)),
+  )
+  if (phones.length === 0) return refused(null, 'phone_missing')
+  const held = await rolesHeldBy(
+    tx,
+    phones.map(({ staffMemberId }) => staffMemberId),
+  )
+  const ended = await endThem(
+    otx,
+    phones,
+    'removed',
+    whereTheyWork(otx, (staffMemberId) => held.get(staffMemberId) ?? []),
+  )
+  return accepted(null, { details: { ended: ended.length } })
+}
+
+/**
+ * `passkey.log_mine`: the Log's line about a passkey somebody added to the account they sign in to with
+ * an email, or removed from it. The passkey itself belongs to no organisation, so the web app writes
+ * it and sends this for each one the person is in; nothing is written where they don't work any more.
+ */
+export async function logMyPasskey(
+  otx: OrganizationTx,
+  { step, device }: { readonly step: PasskeyStep; readonly device: string | null },
+): Promise<ServiceResult> {
+  const { tx, tenantId, actor } = otx
+  if (actor.kind !== 'user') return refused(null, 'own_session_required')
+  const [person] = await tx
+    .select({ id: staffMembers.id })
+    .from(staffMembers)
+    .where(
+      and(
+        eq(staffMembers.tenantId, tenantId),
+        eq(staffMembers.userId, actor.userId),
+        isNull(staffMembers.archivedAt),
+      ),
+    )
+  if (person === undefined) return accepted(null)
+  const held = await rolesHeldBy(tx, [person.id])
+  await whereTheyWork(otx, (id) => held.get(id) ?? [])(person.id, {
+    kind: 'staff.changed',
+    toState: step,
+    details: { staffMemberId: person.id, device },
   })
+  return accepted(null)
 }
 
 /** The same, from a venue's command. */

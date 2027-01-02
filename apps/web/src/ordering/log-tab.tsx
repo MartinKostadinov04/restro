@@ -270,7 +270,8 @@ function Content({
     }
     /** A line as a row: a button where it opens a sheet, plain text where it does not. */
     const rowOf = (line: LogLineView, words: string, more: ReactNode, indent = 'p-3') => {
-      const opens = line.sentOrderId ?? line.paymentId
+      // A payment's sheet asks its own permission; a sent order's opens to whoever reads the Log.
+      const opens = line.sentOrderId ?? (frame.can.openPayment ? line.paymentId : null)
       const ended = endedText(line, say)
       const content = (
         <>

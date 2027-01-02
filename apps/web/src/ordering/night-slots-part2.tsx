@@ -38,8 +38,9 @@ export async function nightSlots(
     (payments.cardRefunds?.length ?? 0) +
     (payments.paying === null ? 0 : 1)
 
-  const sections: NightSectionSlot[] = [
-    {
+  const sections: NightSectionSlot[] = []
+  if (payments.unlisted !== true) {
+    sections.push({
       id: 'payments',
       label: t('nt_pay'),
       node: (
@@ -47,8 +48,8 @@ export async function nightSlots(
           <NightPaymentsList initial={payments} frame={frame} />
         </Section>
       ),
-    },
-  ]
+    })
+  }
   const money = payments.money
   if (payments.counts.all > 0 && money !== null) {
     const add = (

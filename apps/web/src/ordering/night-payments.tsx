@@ -209,7 +209,8 @@ function PaymentLine({
   row: PaymentRowView
   /** The till's name, as every sentence names it. */
   source: string
-  onOpen: (id: string) => void
+  /** Left out for somebody who may not open a payment: the line is then plain text. */
+  onOpen?: ((id: string) => void) | undefined
 }) {
   const t = useTranslations('tonight')
   const say = (key: string, values?: Record<string, string | number>) => t(key, values)
@@ -246,14 +247,20 @@ function PaymentLine({
       money(part.amountMinor, row.currency),
     ),
   )
+  const Line = onOpen === undefined ? 'div' : 'button'
+  const box = 'flex min-h-14 w-full flex-col items-start gap-0.5 p-3 text-left text-sm'
   return (
     <li>
-      <button
-        type="button"
-        className="flex min-h-14 w-full flex-col items-start gap-0.5 p-3 text-left text-sm hover:bg-muted/50"
+      <Line
         data-testid="night-pay-row"
         data-state={row.state}
-        onClick={() => onOpen(row.id)}
+        {...(onOpen === undefined
+          ? { className: box }
+          : {
+              type: 'button' as const,
+              onClick: () => onOpen(row.id),
+              className: `${box} hover:bg-muted/50`,
+            })}
       >
         <span className="[overflow-wrap:anywhere]">{head}</span>
         {parts.length === 0 ? null : (
@@ -272,7 +279,7 @@ function PaymentLine({
         <span className="text-muted-foreground [overflow-wrap:anywhere]">
           {tip === null ? meta : `${meta} · ${tip}`}
         </span>
-      </button>
+      </Line>
     </li>
   )
 }
@@ -345,7 +352,12 @@ export function NightPaymentsList({ initial, frame }: { initial: PaymentsView; f
       {rows.length === 0 ? null : (
         <ul className="divide-y rounded-lg border" data-testid="night-pay-list">
           {rows.map((row) => (
-            <PaymentLine key={row.id} row={row} source={frame.source} onOpen={setOpen} />
+            <PaymentLine
+              key={row.id}
+              row={row}
+              source={frame.source}
+              onOpen={frame.can.openPayment ? setOpen : undefined}
+            />
           ))}
         </ul>
       )}
@@ -519,8 +531,8 @@ export function NightRefunds({
                 className="min-h-11 w-full text-left [overflow-wrap:anywhere]"
                 data-testid="night-refund"
                 // A booking's prepayment and a song payment have no payment sheet (no table): the
-                // row only reads.
-                disabled={refund.booking != null || refund.song != null}
+                // row only reads, as it does for somebody who may not open a payment (#1281).
+                disabled={!frame.can.openPayment || refund.booking != null || refund.song != null}
                 onClick={() => setOpen(refund.paymentId)}
               >
                 {joinedMeta(t.raw('nt_rf_row'), {
@@ -584,7 +596,7 @@ export function NightDisputes({
               type="button"
               className="min-h-11 w-full space-y-0.5 text-left"
               data-testid="night-dispute"
-              disabled={dispute.booking != null || dispute.song != null}
+              disabled={!frame.can.openPayment || dispute.booking != null || dispute.song != null}
               onClick={() => setOpen(dispute.paymentId)}
             >
               <span className="block font-medium">{t('d_t')}</span>

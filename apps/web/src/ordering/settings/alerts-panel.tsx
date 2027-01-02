@@ -118,13 +118,18 @@ export function AlertsPanel({ view, mark }: { view: AlertsView; mark: string | n
               <li key={person.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 p-3">
                 <div className="min-w-0 flex-1 basis-48">
                   <p className="break-words font-medium">{person.name}</p>
-                  <p className="text-xs text-muted-foreground">
+                  <p
+                    id={`alerts-person-${person.id}-description`}
+                    className="text-xs text-muted-foreground"
+                  >
                     {person.devices > 0
                       ? t('al_devices', { n: person.devices })
                       : t('al_no_device')}
                   </p>
                 </div>
                 <Switch
+                  id={`alerts-person-${person.id}`}
+                  aria-describedby={`alerts-person-${person.id}-description`}
                   checked={person.ticked}
                   disabled={pending || !view.canRecipients}
                   aria-label={person.name}

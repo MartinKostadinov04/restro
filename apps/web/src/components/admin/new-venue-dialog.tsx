@@ -550,7 +550,7 @@ function HandStep({
           autoCorrect="off"
           spellCheck={false}
           aria-invalid={slugError !== null || undefined}
-          aria-describedby={`${formId}-slug-help`}
+          aria-describedby={`${formId}-slug-help ${formId}-slug-address`}
           data-testid="new-venue-slug"
         />
         {slugError ? (
@@ -565,7 +565,10 @@ function HandStep({
         >
           {t('slugHelp')}
         </p>
-        <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+        <p
+          id={`${formId}-slug-address`}
+          className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
+        >
           {t('address')}
           <code
             className="break-all rounded-md bg-muted px-2 py-1 font-mono text-foreground ring-1 ring-border"
@@ -576,7 +579,11 @@ function HandStep({
         </p>
       </div>
 
-      <fieldset className="grid gap-3">
+      <fieldset
+        id={`${formId}-languages`}
+        aria-describedby={`${formId}-languages-description`}
+        className="grid gap-3"
+      >
         <legend className="mb-1 text-sm font-medium">{t('languages')}</legend>
         <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
           {LOCALES.map((locale) => {
@@ -598,7 +605,9 @@ function HandStep({
             )
           })}
         </div>
-        <p className="text-xs text-muted-foreground">{t('languagesHelp')}</p>
+        <p id={`${formId}-languages-description`} className="text-xs text-muted-foreground">
+          {t('languagesHelp')}
+        </p>
       </fieldset>
 
       <div className="grid gap-1.5">
@@ -608,6 +617,7 @@ function HandStep({
             id={`${formId}-default`}
             className="w-full"
             data-testid="new-venue-default-language"
+            aria-describedby={`${formId}-default-description`}
           >
             <SelectValue />
           </SelectTrigger>
@@ -619,7 +629,9 @@ function HandStep({
             ))}
           </SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground">{t('defaultLanguageHelp')}</p>
+        <p id={`${formId}-default-description`} className="text-xs text-muted-foreground">
+          {t('defaultLanguageHelp')}
+        </p>
       </div>
 
       <p className="text-sm text-muted-foreground" data-testid="new-venue-defaults">

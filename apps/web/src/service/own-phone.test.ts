@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { alertsHere } from '@/service/push-device'
 
-import { setUpPhone, signInByPasskey } from './own-phone'
+import { addPasskey, myPasskeys, removePasskey, setUpPhone, signInByPasskey } from './own-phone'
 
 vi.mock('@simplewebauthn/browser', async (original) => ({
   ...(await original<typeof import('@simplewebauthn/browser')>()),
@@ -115,5 +115,47 @@ describe('signInByPasskey', () => {
     fetched.mockResolvedValueOnce(json({ ok: true, options: {} }))
     vi.mocked(startAuthentication).mockRejectedValue(named('NotAllowedError'))
     expect(await signInByPasskey('sign_in')).toEqual({ ok: false, error: 'cancelled' })
+  })
+})
+
+describe('somebody’s own passkeys', () => {
+  it('makes one with what the server asks, and sends it', async () => {
+    const options = { challenge: 'abc' }
+    fetched
+      .mockResolvedValueOnce(json({ ok: true, options }))
+      .mockResolvedValueOnce(json({ ok: true }))
+    expect(await addPasskey()).toEqual({ ok: true })
+    expect(startRegistration).toHaveBeenCalledWith({ optionsJSON: options })
+    expect(sent()).toEqual([
+      ['/api/auth/passkey/new', {}],
+      ['/api/auth/passkey/add', { passkey: { id: 'made' } }],
+    ])
+  })
+
+  it('never asks the device when the sign-in is too old, and sends nothing it did not make', async () => {
+    fetched.mockResolvedValueOnce(json({ ok: false, error: 'sign_in_again' }))
+    expect(await addPasskey()).toEqual({ ok: false, error: 'sign_in_again' })
+    expect(startRegistration).not.toHaveBeenCalled()
+    fetched.mockResolvedValueOnce(json({ ok: true, options: {} }))
+    vi.mocked(startRegistration).mockRejectedValue(named('NotAllowedError'))
+    expect(await addPasskey()).toEqual({ ok: false, error: 'cancelled' })
+    expect(fetched).toHaveBeenCalledTimes(2)
+  })
+
+  it('ends one with this browser’s alerts, for when its sign-in goes too', async () => {
+    vi.mocked(alertsHere).mockResolvedValueOnce('https://push.example.test/here')
+    fetched.mockResolvedValueOnce(json({ ok: true, signedOut: true }))
+    expect(await removePasskey('key-1')).toEqual({ ok: true, signedOut: true })
+    expect(sent()).toEqual([
+      ['/api/auth/passkey/remove', { id: 'key-1', alerts: 'https://push.example.test/here' }],
+    ])
+  })
+
+  it('says it failed when the connection is down', async () => {
+    fetched.mockRejectedValue(new TypeError('offline'))
+    const failed = { ok: false, error: 'failed' }
+    expect(await myPasskeys()).toEqual(failed)
+    expect(await addPasskey()).toEqual(failed)
+    expect(await removePasskey('key-1')).toEqual(failed)
   })
 })

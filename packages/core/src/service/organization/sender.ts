@@ -3,8 +3,8 @@
 
 import type { OrgKey } from '../../access'
 import { standingIn, type WhyNot } from '../access'
-import type { ServiceActor } from '../context'
-import type { ReadOnly } from '../grants'
+import { isFreshSignIn, type ServiceActor } from '../context'
+import { type ReadOnly, sharedDeviceVenueOf } from '../grants'
 import type { RefusalCode } from '../results'
 
 const REFUSED_AS: Record<WhyNot, RefusalCode> = {
@@ -17,15 +17,17 @@ const REFUSED_AS: Record<WhyNot, RefusalCode> = {
   not_allowed: 'permission_denied',
 }
 
+interface Sender {
+  readonly tenantId: string
+  readonly actor: ServiceActor
+  readonly signedInAt?: Date | undefined
+  readonly now: Date
+}
+
 /** Null when the person holds the permission for the whole organisation now, or why not. */
 export async function refusalOf(
   tx: ReadOnly,
-  sender: {
-    readonly tenantId: string
-    readonly actor: ServiceActor
-    readonly signedInAt?: Date | undefined
-    readonly now: Date
-  },
+  sender: Sender,
   permission: OrgKey,
 ): Promise<RefusalCode | null> {
   const { tenantId, actor, signedInAt, now } = sender
@@ -34,4 +36,19 @@ export async function refusalOf(
   // No role of theirs has it: said before "sign in again", which would not help them.
   const [reason] = reasons.includes('not_allowed') ? (['not_allowed'] as const) : reasons
   return reason === undefined ? null : REFUSED_AS[reason]
+}
+
+/**
+ * Null when somebody may change something of their own: signed in themselves, lately, and not on a
+ * shared device, where the sign-in is everybody's.
+ */
+export async function ownRefusalOf(
+  tx: ReadOnly,
+  { tenantId, actor, signedInAt, now }: Sender,
+): Promise<RefusalCode | null> {
+  if (actor.kind !== 'user') return 'own_sign_in_required'
+  if ((await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)) !== null) {
+    return 'own_sign_in_required'
+  }
+  return signedInAt !== undefined && isFreshSignIn(signedInAt, now) ? null : 'sign_in_again'
 }

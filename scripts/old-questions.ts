@@ -41,7 +41,8 @@ const BY_ROLE_KIND: readonly RegExp[] = [
   ),
   rule(String.raw`\b(?:kind|role)\s*(?:=|<>|!=|(?:not\s+)?in\s*\()\s*${PRIV}`),
   // What a default role ships with, read in place of what the stored role holds.
-  /\bshippedRole\([^)]*\)\??\.permissions\b/g,
+  /\bshippedRole\((?:[^()]|\([^()]*\))*\)\??\.permissions\b/g,
+  /\{[^{}]*\bpermissions\b[^{}]*\}\s*=\s*shippedRole\(/g,
 ]
 
 /** The guesses that read a whole role from one thing it holds or lacks. */

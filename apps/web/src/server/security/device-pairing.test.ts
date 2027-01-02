@@ -7,7 +7,7 @@
 // account is in no list of people; nothing logged holds the code or the key. A pairing refused for
 // a reason known before it starts makes no account at all (#873); one refused in the moment
 // between the code's check and the pairing leaves an inert account, the limitation #935 tracks.
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -79,7 +79,12 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
   }
 
   /** The raw answer of a pairing request, with headers of the test's choosing on top. */
-  const pairRequest = (code: string, from: string, over: Record<string, string> = {}) =>
+  const pairRequest = (
+    code: string,
+    from: string,
+    over: Record<string, string> = {},
+    said: { readonly alerts?: string } = {},
+  ) =>
     auth.handler(
       new Request('http://localhost:3000/api/auth/device/pair', {
         method: 'POST',
@@ -90,7 +95,7 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
           'x-forwarded-for': from,
           ...over,
         },
-        body: JSON.stringify({ code }),
+        body: JSON.stringify({ code, ...said }),
       }),
     )
 
@@ -220,6 +225,44 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     await owner.query('delete from restro.auth_user where id = any($1)', [devices])
     await owner.end()
   }, 120_000)
+
+  it('ends the alerts here of whoever was signed in until the tablet was paired, and only then', async () => {
+    const alerts = `https://fcm.googleapis.com/fcm/send/${crypto.randomUUID()}`
+    await owner.query(
+      `insert into restro.push_subscriptions
+         (tenant_id, user_id, endpoint_hash, endpoint, p256dh, auth, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6, 'restro', 'system', 'test-seed')`,
+      [
+        a.tenantId,
+        a.adminId,
+        createHash('sha256').update(alerts).digest('hex'),
+        alerts,
+        `B${'p'.repeat(86)}`,
+        'a'.repeat(22),
+      ],
+    )
+    const live = async () =>
+      (
+        await owner.query(
+          'select 1 from restro.push_subscriptions where endpoint = $1 and revoked_at is null',
+          [alerts],
+        )
+      ).rowCount
+    const { internalAdapter, secret } = await auth.$context
+    const { token } = await internalAdapter.createSession(a.adminId)
+    const signature = createHmac('sha256', secret).update(token).digest('base64')
+    const cookie = `restro.session_token=${encodeURIComponent(`${token}.${signature}`)}`
+    const { code } = await addAt(a, 'Door tablet')
+    const wrong = code.endsWith('0') ? `${code.slice(0, -1)}1` : `${code.slice(0, -1)}0`
+    for (const [typed, ok, left] of [
+      [wrong, false, 1],
+      [code, true, 0],
+    ] as const) {
+      const response = await pairRequest(typed, network(), { cookie }, { alerts })
+      expect(await response.json()).toMatchObject({ ok })
+      expect(await live(), typed).toBe(left)
+    }
+  })
 
   it('pairs once: its own account and session, kept by a key only its hash of is stored', async () => {
     const added = await addAt(a, 'Bar tablet')

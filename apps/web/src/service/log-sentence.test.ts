@@ -13,6 +13,7 @@ import {
   logSentence,
   type Say,
   SENTENCES,
+  SET_UP_SENTENCES,
   type SentenceContext,
   SONG_GREETING_STATUS_SENTENCES,
   SONG_STATUS_SENTENCES,
@@ -23,6 +24,10 @@ const messages = {
   bg: bg.tonight as unknown as Record<string, string>,
   en: en.tonight as unknown as Record<string, string>,
 }
+
+type SetUpStep = keyof typeof SET_UP_SENTENCES
+const SET_UP_STEPS = Object.keys(SET_UP_SENTENCES) as SetUpStep[]
+const BORIS: LogLineView['by'] = { who: { kind: 'person', name: 'Boris' }, telegram: false }
 
 /** Fills `{name}` and the one plural of `so_items`; enough for the sentences. */
 function fill(template: string, values: Record<string, string | number> = {}): string {
@@ -217,6 +222,15 @@ describe("the Log's sentences", () => {
         line(kind, { soldOut: { names: ['Mojito'], unnamed: 0, studio: false } }),
         line(kind, { soldOut: { names: ['A', 'B', 'C', 'D'], unnamed: 1, studio: true } }),
         line(kind, { soldOut: { names: [], unnamed: 3, studio: false } }),
+        ...SET_UP_STEPS.flatMap((step) =>
+          [null, 'person_left', 'account_unlinked', 'giver_holds_less'].flatMap((why) =>
+            [false, true].map((ownPhone) =>
+              line(kind, {
+                setUp: { step, why, device: null, giver: BORIS, ownPhone, replaced: true },
+              }),
+            ),
+          ),
+        ),
       ]) {
         logSentence(variant, context('en', used))
         logSentence(variant, context('bg', used))
@@ -506,6 +520,120 @@ describe("the Log's sentences", () => {
       'A guard stopped an order over the limit',
     )
     expect(logSentence(line('staff.changed', { subject: null }), en)).toBe('Staff changed: someone')
+  })
+
+  it('says what was done with a phone, a tablet and their codes, and who gave them (#1280)', () => {
+    const say = (
+      locale: 'en' | 'bg',
+      step: SetUpStep,
+      more: Partial<NonNullable<LogLineView['setUp']>> = {},
+    ) => {
+      const phone = /phone/.test(step)
+      const person = phone || /passkey/.test(step)
+      const setUp = {
+        step,
+        device: step.startsWith('own_phone') ? 'iPhone' : null,
+        giver: phone ? BORIS : null,
+        ownPhone: false,
+        why: null,
+        replaced: false,
+        ...more,
+      }
+      const subject = person ? 'Ana' : 'Bar tablet'
+      const kind = person ? 'staff.changed' : 'device.changed'
+      return logSentence(line(kind, { subject, setUp }), context(locale, new Set()))
+    }
+    const both = (...args: [SetUpStep, Parameters<typeof say>[2]?]) => [
+      say('en', ...args),
+      say('bg', ...args),
+    ]
+    expect(both('phone_code_issued')).toEqual([
+      'Phone code made: Ana',
+      'Направен код за телефон: Ana',
+    ])
+    expect(both('phone_code_issued', { replaced: true })).toEqual([
+      'Phone code made: Ana · the earlier code no longer works',
+      'Направен код за телефон: Ana · предишният код вече не важи',
+    ])
+    expect(both('phone_code_cancelled')).toEqual([
+      'Phone code cancelled: Ana · code from Boris',
+      'Отменен код за телефон: Ana · код от Boris',
+    ])
+    expect(both('phone_code_locked')).toEqual([
+      'Phone code stopped after too many wrong tries: Ana · code from Boris',
+      'Спрян код за телефон след твърде много грешни опити: Ana · код от Boris',
+    ])
+    const team = { who: { kind: 'restro_team' }, telegram: false } as const
+    expect(both('own_phone_added', { giver: team })).toEqual([
+      "Phone added: Ana (iPhone) · code from Restro's team",
+      'Добавен телефон: Ana (iPhone) · код от Екип Restro',
+    ])
+    expect(both('own_phone_ended', { why: 'removed' })).toEqual([
+      'Phone removed: Ana (iPhone) · code from Boris',
+      'Премахнат телефон: Ana (iPhone) · код от Boris',
+    ])
+    expect(both('own_phone_ended', { why: 'person_left' })).toEqual([
+      'Phone removed: Ana (iPhone) · no longer on the staff',
+      'Премахнат телефон: Ana (iPhone) · вече не е в персонала',
+    ])
+    expect(both('own_phone_ended', { why: 'account_unlinked' })).toEqual([
+      'Phone removed: Ana (iPhone) · their account was unlinked',
+      'Премахнат телефон: Ana (iPhone) · акаунтът вече не е свързан',
+    ])
+    expect(both('own_phone_ended', { why: 'giver_holds_less' })).toEqual([
+      'Phone removed: Ana (iPhone) · Boris no longer has every permission they have',
+      'Премахнат телефон: Ana (iPhone) · Boris вече няма всичките им права',
+    ])
+    // Made on a phone of their own: nobody gave it, though somebody answers for it.
+    for (const [step, more, en, bg] of [
+      ['phone_code_cancelled', {}, 'Phone code cancelled: Ana', 'Отменен код за телефон: Ana'],
+      [
+        'phone_code_locked',
+        {},
+        'Phone code stopped after too many wrong tries: Ana',
+        'Спрян код за телефон след твърде много грешни опити: Ana',
+      ],
+      ['own_phone_added', {}, 'Phone added: Ana (iPhone)', 'Добавен телефон: Ana (iPhone)'],
+      [
+        'own_phone_ended',
+        { why: 'removed' },
+        'Phone removed: Ana (iPhone)',
+        'Премахнат телефон: Ana (iPhone)',
+      ],
+    ] as const) {
+      expect(both(step, { ...more, ownPhone: true })).toEqual([
+        `${en} · code from their own phone`,
+        `${bg} · код от собствения им телефон`,
+      ])
+    }
+    expect(both('own_phone_ended', { why: 'giver_holds_less', ownPhone: true })).toEqual(
+      both('own_phone_ended', { why: 'giver_holds_less' }),
+    )
+    expect(both('passkey_added', { device: 'iPhone' })).toEqual([
+      'Passkey added: Ana (iPhone)',
+      'Добавен ключ за достъп: Ana (iPhone)',
+    ])
+    expect(both('passkey_removed')).toEqual([
+      'Passkey removed: Ana',
+      'Премахнат ключ за достъп: Ana',
+    ])
+    // Nobody to name any more: nothing is said of them.
+    expect(both('own_phone_ended', { why: 'giver_holds_less', giver: null, device: null })).toEqual(
+      ['Phone removed: Ana', 'Премахнат телефон: Ana'],
+    )
+    expect(both('code_issued')).toEqual([
+      'Tablet code made: Bar tablet',
+      'Направен код за таблет: Bar tablet',
+    ])
+    expect(both('code_cancelled')).toEqual([
+      'Tablet code cancelled: Bar tablet',
+      'Отменен код за таблет: Bar tablet',
+    ])
+    expect(both('code_locked')).toEqual([
+      'Tablet code stopped after too many wrong tries: Bar tablet',
+      'Спрян код за таблет след твърде много грешни опити: Bar tablet',
+    ])
+    expect(both('paired')).toEqual(['Tablet added: Bar tablet', 'Добавен таблет: Bar tablet'])
   })
 
   // A price taken away is not a price changed (#991, D196): it gets its own line, as every other

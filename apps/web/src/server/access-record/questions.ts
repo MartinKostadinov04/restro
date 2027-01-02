@@ -236,6 +236,12 @@ const PHONE_BODIES: Readonly<Record<string, object>> = {
       response: { clientDataJSON: 'AA', authenticatorData: 'AA', signature: 'AA' },
     },
   },
+  '/passkey/mine': {},
+  '/passkey/new': {},
+  '/passkey/add': {
+    passkey: { ...PASSKEY, response: { clientDataJSON: 'AA', attestationObject: 'AA' } },
+  },
+  '/passkey/remove': { id: 'nobody-s' },
   '/alerts/mine': { alerts: 'https://push.example.test/nobody' },
 }
 

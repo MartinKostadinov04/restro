@@ -87,14 +87,21 @@ export function PinFallList({ view, runner }: { view: StaffView; runner: Runner 
               <span className="min-w-0">
                 <span className="block break-words">{t(`sf_pin_a_${row.action}`)}</span>
                 {here === row.fall ? null : (
-                  <span className="block text-xs text-muted-foreground">
+                  <span
+                    id={`pin-fall-${row.action}-description`}
+                    className="block text-xs text-muted-foreground"
+                  >
                     {t(row.fall === 'tap' ? 'sf_pin_default_tap' : 'sf_pin_default_pin')}
                   </span>
                 )}
               </span>
               <span
                 role="radiogroup"
+                id={`pin-fall-${row.action}`}
                 aria-label={t(`sf_pin_a_${row.action}`)}
+                aria-describedby={
+                  here === row.fall ? undefined : `pin-fall-${row.action}-description`
+                }
                 className="inline-flex shrink-0 gap-0.5 rounded-md border p-0.5"
               >
                 {FALLS.map((option) => {

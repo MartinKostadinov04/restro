@@ -12,6 +12,7 @@ import { ADMIN_EMAIL, expectHydrated, PASSKEY_ORIGIN, VENUE_NAME } from './suppo
 //   The code works once; a phone whose lock isn't used gets nothing, and the code stays good
 //   The owner removes the phone: it is out at its next page and can't sign in again
 //   Alerts stay with their person: whoever takes the phone over, or signs in on it next, gets none
+//   Somebody with an email adds a passkey from their name menu, signs in with it, and removes it
 //   Where a phone can't be set up, the page names the shared tablet
 //
 // A passkey belongs to a name, never to an IP address, so these pages are served on `localhost`
@@ -223,6 +224,52 @@ test('alerts stay with their person, whoever has the phone next', async ({ brows
   expect(await held()).toBe('0')
   expect(await live()).toEqual([])
   await taken.close()
+})
+
+test('somebody with an email adds their own, signs in with it, and removes it', async ({
+  browser,
+}) => {
+  const mine = await phone(browser)
+  const { page } = mine
+  const open = async () => {
+    await page.getByRole('button', { name: 'Отвори менюто' }).click()
+    await page.getByTestId('user-menu').click()
+    await page.getByTestId('passkeys').click()
+  }
+  const passkeys = page.getByTestId('passkeys-dialog')
+  await signInAs(page, ADMIN_EMAIL, { lands: /\/venues$/, fresh: true })
+  await open()
+  await expect(passkeys).toContainText('Още няма ключове за достъп.')
+
+  // The lock isn't used: none is made.
+  await mine.lockIsUsed(false)
+  await passkeys.getByRole('button', { name: 'Добави ключ за достъп' }).click()
+  await expect(page.getByText('Нищо не е настроено. Опитайте отново.')).toBeVisible()
+  await expect(passkeys.getByRole('listitem')).toHaveCount(0)
+  await mine.lockIsUsed(true)
+  await passkeys.getByRole('button', { name: 'Добави ключ за достъп' }).click()
+  await expect(page.getByText('Ключът за достъп е добавен.')).toBeVisible()
+  await expect(passkeys.getByRole('listitem')).toHaveCount(1)
+  await noSidewaysScroll(page)
+
+  // A second one is not made where there is one.
+  await passkeys.getByRole('button', { name: 'Добави ключ за достъп' }).click()
+  await expect(page.getByText('На това устройство вече има ваш ключ за достъп.')).toBeVisible()
+
+  await page.context().clearCookies()
+  await page.goto('/login')
+  await page.getByRole('button', { name: 'Влез без парола' }).click()
+  await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 })
+
+  // Removing the one this sign-in was made with ends the sign-in.
+  await page.goto('/venues')
+  await open()
+  await passkeys.getByRole('button', { name: /^Премахни: / }).click()
+  await page.getByRole('button', { name: 'Премахни ключа' }).click()
+  await expect(page).toHaveURL(/\/login/, { timeout: 30_000 })
+  await page.getByRole('button', { name: 'Влез без парола' }).click()
+  await expect(page.getByTestId('login-error')).toBeVisible()
+  await mine.close()
 })
 
 test('names the shared tablet where a phone can’t be set up', async ({ page }) => {

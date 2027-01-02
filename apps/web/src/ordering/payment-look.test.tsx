@@ -257,7 +257,14 @@ describe('End of night', () => {
     renderWithIntl(
       <NightRefunds
         refunds={[refund('rf_1', true), refund('rf_2', false)]}
-        frame={{ venueId: VENUE, currency: 'EUR', source: 'Till' } as unknown as Frame}
+        frame={
+          {
+            venueId: VENUE,
+            currency: 'EUR',
+            source: 'Till',
+            can: canOf(['payments.see']),
+          } as unknown as Frame
+        }
         provider="Stripe"
       />,
     )

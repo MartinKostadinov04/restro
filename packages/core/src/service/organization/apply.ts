@@ -22,7 +22,7 @@ import type {
   OrganizationSender,
   OrganizationTx,
 } from './definition'
-import { refusalOf } from './sender'
+import { ownRefusalOf, refusalOf } from './sender'
 
 /** A lock held too long, a statement cut off, and two writers that waited for each other. */
 const BUSY_CODES = new Set(['55P03', '57014', '40P01'])
@@ -65,6 +65,7 @@ export async function applyOrganization(
         tenantId,
         now,
         provenance,
+        actor: context.actor,
         venues: live,
         log: async (entry) => {
           await appendOrganizationLogEntry(tx, { tenantId, provenance, via }, entry)
@@ -112,5 +113,7 @@ async function senderRefusal(
   now: Date,
 ): Promise<RefusalCode | null> {
   if (sender.origin === 'worker' || context.origin === 'worker') return null
-  return refusalOf(tx, { ...context, now }, sender.permission)
+  return 'own' in sender
+    ? ownRefusalOf(tx, { ...context, now })
+    : refusalOf(tx, { ...context, now }, sender.permission)
 }

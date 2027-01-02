@@ -331,6 +331,24 @@ describe.skipIf(!hasDatabase)('a venue’s Settings, for one "see" permission at
     await modules(true)
   })
 
+  // With Ordering off the hours follow the module that is on, to Reservations’ Settings.
+  it('opens Hours to venue.hours where the venue takes bookings only', async () => {
+    const ordering = (on: boolean) =>
+      owner.query(
+        `update restro.venues set settings = jsonb_set(settings, '{modules,ordering}', $2)
+          where id = $1`,
+        [org.venues[0].id, JSON.stringify(on)],
+      )
+    await ordering(false)
+    await signedInWith(['venue.see', 'venue.hours'])
+    const page = await open(ReservationsSettingsPage)
+    if (typeof page === 'string') throw new Error(page)
+    const { settings } = (page.drawn as Element).props as { settings: { section: string } }
+    expect(settings.section).toBe('hours')
+    expect(await draw(page.drawn)).toEqual([])
+    await ordering(true)
+  })
+
   // Last: it links a till to the venue.
   it('opens the menu source, and nothing else of General, to venue_pos.see', async () => {
     const { rows } = await owner.query<{ id: string }>(

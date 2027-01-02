@@ -7,6 +7,10 @@
 //   POST /passkey/options  what the phone needs to use a passkey it has: to sign in, or for somebody
 //                          signed in already to show it is still them
 //   POST /passkey/verify   what the phone answered: a new sign-in
+//   POST /passkey/mine     somebody's own passkeys, for the list in their menu
+//   POST /passkey/new      what the device needs to make one more, for somebody signed in with an email
+//   POST /passkey/add      what the device made: the passkey is theirs from then on
+//   POST /passkey/remove   ends one of them, with every sign-in made with it
 //   POST /alerts/mine      whether the alerts this browser gets are those of whoever is signed in
 //
 // Whoever's sign-in ends here, by signing out or by somebody else's taking its place, gets no more
@@ -22,15 +26,25 @@
 // has, and it says what it was asked for: an answer is never good for anything else, or for anybody
 // else's account.
 //
+// Somebody's own passkeys change only after a fresh sign-in. An account made for a phone gets no
+// passkey this way: its phones come with codes, so that somebody answers for each.
+//
+// Every passkey added to an account with an email, or removed from it, leaves a line in the Log of each
+// organisation its person works in, written in the same step. Restro's team works in none: its own
+// leaves a line in the server's log.
+//
 // Only the page's own script may ask (`crossSitePairing`), and never on a shared tablet: a passkey
-// there would be everybody's. Nothing here logs a code, an address or a key.
+// there would be everybody's. So none is made on a browser that is a paired tablet either, whoever has
+// signed in on it. Nothing here logs a code, an address or a key.
 import { randomBytes } from 'node:crypto'
 
 import { newId } from '@restro/core'
 import {
+  applyOrganization,
   applyService,
   deviceCodeSelector,
-  isDeviceAccountEmail,
+  isFreshSignIn,
+  isPhoneAccountEmail,
   normalizeDeviceCode,
   PASSKEY_CHALLENGE_PREFIX,
   type ServiceResult,
@@ -49,10 +63,9 @@ import {
   createAuthEndpoint,
   createAuthMiddleware,
   formCsrfMiddleware,
-  getSessionFromCtx,
 } from 'better-auth/api'
 import { setSessionCookie } from 'better-auth/cookies'
-import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, isNull, lt, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { getAuthDb, getPool } from './db'
@@ -60,20 +73,23 @@ import { crossSitePairing } from './device-pairing-plugin'
 import { clientAddressFrom, type PasskeySite, passkeySite } from './env'
 import { clientNetwork } from './guard/bad-codes'
 import { authModelId } from './ids'
-import { logError, logWarn } from './log'
-import { type AlertsOwner, alertsAreTheirs, endAlertsHere } from './staff/alerts-here'
+import { logError, logInfo, logWarn } from './log'
+import { actorOfSignIn } from './staff/acting'
+import { Alerts, alertsAreTheirs, endAlertsElsewhere, endAlertsHere } from './staff/alerts-here'
 import type { CodePlace } from './staff/code-pointers'
 import { accountOf } from './staff/leaving'
 import {
   COPYABLE_PASSKEYS_ALLOWED,
   deviceNamed,
+  dropEndedSignIns,
   hashOfPhoneCode,
   keyHolds,
   liveKeysOf,
   phoneBadCodes,
   phoneCodes,
 } from './staff/own-phones'
-import { everSharedDevice, organizationById } from './staff/team'
+import { type Ctx, onPairedTablet, type SignedInHere, signedInHere } from './staff/signed-in-here'
+import { organizationById } from './staff/team'
 
 /** Why a phone was not set up or signed in. */
 export type PhoneError =
@@ -88,6 +104,8 @@ export type PhoneError =
   | 'unsupported'
   /** The passkey signs nobody in: ended, or never one of ours. The two are not told apart. */
   | 'phone_gone'
+  /** Only after signing in again: the last time is too long ago. */
+  | 'sign_in_again'
   | 'failed'
 
 /** The kinds of signature a phone may use: ES256 (nearly all) and RS256 (Windows). */
@@ -104,11 +122,12 @@ const PATHS = {
   save: '/phone/save',
   options: '/passkey/options',
   verify: '/passkey/verify',
+  mine: '/passkey/mine',
+  make: '/passkey/new',
+  add: '/passkey/add',
+  remove: '/passkey/remove',
   alerts: '/alerts/mine',
 } as const
-
-/** Where this browser's alerts are sent, if somebody switched them on here. */
-const Alerts = z.string().min(1).max(2048)
 
 /** What a question was asked for. Kept on its row, never sent to the browser. */
 const Question = z.discriminatedUnion('for', [
@@ -125,6 +144,12 @@ const Question = z.discriminatedUnion('for', [
   z.object({ for: z.literal('sign_in'), challenge: z.string() }),
   z.object({
     for: z.literal('confirm'),
+    challenge: z.string(),
+    userId: z.string(),
+    sessionId: z.string(),
+  }),
+  z.object({
+    for: z.literal('add'),
     challenge: z.string(),
     userId: z.string(),
     sessionId: z.string(),
@@ -171,40 +196,11 @@ const jsonOnly = {
   use: [formCsrfMiddleware],
 }
 
-type Ctx = Parameters<typeof getSessionFromCtx>[0]
-
 /** Refuses a request that isn't the page's own script's. */
 function ownScriptOnly(ctx: Ctx): void {
   const headers = ctx.headers ?? new Headers()
   if (crossSitePairing(headers, (origin) => ctx.context.isTrustedOrigin(origin))) {
     throw new APIError('FORBIDDEN', { message: 'cross_site' })
-  }
-}
-
-interface SignedInHere extends AlertsOwner {
-  readonly sessionId: string
-  readonly token: string
-  readonly tablet: boolean
-}
-
-/** Who is signed in on this browser, if their sign-in still counts, and whether it is a tablet. */
-async function signedInHere(ctx: Ctx): Promise<SignedInHere | null> {
-  const found = await getSessionFromCtx(ctx)
-  if (!found) return null
-  const { user, session } = found
-  const account = await accountOf(user.id, session.id)
-  if (!keyHolds(account)) return null
-  // The one it works in too: Restro's team is in an organisation it is no member of.
-  const { activeOrganizationId: active } = session as { activeOrganizationId?: string | null }
-  const organizations = new Set(account.memberships.map(({ id }) => id))
-  if (active) organizations.add(active)
-  return {
-    userId: user.id,
-    sessionId: session.id,
-    token: session.token,
-    organizations: [...organizations],
-    tablet:
-      isDeviceAccountEmail(user.email) || (await everSharedDevice([...organizations], session.id)),
   }
 }
 
@@ -268,6 +264,50 @@ function insideAnotherPage(clientDataJSON: string): boolean {
   return said?.crossOrigin === true
 }
 
+/** What a device needs to make a passkey for an account, and the question our answer hangs on. */
+const optionsToMake = async (
+  site: PasskeySite,
+  account: { readonly id: string; readonly userName: string; readonly displayName: string },
+  has: Awaited<ReturnType<typeof liveKeysOf>>,
+) =>
+  generateRegistrationOptions({
+    rpName: 'Restro',
+    rpID: site.rpId,
+    userID: new Uint8Array(Buffer.from(account.id, 'utf8')),
+    userName: account.userName,
+    userDisplayName: account.displayName,
+    timeout: CHALLENGE_SECONDS * 1000,
+    attestationType: 'none',
+    excludeCredentials: [...has],
+    authenticatorSelection: {
+      authenticatorAttachment: 'platform',
+      residentKey: 'required',
+      userVerification: 'required',
+    },
+    supportedAlgorithmIDs: ALGORITHMS,
+  })
+
+/** What we keep of a proven passkey. */
+const keptOf = (
+  ctx: Ctx,
+  {
+    credential,
+    credentialDeviceType,
+    credentialBackedUp,
+  }: NonNullable<VerifiedRegistrationResponse['registrationInfo']>,
+  made: z.output<typeof Made>,
+  site: PasskeySite,
+) => ({
+  credentialId: credential.id,
+  publicKey: Buffer.from(credential.publicKey).toString('base64url'),
+  counter: credential.counter,
+  transports: made.response.transports.filter((way) => /^[a-z-]{1,20}$/.test(way)).slice(0, 10),
+  rpId: site.rpId,
+  device: deviceNamed(ctx.headers?.get('user-agent') ?? null),
+  copyable: credentialDeviceType === 'multiDevice',
+  copied: credentialBackedUp,
+})
+
 /** The passkey a phone made, once it is proven to be what we asked for; null for anything else. */
 async function provenPasskey(
   made: z.output<typeof Made>,
@@ -290,7 +330,7 @@ async function provenPasskey(
     return copyable && !COPYABLE_PASSKEYS_ALLOWED ? null : registrationInfo
   } catch {
     // The library throws for every answer that isn't right, and what it says may quote the answer.
-    logWarn('passkey_not_proven', { at: 'set_up' })
+    logWarn('passkey_not_proven', { at: 'made' })
     return null
   }
 }
@@ -301,7 +341,7 @@ async function provenPasskey(
  */
 async function provenUse(
   used: z.output<typeof Used>,
-  question: Exclude<Question, { for: 'set_up' }>,
+  question: Extract<Question, { for: 'sign_in' | 'confirm' }>,
   site: PasskeySite,
 ): Promise<{ readonly passkeyId: string; readonly userId: string } | null> {
   const db = getAuthDb()
@@ -361,7 +401,8 @@ async function provenUse(
 
 /**
  * Signs the person in with their passkey, and ends whatever sign-in this browser had before, with its
- * alerts if it was somebody else's.
+ * alerts if it was somebody else's. Once the new cookie is set the person is in, so nothing about the
+ * one before makes it fail.
  */
 async function signIn(
   ctx: Ctx,
@@ -380,8 +421,113 @@ async function signIn(
   )
   await setSessionCookie(ctx, { session, user }, false)
   if (before === null) return
-  await internalAdapter.deleteSession(before.token)
   if (alerts !== undefined && before.userId !== user.id) await endAlertsHere(before, alerts)
+  try {
+    await internalAdapter.deleteSession(before.token)
+  } catch (error) {
+    // This browser no longer has that sign-in's cookie; its row runs out by itself.
+    logError('sign_in_before_not_ended', error)
+  }
+}
+
+/**
+ * Writes the line about one of somebody's own passkeys in the Log of each organisation they work in.
+ * Asked inside the transaction that adds or ends it, and last there: when a line can't be written it
+ * throws, and the passkey stays as it was.
+ */
+async function logPasskey(
+  here: SignedInHere,
+  step: 'passkey_added' | 'passkey_removed',
+  device: ReturnType<typeof deviceNamed>,
+): Promise<void> {
+  for (const tenantId of here.organizations) {
+    const logged = await applyOrganization(
+      getPool(),
+      { type: 'passkey.log_mine', step, device },
+      {
+        tenantId,
+        origin: 'staff',
+        // Their own, whatever else the account is: nothing of the team's place opens it.
+        actor: actorOfSignIn(here, false),
+        signedInAt: here.signedInAt,
+        jobId: newId('jb'),
+      },
+    )
+    if (logged.status === 'refused') throw new Error(`no line in the Log: ${logged.code}`)
+  }
+}
+
+/** The team's own line, once the passkey is added or ended: which account, and on what. */
+function logTeamPasskey(
+  here: SignedInHere,
+  step: 'passkey_added' | 'passkey_removed',
+  device: string | null,
+): void {
+  if (here.team) logInfo(`team_${step}`, { account: here.userId, device: device ?? 'unknown' })
+}
+
+/**
+ * Ends one of somebody's own passkeys, or says why not. One of anybody else's is gone, as one that
+ * ended already is. A phone set up with a code is its club's too, so core ends it there, with what
+ * was added from it, its alerts and its entries in the Log.
+ *
+ * Of an account with an email, the passkey, the alerts it may have left on other browsers and the
+ * lines in the Log go in one step: when one fails the passkey still stands in the list, and trying
+ * again does all of it. The alerts go by whether it ever signed anybody in, not by the sign-ins that
+ * are left: those run out, and are tidied away, by themselves.
+ */
+async function endMyPasskey(
+  here: SignedInHere,
+  id: string,
+  alerts: string | undefined,
+): Promise<PhoneError | null> {
+  if (!isPhoneAccountEmail(here.email)) {
+    const ended = await getAuthDb().transaction(async (tx) => {
+      const [key] = await tx
+        .update(authPasskey)
+        .set({ revokedAt: sql`now()`, updatedAt: sql`now()` })
+        .where(
+          and(
+            eq(authPasskey.id, id),
+            eq(authPasskey.userId, here.userId),
+            isNull(authPasskey.revokedAt),
+          ),
+        )
+        .returning({ device: authPasskey.device, lastUsedAt: authPasskey.lastUsedAt })
+      if (key === undefined) return null
+      if (key.lastUsedAt !== null) {
+        const ofThisSignIn = await tx
+          .select({ id: authSession.id })
+          .from(authSession)
+          .where(and(eq(authSession.id, here.sessionId), eq(authSession.passkeyId, id)))
+        const keep = ofThisSignIn.length === 0 ? (alerts ?? null) : null
+        if (!(await endAlertsElsewhere(here, keep))) throw new Error('its alerts may still come')
+      }
+      await logPasskey(here, 'passkey_removed', key.device as ReturnType<typeof deviceNamed>)
+      return key
+    })
+    if (ended === null) return 'phone_gone'
+    logTeamPasskey(here, 'passkey_removed', ended.device)
+    return null
+  }
+  // Such an account belongs to one person at one organisation.
+  const [tenantId] = here.organizations
+  if (tenantId === undefined) return 'failed'
+  const result = await applyOrganization(
+    getPool(),
+    { type: 'phone.end_mine', passkeyId: id },
+    {
+      tenantId,
+      origin: 'staff',
+      // An account made for a phone is never Restro's team.
+      actor: actorOfSignIn(here, false),
+      signedInAt: here.signedInAt,
+      jobId: newId('jb'),
+    },
+  )
+  if (result.status === 'accepted') return null
+  if (result.code === 'phone_missing') return 'phone_gone'
+  return result.code === 'sign_in_again' ? 'sign_in_again' : 'failed'
 }
 
 export function ownPhones() {
@@ -419,6 +565,8 @@ export function ownPhones() {
                 ? wrong(why)
                 : no('failed')
             }
+            // Asked only after the right code: it takes a question to every club with a tablet.
+            if (await onPairedTablet(ctx)) return no('unsupported')
             const { codeId, name, accountUserId } = tried.details ?? {}
             const club = await organizationById(place.tenantId)
             if (typeof codeId !== 'string' || typeof name !== 'string' || club === null) {
@@ -427,23 +575,12 @@ export function ownPhones() {
             const known = typeof accountUserId === 'string' ? accountUserId : null
             const userId = known ?? authModelId('user')
             const shown = `${name} · ${club.name}`
-            const options = await generateRegistrationOptions({
-              rpName: 'Restro',
-              rpID: site.rpId,
-              userID: new Uint8Array(Buffer.from(userId, 'utf8')),
+            const options = await optionsToMake(
+              site,
               // Both, because not every phone shows the second.
-              userName: shown,
-              userDisplayName: shown,
-              timeout: CHALLENGE_SECONDS * 1000,
-              attestationType: 'none',
-              excludeCredentials: known === null ? [] : [...(await liveKeysOf(known))],
-              authenticatorSelection: {
-                authenticatorAttachment: 'platform',
-                residentKey: 'required',
-                userVerification: 'required',
-              },
-              supportedAlgorithmIDs: ALGORITHMS,
-            })
+              { id: userId, userName: shown, displayName: shown },
+              known === null ? [] : await liveKeysOf(known),
+            )
             const { challenge } = options
             await ask(ctx, {
               for: 'set_up',
@@ -467,16 +604,16 @@ export function ownPhones() {
           ownScriptOnly(ctx)
           const no = (error: PhoneError) => ctx.json({ ok: false as const, error })
           let saved: { readonly passkeyId: string; readonly userId: string }
-          let before: Awaited<ReturnType<typeof signedInHere>>
+          let before: SignedInHere | null
           try {
             const site = passkeySite()
             before = await signedInHere(ctx)
             if (site === null || before?.tablet === true) return no('unsupported')
             const question = await takeQuestion(ctx)
             if (question?.for !== 'set_up') return no('failed')
+            if (await onPairedTablet(ctx)) return no('unsupported')
             const proven = await provenPasskey(ctx.body.passkey, question.challenge, site)
             if (proven === null) return no('no_lock_or_unsupported')
-            const { credential, credentialDeviceType, credentialBackedUp } = proven
             const { codeId, codeHash, userId, tenantId, venueId } = question
             const place = { tenantId, venueId }
             const result = await asThePhone(place, {
@@ -484,18 +621,7 @@ export function ownPhones() {
               codeId,
               codeHash,
               accountUserId: userId,
-              passkey: {
-                credentialId: credential.id,
-                publicKey: Buffer.from(credential.publicKey).toString('base64url'),
-                counter: credential.counter,
-                transports: ctx.body.passkey.response.transports
-                  .filter((way) => /^[a-z-]{1,20}$/.test(way))
-                  .slice(0, 10),
-                rpId: site.rpId,
-                device: deviceNamed(ctx.headers?.get('user-agent') ?? null),
-                copyable: credentialDeviceType === 'multiDevice',
-                copied: credentialBackedUp,
-              },
+              passkey: keptOf(ctx, proven, ctx.body.passkey, site),
             })
             if (result.status !== 'accepted') {
               const { code: why } = result
@@ -561,7 +687,7 @@ export function ownPhones() {
             const here = await signedInHere(ctx)
             if (site === null || here?.tablet === true) return no('unsupported')
             const question = await takeQuestion(ctx)
-            if (question === null || question.for === 'set_up') return no('failed')
+            if (question?.for !== 'sign_in' && question?.for !== 'confirm') return no('failed')
             // Showing it is still them is for the sign-in that was asked, and no other.
             if (question.for === 'confirm' && question.sessionId !== here?.sessionId) {
               return no('failed')
@@ -572,6 +698,135 @@ export function ownPhones() {
             return ctx.json({ ok: true as const })
           } catch (error) {
             logError('passkey_sign_in_failed', error)
+            return no('failed')
+          }
+        },
+      ),
+      myPasskeys: createAuthEndpoint(
+        PATHS.mine,
+        { ...jsonOnly, body: z.strictObject({}) },
+        async (ctx) => {
+          ownScriptOnly(ctx)
+          const no = (error: PhoneError) => ctx.json({ ok: false as const, error })
+          try {
+            const here = await signedInHere(ctx)
+            if (here === null) return no('failed')
+            if (here.tablet) return no('unsupported')
+            const rows = await getAuthDb()
+              .select({
+                id: authPasskey.id,
+                device: authPasskey.device,
+                addedAt: authPasskey.createdAt,
+              })
+              .from(authPasskey)
+              .where(and(eq(authPasskey.userId, here.userId), isNull(authPasskey.revokedAt)))
+              .orderBy(desc(authPasskey.createdAt), authPasskey.id)
+            const byCode = isPhoneAccountEmail(here.email)
+            const onTablet = !byCode && (await onPairedTablet(ctx))
+            return ctx.json({
+              ok: true as const,
+              passkeys: rows.map((row) => ({ ...row, addedAt: row.addedAt.toISOString() })),
+              mayAdd: passkeySite() !== null && !byCode && !onTablet,
+              onTablet,
+              byCode,
+            })
+          } catch (error) {
+            logError('my_passkeys_failed', error)
+            return no('failed')
+          }
+        },
+      ),
+      newPasskey: createAuthEndpoint(
+        PATHS.make,
+        { ...jsonOnly, body: z.strictObject({}) },
+        async (ctx) => {
+          ownScriptOnly(ctx)
+          const no = (error: PhoneError) => ctx.json({ ok: false as const, error })
+          try {
+            const site = passkeySite()
+            const here = await signedInHere(ctx)
+            if (site === null || here?.tablet === true) return no('unsupported')
+            if (here === null) return no('failed')
+            // Its phones come with codes, so that somebody answers for each.
+            if (isPhoneAccountEmail(here.email)) return no('unsupported')
+            if (await onPairedTablet(ctx)) return no('unsupported')
+            if (!isFreshSignIn(here.signedInAt, new Date())) return no('sign_in_again')
+            const { userId, sessionId, email, name } = here
+            const options = await optionsToMake(
+              site,
+              { id: userId, userName: email, displayName: name },
+              await liveKeysOf(userId),
+            )
+            await ask(ctx, { for: 'add', challenge: options.challenge, userId, sessionId })
+            return ctx.json({ ok: true as const, options })
+          } catch (error) {
+            logError('passkey_new_failed', error)
+            return no('failed')
+          }
+        },
+      ),
+      addPasskey: createAuthEndpoint(
+        PATHS.add,
+        { ...jsonOnly, body: z.strictObject({ passkey: Made }) },
+        async (ctx) => {
+          ownScriptOnly(ctx)
+          const no = (error: PhoneError) => ctx.json({ ok: false as const, error })
+          try {
+            const site = passkeySite()
+            const here = await signedInHere(ctx)
+            if (site === null || here?.tablet === true) return no('unsupported')
+            const question = await takeQuestion(ctx)
+            // For the sign-in that asked, and no other.
+            if (question?.for !== 'add' || here === null || question.sessionId !== here.sessionId) {
+              return no('failed')
+            }
+            if (await onPairedTablet(ctx)) return no('unsupported')
+            // It was fresh when it asked, and may have grown too old while the device was asked.
+            if (!isFreshSignIn(here.signedInAt, new Date())) return no('sign_in_again')
+            const proven = await provenPasskey(ctx.body.passkey, question.challenge, site)
+            if (proven === null) return no('no_lock_or_unsupported')
+            const kept = keptOf(ctx, proven, ctx.body.passkey, site)
+            const added = await getAuthDb().transaction(async (tx) => {
+              const rows = await tx
+                .insert(authPasskey)
+                .values({ id: authModelId('passkey'), userId: here.userId, ...kept })
+                .onConflictDoNothing({ target: authPasskey.credentialId })
+                .returning({ id: authPasskey.id })
+              if (rows.length === 1) await logPasskey(here, 'passkey_added', kept.device)
+              return rows.length === 1
+            })
+            if (!added) return no('already_here')
+            logTeamPasskey(here, 'passkey_added', kept.device)
+            return ctx.json({ ok: true as const })
+          } catch (error) {
+            logError('passkey_add_failed', error)
+            return no('failed')
+          }
+        },
+      ),
+      removePasskey: createAuthEndpoint(
+        PATHS.remove,
+        {
+          ...jsonOnly,
+          body: z.strictObject({ id: z.string().min(1).max(64), alerts: Alerts.optional() }),
+        },
+        async (ctx) => {
+          ownScriptOnly(ctx)
+          const no = (error: PhoneError) => ctx.json({ ok: false as const, error })
+          try {
+            const here = await signedInHere(ctx)
+            if (here === null) return no('failed')
+            if (here.tablet) return no('unsupported')
+            if (!isFreshSignIn(here.signedInAt, new Date())) return no('sign_in_again')
+            const trouble = await endMyPasskey(here, ctx.body.id, ctx.body.alerts)
+            if (trouble !== null) return no(trouble)
+            // Whether this browser's own sign-in went with it, before the rows are tidied away.
+            const signedOut = !keyHolds(await accountOf(here.userId, here.sessionId))
+            // The passkey's sign-ins are refused from now on, whether or not their rows go at once.
+            await dropEndedSignIns().catch((error) => logError('ended_sign_ins_left', error))
+            return ctx.json({ ok: true as const, signedOut })
+          } catch (error) {
+            logError('passkey_remove_failed', error)
             return no('failed')
           }
         },
@@ -623,13 +878,18 @@ export function ownPhones() {
     // is wide, so that nobody among them can keep a whole team from signing in.
     rateLimit: [
       {
-        pathMatcher: (path: string) => path === PATHS.code || path === PATHS.save,
+        pathMatcher: (path: string) =>
+          path === PATHS.code || path === PATHS.save || path === PATHS.make || path === PATHS.add,
         window: 60,
         max: 10,
       },
       {
         pathMatcher: (path: string) =>
-          path === PATHS.options || path === PATHS.verify || path === PATHS.alerts,
+          path === PATHS.options ||
+          path === PATHS.verify ||
+          path === PATHS.mine ||
+          path === PATHS.remove ||
+          path === PATHS.alerts,
         window: 60,
         max: 300,
       },

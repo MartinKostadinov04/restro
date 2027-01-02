@@ -147,7 +147,7 @@ export function VenueAddress({
                 spellCheck={false}
                 className="min-w-0 flex-1 font-mono"
                 aria-invalid={!valid || undefined}
-                aria-describedby={`${formId}-slug-help`}
+                aria-describedby={`${formId}-slug-help ${formId}-slug-keep`}
                 data-testid="venue-slug-input"
               />
             </div>
@@ -174,7 +174,9 @@ export function VenueAddress({
           <p id={`${formId}-slug-help`} className="text-xs text-muted-foreground">
             {t('slug.help')}
           </p>
-          <p className="text-xs text-muted-foreground">{t('slug.keep')}</p>
+          <p id={`${formId}-slug-keep`} className="text-xs text-muted-foreground">
+            {t('slug.keep')}
+          </p>
         </form>
       ) : null}
     </div>

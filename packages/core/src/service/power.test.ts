@@ -182,6 +182,9 @@ describe.skipIf(!hasDatabase)('who may change whom (as the restro_app role)', ()
         'owner.add',
         'owner.first',
         'owner.remove',
+        // One's own, with no permission asked: in `own-phones.test.ts`.
+        'passkey.log_mine',
+        'phone.end_mine',
         // The worker's: an account's own alerts on one device.
         'push.end',
       ])
