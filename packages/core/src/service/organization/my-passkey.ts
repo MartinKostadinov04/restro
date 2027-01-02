@@ -1,18 +1,20 @@
 // Somebody adds a passkey to the account they sign in to with an email, or removes one from it
 // (#1280). The passkey is the account's and no organisation's, but each one the person works in has a
 // line about it in its Log. So it is one transaction over all of them: every organisation is locked
-// and written first, in the order of their ids, and the passkey last. Where one is busy or refuses,
-// none has a line and the passkey is as it was.
+// and written first, in the order of their ids, then the passkey, and last the alerts it ends. Where
+// one is busy or refuses, none has a line and the passkey is as it was.
 //
-// The passkey's own row is taken last because a sign-in with it writes that row too, and would
-// otherwise wait for the busy organisation as well.
+// The passkey's own row is taken after every organisation because a sign-in with it writes that row
+// too, and would otherwise wait for the busy organisation as well. The alerts end after the passkey so
+// that a device added while this waited ends too. Nobody waits for this with one of those devices
+// locked: a venue's command locks it last, and every other writer locks the organisation first.
 
 import type { DbPool } from '@restro/db'
 import { withTenantsWrite } from '@restro/db/write'
 import { z } from 'zod'
 
 import { EndpointHash } from '../alerts'
-import { isFreshSignIn } from '../context'
+import { isFreshSignIn, provenanceOf } from '../context'
 import { endPhonesOf } from '../leaving'
 import { endMyPasskey, logMyPasskey, myPasskey, saveMyPasskey } from '../own-phones'
 import { NewPasskeySchema } from '../phone-codes'
@@ -53,6 +55,7 @@ export async function applyMyPasskey(
   if (!isFreshSignIn(signedInAt, new Date())) return refused(null, 'sign_in_again')
   if (actor.kind !== 'user') return refused(null, 'own_sign_in_required')
   const { userId } = actor
+  const sender = { origin: 'staff', actor, signedInAt, jobId } as const
 
   return allOrNothing(() =>
     withTenantsWrite(pool, organizations, async (tx, inEach) => {
@@ -67,13 +70,8 @@ export async function applyMyPasskey(
         const otx = await lockedOrganization(
           tx,
           { origin: 'staff', own: true },
-          { origin: 'staff', tenantId, actor, signedInAt, jobId },
+          { ...sender, tenantId },
         )
-        // An alert device's row doesn't say which sign-in it is from, so once the passkey has signed
-        // anybody in, none stays on that could be one of its own.
-        if (change.type === 'remove' && old?.used) {
-          await endPhonesOf(otx, userId, old.ofThisSignIn ? null : change.alertsHere)
-        }
         undoIfRefused(await logMyPasskey(otx, line))
       })
 
@@ -81,6 +79,15 @@ export async function applyMyPasskey(
         undoIfRefused(await saveMyPasskey(tx, userId, change.passkey))
       } else if (old !== null) {
         undoIfRefused(await endMyPasskey(tx, change.passkeyId, old))
+        // An alert device's row doesn't say which sign-in it is from, so once the passkey has signed
+        // anybody in, none stays on that could be one of its own.
+        if (old.used) {
+          const keep = old.ofThisSignIn ? null : change.alertsHere
+          const stx = { tx, provenance: provenanceOf(sender) }
+          await inEach(async () => {
+            await endPhonesOf(stx, userId, keep)
+          })
+        }
       }
       return accepted(null, { details: { device: line.device } })
     }),
