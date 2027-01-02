@@ -18,7 +18,6 @@ import { getPool } from '../db'
 import {
   addDeviceAction,
   cancelDeviceCodeAction,
-  linkAccountAction,
   revokeSharedDeviceAction,
 } from '../settings/staff-actions'
 import { loadStaffView } from '../settings/staff-view'
@@ -30,7 +29,7 @@ import {
 } from '../staff/device-pairing'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { asked, refusingFetch, seen } from './attack-session'
-import { removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
+import { linkAccount, removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
 vi.mock('next/cache', async () => (await import('./attack-session')).cacheModule)
@@ -297,14 +296,15 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
       tenantId: a.tenantId,
       venueId: a.venues[0].id,
       venueName: a.venues[0].name,
+      timeZone: 'Europe/Sofia',
       userId: a.ownerId,
       sessionId: `s-${a.ownerId}`,
       email: `${a.ownerId}@example.test`,
     })
     expect(view).not.toBeNull()
-    expect(view?.accounts.map((account) => account.userId)).not.toContain(device.userId)
-    expect(view?.accounts.map((account) => account.userId)).toContain(a.ownerId)
-    expect(view?.accounts.some((account) => isDeviceAccountEmail(account.email))).toBe(false)
+    expect(JSON.stringify(view)).not.toContain(device.userId)
+    // The one address in it is the reader's own.
+    expect(JSON.stringify({ ...view, email: null })).not.toContain('@')
     expect(view?.roles.find((role) => role.defaultKind === 'owner')?.people).toBe(1)
     expect(view?.devices.find((d) => d.id === device.deviceId)).toMatchObject({ paired: true })
     expect(view?.pendingDevices.map((d) => d.id)).toContain(pending.deviceId)
@@ -314,6 +314,7 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
       tenantId: a.tenantId,
       venueId: a.venues[0].id,
       venueName: a.venues[0].name,
+      timeZone: 'Europe/Sofia',
       userId: a.adminId,
       sessionId: `s-${a.adminId}`,
       email: `${a.adminId}@example.test`,
@@ -446,19 +447,16 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
       tenantId: a.tenantId,
       venueId: a.venues[0].id,
       venueName: a.venues[0].name,
+      timeZone: 'Europe/Sofia',
       userId: a.ownerId,
       sessionId: `s-${a.ownerId}`,
       email: `${a.ownerId}@example.test`,
     })
-    expect(view?.accounts.map((account) => account.userId)).not.toContain(device.userId)
+    expect(JSON.stringify(view)).not.toContain(device.userId)
     expect(view?.roles.find((role) => role.defaultKind === 'owner')?.people).toBe(1)
-    expect(
-      await linkAccountAction({
-        venueId: a.venues[0].id,
-        staffMemberId: a.venues[0].staff,
-        userId: device.userId,
-      }),
-    ).toMatchObject({ ok: false, error: 'account_unknown' })
+    await expect(linkAccount(app, a, a.venues[0].staff, device.userId)).rejects.toThrow(
+      'account_unknown',
+    )
     expect(
       await deviceAccountHolds({
         tenantId: a.tenantId,

@@ -85,8 +85,7 @@ export async function applyOrganization(
       }
       const result = await definition.handle(otx, parsed.data)
       if (result.status === 'refused') throw new Refusal(result)
-      // Every one of these changes who holds what.
-      await endOutgrownPhones(otx)
+      if (definition.holds === 'changed') await endOutgrownPhones(otx)
       return result
     })
   } catch (error) {

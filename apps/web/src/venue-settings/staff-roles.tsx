@@ -54,7 +54,8 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
   )
   const [address, setAddress] = useState('/pair')
   useEffect(() => setAddress(`${window.location.origin}/pair`), [])
-  const time = (at: string) => format.dateTime(new Date(at), { timeStyle: 'short' })
+  const { timeZone } = view
+  const time = (at: string) => format.dateTime(new Date(at), { timeStyle: 'short', timeZone })
   const closeAdding = () => {
     setAdding(false)
     setCode(null)
@@ -83,7 +84,10 @@ export function StaffDevices({ view, runner }: { view: StaffView; runner: Runner
                 <p className="text-xs text-muted-foreground">
                   {device.paired ? `${t('sf_dev_paired')} · ` : ''}
                   {t('sf_dev_since', {
-                    date: format.dateTime(new Date(device.since), { dateStyle: 'medium' }),
+                    date: format.dateTime(new Date(device.since), {
+                      dateStyle: 'medium',
+                      timeZone,
+                    }),
                   })}
                 </p>
               </div>

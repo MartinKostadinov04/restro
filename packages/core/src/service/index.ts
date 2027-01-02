@@ -10,6 +10,7 @@
 // server actions may import this entry (dependency-cruiser: `core-service-only-from-service-callers`);
 // which tables it writes is pinned by `write-targets.test.ts`.
 
+export { isPhoneAccountEmail, PHONE_ACCOUNT_EMAIL_DOMAIN } from '../phone-account'
 export {
   PIN_GUARD_FAILURES,
   PIN_GUARD_WAITS_MS,
@@ -612,7 +613,6 @@ export {
   type Permission,
   PermissionSchema,
 } from './permissions'
-export { isPhoneAccountEmail, PHONE_ACCOUNT_EMAIL_DOMAIN } from './phone-account'
 export {
   PASSKEY_CHALLENGE_PREFIX,
   PHONE_CODE_LIVE_MAX,
@@ -1107,8 +1107,11 @@ export { TICKABLE_PERMISSIONS } from './team'
 export {
   type PermissionFrom,
   type PersonPermissions,
+  type PhoneCodeState,
+  type PhoneShown,
   type PlacesShown,
   readPersonPermissions,
+  readPhoneCodeState,
   readSeenPins,
   readTeamRoles,
   type SeenPin,

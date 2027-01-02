@@ -7,10 +7,10 @@ import { authMember, authUser, roleAssignments, sharedDevices, staffMembers } fr
 import { and, asc, eq, isNull } from 'drizzle-orm'
 
 import { newId } from '../../ids'
+import { isPhoneAccountEmail } from '../../phone-account'
 import { isDeviceAccountEmail } from '../device-account'
 import { endedAccounts, holdsOperatorGrant } from '../grants'
 import { hasOwnerWhoCanSignIn, ownersOf } from '../owners'
-import { isPhoneAccountEmail } from '../phone-account'
 import { accepted, refused, type ServiceResult } from '../results'
 import { logRole, rolesHeld } from '../roles-held'
 import { organizationRoleOf } from '../shipped-roles'

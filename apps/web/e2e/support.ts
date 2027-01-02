@@ -105,3 +105,6 @@ export async function openSettingsList(scope: Page | Locator): Promise<void> {
     await expect(toggle).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 })
   }).toPass()
 }
+
+/** The web server a passkey can belong to: a name, where the others are an IP address (#1280). */
+export const PASSKEY_ORIGIN = `http://localhost:${Number(process.env.E2E_PORT ?? 3100) + 6}`

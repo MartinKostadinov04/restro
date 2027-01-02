@@ -37,7 +37,12 @@ export interface Organization {
 
 /** A signed-in person and the organisation they are working in. */
 export interface SignedIn {
-  readonly user: { readonly id: string; readonly name: string; readonly email: string }
+  readonly user: {
+    readonly id: string
+    readonly name: string
+    /** What the password is asked for with. It may be made up: a screen shows `shownEmail`. */
+    readonly email: string
+  }
   /**
    * The session's id (not its token): what the service write path names as the actor's sign-in
    * (`ServiceContext.actor.sessionId`), e.g. for a table code's reveal (#70).

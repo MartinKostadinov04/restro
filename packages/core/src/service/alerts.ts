@@ -18,6 +18,7 @@ import { RECEIVERS, readDelivery, recordStep, STEPS, withDelivery } from './aler
 import { alertPermission, PAUSED_KIND, ruleOf } from './alert-rules'
 import type { ServiceTx } from './definition'
 import { tableOfAlert } from './log'
+import type { OrganizationTx } from './organization/definition'
 import { pausesOfVenue } from './pause-scope'
 import { accepted, refused, type ServiceResult } from './results'
 
@@ -80,7 +81,7 @@ export const PushSubscribeSchema = z.strictObject({
   ...SubscriptionKeys,
 })
 
-const EndpointHash = z.string().regex(/^[0-9a-f]{64}$/)
+export const EndpointHash = z.string().regex(/^[0-9a-f]{64}$/)
 
 /** `push.revoke`: an account ends one of its own devices. */
 export const PushRevokeSchema = z.strictObject({
@@ -474,8 +475,16 @@ export async function pushExpire(
   return endDevice(stx, command.endpointHash, null)
 }
 
+/** `push.end`: ends one device of one account; anybody else's alerts on it go on. */
+export function pushEnd(
+  otx: OrganizationTx,
+  command: { readonly userId: string; readonly endpointHash: string },
+): Promise<ServiceResult> {
+  return endDevice(otx, command.endpointHash, command.userId)
+}
+
 async function endDevice(
-  stx: ServiceTx,
+  stx: Pick<ServiceTx, 'tx' | 'provenance'>,
   endpointHash: string,
   userId: string | null,
 ): Promise<ServiceResult> {

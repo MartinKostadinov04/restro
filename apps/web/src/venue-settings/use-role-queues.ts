@@ -41,7 +41,7 @@ export interface StepWords {
 interface Queue {
   row: Row
   busy: boolean
-  /** The password is being asked for. */
+  /** The password, or whether phones may end, is being asked for. */
   asked: boolean
   /** Something of this role was stored while the page was open. */
   saved: boolean
@@ -130,17 +130,22 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
     queue.busy = true
     const words = queue.words.get(step.id) as StepWords
     runner.run(
-      () => {
+      (endsPhones) => {
         queue.asked = false
         const next = request(queue.row)
         if (next === null) return Promise.resolve({ ok: true as const, details: {} })
         const { kind, ...input } = next
         return kind === 'reset'
-          ? resetRoleAction({ venueId: queue.venueId, roleId: input.roleId })
-          : saveRoleAction({ venueId: queue.venueId, ...(input as Omit<SaveInput, 'venueId'>) })
+          ? resetRoleAction({ venueId: queue.venueId, roleId: input.roleId, endsPhones })
+          : saveRoleAction({
+              venueId: queue.venueId,
+              ...(input as Omit<SaveInput, 'venueId'>),
+              endsPhones,
+            })
       },
       {
         background: true,
+        editsRole: true,
         words: (error) =>
           words.words?.(error) ?? (error === 'invalid_command' ? t('err.invalid') : undefined),
         onOk: (answer) => {
@@ -158,7 +163,10 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
           queue.saved = true
           prune(queue)
           const undoable =
-            step.kind === 'ticks' && details.undoable !== false && added.length + removed.length > 0
+            step.kind === 'ticks' &&
+            details.undoable !== false &&
+            details.ownPhonesEnded === undefined &&
+            added.length + removed.length > 0
           const note = [words.note(details), step.kind === 'ticks' ? words.leftLine : null]
             .filter(Boolean)
             .join(' ')
@@ -171,8 +179,9 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
           pump(queue)
         },
         onFail: (error) => {
-          // The password is asked for; the row waits, still busy, and goes on after it.
-          if (error === 'sign_in_again') {
+          // The password, or the phones it would end, is asked about; the row waits, still busy, and
+          // goes on after it.
+          if (error === 'sign_in_again' || error === 'phones_would_end') {
             if (gone.current) return takeBack(queue)
             queue.asked = true
             return redraw()

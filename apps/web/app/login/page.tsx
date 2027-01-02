@@ -5,6 +5,7 @@ import { LoginForm } from '@/components/auth/login-form'
 import { LocaleToggle } from '@/components/locale-toggle'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { safeNextPath } from '@/lib/safe-next'
+import { passkeySite } from '@/server/env'
 import { getAccess } from '@/server/session'
 
 export async function generateMetadata() {
@@ -39,7 +40,7 @@ export default async function LoginPage({ searchParams }: PageProps<'/login'>) {
           <CardDescription>{t('description')}</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4">
-          <LoginForm next={next} />
+          <LoginForm next={next} passkeys={passkeySite() !== null} />
           <p className="text-center text-sm text-muted-foreground">{t('inviteOnly')}</p>
         </CardContent>
       </Card>

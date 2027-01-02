@@ -109,6 +109,7 @@ const view = (
   ({
     venueId: HERE,
     venueName: 'Club Nova',
+    timeZone: 'Pacific/Auckland',
     roles: [{ ref: BAR, name: 'Bar lead', defaultKind: null, people: 1, givable: true }],
     people: [
       {
@@ -117,6 +118,7 @@ const view = (
         roleRefs: [BAR],
         hasPin: true,
         hasAccount: false,
+        ownAccount: false,
         everywhere: false,
         telegramGroup: false,
         manageable: true,
@@ -124,7 +126,6 @@ const view = (
     ],
     withoutRole: [],
     telegramGroup: false,
-    accounts: [],
     devices: [],
     pendingDevices: [],
     may,
@@ -440,6 +441,23 @@ describe('saving a role', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
+  it('says why phones would go, and takes the tick back when the role stays as it is', async () => {
+    vi.mocked(saveRoleAction).mockResolvedValue({
+      ok: false,
+      error: 'phones_would_end',
+      details: { phones: 1, which: 'a'.repeat(64) },
+    })
+    const { user } = await open()
+    await openGroup(user)
+    const key = three[0] as PermissionKey
+    await user.click(box(key))
+    const dialog = await screen.findByRole('dialog', { name: 'Remove 1 phone too?' })
+    expect(dialog.textContent).toContain('fewer permissions than the person using it')
+    await user.click(screen.getByRole('button', { name: 'Keep as it is' }))
+    await waitFor(() => expect(box(key).getAttribute('aria-checked')).toBe('false'))
+    expect(saveRoleAction).toHaveBeenCalledTimes(1)
+  })
+
   it('puts back its own tick when the save fails', async () => {
     vi.mocked(saveRoleAction).mockResolvedValue({ ok: false, error: 'failed' })
     const { user } = await open()
@@ -697,6 +715,7 @@ describe('somebody whose only role is for the whole organisation', () => {
           id: ANA,
           name: 'Ana',
           hasAccount: true,
+          ownAccount: true,
           telegramGroup: false,
           organizationRoles: [{ name: 'Admin', kind: 'admin' }],
           manageable: true,
@@ -784,6 +803,10 @@ describe('one person', () => {
     permissions: [{ key: 'menu.see' as const, from: [{ roleId: BAR, venueId: HERE }] }],
     rolesElsewhere: false,
     mayChange: true,
+    phones: [],
+    ownAccount: false,
+    mayAddPhone: false,
+    mayEndPhone: false,
   }
   const answers = (over: Partial<typeof person> = {}) =>
     vi.mocked(readPersonAction).mockResolvedValue({ ...OK, person: { ...person, ...over } })
@@ -837,6 +860,24 @@ describe('one person', () => {
     }
     options.action.onClick()
     await waitFor(() => expect(endRoleAction).toHaveBeenCalledWith(input))
+  })
+
+  it('says why their phones would go when the role gives them more than whoever added those', async () => {
+    answers({ roles: [] })
+    vi.mocked(giveRoleAction).mockResolvedValue({
+      ok: false,
+      error: 'phones_would_end',
+      details: { phones: 1, which: 'a'.repeat(64) },
+    } as never)
+    const user = await openAna()
+    await user.click(await screen.findByRole('button', { name: 'Give a role' }))
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Give a role' })).getByRole('button', {
+        name: 'Give',
+      }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Remove 1 phone too?' })
+    expect(dialog.textContent).toContain('with fewer permissions than Ana will have')
   })
 
   it('takes a role from them at its own place', async () => {

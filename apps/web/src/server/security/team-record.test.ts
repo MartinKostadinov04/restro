@@ -86,8 +86,9 @@ const WRITES_NOTHING = [
   'linkPersonAction',
   'testTelegramAction',
   'revealPinAction',
-  // A read of one person's roles.
+  // Reads of one person's roles and of a phone's code.
   'readPersonAction',
+  'readPhoneCodeAction',
   'revealCodesAction',
   'tableBookedLaterAction',
   'nightEndPreviewAction',

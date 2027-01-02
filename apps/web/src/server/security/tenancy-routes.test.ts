@@ -22,7 +22,6 @@ import { drawnMark } from '../screen-mark'
 import {
   archiveRoleAction,
   duplicateRoleAction,
-  linkAccountAction,
   removeForGoodAction,
   removeFromVenueAction,
   saveRoleAction,
@@ -32,7 +31,7 @@ import { paymentEvidenceAction } from '../tonight/payment-actions'
 import { venueViewerFor } from '../venue-viewer'
 import { getVenue } from '../venues'
 import { asked, refusingFetch } from './attack-session'
-import { removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
+import { linkAccount, removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
 vi.mock('next/cache', async () => (await import('./attack-session')).cacheModule)
@@ -516,7 +515,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       const roles = roleRows(owner, victim.tenantId)
       const staffMemberId = await roles.personOf(null, label)
       await roles.holdAtVenue(staffMemberId, venue, roleId)
-      done(await linkAccountAction({ venueId: venue, staffMemberId, userId }))
+      await linkAccount(app, victim, staffMemberId, userId)
       const person = { userId, staffMemberId, roleId }
       hired.push(person)
       return person

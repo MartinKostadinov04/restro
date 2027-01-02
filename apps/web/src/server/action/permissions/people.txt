@@ -1,14 +1,17 @@
 addDeviceAction | devices.add | src/server/settings/staff-actions.ts
 addPersonAction | people.edit | src/server/settings/staff-actions.ts
+addPhoneAction | people.phone | src/server/settings/staff-actions.ts
 archiveRoleAction | roles.edit | src/server/settings/staff-actions.ts
 cancelDeviceCodeAction | devices.add | src/server/settings/staff-actions.ts
+cancelPhoneCodeAction | people.phone | src/server/settings/staff-actions.ts
 duplicateRoleAction | roles.edit | src/server/settings/staff-actions.ts
+endPhoneAction | people.phone | src/server/settings/staff-actions.ts
 endRoleAction | people.see | src/server/settings/staff-actions.ts
 giveRoleAction | people.see | src/server/settings/staff-actions.ts
-linkAccountAction | people.phone | src/server/settings/staff-actions.ts
 newPinAction | people.pin | src/server/settings/staff-actions.ts
 newPinsAction | people.pin | src/server/settings/staff-actions.ts
 readPersonAction | people.see | src/server/settings/staff-actions.ts
+readPhoneCodeAction | people.see | src/server/settings/staff-actions.ts
 removeForGoodAction | people.remove | src/server/settings/staff-actions.ts
 removeFromVenueAction | people.remove | src/server/settings/staff-actions.ts
 renamePersonAction | people.edit | src/server/settings/staff-actions.ts
@@ -18,3 +21,4 @@ revokeSharedDeviceAction | devices.remove | src/server/settings/staff-actions.ts
 saveRoleAction | roles.edit | src/server/settings/staff-actions.ts
 setDeviceRoleAction | devices.add | src/server/settings/staff-actions.ts
 setPinFallAction | booking_settings.pin | src/server/settings/staff-actions.ts
+unlinkAccountAction | people.phone | src/server/settings/staff-actions.ts

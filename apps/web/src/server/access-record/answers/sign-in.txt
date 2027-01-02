@@ -70,6 +70,9 @@ everybody | 404
 ## GET /api/auth/verify-email
 everybody | 404
 
+## POST /api/auth/alerts/mine
+everybody | ok
+
 ## POST /api/auth/callback/:id
 everybody | 404
 

@@ -11,15 +11,16 @@
 // alert device's row doesn't say which phone it is on, so a person who keeps another phone switches
 // its alerts on again, and an ended phone is never told of a table any more.
 
+import { createHash } from 'node:crypto'
+
 import { authPasskey, authUser, personPhoneCodes, personPhones } from '@restro/db'
 import { and, asc, eq, gt, inArray, isNull, like, or, type SQL, sql } from 'drizzle-orm'
-
+import { PHONE_ACCOUNT_EMAIL_DOMAIN } from '../phone-account'
 import type { ServiceTx } from './definition'
 import type { ReadOnly } from './grants'
 import { endPhonesOf } from './leaving'
 import type { LogEntryInput } from './log'
 import type { OrganizationTx } from './organization/definition'
-import { PHONE_ACCOUNT_EMAIL_DOMAIN } from './phone-account'
 import { holdsMore } from './pin-marks'
 import { roleLogsOf } from './role-use'
 import { type HeldAssignment, rolesHeldBy } from './roles-held'
@@ -138,14 +139,14 @@ async function withThoseAddedFrom(
   return [...all.values()]
 }
 
-/** Ends these phones with their passkeys and what was set up from them, and logs each; how many. */
+/** Ends these phones with their passkeys and what was set up from them, and logs each; all it ended. */
 async function endThem(
   at: Ending,
   asked: readonly OwnPhone[],
   reason: PhoneEndReason,
   log: LogOf,
-): Promise<number> {
-  if (asked.length === 0) return 0
+): Promise<readonly OwnPhone[]> {
+  if (asked.length === 0) return []
   const phones = await withThoseAddedFrom(at, asked)
   const { tx, provenance } = at
   const ended = { revokedAt: sql`now()`, updatedAt: sql`now()` }
@@ -190,8 +191,19 @@ async function endThem(
     phones.map(({ passkeyId }) => passkeyId),
     log,
   )
-  return phones.length
+  return phones
 }
+
+/** Which phones these are, in one short word that names none of them: the same for the same ones. */
+export const whichPhones = (phones: readonly Pick<OwnPhone, 'id'>[]): string =>
+  createHash('sha256')
+    .update(
+      phones
+        .map(({ id }) => id)
+        .sort()
+        .join(),
+    )
+    .digest('hex')
 
 /** Ends one phone, or every phone of a person, with what was set up from it; how many phones. */
 export async function endOwnPhones(
@@ -206,7 +218,7 @@ export async function endOwnPhones(
       ? eq(personPhones.id, which.phoneId)
       : eq(personPhones.staffMemberId, which.staffMemberId),
   )
-  return endThem(stx, phones, reason, (_, entry) => stx.log(entry))
+  return (await endThem(stx, phones, reason, (_, entry) => stx.log(entry))).length
 }
 
 /** Ends everything a person's phones have here: the phones, and a code nobody has used yet. */
@@ -236,17 +248,17 @@ const outgrew = (
 
 /**
  * After a change of who holds what: ends every phone added with the code of somebody who now holds
- * less than its person, whichever of the two the change was about (`outgrew`). Both forms of a
- * command ask it, once their writes are done and while the organisation is still locked.
+ * less than its person, whichever of the two the change was about (`outgrew`); which ones. Both forms
+ * of a command ask it, once their writes are done and while the organisation is still locked.
  */
 export async function endOutgrownPhones(
   at: Pick<OrganizationTx, 'tx' | 'tenantId' | 'provenance' | 'venues' | 'log' | 'logAt'>,
-): Promise<number> {
+): Promise<readonly OwnPhone[]> {
   const { tx, tenantId } = at
   const phones = (await livePhones(tx, tenantId)).filter(
     ({ givenBy }) => restroGiver(givenBy) === null,
   )
-  if (phones.length === 0) return 0
+  if (phones.length === 0) return []
   const held = await rolesHeldBy(tx, [
     ...new Set(phones.flatMap(({ staffMemberId, givenBy }) => [staffMemberId, givenBy])),
   ])
@@ -263,7 +275,7 @@ export async function endOutgrownPhones(
 }
 
 /** The same, from a venue's command. */
-export const endOutgrownPhonesAfter = (stx: ServiceTx): Promise<number> =>
+export const endOutgrownPhonesAfter = (stx: ServiceTx): Promise<readonly OwnPhone[]> =>
   endOutgrownPhones({
     tx: stx.tx,
     tenantId: stx.tenantId,

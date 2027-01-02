@@ -37,13 +37,13 @@ import { WRAPS_FORM } from '@/lib/wrapping'
 import {
   addPersonAction,
   giveRoleAction,
-  linkAccountAction,
   newPinAction,
   newPinsAction,
   removeForGoodAction,
   removeFromVenueAction,
   renamePersonAction,
   revealPinAction,
+  unlinkAccountAction,
 } from '@/server/settings/staff-actions'
 import type { StaffLeavingView, StaffPersonView, StaffView } from '@/server/settings/staff-view'
 import type { TeamView } from '@/server/settings/team-view'
@@ -96,7 +96,7 @@ function useShownPins() {
 
 type Ask =
   | { readonly kind: 'rename'; readonly person: StaffPersonView }
-  | { readonly kind: 'link'; readonly person: StaffPersonView }
+  | { readonly kind: 'unlink'; readonly person: StaffPersonView }
   | { readonly kind: 'forGood'; readonly person: StaffLeavingView }
 
 interface Fresh {
@@ -133,9 +133,9 @@ export function StaffPeople({
 
   const may = (key: StaffView['may'][number]) => view.may.includes(key)
   const givable = view.roles.filter((role) => role.givable)
-  const acts =
-    may('people.edit') || may('people.pin') || may('people.phone') || may('people.remove')
-  const changes = acts || may('people.give_role')
+  const mayUnlink = (person: StaffPersonView) => may('people.phone') && person.ownAccount
+  const acts = may('people.edit') || may('people.pin') || may('people.remove')
+  const changes = acts || may('people.phone') || may('people.give_role')
   // Somebody new gets a role with their name, so adding them asks for both.
   const adds = may('people.edit') && may('people.give_role')
   const roleName = (ref: string) => view.roles.find((role) => role.ref === ref)?.name ?? ''
@@ -164,12 +164,13 @@ export function StaffPeople({
   }
 
   /** Gives the role here, and shows the PIN they have from now on where that drew another one. */
-  async function assign({ id, name }: Who, ref: string) {
+  async function assign({ id, name }: Who, ref: string, endsPhones?: string) {
     const answer = await giveRoleAction({
       venueId: view.venueId,
       staffMemberId: id,
       roleId: ref,
       where: [view.venueId],
+      endsPhones,
     })
     if (answer.ok && 'pin' in answer && answer.pin !== undefined) {
       pins.hide(id)
@@ -184,7 +185,8 @@ export function StaffPeople({
 
   /** Gives somebody with no role anywhere a role here again. */
   function giveRole(person: StaffLeavingView, ref: string) {
-    run(() => assign(person, ref), {
+    run((endsPhones) => assign(person, ref, endsPhones), {
+      gives: person.name,
       done: t('st_saved'),
       words: (error) => deniedWords(error, person.name),
     })
@@ -218,17 +220,19 @@ export function StaffPeople({
     // (#1252). Somebody with a role for the whole organisation loses nothing of it, and stays in the
     // Telegram group.
     const { name, everywhere } = person
-    run(() => removeFromVenueAction({ venueId: view.venueId, staffMemberId: person.id }), {
+    const input = { venueId: view.venueId, staffMemberId: person.id }
+    run((endsPhones) => removeFromVenueAction({ ...input, endsPhones }), {
       done:
         !person.hasAccount || everywhere
           ? t('st_saved')
           : t('sf_removed_here', { name, venue: view.venueName }),
       ...(view.telegramGroup && !everywhere ? { note: t('sf_remove_telegram', { name }) } : {}),
-      undo: async () => {
-        let answer = await assign(person, person.roleRefs[0] ?? '')
+      undoGives: name,
+      undo: async (endsPhones) => {
+        let answer = await assign(person, person.roleRefs[0] ?? '', endsPhones)
         for (const ref of person.roleRefs.slice(1)) {
           if (!answer.ok) break
-          answer = await assign(person, ref)
+          answer = await assign(person, ref, endsPhones)
         }
         return answer
       },
@@ -236,14 +240,18 @@ export function StaffPeople({
     })
   }
 
-  function deniedWords(error: string, name: string): string | undefined {
-    return error === 'permission_denied' ? t('sf_e_denied', { name }) : undefined
+  function unlink(person: StaffPersonView) {
+    const { name } = person
+    run(() => unlinkAccountAction({ venueId: view.venueId, staffMemberId: person.id }), {
+      done: (answer) =>
+        answer.ok && answer.details.signIn === 'ended' ? t('sf_unlinked', { name }) : t('st_saved'),
+      words: (error) =>
+        error === 'last_owner' ? t('sf_e_last_owner_account', { name }) : deniedWords(error, name),
+    })
   }
 
-  function accountWords(error: string, name: string): string | undefined {
-    return error === 'last_owner'
-      ? t('sf_e_last_owner_account', { name })
-      : deniedWords(error, name)
+  function deniedWords(error: string, name: string): string | undefined {
+    return error === 'permission_denied' ? t('sf_e_denied', { name }) : undefined
   }
 
   return (
@@ -359,7 +367,7 @@ export function StaffPeople({
                       ) : null}
                     </>
                   ) : null}
-                  {person.manageable && acts ? (
+                  {person.manageable && (acts || mayUnlink(person)) ? (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon" aria-label={person.name}>
@@ -377,33 +385,11 @@ export function StaffPeople({
                             {t('sf_newpin')}
                           </DropdownMenuItem>
                         ) : null}
-                        {!may('people.phone') ? null : !person.hasAccount ? (
-                          <DropdownMenuItem onSelect={() => setAsk({ kind: 'link', person })}>
-                            {t('sf_link')}
-                          </DropdownMenuItem>
-                        ) : (
-                          <DropdownMenuItem
-                            onSelect={() =>
-                              run(
-                                () =>
-                                  linkAccountAction({
-                                    venueId: view.venueId,
-                                    staffMemberId: person.id,
-                                    userId: null,
-                                  }),
-                                {
-                                  done: (answer) =>
-                                    answer.ok && answer.details.signIn === 'ended'
-                                      ? t('sf_unlinked', { name: person.name })
-                                      : t('st_saved'),
-                                  words: (error) => accountWords(error, person.name),
-                                },
-                              )
-                            }
-                          >
+                        {mayUnlink(person) ? (
+                          <DropdownMenuItem onSelect={() => setAsk({ kind: 'unlink', person })}>
                             {t('sf_unlink')}
                           </DropdownMenuItem>
-                        )}
+                        ) : null}
                         {may('people.remove') ? (
                           <>
                             <DropdownMenuSeparator />
@@ -437,26 +423,20 @@ export function StaffPeople({
             {view.withoutRole.map((person) => (
               <li key={person.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
                 <div className="min-w-0 flex-1 basis-40 break-words">
-                  {person.organizationRoles.length === 0 ? (
-                    <p className="font-medium">{person.name}</p>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        data-person={person.id}
-                        className="block min-h-11 w-full break-words text-left font-medium underline-offset-4 hover:underline"
-                        aria-label={t('sf_can_do', { name: person.name })}
-                        onClick={() => setOpened(person)}
-                      >
-                        {person.name}
-                      </button>
-                      <p className="text-xs text-muted-foreground">
-                        {person.organizationRoles
-                          .map((role) => wordedRole(t, role.name, role.kind))
-                          .join(', ')}
-                      </p>
-                    </>
-                  )}
+                  <button
+                    type="button"
+                    data-person={person.id}
+                    className="block min-h-11 w-full break-words text-left font-medium underline-offset-4 hover:underline"
+                    aria-label={t('sf_can_do', { name: person.name })}
+                    onClick={() => setOpened(person)}
+                  >
+                    {person.name}
+                  </button>
+                  <p className="text-xs text-muted-foreground empty:hidden">
+                    {person.organizationRoles
+                      .map((role) => wordedRole(t, role.name, role.kind))
+                      .join(', ')}
+                  </p>
                 </div>
                 {person.manageable && may('people.give_role') ? (
                   <Select
@@ -543,12 +523,36 @@ export function StaffPeople({
         runner={runner}
         onClose={() => setAsk(null)}
       />
-      <LinkDialog
-        person={ask?.kind === 'link' ? ask.person : null}
-        view={view}
-        runner={runner}
-        onClose={() => setAsk(null)}
-      />
+      <Dialog open={ask?.kind === 'unlink'} onOpenChange={(open) => !open && setAsk(null)}>
+        <DialogContent>
+          {ask?.kind === 'unlink' ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>{t('sf_unlink')}</DialogTitle>
+                <DialogDescription>
+                  {t('sf_unlink_body', { name: ask.person.name })}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setAsk(null)}>
+                  {t('sf_keep')}
+                </Button>
+                <Button
+                  variant="destructive"
+                  disabled={pending}
+                  onClick={() => {
+                    const { person } = ask
+                    setAsk(null)
+                    unlink(person)
+                  }}
+                >
+                  {t('sf_unlink')}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
       <Dialog open={ask?.kind === 'forGood'} onOpenChange={(open) => !open && setAsk(null)}>
         <DialogContent>
           {ask?.kind === 'forGood' ? (
@@ -575,8 +579,12 @@ export function StaffPeople({
                     const person = ask.person
                     setAsk(null)
                     run(
-                      () =>
-                        removeForGoodAction({ venueId: view.venueId, staffMemberId: person.id }),
+                      (endsPhones) =>
+                        removeForGoodAction({
+                          venueId: view.venueId,
+                          staffMemberId: person.id,
+                          endsPhones,
+                        }),
                       {
                         done: t('st_saved'),
                         words: (error) =>
@@ -782,88 +790,6 @@ function RenameDialog({
               {t('st_cancel')}
             </Button>
             <Button type="submit" disabled={pending || name.trim() === ''}>
-              {t('st_save')}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-/** Links a person to an account of the organisation, so a manager can use their own phone. */
-function LinkDialog({
-  person,
-  view,
-  runner,
-  onClose,
-}: {
-  person: StaffPersonView | null
-  view: StaffView
-  runner: Runner
-  onClose: () => void
-}) {
-  const t = useTranslations('ownerSettings')
-  const { pending, run } = runner
-  const [userId, setUserId] = useState('')
-  const close = () => {
-    setUserId('')
-    onClose()
-  }
-  return (
-    <Dialog open={person !== null} onOpenChange={(open) => !open && close()}>
-      <DialogContent>
-        <form
-          className="grid grid-cols-1 gap-4"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (person === null || userId === '') return
-            close()
-            run(
-              () =>
-                linkAccountAction({
-                  venueId: view.venueId,
-                  staffMemberId: person.id,
-                  userId,
-                }),
-              {
-                done: t('st_saved'),
-                words: (error) => {
-                  if (error === 'account_taken') {
-                    // Without a name to give, the sentence that names nobody.
-                    const other = view.accounts.find((account) => account.userId === userId)
-                    return other?.linkedTo
-                      ? t('sf_e_account', { other: other.linkedTo })
-                      : undefined
-                  }
-                  return error === 'last_owner'
-                    ? t('sf_e_last_owner_account', { name: person.name })
-                    : undefined
-                },
-              },
-            )
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{t('sf_link')}</DialogTitle>
-          </DialogHeader>
-          <Select value={userId} onValueChange={setUserId}>
-            <SelectTrigger className="w-full" aria-label={t('sf_link')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {view.accounts.map((account) => (
-                <SelectItem key={account.userId} value={account.userId}>
-                  {account.name} · {account.email}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={close}>
-              {t('st_cancel')}
-            </Button>
-            <Button type="submit" disabled={pending || userId === ''}>
               {t('st_save')}
             </Button>
           </DialogFooter>

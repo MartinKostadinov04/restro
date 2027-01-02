@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Signing out stops this phone's buzz (RR-86), from both places a person can sign out, and nothing
-// the browser does can hold the sign-out back. The server's row then ends through the push service's
-// answer and the worker's `push.expire` (apps/worker/tests/alerts.test.ts).
+// the browser does can hold the sign-out back. The server ends its row with the session, by the address
+// it is sent (server/security/own-phones.test.ts). And signing in keeps only one's own alerts (#1280).
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { NextIntlClientProvider } from 'next-intl'
@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { UserMenu } from '@/components/admin/user-menu'
 import { SignOutButton } from '@/components/auth/sign-out-button'
 import { SidebarProvider } from '@/components/ui/sidebar'
-import { stopPushOnThisBrowser } from '@/service/push-device'
+import { keepOnlyMyAlertsHere, stopPushOnThisBrowser } from '@/service/push-device'
 import messages from '../../messages/en.json'
 
 const signOut = vi.hoisted(() => vi.fn(async () => undefined))
@@ -30,10 +30,11 @@ function fakeWorker(getRegistration: () => Promise<unknown>) {
   })
 }
 
+const ADDRESS = 'https://push.example.test/this-phone'
 function holding() {
   const unsubscribe = vi.fn(async () => true)
   const getRegistration = vi.fn(async () => ({
-    pushManager: { getSubscription: async () => ({ unsubscribe }) },
+    pushManager: { getSubscription: async () => ({ endpoint: ADDRESS, unsubscribe }) },
   }))
   fakeWorker(getRegistration)
   return { unsubscribe, getRegistration }
@@ -65,7 +66,7 @@ describe('the sign-out button', () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'))
     expect(getRegistration).toHaveBeenCalledWith('/venues/')
     expect(unsubscribe).toHaveBeenCalledOnce()
-    expect(signOut).toHaveBeenCalledOnce()
+    expect(signOut).toHaveBeenCalledExactlyOnceWith({ fetchOptions: { body: { alerts: ADDRESS } } })
   })
 
   it('stays where it is and says so when the sign-out cannot reach the server (RR-88)', async () => {
@@ -137,6 +138,54 @@ describe('the user menu in the sidebar', () => {
     expect(unsubscribe).toHaveBeenCalledOnce()
     expect(signOut).toHaveBeenCalledOnce()
     vi.unstubAllGlobals()
+  })
+})
+
+describe('somebody signs in where alerts are on', () => {
+  const answers = (answer: () => Promise<Response>) => {
+    const asked = vi.fn<typeof fetch>(answer)
+    vi.stubGlobal('fetch', asked)
+    return asked
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps their own', async () => {
+    const { unsubscribe } = holding()
+    const asked = answers(async () => Response.json({ mine: true }))
+    await keepOnlyMyAlertsHere()
+    expect(asked.mock.calls[0]?.[0]).toBe('/api/auth/alerts/mine')
+    expect(JSON.parse(String(asked.mock.calls[0]?.[1]?.body))).toEqual({ alerts: ADDRESS })
+    expect(unsubscribe).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['they are somebody else’s', async () => Response.json({ mine: false })],
+    ['the server fails', async () => new Response('<html>', { status: 502 })],
+    ['nobody answers', async () => Promise.reject(new TypeError('offline'))],
+  ])('ends them where %s', async (_why, answer) => {
+    const { unsubscribe } = holding()
+    answers(answer)
+    await keepOnlyMyAlertsHere()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  })
+
+  it('asks nothing where none are on, and lets a browser without push in', async () => {
+    const asked = answers(async () => Response.json({ mine: true }))
+    await keepOnlyMyAlertsHere()
+    fakeWorker(async () => undefined)
+    await keepOnlyMyAlertsHere()
+    expect(asked).not.toHaveBeenCalled()
+  })
+
+  it('ends them and lets the person in within four seconds when the server hangs', async () => {
+    vi.useFakeTimers()
+    const { unsubscribe } = holding()
+    answers(() => new Promise(() => undefined))
+    const done = vi.fn()
+    void keepOnlyMyAlertsHere().then(done)
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    expect(done).toHaveBeenCalledOnce()
   })
 })
 
