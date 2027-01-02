@@ -31,6 +31,7 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
   let milaId: string
   let nikolaId: string
   let radaId: string
+  let doraId: string
   let deviceUserId: string
   const deviceSession = `device-${randomUUID()}`
 
@@ -50,6 +51,8 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
     annId = await person('Ann', ['alerts.answer'])
     milaId = await person('Mila', ['night.view_full', 'log.view', 'money.follow_up'])
     nikolaId = await person('Nikola', ['night.view_full', 'log.view', 'money.follow_up'])
+    // Follows up on money and answers alerts.
+    doraId = await person('Dora', ['night.view_full', 'alerts.answer', 'money.follow_up'])
     // Follows up on money, but reads no tips.
     radaId = await person('Rada', ['money.follow_up'])
     deviceUserId = await world.addUser('member')
@@ -325,9 +328,9 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
   }
 
   /** A refund of line 1 asked for, called with no answer, and then Restro was removed. */
-  async function notKnown() {
+  async function notKnown(position = 1) {
     const payment = await paid()
-    const refundId = refundIdOf(await tap(payment.id))
+    const refundId = refundIdOf(await tap(payment.id, position))
     await begun(refundId)
     await unanswered(refundId)
     await removed()
@@ -911,16 +914,16 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       return nameOf(row?.seen?.who)
     }
     /** Nobody knew of it, and Mila records that it wasn't refunded. */
-    async function notMade() {
-      const scene = await notKnown()
+    async function notMade(position = 1) {
+      const scene = await notKnown(position)
       const given = await answer(scene.refundId, 'not_refunded')
       expect(given).toMatchObject({ status: 'accepted' })
       return { ...scene, entry: entryOf(given) }
     }
     /** The money asked back again for the same line, and not sent yet. */
-    async function askAgain(paymentId: string) {
+    async function askAgain(paymentId: string, position = 1) {
       await connected()
-      return refundIdOf(await tap(paymentId))
+      return refundIdOf(await tap(paymentId, position))
     }
     /** Asked back again, and the provider says no. */
     async function askedAndDeclined(paymentId: string) {
@@ -1074,7 +1077,7 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       const next = await askAgain(payment.id)
       expect(next).not.toBe(refundId)
       expect(await failedIds(payment.id)).toEqual([])
-      expect(await gotIt(refundId)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await gotIt(refundId)).toMatchObject({ status: 'refused', code: 'refund_settled' })
     })
 
     it('gone while the new refund is under way, and back when the provider declines it', async () => {
@@ -1119,7 +1122,7 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       expect(await rowsFor('failed', payment.id)).toMatchObject([
         { refundId: next, stornoMade: true },
       ])
-      expect(await gotIt(refundId)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await gotIt(refundId)).toMatchObject({ status: 'refused', code: 'refund_settled' })
       expect(await gotItTakenFor(payment.id)).toEqual([next])
       expect(await failedIds(payment.id)).toEqual([])
     })
@@ -1161,7 +1164,7 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       await observe(payment, [{ ref: 're_tonight_2', amountMinor: 1_200, rf: refundId }])
       expect((await rowOf(payment.id, refundId)).failed_at).toBeNull()
       expect(await failedIds(payment.id)).toEqual([])
-      expect(await gotIt(next)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await gotIt(next)).toMatchObject({ status: 'refused', code: 'refund_settled' })
     })
 
     it.each(['the provider', 'a person'])(
@@ -1216,16 +1219,20 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       expect(await failedIds(other.payment.id)).toEqual([])
     })
 
-    it('one a person says wasn’t made has no row beside a made one, whatever stornos were made', async () => {
-      const { payment } = await failedAfterStorno('a person')
+    it('one a person says wasn’t made has no row beside a made one, until both have a storno', async () => {
+      const { payment, refundId } = await failedAfterStorno('a person')
       const next = await askAgain(payment.id)
       await begun(next)
       await sent(next, 're_tonight_8')
       await observe(payment, [{ ref: 're_tonight_8', amountMinor: 1_200, rf: next }])
-      await storno(next)
       // Its row would say that the guest still has to get the money back.
       expect(await failedIds(payment.id)).toEqual([])
       expect(await gotItTakenFor(payment.id)).toEqual([])
+      await storno(next)
+      // Now it says that two stornos were made, and nobody's "It wasn't refunded" (#1412).
+      expect(await rowsFor('failed', payment.id)).toMatchObject([
+        { refundId, twoStornosMinor: 1_200, recorded: null, stillOwed: false },
+      ])
     })
 
     it('one that failed after its storno, then a new one nobody knows the end of: only the question', async () => {
@@ -1360,6 +1367,10 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       expect(await gotIt(refundId)).toMatchObject({ status: 'refused', code: 'refund_settled' })
     })
 
+    /** Whether Tonight says under each failed refund's row that the guest still has to get the money. */
+    const stillOwed = async (paymentId: string) =>
+      (await rowsFor('failed', paymentId))?.map((row) => 'stillOwed' in row && row.stillOwed)
+
     /** The alerts raised about a payment beside "a refund was made", the open ones, oldest first. */
     async function otherAlerts(paymentId: string) {
       const { rows } = await world.owner.query<{ kind: string }>(
@@ -1394,19 +1405,124 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       },
     )
 
-    it('the same money refunded twice is told once, when the provider lists both', async () => {
-      const { payment, refundId } = await notMade()
-      const next = await askAgain(payment.id)
+    const FAILED = 'payment_refund_failed'
+    const TWICE = 'payment_refund_twice'
+
+    /** A refund that the provider listed and then said failed; its alert is open. */
+    async function failedAfterListed() {
+      const payment = await paid()
+      const refundId = refundIdOf(await tap(payment.id))
+      const ref = `re_${randomUUID()}`
+      await begun(refundId)
+      await sent(refundId, ref)
+      const listed = { ref, amountMinor: 1_200, rf: refundId, failed: true }
+      await observe(payment, [{ ...listed, failed: false }])
+      await observe(payment, [listed])
+      expect(await otherAlerts(payment.id)).toEqual([FAILED])
+      return { payment, refundId, listed }
+    }
+
+    it.each(['asked for', 'held', 'not known', 'made'])(
+      'nobody is told any longer that a refund failed once the money is asked back again: %s',
+      async (state) => {
+        const { payment, listed } = await failedAfterListed()
+        expect(await stillOwed(payment.id)).toEqual([true])
+        if (state === 'not known') await askedAndNotKnown(payment.id)
+        else {
+          const next = await askAgain(payment.id)
+          if (state !== 'asked for') {
+            await begun(next)
+            await sent(next, 're_again')
+            const again = { ref: 're_again', amountMinor: 1_200, rf: next }
+            await observe(payment, [listed, { ...again, pending: state === 'held' }])
+          }
+        }
+        expect(await otherAlerts(payment.id)).toEqual([])
+        expect(await stillOwed(payment.id)).toEqual([])
+      },
+    )
+
+    it.each(['declined at once', 'listed, then failed'])(
+      'the next refund of the same money fails too, and that is told once: %s',
+      async (how) => {
+        const { payment, listed } = await failedAfterListed()
+        const next = await askAgain(payment.id)
+        await begun(next)
+        if (how === 'declined at once') await step(next, 'failed', { code: 'declined' })
+        else {
+          await sent(next, 're_next')
+          const again = { ref: 're_next', amountMinor: 1_200, rf: next }
+          await observe(payment, [listed, again])
+          for (let reading = 0; reading < 2; reading += 1) {
+            await observe(payment, [listed, { ...again, failed: true }])
+          }
+        }
+        expect(await otherAlerts(payment.id)).toEqual([FAILED])
+        expect(await stillOwed(payment.id)).toEqual([true])
+      },
+    )
+
+    it.each(['made', 'held'])(
+      'a refund that fails is not told while the venue’s own of as much is %s, and is once that fails',
+      async (state) => {
+        const payment = await paid()
+        const refundId = refundIdOf(await tap(payment.id, 2))
+        await begun(refundId)
+        await sent(refundId, 're_ours')
+        const ours = { ref: 're_ours', amountMinor: 1_000, rf: refundId }
+        const theirs = { ref: 're_theirs', amountMinor: 1_000, pending: state === 'held' }
+        await observe(payment, [{ ...ours, pending: true }])
+        await observe(payment, [{ ...ours, pending: true }, theirs])
+        await observe(payment, [{ ...ours, failed: true }, theirs])
+        expect(await otherAlerts(payment.id)).toEqual([])
+        expect(await stillOwed(payment.id)).toEqual([false])
+        await observe(payment, [
+          { ...ours, failed: true },
+          { ...theirs, pending: false, failed: true },
+        ])
+        expect(await otherAlerts(payment.id)).toEqual([FAILED])
+      },
+    )
+
+    it('one made in the provider’s dashboard, held, seen by somebody and then failed, is told', async () => {
+      const payment = await paid()
+      const held = { ref: 're_dashboard', amountMinor: 2_200 }
+      await observe(payment, [{ ...held, pending: true }])
+      const { rows } = await world.owner.query<{ id: string }>(
+        'select id from restro.alerts where subject_id = $1 and done_at is null',
+        [payment.id],
+      )
+      for (const { id } of rows) {
+        expect(await run({ type: 'alert.done', alertId: id }, by(doraId))).toMatchObject({
+          status: 'accepted',
+        })
+      }
+      for (let reading = 0; reading < 2; reading += 1) {
+        await observe(payment, [{ ...held, failed: true }])
+      }
+      expect(await otherAlerts(payment.id)).toEqual([FAILED])
+      expect(await stillOwed(payment.id)).toEqual([true])
+    })
+
+    it('the same money refunded twice is told once, and only when both are made', async () => {
+      const { payment, refundId } = await notMade(2)
+      const next = await askAgain(payment.id, 2)
       await begun(next)
       await sent(next, 're_double_2')
-      const both = [
-        { ref: 're_double_1', amountMinor: 1_200, rf: refundId },
-        { ref: 're_double_2', amountMinor: 1_200, rf: next },
-      ]
-      await observe(payment, both.slice(1))
+      const first = { ref: 're_double_1', amountMinor: 1_000, rf: refundId }
+      const second = { ref: 're_double_2', amountMinor: 1_000, rf: next }
+      const read = async (...list: Parameters<typeof observe>[1][number][]) => {
+        expect(await observe(payment, list)).toMatchObject({ status: 'accepted' })
+      }
+      await read(second)
+      await read({ ...first, pending: true }, second)
+      await read(first, { ...second, pending: true })
       expect(await otherAlerts(payment.id)).toEqual([])
-      for (let reading = 0; reading < 2; reading += 1) await observe(payment, both)
-      expect(await otherAlerts(payment.id)).toHaveLength(1)
+      for (let reading = 0; reading < 2; reading += 1) await read(first, second)
+      expect(await otherAlerts(payment.id)).toEqual([TWICE])
+      // One of them failed after all: the guest has the money once.
+      await read({ ...first, failed: true }, second)
+      expect(await otherAlerts(payment.id)).toEqual([])
     })
 
     it('another line’s refund does not end it', async () => {
@@ -1416,21 +1532,23 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       expect(await failedIds(payment.id)).toEqual([refundId])
     })
 
-    it('a refund the provider itself reports as failed, with no storno, stays out', async () => {
+    it('one the provider declines at once stays out; one it listed first and then said failed does not', async () => {
       const { payment, refundId } = await notKnown()
       await step(refundId, 'failed', { code: 'declined' })
       expect((await rowOf(payment.id, refundId)).failed_at).not.toBeNull()
       expect(await failedIds(payment.id)).toEqual([])
-      expect(await gotIt(refundId)).toMatchObject({ status: 'refused', code: 'invalid_command' })
-      // Nor where a person had said that it was refunded.
+      expect(await gotIt(refundId)).toMatchObject({ status: 'refused', code: 'refund_settled' })
+      // Listed first, its money is still owed: also where a person had said that it was refunded.
       const other = await notKnown()
       await answer(other.refundId, 'refunded')
       await observe(other.payment, [
         { ref: 're_tonight_3', amountMinor: 1_200, rf: other.refundId, failed: true },
       ])
-      expect(await failedIds(other.payment.id)).toEqual([])
-      expect(await gotIt(other.refundId)).toMatchObject({ code: 'invalid_command' })
-      // Nor where the provider said that it went through, then that it failed: its word, not the
+      expect(await rowsFor('failed', other.payment.id)).toMatchObject([
+        { refundId: other.refundId, stornoMade: false, recorded: null, stillOwed: false },
+      ])
+      expect(await gotIt(other.refundId)).toMatchObject({ status: 'accepted' })
+      // And where the provider said that it went through, then that it failed: its word, not the
       // person's "It wasn't refunded" from before.
       const third = await notMade()
       for (const failed of [false, true]) {
@@ -1440,8 +1558,10 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       }
       const row = await rowOf(third.payment.id, third.refundId)
       expect([row.failed_at, row.confirmed_at]).not.toContain(null)
-      expect(await failedIds(third.payment.id)).toEqual([])
-      expect(await gotIt(third.refundId)).toMatchObject({ code: 'invalid_command' })
+      expect(await rowsFor('failed', third.payment.id)).toMatchObject([
+        { refundId: third.refundId, stornoMade: false, recorded: null, stillOwed: false },
+      ])
+      expect(await gotIt(third.refundId)).toMatchObject({ status: 'accepted' })
     })
 
     it('a waiter does not see it or answer it, the shared tablet sees it, and tips show only to those who read them', async () => {
@@ -1613,12 +1733,10 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
         "select id from restro.alerts where kind = 'payment_refunded' and subject_id = $1",
         [payment.id],
       )
-      expect(
-        await run(
-          { type: 'alert.done', alertId: rows[0]?.id },
-          by(await person('Dora', ['night.view_full', 'alerts.answer', 'money.follow_up'])),
-        ),
-      ).toMatchObject({ status: 'accepted', details: { changed: true } })
+      expect(await run({ type: 'alert.done', alertId: rows[0]?.id }, by(doraId))).toMatchObject({
+        status: 'accepted',
+        details: { changed: true },
+      })
       const log = await readLog(world.app, {
         tenantId: world.tenantId,
         venueId: world.venueId,

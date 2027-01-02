@@ -46,6 +46,7 @@ import {
   PAYMENT_UNCONFIRMED_KIND,
   PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND,
   PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
+  REFUND_ALERT_KINDS,
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { logLateAnswer } from './late-answer'
@@ -146,6 +147,7 @@ export function paymentObserve() {
         [
           PAYMENT_REFUNDED_KIND,
           PAYMENT_REFUND_HELD_KIND,
+          ...REFUND_ALERT_KINDS,
           PAYMENT_DISPUTED_KIND,
           PAYMENT_UNCONFIRMED_KIND,
         ],

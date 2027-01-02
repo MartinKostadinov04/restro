@@ -42,6 +42,7 @@ import { type Locked, lockAccountRow, lockRoute, refusedLock } from './pay-route
 import { prepaymentOf, songPaymentOf, tablePaymentOf } from './payment-kind'
 import { failedRefundSeen, failedRefundStanding } from './payment-todos'
 import { advancePrepaymentOf } from './refund-advance'
+import { settleFailedAlerts, settleTwiceAlerts } from './refund-alerts'
 import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
 import { noReceiptFor, receiptNotKnown } from './refund-receipt'
 import { refundHeld, refundNotKnown, refundNotKnownSql, standingAnswer } from './refund-result'
@@ -396,6 +397,16 @@ export async function reconcileRefunds(
   // Last, once every other row stands as the list says: the next try's amount is worked out from
   // what this reading leaves of the card (`nextTryMinor`).
   for (const row of notThrough) await markRefundFailed(stx, locked, row, totalMinor)
+  await settleTwiceAlerts(
+    stx,
+    payment,
+    refunds.flatMap((refund) => {
+      const row = byRef.get(refund.ref)
+      if (row === undefined || row.failedAt === null) return []
+      return [{ refundId: row.id, made: !refund.failed && !refund.pending }]
+    }),
+  )
+  await settleFailedAlerts(stx, payment)
   if (rowsMinor > totalMinor) unmatched += 1
   return {
     added,
@@ -605,6 +616,8 @@ export async function askedAgain(
   payment: RefundPayment,
   row: RefundRow,
 ): Promise<RefundRow | null> {
+  // One made outside Restro names no line: nothing says that another gave the same money back.
+  if (!ownRefund(row)) return null
   const [other] = await stx.tx
     .select()
     .from(paymentRefunds)
@@ -750,6 +763,8 @@ async function nextTryMinor(
  * there is no new try. One whose result was not known for a while (`unknown_at`, #1290) is never
  * tried again by itself: a person may have given that money back meanwhile. The alert about the
  * refund closes only once no row of the line stands any more; on a payment with one card, at once.
+ * Where no try is left and the guest still has to get money back that the provider had listed as
+ * refunded, the venue's people are told (#1412, `settleFailedAlerts`).
  */
 export async function afterRefundFailed(
   stx: ServiceTx,
@@ -757,6 +772,17 @@ export async function afterRefundFailed(
   row: RefundRow,
   /** What a reading just showed as refunded of the card; left out, what is stored. */
   refundedMinor?: number,
+): Promise<void> {
+  await tryAgainOrEnd(stx, locked, row, refundedMinor)
+  await settleFailedAlerts(stx, locked.payment, { payment: locked.payment, row })
+}
+
+/** `afterRefundFailed`: the next try, or the end of the refund's alert. */
+async function tryAgainOrEnd(
+  stx: ServiceTx,
+  locked: RefundLocked,
+  row: RefundRow,
+  refundedMinor: number | undefined,
 ): Promise<void> {
   const { payment } = locked
   if (row.unknownAt !== null) return closeRefundAlert(stx, payment, row)
@@ -1231,8 +1257,9 @@ async function markFailedSeen(
   const { payment } = locked
   // And only one that has its row on Tonight (`refundsFailed`), which a song request's payment never
   // has (#869).
-  const listed = payment.songRequestId === null && (await is(failedRefundStanding))
-  if (!listed) return refused(null, 'invalid_command')
+  if (payment.songRequestId !== null) return refused(null, 'invalid_command')
+  // The row was there and is gone: the same money was asked for again, or went back (#1412).
+  if (!(await is(failedRefundStanding))) return refused(null, 'refund_settled')
   // A second answer changes nothing: the first person's is kept, and no Undo is offered for it.
   if ((await is(failedRefundSeen)) === seen) {
     return accepted(null, { details: { refundId: refund.id, seen, changed: false } })

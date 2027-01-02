@@ -83,6 +83,28 @@ export function refundHasNoReceipt(tx: ReadTx) {
 }
 
 /**
+ * Whether the storno of a refund of Restro's own is made already: an earlier refund of the same
+ * payment, line and card had its storno and then didn't go through, and this one gives back the same
+ * money. One storno stands for it, so nobody is asked for a second (#1412). Not where the earlier one
+ * was of less money. A refund made in the provider's dashboard is of no line: it asks for its own.
+ * The outer refund goes by its table's name, so the rule holds in a select of that table alone.
+ */
+export const stornoCoveredSql = sql<boolean>`("payment_refunds"."origin" = 'line'
+  and "payment_refunds"."failed_at" is null
+  and exists (select 1 from ${paymentRefunds} r
+    where r.payment_id = "payment_refunds"."payment_id" and r.origin = 'line'
+      and r.line_position is not distinct from "payment_refunds"."line_position"
+      and r.hold_id is not distinct from "payment_refunds"."hold_id"
+      and r.id <> "payment_refunds"."id"
+      and r.failed_at is not null and r.storno_at is not null
+      and r.amount_minor >= "payment_refunds"."amount_minor"))`
+
+/** Whether a refund owes no storno: no receipt covers its money, or the storno is made already. */
+export function refundOwesNoStorno(tx: ReadTx) {
+  return sql<boolean>`(${refundHasNoReceipt(tx)} or ${stornoCoveredSql})`
+}
+
+/**
  * True while nobody knows whether a receipt was printed for a payment (#1290): the card was charged
  * and the till has not proven the close, or a booking's prepayment has no receipt yet. A manager's
  * "Receipt printed" is proof, and "Paid twice" says whose the receipt is. It turns false by itself

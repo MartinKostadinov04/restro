@@ -85,6 +85,7 @@ import {
   alertPermission,
   PAYMENT_ACCESS_WAITING_KIND,
   PAYMENT_REFUND_ALARM_KIND,
+  PAYMENT_REFUND_FAILED_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
   PAYMENT_STUCK_KIND,
@@ -107,7 +108,9 @@ import {
   reviveNotRefunded,
 } from './payment-refunds'
 import { advanceBill, advanceBillOn, advancePrepaymentOf, refundBillIdSql } from './refund-advance'
+import { settleFailedAlerts } from './refund-alerts'
 import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
+import { stornoCoveredSql } from './refund-receipt'
 import { refundGivenUpSql, refundHeld, standingAnswer } from './refund-result'
 import {
   earlierUnknownSql,
@@ -439,8 +442,14 @@ export function paymentRefundLine() {
     // No `quickOnSharedDevice`: on a shared tablet a person's own PIN names who tapped, and the Log
     // and the end of the night show that name beside every refund.
     async handle(stx, command) {
+      // A line of a bill that used a party's prepayment may be refunded from that payment too (D181).
+      const [own] = await stx.tx
+        .select()
+        .from(payments)
+        .where(and(eq(payments.id, command.paymentId), eq(payments.venueId, stx.venueId)))
       const locked = await lockRoute(stx, command.paymentId, {
-        alertKinds: [PAYMENT_REFUNDED_KIND],
+        alertKinds: [PAYMENT_REFUNDED_KIND, PAYMENT_REFUND_FAILED_KIND],
+        alertsAlsoOf: own === undefined ? [] : ((await advanceLinePayments(stx, own)) ?? []),
       })
       if (refusedLock(locked)) return locked
       const { payment } = locked
@@ -540,11 +549,29 @@ export function paymentRefundLine() {
       })
       // The manager's storno to-do, with the receipt's number, date and fiscal memory number, is
       // read from this row like any refund's (`refundsToDo`): the alert tells the group once.
-      await insertRefundAlert(stx, payment, id)
+      if ((await firstOwingStorno(stx, [id])) !== undefined) {
+        await insertRefundAlert(stx, payment, id)
+      }
+      await settleFailedAlerts(stx, payment)
       await checkNight(stx, payment.id)
       return accepted(null, { details: { refundId: id, amountMinor, paymentId: payment.id } })
     },
   })
+}
+
+/**
+ * The first of these new refunds of a line whose storno isn't made already (`stornoCoveredSql`, #1412):
+ * the one the storno is asked for. None where an earlier storno stands for every one of them.
+ */
+async function firstOwingStorno(
+  stx: ServiceTx,
+  refundIds: readonly string[],
+): Promise<string | undefined> {
+  const rows = await stx.tx
+    .select({ id: paymentRefunds.id })
+    .from(paymentRefunds)
+    .where(and(inArray(paymentRefunds.id, [...refundIds]), sql`not ${stornoCoveredSql}`))
+  return refundIds.find((id) => rows.some((row) => row.id === id))
 }
 
 /** What the bounds see of one card of a group payment: the card's charge and refunds (#546). */
@@ -683,7 +710,9 @@ async function refundGroupLine(
   const [first] = ids
   if (first === undefined) return refused(null, 'refund_above_line')
   // The venue's group is told once for the line; each card's row is its own storno to-do.
-  await insertRefundAlert(stx, payment, first)
+  const owing = await firstOwingStorno(stx, ids)
+  if (owing !== undefined) await insertRefundAlert(stx, payment, owing)
+  await settleFailedAlerts(stx, payment)
   await checkNight(stx, payment.id)
   return accepted(null, {
     details: {
@@ -849,6 +878,9 @@ async function resendFailedParts(
   }
   const [first] = ids
   if (first === undefined) return refused(null, 'refund_already')
+  for (const id of new Set(parts.map((part) => part.payment.id))) {
+    await settleFailedAlerts(stx, { id })
+  }
   await checkNight(stx, payment.id)
   return accepted(null, {
     details: {
@@ -1091,13 +1123,23 @@ async function refundAdvanceLine(
   }
   const [first] = written
   if (first === undefined) return refused(null, 'refund_above_line')
-  // The venue's group is told once for the line, about the payment of its first part (the card's
-  // where it has one), so the alert closes with that part's storno; each part's row is its own
-  // storno to-do. It names the bill's table either way.
-  await insertRefundAlert(stx, first.part.payment, first.id, undefined, {
-    tableId: payment.tableId,
-    paymentDate: payment.serviceDate,
-  })
+  // The venue's group is told once for the line, about the payment of its first part that owes a
+  // storno (the card's where it has one), so the alert closes with that part's storno; each part's
+  // row is its own storno to-do. It names the bill's table either way.
+  const owing = await firstOwingStorno(
+    stx,
+    written.map(({ id }) => id),
+  )
+  const told = written.find(({ id }) => id === owing)
+  if (told !== undefined) {
+    await insertRefundAlert(stx, told.part.payment, told.id, undefined, {
+      tableId: payment.tableId,
+      paymentDate: payment.serviceDate,
+    })
+  }
+  for (const id of new Set(parts.map((part) => part.payment.id))) {
+    await settleFailedAlerts(stx, { id })
+  }
   await checkNight(stx, payment.id)
   return accepted(null, {
     details: {
@@ -1193,7 +1235,12 @@ export function paymentRefundSent() {
         stx,
         found.paymentId,
         raises
-          ? [PAYMENT_REFUNDED_KIND, PAYMENT_ACCESS_WAITING_KIND, PAYMENT_STUCK_KIND]
+          ? [
+              PAYMENT_REFUNDED_KIND,
+              PAYMENT_REFUND_FAILED_KIND,
+              PAYMENT_ACCESS_WAITING_KIND,
+              PAYMENT_STUCK_KIND,
+            ]
           : [PAYMENT_REFUNDED_KIND],
         alertsAlsoOf,
       )

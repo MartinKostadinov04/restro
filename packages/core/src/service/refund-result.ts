@@ -152,6 +152,18 @@ export async function refundsHeldOf(
   return row?.heldMinor ?? 0
 }
 
+/**
+ * Whether another refund of Restro's own of the same money (the payment, line and card) was made, is
+ * under way or isn't known (#1412), for a select that joins it to others. While it is, no list says
+ * that the guest still has to get this one's money back.
+ */
+export const refundAskedAgainSql: SQL<boolean> = sql<boolean>`("payment_refunds"."origin" <> 'provider'
+  and exists (select 1 from ${paymentRefunds} r
+    where r.payment_id = "payment_refunds"."payment_id" and r.origin = "payment_refunds"."origin"
+      and r.line_position is not distinct from "payment_refunds"."line_position"
+      and r.hold_id is not distinct from "payment_refunds"."hold_id"
+      and r.id <> "payment_refunds"."id" and r.failed_at is null))`
+
 /** A payment's or a card's refunded total, with what the provider holds of it. */
 export interface RefundedRow {
   readonly refundedMinor: number

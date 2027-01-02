@@ -961,7 +961,7 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       expect(await listedOf(bill.id)).toEqual([second.id])
       const gotIt = (refundId: string) =>
         run({ type: 'payment.refund_failed_seen', refundId }, context(user(managerId)))
-      expect(await gotIt(first.id)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await gotIt(first.id)).toMatchObject({ status: 'refused', code: 'refund_settled' })
       expect(await gotIt(second.id)).toMatchObject({ status: 'accepted' })
       expect(await listedOf(bill.id)).toEqual([])
     })
@@ -1000,7 +1000,7 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       expect(await listedOf(bill.id)).toEqual([second.id])
       const gotIt = (refundId: string) =>
         run({ type: 'payment.refund_failed_seen', refundId }, context(user(managerId)))
-      expect(await gotIt(first.id)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await gotIt(first.id)).toMatchObject({ status: 'refused', code: 'refund_settled' })
       expect(await gotIt(second.id)).toMatchObject({ status: 'accepted' })
       expect(await listedOf(bill.id)).toEqual([])
     })
@@ -1016,7 +1016,7 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       expect(await listedOf(tried.bill.id)).toEqual([])
       expect(await gotIt(tried.refundId)).toMatchObject({
         status: 'refused',
-        code: 'invalid_command',
+        code: 'refund_settled',
       })
       // A person recorded that it wasn’t refunded: nothing sends it again.
       const said = await wholeCard(true)
@@ -1045,7 +1045,7 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       expect(await listed()).toEqual([first.id])
       const gotIt = (refundId: string) =>
         run({ type: 'payment.refund_failed_seen', refundId }, context(user(managerId)))
-      expect(await gotIt(second.id)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await gotIt(second.id)).toMatchObject({ status: 'refused', code: 'refund_settled' })
       expect(await gotIt(first.id)).toMatchObject({ status: 'accepted' })
       expect(await listed()).toEqual([])
     })

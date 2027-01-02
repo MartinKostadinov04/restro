@@ -99,12 +99,13 @@ import { type ReceiptNotBrought, receiptsNotBrought } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
 import { refundAskers, UNKNOWN_ASKER } from './refund-asker'
 import { ownRefund } from './refund-origins'
-import { receiptNotKnownSql, refundHasNoReceipt } from './refund-receipt'
+import { receiptNotKnownSql, refundOwesNoStorno } from './refund-receipt'
 import {
   heldOutsideSql,
   type RefundAnswer,
   type RefundResultRow,
   refundAnswerColumns,
+  refundAskedAgainSql,
   refundHeld,
   refundMadeInFull,
   refundMadeMinor,
@@ -130,7 +131,10 @@ export interface RecordedBy {
 export interface RefundRecord {
   /** Nobody knows whether it went through: a person looks at the provider and records it. */
   readonly unknown: boolean
-  /** That person's answer; null while none stands, or once the provider's own word came. */
+  /**
+   * That person's answer; null while none stands, or once the provider's own word came. "It wasn't
+   * refunded" is null too once the same money was asked for again (#1412): nobody pays it twice.
+   */
   readonly answer: (RecordedBy & { readonly value: RefundAnswer }) | null
   /** Nobody knows whether a receipt was printed: a storno only if one was (`receiptNotKnown`). */
   readonly receiptUnknown: boolean
@@ -144,6 +148,8 @@ interface AnsweredRow extends RefundResultRow {
 }
 
 interface RecordRow extends AnsweredRow {
+  /** Another refund of the same money was made, is under way or isn't known (#1412). */
+  readonly askedAgain: boolean
   readonly noReceipt: boolean
   readonly receiptUnknown: boolean
   readonly noReceiptAt: Date | null
@@ -156,6 +162,7 @@ const recordColumns = {
   noReceiptAt: paymentRefunds.noReceiptAt,
   noReceiptBy: paymentRefunds.noReceiptBy,
   receiptUnknown: receiptNotKnownSql,
+  askedAgain: refundAskedAgainSql,
 } as const
 
 /** Whom these rows' answers are signed by, for one read of the names. */
@@ -174,9 +181,10 @@ function answerOf(row: AnsweredRow, names: ReadonlyMap<string, Who>): RefundReco
 
 function refundRecordOf(row: RecordRow, names: ReadonlyMap<string, Who>): RefundRecord {
   const receiptUnknown = row.receiptUnknown && !row.noReceipt
+  const answer = answerOf(row, names)
   return {
     unknown: refundNotKnown(row),
-    answer: answerOf(row, names),
+    answer: answer?.value === 'not_refunded' && row.askedAgain ? null : answer,
     receiptUnknown,
     noReceiptSaid:
       !receiptUnknown || row.noReceiptAt === null || row.noReceiptBy === null
@@ -1210,7 +1218,7 @@ async function moneySections(
       origin: paymentRefunds.origin,
       providerKind: payments.providerKind,
       waitsForAccess: refundWaitsForAccessSql,
-      noReceipt: refundHasNoReceipt(tx),
+      noReceipt: refundOwesNoStorno(tx),
       stornoVia: sql<string | null>`(select l.via from ${logEntries} l
         where l.venue_id = ${paymentRefunds.venueId} and l.payment_id = ${paymentRefunds.paymentId}
           and l.kind = 'payment.storno'
@@ -1241,7 +1249,7 @@ async function moneySections(
                 // storno, unless a person recorded that no receipt was printed.
                 or(
                   and(isNull(paymentRefunds.providerRefundRef), isNull(paymentRefunds.answer)),
-                  not(refundHasNoReceipt(tx)),
+                  not(refundOwesNoStorno(tx)),
                 ),
                 not(noReceiptSaidSql),
               ),
@@ -1643,7 +1651,7 @@ export async function readPaymentDetail(
               stornoBy: paymentRefunds.stornoBy,
               origin: paymentRefunds.origin,
               waitsForAccess: refundWaitsForAccessSql,
-              noReceipt: refundHasNoReceipt(tx),
+              noReceipt: refundOwesNoStorno(tx),
               serviceDate: paymentRefunds.serviceDate,
             })
             .from(paymentRefunds)
