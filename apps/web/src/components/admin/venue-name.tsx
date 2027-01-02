@@ -8,7 +8,7 @@
 // page title follow at once: the action revalidates the layout.
 import { PencilIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useState, useTransition } from 'react'
+import { useId, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -33,6 +33,9 @@ export function VenueName({ venueId, name, canEdit }: VenueNameProps) {
   const [editing, setEditing] = useState(false)
   const [pending, startTransition] = useTransition()
   const pencil = useFocusAfterRename(editing)
+  const nameId = useId()
+  const pencilId = `${nameId}-name`
+  const helpId = `${pencilId}-description`
   const again = useSignInAgain()
 
   if (!canEdit) return <span data-testid="venue-name">{name}</span>
@@ -70,6 +73,7 @@ export function VenueName({ venueId, name, canEdit }: VenueNameProps) {
           onCancel={() => setEditing(false)}
           className="max-w-xs"
           testId="venue-name-field"
+          describedBy={helpId}
         />
       ) : (
         <div className="flex min-w-0 items-center gap-1">
@@ -78,6 +82,8 @@ export function VenueName({ venueId, name, canEdit }: VenueNameProps) {
           </span>
           <Button
             ref={pencil}
+            id={pencilId}
+            aria-describedby={helpId}
             type="button"
             variant="ghost"
             size="icon"
@@ -90,7 +96,9 @@ export function VenueName({ venueId, name, canEdit }: VenueNameProps) {
           </Button>
         </div>
       )}
-      <p className="text-xs text-muted-foreground">{t('help')}</p>
+      <p id={helpId} className="text-xs text-muted-foreground">
+        {t('help')}
+      </p>
     </div>
   )
 }

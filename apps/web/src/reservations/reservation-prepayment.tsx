@@ -621,7 +621,12 @@ export function PrepaymentSection({
               value={text}
               disabled={busy}
               aria-invalid={problem === null ? undefined : true}
-              aria-describedby={problem === null ? undefined : `rv-prepay-problem-${detail.row.id}`}
+              aria-describedby={[
+                problem === null ? null : `rv-prepay-problem-${detail.row.id}`,
+                `rv-prepay-amount-${detail.row.id}-description`,
+              ]
+                .filter((each) => each !== null)
+                .join(' ')}
               data-testid="rv-prepay-amount"
               onChange={(event) => {
                 setText(event.target.value)
@@ -638,7 +643,7 @@ export function PrepaymentSection({
             />
             <span className="text-muted-foreground">{prepayment.currency}</span>
           </div>
-          <p className="text-muted-foreground">
+          <p id={`rv-prepay-amount-${detail.row.id}-description`} className="text-muted-foreground">
             {t('pp_amount_d', { held: money(prepayment.heldMinor, prepayment.currency) })}
           </p>
           {/* The shared error line (#450): it takes its room once the press that left the field is over. */}

@@ -142,6 +142,7 @@ export function DesignPreview({
   }
   const servicesId = useId()
   const snapshot = useDraftSnapshot(draft, theme, values)
+  const noService = services && snapshot !== null && !anyServiceOn(snapshot.features)
 
   const content = useMemo<FrameContent | null>(
     () =>
@@ -176,14 +177,17 @@ export function DesignPreview({
             checked={services}
             onCheckedChange={setServices}
             data-testid="design-preview-services"
+            aria-describedby={noService ? `${servicesId}-description` : undefined}
           />
           <Label htmlFor={servicesId} className="font-normal">
             {t('services')}
           </Label>
         </div>
       </div>
-      {services && snapshot !== null && !anyServiceOn(snapshot.features) ? (
-        <p className="text-xs text-muted-foreground">{t('servicesNoneOn')}</p>
+      {noService ? (
+        <p id={`${servicesId}-description`} className="text-xs text-muted-foreground">
+          {t('servicesNoneOn')}
+        </p>
       ) : null}
       <div
         className="relative min-h-0 flex-1 overflow-hidden rounded-lg border bg-muted/40"

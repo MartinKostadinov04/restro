@@ -475,19 +475,22 @@ export function MinutesSelect({
   value,
   choices,
   onChange,
+  describedBy,
 }: {
   id: string
   label: string
   value: number
   choices: readonly number[]
   onChange: (minutes: number) => void
+  /** The id of a line that says something about this choice. */
+  describedBy?: string
 }) {
   const duration = useDuration()
   return (
     <div className="grid grid-cols-1 gap-2">
       {label === '' ? null : <Label htmlFor={id}>{label}</Label>}
       <Select value={String(value)} onValueChange={(next) => onChange(Number(next))}>
-        <SelectTrigger id={id} className="w-full">
+        <SelectTrigger id={id} aria-describedby={describedBy} className="w-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

@@ -86,6 +86,33 @@ describe('what counts as a description a control must name', () => {
   })
 })
 
+describe('a muted line in a field box, with no id (#1005)', () => {
+  const box = (line: string, control = '<input id="f" />', more = '') =>
+    `<div><label for="f">Name</label>${control}${more}${line}</div>`
+
+  it('is reported where the control does not name it', () => {
+    draw(box('<p class="text-xs text-muted-foreground">Only you see it.</p>'))
+    expect(descriptionProblems(document, []).unnamed).toEqual(['f'])
+  })
+
+  it('is satisfied where the control names it, whatever the id', () => {
+    draw(
+      box(
+        '<p id="f-help" class="text-muted-foreground">Only you see it.</p>',
+        '<input id="f" aria-describedby="f-help" />',
+      ),
+    )
+    expect(descriptionProblems(document, []).unnamed).toEqual([])
+  })
+
+  it('asks nothing of a box with a second field, or of a line that is not muted', () => {
+    draw(box('<p class="text-muted-foreground">Both.</p>', '<input id="f" />', '<input id="g" />'))
+    expect(descriptionProblems(document, []).unnamed).toEqual([])
+    draw(box('<p class="text-destructive">Wrong.</p>'))
+    expect(descriptionProblems(document, []).unnamed).toEqual([])
+  })
+})
+
 describe('the baseline', () => {
   it('allows an id written down, and reports one that is wired now', () => {
     draw(`

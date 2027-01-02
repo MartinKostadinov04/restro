@@ -240,9 +240,14 @@ function LayoutField({
           label: t(`layouts.${word}`),
         }))}
         disabled={!canEdit}
+        describedBy={`${id}-two-hint`}
         onChange={(word) => onChange({ ...layout, default: word })}
       />
-      <p className="text-muted-foreground text-sm" data-testid="design-layout-two-hint">
+      <p
+        id={`${id}-two-hint`}
+        className="text-muted-foreground text-sm"
+        data-testid="design-layout-two-hint"
+      >
         {t('twoColumnsHint')}
       </p>
       <div className="flex items-center gap-2">

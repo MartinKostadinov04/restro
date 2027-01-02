@@ -90,8 +90,11 @@ export function AddInstanceCard({
               placeholder={t('namePlaceholder', { source })}
               maxLength={80}
               autoComplete="off"
+              aria-describedby={`${formId}-name-description`}
             />
-            <p className="text-xs text-muted-foreground">{t('nameHelp')}</p>
+            <p id={`${formId}-name-description`} className="text-xs text-muted-foreground">
+              {t('nameHelp')}
+            </p>
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor={`${formId}-host`}>{connect('host', { source })}</Label>
@@ -105,8 +108,9 @@ export function AddInstanceCard({
               autoCapitalize="none"
               spellCheck={false}
               required
+              aria-describedby={`${formId}-host-description`}
             />
-            <p className="text-xs text-muted-foreground">
+            <p id={`${formId}-host-description`} className="text-xs text-muted-foreground">
               {example === '' ? connect('hostHelpPlain') : connect('hostHelp', { example })}
             </p>
           </div>

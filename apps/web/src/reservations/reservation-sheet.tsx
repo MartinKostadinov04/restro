@@ -169,7 +169,12 @@ function PayRuleSection({
       {may ? (
         <div
           role="radiogroup"
+          id="rv-pay-rule"
           aria-label={t('pr_title')}
+          aria-describedby={[
+            'rv-pay-rule-description',
+            ...detail.payRule.beaten.map((_, at) => `rv-pay-rule-beaten-${at}`),
+          ].join(' ')}
           className="grid gap-2"
           data-testid="rv-pay-rule-choices"
         >
@@ -214,10 +219,13 @@ function PayRuleSection({
       ) : (
         <p data-testid="rv-pay-rule-value">{word(saved)}</p>
       )}
-      <p className="text-muted-foreground">{t('pr_scope')}</p>
-      {detail.payRule.beaten.map((one) => (
+      <p id="rv-pay-rule-description" className="text-muted-foreground">
+        {t('pr_scope')}
+      </p>
+      {detail.payRule.beaten.map((one, at) => (
         <p
           key={one.spot}
+          id={`rv-pay-rule-beaten-${at}`}
           className="text-muted-foreground [overflow-wrap:anywhere]"
           data-testid="rv-pay-rule-beaten"
         >

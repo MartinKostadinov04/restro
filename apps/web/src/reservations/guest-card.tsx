@@ -119,10 +119,13 @@ function MyList({
   return (
     <section className="space-y-2 rounded-lg border p-3" data-testid="rv-g-mine">
       <h3 className="font-medium">{t('g_mine')}</h3>
-      <p className="text-muted-foreground">{t('g_mine_hint')}</p>
+      <p id={`${ids}-mine-description`} className="text-muted-foreground">
+        {t('g_mine_hint')}
+      </p>
       <Label htmlFor={`${ids}-mine`}>{t('g_note')}</Label>
       <Textarea
         id={`${ids}-mine`}
+        aria-describedby={`${ids}-mine-description`}
         value={note}
         maxLength={500}
         rows={2}

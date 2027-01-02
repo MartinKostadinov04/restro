@@ -133,6 +133,8 @@ export function ItemPanelPhoto({
     },
   }
 
+  // A photo that came from the till says what uploading replaces, and the file control names it.
+  const fromTillHint = picture && data.image?.provenance === 'till' && !file
   const input = (
     <input
       id={`${id}-file`}
@@ -141,6 +143,7 @@ export function ItemPanelPhoto({
       data-testid="photo-input"
       className="sr-only"
       disabled={busy}
+      aria-describedby={fromTillHint ? `${id}-file-description` : undefined}
       onChange={(event) => {
         choose(event.target.files?.[0])
         // The same file can be chosen again after an error.
@@ -204,8 +207,8 @@ export function ItemPanelPhoto({
               <ProvenanceBadge provenance={badge} />
             </div>
           ) : null}
-          {picture && data.image?.provenance === 'till' && !file ? (
-            <p className="text-xs text-muted-foreground">
+          {fromTillHint ? (
+            <p id={`${id}-file-description`} className="text-xs text-muted-foreground">
               {t('fromTillHint', { source: data.tillLabel })}
             </p>
           ) : null}
@@ -289,7 +292,11 @@ export function ItemPanelPhoto({
           </div>
           {url ? (
             <div className="grid min-w-0 justify-items-start gap-2">
-              {readOnly ? null : <p className="text-xs text-muted-foreground">{t('focalHint')}</p>}
+              {readOnly ? null : (
+                <p id={`${id}-focal-description`} className="text-xs text-muted-foreground">
+                  {t('focalHint')}
+                </p>
+              )}
               <div className="relative w-fit max-w-full">
                 {/* biome-ignore lint/performance/noImgElement: see above */}
                 <img
@@ -303,6 +310,7 @@ export function ItemPanelPhoto({
                   <button
                     type="button"
                     data-testid="focal-picker"
+                    aria-describedby={`${id}-focal-description`}
                     aria-label={t('focalPicker')}
                     disabled={busy}
                     className="absolute inset-0 min-h-6 min-w-6 cursor-crosshair rounded-md outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring"

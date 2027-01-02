@@ -460,7 +460,11 @@ export function PayingPanel({
                 value={minText}
                 autoFocus
                 aria-invalid={minProblem === null ? undefined : true}
-                aria-describedby={minProblem === null ? undefined : 'pay-min-problem'}
+                aria-describedby={
+                  minProblem === null
+                    ? 'pay-min-description'
+                    : 'pay-min-problem pay-min-description'
+                }
                 onChange={(event) => {
                   setMinText(event.target.value)
                   setMinProblem(null)
@@ -487,6 +491,7 @@ export function PayingPanel({
                     size="icon"
                     onClick={startMin}
                     aria-label={t('pa_min')}
+                    aria-describedby="pay-min-description"
                     disabled={pending}
                     data-testid="paying-min-edit"
                   >
@@ -508,7 +513,9 @@ export function PayingPanel({
                   : t('err.invalid')}
             </p>
           ) : null}
-          <p className="text-sm text-muted-foreground">{t('pa_min_d')}</p>
+          <p id="pay-min-description" className="text-sm text-muted-foreground">
+            {t('pa_min_d')}
+          </p>
           {view.canMinimum && view.minCardMinor !== null && !editingMin ? (
             <div>
               <Button

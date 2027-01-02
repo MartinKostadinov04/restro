@@ -241,7 +241,12 @@ export function SpotEditor({
                 )
               }
             >
-              <SelectTrigger id="pe-spot-table" className="w-full" data-testid="pe-spot-table">
+              <SelectTrigger
+                id="pe-spot-table"
+                aria-describedby="pe-spot-table-description"
+                className="w-full"
+                data-testid="pe-spot-table"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -253,14 +258,22 @@ export function SpotEditor({
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-sm text-muted-foreground">{t('pe_table_d')}</p>
+            <p id="pe-spot-table-description" className="text-sm text-muted-foreground">
+              {t('pe_table_d')}
+            </p>
           </>
         )}
       </div>
 
-      <fieldset className="grid grid-cols-1 gap-2">
+      <fieldset
+        id="pe-spot-place"
+        aria-describedby="pe-spot-place-description"
+        className="grid grid-cols-1 gap-2"
+      >
         <legend className="mb-1 text-sm font-medium">{t('pe_place')}</legend>
-        <p className="text-sm text-muted-foreground">{t('pe_place_d')}</p>
+        <p id="pe-spot-place-description" className="text-sm text-muted-foreground">
+          {t('pe_place_d')}
+        </p>
         <div className="grid grid-cols-2 gap-3">
           <CommitInput
             label={t('pe_x')}
@@ -421,7 +434,11 @@ function CommitInput<T>({
         maxLength={maxLength}
         inputMode={inputMode}
         aria-invalid={wrong ? true : undefined}
-        aria-describedby={wrong ? `${id}-problem` : undefined}
+        aria-describedby={
+          [wrong ? `${id}-problem` : null, description === undefined ? null : `${id}-description`]
+            .filter((each) => each !== null)
+            .join(' ') || undefined
+        }
         data-testid={testId}
         onChange={(event) => {
           setText(event.target.value)
@@ -437,7 +454,9 @@ function CommitInput<T>({
         onBlur={commit}
       />
       {description === undefined ? null : (
-        <p className="text-sm text-muted-foreground">{description}</p>
+        <p id={`${id}-description`} className="text-sm text-muted-foreground">
+          {description}
+        </p>
       )}
       {wrong ? (
         <p id={`${id}-problem`} className="text-sm text-destructive" role="alert">

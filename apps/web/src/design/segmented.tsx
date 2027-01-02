@@ -16,6 +16,7 @@ export function Segmented<T extends string>({
   onChange,
   disabled = false,
   className,
+  describedBy,
 }: {
   /** The name of the control, for screen readers (the visible label is drawn by the caller). */
   label: string
@@ -24,9 +25,15 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void
   disabled?: boolean
   className?: string
+  /** The id of a line that says what the choice does. */
+  describedBy?: string
 }) {
   return (
-    <fieldset className={cn('m-0 min-w-0 border-0 p-0', className)} disabled={disabled}>
+    <fieldset
+      className={cn('m-0 min-w-0 border-0 p-0', className)}
+      disabled={disabled}
+      aria-describedby={describedBy}
+    >
       <legend className="sr-only">{label}</legend>
       <div className="inline-flex flex-wrap gap-1 rounded-lg bg-muted p-1">
         {options.map((option) => (
