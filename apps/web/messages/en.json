@@ -2990,6 +2990,8 @@
     "mc_t": "Card payment stopped before closing",
     "mc_d": "{table}: no card was charged. The guests can pay again or pay a waiter.",
     "mc_d_charged": "{table}: at least one card was already charged. Restro sends a full refund to each charged card. The guests can pay again or pay a waiter.",
+    "mc_d_charged_pos": "{table}: at least one card was already charged. Restro will try to refund each charged card in full. Take the payment in {source}.",
+    "mc_d_late": "{table}: {provider} said later that the card was charged. Restro won't refund it. Someone who may follow up payments needs to refund the whole card payment through {provider}.",
     "mc_d_access": "{table}: {provider} refused Restro's access, so no card was charged. Take the payment in {source}.",
     "mc_d_removed": "{table}: no card was charged. Take the payment in {source}.",
     "mc_ok": "Seen",

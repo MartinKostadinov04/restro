@@ -1,6 +1,7 @@
 // What staff are told when a table's card payment stopped before its close (#1516): the case
 // Tonight shows, and the text the venue's Telegram group gets through the worker's real delivery,
 // in both languages. Read from the payment's alert, whoever raised it.
+import { connectorLabel } from '@restro/core'
 import { readTonight, type ServiceContext } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 
@@ -15,6 +16,10 @@ const TELEGRAM = {
   en: {
     charged:
       'The bill changed, its payment table was busy or a card was refused, so it stopped before it closed. At least one card was already charged. Restro sends a full refund to each charged card.',
+    charged_pos: (source: string) =>
+      `At least one card was already charged. Restro will try to refund each charged card in full. Take the payment in ${source}.`,
+    late: (provider: string) =>
+      `${provider} said later that the card was charged. Restro won’t refund it. Someone who may follow up payments needs to refund the whole card payment through ${provider}.`,
     not_charged:
       'The bill changed, its payment table was busy or the card was refused, so it stopped before it closed. The card was not charged.',
     access_refused: (provider: string) =>
@@ -23,6 +28,10 @@ const TELEGRAM = {
   bg: {
     charged:
       'Сметката се промени, масата ѝ за плащане беше заета или някоя карта беше отказана, затова плащането спря преди приключване. Поне една карта вече е таксувана. За всяка таксувана карта Restro изпраща връщане на цялата сума.',
+    charged_pos: (source: string) =>
+      `Поне една карта вече е таксувана. За всяка таксувана карта Restro ще опита да върне цялата сума. Приемете плащането в ${source}.`,
+    late: (provider: string) =>
+      `По-късно дойде отговор от ${provider}, че картата е таксувана. Restro няма да върне сумата. Човек, който може да проследява плащанията, трябва да върне цялото плащане с карта през ${provider}.`,
     not_charged:
       'Сметката се промени, масата ѝ за плащане беше заета или картата беше отказана, затова плащането спря преди приключване. Картата не е таксувана.',
     access_refused: (provider: string) =>
@@ -43,12 +52,16 @@ export function checkFailedTold(deps: CheckFailedToldDeps) {
 
   const alertOf = async (paymentId: string) => {
     const rows = await query(
-      `select id, details->>'providerKind' as provider, telegram_message_ref as ref
-         from restro.alerts where subject_id = $1 and kind = 'payment_check_failed'`,
+      `select a.id, a.telegram_message_ref as ref,
+              coalesce(a.details->>'providerKind', p.provider_kind) as provider,
+              (select i.kind from restro.places pl join restro.integrations i on i.id = pl.integration_id
+                where pl.table_id = p.table_id limit 1) as till
+         from restro.alerts a join restro.payments p on p.id = a.subject_id
+        where a.subject_id = $1 and a.kind = 'payment_check_failed' and a.done_at is null`,
       [paymentId],
     )
-    if (rows.length !== 1) throw new Error(`${rows.length} check-failed alerts of ${paymentId}`)
-    return rows[0] as { id: string; provider: string | null; ref: string | null }
+    if (rows.length !== 1) throw new Error(`${rows.length} open stopped alerts of ${paymentId}`)
+    return rows[0] as { id: string; provider: string | null; ref: string | null; till: string }
   }
 
   /** The text of the group's first message about the alert, sent as new in this language. */
@@ -107,12 +120,19 @@ export function checkFailedTold(deps: CheckFailedToldDeps) {
   }
 
   /** Which of the agreed texts it is, or the whole text where it is none of them. */
-  function caseOf(text: string, language: 'en' | 'bg', provider: string | null): string {
+  function caseOf(
+    text: string,
+    language: 'en' | 'bg',
+    provider: string | null,
+    source: string,
+  ): string {
     const [, ...body] = text.split('\n')
     const words = TELEGRAM[language]
     const said = body.join('\n')
     if (said === words.charged) return 'charged'
     if (said === words.not_charged) return 'not_charged'
+    if (said === words.charged_pos(source)) return 'charged_pos'
+    if (said === words.late(providerDisplayName(provider) ?? '')) return 'late'
     const refused = words.access_refused(providerDisplayName(provider) ?? '')
     return said.startsWith(refused) ? 'access_refused' : text
   }
@@ -124,18 +144,19 @@ export function checkFailedTold(deps: CheckFailedToldDeps) {
     const alert = night.tonight.alerts.find(
       (one) => one.kind === 'payment_check_failed' && one.subjectId === paymentId,
     )
-    const { provider } = await alertOf(paymentId)
+    const { provider, till } = await alertOf(paymentId)
+    const source = connectorLabel(till as Parameters<typeof connectorLabel>[0])
     return {
       tonight: alert?.checkFailed,
-      en: caseOf(await telegramText(paymentId, 'en'), 'en', provider),
-      bg: caseOf(await telegramText(paymentId, 'bg'), 'bg', provider),
+      en: caseOf(await telegramText(paymentId, 'en'), 'en', provider, source),
+      bg: caseOf(await telegramText(paymentId, 'bg'), 'bg', provider, source),
     }
   }
 }
 
 /** The same case in both places; Telegram has no text of its own for a removed account. */
 export const toldEverywhere = (
-  tonight: 'charged' | 'not_charged' | 'access_refused' | 'access_removed',
+  tonight: 'charged' | 'charged_pos' | 'late' | 'not_charged' | 'access_refused' | 'access_removed',
 ) => {
   const telegram = tonight === 'access_removed' ? 'not_charged' : tonight
   return { tonight, en: telegram, bg: telegram }

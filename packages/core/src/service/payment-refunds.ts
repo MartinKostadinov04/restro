@@ -44,7 +44,13 @@ import { failedRefundSeen, failedRefundStanding } from './payment-todos'
 import { advancePrepaymentOf } from './refund-advance'
 import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
 import { noReceiptFor, receiptNotKnown } from './refund-receipt'
-import { refundHeld, refundNotKnown, refundNotKnownSql, standingAnswer } from './refund-result'
+import {
+  refundHeld,
+  refundMadeInFull,
+  refundNotKnown,
+  refundNotKnownSql,
+  standingAnswer,
+} from './refund-result'
 import { refundCallOpenSql } from './refund-steps'
 import { advanceHeld } from './reservations/money'
 import { accepted, refused, type ServiceResult } from './results'
@@ -184,6 +190,25 @@ export function refundTotalMinor(refunds: readonly ObservedRefund[]): number {
   return refunds
     .filter((refund) => !refund.failed)
     .reduce((total, refund) => addMinor(total, refund.amountMinor), 0)
+}
+
+/**
+ * Whether the provider gave a whole charge back, by what one reading shows: its refunds that count
+ * (`refundTotalMinor`) come to all of it, and it holds none of them (`refundMadeInFull`). Refunds
+ * that were not read (null) say nothing.
+ */
+export function refundsCoverCharge(
+  refunds: readonly ObservedRefund[] | null,
+  capturedMinor: number,
+): boolean {
+  return (
+    refunds !== null &&
+    refundMadeInFull({
+      capturedMinor,
+      refundedMinor: refundTotalMinor(refunds),
+      heldMinor: refundTotalMinor(refunds.filter((refund) => refund.pending)),
+    })
+  )
 }
 
 /** `a - b`, stopping at nothing: a total from before the ids may be less than its rows. */

@@ -89,8 +89,9 @@ export function removedAccess(deps: RemovedAccessDeps) {
         guestHost: null,
       })
       await query(
-        `update restro.payment_accounts set state = 'connected', checks = checks || $2::jsonb
-         where venue_id = $1`,
+        `update restro.payment_accounts
+            set state = 'connected', connected_at = now(), checks = checks || $2::jsonb
+          where venue_id = $1`,
         [venueId, TAKES_PAYMENTS],
       )
       return next.provider

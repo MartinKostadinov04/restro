@@ -69,7 +69,6 @@ import {
   paymentRefunds,
   paymentSteps,
   payments,
-  sentOrders,
   venueTables,
 } from '@restro/db'
 import { and, count, desc, eq, exists, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
@@ -83,7 +82,6 @@ import { SERVICE_TIMINGS, type ServiceTimings } from '../timings'
 import { accountRemoved } from './account-removed'
 import { closeAlertRows, openAlertsOf } from './alert-rows'
 import {
-  alertPermission,
   cardFormOverdue,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_CHECK_FAILED_KIND,
@@ -121,7 +119,7 @@ import {
   takeLease,
   takePaymentTable,
 } from './leases'
-import { ALERT_SAID, recordRetainUntil } from './log'
+import { recordRetainUntil } from './log'
 import { openOrders } from './open-orders'
 import { givesPaymentTableBack, PAID_TWICE, PAID_TWICE_DETAIL, paidTwice } from './paid-twice'
 import { orderingPauseId } from './pause-scope'
@@ -146,6 +144,7 @@ import {
 } from './pay'
 import { settlePayFirstSentOrder } from './pay-first-sent-order'
 import { payingPaused } from './paying-pause'
+import { type AlertMore, insertPaymentAlert } from './payment-alert'
 import { isTablePaymentKind, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import { lastCallOf, logTeamTold } from './payment-trace'
 import { refundedInFull, refundResultColumns } from './refund-result'
@@ -478,54 +477,12 @@ export async function raise(
   stx: ServiceTx,
   locked: Locked,
   kind: string,
-  more: Readonly<Record<string, string | number | boolean>> = {},
+  more: AlertMore = {},
   again = false,
 ): Promise<void> {
   const earlier = locked.alerts.get(kind)
   if (earlier !== undefined && (!again || earlier.doneAt === null)) return
-  const { payment } = locked
-  // A pay-first sent order's order, as staff know it by its short reference (Tonight's meta line).
-  const reference = await referenceOf(stx, payment.sentOrderId)
-  await stx.tx.insert(alerts).values({
-    id: newId('al'),
-    tenantId: stx.tenantId,
-    venueId: stx.venueId,
-    serviceDate: stx.serviceDate,
-    kind,
-    audience: 'venue',
-    subjectId: payment.id,
-    permission: alertPermission(kind, 'venue'),
-    // What staff need at the till: the table and the amounts. Never a POS id or a guest's data.
-    // Until when the hold may be captured: a question is reminded again as it runs out (#112).
-    details: {
-      paymentId: payment.id,
-      tableId: payment.tableId,
-      amountMinor: payment.amountMinor,
-      tipMinor: payment.tipMinor,
-      currency: payment.currency,
-      captureBefore: payment.captureBefore?.toISOString() ?? null,
-      ...(reference === null ? {} : { reference }),
-      ...more,
-    },
-    ...stx.provenance,
-    updatedAt: sql`now()`,
-  })
-  await stx.log({
-    kind: 'alert.raised',
-    tableId: payment.tableId,
-    sittingId: payment.sittingId,
-    reason: kind,
-    details: saidOf(more),
-  })
-}
-
-/** What changes an alert's words, kept on the Log's line so that its title says the same (#1290). */
-function saidOf(
-  more: Readonly<Record<string, string | number | boolean>>,
-): Record<string, string | number | boolean> {
-  return Object.fromEntries(
-    Object.entries(more).filter(([key]) => (ALERT_SAID as readonly string[]).includes(key)),
-  )
+  await insertPaymentAlert(stx, locked.payment, kind, more)
 }
 
 /**
@@ -537,7 +494,7 @@ export async function raiseInstead(
   stx: ServiceTx,
   locked: Locked,
   kind: string,
-  more: Readonly<Record<string, string | number | boolean>> = {},
+  more: AlertMore = {},
 ): Promise<void> {
   const earlier = locked.alerts.get(kind)
   if (earlier !== undefined && earlier.doneAt === null) {
@@ -545,16 +502,6 @@ export async function raiseInstead(
   }
   const others = new Map([...locked.alerts].filter(([other]) => other !== kind))
   await raise(stx, { ...locked, alerts: others }, kind, more)
-}
-
-/** The reference of a payment's sent order (a pay-first sent order), or null. */
-async function referenceOf(stx: ServiceTx, sentOrderId: string | null): Promise<string | null> {
-  if (sentOrderId === null) return null
-  const [order] = await stx.tx
-    .select({ reference: sentOrders.reference })
-    .from(sentOrders)
-    .where(eq(sentOrders.id, sentOrderId))
-  return order?.reference ?? null
 }
 
 /** An accepted answer naming the payment and where it stands. */
@@ -2171,13 +2118,21 @@ async function lastAnswer(stx: ServiceTx, id: string): Promise<string | null> {
 // ---------------------------------------------------------------------------------------------
 // Recovery (#112)
 
-/** The code an alert was raised with; its row is locked with the payment's (`lockRoute`). */
-async function alertCode(stx: ServiceTx, id: string): Promise<unknown> {
-  const [row] = await stx.tx
-    .select({ details: alerts.details })
+/** Whether an alert, open or done, said already that the payment's card was charged by hand. */
+async function toldCharged(stx: ServiceTx, paymentId: string): Promise<boolean> {
+  const [said] = await stx.tx
+    .select({ id: alerts.id })
     .from(alerts)
-    .where(eq(alerts.id, id))
-  return row?.details.code
+    .where(
+      and(
+        eq(alerts.venueId, stx.venueId),
+        eq(alerts.kind, PAYMENT_RELEASE_REFUSED_KIND),
+        eq(alerts.subjectId, paymentId),
+        sql`${alerts.details} ->> 'code' = 'already_captured'`,
+      ),
+    )
+    .limit(1)
+  return said !== undefined
 }
 
 /**
@@ -2187,10 +2142,11 @@ async function alertCode(stx: ServiceTx, id: string): Promise<unknown> {
  * until that lands (`payment.settle`, #1215). Either end closes the alert.
  *
  * `already_captured` says the card was charged after all, by hand at the provider, and Restro sends
- * no refund for it. So an open `payment_check_failed` of the payment, which says that no card was
- * charged and the guests can pay again, closes as this one stands (#1516). One told before for
- * another reason says that the card was not charged, so a new one takes its place. Any other code
- * leaves the alert told before as it is.
+ * no refund for it. It is told once, whatever was told before and whether that is done: one told for
+ * another reason says that the card was not charged, so a new one takes its place. An open
+ * `payment_check_failed` of the payment, which says that no card was charged and the guests can pay
+ * again, closes as this one is told (#1516, #1529). Any other code leaves the alert told before as it
+ * is.
  */
 export function paymentReleaseRefused() {
   return defineCommand({
@@ -2210,19 +2166,16 @@ export function paymentReleaseRefused() {
       if (payment.state !== 'cancelling') return at(payment, payment.state, false)
       const told = locked.alerts.get(PAYMENT_RELEASE_REFUSED_KIND)
       const stopped = locked.alerts.get(PAYMENT_CHECK_FAILED_KIND)
-      // Never where the alert about the release is done already: then neither would be open.
-      const stands = told === undefined || told.doneAt === null
-      const charged = command.code === 'already_captured' && stands
+      const charged = command.code === 'already_captured'
       const closes = charged && stopped?.doneAt === null
       if (closes) await closePaymentAlert(stx, stopped.id)
-      const replaces =
-        charged && told !== undefined && (await alertCode(stx, told.id)) !== command.code
-      if (told !== undefined && !replaces) return at(payment, payment.state, closes)
+      const isTold = charged ? await toldCharged(stx, payment.id) : told !== undefined
+      if (isTold) return at(payment, payment.state, closes)
       // The refusal's code picks the words: `already_captured` means the card was charged.
       const more = { code: command.code }
       await raiseInstead(stx, locked, PAYMENT_RELEASE_REFUSED_KIND, more)
-      // One in place of another is in the Log with its code already (`alert.raised`).
-      if (!replaces) await logPayment(stx, payment, payment.state, 'release_refused', more)
+      // One that follows another is in the Log with its code already (`alert.raised`).
+      if (told === undefined) await logPayment(stx, payment, payment.state, 'release_refused', more)
       return at(payment, payment.state, true)
     },
   })

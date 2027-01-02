@@ -593,10 +593,12 @@ function moneyRowOf(
   const amount = details.amountMinor
   // Only its own words name a provider; an alert from before the kind was kept names none.
   const provider =
-    (variant === 'capture_failed' && details.outcome === 'unknown') ||
-    alert.checkFailed === 'access_refused'
-      ? providerDisplayName(text(details.providerKind) || null)
-      : null
+    alert.checkFailed === 'late'
+      ? providerDisplayName(alert.lateProviderKind ?? null)
+      : (variant === 'capture_failed' && details.outcome === 'unknown') ||
+          alert.checkFailed === 'access_refused'
+        ? providerDisplayName(text(details.providerKind) || null)
+        : null
   return {
     variant,
     alertId: alert.id,
