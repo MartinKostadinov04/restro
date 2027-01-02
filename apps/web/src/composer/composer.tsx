@@ -53,7 +53,7 @@ import { parseMoneyInput } from '@/fields/money-input'
 import { TillLabelProvider } from '@/fields/till-label'
 import { refreshIfReachable } from '@/hooks/use-timed-refresh'
 import { isAdminLocale, toDataLocale } from '@/i18n/locales'
-import { canOf, type MenuKey, SHEET_KEYS, STRUCTURE_KEYS } from '@/lib/held'
+import { canOf, type MenuKey, mayName, SHEET_KEYS, STRUCTURE_KEYS } from '@/lib/held'
 import { cn } from '@/lib/utils'
 import type { ActionResult } from './action-result'
 import {
@@ -287,7 +287,11 @@ export function Composer({
     setRequested(at)
     if (!names) {
       setNarrow({ at, kind: `translation:${language}` })
-    } else if (can('menu.section_name') && at !== null && at !== UNSORTED_KEY) {
+    } else if (
+      (can('menu.section_name') || can('menu.item_translate')) &&
+      at !== null &&
+      at !== UNSORTED_KEY
+    ) {
       setNamingIn(language)
       setNaming(at)
     }
@@ -1354,6 +1358,7 @@ export function Composer({
           <NamesPanel
             key={named.id}
             locales={languages}
+            mayWrite={(language) => mayName(can, 'menu.section_name', languages, language)}
             focusLocale={namingIn}
             values={named.names.own}
             posNames={named.names.pos}

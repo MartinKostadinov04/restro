@@ -142,7 +142,6 @@ const REFUSED_COMMANDS = [
   'finishConnectionAction',
   'giveRoleAction',
   'archiveRoleAction',
-  'markSharedDeviceAction',
   'cancelDeviceCodeAction',
   'setDeviceRoleAction',
   'markPaymentTableAction',

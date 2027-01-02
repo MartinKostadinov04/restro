@@ -36,7 +36,6 @@ import {
 import { settleMemberships, signOutStoppedDevices } from '../staff/leaving'
 import { staffServiceOptions } from '../staff/service'
 import {
-  INVALID,
   inSettingsScope,
   type ResultDetails,
   refusedSettings,
@@ -96,7 +95,6 @@ const PinFall = z.strictObject({
   action: z.enum(PIN_FALL_ACTIONS),
   fall: z.enum(['tap', 'pin']),
 })
-const MarkDevice = z.strictObject({ venueId, name: z.string().trim().min(1).max(40) })
 const OnDevice = z.strictObject({ venueId, deviceId })
 const AddTablet = z.strictObject({
   venueId,
@@ -597,13 +595,6 @@ export const archiveRoleAction = action(
   async ({ input }): Promise<SettingsResult> =>
     change(input, { type: 'role.archive', roleId: input.roleId }),
 )
-
-/** Makes this browser a shared device (a venue's own account only: the core refuses Restro's team). */
-export async function markSharedDeviceAction(input: unknown): Promise<SettingsResult> {
-  const parsed = MarkDevice.safeParse(input)
-  if (!parsed.success) return INVALID
-  return change(parsed.data, { type: 'device.mark_shared', name: parsed.data.name })
-}
 
 /**
  * Stops a device being shared; done from another session. Either kind is signed out at its next

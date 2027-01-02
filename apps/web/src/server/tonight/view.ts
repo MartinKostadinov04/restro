@@ -475,11 +475,6 @@ export interface TonightView {
   readonly asks: boolean
   /** Restro's admin team, on their own session: a Restro pause has their button (D120). */
   readonly operator: boolean
-  /**
-   * An account the command takes, on a browser that is not shared yet: "Make this the bar tablet"
-   * is offered (RR-O35). The command checks it all again.
-   */
-  readonly barTablet: boolean
   /** What the signed-in actor may do here: the screen draws no control the server would refuse. */
   readonly can: Can
   /**
@@ -1173,7 +1168,6 @@ export function buildTonightView(input: {
     device: tonight.device,
     asks: tonight.device && input.remembered !== true,
     operator: input.operator === true && !tonight.device,
-    barTablet: !tonight.device && input.operator !== true && tonight.mayBecomeTablet,
     can,
     nightEnd: ended === null ? null : { at: clock(ended.at) ?? '', early: ended.early },
     phoneOrders: phoneOrdersOf(input.clock, input.now),

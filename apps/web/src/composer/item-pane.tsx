@@ -26,9 +26,10 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { Switch } from '@/components/ui/switch'
+import { mayRename } from '@/lib/held'
 import { cn } from '@/lib/utils'
-
 import { HiddenBadge, IssuesBadge, NameFromTillBadge, OriginBadge } from './badges'
+
 import { useComposer } from './composer-context'
 import { UNSORTED_KEY } from './dnd'
 import { FinishLine } from './finish-line'
@@ -100,7 +101,10 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
   const hidden = kind === null ? null : languageOfKind(kind)
   const unsaid = hidden !== null && !shownLanguages.includes(hidden) ? hidden : null
   const lacking =
-    can('menu.section_name') && sectionId !== null && ids.length > 0 && untitled.length > 0
+    (can('menu.section_name') || can('menu.item_translate')) &&
+    sectionId !== null &&
+    ids.length > 0 &&
+    untitled.length > 0
       ? { locales: untitled, open: () => openNames(sectionId) }
       : null
   // A row that left the narrowed list with the focus in it: the line takes the focus.
@@ -228,9 +232,12 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
     startRename,
     renameSection,
     languages,
+    locale,
   } = useComposer()
   const editing =
-    can('menu.section_name') && renaming?.kind === 'section' && renaming.id === sectionId
+    mayRename(can, 'menu.section_name', languages, locale) &&
+    renaming?.kind === 'section' &&
+    renaming.id === sectionId
   const typed = renaming?.kind === 'section' ? renaming.typed : undefined
   const pencil = useFocusAfterRename(editing)
   const discardLabel = useTranslations('itemSheet.panel')('discard')
@@ -259,7 +266,7 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
             <h2 className="truncate text-lg font-semibold tracking-tight" data-testid="pane-title">
               {title}
             </h2>
-            {can('menu.section_name') ? (
+            {mayRename(can, 'menu.section_name', languages, locale) ? (
               <Button
                 type="button"
                 variant="ghost"
@@ -278,7 +285,10 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
         <div className="flex flex-wrap items-center gap-1.5">
           <OriginBadge origin={section.origin} />
           {section.nameFromTill ? (
-            <NameFromTillBadge target="section" readOnly={!can('menu.section_name')} />
+            <NameFromTillBadge
+              target="section"
+              readOnly={!can('menu.section_name') && !can('menu.item_translate')}
+            />
           ) : null}
           {section.hidden ? <HiddenBadge hiddenBy="status" /> : null}
           <IssuesBadge issues={section.issues} mainLocale={languages[0]} />

@@ -1,7 +1,5 @@
 // Every server action and route names its permission, or says why anybody may call it (the
-// permissions plan, §9). Those from before the wrapper are in `not-moved.json`, which only shrinks:
-// here a line has to go once its action has moved, and `scripts/not-moved.mjs` lets CI refuse a
-// line the base branch doesn't have. Needs no database.
+// permissions plan, §9). There is no list of exceptions. Needs no database.
 //
 // What each door needs is written out in `permissions/`, one file for each area, so a change of it
 // is seen in a review:
@@ -14,15 +12,11 @@ import { describe, expect, it } from 'vitest'
 import { type Door, routes, serverActions } from '../access-record/doors'
 import { areaOf } from '../access-record/questions'
 import { type Says, saysInFile, saysOf } from './declared'
-import notMoved from './not-moved.json'
 
 const PERMISSIONS = fileURLToPath(new URL('./permissions/', import.meta.url))
 
 const at = ({ name, file }: Door) => `${name}, in ${file}`
 const doors = [...serverActions(), ...routes()]
-const listed = new Set(
-  Object.entries(notMoved).flatMap(([file, names]) => names.map((name) => at({ name, file }))),
-)
 const made = doors.flatMap((door) => {
   const says = saysOf(door)
   return says === undefined ? [] : [{ door, says }]
@@ -30,15 +24,9 @@ const made = doors.flatMap((door) => {
 const isMade = new Set(made.map(({ door }) => at(door)))
 
 describe('every action goes through the wrapper', () => {
-  it('names a permission or a reason, unless it is on the list of those not moved yet', () => {
-    const unnamed = doors.map(at).filter((door) => !isMade.has(door) && !listed.has(door))
+  it('names a permission or a reason', () => {
+    const unnamed = doors.map(at).filter((door) => !isMade.has(door))
     expect(unnamed, 'make it with action() or route() from @/server/action').toEqual([])
-  })
-
-  it('leaves the list once it has moved, or is gone', () => {
-    const found = new Set(doors.map(at))
-    const stale = [...listed].filter((door) => isMade.has(door) || !found.has(door))
-    expect(stale, 'take these lines out of not-moved.json').toEqual([])
   })
 
   it('has what each of them needs written out, area by area', async () => {

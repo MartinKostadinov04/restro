@@ -23,9 +23,9 @@ previewDraftAction | menu.see | src/server/publish/actions.ts
 previewFillAction | menu.fill_from_file | src/server/fill/actions.ts
 publishNowAction | publish.now | src/server/publish/actions.ts
 rejectHeldAction | publish.held | src/server/publish/actions.ts
-renameItemAction | menu.item_name | src/composer/actions.ts
+renameItemAction | menu.item_name or menu.item_translate | src/composer/actions.ts
 renameMenuAction | menu.menu_edit | src/server/menus-actions.ts
-renameSectionAction | menu.section_name | src/composer/actions.ts
+renameSectionAction | menu.section_name or menu.item_translate | src/composer/actions.ts
 restoreItemAction | menu.item_delete | src/composer/actions.ts
 restoreMenuAction | menu.menu_delete | src/server/menus-actions.ts
 restoreSectionAction | menu.section_delete | src/composer/actions.ts
@@ -48,6 +48,6 @@ storedFillPicturesAction | menu.fill_from_file | src/server/fill/actions.ts
 translateHeadingAction | menu.see | src/composer/heading-actions.ts
 undoFillRunAction | menu.fill_from_file | src/server/fill/actions.ts
 undoItemSaveAction | menu.see | src/server/item-sheet/actions.ts
-undoSectionNamesAction | menu.section_name | src/composer/actions.ts
+undoSectionNamesAction | menu.section_name or menu.item_translate | src/composer/actions.ts
 updateAttributeAction | menu.attributes_edit | src/composer/attribute-actions.ts
 updateTagAction | menu.tags_edit | src/composer/tag-actions.ts

@@ -582,6 +582,7 @@ export const setSectionLayoutAction = action(
 export const renameSectionAction = action(
   {
     permission: 'menu.section_name',
+    alternative: 'menu.item_translate',
     input: RenameSectionInput,
     venue: (input) => input.venueId,
     refused,
@@ -616,6 +617,7 @@ export const renameSectionAction = action(
 export const undoSectionNamesAction = action(
   {
     permission: 'menu.section_name',
+    alternative: 'menu.item_translate',
     input: UndoSectionNamesInput,
     venue: (input) => input.venueId,
     refused,
@@ -699,6 +701,7 @@ async function handMadeItem(context: Context, itemId: NodeId) {
 export const renameItemAction = action(
   {
     permission: 'menu.item_name',
+    alternative: 'menu.item_translate',
     input: RenameItemInput,
     venue: (input) => input.venueId,
     refused,

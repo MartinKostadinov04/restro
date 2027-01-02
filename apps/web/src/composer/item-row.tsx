@@ -15,6 +15,7 @@ import { useEffect, useId, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { mayRename } from '@/lib/held'
 import { cn } from '@/lib/utils'
 
 import { useComposer } from './composer-context'
@@ -52,6 +53,7 @@ export function ItemRow({
     renaming,
     startRename,
     renameItem,
+    languages,
   } = useComposer()
   const pencil = useFocusAfterRename(renaming?.kind === 'item' && renaming.id === itemId)
   const reasonText = useReasonText()
@@ -86,7 +88,8 @@ export function ItemRow({
     ? formatMoney(item.price.amount_minor, item.price.currency, locale)
     : t('noPrice')
   // Items made by hand are renamed in place (D89); a till's item is named in its sheet.
-  const renamable = can('menu.item_name') && !hasTill && item.origin === 'owned'
+  const renamable =
+    mayRename(can, 'menu.item_name', languages, locale) && !hasTill && item.origin === 'owned'
   const editing = renamable && renaming?.kind === 'item' && renaming.id === itemId
 
   const reasonLine = reason ? (
