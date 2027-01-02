@@ -5477,6 +5477,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       expect(await moneyOf(id)).toEqual({
         counted: ONE_CHARGED,
         listedUnknown: false,
+        listedLocked: 'locked_charged',
         looks: ['locked_charged'],
       })
       expect(await refundRows(id)).toMatchObject([
@@ -5516,7 +5517,11 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           settled: true,
         })
         expect(await cardStates(id)).toEqual(['released', 'captured'])
-        expect(await moneyOf(id)).toMatchObject({ counted: ONE_CHARGED, listedUnknown: false })
+        expect(await moneyOf(id)).toMatchObject({
+          counted: ONE_CHARGED,
+          listedUnknown: false,
+          listedLocked: 'locked_charged',
+        })
         expect(await refundRows(id)).toMatchObject([
           { origin: 'share_ended', hold_id: second.holdId },
         ])

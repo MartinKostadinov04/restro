@@ -23,6 +23,8 @@ export interface MoneyTold {
   readonly counted: EndedCount | null
   /** True where the payment is in the list of those not known if charged. */
   readonly listedUnknown: boolean
+  /** Set where the same list has it as not charged, its table still marked: what the mark says. */
+  readonly listedLocked?: PaymentLookKind | undefined
   /** What the tables say has to be looked at. */
   readonly looks: readonly PaymentLookKind[]
 }
@@ -47,9 +49,11 @@ export function moneyTold(deps: MoneyToldDeps) {
     const night = await readNightPayments(deps.pool(), input)
     const tonight = await readTonight(deps.pool(), input)
     if (!log.ok || !night.ok || !tonight.ok) throw new Error('a manager could not read the night')
+    const listed = night.payments.unknown.find((row) => row.paymentId === paymentId)
     return {
       counted: log.page.rows.find((row) => row.seq === seq)?.stop?.ended ?? null,
-      listedUnknown: night.payments.unknown.some((row) => row.paymentId === paymentId),
+      listedUnknown: listed !== undefined && listed.locked === undefined,
+      listedLocked: listed?.locked,
       looks: tonight.tonight.tables.flatMap((table) =>
         (table.paymentLooks ?? []).map((one) => one.look),
       ),
