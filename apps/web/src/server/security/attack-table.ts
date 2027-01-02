@@ -1065,10 +1065,41 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
-    action: 'assignRoleAction',
+    action: 'giveRoleAction',
     call: (v) => {
       const x = v.venues[0]
-      return staff.assignRoleAction({ venueId: x.id, staffMemberId: x.staff, roleId: x.role })
+      return staff.giveRoleAction({
+        venueId: x.id,
+        staffMemberId: x.staff,
+        roleId: x.role,
+        where: [x.id],
+      })
+    },
+  },
+  {
+    action: 'endRoleAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return staff.endRoleAction({
+        venueId: x.id,
+        staffMemberId: x.staff,
+        roleId: x.role,
+        where: [x.id],
+      })
+    },
+  },
+  {
+    action: 'readPersonAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return staff.readPersonAction({ venueId: x.id, staffMemberId: x.staff })
+    },
+  },
+  {
+    action: 'newPinsAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return staff.newPinsAction({ venueId: x.id, staffMemberIds: [x.staff] })
     },
   },
   {
@@ -1093,17 +1124,24 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
-    action: 'copyRoleAction',
+    action: 'duplicateRoleAction',
     call: (v) => {
       const x = v.venues[0]
-      return staff.copyRoleAction({ venueId: x.id, fromRoleId: x.role, name: 'attack' })
+      return staff.duplicateRoleAction({ venueId: x.id, fromRoleId: x.role, name: 'attack' })
     },
   },
   {
-    action: 'updateRoleAction',
+    action: 'saveRoleAction',
     call: (v) => {
       const x = v.venues[0]
-      return staff.updateRoleAction({ venueId: x.id, roleId: x.role, name: 'attack' })
+      return staff.saveRoleAction({
+        venueId: x.id,
+        roleId: x.role,
+        version: 1,
+        name: 'attack',
+        add: [],
+        remove: [],
+      })
     },
   },
   {
@@ -2917,28 +2955,92 @@ export const MIXED: readonly Attack[] = [
       }),
   },
   {
-    action: 'assignRoleAction',
+    action: 'giveRoleAction',
     how: "victim's person, my role",
     call: (v, a) => {
       const m = a.venues[0]
-      return staff.assignRoleAction({
+      return staff.giveRoleAction({
         venueId: m.id,
         staffMemberId: v.venues[0].staff,
         roleId: m.role,
+        where: [m.id],
       })
     },
   },
   {
-    action: 'assignRoleAction',
+    action: 'giveRoleAction',
     how: "my person, victim's role",
     call: (v, a) => {
       const m = a.venues[0]
-      return staff.assignRoleAction({
+      return staff.giveRoleAction({
         venueId: m.id,
         staffMemberId: m.staff,
         roleId: v.venues[0].role,
+        where: [m.id],
       })
     },
+  },
+  {
+    action: 'giveRoleAction',
+    how: "my person, at the victim's venue",
+    call: (v, a) => {
+      const m = a.venues[0]
+      return staff.giveRoleAction({
+        venueId: m.id,
+        staffMemberId: m.staff,
+        roleId: m.role,
+        where: [v.venues[0].id],
+      })
+    },
+  },
+  {
+    action: 'endRoleAction',
+    how: "victim's person, my role",
+    call: (v, a) => {
+      const m = a.venues[0]
+      return staff.endRoleAction({
+        venueId: m.id,
+        staffMemberId: v.venues[0].staff,
+        roleId: m.role,
+        where: [m.id],
+      })
+    },
+  },
+  {
+    action: 'endRoleAction',
+    how: "my person, victim's role",
+    call: (v, a) => {
+      const m = a.venues[0]
+      return staff.endRoleAction({
+        venueId: m.id,
+        staffMemberId: m.staff,
+        roleId: v.venues[0].role,
+        where: [m.id],
+      })
+    },
+  },
+  {
+    action: 'endRoleAction',
+    how: "my person, at the victim's venue",
+    call: (v, a) => {
+      const m = a.venues[0]
+      return staff.endRoleAction({
+        venueId: m.id,
+        staffMemberId: m.staff,
+        roleId: m.role,
+        where: [v.venues[0].id],
+      })
+    },
+  },
+  {
+    action: 'readPersonAction',
+    call: (v, a) =>
+      staff.readPersonAction({ venueId: a.venues[0].id, staffMemberId: v.venues[0].staff }),
+  },
+  {
+    action: 'newPinsAction',
+    call: (v, a) =>
+      staff.newPinsAction({ venueId: a.venues[0].id, staffMemberIds: [v.venues[0].staff] }),
   },
   {
     action: 'removeFromVenueAction',
@@ -2959,19 +3061,26 @@ export const MIXED: readonly Attack[] = [
     },
   },
   {
-    action: 'copyRoleAction',
+    action: 'duplicateRoleAction',
     how: "from the victim's role",
     call: (v, a) =>
-      staff.copyRoleAction({
+      staff.duplicateRoleAction({
         venueId: a.venues[0].id,
         fromRoleId: v.venues[0].role,
         name: 'attack',
       }),
   },
   {
-    action: 'updateRoleAction',
+    action: 'saveRoleAction',
     call: (v, a) =>
-      staff.updateRoleAction({ venueId: a.venues[0].id, roleId: v.venues[0].role, name: 'attack' }),
+      staff.saveRoleAction({
+        venueId: a.venues[0].id,
+        roleId: v.venues[0].role,
+        version: 1,
+        name: 'attack',
+        add: [],
+        remove: [],
+      }),
   },
   {
     action: 'resetRoleAction',

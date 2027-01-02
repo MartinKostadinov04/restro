@@ -36,17 +36,23 @@ import {
 import { WRAPS_FORM } from '@/lib/wrapping'
 import {
   addPersonAction,
-  assignRoleAction,
+  giveRoleAction,
   linkAccountAction,
   newPinAction,
+  newPinsAction,
   removeForGoodAction,
   removeFromVenueAction,
   renamePersonAction,
   revealPinAction,
 } from '@/server/settings/staff-actions'
 import type { StaffLeavingView, StaffPersonView, StaffView } from '@/server/settings/staff-view'
+import type { TeamView } from '@/server/settings/team-view'
+import { SectionFailed } from '@/service/section-notices'
 
 import type { useSettingsRun } from '@/service/use-settings-run'
+
+import { PersonSheet, type Who } from './person-sheet'
+import { roleName as wordedRole } from './role-names'
 
 type Runner = ReturnType<typeof useSettingsRun>
 
@@ -93,13 +99,36 @@ type Ask =
   | { readonly kind: 'link'; readonly person: StaffPersonView }
   | { readonly kind: 'forGood'; readonly person: StaffLeavingView }
 
-export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner }) {
+interface Fresh {
+  readonly name: string
+  readonly pin: string | null
+  /** With no PIN: whether their role shows this person's, so what its absence means. */
+  readonly seesPins?: boolean
+  /** The role that drew the PIN can be taken back, the PIN cannot. */
+  readonly undoable?: boolean
+}
+
+export function StaffPeople({
+  view,
+  team,
+  runner,
+}: {
+  view: StaffView
+  team: TeamView
+  runner: Runner
+}) {
   const t = useTranslations('ownerSettings')
   const { pending, run } = runner
   const pins = useShownPins()
   const [adding, setAdding] = useState(false)
   const [ask, setAsk] = useState<Ask | null>(null)
-  const [fresh, setFresh] = useState<{ name: string; pin: string | null } | null>(null)
+  const [fresh, setFresh] = useState<Fresh | null>(null)
+  const [opened, setOpened] = useState<Who | null>(null)
+  const [newMany, setNewMany] = useState<
+    readonly { id: string; name: string; pin: string | null }[] | null
+  >(null)
+  const seen = team.seenPins ?? []
+  const resettable = seen.filter((person) => person.mayReset)
   const [search, setSearch] = useState('')
 
   const may = (key: StaffView['may'][number]) => view.may.includes(key)
@@ -134,27 +163,23 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
     })
   }
 
-  /** Gives the role, and shows the PIN they have from now on where that drew another one (#1278). */
-  async function assign({ id, name }: { readonly id: string; readonly name: string }, ref: string) {
-    const answer = await assignRoleAction({
+  /** Gives the role here, and shows the PIN they have from now on where that drew another one. */
+  async function assign({ id, name }: Who, ref: string) {
+    const answer = await giveRoleAction({
       venueId: view.venueId,
       staffMemberId: id,
       roleId: ref,
+      where: [view.venueId],
     })
     if (answer.ok && 'pin' in answer && answer.pin !== undefined) {
       pins.hide(id)
-      setFresh({ name, pin: answer.pin })
+      setFresh({
+        name,
+        pin: answer.pin as string | null,
+        seesPins: 'seesPin' in answer && answer.seesPin === true,
+      })
     }
     return answer
-  }
-
-  function changeRole(person: StaffPersonView, ref: string) {
-    const previous = person.roleRef
-    run(() => assign(person, ref), {
-      done: t('st_saved'),
-      undo: () => assign(person, previous),
-      words: (error) => deniedWords(error, person.name),
-    })
   }
 
   /** Gives somebody with no role anywhere a role here again. */
@@ -165,19 +190,48 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
     })
   }
 
+  function newPins() {
+    run(
+      () =>
+        newPinsAction({
+          venueId: view.venueId,
+          staffMemberIds: resettable.map(({ id }) => id),
+        }),
+      {
+        onOk: (answer) => {
+          if (!answer.ok || !('pins' in answer)) return
+          for (const { staffMemberId } of answer.pins) pins.hide(staffMemberId)
+          setNewMany(
+            answer.pins.map(({ staffMemberId, pin }) => ({
+              id: staffMemberId,
+              name: resettable.find(({ id }) => id === staffMemberId)?.name ?? '',
+              pin,
+            })),
+          )
+        },
+      },
+    )
+  }
+
   function removeHere(person: StaffPersonView) {
-    const previous = person.roleRef
     // Undo gives back the role alone: what their own account had here has to be set up again
     // (#1252). Somebody with a role for the whole organisation loses nothing of it, and stays in the
     // Telegram group.
     const { name, everywhere } = person
     run(() => removeFromVenueAction({ venueId: view.venueId, staffMemberId: person.id }), {
       done:
-        person.accountId === null || everywhere
+        !person.hasAccount || everywhere
           ? t('st_saved')
           : t('sf_removed_here', { name, venue: view.venueName }),
       ...(view.telegramGroup && !everywhere ? { note: t('sf_remove_telegram', { name }) } : {}),
-      undo: () => assign(person, previous),
+      undo: async () => {
+        let answer = await assign(person, person.roleRefs[0] ?? '')
+        for (const ref of person.roleRefs.slice(1)) {
+          if (!answer.ok) break
+          answer = await assign(person, ref)
+        }
+        return answer
+      },
       words: (error) => deniedWords(error, person.name),
     })
   }
@@ -195,7 +249,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
   return (
     <section className="grid grid-cols-1 gap-3" aria-labelledby="staff-people">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 id="staff-people" className="text-lg font-medium">
+        <h3 id="staff-people" tabIndex={-1} className="text-lg font-medium">
           {t('sf_people')}
         </h3>
         {view.people.length > 0 && adds ? (
@@ -210,6 +264,26 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
           </Button>
         ) : null}
       </div>
+
+      {team.seenPins === null ? <SectionFailed what="staff" /> : null}
+      {seen.length > 0 ? (
+        <div className="grid grid-cols-1 justify-items-start gap-2 rounded-lg border bg-card p-3">
+          <p className="break-words text-sm" data-testid="pins-seen">
+            {t('sf_pins_banner', { names: seen.map(({ name }) => name).join(', ') })}
+          </p>
+          {resettable.length > 0 ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className={WRAPS_FORM}
+              disabled={pending}
+              onClick={newPins}
+            >
+              {t('sf_pins_go')}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       {view.people.length === 0 ? (
         <Empty data-testid="staff-empty">
@@ -239,42 +313,29 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
               return (
                 <li key={person.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
                   <div className="min-w-0 flex-1 basis-40">
-                    <p className="break-words font-medium">{person.name}</p>
+                    <button
+                      type="button"
+                      data-person={person.id}
+                      className="block min-h-11 w-full break-words text-left font-medium underline-offset-4 hover:underline"
+                      aria-label={t('sf_can_do', { name: person.name })}
+                      onClick={() => setOpened(person)}
+                    >
+                      {person.name}
+                    </button>
+                    <p className="break-words text-sm text-muted-foreground">
+                      {person.roleRefs.map(roleName).filter(Boolean).join(', ')}
+                    </p>
+                    {seen.some(({ id }) => id === person.id) ? (
+                      <p className="text-xs text-muted-foreground">{t('sf_pin_seen')}</p>
+                    ) : null}
                     {person.manageable || !changes ? (
-                      person.accountId === null ? null : (
+                      !person.hasAccount ? null : (
                         <p className="text-xs text-muted-foreground">{t('sf_own_phone')}</p>
                       )
                     ) : (
                       <p className="text-xs text-muted-foreground">{t('sf_cant_manage')}</p>
                     )}
                   </div>
-                  {person.manageable && may('people.give_role') ? (
-                    <Select
-                      value={person.roleRef}
-                      onValueChange={(ref) => changeRole(person, ref)}
-                      disabled={pending}
-                    >
-                      <SelectTrigger
-                        className="w-44 max-w-full"
-                        aria-label={`${t('sf_role')}: ${person.name}`}
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {view.roles
-                          .filter((role) => role.givable || role.ref === person.roleRef)
-                          .map((role) => (
-                            <SelectItem key={role.ref} value={role.ref}>
-                              {role.name}
-                            </SelectItem>
-                          ))}
-                      </SelectContent>
-                    </Select>
-                  ) : (
-                    <span className="text-sm text-muted-foreground">
-                      {roleName(person.roleRef)}
-                    </span>
-                  )}
                   {person.manageable && may('people.pin') ? (
                     <>
                       <span
@@ -316,7 +377,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
                             {t('sf_newpin')}
                           </DropdownMenuItem>
                         ) : null}
-                        {!may('people.phone') ? null : person.accountId === null ? (
+                        {!may('people.phone') ? null : !person.hasAccount ? (
                           <DropdownMenuItem onSelect={() => setAsk({ kind: 'link', person })}>
                             {t('sf_link')}
                           </DropdownMenuItem>
@@ -376,9 +437,25 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
             {view.withoutRole.map((person) => (
               <li key={person.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
                 <div className="min-w-0 flex-1 basis-40 break-words">
-                  <p className="font-medium">{person.name}</p>
-                  {person.organizationRole === null ? null : (
-                    <p className="text-xs text-muted-foreground">{person.organizationRole}</p>
+                  {person.organizationRoles.length === 0 ? (
+                    <p className="font-medium">{person.name}</p>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        data-person={person.id}
+                        className="block min-h-11 w-full break-words text-left font-medium underline-offset-4 hover:underline"
+                        aria-label={t('sf_can_do', { name: person.name })}
+                        onClick={() => setOpened(person)}
+                      >
+                        {person.name}
+                      </button>
+                      <p className="text-xs text-muted-foreground">
+                        {person.organizationRoles
+                          .map((role) => wordedRole(t, role.name, role.kind))
+                          .join(', ')}
+                      </p>
+                    </>
                   )}
                 </div>
                 {person.manageable && may('people.give_role') ? (
@@ -427,7 +504,39 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
         onOpenChange={setAdding}
         onAdded={(name, pin) => setFresh({ name, pin })}
       />
+      <PersonSheet
+        person={opened}
+        view={view}
+        team={team}
+        runner={runner}
+        onNewPin={setFresh}
+        onClose={() => setOpened(null)}
+      />
       <PinResultDialog fresh={fresh} seesPins={may('people.pin')} onClose={() => setFresh(null)} />
+      <Dialog open={newMany !== null} onOpenChange={(open) => !open && setNewMany(null)}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto" aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle>{t('sf_pins_go')}</DialogTitle>
+          </DialogHeader>
+          <ul className="grid grid-cols-1 gap-2" data-testid="pins-new">
+            {(newMany ?? []).map(({ id, name, pin }) => (
+              <li key={id} className="break-words text-sm">
+                {pin === null ? (
+                  <>
+                    <span className="block font-medium">{name}</span>
+                    {t('sf_pin_hidden')}
+                  </>
+                ) : (
+                  t('sf_pin_new', { name, pin })
+                )}
+              </li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button onClick={() => setNewMany(null)}>{t('sf_done')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <RenameDialog
         person={ask?.kind === 'rename' ? ask.person : null}
         view={view}
@@ -491,7 +600,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
 
 /** What removing somebody for good ends depends on the account they sign in with (#1252). */
 function removalWords(person: StaffLeavingView) {
-  return person.accountId === null ? 'sf_remove_all_body' : 'sf_remove_all_account'
+  return person.hasAccount ? 'sf_remove_all_account' : 'sf_remove_all_body'
 }
 
 function AddPersonDialog({
@@ -586,7 +695,7 @@ function PinResultDialog({
   seesPins,
   onClose,
 }: {
-  fresh: { name: string; pin: string | null } | null
+  fresh: Fresh | null
   /** Whether the eye button is there for them. */
   seesPins: boolean
   onClose: () => void
@@ -602,10 +711,13 @@ function PinResultDialog({
               <DialogDescription data-testid="pin-result">
                 {fresh.pin !== null
                   ? t('sf_pin_new', { name: fresh.name, pin: fresh.pin })
-                  : seesPins
+                  : (fresh.seesPins ?? seesPins)
                     ? t('sf_pin_hidden')
                     : t('sf_pin_not_yours', { name: fresh.name })}
               </DialogDescription>
+              {fresh.undoable ? (
+                <p className="text-sm text-muted-foreground">{t('sf_pin_stays')}</p>
+              ) : null}
             </DialogHeader>
             <DialogFooter>
               <Button onClick={onClose}>{t('sf_done')}</Button>
@@ -718,10 +830,11 @@ function LinkDialog({
                 done: t('st_saved'),
                 words: (error) => {
                   if (error === 'account_taken') {
-                    return t('sf_e_account', {
-                      other:
-                        view.accounts.find((account) => account.userId === userId)?.linkedTo ?? '',
-                    })
+                    // Without a name to give, the sentence that names nobody.
+                    const other = view.accounts.find((account) => account.userId === userId)
+                    return other?.linkedTo
+                      ? t('sf_e_account', { other: other.linkedTo })
+                      : undefined
                   }
                   return error === 'last_owner'
                     ? t('sf_e_last_owner_account', { name: person.name })

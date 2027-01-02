@@ -5,7 +5,7 @@ import { newId } from '@restro/core'
 import { finishJobRun, startJobRun } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
-import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
+import { DEFAULT_ROLE_PERMISSIONS, newPermissionsOfRole } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -21,11 +21,11 @@ import { getPool } from '../db'
 import { drawnMark } from '../screen-mark'
 import {
   archiveRoleAction,
-  copyRoleAction,
+  duplicateRoleAction,
   linkAccountAction,
   removeForGoodAction,
   removeFromVenueAction,
-  updateRoleAction,
+  saveRoleAction,
 } from '../settings/staff-actions'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { paymentEvidenceAction } from '../tonight/payment-actions'
@@ -509,7 +509,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       asOwnerOf(victim)
       const venue = victim.venues[0].id
       const role = done(
-        await copyRoleAction({ venueId: venue, fromRoleId: 'staff', name: label }),
+        await duplicateRoleAction({ venueId: venue, fromRoleId: 'staff', name: label }),
       ).details
       const roleId = role.roleId as string
       // By SQL: adding through the screen also asks the worker to show a PIN.
@@ -582,11 +582,19 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
 
       const change = async (permissions: readonly string[]) => {
         asOwnerOf(victim)
+        const { rows } = await owner.query(
+          'select permissions, version from restro.roles where id = $1',
+          [person.roleId],
+        )
+        const now: string[] = rows[0].permissions
+        const next: string[] = newPermissionsOfRole(permissions as never)
         done(
-          await updateRoleAction({
+          await saveRoleAction({
             venueId: victim.venues[0].id,
             roleId: person.roleId,
-            permissions,
+            version: rows[0].version,
+            add: next.filter((key) => !now.includes(key)),
+            remove: now.filter((key) => !next.includes(key)),
           }),
         )
       }

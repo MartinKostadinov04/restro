@@ -144,6 +144,49 @@ test('Staff and roles: adds a person and shows the PIN in the result', async ({ 
   await context.close()
 })
 
+test('Staff and roles: the opened role stays open through two saves in a row and a reload', async ({
+  browser,
+}) => {
+  const { context, page } = await open(browser, { width: 1280, height: 900, colorScheme: 'light' })
+  await page.goto(section('staff'))
+  await page.getByRole('button', { name: 'Копирай: Персонал', exact: true }).click()
+  // A name of this run's own: a copy from an earlier one would be refused as taken.
+  const copy = 'Проверка ' + Date.now()
+  await page.getByRole('dialog').getByRole('textbox').fill(copy)
+  await page.getByRole('dialog').getByRole('button', { name: 'Запази' }).click()
+  const copies = page
+    .getByTestId('staff-roles')
+    .getByRole('button', { name: new RegExp('^' + copy) })
+  await copies.first().click()
+  await expect(page).toHaveURL(/role=rl_/)
+  const address = page.url()
+  await expect(page.getByTestId('role-view')).toBeVisible()
+  // One tick in each of the first two groups that have a permission the role doesn't.
+  const groups = page.getByTestId(/^group-/)
+  const ticked: { group: number; name: string }[] = []
+  for (let index = 0; ticked.length < 2 && index < (await groups.count()); index++) {
+    const group = groups.nth(index)
+    await group.getByRole('button').first().click()
+    await expect(group.getByRole('checkbox').first()).toBeVisible()
+    const box = group.getByRole('checkbox', { checked: false, disabled: false }).first()
+    if ((await box.count()) === 0) continue
+    ticked.push({ group: index, name: (await box.getAttribute('aria-label')) ?? '' })
+    await box.click()
+  }
+  expect(ticked).toHaveLength(2)
+  await expect(page.getByText('Запазено')).toHaveCount(2)
+  await expect(page).toHaveURL(address)
+  await page.reload()
+  await expect(page.getByTestId('role-view')).toBeVisible()
+  await expect(page).toHaveURL(address)
+  for (const { group: index, name } of ticked) {
+    const group = groups.nth(index)
+    await group.getByRole('button').first().click()
+    await expect(group.getByRole('checkbox', { name, exact: true })).toBeChecked()
+  }
+  await context.close()
+})
+
 test('Alerts: a Telegram that is not set up is said plainly', async ({ browser }) => {
   const { context, page } = await open(browser, { width: 1280, height: 900, colorScheme: 'light' })
   await page.goto(section('alerts'))
