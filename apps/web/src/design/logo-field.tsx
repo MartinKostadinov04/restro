@@ -9,7 +9,7 @@
 // Simple and Advanced, while a file going up, its error and the local links the draft and Undo's
 // steps hold stay with the page.
 import { useTranslations } from 'next-intl'
-import { type ChangeEvent, useEffect, useRef, useState } from 'react'
+import { type ChangeEvent, useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -103,6 +103,7 @@ export function LogoField({
   const tErrors = useTranslations('itemSheet.media.errors')
   const fileInput = useRef<HTMLInputElement>(null)
   const { progress, error } = upload
+  const helpId = useId()
 
   function onFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
@@ -113,7 +114,9 @@ export function LogoField({
   return (
     <div className="grid gap-2" data-testid="design-logo">
       <Label>{t('title')}</Label>
-      <p className="text-xs text-muted-foreground">{t('help')}</p>
+      <p id={helpId} className="text-xs text-muted-foreground">
+        {t('help')}
+      </p>
       <div className="flex flex-wrap items-center gap-3">
         {logo?.url ? (
           // biome-ignore lint/performance/noImgElement: a signed link or a local blob, not a static asset
@@ -143,6 +146,7 @@ export function LogoField({
               disabled={progress !== null}
               onClick={() => fileInput.current?.click()}
               data-testid="design-logo-upload"
+              aria-describedby={helpId}
             >
               {progress !== null
                 ? `${t('uploading')} ${Math.round(progress * 100)}%`

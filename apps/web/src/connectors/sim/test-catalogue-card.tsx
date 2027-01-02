@@ -207,8 +207,11 @@ export function TestCatalogueCard({ instance }: { instance: InstanceView }) {
                 accept="application/json,.json"
                 disabled={busy}
                 data-testid="test-catalogue-file"
+                aria-describedby={`${formId}-file-description`}
               />
-              <p className="text-xs text-muted-foreground">{t('fileHelp')}</p>
+              <p id={`${formId}-file-description`} className="text-xs text-muted-foreground">
+                {t('fileHelp')}
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <Button

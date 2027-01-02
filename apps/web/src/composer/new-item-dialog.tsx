@@ -143,13 +143,16 @@ function NewItemForm({
               placeholder={t('pricePlaceholder')}
               aria-invalid={(touched && priceInvalid) || undefined}
               data-testid="new-item-price"
+              aria-describedby={touched && priceInvalid ? undefined : `${formId}-price-description`}
             />
             {touched && priceInvalid ? (
               <p className="text-sm text-destructive" role="alert">
                 {t('priceInvalid')}
               </p>
             ) : (
-              <p className="text-xs text-muted-foreground">{t('priceHelp')}</p>
+              <p id={`${formId}-price-description`} className="text-xs text-muted-foreground">
+                {t('priceHelp')}
+              </p>
             )}
           </div>
         ) : null}

@@ -124,12 +124,15 @@ export function BlockDialog({
                 id="rv-block-until"
                 value={until}
                 data-testid="rv-block-until"
+                aria-describedby="rv-block-until-description"
                 onChange={setUntil}
                 onValidityChange={validity.onValidityChange}
               />
             </span>
           </div>
-          <p className="text-sm text-muted-foreground">{t('p_open_ended')}</p>
+          <p id="rv-block-until-description" className="text-sm text-muted-foreground">
+            {t('p_open_ended')}
+          </p>
         </div>
         <DialogFooter>
           <Button

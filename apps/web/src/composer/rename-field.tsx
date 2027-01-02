@@ -39,6 +39,7 @@ export function RenameField({
   allowEmpty = false,
   placeholder,
   description,
+  describedBy,
   maxLength = MAX_NAME_LENGTH,
   typed,
   cancelLabel,
@@ -57,6 +58,8 @@ export function RenameField({
   placeholder?: string
   /** A line of help under the field, tied to it with aria-describedby. */
   description?: string
+  /** The id of a line outside the field that says what the name is for. */
+  describedBy?: string
   /** Most characters the name may have; the default is the composer's own limit. */
   maxLength?: number
   /** What the field starts with where that is not the name shown: a text not saved yet. */
@@ -100,7 +103,11 @@ export function RenameField({
         value={value}
         maxLength={maxLength}
         aria-label={label}
-        aria-describedby={description === undefined ? undefined : descriptionId}
+        aria-describedby={
+          [description === undefined ? null : descriptionId, describedBy]
+            .filter(Boolean)
+            .join(' ') || undefined
+        }
         placeholder={placeholder}
         aria-invalid={(trimmed === '' && !allowEmpty) || undefined}
         onChange={(event) => setValue(event.target.value)}

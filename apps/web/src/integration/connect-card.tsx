@@ -224,8 +224,9 @@ export function ConnectCard({ instance, canRename, canConnect, sealReady }: Conn
               autoCapitalize="none"
               spellCheck={false}
               required
+              aria-describedby={`${formId}-host-description`}
             />
-            <p className="text-xs text-muted-foreground">
+            <p id={`${formId}-host-description`} className="text-xs text-muted-foreground">
               {example === '' ? t('hostHelpPlain') : t('hostHelp', { example })}
             </p>
           </div>

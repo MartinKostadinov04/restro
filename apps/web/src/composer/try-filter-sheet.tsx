@@ -6,7 +6,7 @@
 import type { LiveOverlay, MenuSnapshot, NodeId } from '@restro/core'
 import { matchesFilters, type ViewItem, type ViewSection } from '@restro/shell'
 import { useLocale, useTranslations } from 'next-intl'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { faceEntry } from '@/faces/registry'
@@ -70,6 +70,7 @@ export function TryFilterSheet({
     dietary: new Set(),
   }))
   const body = useRef<HTMLDivElement>(null)
+  const hintId = useId()
 
   // Built again each time it opens: the menu may have changed since last time.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` only restarts the load
@@ -127,9 +128,14 @@ export function TryFilterSheet({
     change: (key: string) => void,
   ) =>
     options.length === 0 ? null : (
-      <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
+      <fieldset
+        aria-describedby={`${hintId}-${options[0]?.key}`}
+        className="m-0 grid min-w-0 gap-2 border-0 p-0"
+      >
         <legend className="text-sm font-semibold">{heading}</legend>
-        <p className="text-sm text-muted-foreground">{hint}</p>
+        <p id={`${hintId}-${options[0]?.key}`} className="text-sm text-muted-foreground">
+          {hint}
+        </p>
         <div className="flex flex-wrap gap-2">
           {options.map((option) => (
             <Button
