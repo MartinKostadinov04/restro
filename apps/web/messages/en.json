@@ -4146,6 +4146,8 @@
     "sf_e_last_owner": "{name} was not removed: no owner would be left who can sign in. Someone else who can sign in has to become an owner first.",
     "sf_e_last_owner_account": "{name}'s account was not changed: no owner would be left who can sign in. Someone else who can sign in has to become an owner first.",
     "sf_e_taken": "There's already a role called {name}.",
+    "sf_not_saved": "The changes still waiting weren't saved.",
+    "sf_name_missing": "Give the role a name.",
     "sf_e_account": "That account is already linked to {other}.",
     "sf_e_shared": "This browser is already a shared device.",
     "sf_e_in_use": "Move its people to another role first.",

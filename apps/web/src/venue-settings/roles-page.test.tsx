@@ -587,6 +587,22 @@ describe('saving a role', () => {
       expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe('Nothing was changed.')
       expect(server.now.permissions).toEqual([])
     })
+
+    it('says only the waiting changes are lost when an earlier one is stored', async () => {
+      const { server, user } = await openBookings()
+      await tick(user, 'bookings.see')
+      await server.answerAll()
+      server.old = true
+      await tick(user, 'bookings.edit')
+      await server.answerAll()
+      const dialog = await screen.findByRole('dialog')
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(box('bookings.edit').getAttribute('aria-checked')).toBe('false'))
+      expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
+        "The changes still waiting weren't saved.",
+      )
+      expect(server.now.permissions).toEqual(['bookings.see'])
+    })
   })
 
   it('offers no "Undo" that could only be refused', async () => {
@@ -608,7 +624,7 @@ describe('saving a role', () => {
     await user.tab()
     expect(saveRoleAction).not.toHaveBeenCalled()
     expect(name.value).toBe('')
-    expect(screen.getByRole('alert').textContent).toContain("That didn't work")
+    expect(screen.getByRole('alert').textContent).toBe('Give the role a name.')
     await user.type(name, 'Night bar')
     await user.tab()
     expect(saveRoleAction).toHaveBeenCalledTimes(1)

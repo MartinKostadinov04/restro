@@ -41,6 +41,8 @@ export interface StepWords {
 interface Queue {
   row: Row
   busy: boolean
+  /** Something of this role was stored while the page was open. */
+  saved: boolean
   readonly venueId: string
   readonly words: Map<number, StepWords>
   /** The toasts that still offer "Undo". */
@@ -118,7 +120,7 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
       queue.row = result.row
       queue.busy = false
       drop('cancelled', result.dropped)
-      toast.error(nothing('cancelled'), STAYS)
+      toast.error(queue.saved ? t('sf_not_saved') : nothing('cancelled'), STAYS)
       redraw()
     }
     runner.run(
@@ -145,6 +147,7 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
             removed,
           }).row
           queue.busy = false
+          queue.saved = true
           prune(queue)
           const undoable =
             step.kind === 'ticks' && details.undoable !== false && added.length + removed.length > 0
@@ -180,7 +183,14 @@ export function useRoleQueues(runner: ReturnType<typeof useSettingsRun>, venueId
     const id = `${venueId}:${key}`
     let queue = queues.current.get(id)
     if (queue === undefined) {
-      queue = { row: newRow(page), busy: false, venueId, words: new Map(), undos: new Map() }
+      queue = {
+        row: newRow(page),
+        busy: false,
+        saved: false,
+        venueId,
+        words: new Map(),
+        undos: new Map(),
+      }
       queues.current.set(id, queue)
     }
     queue.row = adopt(queue.row, page)

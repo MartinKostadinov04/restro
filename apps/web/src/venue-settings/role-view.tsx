@@ -153,7 +153,7 @@ export function RoleView({
   }
 
   function rename(next: string) {
-    if (next === '') return setNameError('invalid')
+    if (next === '') return setNameError('name_missing')
     setNameError(null)
     setDraft(null)
     if (next === state.name) return
@@ -240,9 +240,13 @@ export function RoleView({
             />
             {nameError === null ? null : (
               <p className="text-sm text-destructive" role="alert">
-                {runner.sentence(nameError, (error) =>
-                  error === 'role_name_taken' ? t('sf_e_taken', { name: draft ?? '' }) : undefined,
-                )}
+                {nameError === 'name_missing'
+                  ? t('sf_name_missing')
+                  : runner.sentence(nameError, (error) =>
+                      error === 'role_name_taken'
+                        ? t('sf_e_taken', { name: draft ?? '' })
+                        : undefined,
+                    )}
               </p>
             )}
           </form>
