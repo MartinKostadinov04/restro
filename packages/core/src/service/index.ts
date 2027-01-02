@@ -486,6 +486,7 @@ export {
   pauseReasonOf,
   sharedReason,
 } from './pause-group'
+export { orderingPaused } from './pause-scope'
 export {
   CONNECTION_UNSTABLE_ALERT,
   LIFT_REASONS,

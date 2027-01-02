@@ -20,12 +20,13 @@ import {
   PAYMENT_STRANDED_KIND,
   PAYMENT_UNCONFIRMED_KIND,
 } from './alert-rules'
-import { accessRefused, captureStopped, stepsNamed } from './capture-state'
+import { accessRefused, captureStopped } from './capture-state'
 import {
   ACCESS_REFUSED_REASON,
-  PAUSED_REASON,
   recordStopped,
-  stoppedWhy,
+  STOPPED_REASONS,
+  type StoppedEnding,
+  stoppedEnding,
   stopRefusal,
 } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
@@ -45,19 +46,7 @@ import {
 } from './pay-route'
 import { refused } from './results'
 import { standingCause } from './stop-cause'
-
-/**
- * Why Restro will never charge a payment: the provider refuses Restro's access, or paying is paused.
- * Either way its guest is told that paying is paused.
- */
-const STOPPED_REASONS = [ACCESS_REFUSED_REASON, PAUSED_REASON] as const
-type StoppedReason = (typeof STOPPED_REASONS)[number]
-
-/** Why Restro stopped, as the record says it: every ending says the same, whoever carries it out. */
-async function stoppedReason(stx: ServiceTx, id: string): Promise<StoppedReason> {
-  const why = await stoppedWhy(stx, id)
-  return STOPPED_REASONS.find((reason) => reason === why) ?? PAUSED_REASON
-}
+import { mayHaveMoved } from './whole-bill-route'
 
 /**
  * `payment.stop_capture`: Restro will never charge the payment, and why. Said again, it changes
@@ -98,11 +87,14 @@ function paymentStopCapture() {
   })
 }
 
-/** True where nothing of the payment ever moved on the POS: its items are where they were. */
+/**
+ * True where nothing of the payment ever moved on the POS: its items are where they were. A move the
+ * POS plainly refused moved nothing ("busy" included, #1521).
+ */
 async function untouchedOnPos(stx: ServiceTx, payment: PaymentRow): Promise<boolean> {
   return payment.kind === 'pay_first'
     ? !(await enterAttempted(stx, payment.id))
-    : (await stepsNamed(stx, payment.id, 'isolateLines')).length === 0
+    : !(await mayHaveMoved(stx, [payment.id])).has(payment.id)
 }
 
 /**
@@ -120,7 +112,7 @@ async function endPartlyCharged(
   stx: ServiceTx,
   locked: Locked,
   capturedMinor: number,
-  why: StoppedReason,
+  why: StoppedEnding['why'],
 ): Promise<'unconfirmed'> {
   const holds = await holdsOf(stx, locked.payment.id)
   for (const hold of holds) await letGo(stx, locked.payment, hold, why)
@@ -172,17 +164,13 @@ function paymentEndStopped() {
       })
       if (refusedLock(locked)) return locked
       const { payment } = locked
-      if (!(await captureStopped(stx, payment.id))) return refused(null, 'capture_not_stopped')
+      const ending = await stoppedEnding(stx, payment)
+      if (ending === null) return refused(null, 'capture_not_stopped')
+      const { why, provider, logged } = ending
       const group = payment.sharedMinor !== null
-      const why = await stoppedReason(stx, payment.id)
       // An order's alert says why, and only now, with the record written: the card was not charged.
-      const refusedAccess = why === ACCESS_REFUSED_REASON
-      // The provider as it was then, which the alert and the Log's line name.
-      const provider: Record<string, string> = refusedAccess
-        ? { providerKind: payment.providerKind }
-        : {}
-      const said: Record<string, string> = refusedAccess ? { reason: why, ...provider } : {}
-      const logged = { cause: why, ...provider }
+      const said: Record<string, string> =
+        why === ACCESS_REFUSED_REASON ? { reason: why, ...provider } : {}
 
       if (['awaiting_guest', 'held', 'queued'].includes(payment.state)) {
         if (!(await untouchedOnPos(stx, payment))) return at(payment, payment.state, false)

@@ -21,7 +21,9 @@
 //   no bar (then the payment tables with no bar serve it). First come, first served: it takes the
 //   n-th free payment table, n being the payments ahead of it. A table counts as free only when the
 //   worker just read it empty and no payment holds it. After 60 seconds of waiting the payment is
-//   cancelled `busy` (or `paying_paused` while ordering is paused).
+//   cancelled `busy` (or `paying_paused` while ordering or paying is paused). A POS that is busy is
+//   asked again inside the same wait (#1521), and a payment that uses it up there ends the same way
+//   (`busyEnding`).
 // - The payment owns its payment table from `queued` until it is final and a read shows the table
 //   empty (`payment.table_freed`): the lock has no deadline, nothing takes it over.
 // - The worker moves the lines (`isolateLines`) and puts them back (`undoIsolate`) only while it
@@ -78,6 +80,7 @@ import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor, sumSignedMinor } from '../money'
 import { DecimalQuantitySchema } from '../quantity'
 import { SERVICE_TIMINGS, type ServiceTimings } from '../timings'
+import { accountRemoved } from './account-removed'
 import { closeAlertRows, openAlertsOf } from './alert-rows'
 import {
   alertPermission,
@@ -94,9 +97,10 @@ import {
   PREPAYMENT_DEDUCTION_UNPROVEN_KIND,
   ruleOf,
 } from './alert-rules'
-import { anyCaptureUnanswered } from './capture-state'
-import { ACCESS_REFUSED_REASON } from './capture-stop-rule'
+import { anyCaptureUnanswered, captureStopped, stepsNamed } from './capture-state'
+import { ACCESS_REFUSED_REASON, PAUSED_REASON, stoppedEnding } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
+import { BUSY_ANSWER } from './emptied-bill'
 import {
   type IsolateRefusalReason,
   type PaymentEndReason,
@@ -571,6 +575,90 @@ export const refusedLock = <T extends { readonly payment: unknown }>(
 // ---------------------------------------------------------------------------------------------
 // The queue
 
+type LogDetails = Readonly<Record<string, string | number | boolean | null>>
+
+/** Why a payment ends, and what the Log's line of it says. */
+interface QueueEnding {
+  readonly reason: 'busy' | 'paying_paused' | 'paying_not_offered' | 'access_refused'
+  readonly details?: LogDetails
+}
+
+/** Why a payment ends at an account that takes no payments now; null while it takes them. */
+async function accountEnds(stx: ServiceTx): Promise<QueueEnding | null> {
+  const [account] = await stx.tx
+    .select({ state: paymentAccounts.state })
+    .from(paymentAccounts)
+    .where(eq(paymentAccounts.venueId, stx.venueId))
+  if (account?.state === 'connected') return null
+  return { reason: account?.state === 'lost_access' ? 'paying_paused' : 'paying_not_offered' }
+}
+
+/** How long a wait was, for the Log and the worker's count. */
+const waitOf = (waitedMs: number) => ({ waitedMs, longWait: waitedMs > PAYMENT_LONG_WAIT_MS })
+
+/**
+ * The payment's one wait, for its payment table and then for a POS that is busy (#1521): since when
+ * it waits, whether a pause holds it, and how it ends once the wait is used up.
+ */
+async function queueWait(stx: ServiceTx, payment: PaymentRow) {
+  const now = (await stx.dbNow()).getTime()
+  const endsAt = payment.queueEndsAt ?? new Date(now + PAYMENT_QUEUE_MS)
+  const restroPaused = await payingPaused(stx)
+  const orderingPause = await orderingPauseId(stx, payment.tableId, payment.barId)
+  const paused = restroPaused || orderingPause !== null
+  const waited = waitOf(Math.max(0, now - (endsAt.getTime() - PAYMENT_QUEUE_MS)))
+  const ended: QueueEnding = {
+    reason: paused ? 'paying_paused' : 'busy',
+    details: {
+      ...waited,
+      // Which pause it was (`PAUSED_BY`); left out again where the ending points at its entry.
+      ...(restroPaused
+        ? { pausedBy: 'paying' }
+        : orderingPause !== null
+          ? { pausedBy: 'ordering', pauseId: orderingPause }
+          : {}),
+    },
+  }
+  return { now, endsAt, paused, waited, ended }
+}
+
+/**
+ * Why a payment whose POS stayed busy ends (#1521): as its stop says where Restro will never charge
+ * it, as its account says where that takes no payments, and otherwise as a wait that is used up,
+ * with how long the POS was busy (`busyWait`).
+ */
+export async function busyEnding(
+  stx: ServiceTx,
+  payment: PaymentRow,
+  step: PosWrite,
+): Promise<QueueEnding> {
+  const stopped = await stoppedEnding(stx, payment)
+  if (stopped !== null) return { reason: stopped.why, details: stopped.logged }
+  const account = await accountEnds(stx)
+  if (account !== null) return account
+  const { ended } = await queueWait(stx, payment)
+  return { ...ended, details: { ...ended.details, ...(await busyWait(stx, payment, step)) } }
+}
+
+/** The step that puts a payment's items on its payment table: a move, or a pay-first entry. */
+type PosWrite = 'isolateLines' | 'addLines'
+
+/**
+ * How long a payment waited for a busy POS, for the Log and the worker's count (#1521): since the
+ * POS first answered its `step` "busy", never the wait for its payment table before that, which
+ * `payment.claim_table` tells. Nothing for one the POS never answered "busy".
+ */
+export async function busyWait(
+  stx: ServiceTx,
+  payment: PaymentRow,
+  step: PosWrite,
+): Promise<ReturnType<typeof waitOf> | undefined> {
+  const calls = await stepsNamed(stx, payment.id, step)
+  const first = calls.find((call) => call.answer === BUSY_ANSWER)
+  if (first === undefined) return undefined
+  return waitOf(Math.max(0, (await stx.dbNow()).getTime() - first.at.getTime()))
+}
+
 /**
  * `payment.claim_table`: a held (or waiting) payment asks for a payment table. `freeTables` are the
  * payment tables the worker read empty just now; only one no payment holds is taken.
@@ -598,21 +686,13 @@ export function paymentClaimTable() {
       if (!isQueuing(payment)) {
         return at(payment, payment.state, false, { paymentTableId: payment.paymentTableId })
       }
-      const [account] = await stx.tx
-        .select({ state: paymentAccounts.state })
-        .from(paymentAccounts)
-        .where(eq(paymentAccounts.venueId, stx.venueId))
-      if (account?.state !== 'connected') {
-        const reason = account?.state === 'lost_access' ? 'paying_paused' : 'paying_not_offered'
-        await move(stx, locked, 'cancelling', { reason })
+      const noAccount = await accountEnds(stx)
+      if (noAccount !== null) {
+        await move(stx, locked, 'cancelling', { reason: noAccount.reason })
         return at(payment, 'cancelling', true)
       }
 
-      const now = (await stx.dbNow()).getTime()
-      const endsAt = payment.queueEndsAt ?? new Date(now + PAYMENT_QUEUE_MS)
-      const restroPaused = await payingPaused(stx)
-      const orderingPause = await orderingPauseId(stx, payment.tableId, payment.barId)
-      const paused = restroPaused || orderingPause !== null
+      const { now, endsAt, paused, waited, ended } = await queueWait(stx, payment)
       // The payments ahead in the same queue: waiting longer, with no table yet.
       const sameQueue =
         payment.barId === null ? isNull(payments.barId) : eq(payments.barId, payment.barId)
@@ -638,7 +718,6 @@ export function paymentClaimTable() {
       const free = await freePaymentTables(stx, locked, command.freeTables)
       // A payment whose money is taken goes before every one that is not charged yet (D221).
       const paid = await leftWaiting(stx, payment, now)
-      const waitedMs = Math.max(0, now - (endsAt.getTime() - PAYMENT_QUEUE_MS))
       const choice = paused ? undefined : free[paid.length + ahead.length]
       if (choice !== undefined) {
         const taken = await takePaymentTable(stx, { key: choice.id, holder: payment.id })
@@ -648,29 +727,17 @@ export function paymentClaimTable() {
             locked,
             'queued',
             { paymentTableId: choice.id, queueEndsAt: endsAt },
-            { paymentTableId: choice.id, waitedMs, longWait: waitedMs > PAYMENT_LONG_WAIT_MS },
+            { paymentTableId: choice.id, ...waited },
           )
-          return at(payment, 'queued', true, { paymentTableId: choice.id, waitedMs })
+          return at(payment, 'queued', true, {
+            paymentTableId: choice.id,
+            waitedMs: waited.waitedMs,
+          })
         }
       }
       if (now >= endsAt.getTime()) {
-        await move(
-          stx,
-          locked,
-          'cancelling',
-          { reason: paused ? 'paying_paused' : 'busy' },
-          {
-            waitedMs,
-            longWait: waitedMs > PAYMENT_LONG_WAIT_MS,
-            // Which pause it was (`PAUSED_BY`); left out again where the ending points at its entry.
-            ...(restroPaused
-              ? { pausedBy: 'paying' }
-              : orderingPause !== null
-                ? { pausedBy: 'ordering', pauseId: orderingPause }
-                : {}),
-          },
-        )
-        return at(payment, 'cancelling', true, { waitedMs })
+        await move(stx, locked, 'cancelling', { reason: ended.reason }, ended.details)
+        return at(payment, 'cancelling', true, { waitedMs: waited.waitedMs })
       }
       if (payment.state === 'held') {
         await move(stx, locked, 'queued', { queueEndsAt: endsAt })
@@ -1107,7 +1174,7 @@ function isolateRefusalReason(code: string | null): IsolateRefusalReason {
   }
   if (code === 'not_supported') return 'ask_waiter_to_split'
   // The payment table or the bill is another payment's: the queue's own answer.
-  if (code === 'busy') return 'busy'
+  if (code === BUSY_ANSWER) return 'busy'
   return 'isolate_refused'
 }
 
@@ -1117,6 +1184,8 @@ function isolateRefusalReason(code: string | null): IsolateRefusalReason {
  * no to every move sent, or a reading of every line on the guests' tables; any other stop is
  * `partly` (#1429): some tables' lines moved (#542), or nothing shows where the lines are. The undo
  * then takes back what is on the payment table, as after a failed check, before the hold is released.
+ *
+ * A POS that stayed busy (`busy`, #1521) ends the payment with what ended its wait (`busyEnding`).
  */
 export function paymentIsolated() {
   return defineCommand({
@@ -1138,25 +1207,50 @@ export function paymentIsolated() {
         return at(payment, payment.state, false)
       }
       if (command.outcome === 'moved') {
-        await move(stx, locked, 'isolated')
-        return at(payment, 'isolated', true)
+        const waited = await busyWait(stx, payment, 'isolateLines')
+        await move(stx, locked, 'isolated', {}, waited)
+        return at(payment, 'isolated', true, waited)
       }
+      const busy =
+        command.code === BUSY_ANSWER ? await busyEnding(stx, payment, 'isolateLines') : null
       if (command.outcome === 'partly') {
+        // Never charged, or its account gone: the command that ends such a payment takes it back.
+        if (busy !== null && (await neverCharged(stx, payment))) {
+          await move(stx, locked, 'isolated')
+          return at(payment, 'isolated', true)
+        }
+        if (busy?.reason === PAUSED_REASON) {
+          await move(stx, locked, 'isolated', { reason: busy.reason }, busy.details)
+          return at(payment, 'isolated', true, { ...busy.details, reason: busy.reason })
+        }
         const why = command.code ?? 'isolate_refused'
-        await move(stx, locked, 'isolated', { reason: 'check_failed' }, { why })
+        await move(stx, locked, 'isolated', { reason: 'check_failed' }, { ...busy?.details, why })
         if (command.code === 'payment_table_busy') {
           await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND)
         }
-        return at(payment, 'isolated', true, { reason: 'check_failed', why })
+        return at(payment, 'isolated', true, { ...busy?.details, reason: 'check_failed', why })
       }
-      await move(stx, locked, 'cancelling', { reason: isolateRefusalReason(command.code) })
+      await move(
+        stx,
+        locked,
+        'cancelling',
+        { reason: busy?.reason ?? isolateRefusalReason(command.code) },
+        busy?.details,
+      )
       // A waiter's bill took the payment table under a move: a manager is told what stopped.
       if (command.code === 'payment_table_busy') {
         await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND)
       }
-      return at(payment, 'cancelling', true)
+      return at(payment, 'cancelling', true, busy?.details)
     },
   })
+}
+
+/** True where a stop or the venue's removal of Restro (D213) ends the payment by its own command. */
+async function neverCharged(stx: ServiceTx, payment: PaymentRow): Promise<boolean> {
+  if (await captureStopped(stx, payment.id)) return true
+  const { providerKind, providerAccountRef: accountRef } = payment
+  return accountRef !== null && (await accountRemoved(stx, { providerKind, accountRef }))
 }
 
 /** One line as a reading gives it. */

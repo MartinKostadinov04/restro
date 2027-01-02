@@ -51,6 +51,7 @@ import { at, type Locked, lockRoute, move, raise, refusedLock, UNDONE_REASONS } 
 import { logNotEnded, type NotEndedCode } from './payment-trace'
 import type { ServiceResult } from './results'
 import { removalOf } from './stop-cause'
+import { mayHaveMoved } from './whole-bill-route'
 
 /**
  * The same, where a pay-first order was already on the till: the order stands, and the waiter takes
@@ -74,7 +75,8 @@ interface Known {
   readonly taken: boolean
   /** One ask for the money, of the payment or of a card not charged, has no definite answer. */
   readonly unanswered: boolean
-  readonly isolateAttempted: boolean
+  /** A move to the payment table was sent that the POS did not plainly refuse. */
+  readonly mayHaveMoved: boolean
   /** Every ask went to the account the payment records. */
   readonly recorded: boolean
 }
@@ -105,7 +107,7 @@ async function known(stx: ServiceTx, payment: PaymentRow): Promise<Known> {
     cards,
     taken: holds.some((hold) => hold.state === 'captured' && !chargedAfterLetGo(hold)),
     unanswered: captureUnanswered(capturesOf(null)) || cards.some((card) => card.unanswered),
-    isolateAttempted: steps.some((row) => isStep(row, 'isolateLines')),
+    mayHaveMoved: (await mayHaveMoved(stx, [payment.id])).has(payment.id),
     recorded: holds.every(
       (hold) => !asked.has(hold.id) || hold.providerAccountRef === payment.providerAccountRef,
     ),
@@ -118,7 +120,7 @@ async function linesBack(stx: ServiceTx, payment: PaymentRow, facts: Known): Pro
     // `not_on_till` is a manager's answer: the order is not on the till after all.
     return payment.reason === 'not_on_till' || !(await enterAttempted(stx, payment.id))
   }
-  if (!facts.isolateAttempted) return true
+  if (!facts.mayHaveMoved) return true
   // `cancelling` follows a move that took nothing (the POS said no to every one sent, or the items
   // were read on the guests' tables), or one undone; any other says `stranded` (#1429). An undo is
   // proven only when every item of the payment is back (#1442).
