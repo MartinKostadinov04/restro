@@ -72,9 +72,11 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
     pool: app,
     tenantId: tenant,
     venueId,
-    actor: 'user:us_maria',
     canPublish: true,
-    authority: seedAuthority(tenant),
+    authority: seedAuthority(tenant, 'edit', {
+      venueId: overrides.venueId ?? venueId,
+      author: 'user:us_maria',
+    }),
     ...overrides,
   })
   const viewScope = (overrides: Partial<ViewScope> = {}): ViewScope => ({

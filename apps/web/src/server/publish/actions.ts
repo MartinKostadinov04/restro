@@ -64,7 +64,7 @@ async function scopeOf(
       pool: getPool(),
       tenantId: organization.id,
       venueId,
-      ...(await personRecord(signIn)),
+      trace: (await personRecord(signIn)).trace,
       // The action's own permission has been asked; core asks it again where it writes.
       canPublish: true,
       authority: await placeAuthorityOf({ ...signIn, signedInAt }),

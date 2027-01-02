@@ -36,7 +36,7 @@ import { restroGiver } from './own-phones'
 import { shownToLess } from './pin-marks'
 import { givenByRole, mayAt, mayChangePerson, mayGive, type Place } from './power'
 import { editedAt } from './role-use'
-import type { HeldAssignment } from './roles-held'
+import { type HeldAssignment, ROLE_COLUMNS } from './roles-held'
 import { SHIPPED_KIND } from './shipped-roles'
 import { fitsAPerson } from './staff'
 import { TICKABLE_PERMISSIONS } from './team'
@@ -57,7 +57,7 @@ export async function rolesOfEverybody(tx: ReadOnly): Promise<Map<string, Everyb
       deleted: sql<boolean>`${venues.archivedAt} is not null`,
       kind: roles.kind,
       name: roles.name,
-      permissions: roles.permissions,
+      permissions: ROLE_COLUMNS.permissions,
     })
     .from(roleAssignments)
     .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
@@ -235,7 +235,7 @@ export async function readTeamRoles(
       return { ok: false, code: 'permission_denied' } as const
     }
     const stored = await tx
-      .select()
+      .select(ROLE_COLUMNS)
       .from(roles)
       .where(isNull(roles.archivedAt))
       .orderBy(asc(roles.createdAt), asc(roles.id))
@@ -251,6 +251,7 @@ export async function readTeamRoles(
     const seen = (venueId: Place) =>
       venueId === null ? sees.length > 0 : sees.some(({ id }) => id === venueId)
     const view = (role: RoleShown): TeamRole => {
+      const { permissions } = role
       const given = [...people.values()].flat().filter(({ roleId }) => roleId === role.id)
       const holders = [...people.values()].filter((held) =>
         held.some(({ roleId }) => roleId === role.id),
@@ -265,7 +266,7 @@ export async function readTeamRoles(
       const mayEdit = role.kind !== 'owner' && cantEdit.length === 0
       const cantAdd = new Map<PermissionKey, PlacesShown>()
       for (const key of TICKABLE_PERMISSIONS) {
-        if (role.permissions.includes(key)) continue
+        if (permissions.includes(key)) continue
         // One for the whole organisation has to be held there, wherever the role is used.
         const places = PERMISSION_LIST[key].place === 'org' ? [null] : [...at]
         const missing = places.filter((place) => !mayAdd(key, place))
@@ -274,21 +275,20 @@ export async function readTeamRoles(
       const mayGiveAt = (place: Place) =>
         fitsAPerson(role, place) &&
         mayAt(standing, place === null ? 'org_people.give' : 'people.give_role', place) &&
-        mayGive(standing, [{ venueId: place, keys: role.permissions }])
+        mayGive(standing, [{ venueId: place, keys: permissions }])
       return {
         ref: role.id ?? role.ref,
         version: role.version,
         name: role.name,
         kind: role.kind,
-        permissions: role.permissions.filter(isPermissionKey),
+        permissions: permissions.filter(isPermissionKey),
         edited: role.editedAt !== null,
         newPermissions:
           role.editedAt === null
             ? []
             : TICKABLE_PERMISSIONS.filter(
                 (key) =>
-                  PERMISSION_LIST[key].since > role.catalogueSeen &&
-                  !role.permissions.includes(key),
+                  PERMISSION_LIST[key].since > role.catalogueSeen && !permissions.includes(key),
               ),
         onlyAt: role.venueId,
         usedAt: shown(viewer, used),

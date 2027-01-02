@@ -680,6 +680,42 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
         expect(saved).toMatchObject(refused('code_expired'))
       }
     }, 30_000)
+
+    it('a phone saved while whoever gave it leaves is not left live without a yes to it', async () => {
+      const giver = await world.person([managing, null])
+      const who = await somebody()
+      const code = await codeFor(who, giver.as)
+      const [saved, left] = await world.saveTogether([
+        () => asPhone(saving(code, newAccount())),
+        () => world.run({ type: 'staff.archive', staffMemberId: giver.id }, owner.as),
+      ])
+      // Whichever came first, the other knew of it.
+      if (saved?.status === 'accepted') {
+        expect(left).toMatchObject({ ...refused('phones_would_end'), details: { phones: 1 } })
+      } else {
+        expect(saved).toMatchObject(refused('code_expired'))
+        expect(left).toMatchObject({ status: 'accepted' })
+      }
+    }, 30_000)
+
+    it('a code made while the phone it is made from ends sets nothing up', async () => {
+      const who = await world.withoutAccount([managing, first])
+      const phone = await phoneOf(who)
+      const as = await signedInOn(phone)
+      const other = await somebody()
+      const made = newCode()
+      const [issued, ended] = await world.saveTogether([
+        () => world.run(issuing(other, made), as),
+        () => world.run({ type: 'phone.end', phoneId: phone.phoneId }, owner.as),
+      ])
+      expect(ended).toMatchObject({ status: 'accepted' })
+      if (issued?.status === 'accepted') {
+        const codeId = String(issued.details?.codeId) as `pc_${string}`
+        expect(await asPhone(saving({ ...made, codeId }, newAccount()))).toMatchObject(
+          refused('code_expired'),
+        )
+      }
+    }, 30_000)
   })
 
   it("the Log names the person for their phone, and nobody's phone as a guest's", async () => {
@@ -830,6 +866,24 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       expect(await alertsOf(outgrown.userId)).toEqual([{ live: true }])
       await agreeing({ type: 'staff.archive', staffMemberId: giver.id }, 1, [outgrown])
       expect(await alertsOf(outgrown.userId)).toEqual([{ live: false }])
+    })
+
+    it('stays while both have the same stored role, whatever else changes', async () => {
+      const role = await world.role([...MANAGING, 'records.night', 'records.money'])
+      const giver = await world.person([role, first])
+      const who = await world.withoutAccount([role, first])
+      const phone = await phoneOf(who, giver.as)
+      const third = await somebody()
+      await world.accepted(
+        {
+          type: 'staff.give_role',
+          staffMemberId: third.id,
+          roleId: small,
+          where: [second as never],
+        },
+        owner.as,
+      )
+      expect(await live(phone)).toBe(true)
     })
 
     describe('somebody ends one of their own', () => {

@@ -9,8 +9,8 @@
 //   not part of a sent order.
 // - the Log: `records.log`; by the provider's payment id, `payments.find`.
 // - the end of the night: `records.night` (sections 1–3 and part 1's totals, no tips), an earlier
-//   one `records.past`; the tips `records.tips`, and part 2's money lines `records.money`, whose
-//   totals hold the tips too (#220).
+//   one `records.past`; the tips `records.tips`, and part 2's money lines `records.money`, which
+//   needs `records.tips` because its totals hold the tips too (#220).
 //
 // Times are `Date`s; the screen words them in the venue's zone.
 

@@ -49,6 +49,7 @@ import { defineCommand, type ServiceTx } from './definition'
 import { isDeviceAccountEmail } from './device-account'
 import { mayGive } from './power'
 import { accepted, refused, type ServiceResult } from './results'
+import { ROLE_COLUMNS } from './roles-held'
 import {
   fitsATablet,
   setDeviceRole,
@@ -383,7 +384,7 @@ async function roleOfCode(stx: ServiceTx, deviceId: string) {
     .limit(1)
   if (issued === undefined) return null
   const find = async (which: SQL | undefined) =>
-    (await stx.tx.select().from(roles).where(which).for('share'))[0]
+    (await stx.tx.select(ROLE_COLUMNS).from(roles).where(which).for('share'))[0]
   const named = await find(eq(roles.id, issued.roleId))
   // Staff and Manager are put away only when they are joined: then the organisation's is meant.
   const role =

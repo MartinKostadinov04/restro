@@ -91,6 +91,13 @@ describe.skipIf(!hasDatabase)('the facts of a sign-in', () => {
       'update restro.shared_devices set person_staff_member_id = $2, person_at = now() where id = $1',
       [id, staffMemberId],
     )
+    // Only while the PIN they typed is theirs.
+    expect((await read(userId, sessionId)).tablet?.person).toBeNull()
+    await world.owner.query(
+      `update restro.staff_members set pin_hmac = $2, pin_sealed = 'sealed',
+              pin_set_at = now() - interval '1 hour' where id = $1`,
+      [staffMemberId, 'f'.repeat(64)],
+    )
     expect((await read(userId, sessionId)).tablet?.person).toEqual({
       staffMemberId,
       name: 'Waiter',

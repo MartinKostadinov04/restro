@@ -537,7 +537,7 @@ describe.skipIf(!hasDatabase)('attributes against Postgres (as the restro_app ro
 
   describe('going back to an older version', () => {
     const goBack = (snapshotId: string) =>
-      rollbackTo(app, edit(), { menuId: menu, venueId: venue, snapshotId, actor })
+      rollbackTo(app, edit(), { menuId: menu, venueId: venue, snapshotId })
     const show = (guestsSee: boolean) =>
       updateAttribute(app, edit(), { venueId: venue, key: supplier.key, guestsSee })
     /** What the worker writes to the store for guests, as text. */

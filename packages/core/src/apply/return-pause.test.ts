@@ -55,7 +55,7 @@ describe.skipIf(!hasDatabase)('going back to an earlier version', () => {
     return (await publishMenu(app, proof, input)).snapshot.id
   }
   const goBack = (snapshotId: string, authority = by) =>
-    rollbackTo(app, authority, { menuId, venueId, snapshotId, actor: 'user:us_test' })
+    rollbackTo(app, authority, { menuId, venueId, snapshotId })
 
   /** The venue on a till of its own, whose old settings may say that publishing is paused. */
   async function onATill(config: object = {}): Promise<void> {

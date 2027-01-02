@@ -6,8 +6,9 @@
 //    and for a staff or guest command, its module switched on (`module_off`, D155); a command that
 //    changes who holds what locks every live venue instead, its own in its place among them, and
 //    the organisation (`organizationLock`);
-// 3. the table, where the command names one, and for a guest the table code it came with: the
-//    code must still be the table's and the table must still have a guest page (`code_retired`);
+// 3. the table, where the command names one (somebody signed in hears that there is none only after
+//    the permission), and for a guest the table code it came with: the code must still be the
+//    table's and the table must still have a guest page (`code_retired`);
 //    for a located guest command, the sitting its location pass names must still be the table's
 //    open sitting (`location_needed`, #76);
 // 4. the permission, read in the same transaction;
@@ -74,7 +75,7 @@ import { fallOf, pinFallActionAt, readPinActions } from './reservations/pin-fall
 import { accepted, refused, type ServiceResult } from './results'
 import { RowLocks } from './rows'
 import type { SendMenu } from './send-menu'
-import { keepDevicePerson } from './shared-device'
+import { extendDevicePerson } from './shared-device'
 import { UNDO_AT_KEY, UNDO_ENTRY_KEY, undoExpired } from './undo'
 
 /** How long a service write waits for a row lock before it answers `busy` (design §2.3). */
@@ -253,12 +254,16 @@ export async function executeCommand(
         throw new Refusal(refused(actionId, 'module_off'))
       }
 
+      let noSuchTable = false
       if (command.tableId !== undefined) {
         const [table] = await tx
           .select({ id: venueTables.id })
           .from(venueTables)
           .where(and(eq(venueTables.id, command.tableId), eq(venueTables.venueId, venue.id)))
-        if (table === undefined) throw new Refusal(refused(actionId, 'table_missing'))
+        noSuchTable = table === undefined
+        // Somebody signed in hears it after the permission below.
+        if (noSuchTable && context.origin !== 'staff')
+          throw new Refusal(refused(actionId, 'table_missing'))
       }
       if (context.tableCodeHash !== undefined) {
         const guestPage =
@@ -374,6 +379,7 @@ export async function executeCommand(
         throw new Refusal(refused(actionId, code))
       }
       if (signInTooOld) throw new Refusal(refused(actionId, 'sign_in_again'))
+      if (noSuchTable) throw new Refusal(refused(actionId, 'table_missing'))
 
       const proves = definition.provesOf?.(parsed.data) ?? definition.proves
       if (definition.handle === null) throw new Refusal(refused(actionId, 'not_built'))
@@ -383,7 +389,7 @@ export async function executeCommand(
       // once and nobody is cut off mid-task. Outside the handler's savepoint, so a refusal the
       // handler gives still counts as the person being there.
       if (context.actor.kind === 'staff') {
-        await keepDevicePerson(tx, {
+        await extendDevicePerson(tx, {
           venueId: venue.id,
           sessionId: context.actor.sessionId,
           staffMemberId: context.actor.staffMemberId,
