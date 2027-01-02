@@ -1172,7 +1172,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     })
     // The purge log counts the accounts under their own name.
     const [log] = await query<{ counts: Record<string, number> }>(
-      `select counts from restro.purge_log where kind = 'venue' and subject_id = $1`,
+      `select counts from restro.purge_log where kind = 'venue' and subject_id = $1 order by seq`,
       [gone],
     )
     expect(log?.counts).toMatchObject({ shared_devices: 3, device_accounts: 1 })
@@ -1729,7 +1729,9 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     try {
       const store = new LocalPublishStore({ rootDir: root })
       // One table and one area go; the rest are held back, and the step runs to its end.
-      expect(await purgeTables({ purgePool, store }, { tenantId, venueId: v, now: NOW })).toEqual({
+      expect(
+        await purgeTables({ purgePool, pool, store }, { tenantId, venueId: v, now: NOW }),
+      ).toEqual({
         tables: 1,
         areas: 1,
       })
@@ -1746,7 +1748,9 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       await query('delete from restro.payment_lines where payment_id = $1', [pay])
       await query('delete from restro.spots where table_id = $1', [spotTable])
       await query('delete from restro.reservations where id = $1', [asked])
-      expect(await purgeTables({ purgePool, store }, { tenantId, venueId: v, now: NOW })).toEqual({
+      expect(
+        await purgeTables({ purgePool, pool, store }, { tenantId, venueId: v, now: NOW }),
+      ).toEqual({
         tables: 2,
         areas: 2,
       })
