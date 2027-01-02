@@ -371,7 +371,7 @@ _The barsy tab's own sentences (`connectors.barsy.*` except `price`) are the con
 - `workspace.settings.danger.dialog.confirm` — Изтрий заведението — Delete venue
 - `workspace.settings.danger.dialog.deleting` — Изтриване… — Deleting…
 - `workspace.settings.danger.dialog.deleted` — {name} е изтрито. — {name} was deleted.
-- `workspace.settings.danger.dialog.deletedLate` — {name} е изтрито, но страницата му за гости не можа да се изключи в момента. Върнете го от Настройки › Изтрити заведения и го изтрийте отново след малко. — {name} was deleted, but its guest page could not be switched off just now. Restore it from Settings › Deleted venues and delete it again in a moment.
+- `workspace.settings.danger.dialog.deletedLate` — {name} е изтрито, но страницата му за гости не можа да се изключи в момента. Restro ще я изключи автоматично до един час. — {name} was deleted, but its guest page could not be switched off just now. Restro will switch it off by itself within an hour.
 - `workspace.settings.danger.dialog.seeDeleted` — Изтрити заведения — Deleted venues
 - `workspace.settings.danger.dialog.errors.not_allowed` — Само собственик може да изтрие заведение. — Only an owner can delete a venue.
 - `workspace.settings.danger.dialog.errors.invalid` — Това заведение не е намерено. — This venue could not be found.

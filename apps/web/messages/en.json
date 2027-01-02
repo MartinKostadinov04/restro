@@ -1135,7 +1135,7 @@
           "confirm": "Delete venue",
           "deleting": "Deleting…",
           "deleted": "{name} was deleted.",
-          "deletedLate": "{name} was deleted, but its guest page could not be switched off just now. Restore it from Settings › Deleted venues and delete it again in a moment.",
+          "deletedLate": "{name} was deleted, but its guest page could not be switched off just now. Restro will switch it off by itself within an hour.",
           "seeDeleted": "Deleted venues",
           "openPayment": {
             "prepayment": "a prepayment for a booking",

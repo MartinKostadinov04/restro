@@ -1383,6 +1383,27 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       expect(await sentTo(alerts)).toEqual([])
     })
 
+    it('after a passkey ends, no alert device made before that stays on, but this browser’s', async () => {
+      const { userId, browser } = await atBoth()
+      const phone = new SoftwarePhone()
+      await add(browser, phone)
+      await signIn(new Browser(), phone)
+      const [only] = await list(browser)
+      // The clubs are taken in the order of their ids: the removal has the first and waits for the last.
+      const [first, last] = a.tenantId < b.tenantId ? [a, b] : [b, a]
+      const here = await alertsOn(userId, first)
+      const made: string[] = []
+      let removed: Promise<Answer> | undefined
+      await whileBusy(last, async (waiting) => {
+        removed = browser.ask('/passkey/remove', { id: only?.id, alerts: here })
+        await vi.waitFor(async () => expect(await waiting()).toBe(1), { interval: 20 })
+        made.push(await alertsOn(userId, first), await alertsOn(userId, last))
+      })
+      expect(await removed).toEqual({ ok: true, signedOut: false })
+      for (const alerts of made) expect(await sentTo(alerts)).toEqual([])
+      expect(await sentTo(here)).toEqual([userId])
+    })
+
     it('one that waits for a busy club keeps no sign-in connection meanwhile', async () => {
       const { browser } = await somebody()
       await add(browser, new SoftwarePhone())
