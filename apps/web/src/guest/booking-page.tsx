@@ -191,6 +191,7 @@ export function settled(state: BookingPrepaymentState, confirmed: boolean): bool
     case 'not_taken':
     case 'not_charged':
     case 'checking':
+    case 'charged':
       return true
     // A held prepayment waits for the club's answer: a request asks no more, a confirmed booking
     // asks until it is taken.
@@ -312,7 +313,9 @@ export function useBookingBinding(
             wait = PREPAYMENT_STOPPED_POLL_MS
           } else if (settled(state, kept.confirmed)) {
             keepPrepayment(tabStorage(), venueId, null)
-            return
+            // The provider may still say that the card was charged (#1290): a page left open hears it.
+            if (state !== 'not_charged' && state !== 'checking') return
+            wait = PREPAYMENT_STOPPED_POLL_MS
           }
         }
       } catch {

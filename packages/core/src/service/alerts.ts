@@ -159,12 +159,21 @@ export async function alertDone(
       updatedAt: sql`now()`,
     })
     .where(eq(alerts.id, alert.id))
+  // A late charge's alert of a booking has no table: its done line names the booking and its night.
+  const { reservationId, paymentDate } = alert.details
+  const booking =
+    alert.kind === PAYMENT_CHECK_FAILED_KIND &&
+    typeof reservationId === 'string' &&
+    typeof paymentDate === 'string'
+      ? { id: reservationId, night: paymentDate }
+      : null
   await stx.log({
     kind: 'alert.done',
     // A table's alert names its table on the done line as on the raised one (RR-91).
     ...tableOfAlert(alert.details),
+    ...(booking === null ? {} : { reservationId: booking.id, paymentId: alert.subjectId }),
     reason: alert.kind,
-    details: { alertId: alert.id },
+    details: { alertId: alert.id, ...(booking === null ? {} : { paymentDate: booking.night }) },
   })
   return accepted(null, { details: { state: 'done', changed: true, kind: alert.kind } })
 }

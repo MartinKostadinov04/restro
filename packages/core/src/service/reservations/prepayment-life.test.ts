@@ -23,6 +23,7 @@ const facts = (over: Partial<PrepaymentFacts> = {}): PrepaymentFacts => ({
   prepayState: 'none',
   prepayMethod: null,
   payment: null,
+  lateCharge: null,
   ...over,
 })
 const held = (captureBefore: Date | null, over: Partial<PrepaymentFacts> = {}) =>

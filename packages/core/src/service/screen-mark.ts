@@ -15,7 +15,7 @@ import { getTableColumns, getTableName, type SQL, sql } from 'drizzle-orm'
 import type { PgTable } from 'drizzle-orm/pg-core'
 
 import { CAPTURE_STOPPED_STEP } from './capture-state'
-import { LATE_ANSWER_KIND } from './late-answer'
+import { LATE_ANSWER_KIND, LATE_CHARGE_RETURNED_KIND } from './late-charge'
 import { COVERED_VENUES_KEY } from './pause-scope'
 import { OPEN_SENT_ORDER_STATES, TONIGHT_LOG_LIMIT } from './read'
 import { REFUND_LINE_STEP } from './refund-steps'
@@ -261,8 +261,8 @@ const nightPrepayments: MarkTable = {
 const nightLateAnswers: MarkTable = {
   table: db.logEntries,
   rows: ({ venueId, day }) =>
-    sql`t.venue_id = ${venueId} and t.kind = ${LATE_ANSWER_KIND}
-      and t.payment_id in (select r.prepay_payment_id from restro.reservations r
+    sql`t.venue_id = ${venueId} and t.kind in (${LATE_ANSWER_KIND}, ${LATE_CHARGE_RETURNED_KIND})
+      and t.reservation_id in (select r.id from restro.reservations r
         where r.venue_id = ${venueId} and r.service_date = ${day})`,
   take: sql`t.seq`,
 }

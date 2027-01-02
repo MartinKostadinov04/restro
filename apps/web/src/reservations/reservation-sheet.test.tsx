@@ -73,6 +73,7 @@ const detail = (history: readonly RvHistoryView[]): RvDetailView => ({
   history,
   endedByNightEnd: false,
   prepayment: null,
+  prepaymentLate: null,
   money: null,
   prepaymentOffers: {
     link: false,
@@ -436,6 +437,17 @@ describe('the sheet, on a booking with money (#584)', () => {
   it('points a person who may record money at Record money, when nobody knows if it was taken', async () => {
     await openPaid(null, { detail: unknown, ready: 'rv-prepay' })
     expect(screen.getByTestId('rv-prepay-unknown-do').textContent).toContain('Record money…')
+    expect(screen.getByTestId('rv-money-record')).toBeTruthy()
+  })
+
+  it('points the same person at Record money once the card was charged after all (#1290)', async () => {
+    const charged = (base: RvDetailView): RvDetailView => {
+      const { prepayment, ...rest } = unknown(base)
+      if (prepayment === null) throw new Error('no prepayment')
+      return { ...rest, prepayment: { ...prepayment, state: 'charged_late', life: 'charged_late' } }
+    }
+    await openPaid(null, { detail: charged, ready: 'rv-prepay' })
+    expect(screen.getByTestId('rv-prepay-charged-late-do').textContent).toContain('Record money…')
     expect(screen.getByTestId('rv-money-record')).toBeTruthy()
   })
 

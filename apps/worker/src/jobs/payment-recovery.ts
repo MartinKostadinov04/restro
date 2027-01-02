@@ -28,7 +28,8 @@
 // - looks once a day at a connected account no payment reached (#1290, `../payments/access-watch.ts`);
 // - takes a booking's prepayment on (#582, `./prepayments.ts`): it has no table, so none of the
 //   table's rules above is its; a held one is prepared once its booking is answered (the answer's
-//   own step was lost), and checked at its hold's deadline. Restro's team is told once
+//   own step was lost) or an earlier one of it was charged after all (#1290), and checked at its
+//   hold's deadline. Restro's team is told once
 //   (`prepayment.stuck`, #661) when one stays `cancelling` 10 minutes after its last change, or
 //   stays held 10 minutes after its capture fell due (it was to be taken, or its deadline passed),
 //   the table payment's bound. Within 48 hours of that deadline, with its request
@@ -69,6 +70,7 @@ import {
   CAPTURE_STOPPED_STEP,
   givesPaymentTableBack,
   isFinalPaymentState,
+  LATE_ANSWER_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_STUCK_MS,
   PAYMENT_UNCONFIRMED_REASONS,
@@ -164,6 +166,12 @@ export interface RecoveryRow {
    */
   readonly prepaymentAnswered?: boolean
   /**
+   * The provider said that an earlier prepayment of the booking was charged after it had ended
+   * (#1290): this one may have to be let go, which the prepare job reads. Left out for a table's
+   * payment.
+   */
+  readonly chargedBefore?: boolean
+  /**
    * A held prepayment's capture is overdue by this much (#661): since it was to be taken (its `due`
    * Log entry) or since its hold's deadline, whichever came first; null where neither came yet.
    * For a song request's held hold: the time since it was to be let go (#1233) or since the worker
@@ -226,6 +234,8 @@ export type RecoveryAction = 'prepare' | 'read_back_later' | 'free_later' | 'che
 /** What a pass does about a booking's prepayment (#582). Pure. */
 function prepaymentActions(row: RecoveryRow): readonly RecoveryAction[] {
   const stale = row.idleMs >= PAYMENT_STALE_MS
+  const answered = row.prepaymentAnswered === true || row.chargedBefore === true
+  // The check also ends the card form where an earlier prepayment was charged (`prepayment.check`).
   if (row.state === 'awaiting_guest') return stale ? ['check'] : []
   if (row.state === 'cancelling') {
     // A cancel whose hold is still not let go, the table payment's bound after its last change.
@@ -238,7 +248,7 @@ function prepaymentActions(row: RecoveryRow): readonly RecoveryAction[] {
     const stuck: readonly RecoveryAction[] =
       row.overdueMs != null && row.overdueMs >= PAYMENT_STUCK_MS ? ['stuck'] : []
     if (row.captureDue) return ['check', ...stuck]
-    return row.prepaymentAnswered === true && stale ? ['prepare', ...stuck] : stuck
+    return answered && stale ? ['prepare', ...stuck] : stuck
   }
   return row.state === 'priced' && stale ? ['prepare'] : []
 }
@@ -482,6 +492,7 @@ interface PaymentRead {
   readonly holdUnread: boolean | null
   readonly linesAwaited: boolean | null
   readonly prepaymentAnswered?: boolean | null
+  readonly chargedBefore?: boolean | null
   readonly overdueMs?: string | null
   readonly songStepDue?: boolean | null
   readonly songReconcileDue?: boolean | null
@@ -527,6 +538,7 @@ async function recoverOne(input: PhaseInput, row: PaymentRead): Promise<void> {
       holdUnread: row.holdUnread === true,
       linesAwaited: row.linesAwaited === true,
       prepaymentAnswered: row.prepaymentAnswered === true,
+      chargedBefore: row.chargedBefore === true,
       overdueMs: row.overdueMs == null ? null : ms(row.overdueMs),
       songStepDue: row.songStepDue === true,
       songReconcileDue: row.songReconcileDue === true,
@@ -593,6 +605,12 @@ async function recoverPrepayments(input: PhaseInput): Promise<void> {
         from restro.reservations r
         where r.id = restro.payments.reservation_id
           and (r.status <> 'requested' or r.deleted_at is not null))`,
+        chargedBefore: sql<boolean>`exists (select 1
+        from restro.log_entries l
+        where l.venue_id = restro.payments.venue_id
+          and l.reservation_id = restro.payments.reservation_id
+          and l.payment_id <> restro.payments.id
+          and l.kind = ${LATE_ANSWER_KIND} and l.to_state = 'charged')`,
         // A held prepayment's capture overdue since it fell due (#661): its `due` entry or its
         // hold's deadline, whichever came first (`least` skips a null).
         overdueMs: sql<string | null>`case when ${payments.state} = 'held' then (extract(epoch

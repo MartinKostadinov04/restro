@@ -9,7 +9,9 @@
 //   (`prepayment_link`), queued in the same transaction. Sent again, it is another email: each
 //   send is its own Log entry.
 // - Staff's moves are refused `prepayment_checking` once a hold's deadline has passed and the payment
-//   has not ended (D214): the money may have been taken, or may still be.
+//   has not ended (D214): the money may have been taken, or may still be. They, and the guest's pay
+//   step, are refused `prepayment_charged_late` where a payment that had ended was charged after all
+//   (#1290): the guest has paid.
 // - Every move waits (`prepayment_busy`) while the booking's prepayment is with the provider and not
 //   at its card form (a release under way), and when another command gave the booking a new
 //   prepayment while this one waited for its lock.
@@ -32,6 +34,7 @@ import { z } from 'zod'
 import { idSchema, newId } from '../../ids'
 import { guestLinkExpired, guestLinkHashesEqual } from '../booking-link'
 import type { ServiceTx } from '../definition'
+import { lateChargeOf } from '../late-charge'
 import { accepted, refused, type ServiceResult } from '../results'
 import { guestEmailOwed } from './guest-email'
 import { readOnlineSettings } from './online-settings'
@@ -103,6 +106,7 @@ async function lifeOf(
       prepayState: reservation.prepayState,
       prepayMethod: reservation.prepayMethod,
       payment,
+      lateCharge: await lateChargeOf(stx, reservation.id, payment?.id ?? null),
     },
     await stx.dbNow(),
   )
@@ -114,6 +118,7 @@ function refusalOf(life: PrepaymentLife, status: string): ServiceResult {
   if (life === 'checking') return refuse('prepayment_checking')
   if (life === 'taken') return refuse('prepayment_settled')
   if (life === 'unknown') return refuse('prepayment_unknown')
+  if (life === 'charged_late') return refuse('prepayment_charged_late')
   if (status !== 'requested' && status !== 'reserved') return refuse('reservation_closed')
   return refuse('prepayment_not_asked')
 }
@@ -267,7 +272,7 @@ export type GuestPayCommand = z.output<typeof GuestPaySchema>
  * asked, which the worker makes a hold for; a card form already open is this page's now. Only a
  * booking that reads "Prepayment pending" (`prepayment_not_asked` otherwise; a held card or money
  * on the record is `prepayment_settled`, one nobody knows the outcome of `prepayment_unknown`,
- * D213), with the venue's account able to take it (`paying_not_set_up`). Answers the prepayment's id.
+ * D213, one charged after it had ended `prepayment_charged_late`, #1290), with the venue's account able to take it (`paying_not_set_up`). Answers the prepayment's id.
  */
 export async function payReservationByGuest(
   stx: ServiceTx,
@@ -303,6 +308,7 @@ export async function payReservationByGuest(
   const life = await lifeOf(stx, reservation, payment)
   if (life === 'held' || life === 'taken') return refused(command.actionId, 'prepayment_settled')
   if (life === 'unknown') return refused(command.actionId, 'prepayment_unknown')
+  if (life === 'charged_late') return refused(command.actionId, 'prepayment_charged_late')
   if (life !== 'pending' || !paymentLinkOffered(life, reservation.status)) {
     return refused(command.actionId, 'prepayment_not_asked')
   }
@@ -401,7 +407,11 @@ export async function paidInCash(
   }
   const life = await lifeOf(stx, reservation, payment)
   if (!paidInCashOffered(life, reservation.status)) {
-    return life === 'held' || life === 'checking' || life === 'taken' || life === 'unknown'
+    return life === 'held' ||
+      life === 'checking' ||
+      life === 'taken' ||
+      life === 'unknown' ||
+      life === 'charged_late'
       ? refusalOf(life, reservation.status)
       : ['requested', 'reserved', 'waiting', 'seated'].includes(reservation.status)
         ? refuse('prepayment_not_asked')
@@ -496,6 +506,7 @@ export async function warnPrepayment(
         prepayState: reservation.prepayState,
         prepayMethod: reservation.prepayMethod,
         payment,
+        lateCharge: await lateChargeOf(stx, reservation.id, payment.id),
         status: reservation.status,
         warned: warned !== undefined,
       },

@@ -137,7 +137,8 @@ export function paymentLook(
   if (payment.kind === 'prepayment') {
     if (payment.life === 'checking') return 'open'
     // One a person closed as unresolved also reads `unknown`: they looked at it already.
-    if (payment.life !== 'unknown' || payment.state !== 'outcome_unknown') return null
+    if (payment.state !== 'outcome_unknown') return null
+    if (payment.life !== 'unknown' && payment.life !== 'charged_late') return null
     return payment.answeredLate ? 'unknown_answered' : 'unknown'
   }
   if (payment.state === 'outcome_unknown') {

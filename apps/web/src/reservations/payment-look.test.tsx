@@ -246,6 +246,7 @@ describe('the mark on a booking', () => {
               currency: 'EUR',
               closableAt: null,
             },
+            prepaymentLate: null,
             prepaymentOffers: {
               link: false,
               cash: false,

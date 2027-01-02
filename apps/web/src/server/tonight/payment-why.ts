@@ -137,6 +137,8 @@ export const BOOKING_WHY = {
   paid_cash: word('pw_paid_cash', 'person'),
   paid_card: word('pw_paid_card'),
   paid_bank_transfer: word('pw_paid_bank_transfer'),
+  // Its own Log line says so (`lg_rv_prepay_charged_before`).
+  charged_before: null,
   changed: word('pw_prepayment_changed'),
   cancelled: word('pw_booking_cancelled'),
   declined: word('pw_booking_declined'),

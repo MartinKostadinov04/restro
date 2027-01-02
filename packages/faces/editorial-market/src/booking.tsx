@@ -86,17 +86,18 @@ function stoppedLine(
 }
 
 /**
- * How the prepayment stands after the request, in one line; null where there is none. While card
- * payments are stopped, that comes first (#1290).
+ * How the prepayment stands after the request, in one line; null where there is none. A card charged
+ * after all comes first, then that card payments are stopped (#1290).
  */
 function prepaymentLine(
   binding: BookingBinding,
   prepayment: BookingPrepaymentView | null,
   words: BookingStrings,
 ): string | null {
+  const state = binding.prepayment
+  if (state === 'charged') return words.prepayment.chargedLate
   const stopped = stoppedLine(binding, prepayment, words)
   if (stopped !== null) return stopped
-  const state = binding.prepayment
   if (prepayment === null || state == null) return null
   switch (state) {
     case 'held':

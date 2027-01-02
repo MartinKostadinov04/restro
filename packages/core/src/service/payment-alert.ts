@@ -49,6 +49,10 @@ export async function insertPaymentAlert(
     kind: 'alert.raised',
     ...(payment.tableId === null ? {} : { tableId: payment.tableId }),
     ...(payment.sittingId === null ? {} : { sittingId: payment.sittingId }),
+    // A booking's alert names the booking, which has no table.
+    ...(payment.reservationId === null
+      ? {}
+      : { reservationId: payment.reservationId, paymentId: payment.id }),
     reason: kind,
     details: saidOf(more),
   })

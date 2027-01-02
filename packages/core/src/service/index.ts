@@ -350,6 +350,7 @@ export {
 } from './idle-check'
 export { languageTrace } from './language-trace'
 export { chargedAfterNotCharged } from './late-answer'
+export { LATE_ANSWER_KIND } from './late-charge'
 export {
   holdsLease,
   LEASE_SCOPES,
@@ -841,6 +842,8 @@ export {
   spotStateOfNight,
 } from './reservations/plan-state'
 export {
+  CHARGED_BEFORE_REASON,
+  chargedBeforeThis,
   PREPAYMENT_FORM_MS,
   PREPAYMENT_OPEN_STATES,
   PREPAYMENT_UNRESOLVED_AFTER_MS,

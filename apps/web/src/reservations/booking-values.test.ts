@@ -43,6 +43,7 @@ const detail = (over: Partial<RvDetailView> = {}): RvDetailView => ({
   history: [],
   endedByNightEnd: false,
   prepayment: null,
+  prepaymentLate: null,
   money: null,
   prepaymentOffers: {
     link: false,

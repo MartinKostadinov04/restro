@@ -92,6 +92,13 @@ describe("a held prepayment's next step (#582; D136)", () => {
     expect(prepaymentNextStep({ ...at('requested'), prepayMethod: null })).toBe('wait')
   })
 
+  it('lets it go once an earlier prepayment of the booking was charged after all (#1290)', () => {
+    for (const status of ['requested', 'reserved', 'seated', 'cancelled']) {
+      expect(prepaymentNextStep(at(status), false, true), status).toBe('release')
+      expect(prepaymentNextStep(at(status), true, true), `${status} due`).toBe('release')
+    }
+  })
+
   it('takes the sheet amount, never above what the card holds', () => {
     fc.assert(
       fc.property(

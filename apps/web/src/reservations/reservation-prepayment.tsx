@@ -116,6 +116,7 @@ export function usePrepaymentAmount({
           if (error === 'prepayment_settled') return t('pp_settled')
           if (error === 'prepayment_unknown') return t('pp_unknown')
           if (error === 'prepayment_not_charged') return t('pp_not_charged')
+          if (error === 'prepayment_charged_late') return t('pp_charged_late_no')
           if (error === 'prepayment_answered') return t('pp_answered')
           return null
         },
@@ -174,6 +175,7 @@ function usePendingRefusal() {
         if (error === 'prepayment_settled') return t('pp_settled')
         if (error === 'prepayment_unknown') return t('pp_unknown')
         if (error === 'prepayment_not_charged') return t('pp_not_charged')
+        if (error === 'prepayment_charged_late') return t('pp_charged_late_no')
         if (error === 'prepayment_not_asked') return t('pp_not_asked')
         if (error === 'prepayment_not_overdue') return t('pp_unres_early')
         if (error === 'prepayment_amount_changed' && typeof details?.amountMinor === 'number') {
@@ -269,6 +271,8 @@ const STATE_WORDS = {
   // Restro lost access to the venue's payment account (D213).
   not_charged: 'pp_not_charged',
   outcome_unknown: 'pp_outcome_unknown',
+  // Ended, and the provider said later that the card was charged (#1290).
+  charged_late: 'pp_charged_late',
 } as const
 
 /** A plain shape check of a typed address: the server's own check decides. */
@@ -440,7 +444,8 @@ export function PrepaymentSection({
   const cashMinor = prepayment?.amountMinor ?? offers.amountMinor
   const offersCash = offers.cash && onCash !== undefined && cashMinor !== null
   const offersClose = offers.closeUnresolved && onCloseUnresolved !== undefined
-  if (prepayment === null && !offersLink) return null
+  const late = detail.prepaymentLate
+  if (prepayment === null && !offersLink && late === null) return null
 
   const currency = prepayment?.currency ?? offers.currency
   const amount = prepayment === null ? '' : money(prepayment.amountMinor, prepayment.currency)
@@ -455,13 +460,15 @@ export function PrepaymentSection({
   const words =
     prepayment === null
       ? null
-      : prepayment.state === 'unresolved'
-        ? STATE_WORDS.unresolved
-        : answered && prepayment.state === 'held'
-          ? 'pp_held_answered'
-          : prepayment.life === 'pending'
-            ? 'pp_pending'
-            : STATE_WORDS[prepayment.state]
+      : late === 'not_charged'
+        ? 'pp_late_not_charged'
+        : prepayment.state === 'unresolved'
+          ? STATE_WORDS.unresolved
+          : answered && prepayment.state === 'held'
+            ? 'pp_held_answered'
+            : prepayment.life === 'pending'
+              ? 'pp_pending'
+              : STATE_WORDS[prepayment.state]
   // The amount is the pay rule's; the link and "Paid in cash" are each their own (D212).
   const may = (frame.can.payRule || frame.device) && onAmount !== undefined
   const showLink = offersLink && (frame.can.link || frame.device)
@@ -513,9 +520,19 @@ export function PrepaymentSection({
           {t(words, { amount })}
         </p>
       )}
-      {prepayment?.life === 'unknown' && offersRecord ? (
+      {late === 'charged_too' ? (
+        <p className="[overflow-wrap:anywhere]" data-testid="rv-prepay-charged-too">
+          {t('pp_charged_too')}
+        </p>
+      ) : null}
+      {prepayment?.life === 'unknown' && late === null && offersRecord ? (
         <p className="[overflow-wrap:anywhere]" data-testid="rv-prepay-unknown-do">
           {t('pp_unknown_do')}
+        </p>
+      ) : null}
+      {prepayment?.life === 'charged_late' && offersRecord ? (
+        <p className="[overflow-wrap:anywhere]" data-testid="rv-prepay-charged-late-do">
+          {t('pp_charged_late_do')}
         </p>
       ) : null}
       {showLink || showCash ? (

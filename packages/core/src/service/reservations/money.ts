@@ -52,6 +52,7 @@ import { z } from 'zod'
 import { idSchema } from '../../ids'
 import { addMinor, subtractMinor } from '../../money'
 import type { ServiceTx } from '../definition'
+import { lateChargeOf } from '../late-charge'
 import { refundsHeldSql } from '../refund-result'
 import { accepted, refused, type ServiceResult } from '../results'
 import { PREPAYMENT_MAX_MINOR } from './online-settings'
@@ -404,6 +405,7 @@ export async function answerMoney(
 async function prepaymentLifeNow(
   stx: ServiceTx,
   reservation: {
+    readonly id: string
     readonly prepayState: string
     readonly prepayMethod: string | null
     readonly prepayPaymentId: string | null
@@ -426,6 +428,7 @@ async function prepaymentLifeNow(
       prepayState: reservation.prepayState,
       prepayMethod: reservation.prepayMethod,
       payment: payment ?? null,
+      lateCharge: await lateChargeOf(stx, reservation.id, reservation.prepayPaymentId),
     },
     await stx.dbNow(),
   )
@@ -439,7 +442,8 @@ async function prepaymentLifeNow(
  * still to come (cash is then recorded through "Paid in cash", #583), `prepayment_open` while the
  * guest's card holds it or its hold is still being checked (its amount is the provider's to settle),
  * `prepayment_busy` on a closed booking whose pending prepayment the worker has not let go yet (a
- * card form still open, a release under way), `money_online` for an amount or method typed
+ * card form still open, a release under way), and on any booking whose card was charged after its
+ * prepayment had ended while a newer one is not let go yet (#1290), `money_online` for an amount or method typed
  * over money that came online, `money_missing` for an answer about money nobody recorded, and
  * `money_refunded` for an answer other than given back on online money the provider gave back
  * whole. On a booking taken out of the book only the answer may change (a sum to be given back is
@@ -468,10 +472,12 @@ export async function recordMoney(
   if (!recordMoneyOffered(life, reservation.status)) {
     return refuse(life === 'held' || life === 'checking' ? 'prepayment_open' : 'prepayment_pending')
   }
-  // Recording it ends the pending prepayment. Never beside a payment the worker may still move:
-  // money on the record lets a hold go (`paidAnotherWay`), and the next tap finds it settled.
-  const ending = prepaymentWanted(life)
-  if (ending && unsettled) return refuse('prepayment_busy')
+  // Recording it ends the pending prepayment, and one asked for before an earlier card turned out
+  // charged. Never beside a payment the worker may still move: money on the record lets a hold go
+  // (`paidAnotherWay`), and the next tap finds it settled.
+  const late = life === 'charged_late'
+  const ending = prepaymentWanted(life) || (late && reservation.prepayState === 'asked')
+  if ((ending || late) && unsettled) return refuse('prepayment_busy')
   if (typed && reservation.prepayMethod === 'online') return refuse('money_online')
   if (!typed && reservation.prepayMethod === null) return refuse('money_missing')
   // What the provider gave back whole is its to state (story 25): no hand reads it otherwise.

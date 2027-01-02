@@ -1303,7 +1303,9 @@ export function alertMessage(
       }
     case 'payment_check_failed': {
       // None of these words says that the guests can pay again, so whether they can is not asked.
-      const why = checkFailedCase(alert.details, alert.cardCharged, alert.chargedLate, true)
+      // Only a late charge raises it for a booking, and the Log keeps no more than whose alert it is.
+      const late = alert.chargedLate ?? (aboutBooking(alert, context) ? 'booking' : undefined)
+      const why = checkFailedCase(alert.details, alert.cardCharged, late, true)
       if (why === 'access_refused') return refusedAccess(words, venueName, table, provider, source)
       if (why === 'late_shared') {
         return {

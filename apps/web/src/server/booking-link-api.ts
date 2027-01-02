@@ -57,7 +57,7 @@ import { clientAddressFrom, serverEnv } from './env'
 import { clientNetwork } from './guard/bad-codes'
 import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from './guard/network-volume'
 import { readCapped } from './guest-api'
-import { knowsRefunds, knowsStops } from './guest-stops'
+import { knowsLateCharge, knowsRefunds, knowsStops } from './guest-stops'
 import { enqueueJobIn, enqueuePaymentStepsIn } from './jobs'
 import { logError, logInfo } from './log'
 import { turnstileCheck } from './turnstile'
@@ -149,7 +149,11 @@ function wireOf(request: Request, booking: CoreGuestLinkBooking): GuestLinkBooki
     canCancel: booking.canCancel,
     nightStarted: booking.nightStarted,
     prepayment: booking.prepayment,
-    prepaymentEnded: booking.prepaymentEnded,
+    // A page too old for `charged` reads nothing of the prepayment: no untrue line and no pay step.
+    prepaymentEnded:
+      booking.prepaymentEnded === 'charged' && !knowsLateCharge(request)
+        ? undefined
+        : booking.prepaymentEnded,
     prepaymentStopped: knowsStops(request) ? booking.prepaymentStopped : undefined,
     prepaymentRefunded: knowsRefunds(request) ? booking.prepaymentRefunded : undefined,
   } satisfies Record<keyof GuestLinkBooking, unknown>)

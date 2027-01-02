@@ -60,6 +60,7 @@ import { isFinalPaymentState } from './capture-state'
 import type { ServiceOptions } from './engine'
 import { type HumanCheck, hashPaymentHandle, type QueuePayment } from './guest'
 import { type GuestPrepaymentStop, prepaymentStop, type StoppablePrepayment } from './guest-stopped'
+import { type BookingLateCharge, bookingLateCharges, lateChargeFact } from './late-charge'
 import { type RefundedRow, refundMadeInFull, refundsHeldSql } from './refund-result'
 import {
   type BookingSpotState,
@@ -422,6 +423,9 @@ export async function requestBooking(
 }
 
 /** How a guest's booking reads through his own link (#579): nothing about anyone else. */
+/** `charged`: after the ending, so it stands alone, and nothing is asked while the charge stands. */
+type GuestLinkEnding = 'not_charged' | 'checking' | 'charged'
+
 export interface GuestLinkBooking {
   readonly venueName: string
   /** The night, as the venue's service day. */
@@ -449,8 +453,11 @@ export interface GuestLinkBooking {
     readonly canPay: boolean
     readonly receiptEmail: boolean
   } | null
-  /** How the prepayment ended when Restro lost access to the payment account (D213); else absent. */
-  readonly prepaymentEnded?: 'not_charged' | 'checking'
+  /**
+   * How the prepayment ended when Restro lost access to the payment account (D213), or that it was
+   * charged after such an ending (#1290); else absent.
+   */
+  readonly prepaymentEnded?: GuestLinkEnding
   /**
    * How a prepayment not settled yet stands while the venue's card payments are stopped (#1290),
    * with the amount asked; else absent. Its line replaces the pay step.
@@ -497,7 +504,7 @@ export async function readGuestBooking(
       })
       .from(venues)
       .where(and(eq(venues.id, input.venueId), isNull(venues.archivedAt)))
-    const [found] = await tx
+    const [row] = await tx
       .select({
         id: reservations.id,
         status: reservations.status,
@@ -540,13 +547,19 @@ export async function readGuestBooking(
         ),
       )
       .limit(1)
-    const same = guestLinkHashesEqual(found?.guestTokenHash ?? null, hash)
+    const same = guestLinkHashesEqual(row?.guestTokenHash ?? null, hash)
     // The stored hash alone opens nothing: the token must also be the current key's for this
     // booking, so a changed key revokes every link already sent.
-    const fits = guestLinkTokenFits(input.guestLinkKey, found?.id ?? '', input.token)
-    if (venue === undefined || found === undefined || !same || !fits) return null
+    const fits = guestLinkTokenFits(input.guestLinkKey, row?.id ?? '', input.token)
+    if (venue === undefined || row === undefined || !same || !fits) return null
     const today = serviceDate(input.now, venue.timezone, venue.serviceDayEndsAt.slice(0, 5))
-    if (guestLinkExpired(found.serviceDate, today)) return null
+    if (guestLinkExpired(row.serviceDate, today)) return null
+    // Only a booking a prepayment was made for can have one charged late.
+    const late =
+      row.payment === null
+        ? undefined
+        : (await bookingLateCharges(tx, input.venueId, [row.id])).get(row.id)
+    const found = { ...row, lateCharge: lateChargeFact(late, row.payment?.id ?? null) }
     const held = await tx
       .select({ name: spots.name })
       .from(reservationSpots)
@@ -562,7 +575,10 @@ export async function readGuestBooking(
     )
     const prepayment = asked === null || stopped === undefined ? asked : { ...asked, canPay: false }
     const ended = guestLinkEndedOf(found, input.now)
-    const refunded = guestLinkRefundedOf(found.payment)
+    const refunded =
+      found.lateCharge === 'returned' && found.prepayMethod === null
+        ? lateRefundOf(late, found.payment?.id)
+        : guestLinkRefundedOf(found.payment)
     return {
       venueName: venue.name,
       night: found.serviceDate,
@@ -635,14 +651,28 @@ function guestLinkRefundedOf(
   return { amountMinor: payment.capturedMinor, currency: payment.currency }
 }
 
+/** What a charge that came after the prepayment's ending took, once all of it is given back (#1290). */
+function lateRefundOf(
+  late: BookingLateCharge | undefined,
+  paymentId: string | undefined,
+): GuestLinkBooking['prepaymentRefunded'] | null {
+  const returned = paymentId === undefined ? undefined : late?.returned.get(paymentId)
+  return returned === undefined
+    ? null
+    : { amountMinor: returned.minor, currency: returned.currency }
+}
+
 /**
  * The line a guest's link shows of a prepayment that ended because Restro lost access to the venue's
  * payment account (D213), or that a person closed as unresolved (D214: nobody knows either), or
  * null: not once the club put money on the record, nor once it asked again after a prepayment that
- * was not charged.
+ * was not charged. One charged after all says that, whatever was asked since and however the booking
+ * stands, until it is given back in full (#1290).
  */
-function guestLinkEndedOf(found: PrepaymentFacts, now: Date): 'not_charged' | 'checking' | null {
+function guestLinkEndedOf(found: PrepaymentFacts, now: Date): GuestLinkEnding | null {
   const life = prepaymentLife(found, now)
+  if (life === 'charged_late') return 'charged'
+  if (found.lateCharge === 'returned') return null
   if (life === 'unknown') return 'checking'
   const ending = found.payment === null ? null : accessLostEnding(found.payment.state)
   return ending === 'not_charged' && life === 'released' ? 'not_charged' : null
@@ -661,6 +691,7 @@ function guestLinkPrepaymentOf(
     readonly prepayMinor: number | null
     readonly prepayCurrency: string | null
     readonly payment: PrepaymentFacts['payment']
+    readonly lateCharge: PrepaymentFacts['lateCharge']
   },
   allowed: boolean,
   now: Date,
@@ -823,6 +854,7 @@ export type BookingPrepaymentStanding =
   | 'not_taken'
   | 'not_charged'
   | 'checking'
+  | 'charged'
 
 /** The booking page's prepayment, by its handle: how it stands, and the card form's values. */
 export interface BookingPrepaymentRead {
@@ -916,8 +948,17 @@ export async function readBookingPrepayment(
         refundedMinor: payments.refundedMinor,
         heldMinor: refundsHeldSql,
         currency: payments.currency,
+        reservationId: payments.reservationId,
+        recordedMethod: reservations.prepayMethod,
       })
       .from(payments)
+      .leftJoin(
+        reservations,
+        and(
+          eq(reservations.id, payments.reservationId),
+          eq(reservations.venueId, payments.venueId),
+        ),
+      )
       .where(
         and(
           eq(payments.handleHash, handleHash),
@@ -931,15 +972,25 @@ export async function readBookingPrepayment(
       .from(reservationSettings)
       .where(eq(reservationSettings.venueId, input.venueId))
     const now = new Date()
+    const late =
+      row.reservationId === null
+        ? undefined
+        : (await bookingLateCharges(tx, input.venueId, [row.reservationId])).get(row.reservationId)
+    // Its own late charge, or another prepayment's until the money is on the booking's record.
+    const charged =
+      late !== undefined &&
+      (late.standing.includes(row.id) || (late.standing.length > 0 && row.recordedMethod === null))
     return {
       row,
       online: readOnlineSettings(settings?.online),
-      stopped: await prepaymentStop({ tx, venueId: input.venueId }, row, now),
+      charged,
+      returned: charged ? undefined : late?.returned.get(row.id),
+      stopped: charged ? undefined : await prepaymentStop({ tx, venueId: input.venueId }, row, now),
       now,
     }
   })
   if (found === null) return null
-  const { row, online, now } = found
+  const { row, online, now, charged, returned } = found
   const target = { tenantId: input.tenantId, venueId: input.venueId, paymentId: row.id }
   const overdue =
     row.state === 'awaiting_guest' &&
@@ -956,12 +1007,13 @@ export async function readBookingPrepayment(
   for (const [key, value] of Object.entries(row.formValues ?? {})) {
     if (typeof value === 'string') values[key] = value
   }
-  const atForm = row.state === 'awaiting_guest' && Object.keys(values).length > 0
+  const atForm = !charged && row.state === 'awaiting_guest' && Object.keys(values).length > 0
   // Once taken, the amount is what was taken: the club may have taken less than the card held.
   const amountMinor =
-    row.state === 'captured' ? (row.capturedMinor ?? row.amountMinor) : row.amountMinor
+    returned?.minor ??
+    (row.state === 'captured' ? (row.capturedMinor ?? row.amountMinor) : row.amountMinor)
   return {
-    state: standingOf(row, atForm),
+    state: charged ? 'charged' : returned !== undefined ? 'taken' : standingOf(row, atForm),
     terms:
       amountMinor === null
         ? null
@@ -973,6 +1025,8 @@ export async function readBookingPrepayment(
           },
     form: atForm ? { provider: row.providerKind, values } : null,
     ...(found.stopped === undefined ? {} : { stopped: found.stopped }),
-    ...(row.state === 'captured' && refundMadeInFull(row) ? { refundedInFull: true as const } : {}),
+    ...(returned !== undefined || (row.state === 'captured' && refundMadeInFull(row))
+      ? { refundedInFull: true as const }
+      : {}),
   }
 }

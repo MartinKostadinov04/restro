@@ -243,6 +243,7 @@ export const PREPAYMENT_SENTENCES: Readonly<Record<string, string>> = {
   due: 'lg_rv_prepay_due',
   taken: 'lg_rv_prepay_taken',
   released: 'lg_rv_prepay_released',
+  charged_before: 'lg_rv_prepay_charged_before',
   not_held: 'lg_rv_prepay_not_held',
   not_taken: 'lg_rv_prepay_not_taken',
   not_charged: 'lg_rv_prepay_not_charged',

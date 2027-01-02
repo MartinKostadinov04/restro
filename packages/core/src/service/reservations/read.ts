@@ -38,6 +38,12 @@ import { readPayFirstSettings } from '../../pay-first-settings'
 import { actorText } from '../context'
 import { endedMoneyOf } from '../ended-money'
 import {
+  type BookingLateCharge,
+  bookingLateCharges,
+  type LateChargeFact,
+  lateChargeFact,
+} from '../late-charge'
+import {
   open,
   type Reader,
   type ReadInput,
@@ -243,6 +249,12 @@ export interface ReservationDetail {
   readonly money: ReservationMoneyRead | null
   /** What the sheet may offer for the money while it is not in (#583). */
   readonly prepaymentOffers: ReservationPrepaymentOffers
+  /**
+   * What the provider said of its prepayment after that had ended, where `prepayment` can't say it
+   * (#1290): an earlier card of the booking was charged too, beside what it was paid with since, or
+   * one that ended not known was not charged. Null for neither.
+   */
+  readonly prepaymentLate: 'charged_too' | 'not_charged' | null
 }
 
 /**
@@ -289,6 +301,7 @@ export interface ReservationPrepaymentRead {
     | 'lapsed'
     | 'cash'
     | 'unresolved'
+    | 'charged_late'
     | AccessLostEnding
   /** Its life as `prepaymentLife` reads it (#583). */
   readonly life: PrepaymentLife
@@ -335,12 +348,19 @@ async function prepaymentOfRow(
     readonly prepayCurrency: string | null
     readonly prepayPaymentId: string | null
   },
+  lateCharge: LateChargeFact,
   now: Date,
-): Promise<ReservationPrepaymentRead | null> {
+): Promise<{
+  readonly read: ReservationPrepaymentRead
+  /** Its payment's own state; null where no payment is behind it. */
+  readonly paymentState: string | null
+} | null> {
   if (row.prepayMinor === null || row.prepayCurrency === null) return null
   // Paid in cash leaves the online prepayment at none and the money on the record (#583, #584).
   const cash = row.prepayMethod === 'cash'
-  if (row.prepayState === 'none' && !cash) return null
+  // Paid by a late charge: the first card's, though nothing is asked any more (#1290).
+  const paidLate = lateCharge === 'standing' && row.prepayMethod === null
+  if (row.prepayState === 'none' && !cash && !paidLate) return null
   const [payment] =
     row.prepayPaymentId === null
       ? []
@@ -362,26 +382,31 @@ async function prepaymentOfRow(
               eq(payments.kind, 'prepayment'),
             ),
           )
-  const life = prepaymentLife({ ...row, payment: payment ?? null }, now)
+  const life = prepaymentLife({ ...row, payment: payment ?? null, lateCharge }, now)
   const lost = payment === undefined ? null : accessLostEnding(payment.state)
   // Past its deadline a refused capture's hold is still being let go: nothing is called over yet.
   const checked = payment?.state === 'cancelling' && life === 'checking'
   const state = cash
     ? 'cash'
-    : lost !== null
-      ? lost
-      : payment !== undefined && prepaymentNotTaken(payment) && !checked
-        ? 'not_taken'
-        : payment !== undefined && prepaymentUnresolved(payment)
-          ? 'unresolved'
-          : life === 'lapsed' || life === 'checking'
-            ? life
-            : row.prepayState === 'held' ||
-                row.prepayState === 'taken' ||
-                row.prepayState === 'released'
-              ? row.prepayState
-              : 'asked'
-  return {
+    : life === 'charged_late'
+      ? 'charged_late'
+      : // Charged after it had ended and given back in full since.
+        lateCharge === 'returned' && life === 'released'
+        ? 'released'
+        : lost !== null
+          ? lost
+          : payment !== undefined && prepaymentNotTaken(payment) && !checked
+            ? 'not_taken'
+            : payment !== undefined && prepaymentUnresolved(payment)
+              ? 'unresolved'
+              : life === 'lapsed' || life === 'checking'
+                ? life
+                : row.prepayState === 'held' ||
+                    row.prepayState === 'taken' ||
+                    row.prepayState === 'released'
+                  ? row.prepayState
+                  : 'asked'
+  const read: ReservationPrepaymentRead = {
     state,
     life,
     withPayment: payment !== undefined,
@@ -393,6 +418,7 @@ async function prepaymentOfRow(
         ? null
         : prepaymentUnresolvedFrom(payment),
   }
+  return { read, paymentState: payment?.state ?? null }
 }
 
 /**
@@ -615,6 +641,20 @@ async function answeredLateOf(
   return new Set(unknown.filter(({ id }) => money.get(id) !== 'unknown').map(({ id }) => id))
 }
 
+/** The late charges of those of these bookings a prepayment was ever made for, in one read. */
+async function lateChargesOfListed(
+  tx: ReadTx,
+  venueId: string,
+  rows: readonly { readonly id: string; readonly paymentId: string | null }[],
+): Promise<ReadonlyMap<string, BookingLateCharge>> {
+  const paid = rows.filter(({ paymentId }) => paymentId !== null)
+  return bookingLateCharges(
+    tx,
+    venueId,
+    paid.map(({ id }) => id),
+  )
+}
+
 /** Where a listed row's prepayment stands, from the columns `nightColumns` joins (#583). */
 function lifeOfListed(
   row: {
@@ -624,6 +664,7 @@ function lifeOfListed(
     readonly paymentReason: string | null
     readonly paymentCaptureBefore: Date | null
   },
+  lateCharge: LateChargeFact,
   now: Date,
 ): PrepaymentLife {
   return prepaymentLife(
@@ -638,6 +679,7 @@ function lifeOfListed(
               reason: row.paymentReason,
               captureBefore: row.paymentCaptureBefore,
             },
+      lateCharge,
     },
     now,
   )
@@ -706,7 +748,7 @@ export async function readReservationNight(
         endedAt: row.endedAt,
         cancelledByVenue: status === 'cancelled' && row.reason === UNDONE_ARRIVAL_REASON,
         updatedAt: row.updatedAt,
-        prepayment: lifeOfListed(row, now),
+        prepayment: lifeOfListed(row, lateChargeFact(lateCharges.get(row.id), row.paymentId), now),
       }
       const look = paymentLook({
         kind: 'prepayment',
@@ -748,6 +790,7 @@ export async function readReservationNight(
       reader.venue.id,
       [...page, ...binned].map((row) => ({ id: row.paymentId, state: row.paymentState })),
     )
+    const lateCharges = await lateChargesOfListed(tx, reader.venue.id, [...page, ...binned])
     const rows: ReservationRow[] = page.map((row) => toRow(row))
 
     const byStatus = emptyByStatus()
@@ -991,10 +1034,22 @@ export async function readReservationDetail(
       reservationId: row.id,
       settings: readPayFirstSettings(venue?.settings ?? {}),
     })
-    const prepayment = await prepaymentOfRow(tx, reader.venue.id, row, now)
+    const late = (
+      await lateChargesOfListed(tx, reader.venue.id, [
+        { id: row.id, paymentId: row.prepayPaymentId },
+      ])
+    ).get(row.id)
+    const stands = await prepaymentOfRow(
+      tx,
+      reader.venue.id,
+      row,
+      lateChargeFact(late, row.prepayPaymentId),
+      now,
+    )
+    const prepayment = stands?.read ?? null
     const life: PrepaymentLife = prepayment?.life ?? 'none'
     const answeredLate = await answeredLateOf(tx, reader.venue.id, [
-      { id: row.prepayPaymentId, state: prepayment?.state ?? null },
+      { id: row.prepayPaymentId, state: stands?.paymentState ?? null },
     ])
     // The link asks the booking's own amount, else the venue's online one; none where the venue
     // asks no prepayment (the command refuses `prepayment_off` the same way).
@@ -1018,7 +1073,7 @@ export async function readReservationDetail(
           paymentLook: paymentLook({
             kind: 'prepayment',
             life,
-            state: prepayment?.state ?? null,
+            state: stands?.paymentState ?? null,
             answeredLate: answeredLate.size > 0,
           }),
           late: isLate(party, now),
@@ -1037,6 +1092,12 @@ export async function readReservationDetail(
         mine: row.madeBy !== null && row.madeBy === me,
         payRule: { rule: storedPayRule(row.payRule), beaten },
         prepayment,
+        prepaymentLate:
+          late?.twice === true
+            ? 'charged_too'
+            : life === 'unknown' && answeredLate.size > 0
+              ? 'not_charged'
+              : null,
         money: await readMoney(tx, row),
         prepaymentOffers: {
           link: linkAmount !== null && paymentLinkOffered(life, status),

@@ -19,7 +19,10 @@
 //   unknown   the payment ended with nobody knowing whether it was taken: Restro lost access to the
 //             venue's payment account while an ask for the money had no definite answer
 //             (`outcome_unknown`, D213), or a person closed it as unresolved
-//             (`prepaymentUnresolved`, D214). It is asked for again neither by link nor in cash.
+//             (`prepaymentUnresolved`, D214). It is asked for again neither by link nor in cash;
+//   charged_late  the payment ended not charged, or unknown, and the provider said later that the
+//             card was charged (`lateCharge`, #1290): the guest has paid. Asked for in no way until
+//             the money is recorded by hand or the provider gave it back in full.
 //
 // The payment's own ending is read before the reservation's `prepay_state`, which may still say
 // `held` or `asked` after such an ending.
@@ -29,6 +32,7 @@
 
 import type { PAYMENT_STATES } from '@restro/db'
 
+import type { LateChargeFact } from '../late-charge'
 import { END_STATUSES } from './status'
 
 /** Where a booking's prepayment stands, for staff. */
@@ -41,6 +45,7 @@ export type PrepaymentLife =
   | 'released'
   | 'lapsed'
   | 'unknown'
+  | 'charged_late'
 
 /** Every life, in the order a booking goes through them. */
 export const PREPAYMENT_LIVES = [
@@ -52,6 +57,7 @@ export const PREPAYMENT_LIVES = [
   'released',
   'lapsed',
   'unknown',
+  'charged_late',
 ] as const satisfies readonly PrepaymentLife[]
 
 /** How long before the hold's own deadline the warning is raised. */
@@ -83,6 +89,11 @@ export interface PrepaymentFacts {
     readonly reason: string | null
     readonly captureBefore: Date | null
   } | null
+  /**
+   * That a prepayment of the booking was charged after it had ended (`lateChargeFact`, #1290): the
+   * charge stands, or the one of `payment` was given back in full; null for neither.
+   */
+  readonly lateCharge: LateChargeFact
 }
 
 /** How a prepayment ended because Restro lost access to the venue's payment account (D213). */
@@ -121,9 +132,16 @@ export function accessLostEnding(state: string): AccessLostEnding | null {
 export function prepaymentLife(facts: PrepaymentFacts, now: Date): PrepaymentLife {
   // Money on the record is money on the reservation, however it came.
   if (facts.prepayMethod !== null) return 'taken'
+  // Before a newer payment's own state: the guest has paid, whatever was asked of them since.
+  if (facts.lateCharge === 'standing') return 'charged_late'
   const ending = facts.payment === null ? null : accessLostEnding(facts.payment.state)
-  if (ending === 'outcome_unknown') return 'unknown'
-  if (facts.payment !== null && prepaymentUnresolved(facts.payment)) return 'unknown'
+  if (
+    ending === 'outcome_unknown' ||
+    (facts.payment !== null && prepaymentUnresolved(facts.payment))
+  ) {
+    // Charged and given back in full: known after all, and nothing of it is kept.
+    return facts.lateCharge === 'returned' ? 'released' : 'unknown'
+  }
   switch (facts.prepayState) {
     case 'asked':
       return 'pending'
@@ -180,7 +198,7 @@ export function prepaymentWanted(life: PrepaymentLife): boolean {
  * True when "Send payment link" may be offered: a booking still ahead whose card is not held and
  * whose money is not on the record. A phone booking (`none`) gets its first link this way; a lapsed
  * or let-go one gets another. Never one still being checked, nor one nobody knows the outcome of
- * (D213, D214): it could be paid twice.
+ * (D213, D214), nor one charged after it had ended (#1290): it could be paid twice.
  */
 export function paymentLinkOffered(life: PrepaymentLife, status: string): boolean {
   return (
@@ -201,8 +219,8 @@ export function paidInCashOffered(life: PrepaymentLife, status: string): boolean
  * money or the hold is still being checked (the provider settles it), and while the money is still
  * wanted only once the booking is closed (`END_STATUSES`: finished, no-show, cancelled, not seated,
  * declined), where "Paid in cash" is no longer offered. Recording it there ends the pending
- * prepayment. With an `unknown` one it is how a person records what they found in the payment
- * account used then (D213, D214).
+ * prepayment. With an `unknown` one, or one charged after it had ended, it is how a person records
+ * what they found in the payment account used then (D213, D214, #1290).
  */
 export function recordMoneyOffered(life: PrepaymentLife, status: string): boolean {
   if (life === 'held' || life === 'checking') return false

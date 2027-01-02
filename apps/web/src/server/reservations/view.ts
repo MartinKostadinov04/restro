@@ -323,6 +323,8 @@ export interface RvDetailView {
   readonly endedByNightEnd: boolean
   /** The booking's prepayment (#582): how it stands and its amounts; null where it asked none. */
   readonly prepayment: ReservationPrepaymentRead | null
+  /** What the provider said of it after it had ended, where that isn't in `prepayment` (#1290). */
+  readonly prepaymentLate: ReservationDetail['prepaymentLate']
   /** The money on it (#584), the sheet's Money line; null where there is none. */
   readonly money: RvMoneyView | null
   /** The prepayment's buttons (#583), as the booking and the venue's payment account allow. */
@@ -469,6 +471,7 @@ export function rvDetailView(
     payRule: { rule: detail.payRule.rule, beaten: detail.payRule.beaten },
     endedByNightEnd: detail.endedByNightEnd,
     prepayment: detail.prepayment,
+    prepaymentLate: detail.prepaymentLate,
     money: rvMoneyView(detail.money, timezone),
     prepaymentOffers: {
       link: paying.on && offers.link,

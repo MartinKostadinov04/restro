@@ -78,9 +78,11 @@ export function GuestLinkBody({
   const refusal = link.refusal === null ? null : words.refusals[link.refusal]
   const open = booking.state === 'requested' || booking.state === 'confirmed'
   const pay = link.pay
+  // The card was charged after all: that line stands alone, and nothing asks for money (#1290).
+  const charged = booking.prepaymentEnded === 'charged'
   // While card payments are stopped this line stands in the pay step's place (#1290).
   const stopped =
-    booking.prepaymentStopped === undefined
+    charged || booking.prepaymentStopped === undefined
       ? null
       : prepaymentStopText(
           booking.prepaymentStopped.state,
@@ -112,9 +114,7 @@ export function GuestLinkBody({
       )}
       {booking.prepaymentEnded === undefined ? null : (
         <p className="bk-link-note" data-part="booking.prepayment">
-          {booking.prepaymentEnded === 'checking'
-            ? stringsFor(locale).booking.prepayment.checking
-            : stringsFor(locale).booking.prepayment.notCharged}
+          {ENDED_LINE[booking.prepaymentEnded](stringsFor(locale).booking.prepayment)}
         </p>
       )}
       {stopped === null ? null : (
@@ -122,14 +122,14 @@ export function GuestLinkBody({
           {stopped}
         </p>
       )}
-      {booking.prepaymentRefunded === undefined ? null : (
+      {charged || booking.prepaymentRefunded === undefined ? null : (
         <p className="bk-link-note" data-part="booking.prepayment">
           {stringsFor(locale).booking.prepayment.refunded(
             guestLinkPrepaymentAmount(booking.prepaymentRefunded, locale),
           )}
         </p>
       )}
-      {booking.prepayment === null || stopped !== null ? null : (
+      {charged || booking.prepayment === null || stopped !== null ? null : (
         <section
           className="bk-prepayment"
           data-part="booking.prepayment"
@@ -207,6 +207,16 @@ export function GuestLinkBody({
       ) : null}
     </>
   )
+}
+
+/** The line of each ending of the prepayment (D213, #1290). */
+const ENDED_LINE: Record<
+  NonNullable<GuestLinkBooking['prepaymentEnded']>,
+  (words: ReturnType<typeof stringsFor>['booking']['prepayment']) => string
+> = {
+  not_charged: (words) => words.notCharged,
+  checking: (words) => words.checking,
+  charged: (words) => words.chargedLate,
 }
 
 /** The lines the link shows, in order: the night, the hour, the party, the spots, the state. */

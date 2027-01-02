@@ -1056,6 +1056,8 @@ export interface BookingStrings {
     readonly notCharged: string
     /** The same, with no answer whether the money was taken. */
     readonly checking: string
+    /** Charged after it had ended (#1290): in the place of every other line and of the pay step. */
+    readonly chargedLate: string
     /** While card payments are stopped at the venue (#1290): the prepayment waits for them. */
     readonly stopped: {
       readonly paused: string
@@ -1691,6 +1693,8 @@ const EN: Strings = {
       notCharged:
         'The prepayment was not taken. If your bank is holding the amount, it will be released. The club will write to you.',
       checking: 'We couldn’t confirm whether the prepayment was taken. The club will write to you.',
+      chargedLate:
+        'Your card was charged for the prepayment. Do not pay again. Call the club if you need to.',
       stopped: {
         paused: 'Card payments are paused right now. Your booking is not paid yet.',
         held: (amount) =>
@@ -2519,6 +2523,8 @@ const BG: Strings = {
       notCharged:
         'Предплащането не беше взето. Ако банката е задържала сумата, тя ще бъде освободена. Клубът ще ви пише.',
       checking: 'Не успяхме да потвърдим дали предплащането е взето. Клубът ще ви пише.',
+      chargedLate:
+        'Предплащането е взето от картата ви. Не плащайте отново. Обадете се на клуба, ако е нужно.',
       stopped: {
         paused: 'Плащането с карта в момента е спряно. Резервацията ви още не е платена.',
         held: (amount) =>

@@ -113,6 +113,8 @@ export const PREPAYMENT_END_REASONS = [
   'paid_cash',
   'paid_card',
   'paid_bank_transfer',
+  /** An earlier prepayment of the booking had ended and was charged after all (#1290). */
+  'charged_before',
   /** The amount changed, or the guest was sent another link. */
   'changed',
   /** The booking itself ended (its status), or was deleted. */

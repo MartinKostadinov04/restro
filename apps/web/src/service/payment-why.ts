@@ -31,6 +31,16 @@ export function untrueOnceCharged(state: string | null, reason: string): boolean
   )
 }
 
+/**
+ * The state a prepayment's Log entry is worded by (#1290). A newer one let go because an earlier
+ * card of the booking was charged after all has its own words, and one never held has only the
+ * neutral ones (null): the usual words of both say that nothing was taken.
+ */
+export function prepaymentMove(toState: string | null, reason: string | null): string | null {
+  if (reason !== 'charged_before') return toState
+  return toState === 'released' ? 'charged_before' : null
+}
+
 /** Who the line names. `person` is whoever did it, by name. */
 export type WhyNamed = 'guest' | 'source' | 'provider' | 'restro' | 'person'
 

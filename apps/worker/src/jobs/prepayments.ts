@@ -38,6 +38,8 @@ import {
   providerRef,
 } from '@restro/core'
 import {
+  CHARGED_BEFORE_REASON,
+  chargedBeforeThis,
   type PAYMENT_STEP_NAMES,
   type PrepaymentEndReason,
   paidAnotherWay,
@@ -154,7 +156,13 @@ async function read(kit: PrepaymentKit) {
       .from(reservations)
       .where(eq(reservations.id, payment.reservationId))
     const captureDue = await prepaymentCaptureDue(tx, payment.reservationId, payment.id)
-    return { payment, reservation: reservation ?? null, captureDue }
+    const chargedBefore = await chargedBeforeThis(
+      tx,
+      kit.target.venueId,
+      payment.reservationId,
+      payment.id,
+    )
+    return { payment, reservation: reservation ?? null, captureDue, chargedBefore }
   })
 }
 
@@ -200,7 +208,7 @@ async function descriptionOf(kit: PrepaymentKit): Promise<string> {
 }
 
 /** `priced`: the hold, asked for once (D127 3.15). */
-async function hold(kit: PrepaymentKit, { payment }: Read): Promise<void> {
+async function hold(kit: PrepaymentKit, { payment, chargedBefore }: Read): Promise<void> {
   const settle = (reason: PrepaymentEndReason) =>
     kit.apply({ type: 'prepayment.settle', paymentId: payment.id, from: 'priced', reason })
   // Read before the gate, the account and the amount are: whatever they say now, a hold an earlier
@@ -211,6 +219,10 @@ async function hold(kit: PrepaymentKit, { payment }: Read): Promise<void> {
     // and the cancel finds the hold and releases it.
     if (earlier.outcome === 'refused') await settle(holdRefusalReason(earlier.answer))
     else await kit.apply({ type: 'prepayment.hold_unknown', paymentId: payment.id })
+    return
+  }
+  if (chargedBefore) {
+    await settle(CHARGED_BEFORE_REASON)
     return
   }
   if (!kit.allowed) {
@@ -461,8 +473,9 @@ async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Prom
   const attempt = await step('attempting')
   // Paying stopped since the look above: it waits, as it does there.
   if (attempt === 'paying_stopped') return
-  // Core never stops a prepayment's capture; were it to, no call may follow.
-  if (attempt === 'stopped') throw kit.retry('the prepayment is never to be taken')
+  // An earlier prepayment of the booking was charged after all since the look at it (#1290): no call
+  // may follow, and the retry lets this hold go.
+  if (attempt === 'stopped') throw kit.retry('the prepayment is not to be taken')
   let outcome: Awaited<ReturnType<PaymentProvider['capture']>>
   try {
     outcome = await provider.capture({ accountRef, paymentRef, amountMinor, idempotencyKey })
@@ -516,9 +529,9 @@ async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Prom
   throw kit.retry('the prepayment capture has an unknown outcome')
 }
 
-/** A held prepayment: what its reservation says now. */
+/** A held prepayment: what its reservation, and the booking's earlier prepayments, say now. */
 async function decide(kit: PrepaymentKit, found: Read): Promise<void> {
-  const next = prepaymentNextStep(found.reservation, found.captureDue)
+  const next = prepaymentNextStep(found.reservation, found.captureDue, found.chargedBefore)
   if (next === 'capture') {
     await capture(kit, found)
     return
@@ -528,9 +541,11 @@ async function decide(kit: PrepaymentKit, found: Read): Promise<void> {
     // Money on the record another way (cash at the club, #583) lets the hold go under that name.
     const reason = paidAnotherWay(method)
       ? `paid_${method}`
-      : found.reservation === null || found.reservation.deletedAt !== null
-        ? 'deleted'
-        : found.reservation.status
+      : found.chargedBefore
+        ? CHARGED_BEFORE_REASON
+        : found.reservation === null || found.reservation.deletedAt !== null
+          ? 'deleted'
+          : found.reservation.status
     await kit.apply({
       type: 'prepayment.cancel',
       paymentId: found.payment.id,
@@ -556,6 +571,13 @@ export async function preparePrepayment(kit: PrepaymentKit): Promise<PrepaymentR
     if (payment.state === 'priced') await hold(kit, found)
     else if (payment.state === 'cancelling') await release(kit, found)
     else if (payment.state === 'held') await decide(kit, found)
+    // The guest has paid already, by a card charged after all: the form takes no second one.
+    else if (payment.state === 'awaiting_guest' && found.chargedBefore)
+      await kit.apply({
+        type: 'prepayment.cancel',
+        paymentId: payment.id,
+        reason: CHARGED_BEFORE_REASON,
+      })
     else if (payment.state === 'captured') {
       // Taken: the receipt is due now (#585), issued by the POS or owed at the till.
       await prepaymentReceiptStep(kit, payment)

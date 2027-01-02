@@ -55,7 +55,7 @@ describe('the guest’s own link while card payments are stopped (#1290, D214 nu
     await waitFor(() =>
       expect(result.current?.booking?.prepaymentStopped).toEqual(prepaymentStopped),
     )
-    expect(fetched.mock.calls[0]?.[1]?.headers).toMatchObject({ 'X-Restro-Stops': '4' })
+    expect(fetched.mock.calls[0]?.[1]?.headers).toMatchObject({ 'X-Restro-Stops': '5' })
   })
 })
 

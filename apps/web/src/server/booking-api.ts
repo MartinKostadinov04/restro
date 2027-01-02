@@ -50,7 +50,6 @@ import {
   type BookingNightReply,
   BookingNightReplySchema,
   BookingPaymentQuerySchema,
-  type BookingPaymentReply,
   BookingPaymentReplySchema,
   type BookingRefusal,
   type BookingReply,
@@ -63,7 +62,7 @@ import { clientAddressFrom, serverEnv } from './env'
 import { clientNetwork } from './guard/bad-codes'
 import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from './guard/network-volume'
 import { paymentHandleOf, queuePaymentStep, readCapped } from './guest-api'
-import { readableBy } from './guest-stops'
+import { prepaymentFor } from './guest-stops'
 import { enqueueJobIn } from './jobs'
 import { logError, logInfo } from './log'
 import { turnstileCheck } from './turnstile'
@@ -320,8 +319,7 @@ export async function handleBookingPayment(
           }),
     })
     if (read === null) return json({ code: 'unknown_payment' }, 404)
-    const reply = readableBy(request, read)
-    return json(BookingPaymentReplySchema.parse(reply satisfies BookingPaymentReply))
+    return json(BookingPaymentReplySchema.parse(prepaymentFor(request, read)))
   } catch (error) {
     logError('booking_payment_failed', error)
     return json({ code: 'failed' }, 500)

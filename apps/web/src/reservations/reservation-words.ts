@@ -14,7 +14,7 @@ import { useCallback } from 'react'
 import type { RvHistoryView, RvRowView, RvStatus } from '@/server/reservations/view'
 import { MONEY_SENTENCES, PREPAYMENT_SENTENCES } from '@/service/log-sentence'
 import { PAYMENT_STATE_WORDS } from '@/service/payment-state-words'
-import { payWhyText } from '@/service/payment-why'
+import { payWhyText, prepaymentMove } from '@/service/payment-why'
 import { useWho } from '@/service/who'
 
 /** The state of one reservation, as its row and its sheet say it. */
@@ -118,7 +118,7 @@ const PAY_RULE_LOG_WORDS: Readonly<Record<string, string>> = {
 export function useHistoryText() {
   const t = useTranslations('tonight')
   return (
-    line: Pick<RvHistoryView, 'kind' | 'notEnded' | 'provider' | 'toState'>,
+    line: Pick<RvHistoryView, 'kind' | 'notEnded' | 'provider' | 'reason' | 'toState'>,
   ): string | null => {
     const state = t(LOG_STATE_WORDS[line.toState ?? ''] ?? 'lg_rv_s_other')
     switch (line.kind) {
@@ -139,7 +139,10 @@ export function useHistoryText() {
       case 'reservation.money':
         return t(MONEY_SENTENCES[line.toState ?? ''] ?? 'lg_rv_money_other')
       case 'reservation.prepayment':
-        return t(PREPAYMENT_SENTENCES[line.toState ?? ''] ?? 'lg_rv_prepay_other')
+        return t(
+          PREPAYMENT_SENTENCES[prepaymentMove(line.toState, line.reason) ?? ''] ??
+            'lg_rv_prepay_other',
+        )
       // The prepayment Restro could not finish by itself (#1290), as the Log says it.
       case 'payment.not_ended': {
         if (line.notEnded === undefined) return null

@@ -4,9 +4,11 @@
 // are left out for it, and it reads as it always did until it is loaded again. A page that sends the
 // first version of that header knows the stops, and not yet that a payment was refunded in full
 // (#1388): that fact is left out for it, and so are a bill that was paid twice (D221) for a page that
-// sends the second and the new prices that ended a payment (#1479) for one that sends the third.
+// sends the second, the new prices that ended a payment (#1479) for one that sends the third, and a
+// prepayment charged after it had ended (#1290) for one that sends the fourth.
 
 import {
+  type BookingPaymentReply,
   GUEST_STOPS_HEADER,
   GUEST_STOPS_KNOWN,
   type GuestPaymentAnswer,
@@ -22,6 +24,9 @@ const STOPS_AND_REFUNDS = '2'
 
 /** What a page sends that knows those and a bill paid twice (D221). */
 const STOPS_TO_PAID_TWICE = '3'
+
+/** What a page sends that knows those and the new prices that ended a payment (#1479). */
+const STOPS_TO_NEW_PRICES = '4'
 
 /** The page that asked knows how a payment stands once card payments stopped. */
 export function knowsStops(request: Request): boolean {
@@ -40,6 +45,11 @@ function knowsPaidTwice(request: Request): boolean {
 
 /** The page that asked knows the new prices that ended its payment too (#1479). */
 function knowsNewPrices(request: Request): boolean {
+  return request.headers.get(GUEST_STOPS_HEADER) === STOPS_TO_NEW_PRICES || knowsLateCharge(request)
+}
+
+/** The page that asked knows a prepayment that was charged after it had ended too (#1290). */
+export function knowsLateCharge(request: Request): boolean {
   return request.headers.get(GUEST_STOPS_HEADER) === GUEST_STOPS_KNOWN
 }
 
@@ -68,6 +78,17 @@ export function readableBy<
 /** A phone's payment as the page that asked can read it. */
 export function paymentFor(request: Request, answer: GuestPaymentAnswer): GuestPaymentAnswer {
   return readableBy(request, answer)
+}
+
+/**
+ * A booking's prepayment as the page that asked can read it: one too old for `charged` is told that
+ * it couldn't be confirmed, which asks for nothing either.
+ */
+export function prepaymentFor(request: Request, answer: BookingPaymentReply): BookingPaymentReply {
+  const readable = readableBy(request, answer)
+  return answer.state === 'charged' && !knowsLateCharge(request)
+    ? { ...readable, state: 'checking' }
+    : readable
 }
 
 /** The table's group payment as the page that asked can read it. */

@@ -80,7 +80,9 @@ import {
   reserveBillsOf,
   reserveHolds,
 } from './reservations/prepaid-credit'
+import { chargedBeforeThis } from './reservations/prepayment'
 import { type Advance, advanceOf, deductionOn } from './reservations/prepayment-deduction'
+import { lockReservation } from './reservations/rows'
 import { accepted, refused, type ServiceResult } from './results'
 import { whyEnded } from './stop-cause'
 import { readTableCapabilities } from './table-capabilities'
@@ -1659,6 +1661,8 @@ export function paymentStep() {
           reason: payments.reason,
           linesBackAt: payments.linesBackAt,
           paymentTableId: payments.paymentTableId,
+          kind: payments.kind,
+          reservationId: payments.reservationId,
         })
         .from(payments)
         .where(and(eq(payments.id, command.paymentId), eq(payments.venueId, stx.venueId)))
@@ -1682,7 +1686,10 @@ export function paymentStep() {
       // The attempt and the record that forbids it (`payment.stop_capture`) are written under this
       // one lock, so exactly one of them comes first (#1290).
       const charging = command.step === 'capture' && command.outcome === 'attempting'
-      if (charging && (await captureStopped(stx, payment.id))) {
+      if (
+        charging &&
+        ((await captureStopped(stx, payment.id)) || (await lateChargeStops(stx, payment)))
+      ) {
         return refused(null, 'capture_stopped')
       }
       // One payment keeps to one account: a hold asked at another would leave the first out of sight.
@@ -1803,4 +1810,22 @@ async function holdAsked(stx: ServiceTx, id: string): Promise<boolean> {
     .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, 'createHold')))
     .limit(1)
   return asked !== undefined
+}
+
+/**
+ * True when a prepayment's capture may not begin, as an earlier one of its booking was charged after
+ * all (#1290). The booking's row is locked as the late answer locks it (`late-answer.ts`), so one of
+ * the two comes first: this reads the charge, or the charge finds the capture begun.
+ */
+async function lateChargeStops(
+  stx: ServiceTx,
+  payment: {
+    readonly id: string
+    readonly kind: string
+    readonly reservationId: string | null
+  },
+): Promise<boolean> {
+  if (payment.kind !== 'prepayment' || payment.reservationId === null) return false
+  await lockReservation(stx, payment.reservationId)
+  return chargedBeforeThis(stx.tx, stx.venueId, payment.reservationId, payment.id)
 }

@@ -100,10 +100,11 @@ export const GUEST_NIGHT_KNOWN = 'not_open'
  * stopped (#1290), with this value. A page loaded before them refuses an answer that carries one,
  * so without the header the server leaves them out and that page reads as it always did. `1` is a
  * page that knows the stops; `2` also knows that a payment was refunded in full (#1388),
- * `3` that a bill was paid twice (D221), and `4` the new prices that ended a payment (#1479).
+ * `3` that a bill was paid twice (D221), `4` the new prices that ended a payment (#1479), and `5`
+ * that a prepayment was charged after it had ended (#1290).
  */
 export const GUEST_STOPS_HEADER = 'X-Restro-Stops'
-export const GUEST_STOPS_KNOWN = '4'
+export const GUEST_STOPS_KNOWN = '5'
 
 /** A payment handle: 16 random bytes (128 bits), base64url. */
 export const PAYMENT_HANDLE_PATTERN = /^[A-Za-z0-9_-]{22}$/

@@ -194,9 +194,9 @@ export type BookingReply = z.output<typeof BookingReplySchema>
 
 /**
  * How a booking's prepayment stands, as the page shows it. Two are endings the club writes to the
- * guest about, and neither changes any more: `not_charged`, nothing was taken before the club's
- * account removed Restro (D213), and `checking`, nobody here knows, for that reason or because the
- * payment was closed with no answer (D214).
+ * guest about: `not_charged`, nothing was taken before the club's account removed Restro (D213), and
+ * `checking`, nobody here knows, for that reason or because the payment was closed with no answer
+ * (D214). `charged` may follow either: the provider said later that the card was charged (#1290).
  */
 export const BOOKING_PREPAYMENT_STATES = [
   'preparing',
@@ -207,6 +207,7 @@ export const BOOKING_PREPAYMENT_STATES = [
   'not_taken',
   'not_charged',
   'checking',
+  'charged',
 ] as const
 
 export type BookingPrepaymentState = (typeof BOOKING_PREPAYMENT_STATES)[number]
@@ -584,10 +585,11 @@ export const GuestLinkBookingSchema = z.strictObject({
     .nullable(),
   /**
    * Set only when the prepayment ended because the venue's payment account removed Restro (D213), or
-   * was closed with no answer (D214), as `BOOKING_PREPAYMENT_STATES` names the two: the page says so
-   * in the club's stead, and asks for nothing.
+   * was closed with no answer (D214), or was charged after such an ending (#1290), as
+   * `BOOKING_PREPAYMENT_STATES` names the three: the page says so in the club's stead, and asks for
+   * nothing.
    */
-  prepaymentEnded: z.enum(['not_charged', 'checking']).optional(),
+  prepaymentEnded: z.enum(['not_charged', 'checking', 'charged']).optional(),
   /**
    * Set only while card payments are stopped at the venue (#1290): how the prepayment stands until
    * they work again, and its amount.

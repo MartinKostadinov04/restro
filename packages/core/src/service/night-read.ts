@@ -68,7 +68,7 @@ import { TEAM_ALERT_KINDS } from './alert-rules'
 import { type FailureView, failureOfLogDetails, failureView } from './connection-diagnosis'
 import type { ServiceActor } from './context'
 import { resolveGrants } from './grants'
-import { LATE_ANSWER_KIND } from './late-answer'
+import { LATE_ANSWER_KIND } from './late-charge'
 import {
   ALERT_SAID,
   AMOUNT_BEFORE_DETAIL,
@@ -1263,7 +1263,7 @@ async function logLinesOf(
         row.kind === 'alert.raised' && typeof row.details.count === 'number'
           ? row.details.count
           : null,
-      ...(row.kind === 'alert.raised'
+      ...(row.kind === 'alert.raised' || row.kind === 'alert.done'
         ? {
             alertSaid: Object.fromEntries(
               ALERT_SAID.flatMap((key) =>

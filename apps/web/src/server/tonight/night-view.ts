@@ -36,7 +36,7 @@ import {
 } from '@restro/core/service'
 
 import { providerDisplayName } from '@/connectors/notices'
-import type { PayWhy } from '@/service/payment-why'
+import { type PayWhy, prepaymentMove } from '@/service/payment-why'
 import { type Can, canOf } from '@/service/tonight-asks'
 
 import { notEndedWord, type PayWhyOf, paymentWhy } from './payment-why'
@@ -922,6 +922,10 @@ export function logLineView(
                         ...(line.alertSaid?.code === undefined
                           ? {}
                           : { code: line.alertSaid.code }),
+                        // The night of the booking whose prepayment was charged late (#1290).
+                        ...(line.alertSaid?.paymentDate === undefined
+                          ? {}
+                          : { paymentDate: line.alertSaid.paymentDate }),
                       }
                     : // A floor alert's count of tables (#960).
                       typeof line.alertCount === 'number'
@@ -1002,7 +1006,12 @@ export function logLineView(
     sentOrdersOfDay: line.sentOrdersOfDay,
     openBills: line.openBills,
     endedEarly: line.kind === 'night.closed' && line.reason === 'ended_early',
-    reservationStatus: RESERVATION_KINDS.has(line.kind) ? line.toState : null,
+    reservationStatus:
+      line.kind === 'reservation.prepayment'
+        ? prepaymentMove(line.toState, line.reason)
+        : RESERVATION_KINDS.has(line.kind)
+          ? line.toState
+          : null,
     songStatus: SONG_KINDS.has(line.kind) ? line.toState : null,
     songGreeting: (line.songKind ?? null) === null ? null : line.songKind === 'greeting',
     songReason: line.kind === 'song_request.report' ? line.reason : null,

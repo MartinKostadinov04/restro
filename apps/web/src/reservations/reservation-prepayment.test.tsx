@@ -53,6 +53,7 @@ const detail = (prepayment: ReservationPrepaymentRead | null, status = 'requeste
   ({
     row: { id: 'rv_one', name: 'Maria', status },
     prepayment,
+    prepaymentLate: null,
     prepaymentOffers: NO_OFFERS,
   }) as unknown as RvDetailView
 
@@ -201,6 +202,7 @@ const pendingDetail = (
   ({
     row: { id: 'rv_one', name: 'Maria', status: 'reserved' },
     prepayment,
+    prepaymentLate: null,
     email,
     prepaymentOffers: { ...NO_OFFERS, amountMinor: 2000, ...offers },
   }) as unknown as RvDetailView
@@ -366,6 +368,7 @@ describe("the sheet's money still wanted (#583)", () => {
           {
             row: { id: 'rv_one', name: 'Maria', status: 'requested' },
             prepayment: { ...PENDING, withPayment: true },
+            prepaymentLate: null,
             email: null,
             prepaymentOffers: { ...NO_OFFERS, amountMinor: 2000, link: true, cash: true },
           } as unknown as RvDetailView
@@ -460,6 +463,9 @@ describe('a payment that ended when Restro lost access to the payment account (D
       expect(spec.refusal?.('prepayment_not_charged', undefined), spec.id).toBe(
         'Nothing taken · Restro lost access to your payment account',
       )
+      expect(spec.refusal?.('prepayment_charged_late', undefined), spec.id).toBe(
+        'The guest has already paid: the card was charged after all. Check the amount in the payment account used then, and record it with “Record money…”.',
+      )
     }
     // The link and cash past the hold's deadline (D214).
     for (const spec of specs.slice(1, 3)) {
@@ -506,6 +512,58 @@ describe('a payment nobody has an answer for yet, or ever (D214)', () => {
       expect(screen.queryByTestId('rv-prepay-unknown-do'), state).toBeNull()
       other.unmount()
     }
+  })
+})
+
+describe('a payment the provider answered after it had ended (#1290)', () => {
+  const show = (
+    prepayment: Partial<ReservationPrepaymentRead> | null,
+    prepaymentLate: RvDetailView['prepaymentLate'],
+    offersRecord = true,
+  ) => {
+    const shown = pendingDetail(prepayment === null ? null : { ...HELD, ...prepayment }, {})
+    return renderWithIntl(
+      <PrepaymentSection
+        detail={{ ...shown, prepaymentLate }}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
+        offersRecord={offersRecord}
+      />,
+    )
+  }
+  const text = (id: string) => screen.queryByTestId(id)?.textContent ?? null
+
+  it('says it was taken after all, and to record it to whoever is offered that', () => {
+    const { unmount } = show({ state: 'charged_late', life: 'charged_late' }, null)
+    expect(text('rv-prepay-state')).toBe(
+      'Taken after all · check the amount in the payment account used then',
+    )
+    expect(text('rv-prepay-charged-late-do')).toBe('Record it with “Record money…”.')
+    expect(text('rv-prepay-unknown-do')).toBeNull()
+    expect(text('rv-prepay-amount')).toBeNull()
+    unmount()
+    show({ state: 'charged_late', life: 'charged_late' }, null, false)
+    expect(text('rv-prepay-charged-late-do')).toBeNull()
+  })
+
+  it('says nothing was taken once that is the answer, and not to look for it', () => {
+    show({ state: 'outcome_unknown', life: 'unknown' }, 'not_charged')
+    expect(text('rv-prepay-state')).toBe('Nothing taken · the answer came later')
+    expect(text('rv-prepay-unknown-do')).toBeNull()
+  })
+
+  it("adds one line beside the second payment's own, and stands alone without one", () => {
+    const { unmount } = show({ state: 'taken', life: 'taken' }, 'charged_too')
+    const added = 'The first card was charged too · refund it in the payment account used then'
+    expect(text('rv-prepay-state')).toMatch(/taken/)
+    expect(text('rv-prepay-charged-too')).toBe(added)
+    unmount()
+    show(null, 'charged_too')
+    expect(text('rv-prepay-state')).toBeNull()
+    expect(text('rv-prepay-charged-too')).toBe(added)
   })
 })
 
