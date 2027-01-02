@@ -541,7 +541,7 @@ describe.skipIf(!hasDatabase)('connecting a venue’s payment account (simulated
     expect((await account())?.state).toBe('lost_access')
     const [alert] = await alertRows()
     expect(alert).toMatchObject({
-      permission: 'money.follow_up',
+      permission: 'payments.todo_see',
       details: { reason: 'account_restricted' },
       done_at: null,
     })

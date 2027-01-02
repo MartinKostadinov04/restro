@@ -43,7 +43,7 @@ describe('its two commands', () => {
   it("are the worker's own, with no permission", () => {
     for (const definition of [failing, recovered]) {
       expect(definition.origins).toEqual(['worker'])
-      expect(definition.permission).toBeNull()
+      expect(definition.asks).toBeUndefined()
     }
   })
 

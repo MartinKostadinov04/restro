@@ -85,7 +85,7 @@ export const VENUE_NAV_SETTINGS: readonly VenueNavEntry[] = [
 
 /** What decides which entries a person is shown at one venue. */
 export interface VenueNavViewer {
-  /** `reservations.tonight` at this venue (D141, #326): the night's list is theirs. */
+  /** `bookings.see` at this venue (D141, #326): the night's list is theirs. */
   readonly reservations: boolean
   /** The venue's modules (D155): a module that is off loses its entries. */
   readonly modules: VenueModules

@@ -5,28 +5,26 @@
 // the four checks of D125 2.3, two of them the owner's own tick; lost access pausing paying at once
 // with one alert for owners and managers that closes when paying is back; and a disconnect that is
 // refused while a payment is not final. Skipped without a database.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { withTenant } from '@restro/db'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { shippedRole } from '../access'
 import { hasDatabase } from '../apply/test-database'
 import { accessRemovedAt, readAccountChecks } from '../payment-connection'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { PAYMENT_ACCOUNT_LOST_KIND, ruleOf } from './alert-rules'
 import type { ServiceActor, ServiceContext } from './context'
 import { applyService, loadPayingConnection, type ServiceCommand } from './index'
-import { DEFAULT_ROLE_PERMISSIONS, OPERATOR_PERMISSIONS, PERMISSIONS } from './permissions'
 
 const ACCOUNT = 'acct_pay_connect_1'
 const NEW_ACCOUNT = 'acct_pay_connect_2'
 
 describe('the permission to connect payments', () => {
-  it('is in the list, in the default Owner role and with Restro’s admin team; not for staff or a manager', () => {
-    expect(PERMISSIONS).toContain('settings.connect_payments')
-    expect(DEFAULT_ROLE_PERMISSIONS.owner).toContain('settings.connect_payments')
-    expect(DEFAULT_ROLE_PERMISSIONS.manager).not.toContain('settings.connect_payments')
-    expect(DEFAULT_ROLE_PERMISSIONS.staff).not.toContain('settings.connect_payments')
-    expect(OPERATOR_PERMISSIONS).toContain('settings.connect_payments')
+  it('is in the shipped Owner role; not in staff’s or a manager’s', () => {
+    expect(shippedRole('venue_owner').permissions).toContain('account.connect')
+    expect(shippedRole('manager').permissions).not.toContain('account.connect')
+    expect(shippedRole('staff').permissions).not.toContain('account.connect')
   })
 })
 
@@ -405,8 +403,8 @@ describe.skipIf(!hasDatabase)('connecting a payment account (as the restro_app r
       const alerts = await openAlerts()
       expect(alerts).toHaveLength(1)
       expect(alerts[0]).toMatchObject({
-        // Owners hold everything; a manager holds this one (it is what `money.follow_up` is).
-        permission: 'money.follow_up',
+        // Owners hold everything; a manager holds this one.
+        permission: 'payments.todo_see',
         audience: 'venue',
         details: { reason: 'access_removed' },
         done_at: null,

@@ -3,6 +3,7 @@
 // section reads its data; the others are skeletons until chosen (`?section=`, D97).
 
 import { hoursConfigured, type PermissionKey, readOrderingSettings } from '@restro/core'
+import { notFound } from 'next/navigation'
 import { Suspense } from 'react'
 
 import { VenueSettingsGeneral } from '@/components/admin/venue-settings-general'
@@ -31,6 +32,8 @@ import {
   type SettingsVenueScreen,
   settingsModuleOfScreen,
   settingsSectionAt,
+  settingsSectionsOf,
+  unreadableSections,
   type VenueQuery,
 } from './workspace-tab-defs'
 import { SettingsSections } from './workspace-tabs'
@@ -56,6 +59,10 @@ const CONTROLS = [
   'venue_pos.rules',
   'venue_pos.now',
   'publish.see',
+  'venue.see',
+  'menu.see',
+  'venue_pos.see',
+  'booking_settings.see',
 ] as const satisfies readonly PermissionKey[]
 
 /** What a Settings screen was opened with. */
@@ -105,7 +112,14 @@ export async function openSettingsScreen(
     modules: context.viewer.modules,
     // Hours are optional: with no day opened, Ordering's Settings opens on Ordering (#1137).
     hoursOpened: hoursConfigured(readOrderingSettings(venue.settings).serviceHours),
+    unreadable: unreadableSections((key) => shown.has(key), hasTill),
   }
+  // The address of a section they may not read is a 404, not a move to another one. One the
+  // venue doesn't offer anyway, its module off, moves as any other does.
+  const unread = settingsSectionsOf(hasTill, { ...rights, unreadable: new Set() }).filter((one) =>
+    rights.unreadable?.has(one),
+  )
+  if (unread.some((one) => one === query.section)) notFound()
   // One address per screen (C9): an unoffered section lands on its module's first, an unknown one
   // on this screen's first, with the address saying so (lane 5 S26).
   keepScreenAddress(context, screen, query, { hasTill, rights })
@@ -145,7 +159,6 @@ export function VenueSettingsScreen({
             <Suspense fallback={skeleton}>
               <VenueSettingsGeneral
                 tenantId={organization.id}
-                role={organization.role}
                 shown={shown}
                 email={user.email}
                 venue={venue}

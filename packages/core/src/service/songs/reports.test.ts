@@ -198,7 +198,7 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
     const [alert] = await alertsOf(id)
     expect(alert).toMatchObject({
       audience: 'venue',
-      permission: 'songs.queue',
+      permission: 'songs.see',
       done_at: null,
       source: 'guest',
     })

@@ -1,14 +1,12 @@
-// Where a staff-only sign-in lands (plan §2, Q11): on Tonight of the venue they work at, so a bar
-// tablet or a waiter's phone never shows the venues list. Staff-only means an account that is not
-// an owner or admin of the organisation; it lands only when exactly one venue is theirs (a shared
-// device's venue, or the one their roles are at), and a person's own sign-in only where
-// they have a role at it (#1305).
+// Where somebody with no role for the whole organisation lands (plan §2, Q11): on Tonight of the venue
+// they work at, so a bar tablet or a waiter's phone never shows the venues list. It lands only when
+// exactly one venue is theirs (a shared device's venue, or the one their roles are at), and a
+// person's own sign-in only where they have a role at it (#1305).
 import { readModules } from '@restro/core'
 import { type ActorFacts, readNightAccess } from '@restro/core/service'
 
 import { getPool } from '../db'
 import { reservationsOffered } from '../reservations/load'
-import { canManageIntegration } from '../roles'
 import { signedInActor } from '../staff/acting'
 import { factsOfSignIn } from '../staff/facts'
 import { holdsRoleAt } from '../venue-viewer'
@@ -17,14 +15,14 @@ import { getVenue } from '../venues'
 /** The one venue a staff-only sign-in works at, and whether this session is a shared device. */
 async function staffLandingPlace(input: {
   readonly tenantId: string
-  readonly role: string
   readonly userId: string
   readonly sessionId: string
   readonly facts?: ActorFacts | undefined
 }): Promise<{ venueId: string | null; device: boolean }> {
-  if (canManageIntegration(input.role)) return { venueId: null, device: false }
-  const { tablet, ended, roles } = await factsOfSignIn(input)
+  const { tablet, ended, team, roles } = await factsOfSignIn(input)
   if (tablet !== null) return { venueId: tablet.venueId, device: true }
+  // Restro's team, and a role for the whole organisation, are at every venue.
+  if (team || roles.some((role) => role.venueId === null)) return { venueId: null, device: false }
   const atVenues = ended ? [] : roles.flatMap((role) => role.venueId ?? [])
   const unique = [...new Set(atVenues)]
   return { venueId: unique.length === 1 ? (unique[0] ?? null) : null, device: false }
@@ -33,7 +31,6 @@ async function staffLandingPlace(input: {
 /** The one venue a staff-only sign-in works at, or null (then the venues list shows). */
 export async function staffLandingVenue(input: {
   readonly tenantId: string
-  readonly role: string
   readonly userId: string
   readonly sessionId: string
   readonly facts?: ActorFacts | undefined
@@ -66,7 +63,6 @@ export interface StaffLanding {
  */
 export async function staffLanding(input: {
   readonly tenantId: string
-  readonly role: string
   readonly userId: string
   readonly sessionId: string
   readonly facts?: ActorFacts | undefined

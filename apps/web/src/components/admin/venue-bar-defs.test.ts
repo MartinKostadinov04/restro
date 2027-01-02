@@ -4,11 +4,26 @@
 import { MODULES_BEFORE_THE_SWITCH, type VenueModules, type VenueScreen } from '@restro/core'
 import { describe, expect, it } from 'vitest'
 
-import { type VenueViewer, venueScreensOf } from '@/server/venue-screen-rules'
+import {
+  SETTINGS_SEES,
+  type SettingsScreenWithSees,
+  type VenueViewer,
+  venueScreensOf,
+} from '@/server/venue-screen-rules'
 
 import { MAX_BEFORE_MORE, songsOfferedBy, venueBarOf } from './venue-bar-defs'
 import { sharedDeviceTabsOf } from './workspace-tab-defs'
 
+/** Every Settings screen, and what somebody who works the night alone has beside it: nothing. */
+const ALL_SETTINGS: ReadonlySet<SettingsScreenWithSees> = new Set(
+  Object.keys(SETTINGS_SEES) as SettingsScreenWithSees[],
+)
+const SERVICE = {
+  menu: false,
+  design: false,
+  tables: false,
+  settings: new Set<SettingsScreenWithSees>(),
+} as const
 const OWNER: VenueViewer = {
   sharedDevice: false,
   venueRole: true,
@@ -16,10 +31,10 @@ const OWNER: VenueViewer = {
   design: true,
   tables: true,
   tonight: true,
-  staffOnly: false,
   reservations: true,
   songs: false,
-  songsOnly: false,
+  settings: ALL_SETTINGS,
+  songsHeld: false,
   modules: MODULES_BEFORE_THE_SWITCH,
 }
 const modules = (on: Partial<VenueModules>): VenueModules => ({
@@ -155,15 +170,15 @@ describe('how many destinations make a bar (K10)', () => {
 
 describe('who is shown a bar', () => {
   it('a staff-only sign-in with both modules: Reservations and Tonight, nothing in More (D157)', () => {
-    expect(shown({ ...OWNER, staffOnly: true })).toEqual({
+    expect(shown({ ...OWNER, ...SERVICE })).toEqual({
       bar: ['reservations', 'tonight'],
       more: [],
     })
   })
 
   it('a staff-only sign-in with one service screen: no bar', () => {
-    expect(shown({ ...OWNER, staffOnly: true, reservations: false })).toBeNull()
-    expect(shown({ ...OWNER, staffOnly: true, modules: modules({ ordering: true }) })).toBeNull()
+    expect(shown({ ...OWNER, ...SERVICE, reservations: false })).toBeNull()
+    expect(shown({ ...OWNER, ...SERVICE, modules: modules({ ordering: true }) })).toBeNull()
   })
 
   it('a shared device’s screens are the same two; the layout leaves them to the device’s own row', () => {
@@ -176,9 +191,11 @@ describe('who is shown a bar', () => {
   it('a DJ-only sign-in opens one screen, so it has no bar (#526)', () => {
     const dj = {
       ...OWNER,
+      ...SERVICE,
+      tonight: false,
       reservations: false,
       songs: true,
-      songsOnly: true,
+      songsHeld: true,
       modules: modules({ song_requests: true }),
     }
     expect(venueScreensOf(dj)).toEqual(['songs'])

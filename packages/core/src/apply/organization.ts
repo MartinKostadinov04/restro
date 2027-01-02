@@ -66,9 +66,14 @@ export async function organizationAddressIn(
 
 /**
  * What reading the organisation's name and addresses asks for: changing them, adding a venue (the
- * new venue's address starts with it), or seeing the settings of one of its venues.
+ * new venue's address starts with it), or seeing the settings of one of its venues, or a venue's
+ * reservation settings (their booking link starts with it).
  */
-export type OrganizationAddressProof = Can<'owner.rename'> | Can<'venues.create'> | Can<'venue.see'>
+export type OrganizationAddressProof =
+  | Can<'owner.rename'>
+  | Can<'venues.create'>
+  | Can<'venue.see'>
+  | Can<'booking_settings.see'>
 
 /** `organizationAddressIn` in a read transaction of its own, for the organisation of the proof. */
 export function organizationAddress(

@@ -105,11 +105,13 @@ export function bookingAddressOf(
 /** The venue's Reservations view. */
 export async function loadReservationsView(input: {
   /** For the organisation's address, which the booking link starts with. */
-  readonly can: Can<'venue.see'>
+  readonly can: Can<'booking_settings.see'>
   readonly tenantId: string
   readonly venue: Venue
   readonly may: ReservationSettingsMay
   readonly email: string
+  /** Holds `venue.see`: the words about the opening hours link to them. */
+  readonly seesHours: boolean
 }): Promise<ReservationsView> {
   const today = serviceDate(new Date(), input.venue.timezone, input.venue.serviceDayEndsAt)
   const [settings, plan, organization, prepayment] = await Promise.all([
@@ -128,7 +130,7 @@ export async function loadReservationsView(input: {
     ),
     plan,
     prepayment,
-    hoursScreen: hoursScreenOf(readModules(input.venue.settings)),
+    hoursScreen: input.seesHours ? hoursScreenOf(readModules(input.venue.settings)) : null,
     hoursQuery: hoursQueryOf(
       readModules(input.venue.settings),
       hoursConfigured(readOrderingSettings(input.venue.settings).serviceHours),

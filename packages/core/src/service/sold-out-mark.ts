@@ -87,7 +87,6 @@ export function soldOutMark() {
   return defineCommand({
     schema: MarkSchema,
     origins: ['staff'],
-    permission: 'sold_out',
     asks: 'menu.item_sold_out',
     // Repeating it says the same thing again: the mark is a state, not a count.
     idempotency: 'by_nature',

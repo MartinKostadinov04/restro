@@ -29,14 +29,13 @@ const REGISTRY: CommandRegistry = {
   'test.unbuilt': defineCommand({
     schema: z.strictObject({ type: z.literal('test.unbuilt') }),
     origins: ['staff'],
-    permission: 'alerts.answer',
+    asks: 'calls.alert_done',
     idempotency: 'by_nature',
     handle: null,
   }),
   'test.edit': defineCommand({
     schema: onTable('test.edit'),
     origins: ['guest'],
-    permission: null,
     idempotency: 'order_ring',
     handle: async (stx, command) => {
       calls.edit += 1
@@ -48,7 +47,6 @@ const REGISTRY: CommandRegistry = {
   'test.refuse': defineCommand({
     schema: onTable('test.refuse'),
     origins: ['guest'],
-    permission: null,
     idempotency: 'order_ring',
     handle: async (stx, command) => {
       calls.refuse += 1
@@ -60,7 +58,6 @@ const REGISTRY: CommandRegistry = {
   'test.trip': defineCommand({
     schema: onTable('test.trip'),
     origins: ['guest'],
-    permission: null,
     idempotency: 'order_ring',
     handle: async (stx, command) => {
       await stx.log({ kind: 'waiter_call.lapsed', tableId: command.tableId })
@@ -74,7 +71,6 @@ const REGISTRY: CommandRegistry = {
   'test.kept': defineCommand({
     schema: onTable('test.kept'),
     origins: ['guest'],
-    permission: null,
     idempotency: 'order_ring',
     handle: async (stx, command) => {
       stx.keepOnRefusal(async () => {
@@ -86,7 +82,6 @@ const REGISTRY: CommandRegistry = {
   'test.send': defineCommand({
     schema: onTable('test.send'),
     origins: ['guest'],
-    permission: null,
     idempotency: 'sent_order',
     handle: async () => {
       throw new Error('the handler of a repeated Send ran')
@@ -95,7 +90,7 @@ const REGISTRY: CommandRegistry = {
   'test.open': defineCommand({
     schema: z.strictObject({ type: z.literal('test.open'), tableId: idSchema('tb') }),
     origins: ['staff'],
-    permission: 'tables.open_close',
+    asks: 'tonight.table_open',
     idempotency: 'by_nature',
     handle: async (stx, command) => {
       await stx.log({ kind: 'sitting.opened', tableId: command.tableId })
@@ -105,7 +100,7 @@ const REGISTRY: CommandRegistry = {
   'test.quick': defineCommand({
     schema: z.strictObject({ type: z.literal('test.quick'), tableId: idSchema('tb') }),
     origins: ['staff'],
-    permission: 'tables.open_close',
+    asks: 'tonight.table_open',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     handle: async () => accepted(null),
@@ -113,7 +108,7 @@ const REGISTRY: CommandRegistry = {
   'test.quick_lift': defineCommand({
     schema: z.strictObject({ type: z.literal('test.quick_lift') }),
     origins: ['staff'],
-    permission: 'ordering.lift',
+    asks: 'tonight.pause_lift',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     handle: async () => accepted(null),
@@ -121,7 +116,7 @@ const REGISTRY: CommandRegistry = {
   'test.quick_settings': defineCommand({
     schema: z.strictObject({ type: z.literal('test.quick_settings') }),
     origins: ['staff'],
-    permission: 'settings.codes',
+    asks: 'codes.see',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     handle: async () => accepted(null),
@@ -129,14 +124,14 @@ const REGISTRY: CommandRegistry = {
   'test.codes': defineCommand({
     schema: z.strictObject({ type: z.literal('test.codes') }),
     origins: ['staff'],
-    permission: 'settings.codes',
+    asks: 'codes.see',
     idempotency: 'by_nature',
     handle: async () => accepted(null),
   }),
   'test.lift': defineCommand({
     schema: z.strictObject({ type: z.literal('test.lift') }),
     origins: ['staff'],
-    permission: 'ordering.lift',
+    asks: 'tonight.pause_lift',
     idempotency: 'by_nature',
     handle: async () => accepted(null),
   }),

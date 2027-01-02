@@ -56,7 +56,7 @@ export interface VenueOption {
   id: string
   name: string
   /**
-   * The signed-in person works this venue's reservations (`reservations.tonight`, D141): its
+   * The signed-in person works this venue's reservations (`bookings.see`, D141): its
    * sidebar lists the night's list. The page checks again.
    */
   reservations?: boolean

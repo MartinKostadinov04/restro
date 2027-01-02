@@ -1,65 +1,46 @@
 // The command list (design §2.1; spec #64, 3 and 12): every command says where it may come from and
 // what it needs, and the context names an actor that fits its origin.
-import { describe, expect, it } from 'vitest'
 
+import { describe, expect, it } from 'vitest'
+import { PERMISSION_LIST, type PermissionKey } from '../access'
 import { SERVICE_COMMANDS, ServiceCommandSchema } from './commands'
 import { actorText, ServiceContextSchema } from './context'
-import {
-  DEFAULT_ROLE_PERMISSIONS,
-  holdsSongRightsOnly,
-  holdsStaffRightsOnly,
-  isSettingsPermission,
-  PERMISSIONS,
-  type Permission,
-} from './permissions'
 
 const TENANT = 'tn_0123456789ABCDEFGHIJKL'
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
 const TABLE = 'tb_0123456789ABCDEFGHIJKL'
 
 describe('the service commands', () => {
-  it('gives a permission to every staff command and none to guest or worker commands', () => {
+  it('asks a permission of every staff command and none of guest or worker commands', () => {
     for (const [type, definition] of Object.entries(SERVICE_COMMANDS)) {
       expect(definition.origins.length, type).toBeGreaterThan(0)
-      if (definition.origins.includes('staff')) {
-        expect(definition.permission, type).not.toBeNull()
-      } else {
-        expect(definition.permission, type).toBeNull()
-      }
+      const asks = 'asks' in definition || 'asksOf' in definition
+      expect(asks, type).toBe(definition.origins.includes('staff'))
     }
   })
 
   it('hands a writer the proof of what it checked, and of nothing else (D212)', () => {
-    // Which permission of the new list each command's own check stands for. A new line is a decision:
-    // the two must open the same thing.
-    // `access/command-proofs.test.ts` tries them on every role.
+    // Which permission each command's own check stands for. A new line is a decision: the two must
+    // open the same thing. `access/command-proofs.test.ts` tries them on every role.
     const proofs = Object.entries(SERVICE_COMMANDS).flatMap(([type, definition]) =>
-      'proves' in definition ? [[type, definition.permission, definition.proves]] : [],
+      'proves' in definition ? [[type, definition.proves]] : [],
     )
     expect(proofs).toEqual([
-      ['table.mark_payment', 'settings.payment_tables', { key: 'tables.payment_table' }],
-      ['table.set_tag', 'settings.payment_tables', { key: 'tables.payment_table' }],
-      ['tables.remove_gone', 'settings.payment_tables', { key: 'tables.pos_tables' }],
-      ['table.link', 'settings.payment_tables', { key: 'tables.pos_tables' }],
-      ['table_code.reissue', 'settings.codes', { key: 'codes.replace' }],
-      [
-        'settings.ordering_set',
-        'settings.guards',
-        { key: 'venue.order_rules', also: ['venue.hours'] },
-      ],
-      ['settings.alerts_set', 'settings.alerts', { key: 'venue.alerts', also: ['venue.telegram'] }],
-      [
-        'settings.paying_set',
-        'settings.connect_payments',
-        { key: 'account.minimum', also: ['account.legal'] },
-      ],
-      ['pay_first.set', 'settings.connect_payments', { key: 'account.pay_first' }],
-      ['staff.unassign', 'settings.roles', { key: 'people.remove' }],
-      ['staff.archive', 'settings.roles', { key: 'people.remove' }],
-      ['staff.link_account', 'settings.roles', { key: 'people.remove' }],
-      ['staff.end_role', 'settings.roles', { key: 'people.remove' }],
-      ['floor.archive_gone', null, { key: 'tables.pos_tables', reason: 'floor' }],
-      ['telegram.link', null, { key: 'venue.telegram', reason: 'telegram' }],
+      ['table.mark_payment', { key: 'tables.payment_table' }],
+      ['table.set_tag', { key: 'tables.payment_table' }],
+      ['tables.remove_gone', { key: 'tables.pos_tables' }],
+      ['table.link', { key: 'tables.pos_tables' }],
+      ['table_code.reissue', { key: 'codes.replace' }],
+      ['settings.ordering_set', { key: 'venue.order_rules', also: ['venue.hours'] }],
+      ['settings.alerts_set', { key: 'venue.alerts', also: ['venue.telegram'] }],
+      ['settings.paying_set', { key: 'account.minimum', also: ['account.legal'] }],
+      ['pay_first.set', { key: 'account.pay_first' }],
+      ['staff.unassign', { key: 'people.remove' }],
+      ['staff.archive', { key: 'people.remove' }],
+      ['staff.link_account', { key: 'people.remove' }],
+      ['staff.end_role', { key: 'people.remove' }],
+      ['floor.archive_gone', { key: 'tables.pos_tables', reason: 'floor' }],
+      ['telegram.link', { key: 'venue.telegram', reason: 'telegram' }],
     ])
   })
 
@@ -68,50 +49,17 @@ describe('the service commands', () => {
       ([, definition]) => 'provesOf' in definition,
     )
     expect(reading.map(([type]) => type)).toEqual(['pay_first.set'])
-    const { permissionOf, provesOf } = SERVICE_COMMANDS['pay_first.set']
+    const { asksOf, provesOf } = SERVICE_COMMANDS['pay_first.set']
     const asked = (change: unknown) => {
       const command = { type: 'pay_first.set', change } as never
-      return [permissionOf?.(command), provesOf?.(command)]
+      return [asksOf?.(command), provesOf?.(command)]
     }
-    const tables = ['settings.payment_tables', { key: 'tables.pay_first' }]
-    const account = ['settings.connect_payments', { key: 'account.pay_first' }]
+    const tables = [['tables.pay_first'], { key: 'tables.pay_first' }]
+    const account = [['account.pay_first'], { key: 'account.pay_first' }]
     expect(asked({ group: 'ar_x', value: true })).toEqual(tables)
     expect(asked({ table: TABLE, value: null })).toEqual(tables)
     expect(asked({ applies: true })).toEqual(account)
     expect(asked({ itemMode: 'on_bill' })).toEqual(account)
-  })
-
-  it('lets the booking book’s key edit and cancel, and widens no other command (S20)', () => {
-    const widened = Object.entries(SERVICE_COMMANDS)
-      .filter(([, definition]) => 'alsoPermittedBy' in definition)
-      .map(([type, definition]) => [
-        type,
-        (definition as { alsoPermittedBy: readonly Permission[] }).alsoPermittedBy,
-      ])
-    expect(widened).toEqual([
-      ['reservation.edit', ['reservations.manage']],
-      ['reservation.cancel', ['reservations.manage']],
-    ])
-    // A wider key never reaches past the person's own sign-in.
-    for (const [, keys] of widened) {
-      for (const key of keys as readonly Permission[]) expect(isSettingsPermission(key)).toBe(false)
-    }
-  })
-
-  it('asks a second key for the door and for bringing a booking back, and nowhere else (D212)', () => {
-    const narrowed = Object.entries(SERVICE_COMMANDS)
-      .filter(([, definition]) => 'alsoNeeds' in definition)
-      .map(([type, definition]) => [
-        type,
-        definition.permission,
-        (definition as { alsoNeeds: readonly Permission[] }).alsoNeeds,
-      ])
-    expect(narrowed).toEqual([
-      ['reservation.restore', 'reservations.manage', ['reservations.tonight']],
-      ['reservation.undo_put_back', 'reservations.manage', ['reservations.tonight']],
-      ['songs.open_door', 'ordering.pause', ['songs.queue']],
-      ['songs.close_door', 'ordering.pause', ['songs.queue']],
-    ])
   })
 
   it('lets a shared device run only the quick answers, never a settings change (#85)', () => {
@@ -185,7 +133,12 @@ describe('the service commands', () => {
     for (const type of quick) {
       const definition = SERVICE_COMMANDS[type as keyof typeof SERVICE_COMMANDS]
       expect(definition.origins, type).toEqual(['staff'])
-      expect(isSettingsPermission(definition.permission as Permission), type).toBe(false)
+      // A settings change needs the person's own sign-in: no quick command asks for one.
+      const { asks } = definition as { asks?: string | { any: readonly string[] } }
+      for (const key of typeof asks === 'string' ? [asks] : (asks?.any ?? [])) {
+        const { signIn } = PERMISSION_LIST[key as PermissionKey]
+        expect(['own', 'fresh'], `${type}: ${key}`).not.toContain(signIn)
+      }
       expect('freshSignIn' in definition && definition.freshSignIn, type).toBeFalsy()
     }
   })
@@ -198,41 +151,28 @@ describe('the service commands', () => {
     }
   })
 
-  // #885 puts a line under the Song requests group of Staff and roles that tells an owner three
-  // things about their staff's rights. The words are owner-facing, so what they claim is held here
-  // rather than in a comment (D171).
-  it('holds what the Song requests role line tells an owner (#885, D171)', () => {
-    // 1. The door to new requests is not a song key: it reuses `ordering.pause`, so an owner who
-    //    ticks the queue alone gets a DJ who cannot open or close requests.
+  it('keeps the song settings to a fresh sign-in of their own (D171)', () => {
     for (const type of ['songs.open_door', 'songs.close_door'] as const) {
-      expect(SERVICE_COMMANDS[type].permission, type).toBe('ordering.pause')
-      expect(isSettingsPermission(SERVICE_COMMANDS[type].permission as Permission), type).toBe(
-        false,
-      )
+      expect(SERVICE_COMMANDS[type].asks, type).toBe('songs.door')
     }
-    // 2. A role holding the queue, and at most that pause besides, is a DJ-only sign-in (which
-    //    `venueScreenAnswer` sends to the DJ screen and no other, `venue-page-guard.test.ts`).
-    expect(holdsSongRightsOnly(['songs.queue'])).toBe(true)
-    expect(holdsSongRightsOnly(['songs.queue', 'ordering.pause'])).toBe(true)
-    expect(holdsSongRightsOnly(['ordering.pause'])).toBe(false)
-    expect(holdsSongRightsOnly(['songs.queue', 'settings.songs'])).toBe(false)
-    expect(holdsSongRightsOnly(['songs.queue', 'table.open'])).toBe(false)
-    // 3. The settings and the prices need the person's own sign-in: settings-class, so the engine
-    //    refuses a PIN on a shared device (`own_sign_in_required`), and a stale sign-in is asked
-    //    for the password again.
-    // Taking the price away is a settings change like setting one (#991), so it carries the same
-    // key and the same fresh sign-in: nothing about the venue's money is a quick tap.
-    for (const type of ['song_settings.set', 'song_prices.set', 'song_prices.clear'] as const) {
+    // Taking the price away is a settings change like setting one (#991): nothing about the
+    // venue's money is a quick tap.
+    for (const [type, key] of [
+      ['song_settings.set', 'songs.settings'],
+      ['song_prices.set', 'songs.prices'],
+      ['song_prices.clear', 'songs.prices'],
+    ] as const) {
       const definition = SERVICE_COMMANDS[type]
-      expect(definition.permission, type).toBe('settings.songs')
-      expect(isSettingsPermission(definition.permission as Permission), type).toBe(true)
+      expect(definition.asks, type).toBe(key)
+      expect(PERMISSION_LIST[key].signIn, type).toBe('fresh')
       expect('freshSignIn' in definition && definition.freshSignIn, type).toBe(true)
     }
   })
 
-  it('builds the table-code commands (#70), both needing settings.codes', () => {
+  it('builds the table-code commands (#70), each with its own permission', () => {
+    expect(SERVICE_COMMANDS['table_code.reissue'].asks).toBe('codes.replace')
+    expect(SERVICE_COMMANDS['table_code.reveal'].asks).toBe('codes.see')
     for (const type of ['table_code.reissue', 'table_code.reveal'] as const) {
-      expect(SERVICE_COMMANDS[type].permission, type).toBe('settings.codes')
       expect(SERVICE_COMMANDS[type].handle, type).not.toBeNull()
     }
     const reveal = SERVICE_COMMANDS['table_code.reveal'].schema
@@ -240,24 +180,24 @@ describe('the service commands', () => {
     expect(reveal.safeParse({ type: 'table_code.reveal', tableIds: [TABLE] }).success).toBe(true)
   })
 
-  it('builds the people commands (#72): settings.roles, from a person, with a fresh sign-in', () => {
+  it('builds the people commands (#72): from a person, with a fresh sign-in', () => {
     const types = [
-      'role.copy',
-      'role.update',
-      'role.archive',
-      'staff.add',
-      'staff.rename',
-      'staff.assign',
-      'staff.unassign',
-      'staff.archive',
-      'staff.link_account',
-      'pin.reset',
-      'pin.reveal',
-      'device.revoke',
+      ['role.save', 'roles.edit'],
+      ['role.reset', 'roles.edit'],
+      ['role.duplicate', 'roles.edit'],
+      ['role.archive', 'roles.edit'],
+      ['staff.rename', 'people.edit'],
+      ['staff.assign', 'people.give_role'],
+      ['staff.unassign', 'people.remove'],
+      ['staff.archive', 'people.remove'],
+      ['staff.link_account', 'people.phone'],
+      ['pin.reset', 'people.pin'],
+      ['pin.reveal', 'people.pin'],
+      ['device.revoke', 'devices.remove'],
     ] as const
-    for (const type of types) {
+    for (const [type, key] of types) {
       const definition = SERVICE_COMMANDS[type]
-      expect(definition.permission, type).toBe('settings.roles')
+      expect(definition.asks, type).toBe(key)
       expect(definition.origins, type).toEqual(['staff'])
       expect(definition.freshSignIn, type).toBe(true)
       expect(definition.handle, type).not.toBeNull()
@@ -272,14 +212,6 @@ describe('the service commands', () => {
     expect(add.safeParse({ type: 'staff.add', displayName: '', roleId: 'staff' }).success).toBe(
       false,
     )
-    const update = SERVICE_COMMANDS['role.update'].schema
-    expect(
-      update.safeParse({
-        type: 'role.update',
-        roleId: 'rl_0123456789ABCDEFGHIJKL',
-        permissions: ['x'],
-      }).success,
-    ).toBe(false)
   })
 
   it('builds pay_first.set (#216): one change, each shape on its own right, a fresh sign-in', () => {
@@ -291,12 +223,12 @@ describe('the service commands', () => {
     const AREA = 'ar_0123456789ABCDEFGHIJKL'
     const need = (change: Record<string, unknown>) => {
       const parsed = command.schema.parse({ type: 'pay_first.set', change })
-      return command.permissionOf?.(parsed)
+      return command.asksOf?.(parsed)
     }
-    expect(need({ itemMode: 'pay_first' })).toBe('settings.connect_payments')
-    expect(need({ applies: false })).toBe('settings.connect_payments')
-    expect(need({ group: AREA, value: null })).toBe('settings.payment_tables')
-    expect(need({ table: TABLE, value: true })).toBe('settings.payment_tables')
+    expect(need({ itemMode: 'pay_first' })).toEqual(['account.pay_first'])
+    expect(need({ applies: false })).toEqual(['account.pay_first'])
+    expect(need({ group: AREA, value: null })).toEqual(['tables.pay_first'])
+    expect(need({ table: TABLE, value: true })).toEqual(['tables.pay_first'])
     for (const change of [
       {},
       { itemMode: 'pay_first', applies: true },
@@ -314,17 +246,17 @@ describe('the service commands', () => {
     }
   })
 
-  it('builds the sitting commands (#73) on tables.open_close, and the payment-table mark', () => {
+  it('builds the sitting commands (#73), each with its permission, and the payment-table mark', () => {
     const types = [
-      'table.open',
-      'table.close',
-      'table.new_guests',
-      'tables.open_all',
-      'tables.close_all',
+      ['table.open', 'tonight.table_open'],
+      ['table.close', 'tonight.table_open'],
+      ['table.new_guests', 'tonight.new_guests'],
+      ['tables.open_all', 'tonight.table_all'],
+      ['tables.close_all', 'tonight.table_all'],
     ] as const
-    for (const type of types) {
+    for (const [type, key] of types) {
       const definition = SERVICE_COMMANDS[type]
-      expect(definition.permission, type).toBe('tables.open_close')
+      expect(definition.asks, type).toBe(key)
       expect(definition.origins, type).toEqual(['staff'])
       expect(definition.idempotency, type).toBe('by_nature')
       expect(definition.handle, type).not.toBeNull()
@@ -335,7 +267,7 @@ describe('the service commands', () => {
       renew.safeParse({ type: 'table.new_guests', tableId: TABLE, sittingId: TABLE }).success,
     ).toBe(false)
     const mark = SERVICE_COMMANDS['table.mark_payment']
-    expect(mark.permission).toBe('settings.payment_tables')
+    expect(mark.asks).toBe('tables.payment_table')
     expect(mark.freshSignIn).toBe(true)
     expect(
       mark.schema.safeParse({ type: 'table.mark_payment', tableId: TABLE, isPaymentTable: true })
@@ -356,19 +288,6 @@ describe('the service commands', () => {
     }
     expect(ServiceCommandSchema.parse(add)).toEqual(add)
     expect(ServiceCommandSchema.safeParse({ ...add, priceMinor: 1 }).success).toBe(false)
-  })
-})
-
-describe('a staff-only account (RR-O35)', () => {
-  it.each([
-    ['the Staff role', DEFAULT_ROLE_PERMISSIONS.staff, true],
-    ['part of it', ['tables.open_close', 'night.view'], true],
-    ['the Manager role', DEFAULT_ROLE_PERMISSIONS.manager, false],
-    ['the Owner role, or an owner or admin of the organisation', PERMISSIONS, false],
-    ['staff and one setting', [...DEFAULT_ROLE_PERMISSIONS.staff, 'settings.roles'], false],
-    ['no role here', [], false],
-  ] as const)('%s', (_label, held, staffOnly) => {
-    expect(holdsStaffRightsOnly(held)).toBe(staffOnly)
   })
 })
 

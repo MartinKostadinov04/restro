@@ -70,7 +70,7 @@ describe.skipIf(!hasDatabase)('the stock notice (as the restro_app role)', () =>
         subject_id: mojito,
         kind: OUT_OF_STOCK_ALERT,
         audience: 'venue',
-        permission: 'alerts.answer',
+        permission: 'calls.see',
         details: { itemId: mojito, name: 'Mojito', integrationId },
         done: false,
       },

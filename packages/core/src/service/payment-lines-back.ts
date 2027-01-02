@@ -82,7 +82,6 @@ export function paymentLinesBack() {
       onGuestTables: z.array(PaymentStepLineSchema),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {

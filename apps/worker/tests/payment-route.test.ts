@@ -51,12 +51,12 @@ import {
   upsertBarsyVenues,
 } from '@restro/core/apply'
 import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
   BUDGET_WAIT_MS,
   closedBreaker,
-  DEFAULT_ROLE_PERMISSIONS,
   forgetGuestCodes,
   GUEST_LIMITS,
   type GuestLimit,
@@ -216,7 +216,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
   let tableId: `tb_${string}`
   let code: string
   let accountRef: string
-  /** A manager at the venue (`money.follow_up`), who answers a close the POS did not confirm. */
+  /** A manager at the venue (`payments.todo_see`), who answers a close the POS did not confirm. */
   let managerId: string
   /** Called before every connector method, with its name and arguments (a test's waiter). */
   let beforeCall: (method: string, args: unknown[]) => void | Promise<void> = () => {}
@@ -831,7 +831,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         captured_minor: '2200',
       })
       expect(await steps(id)).toContain('capture:done')
-      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
+      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:payments.todo_see'])
       expect(
         await query<{ question: string | null }>(
           `select details->>'question' as question from restro.alerts where subject_id = $1`,
@@ -1017,7 +1017,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
             (bill) => bill.state !== 'open' && bill.payments.length > 0,
           ),
         ).toHaveLength(1)
-        expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
+        expect(await alertsOf(id)).toEqual(['payment_unconfirmed:payments.todo_see'])
       })
 
       it('a payment table emptied by a waiter stays Payment unconfirmed', async () => {
@@ -1074,7 +1074,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         fault({ on: 'closeBill', fault: { kind: 'landsThenHangs' } })
         const { row } = await drive(id, 40, { connectorFor })
         expect(row).toMatchObject({ state: 'unconfirmed', reason: 'close_unknown' })
-        expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
+        expect(await alertsOf(id)).toEqual(['payment_unconfirmed:payments.todo_see'])
       })
     })
 
@@ -1139,7 +1139,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     const { row } = await drive(id)
     expect(row).toMatchObject({ state: 'released', reason: 'check_failed', payment_table_id: null })
     expect(await steps(id)).not.toContain('payAndClose:attempting')
-    expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+    expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
     expect(rowsOn(POS_TABLE)).toEqual(['2001', '2001', '2002'])
     expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
       expect.objectContaining({ status: 'released' }),
@@ -1188,7 +1188,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(retries).toEqual([])
       expect(row).toMatchObject({ state: 'released', payment_table_id: null })
       expect(after()).toEqual(['read payment', 'undoIsolate', 'read payment'])
-      expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+      expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
     })
 
     it('a bill a waiter held at the first try: moved at the second, still with no reading more', async () => {
@@ -1206,7 +1206,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         'undoIsolate',
         'read payment',
       ])
-      expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+      expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
     })
 
     it('the items moved to another table before the move back: stranded, and the team is told', async () => {
@@ -1223,7 +1223,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(rowsOn('30002')).toEqual(['2001', '2002'])
       expect(row).toMatchObject({ state: 'stranded', payment_table_id: null })
       expect(await steps(id)).not.toContain('undoIsolate:attempting')
-      expect(await alertsOf(id)).toContain('payment_stranded:alerts.answer')
+      expect(await alertsOf(id)).toContain('payment_stranded:calls.see')
       expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
         expect.objectContaining({ status: 'released' }),
       ])
@@ -1241,7 +1241,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       const { row } = await drive(id)
       expect(await steps(id)).toContain('undoIsolate:unknown:late')
       expect(row).toMatchObject({ state: 'stranded' })
-      expect(await alertsOf(id)).toContain('payment_stranded:alerts.answer')
+      expect(await alertsOf(id)).toContain('payment_stranded:calls.see')
     })
 
     it('a move back with no answer that landed: seen on the guests’ table, and released', async () => {
@@ -1252,7 +1252,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(await steps(id)).toContain('undoIsolate:unknown:late')
       expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
       expect(rowsOn(POS_TABLE)).toEqual(['2001', '2001', '2002'])
-      expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+      expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
     })
 
     describe('only when every item of the payment is back (#1442)', () => {
@@ -1292,8 +1292,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           for (const [index, row] of bill.rows.entries())
             Object.assign(row, { id: `given-at-the-move-${index}` })
       }
-      const CHECK_ONLY = ['payment_check_failed:alerts.answer']
-      const TOLD = [...CHECK_ONLY, 'payment_stranded:alerts.answer']
+      const CHECK_ONLY = ['payment_check_failed:calls.see']
+      const TOLD = [...CHECK_ONLY, 'payment_stranded:calls.see']
       const ORDINARY = ['read payment', 'undoIsolate', 'read payment']
       /** The guests' tables read once, after the move back. */
       const ONE_LOOK = ['read payment', 'undoIsolate', 'read guests', 'read payment']
@@ -1554,7 +1554,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           expect(PAYMENT_TABLES.flatMap((table) => rowsOn(table))).toEqual(there)
           expect(await steps(id)).not.toContain('undoIsolate:attempting')
           expect(await stored(id)).toMatchObject({ state: 'stranded' })
-          expect(await alertsOf(id)).toContain('payment_stranded:alerts.answer')
+          expect(await alertsOf(id)).toContain('payment_stranded:calls.see')
         }
 
         it('a move with no answer, its bill taken away, a waiter’s with one like line there: it stays, stranded', async () => {
@@ -1669,7 +1669,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       /** Ended with the items on neither table: the hold let go, and the team told. */
       async function strandedAndTold(id: string) {
         expect(await stored(id)).toMatchObject({ state: 'stranded' })
-        expect(await alertsOf(id)).toContain('payment_stranded:alerts.answer')
+        expect(await alertsOf(id)).toContain('payment_stranded:calls.see')
         released(id)
       }
       /** Ended with nothing moved: the hold let go, and nobody asked about the items. */
@@ -1705,7 +1705,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         await drive(id)
         expect(calls('moveRows')).toBe(1)
         // The one alert is about the bill on the payment table.
-        await free(id, ['payment_check_failed:alerts.answer'])
+        await free(id, ['payment_check_failed:calls.see'])
       })
 
       it('no answer and never landed, the items still there: sent again and paid, no alert', async () => {
@@ -1836,7 +1836,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     const { row } = await drive(id)
     expect(row).toMatchObject({ state: 'released', reason: 'check_failed', settled: true })
     expect(await steps(id)).not.toContain('payAndClose:attempting')
-    expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+    expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
     expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
     expect(paymentTablesEmpty()).toBe(true)
   })
@@ -1850,8 +1850,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     expect(row).toMatchObject({ state: 'stranded', reason: 'stranded' })
     expect(calls('moveRows')).toBeGreaterThan(2)
     expect(await alertsOf(id)).toEqual([
-      'payment_check_failed:alerts.answer',
-      'payment_stranded:alerts.answer',
+      'payment_check_failed:calls.see',
+      'payment_stranded:calls.see',
     ])
     // The payment table keeps the lines, and stays the payment's until staff clear it.
     expect(row?.payment_table_id).not.toBeNull()
@@ -1892,7 +1892,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     expect((await steps(id)).some((step) => step.startsWith('payAndClose'))).toBe(false)
     expect(calls('closeBill')).toBe(0)
     // Its own reason: the card was refused, the bill did not change; nobody is asked to refund.
-    expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+    expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
     expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
     expect(paymentTablesEmpty()).toBe(true)
   })
@@ -1959,7 +1959,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     }
     /** The route's end when a capture before the close takes nothing (D202). */
     async function nothingCharged(id: string) {
-      expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+      expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
       expect(calls('closeBill')).toBe(0)
       expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
       expect(paymentTablesEmpty()).toBe(true)
@@ -2130,7 +2130,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(engine.movedMinor(own())).toBe(movedBefore)
       expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
       const ofAccess = reason === 'access_refused'
-      expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+      expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
       const [raised] = await query<{ reason: string | null }>(
         `select details->>'reason' as reason from restro.alerts where subject_id = $1`,
         [id],
@@ -2938,7 +2938,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(row).toMatchObject({ state: 'released', reason: 'no_receipt', payment_table_id: null })
       expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
       expect(calls('moveRows')).toBe(moves + 1)
-      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
+      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:payments.todo_see'])
     })
 
     it('the close, landing after the read-back window, then "No receipt": the hold stays (in flight before D202)', async () => {
@@ -2951,8 +2951,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(row).toMatchObject({ state: 'unconfirmed', reason: 'lines_not_back' })
       expect(row?.payment_table_id).not.toBeNull()
       expect(await alertsOf(id)).toEqual([
-        'payment_lines_not_back:money.follow_up',
-        'payment_unconfirmed:money.follow_up',
+        'payment_lines_not_back:payments.todo_see',
+        'payment_unconfirmed:payments.todo_see',
       ])
       expect(await steps(id)).not.toContain('release:attempting')
       expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
@@ -3003,8 +3003,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect.objectContaining({ status: 'held' }),
       ])
       expect(await alertsOf(id)).toEqual([
-        'payment_lines_not_back:money.follow_up',
-        'payment_unconfirmed:money.follow_up',
+        'payment_lines_not_back:payments.todo_see',
+        'payment_unconfirmed:payments.todo_see',
       ])
       // A late "No receipt" to the first question (a second manager, a retry, an old push) is not
       // the second answer: nothing changes, the hold stays.
@@ -3082,7 +3082,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
         expect.objectContaining({ status: 'captured', capturedMinor: 2_200 }),
       ])
-      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
+      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:payments.todo_see'])
 
       expect((await answer(id, 'receipt_printed')).status).toBe('accepted')
       const after = await drive(id)
@@ -3162,7 +3162,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       await checkPayment(env(), target(id), deps())
       // D202: the money is the venue's; only a manager's answer or refund ends it.
       expect(await stored(id)).toMatchObject({ state: 'unconfirmed', reason: 'close_unknown' })
-      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
+      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:payments.todo_see'])
       expect(await answer(id, 'no_receipt')).toMatchObject({ status: 'refused' })
     })
   })
@@ -3377,7 +3377,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         state: 'released',
       })
       expect(row).toMatchObject({ reason: 'check_failed', payment_table_id: null })
-      expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+      expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
       expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
         expect.objectContaining({ status: 'released' }),
       ])
@@ -3558,7 +3558,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       const second = await payStart(shown.findIndex((line) => line.amountMinor === 2_200))
       expect(second).toMatchObject({ ok: true, result: { code: 'being_paid' } })
       // The first guest's screen and the manager's question are as they were.
-      expect(await alertsOf(first)).toEqual(['payment_unconfirmed:money.follow_up'])
+      expect(await alertsOf(first)).toEqual(['payment_unconfirmed:payments.todo_see'])
       // The manager checks the till and answers "Receipt printed": the first card, and only it.
       expect(await answer(first, 'receipt_printed')).toMatchObject({ status: 'accepted' })
       expect((await drive(first)).row).toMatchObject({ state: 'captured', captured_minor: '2200' })
@@ -3689,7 +3689,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     for (let run = 0; run < 40 && (await stored(id))?.state !== 'cancelling'; run += 1) await once()
     expect(await stored(id)).toMatchObject({ state: 'cancelling', reason: 'check_failed' })
     expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
-    expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+    expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
     // Half an hour on: the hold read again, never released or captured, and Restro's team told.
     await withOwnerClient(db.ownerUrl, async (client) => {
       await client.query('begin')
@@ -3706,7 +3706,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       await recoverPayments({ pool, log, now: () => clock, queue }, deps(overrides))
     }
     expect(await stored(id)).toMatchObject({ state: 'cancelling', reason: 'check_failed' })
-    expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer', 'payment_stuck:null'])
+    expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see', 'payment_stuck:null'])
     expect(calls('closeBill')).toBe(0)
     expect((await steps(id)).filter((step) => /^(release|capture):/.test(step))).toEqual([])
     expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
@@ -3918,7 +3918,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
       expect.objectContaining({ status: 'released' }),
     ])
-    expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+    expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
   })
 
   /** Once the move landed, a waiter's bill of its own beside it (a POS with several per table). */
@@ -3954,7 +3954,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
     expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
     expect(PAYMENT_TABLES.flatMap((table) => rowsOn(table))).toEqual(['2003'])
-    expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+    expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
   })
 
   // A waiter's item on the payment's own bill, and beside it a waiter's bill like the payment's: the
@@ -4134,7 +4134,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(await ended(id)).toMatchObject({ back: true })
       expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
       expect(paymentTablesEmpty()).toBe(true)
-      expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+      expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
     })
 
     it('items left on the payment table: refused `being_paid` until they are proven back, then paid', async () => {
@@ -4145,7 +4145,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       await drive(id)
       expect(await stored(id)).toMatchObject({ state: 'not_charged' })
       expect(await ended(id)).toMatchObject({ back: false })
-      expect(await alertsOf(id)).toContain('payment_stranded:alerts.answer')
+      expect(await alertsOf(id)).toContain('payment_stranded:calls.see')
       await movedBackByHand()
       await reconnected()
       const moved = (await lines()).length - 1
@@ -4714,7 +4714,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         settled: true,
       })
       expect(await ended(id)).toMatchObject({ back: false })
-      expect(await alertsOf(id)).toContain('payment_stranded:alerts.answer')
+      expect(await alertsOf(id)).toContain('payment_stranded:calls.see')
       expect(await claims(id)).toEqual([true])
 
       await movedBackByHand()
@@ -4832,7 +4832,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(await ended(id)).toMatchObject({ back: false, form: false, kept: true })
       expect(await alertsOf(id)).toEqual([
         'payment_outcome_unknown:null',
-        'payment_stranded:alerts.answer',
+        'payment_stranded:calls.see',
       ])
       expect(calls('closeBill')).toBe(0)
       await movedBackByHand()
@@ -4989,7 +4989,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect((await states(id)).filter((state) => state === 'outcome_unknown')).toHaveLength(1)
       expect(await alertsOf(id)).toEqual([
         'payment_outcome_unknown:null',
-        'payment_stranded:alerts.answer',
+        'payment_stranded:calls.see',
       ])
     })
 
@@ -5084,7 +5084,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(await stop(id)).toMatchObject(stopped)
       })
       await drive(id)
-      await letGo(id, ['payment_check_failed:alerts.answer'])
+      await letGo(id, ['payment_check_failed:calls.see'])
     })
 
     it('between the last check and the capture: the attempt is refused, and it ends the same', async () => {
@@ -5099,7 +5099,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       const { retries } = await drive(id, 40, overrides)
       expect(await records(id)).toBe(1)
       expect(captured).toEqual([])
-      await letGo(id, ['payment_check_failed:alerts.answer'])
+      await letGo(id, ['payment_check_failed:calls.see'])
       // Told apart from a step that was not recorded: never tried again and again.
       expect(retries).toEqual([])
     })
@@ -5252,7 +5252,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(paymentTablesEmpty()).toBe(true)
         expect(calls('closeBill')).toBe(0)
         // The table's own alert, whatever the proof then finds out about the venue's account.
-        expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+        expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
         expect(await alertReasons(id)).toEqual(['access_refused'])
         // The alert names the provider, and the Log's line keeps what the alert was about.
         const [raised] = await query<{ provider: string; reason: string }>(
@@ -5428,7 +5428,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         await drive(id)
         expect(await stored(id)).toMatchObject({ state: 'released', reason: 'capture_refused' })
         expect(await records(id)).toBe(0)
-        expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+        expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
         expect(await alertReasons(id)).toEqual([null])
       })
     })
@@ -5495,7 +5495,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           await backAndRunAgain(id, back, overrides)
           expect(captured).toEqual([])
           expect(await records(id)).toBe(1)
-          await letGo(id, ['payment_check_failed:alerts.answer'])
+          await letGo(id, ['payment_check_failed:calls.see'])
           expect(await causesOf(id)).toEqual([`payment.state > ${cause}`])
         },
       )
@@ -5509,7 +5509,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           const { retries } = await drive(id, 40, overrides)
           expect(captured).toEqual([])
           expect(retries).toEqual([])
-          await letGo(id, ['payment_check_failed:alerts.answer'])
+          await letGo(id, ['payment_check_failed:calls.see'])
         },
       )
 
@@ -5519,7 +5519,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         await pausePaying()
         await recoverAfterDowntime(id)
         await drive(id)
-        await letGo(id, ['payment_check_failed:alerts.answer'])
+        await letGo(id, ['payment_check_failed:calls.see'])
       })
 
       it('its capture unanswered: nothing is recorded, and the guest is charged once', async () => {
@@ -5596,7 +5596,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(captured).toEqual([])
         expect(await records(id)).toBe(1)
         expect(retries).toEqual([])
-        await letGo(id, ['payment_check_failed:alerts.answer'])
+        await letGo(id, ['payment_check_failed:calls.see'])
       })
 
       it.each(['the attempt first', 'the pause first'])(
@@ -5832,7 +5832,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
             captured_minor: null,
             settled: true,
           })
-          expect(await alertsOf(id)).toContain('payment_capture_failed:money.follow_up')
+          expect(await alertsOf(id)).toContain('payment_capture_failed:payments.todo_see')
           expect(engine.paymentsOf(own(), id as never)).toEqual([
             expect.objectContaining({ status: 'held' }),
           ])
@@ -5903,7 +5903,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           expect(retries).toEqual([])
           const added = (await alertsOf(id)).filter((alert) => !told.includes(alert))
           expect(added).toContain('payment_outcome_unknown:null')
-          expect(added).toContain('payment_capture_failed:money.follow_up')
+          expect(added).toContain('payment_capture_failed:payments.todo_see')
           const [owners] = await query<{ outcome: string | null }>(
             `select details->>'outcome' as outcome from restro.alerts
               where subject_id = $1 and kind = 'payment_capture_failed'`,
@@ -6846,7 +6846,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         const expired = row?.state === 'released' && row.reason === 'expired'
         if (expired && closeAttempt >= 0) {
           expect(played.dropped.has(id)).toBe(true)
-          expect(await alertsOf(id)).toContain('payment_hold_expired:money.follow_up')
+          expect(await alertsOf(id)).toContain('payment_hold_expired:payments.todo_see')
         }
         // 1. The money is taken before any close (D202): a close is sent only after a capture that
         // took it (done, or read back as landed).
@@ -6882,10 +6882,10 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           expect(provider?.capturedMinor ?? 0).toBe(0)
         }
         if (row?.state === 'stranded') {
-          expect(await alertsOf(id)).toContain('payment_stranded:alerts.answer')
+          expect(await alertsOf(id)).toContain('payment_stranded:calls.see')
         }
         if (row?.state === 'capture_failed')
-          expect(await alertsOf(id)).toContain('payment_capture_failed:money.follow_up')
+          expect(await alertsOf(id)).toContain('payment_capture_failed:payments.todo_see')
         // 6. A refund the venue made is recorded from its notice.
         expect(Number(row?.refunded_minor ?? 0)).toBe(provider?.refundedMinor ?? 0)
       }

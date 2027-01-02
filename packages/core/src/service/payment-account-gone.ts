@@ -10,7 +10,8 @@
 //
 // A bill closed on the till before its money was taken (D127's earlier order, "Receipt printed"
 // included) owes that money, so it is never `not_charged`: it ends here only where an ask never got a
-// plain refusal, and a holder of `money.follow_up` is told. Otherwise its own capture ends it.
+// plain refusal, and a holder of the money alerts’ permission is told. Otherwise its own capture ends
+// it.
 
 import { paymentSteps } from '@restro/db'
 import { eq } from 'drizzle-orm'
@@ -173,7 +174,7 @@ async function endClosedBill(stx: ServiceTx, locked: Locked, facts: Known): Prom
     ...(facts.taken ? { capturedMinor: taken } : {}),
   })
   if (!locked.alerts.has(PAYMENT_OUTCOME_UNKNOWN_KIND)) await raiseOutcomeUnknown(stx, payment)
-  await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, 'money.follow_up', {
+  await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, {
     outcome: 'unknown',
     providerKind: payment.providerKind,
   })
@@ -184,11 +185,11 @@ async function endClosedBill(stx: ServiceTx, locked: Locked, facts: Known): Prom
  * card may have been charged, so one raised before, which says only to move them back, is replaced.
  */
 async function raiseLeft(stx: ServiceTx, locked: Locked, unknown: boolean): Promise<void> {
-  if (!unknown) return raise(stx, locked, PAYMENT_STRANDED_KIND, 'alerts.answer')
+  if (!unknown) return raise(stx, locked, PAYMENT_STRANDED_KIND)
   const earlier = locked.alerts.get(PAYMENT_STRANDED_KIND)
   if (earlier !== undefined && earlier.doneAt === null) await closePaymentAlert(stx, earlier.id)
   const others = new Map([...locked.alerts].filter(([kind]) => kind !== PAYMENT_STRANDED_KIND))
-  await raise(stx, { ...locked, alerts: others }, PAYMENT_STRANDED_KIND, 'alerts.answer', {
+  await raise(stx, { ...locked, alerts: others }, PAYMENT_STRANDED_KIND, {
     outcome: 'unknown',
   })
 }
@@ -226,7 +227,6 @@ export function paymentAccountGone() {
       paymentId: idSchema('py'),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -283,7 +283,7 @@ export function paymentAccountGone() {
         } else {
           await endShareBeforeClose(stx, locked, 'check_failed', { why: ACCESS_REMOVED_REASON })
         }
-        await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer', {
+        await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, {
           reason: ACCESS_REMOVED_REASON,
         })
         return at(payment, 'isolated', true)

@@ -5,7 +5,7 @@
 //
 // Read-only, on `withTenant`, as `settings-read.ts` is: every write is a command through
 // `applyService` (`plan.save`, `spot.save`, `spot.remove`, `spot_kind.save`, `spot_kind.remove`).
-// The page decides whether the person may change anything (`settings.reservations`); this read
+// The page decides whether the person may change anything (`booking_settings.plan`); this read
 // only hands out what the settings screen already shows, plus each spot's numbers.
 //
 // The geometry is checked here, not trusted, exactly as the night's plan does (`plan-read.ts`):

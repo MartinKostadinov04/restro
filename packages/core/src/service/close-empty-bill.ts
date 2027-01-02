@@ -21,7 +21,7 @@ import { alerts, billReadings, paymentLines, paymentSteps, payments } from '@res
 import { and, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { idSchema, newId, type PaymentId } from '../ids'
-import { BILL_TO_CLOSE_KIND } from './alert-rules'
+import { alertPermission, BILL_TO_CLOSE_KIND } from './alert-rules'
 import { parseStoredBills, type StoredBill } from './bill'
 import { isFinalPaymentState } from './capture-state'
 import { defineCommand, type ServiceTx } from './definition'
@@ -386,7 +386,7 @@ export async function askStaffToClose(
     kind: BILL_TO_CLOSE_KIND,
     audience: 'venue',
     subjectId: bill.id,
-    permission: 'alerts.answer',
+    permission: alertPermission(BILL_TO_CLOSE_KIND, 'venue'),
     details: { tableId: bill.tableId, ...(bill.stopped ? { stopped: true } : {}) },
     ...stx.provenance,
     updatedAt: sql`now()`,
@@ -416,7 +416,6 @@ export function paymentBillLeft() {
       billId: idSchema('rd'),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       // Not locked: a payment comes after an alert in the lock order, and a final one changes only by
@@ -470,7 +469,6 @@ export function billCloseEnded() {
         .nullable(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const freed = await releaseLease(stx, {

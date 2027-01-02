@@ -14,13 +14,13 @@
 // The recovery's commands (#112): an expired hold settles `released`, reason `expired`, closing
 // both questions; a stuck payment tells Restro's team once; the provider's breaker pauses paying in
 // the app and lifts it, with its alert, and never touches ordering.
-import { createHash, randomUUID } from 'node:crypto'
 
+import { createHash, randomUUID } from 'node:crypto'
 import fc from 'fast-check'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
+import { DEFAULT_ROLE_PERMISSIONS } from '../testing/old-permissions/list'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { SERVICE_TIMINGS } from '../timings'
 import { PAYING_PAUSED_KIND, PAYMENT_STUCK_KIND, PAYMENT_STUCK_MS } from './alert-rules'
@@ -32,7 +32,6 @@ import {
   PAYMENT_WRITE_PAUSE_MS,
   paymentTurnSeconds,
 } from './pay-route'
-import { DEFAULT_ROLE_PERMISSIONS } from './permissions'
 import { BUDGET_WAIT_MS, LEASE_MARGIN_MS } from './send-timings'
 
 describe("the real table's write turn", () => {
@@ -568,7 +567,7 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
       `select kind, permission from restro.alerts where subject_id = $1 and done_at is null`,
       [id],
     )
-    expect(raised.rows).toEqual([{ kind: 'payment_stranded', permission: 'alerts.answer' }])
+    expect(raised.rows).toEqual([{ kind: 'payment_stranded', permission: 'calls.see' }])
     const log = await world.owner.query<{ from_state: string; to_state: string }>(
       `select from_state, to_state, details->>'answering' as answering from restro.log_entries
         where kind = 'payment.answered' and payment_id = $1`,
@@ -1101,7 +1100,7 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
         [id],
       )
     ).rows
-    expect(told).toEqual([{ permission: 'money.follow_up', audience: 'venue' }])
+    expect(told).toEqual([{ permission: 'payments.todo_see', audience: 'venue' }])
     const log = await world.owner.query<{ to_state: string; reason: string; closed: string }>(
       `select to_state, reason, details->>'questionClosed' as closed from restro.log_entries
         where kind = 'payment.state' and payment_id = $1`,

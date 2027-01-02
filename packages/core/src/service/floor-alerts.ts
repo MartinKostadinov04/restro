@@ -11,7 +11,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { newId } from '../ids'
-import { FLOOR_TABLES_GONE_KIND, FLOOR_TABLES_NEW_KIND } from './alert-rules'
+import { alertPermission, FLOOR_TABLES_GONE_KIND, FLOOR_TABLES_NEW_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { accepted, type ServiceResult } from './results'
 
@@ -51,7 +51,7 @@ async function raise(
     kind,
     audience: 'venue',
     subjectId: stx.venueId,
-    permission: 'settings.payment_tables',
+    permission: alertPermission(kind, 'venue'),
     details: { count: command.count, integrationId: command.integrationId },
     ...stx.provenance,
     updatedAt: sql`now()`,
@@ -69,7 +69,6 @@ export const floorTablesNew = () =>
   defineCommand({
     schema: schemaOf('floor.tables_new'),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: (stx, command) => raise(stx, FLOOR_TABLES_NEW_KIND, command),
   })
@@ -79,7 +78,6 @@ export const floorTablesGone = () =>
   defineCommand({
     schema: schemaOf('floor.tables_gone'),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: (stx, command) => raise(stx, FLOOR_TABLES_GONE_KIND, command),
   })

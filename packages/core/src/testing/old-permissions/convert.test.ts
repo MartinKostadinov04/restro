@@ -1,12 +1,11 @@
-// The way from today's permissions to the new list and back (the permissions plan, §7): what a role
-// holds today turns into fine permissions, and a check that has not moved yet asks its old question
-// of them. Neither direction may give anybody something they didn't have.
+// The way from the old permissions to the new list and back (the permissions plan, §7): neither
+// direction may give anybody something they did not have.
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
-import { PERMISSION_LIST, shippedRole, TABLET_PERMISSIONS } from '../../access'
-import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type Permission } from '../permissions'
+import { shippedRole, TABLET_PERMISSIONS } from '../../access'
 import { newPermissionsOfRole, oldPermissionsOfRole, oldPermissionsOfTablet } from './convert'
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type Permission, TODAY } from './list'
 
 /** The two that do not come back as they went (plan §7), and what they come back as. */
 const NOT_THE_SAME: Partial<Record<Permission, readonly Permission[]>> = {
@@ -58,9 +57,7 @@ describe('today’s permissions as the new list, and back', () => {
   it('gives nothing for nothing, and never the owner’s or Restro’s own', () => {
     expect(newPermissionsOfRole([])).toEqual([])
     for (const key of newPermissionsOfRole(PERMISSIONS)) {
-      expect(['owner_or_admin', 'owner_only', 'nobody', 'restro']).not.toContain(
-        PERMISSION_LIST[key].today,
-      )
+      expect(['owner_or_admin', 'owner_only', 'nobody', 'restro']).not.toContain(TODAY[key])
     }
   })
 

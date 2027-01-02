@@ -7,6 +7,7 @@ import { openTeamRows } from '../testing/team-world'
 import type { ServiceCommand } from './commands'
 import { readLog, readSeenPins } from './index'
 import { withCommands } from './team-testing'
+import { saveTicks } from './testing/old-ticks'
 
 const openTeamWorld = async (name: string) => withCommands(await openTeamRows(name))
 type TeamWorld = Awaited<ReturnType<typeof openTeamWorld>>
@@ -168,7 +169,7 @@ describe.skipIf(!hasDatabase)('who has been shown a PIN (as the restro_app role)
     expect(await here()).toEqual([])
     const before = [await pinOf(one), await pinOf(two)]
     await world.accepted(
-      { type: 'role.update', roleId: role, permissions: ['sold_out', 'tables.open_close'] },
+      await saveTicks(world.owner, world.tenantId, role, ['sold_out', 'tables.open_close']),
       owner.as,
     )
     expect([await pinOf(one), await pinOf(two)]).toEqual(before)

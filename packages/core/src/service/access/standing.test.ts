@@ -3,10 +3,9 @@
 // `resolveGrants`, which answers the unmoved checks, for every kind of person and way in, and it
 // says why not.
 // Skipped without a database.
+
 import { randomUUID } from 'node:crypto'
-
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
 import {
   PERMISSION_KEYS,
   PERMISSION_LIST,
@@ -17,12 +16,11 @@ import {
 } from '../../access'
 import { hasDatabase, testSlug } from '../../apply/test-database'
 import { newId } from '../../ids'
+import { newPermissionsOfRole } from '../../testing/old-permissions/convert'
+import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '../../testing/old-permissions/list'
 import { prepareVenue } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import type { ServiceActor } from '../context'
-import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '../permissions'
-import { readVenueAccess } from '../staff-read'
-import { newPermissionsOfRole } from './convert'
 import { readStanding, type Standing } from './standing'
 
 const shippedFor = (key: PermissionKey): readonly ShippedRole[] => PERMISSION_LIST[key].roles
@@ -76,16 +74,10 @@ describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', (
     ['manager', DEFAULT_ROLE_PERMISSIONS.manager],
     ['a DJ', ['songs.queue', 'ordering.pause']],
     ['one with a single right', ['reservations.manage']],
-  ] as const)('gives %s what their role holds today, and at no other venue', async (_, today) => {
+  ] as const)('gives %s what their role holds, and at no other venue', async (_, today) => {
     const userId = await world.addUser('member')
     await world.addStaff(today, userId)
     const actor = user(userId)
-    const now = await readVenueAccess(world.app, {
-      tenantId: world.tenantId,
-      venueId: world.venueId,
-      actor,
-    })
-    expect(now.ok && now.permissions.toSorted()).toEqual(today.toSorted())
     const person = await standing(actor)
     expect(held(person)).toEqual(roleKeys(today))
     expect(person.access.holds('tonight.see', { venueId: other.venueId })).toBe(false)

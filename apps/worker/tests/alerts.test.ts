@@ -20,8 +20,9 @@ import {
   createTable,
 } from '@restro/core/apply'
 import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { newPermissionsOfRole } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
-import { applyService, newPermissionsOfRole, type ServiceContext } from '@restro/core/service'
+import { applyService, type ServiceContext } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 

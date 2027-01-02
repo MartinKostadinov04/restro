@@ -3,17 +3,15 @@
 // held every permission at venue 1, settings included, with no PIN. A session that is a live device
 // at any venue is on a device: its own venue asks a PIN or answers quickly with Staff's rights, and
 // any other venue refuses, as a PIN there does, so no PIN path opens.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import { resolveGrants } from './grants'
-import { DEFAULT_ROLE_PERMISSIONS, isSettingsPermission, PERMISSIONS } from './permissions'
 
 describe.skipIf(!hasDatabase)('a tablet at another venue of the organisation (RR-84)', () => {
   let world: ServiceWorld
@@ -80,9 +78,7 @@ describe.skipIf(!hasDatabase)('a tablet at another venue of the organisation (RR
     const quick = await grants(world.venueId, onTablet(), true)
     if (!quick.ok) throw new Error(quick.code)
     expect(quick.device).toBe(true)
-    expect([...quick.permissions].sort()).toEqual(
-      DEFAULT_ROLE_PERMISSIONS.staff.filter((p) => !isSettingsPermission(p)).sort(),
-    )
+    expect(quick.reads).toBe(true)
   })
 
   it('a PIN is good only at its own venue', async () => {
@@ -97,7 +93,7 @@ describe.skipIf(!hasDatabase)('a tablet at another venue of the organisation (RR
     for (const venueId of [world.venueId, otherVenue]) {
       const held = await grants(venueId, personal)
       if (!held.ok) throw new Error(held.code)
-      expect(held.permissions.size).toBe(PERMISSIONS.length)
+      expect(held.reads).toBe(true)
       expect(held.device).toBeUndefined()
     }
   })
@@ -109,7 +105,7 @@ describe.skipIf(!hasDatabase)('a tablet at another venue of the organisation (RR
     for (const venueId of [world.venueId, otherVenue]) {
       const held = await grants(venueId, onTablet())
       if (!held.ok) throw new Error(held.code)
-      expect(held.permissions.size).toBe(PERMISSIONS.length)
+      expect(held.reads).toBe(true)
     }
   })
 })

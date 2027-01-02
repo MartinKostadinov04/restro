@@ -518,13 +518,12 @@ export async function endPhone(
 
 const byStaff = {
   origins: ['staff'],
-  permission: 'settings.roles',
   asks: 'people.phone',
   freshSignIn: true,
   organizationLock: 'share',
   idempotency: 'by_nature',
 } as const
-const byThePhone = { origins: ['guest'], permission: null, idempotency: 'by_nature' } as const
+const byThePhone = { origins: ['guest'], idempotency: 'by_nature' } as const
 
 /** The commands of people's own phones, for the registry. */
 export const OWN_PHONE_COMMANDS = {

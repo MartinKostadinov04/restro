@@ -3,9 +3,9 @@
 // their role holds) and hands the screens plain data. Nothing here writes; the writes are the
 // server actions in server/tonight/actions.ts, which the service write path checks again.
 //
-// The views (#85, #86): Actions and tables (screen 1), Sent orders (2), the Log (3, for
-// `records.log`) and End of night (4, for `records.night`). A view the role may not
-// open is not listed and its link opens the first view.
+// The views (#85, #86): Actions and tables (screen 1, for `tonight.see`), Sent orders (2), the Log
+// (3, for `records.log`) and End of night (4, for `records.night`). A view the role may not open is
+// not listed, nothing of it is read, and its link opens the first view.
 import type { Venue } from '@restro/db'
 import { getLocale, getTranslations } from 'next-intl/server'
 
@@ -90,12 +90,13 @@ export async function TonightTab({
   const { keys } = access.access
   const views = TONIGHT_VIEW_NAMES.filter(
     (name) =>
-      name === 'actions' ||
+      (name === 'actions' && keys.includes('tonight.see')) ||
       (name === 'sent' && keys.includes('tonight.orders_see')) ||
       (name === 'log' && keys.includes('records.log')) ||
       (name === 'night' && keys.includes('records.night')),
   )
-  const open: TonightViewName = isTonightView(view) && views.includes(view) ? view : 'actions'
+  const open: TonightViewName | undefined =
+    isTonightView(view) && views.includes(view) ? view : views[0]
 
   // The mark of what the views below read, made before they read it (#1203): a change that lands
   // between the two costs one more refresh and is never missed.
@@ -144,7 +145,7 @@ export async function TonightTab({
     ) : (
       <FailedBlock text={t('lg_fail')} />
     )
-  } else {
+  } else if (open === 'night') {
     const result = await loadNight(scope, day === undefined ? {} : { day })
     content = result.ok ? (
       <NightPage
@@ -159,5 +160,5 @@ export async function TonightTab({
     )
   }
 
-  return <TonightTabs views={views} contents={{ [open]: content }} />
+  return <TonightTabs views={views} contents={open === undefined ? {} : { [open]: content }} />
 }

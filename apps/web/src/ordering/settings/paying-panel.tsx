@@ -5,7 +5,7 @@
 // payments can start (each item with its fix), the smallest card payment and tips, pay first (#216)
 // and the venue's legal details for the pay screen (#198). Every control saves at once with Undo, except Disconnect
 // (a dialog: Undo cannot bring the connection back) and the details card (a form with Save). A role
-// without `settings.connect_payments` sees the same, read-only.
+// without the `account` permissions sees the same, read-only.
 import {
   type AnyOwnerTick,
   decimalToMinor,

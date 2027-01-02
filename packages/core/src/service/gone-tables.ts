@@ -175,7 +175,6 @@ export function removeGoneTables() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('tables.remove_gone'), tableIds }),
     origins: ['staff'],
-    permission: 'settings.payment_tables',
     asks: 'tables.pos_tables',
     proves: { key: 'tables.pos_tables' },
     freshSignIn: true,
@@ -190,7 +189,6 @@ export function archiveGoneTables() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('floor.archive_gone'), tableIds }),
     origins: ['worker'],
-    permission: null,
     proves: { key: 'tables.pos_tables', reason: 'floor' },
     venueLock: 'update',
     idempotency: 'by_state',
@@ -209,7 +207,6 @@ export function linkPosTable() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('table.link'), tableId, toTableId: tableId }),
     origins: ['staff'],
-    permission: 'settings.payment_tables',
     asks: 'tables.pos_tables',
     proves: { key: 'tables.pos_tables' },
     freshSignIn: true,

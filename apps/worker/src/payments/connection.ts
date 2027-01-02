@@ -3,7 +3,7 @@
 // what the provider answers is recorded through core/service as the worker:
 //
 // - `startAccountConnection`: the owner pressed "Connect" (or refresh, or "Reconnect"). The service
-//   path checks `settings.connect_payments` and the 15-minute sign-in, makes the row `connecting`,
+//   path checks `account.connect` and the 15-minute sign-in, makes the row `connecting`,
 //   and only then is the provider asked for the hosted onboarding link. Only that address leaves
 //   the worker; the provider's account and keys never do (rule 3).
 // - `readAccount`: reads the provider's account back and records it (`payment_account.observed`).

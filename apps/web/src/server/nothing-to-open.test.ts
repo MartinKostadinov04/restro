@@ -2,8 +2,7 @@
 // what the venue's addresses, its one small page, `/venues` and `/` answer them. The rule itself,
 // every screen × every visitor, is `venue-page-guard.test.ts`.
 import { songsOffPath, VENUE_SCREENS, venuePath } from '@restro/core'
-import { roleRows } from '@restro/core/role-rows-testing'
-import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '@restro/core/service'
+import { DEFAULT_ROLE_PERMISSIONS, type Permission, roleRows } from '@restro/core/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import type { ReactNode } from 'react'

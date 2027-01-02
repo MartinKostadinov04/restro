@@ -149,10 +149,9 @@ describe.skipIf(!hasDatabase)('one fine permission at a time, on Tonight', () =>
 
   it('names what it asks on every command a person sends', () => {
     const silent = Object.entries(SERVICE_COMMANDS)
-      .filter(([, command]) => command.permission !== null)
+      .filter(([, command]) => (command.origins as readonly string[]).includes('staff'))
       .filter(([, command]) => !('asks' in command) && !('asksOf' in command))
       .map(([type]) => type)
-    // The answer to a guest's report of a song asks none of these yet (#1281).
-    expect(silent).toEqual(['songs.reply_report'])
+    expect(silent).toEqual([])
   })
 })

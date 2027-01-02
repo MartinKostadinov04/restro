@@ -1,46 +1,35 @@
-// The permission check (D122 §7; design §5; spec #64, 12): what the actor may do at one venue,
-// read in the command's own transaction, on the server only. The interface only hides what this
-// would refuse anyway. It answers in the permissions the unmoved checks ask (`permissions.ts`),
-// worked out from the new roles (D212); a check moved to the new list asks `access/standing.ts`,
-// from the same facts.
-// - Everybody holds what their roles hold: those for the whole organisation at every venue, the
-//   others at their own. The Owner role holds everything, so nobody can lock the organisation out.
-// - On a shared device every staff write needs the person's own PIN, and that person's role at the
-//   venue decides, never the signed-in account's. A PIN never unlocks a settings permission and
-//   never carries the Owner or Admin role. The one exception is a quick answer
-//   (`quickOnSharedDevice`) and the Tonight read: there the tablet's own role decides.
+// Who may act at one venue at all (D122 §7; spec #64, 12), read in the command's own transaction, on
+// the server only; what they may do there is `access/standing.ts`'s, from the same facts.
+// - On a shared device every staff write needs the person's own PIN, and that person's roles at the
+//   venue decide, never the signed-in account's. A PIN never carries the Owner or Admin role. The
+//   one exception is a quick answer (`quickOnSharedDevice`) and the Tonight read: there the
+//   tablet's own role decides.
 // - A membership that has ended gives nothing (`endedAccounts`, D141, #1252): the account of a
 //   person who left is `actor_unknown` at every venue, as one that was never a member.
-// - Restro's team holds every permission at any venue while its grant is active (D211), and never
-//   through a shared device: whosever account a tablet was paired with, it is a device.
-// The roles, staff and PINs themselves are written by `staff.ts` (#72); this is only the check.
+// - Restro's team may act at any venue while its grant is active (D211), and never through a shared
+//   device: whosever account a tablet was paired with, it is a device.
 
 import { authMember, operators, sharedDevices, staffMembers } from '@restro/db'
 import { and, eq, exists, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
-import { oldPermissionsOfRoles, oldPermissionsOfTablet } from './access/convert'
+import { PERMISSION_LIST, type PermissionKey, signInReaches } from '../access'
 import { type ActorFacts, factsOf, type HeldRole, LEFT_ROLE, type ReadOnly } from './access/facts'
 import type { ServiceActor } from './context'
-import { isSettingsPermission, OPERATOR_PERMISSIONS, type Permission } from './permissions'
 
 export { LEFT_ROLE, type ReadOnly } from './access/facts'
 
-/** What the actor holds at the venue, or why the actor can't act there at all. */
+/** Whether the actor may act at the venue at all, or why not. What they hold is `standing.ts`'s. */
 export type Grants =
   | {
       readonly ok: true
-      readonly permissions: ReadonlySet<Permission>
-      /**
-       * Whether they may read the night at all: they hold something there, though it be only the
-       * permissions to see a screen, which none of the unmoved checks' own permissions stands for.
-       */
+      /** Whether they may read the night at all: they hold something there. */
       readonly reads: boolean
-      /** True when a shared device's own account holds them, without a person's PIN. */
+      /** True when a shared device's own account acts, without a person's PIN. */
       readonly device?: true
     }
   | { readonly ok: false; readonly code: 'pin_required' | 'actor_unknown' }
 
-const NONE: Grants = { ok: true, permissions: new Set(), reads: false }
+const NONE: Grants = { ok: true, reads: false }
 
 /** True while the person is on Restro's admin team. */
 export async function holdsOperatorGrant(tx: ReadOnly, userId: string): Promise<boolean> {
@@ -133,7 +122,21 @@ function rolesByPin(roles: readonly HeldRole[]): HeldRole[] {
 
 const UNKNOWN: Grants = { ok: false, code: 'actor_unknown' }
 
-/** What `actor` holds at the venue, from what was read of them. */
+/** The parts of the list that are about serving the night, beside marking an item sold out. */
+const SERVICE_AREAS: ReadonlySet<string> = new Set(['tonight', 'money', 'reservations', 'songs'])
+
+/** Whether one of these is a service permission that a sign-in of this level reaches. */
+const serves = (level: 'tap' | 'pin', keys: readonly string[]): boolean =>
+  (keys as readonly PermissionKey[]).some((key) => {
+    const permission = PERMISSION_LIST[key]
+    return (
+      permission !== undefined &&
+      (SERVICE_AREAS.has(permission.area) || key === 'menu.item_sold_out') &&
+      signInReaches(level, permission.signIn)
+    )
+  })
+
+/** Whether `actor` may act at the venue, from what was read of them. */
 function grantsFrom(
   facts: ActorFacts,
   venueId: string,
@@ -141,20 +144,18 @@ function grantsFrom(
   quick: boolean,
 ): Grants {
   const { tablet, person, roles } = facts
-  const held = (permissions: readonly Permission[], reads = permissions.length > 0): Grants => ({
-    ok: true,
-    permissions: new Set(permissions),
-    reads,
-  })
+  const at = (reads: boolean): Grants => ({ ok: true, reads })
   switch (actor.kind) {
     case 'operator':
-      return facts.team && tablet === null ? held(OPERATOR_PERMISSIONS) : UNKNOWN
-    case 'staff': {
+      return facts.team && tablet === null ? at(true) : UNKNOWN
+    case 'staff':
       // A PIN is entered only on a shared device of this venue.
       if (tablet?.venueId !== venueId || person === null) return UNKNOWN
-      const byPin = oldPermissionsOfRoles(rolesByPin(rolesAt(roles, venueId)))
-      return held(byPin.filter((key) => !isSettingsPermission(key)))
-    }
+      return at(
+        rolesByPin(rolesAt(roles, venueId)).some(
+          (role) => 'keys' in role && serves('pin', role.keys),
+        ),
+      )
     case 'user': {
       // A tablet is a device everywhere in the organisation (RR-84, D122 §7): its account may hold
       // everything, so at another venue it holds nothing, quick answers included. A PIN isn't good
@@ -165,16 +166,11 @@ function grantsFrom(
       // A quick answer on the shared device: the tablet's own role decides, whoever owns the
       // account, so a tablet signed in as an owner can't do more than a PIN could.
       if (tablet !== null) {
-        const byTap = oldPermissionsOfTablet(tablet.keys).filter(
-          (key) => !isSettingsPermission(key),
-        )
-        return { ok: true, permissions: new Set(byTap), reads: byTap.length > 0, device: true }
+        return { ok: true, reads: serves('tap', tablet.keys), device: true }
       }
       if (facts.ended) return UNKNOWN
-      const there = rolesAt(roles, venueId)
-      return held(
-        oldPermissionsOfRoles(there),
-        there.some((role) => role.kind === 'owner' || role.keys.length > 0),
+      return at(
+        rolesAt(roles, venueId).some((role) => role.kind === 'owner' || role.keys.length > 0),
       )
     }
   }
@@ -189,7 +185,7 @@ export interface GrantsOptions {
 }
 
 /**
- * What `actor` holds at `venueId` in tenant `tenantId`. Guests and the worker hold no venue
+ * Whether `actor` may act at `venueId` in tenant `tenantId`. Guests and the worker hold no venue
  * permission (their commands declare none).
  */
 export async function resolveGrants(

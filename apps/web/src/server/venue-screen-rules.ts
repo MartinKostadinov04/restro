@@ -7,37 +7,29 @@
 //   has a role here and opens no screen at all (below): the venue's switch is
 //   `venues.settings.modules`, read by core's `readModules`.
 // - Reservations is for a role holding `bookings.see` or `guests.see` (D212), on a device too.
-// - Tonight is for a role holding `tonight.see` (D212), on a device too.
+// - Tonight is for a role holding one of `TONIGHT_SEES` (D212), on a device too: tonight itself, or
+//   the Log or a night's records, each view drawn only for who holds its own.
 // - A shared device works the night (D122 §7, RR-83 to RR-85): of Tonight, Reservations and Song
 //   requests, those the role it holds opens, at its own venue only; any other venue is the 404 of no
 //   venue.
 // - A person opens a venue's screens only with a role there (D157, step 0's S4): an owner or admin
 //   of the organisation and Restro's team at every venue, anyone else through a role at this venue
 //   holding at least one right. Without one, every screen is the same 404 as no venue.
-// - A staff-only sign-in (D157: at this venue, Staff's rights or fewer) opens its service screens,
-//   Tonight and Reservations, and nothing else: the Studio, Design, Table manager and every Settings
-//   send it to its first screen.
-// - Song requests is for a role holding a song permission, on a device too (D212, #526). A DJ-only
-//   sign-in (what it holds is the song queue and the ordering pause its door reuses, and nothing
-//   more: `holdsSongRightsOnly`) opens that screen and no other, so it never reads a bill — its
-//   Settings included, which holds the prices and is settings-class on purpose (#885). With song
-//   requests off it opens no screen (#1243).
+// - Each of the other screens asks its own "see" permission (D212): the Studio `menu.see`, which
+//   its reads ask too; Design `design.see` as well; the Table manager and its print sheet
+//   `tables.see`; each Settings screen one of `SETTINGS_SEES`. What a person may change on a screen
+//   is each control's own permission (#1274).
+// - Song requests is for a role holding a song permission, on a device too (D212, #526).
 // - Whoever has a role here and opens no screen of it is sent from every screen of the venue to the
-//   one page that says so (`opensNothingAt`, #1265, #1305): a DJ-only sign-in with song requests
-//   off, a staff-only one or a shared device where the modules it works are off or its role may not
-//   work what is on. A DJ's own sign-in is told that song requests are off; everybody else, that
+//   one page that says so (`opensNothingAt`, #1265, #1305). Somebody who holds the song queue and
+//   neither Tonight nor Reservations, with song requests off, is told that; everybody else, that
 //   this account has nothing to open here (`nothingToOpenWords`).
-// - The Studio is for a role holding `menu.see`, which its reads ask too (D212); Design for one
-//   holding `design.see` as well; the Table manager and its print sheet for one holding `tables.see`.
-// - Everyone else opens every screen; what they may change on it is each screen's rights (every
-//   button of the Studio and Design asks its own permission, #1274; a Settings section is read-only
-//   without its key).
 //
 // Any other refused screen sends the person to their first screen (`firstVenueScreen`) when that one
 // opens, and answers the 404 when it does not either, so a person without a role never loops. The
 // page of nothing to open never loops with the venue's address: `opensNothingAt` alone decides which
 // of the two answers.
-import type { VenueModule, VenueModules, VenueScreen } from '@restro/core'
+import type { VenueKey, VenueModule, VenueModules, VenueScreen } from '@restro/core'
 
 /** The module a screen belongs to, or null for the menu's screens and the venue's own. */
 export const SCREEN_MODULE: Readonly<Record<VenueScreen, VenueModule | null>> = {
@@ -55,6 +47,18 @@ export const SCREEN_MODULE: Readonly<Record<VenueScreen, VenueModule | null>> = 
   settings: null,
 }
 
+/**
+ * The permissions that show each Settings screen, any one of them: what its sections are read under.
+ */
+export const SETTINGS_SEES = {
+  settings: ['venue.see', 'venue_pos.see', 'publish.see', 'people.see', 'roles.see', 'devices.see'],
+  'ordering-settings': ['venue.see', 'account.see'],
+  'reservations-settings': ['booking_settings.see'],
+  'songs-settings': ['venue.see'],
+} as const satisfies Partial<Record<VenueScreen, readonly VenueKey[]>>
+
+export type SettingsScreenWithSees = keyof typeof SETTINGS_SEES
+
 /** What decides the screens a person opens at one venue. */
 export interface VenueViewer {
   /** This session is a shared device of the venue's organisation (D122 §7). */
@@ -65,11 +69,6 @@ export interface VenueViewer {
    * venue the device is registered to.
    */
   readonly venueRole: boolean
-  /**
-   * A staff-only sign-in at this venue (D157): what the person holds here is Staff's rights or
-   * fewer (`holdsStaffRightsOnly`). Never an owner, an admin or Restro's team.
-   */
-  readonly staffOnly: boolean
   /** `menu.see` at this venue: the Studio is theirs, as its reads are (D212). */
   readonly menu: boolean
   /**
@@ -79,19 +78,16 @@ export interface VenueViewer {
   readonly design: boolean
   /** `tables.see` at this venue: the Table manager and its print sheet are theirs (D212). */
   readonly tables: boolean
-  /** `tonight.see` at this venue: Tonight is theirs, as its reads are (D212). */
+  /** One of `TONIGHT_SEES` at this venue: Tonight is theirs, as its reads are (D212). */
   readonly tonight: boolean
   /** `bookings.see` or `guests.see` at this venue (D212). */
   readonly reservations: boolean
   /** A song permission at this venue (D212): the DJ's screen is theirs. */
   readonly songs: boolean
-  /**
-   * A DJ-only sign-in at this venue (`holdsSongRightsOnly`): the song queue and the pause its door
-   * reuses, and nothing beyond. It opens the DJ's screen and no other, and none at all where the
-   * venue's song requests are off (`opensNothingAt`): this says what the role holds, not what is
-   * switched on. Never an owner, an admin or Restro's team.
-   */
-  readonly songsOnly: boolean
+  /** The Settings screens whose permissions they hold here (`SETTINGS_SEES`). */
+  readonly settings: ReadonlySet<SettingsScreenWithSees>
+  /** They hold the song queue by their role, whether or not song requests are switched on. */
+  readonly songsHeld: boolean
   /** The venue's modules (D155): `readModules(venue.settings)`. */
   readonly modules: VenueModules
 }
@@ -110,7 +106,10 @@ const OPEN: VenueScreenAnswer = { kind: 'open' }
 const NOT_FOUND: VenueScreenAnswer = { kind: 'not-found' }
 const NOTHING_TO_OPEN: VenueScreenAnswer = { kind: 'nothing-to-open' }
 
-/** The service screens: all a shared device opens (D122 §7), all a staff-only sign-in does (D157). */
+/** The service screens: all a shared device opens (D122 §7). */
+/** Any one opens Tonight; each of its views asks its own. */
+export const TONIGHT_SEES = ['tonight.see', 'records.night', 'records.log'] as const
+
 const SERVICE_SCREENS: ReadonlySet<VenueScreen> = new Set(['tonight', 'reservations', 'songs'])
 
 /** The order the screens are listed in (`venueScreensOf`): the sidebar's. */
@@ -136,21 +135,18 @@ export function opensVenueScreen(screen: VenueScreen, viewer: VenueViewer): bool
   if (screen === 'tonight' && !viewer.tonight) return false
   if (screen === 'reservations' && !viewer.reservations) return false
   if (screen === 'songs' && !viewer.songs) return false
-  // A DJ's sign-in is the booth's: that one screen, never a bill (D171, #526).
-  if (viewer.songsOnly) return screen === 'songs' && viewer.venueRole
   if (viewer.sharedDevice) return viewer.venueRole && SERVICE_SCREENS.has(screen)
   if (!viewer.venueRole) return false
-  if (viewer.staffOnly) return SERVICE_SCREENS.has(screen)
   if (screen === 'studio' || screen === 'studio-fill') return viewer.menu
   if (screen === 'design') return viewer.design
   if (screen === 'tables' || screen === 'tables-print') return viewer.tables
+  if (screen in SETTINGS_SEES) return viewer.settings.has(screen as SettingsScreenWithSees)
   return true
 }
 
 /**
  * Which of the viewer's two costlier facts `opensVenueScreen` uses for `screen`: a reader that
- * answers for one screen asks no other (`opensScreenAt`, #1203). Each module's Settings use
- * neither: they go by the role alone. `venue-page-guard.test.ts` holds this against the rule.
+ * answers for one screen asks no other (`opensScreenAt`, #1203). A Settings screen uses neither. `venue-page-guard.test.ts` holds this against the rule.
  */
 export function screenFactsOf(screen: VenueScreen): {
   readonly reservations: boolean
@@ -172,9 +168,8 @@ export function offersPublishBar(screen: VenueScreen, viewer: VenueViewer): bool
 /**
  * Whether the person sees a publish header or section at all, on any screen they open: the
  * audience of the small read the open screen asks while a publish runs (#1203). Anyone who opens
- * the Studio and the rest (owners, admins, Restro's team, and a role here above Staff's, a
- * manager's among them), and a staff-only sign-in on Reservations; never a shared device and
- * never a person who has only Tonight or the song queue.
+ * a screen with the header, Reservations among them; never a shared device and never a person who
+ * has only Tonight or the song queue.
  */
 export function mayWatchPublisher(viewer: VenueViewer): boolean {
   return venueScreensOf(viewer).some((screen) => offersPublishBar(screen, viewer))
@@ -185,42 +180,52 @@ export function venueScreensOf(viewer: VenueViewer): VenueScreen[] {
   return SCREEN_ORDER.filter((screen) => opensVenueScreen(screen, viewer))
 }
 
+/** True where they open a screen beside the night's: the menu's, the tables' or a Settings. */
+export function opensBesideTheNight(
+  viewer: Pick<VenueViewer, 'menu' | 'tables' | 'settings'>,
+): boolean {
+  return viewer.menu || viewer.tables || viewer.settings.size > 0
+}
+
 /**
  * The screen a person's own address of the venue opens, and where a refused screen sends them: the
- * first they open. A shared device's is Tonight, else Reservations, else Song requests; a staff-only
- * sign-in's follows D141's landing order, Reservations, else Tonight, else Song requests; anyone
- * else's is the Studio, or the first of the sidebar. Whoever opens one screen of the venue is never
- * sent to another that refuses them. With none, `venueScreenAnswer` gives the 404, or the page of
- * nothing to open (#1265, #1305).
+ * first they open. A shared device's is Tonight, else Reservations, else Song requests; somebody
+ * with no screen beside the night's follows D141's landing order, Reservations, else Tonight, else
+ * Song requests; anyone else's is the Studio, or the first of the sidebar. Whoever opens one screen
+ * of the venue is never sent to another that refuses them. With none, `venueScreenAnswer` gives the
+ * 404, or the page of nothing to open (#1265, #1305).
  */
 export function firstVenueScreen(viewer: VenueViewer): VenueScreen {
-  if (viewer.songsOnly) return 'songs'
   const firstOf = (screens: readonly VenueScreen[]) =>
     screens.find((screen) => opensVenueScreen(screen, viewer)) ?? 'tonight'
   if (viewer.sharedDevice) return firstOf(['tonight', 'reservations', 'songs'])
-  if (viewer.staffOnly) return firstOf(['reservations', 'tonight', 'songs'])
+  if (!opensBesideTheNight(viewer)) return firstOf(['reservations', 'tonight', 'songs'])
   return viewer.menu ? 'studio' : (venueScreensOf(viewer)[0] ?? 'studio')
 }
 
 /**
- * Whether the person has a role at this venue and opens no screen of it (#1305; a DJ's sign-in
- * with song requests off first, #1265). The one test both guards use, the screens'
+ * Whether the person has a role at this venue and opens no screen of it (#1305, #1265). The one test both guards use, the screens'
  * (`venueScreenAnswer`) and the page's (`nothingToOpenGuard`): where it is true the venue leads to
  * the page, where it is false the page leads to the venue. Never a person without a role here, a
- * shared device at any venue but its own included, and never an owner, an admin or Restro's team,
- * whose menu screens no module switches off.
+ * shared device at any venue but its own included, and never somebody who opens the menu's screens,
+ * which no module switches off.
  */
 export function opensNothingAt(viewer: VenueViewer): boolean {
   return viewer.venueRole && venueScreensOf(viewer).length === 0
 }
 
 /**
- * What the page of nothing to open says: that song requests are off, to a DJ's own sign-in where
- * that is so (#1265); else that this account has nothing to open here, which is true of a shared
- * device whatever account it is on (#1305).
+ * What the page of nothing to open says: that song requests are off, to somebody signed in as
+ * themselves who holds the song queue and neither Tonight nor Reservations (#1265); else that this
+ * account has nothing to open here, which is true of a shared device whatever account it is on
+ * (#1305).
  */
 export function nothingToOpenWords(viewer: VenueViewer): 'songs-off' | 'nothing' {
-  return viewer.songsOnly && !viewer.sharedDevice && !viewer.modules.song_requests
+  return !viewer.sharedDevice &&
+    !viewer.modules.song_requests &&
+    viewer.songsHeld &&
+    !viewer.tonight &&
+    !viewer.reservations
     ? 'songs-off'
     : 'nothing'
 }
@@ -240,30 +245,29 @@ export function venueScreenAnswer(screen: VenueScreen, viewer: VenueViewer): Ven
 }
 
 /**
- * What decides whether a person opens the organisation's Settings (D157: "every Settings refuses"
- * a staff-only sign-in; a DJ-only one is the booth's, D171), read across the organisation's venues.
+ * What decides whether a person opens the organisation's Settings (D157), read across the
+ * organisation's venues.
  */
 export interface OrganizationViewer {
   /** This session is a shared device (D122 §7): it works one venue's night and nothing else. */
   readonly sharedDevice: boolean
-  /** An owner or admin of the organisation, or Restro's team. */
-  readonly everyVenue: boolean
+  /** They hold a permission of the organisation, or are of Restro's team. */
+  readonly ofOrganization: boolean
   /**
-   * For each venue where the person holds a role: whether it only works the night there, a
-   * staff-only sign-in's or a DJ-only one's (`VenueViewer.staffOnly`, `songsOnly`).
+   * For each venue where the person holds a role: whether they open only the night's screens there
+   * (`opensBesideTheNight` is false).
    */
   readonly serviceOnlyAt: readonly boolean[]
 }
 
 /**
- * True when the person opens the organisation's Settings (D157). A shared device never does; an
- * owner, an admin and Restro's team always do; anyone else only with a role somewhere whose rights
- * go beyond Staff's and beyond the DJ's own. A staff-only sign-in and a DJ-only one do not (#1254),
- * and neither does a member with no role at any venue. Whoever opens them changes there only what
- * their organisation role allows (each section's own check).
+ * True when the person opens the organisation's Settings (D157). A shared device never does; whoever
+ * holds a permission of the organisation and Restro's team do; anyone else only with a screen beside
+ * the night's at some venue. Whoever opens them changes there only what their permissions allow
+ * (each section's own check).
  */
 export function opensOrganizationSettings(viewer: OrganizationViewer): boolean {
   if (viewer.sharedDevice) return false
-  if (viewer.everyVenue) return true
+  if (viewer.ofOrganization) return true
   return viewer.serviceOnlyAt.some((serviceOnly) => !serviceOnly)
 }

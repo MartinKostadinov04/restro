@@ -5167,7 +5167,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         [id],
       )
       expect(told).toEqual([
-        { kind: 'payment_capture_failed', permission: 'money.follow_up' },
+        { kind: 'payment_capture_failed', permission: 'payments.todo_see' },
         { kind: 'payment_outcome_unknown', permission: null },
       ])
     })

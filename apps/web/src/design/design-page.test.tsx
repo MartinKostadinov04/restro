@@ -629,6 +629,24 @@ describe('the Design page', () => {
     expect(screen.queryByTestId('design-saturation-warning')).toBeNull()
   })
 
+  it('tells somebody with only a Style permission what they may change here', () => {
+    renderWithIntl(
+      <DesignPage
+        venueId={VENUE}
+        venueName="Demo Club"
+        initial={{ ...SAVED, canEdit: false }}
+        myStyles={{ saved: [], venues: [] }}
+        styleKeys={['styles.save']}
+        menuId={MENU}
+        menus={MENUS}
+      />,
+      { locale: 'en' },
+    )
+    expect(screen.getByTestId('design-read-only').textContent).toBe(
+      "You can work with the saved styles in My styles here. Your role doesn't include changing this venue's design.",
+    )
+  })
+
   it('is read-only for someone who may not change it: no Done, no Cancel, no Undo', () => {
     setup({ canEdit: false })
     expect(screen.getByTestId('design-read-only').textContent).toContain(

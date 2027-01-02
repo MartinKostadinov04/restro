@@ -43,8 +43,6 @@ import { buildComposerView } from './view-model'
 
 interface ComposerTabProps {
   readonly tenantId: string
-  /** The person's role in the organisation: the Tags view's filter switch asks it. */
-  readonly role: string | null | undefined
   /** They mark items sold out here (`marksSoldOutInStudio`), which needs the Studio open too. */
   readonly canMarkSoldOut: boolean
   readonly venue: Venue

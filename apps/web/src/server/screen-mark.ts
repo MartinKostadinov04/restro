@@ -11,7 +11,10 @@ import { logError } from './log'
 import type { VenueViewer } from './venue-screen-rules'
 
 /** What of the viewer is in the mark: the facts the access check reads for every screen. */
-export type MarkViewer = Pick<VenueViewer, 'sharedDevice' | 'venueRole' | 'staffOnly' | 'songsOnly'>
+export type MarkViewer = Pick<
+  VenueViewer,
+  'sharedDevice' | 'venueRole' | 'menu' | 'design' | 'tables' | 'tonight' | 'settings'
+>
 
 export interface ScreenMarkRequest {
   readonly tenantId: string
@@ -30,7 +33,16 @@ export async function screenMark(request: ScreenMarkRequest): Promise<string> {
   const { tenantId, venue, screen, viewer } = request
   const day = request.day ?? serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
   const rows = await readScreenMark(getPool(), { tenantId, venueId: venue.id, screen, day })
-  const facts = [viewer.sharedDevice, viewer.venueRole, viewer.staffOnly, viewer.songsOnly]
+  const { sharedDevice, venueRole, menu, design, tables, tonight } = viewer
+  const facts = [
+    sharedDevice,
+    venueRole,
+    menu,
+    design,
+    tables,
+    tonight,
+    [...viewer.settings].sort(),
+  ]
   return createHash('sha256')
     .update(JSON.stringify([rows, ...facts]))
     .digest('base64url')

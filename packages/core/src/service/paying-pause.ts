@@ -38,6 +38,7 @@ import { goneReason, readAccountChecks } from '../payment-connection'
 import { RefusalRequestIdSchema } from '../provider-request-id'
 import { AccessFactsSchema } from './access-facts'
 import {
+  alertPermission,
   PAYING_PAUSED_KIND,
   PAYING_UNSTABLE_KIND,
   PAYMENT_ACCESS_REFUSED_KIND,
@@ -109,7 +110,6 @@ export function payingBreaker() {
       unstable: z.boolean().default(false),
     }),
     origins: ['worker'],
-    permission: null,
     // `progress` is the breaker's own memory: phones are told nothing by it.
     payingState: (command) => command.action !== 'progress',
     idempotency: 'by_state',
@@ -191,7 +191,7 @@ export function payingBreaker() {
             kind,
             audience,
             subjectId: stx.venueId,
-            permission: audience === 'venue' ? 'money.follow_up' : null,
+            permission: alertPermission(kind, audience),
             details,
             ...stx.provenance,
             updatedAt: sql`now()`,
@@ -311,7 +311,6 @@ export function payingPermissionMissing() {
       requestId: RefusalRequestIdSchema.nullable(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const { providerKind, call, requestId } = command

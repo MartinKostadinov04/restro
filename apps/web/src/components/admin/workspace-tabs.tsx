@@ -147,7 +147,7 @@ export function SettingsSections({
     (value): value is SettingsSectionValue => sections.some((section) => section === value),
     // The payment provider's return (#116) is Paying's: leaving Paying leaves it behind.
     ['connection'],
-    firstSectionOf(module, rights),
+    firstSectionOf(module, rights, hasTill),
   )
   return (
     <UrlTabs

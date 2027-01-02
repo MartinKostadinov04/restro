@@ -1,5 +1,5 @@
 // The owner's paying choices on the service write path (#116; D127, #104, #198): the smallest card
-// payment and the venue's legal details, each a settings change that needs `settings.connect_payments`
+// payment and the venue's legal details, each a settings change that needs an `account` permission
 // and a sign-in of the last 15 minutes (D125 2.2). It merges into the venue's settings under the
 // venue's row lock (core/apply's `patchPayingSettingsIn`) and is one `settings.changed` `record` Log
 // entry naming the keys that changed, never their values (a legal name or a link is the venue's).
