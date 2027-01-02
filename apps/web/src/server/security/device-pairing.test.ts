@@ -300,7 +300,6 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
       userId: a.ownerId,
       sessionId: `s-${a.ownerId}`,
       email: `${a.ownerId}@example.test`,
-      held: [],
     })
     expect(view).not.toBeNull()
     expect(view?.accounts.map((account) => account.userId)).not.toContain(device.userId)
@@ -318,7 +317,6 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
       userId: a.adminId,
       sessionId: `s-${a.adminId}`,
       email: `${a.adminId}@example.test`,
-      held: [],
     })
     expect(adminView?.may).not.toContain('devices.add')
   }, 60_000)
@@ -451,7 +449,6 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
       userId: a.ownerId,
       sessionId: `s-${a.ownerId}`,
       email: `${a.ownerId}@example.test`,
-      held: [],
     })
     expect(view?.accounts.map((account) => account.userId)).not.toContain(device.userId)
     expect(view?.roles.find((role) => role.defaultKind === 'owner')?.people).toBe(1)

@@ -8,18 +8,17 @@ import { authClient } from '@/lib/auth-client'
 import { returnToOrganization } from '@/server/actions'
 import {
   addPersonAction,
-  assignRoleAction,
+  giveRoleAction,
   linkAccountAction,
   newPinAction,
   removeForGoodAction,
   removeFromVenueAction,
-  resetRoleAction,
   revealPinAction,
   revokeSharedDeviceAction,
   setPinFallAction,
-  updateRoleAction,
 } from '@/server/settings/staff-actions'
 import type { StaffView } from '@/server/settings/staff-view'
+import { NO_TEAM } from '@/server/settings/team-view'
 import { renderWithIntl, waitUntilClickable } from '@/test-utils'
 import { PIN_FALL_ROWS } from './pin-fall'
 import { StaffPanel } from './staff-panel'
@@ -27,15 +26,18 @@ import { PIN_SHOWN_MS } from './staff-people'
 
 vi.mock('@/server/settings/staff-actions', () => ({
   addPersonAction: vi.fn(),
-  assignRoleAction: vi.fn(),
+  giveRoleAction: vi.fn(),
+  endRoleAction: vi.fn(),
+  readPersonAction: vi.fn(),
+  newPinsAction: vi.fn(),
   linkAccountAction: vi.fn(),
   newPinAction: vi.fn(),
   removeForGoodAction: vi.fn(),
   removeFromVenueAction: vi.fn(),
   renamePersonAction: vi.fn(),
   revealPinAction: vi.fn(),
-  copyRoleAction: vi.fn(),
-  updateRoleAction: vi.fn(),
+  duplicateRoleAction: vi.fn(),
+  saveRoleAction: vi.fn(),
   resetRoleAction: vi.fn(),
   archiveRoleAction: vi.fn(),
   revokeSharedDeviceAction: vi.fn(),
@@ -43,6 +45,13 @@ vi.mock('@/server/settings/staff-actions', () => ({
   addDeviceAction: vi.fn(),
   cancelDeviceCodeAction: vi.fn(),
   setDeviceRoleAction: vi.fn(),
+}))
+vi.mock('@/server/settings/team-view', () => ({
+  NO_TEAM: { roles: [], seenPins: [], venues: [], copyable: [] },
+}))
+vi.mock('next/navigation', async (original) => ({
+  ...(await original<typeof import('next/navigation')>()),
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }))
 vi.mock('@/lib/auth-client', () => ({
   authClient: {
@@ -58,28 +67,6 @@ vi.mock('sonner', () => ({
 const VENUE = 'vn_0000000000000000000001'
 const ANA = 'sm_0000000000000000000001'
 const OWNER_ISH = 'sm_0000000000000000000002'
-
-const STAFF_PERMISSIONS = [
-  'tables.open_close',
-  'tables.resume',
-  'ordering.pause',
-  'alerts.answer',
-  'night.view',
-] as const
-const ALL_PERMISSIONS = [
-  ...STAFF_PERMISSIONS,
-  'ordering.lift',
-  'sold_out',
-  'log.view',
-  'night.view_full',
-  'money.follow_up',
-  'settings.guards',
-  'settings.codes',
-  'settings.payment_tables',
-  'settings.alerts',
-  'settings.connect_payments',
-  'settings.roles',
-] as const
 
 const TEAM_KEYS: StaffView['may'] = [
   'people.see',
@@ -105,66 +92,24 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
     venueId: VENUE,
     venueName: 'Club Nova',
     roles: [
-      {
-        ref: 'staff',
-        name: 'Staff',
-        defaultKind: 'staff',
-        readOnly: false,
-        permissions: STAFF_PERMISSIONS,
-        edited: false,
-        newPermissions: [],
-        shipped: STAFF_PERMISSIONS,
-        people: 1,
-        givable: true,
-        changeable: true,
-      },
-      {
-        ref: 'manager',
-        name: 'Manager',
-        defaultKind: 'manager',
-        readOnly: false,
-        permissions: [...STAFF_PERMISSIONS, 'ordering.lift', 'log.view'],
-        edited: false,
-        newPermissions: [],
-        shipped: [...STAFF_PERMISSIONS, 'ordering.lift', 'log.view'],
-        people: 0,
-        givable: true,
-        changeable: true,
-      },
-      {
-        ref: 'owner',
-        name: 'Owner',
-        defaultKind: 'owner',
-        readOnly: true,
-        permissions: ALL_PERMISSIONS,
-        edited: false,
-        newPermissions: [],
-        shipped: ALL_PERMISSIONS,
-        people: 1,
-        givable: true,
-        changeable: true,
-      },
+      { ref: 'staff', name: 'Staff', defaultKind: 'staff', people: 1, givable: true },
+      { ref: 'manager', name: 'Manager', defaultKind: 'manager', people: 0, givable: true },
+      { ref: 'owner', name: 'Owner', defaultKind: 'owner', people: 1, givable: true },
       {
         ref: 'rl_0000000000000000000009',
         name: 'Bar lead',
         defaultKind: null,
-        readOnly: false,
-        permissions: ['tables.open_close'],
-        edited: false,
-        newPermissions: [],
-        shipped: [],
         people: 0,
         givable: true,
-        changeable: true,
       },
     ],
     people: [
       {
         id: ANA,
         name: 'Ana',
-        roleRef: 'staff',
+        roleRefs: ['staff'],
         hasPin: true,
-        accountId: null,
+        hasAccount: false,
         everywhere: false,
         telegramGroup: false,
         manageable: true,
@@ -172,9 +117,9 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
       {
         id: OWNER_ISH,
         name: 'Boris',
-        roleRef: 'owner',
+        roleRefs: ['owner'],
         hasPin: true,
-        accountId: 'u1',
+        hasAccount: true,
         everywhere: true,
         telegramGroup: false,
         manageable: false,
@@ -187,7 +132,6 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
     pendingDevices: [],
     may: TEAM_KEYS.filter((key) => key !== 'devices.add'),
     tabletRoles: TABLET_ROLES,
-    held: ['tables.open_close', 'settings.roles', 'settings.reservations'],
     operator: false,
     mayMovePinFall: true,
     pinFall: { falls: DEFAULT_FALLS, settingsExist: true },
@@ -206,7 +150,7 @@ const OK = { ok: true, details: {} } as const
 beforeEach(() => {
   for (const action of [
     addPersonAction,
-    assignRoleAction,
+    giveRoleAction,
     linkAccountAction,
     newPinAction,
     removeForGoodAction,
@@ -214,7 +158,6 @@ beforeEach(() => {
     revealPinAction,
     revokeSharedDeviceAction,
     setPinFallAction,
-    updateRoleAction,
   ]) {
     vi.mocked(action).mockReset()
   }
@@ -236,7 +179,7 @@ afterEach(() => {
 
 describe('Settings › Staff and roles', () => {
   it('shows the empty state with a filled "Add person" while nobody works here', () => {
-    renderWithIntl(<StaffPanel view={view({ people: [] })} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view({ people: [] })} />)
     expect(screen.getByTestId('staff-empty').textContent).toContain(
       'Add the people who work at Club Nova. Each gets a PIN for the bar tablet; no email needed.',
     )
@@ -251,7 +194,7 @@ describe('Settings › Staff and roles', () => {
       pin: '4821',
     })
     const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
     await user.click(screen.getByRole('button', { name: 'Add person' }))
     await user.type(screen.getByLabelText('Name'), 'Mila')
     await user.click(screen.getByRole('button', { name: 'Add' }))
@@ -277,7 +220,7 @@ describe('Settings › Staff and roles', () => {
       pin: '4821',
     })
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    renderWithIntl(<StaffPanel view={view()} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
     expect(screen.getByTestId(`pin-${ANA}`).textContent).toBe('••••')
     await user.click(screen.getByRole('button', { name: 'Show PIN: Ana' }))
     await waitFor(() => expect(screen.getByTestId(`pin-${ANA}`).textContent).toBe('4821'))
@@ -288,38 +231,57 @@ describe('Settings › Staff and roles', () => {
   })
 
   it('draws a person the actor may not manage with a name, a role and one line, no controls', () => {
-    renderWithIntl(<StaffPanel view={view()} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
     const row = screen.getByText('Boris').closest('li') as HTMLElement
     expect(
       within(row).getByText("You can't change this person: they have permissions you don't."),
     ).toBeTruthy()
     expect(within(row).queryByRole('combobox')).toBeNull()
-    expect(within(row).queryByRole('button')).toBeNull()
+    // Their name alone opens them, to read what they can do.
+    expect(
+      within(row)
+        .getAllByRole('button')
+        .map((one) => one.textContent),
+    ).toEqual(['Boris'])
   })
 
   it('shows the new PIN when giving a role drew one, and none otherwise (#1278)', async () => {
     const user = userEvent.setup()
-    vi.mocked(assignRoleAction).mockResolvedValue({ ...OK, pin: '4821' })
-    renderWithIntl(<StaffPanel view={view()} />)
+    const mila = {
+      id: 'sm_0000000000000000000003',
+      name: 'Mila',
+      hasAccount: false,
+      telegramGroup: false,
+      organizationRoles: [],
+      manageable: true,
+      removable: false,
+    }
+    vi.mocked(giveRoleAction).mockResolvedValue({ ...OK, pin: '4821', seesPin: true })
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view({ withoutRole: [mila] })} />)
     const pick = async () => {
-      await user.click(screen.getAllByRole('combobox')[0] as HTMLElement)
-      const other = (await screen.findAllByRole('option')).find(
-        (option) => option.getAttribute('aria-selected') !== 'true',
-      )
-      await user.click(other as HTMLElement)
+      await user.click(screen.getByRole('combobox', { name: 'Role: Mila' }))
+      await user.click(await screen.findByRole('option', { name: 'Manager' }))
     }
     await pick()
     expect((await screen.findByTestId('pin-result')).textContent).toContain('4821')
     await user.click(screen.getByRole('button', { name: 'Done' }))
 
-    vi.mocked(assignRoleAction).mockResolvedValue({ ...OK, pin: null })
+    vi.mocked(giveRoleAction).mockResolvedValue({ ...OK, pin: null, seesPin: true })
     await pick()
     expect((await screen.findByTestId('pin-result')).textContent).toBe(
       "The PIN was made but can't be shown right now. Show it with the eye button.",
     )
     await user.click(screen.getByRole('button', { name: 'Done' }))
 
-    vi.mocked(assignRoleAction).mockResolvedValue(OK)
+    // The viewer may see PINs here, but not at this person's other venue.
+    vi.mocked(giveRoleAction).mockResolvedValue({ ...OK, pin: null, seesPin: false })
+    await pick()
+    expect((await screen.findByTestId('pin-result')).textContent).toBe(
+      "Mila has a new PIN, but your role doesn't let you see it. Ask someone whose role does.",
+    )
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+
+    vi.mocked(giveRoleAction).mockResolvedValue(OK)
     vi.mocked(toast.success).mockClear()
     await pick()
     await waitFor(() => expect(toast.success).toHaveBeenCalled())
@@ -334,7 +296,9 @@ describe('Settings › Staff and roles', () => {
       pin: null,
     })
     const { may } = view()
-    renderWithIntl(<StaffPanel view={view({ may: may.filter((key) => key !== 'people.pin') })} />)
+    renderWithIntl(
+      <StaffPanel team={NO_TEAM} view={view({ may: may.filter((key) => key !== 'people.pin') })} />,
+    )
     await user.click(screen.getByRole('button', { name: 'Add person' }))
     await user.type(screen.getByLabelText('Name'), 'Mila')
     await user.click(screen.getByRole('button', { name: 'Add' }))
@@ -345,9 +309,9 @@ describe('Settings › Staff and roles', () => {
 
   it('puts a removed person back on Undo', async () => {
     vi.mocked(removeFromVenueAction).mockResolvedValue(OK)
-    vi.mocked(assignRoleAction).mockResolvedValue(OK)
+    vi.mocked(giveRoleAction).mockResolvedValue(OK)
     const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
     await user.click(screen.getByRole('button', { name: 'Ana' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Remove from Club Nova' }))
     await waitFor(() => expect(toast.success).toHaveBeenCalled())
@@ -356,10 +320,11 @@ describe('Settings › Staff and roles', () => {
     }
     options.action.onClick()
     await waitFor(() =>
-      expect(assignRoleAction).toHaveBeenCalledWith({
+      expect(giveRoleAction).toHaveBeenCalledWith({
         venueId: VENUE,
         staffMemberId: ANA,
         roleId: 'staff',
+        where: [VENUE],
       }),
     )
   })
@@ -374,7 +339,7 @@ describe('Settings › Staff and roles', () => {
     }
     const choose = async (shown: StaffView, item: string) => {
       const user = userEvent.setup()
-      renderWithIntl(<StaffPanel view={shown} />)
+      renderWithIntl(<StaffPanel team={NO_TEAM} view={shown} />)
       await user.click(screen.getByRole('button', { name: 'Ana' }))
       await user.click(await screen.findByRole('menuitem', { name: item }))
       return user
@@ -396,13 +361,13 @@ describe('Settings › Staff and roles', () => {
       ],
       [
         'their own account and a Telegram group',
-        { accountId: 'u2', telegramGroup: true },
+        { hasAccount: true, telegramGroup: true },
         'Ana is removed from every venue. Their PIN, their access with their own account and the alerts sent to them personally stop at once. A shared device signed in with their account is signed out too. Their past actions stay in the Log.',
         true,
       ],
       [
         'an owner’s account and a Telegram group',
-        { accountId: 'u2', everywhere: true, telegramGroup: true },
+        { hasAccount: true, everywhere: true, telegramGroup: true },
         'Ana is removed from every venue. Their PIN, their access with their own account and the alerts sent to them personally stop at once. A shared device signed in with their account is signed out too. Their past actions stay in the Log.',
         true,
       ],
@@ -419,12 +384,12 @@ describe('Settings › Staff and roles', () => {
       ['a group at another venue alone', { telegramGroup: true }, false, 'Saved', false],
       [
         'their own account and a group here',
-        { accountId: 'u2' },
+        { hasAccount: true },
         true,
         'Ana is removed from Club Nova. Undo brings back only the role. Alerts and shared devices have to be set up again.',
         true,
       ],
-      ['an owner’s account', { accountId: 'u2', everywhere: true }, true, 'Saved', false],
+      ['an owner’s account', { hasAccount: true, everywhere: true }, true, 'Saved', false],
     ])(
       'says what Undo leaves out after removing from one venue: %s',
       async (_who, over, group, words, telegram) => {
@@ -447,7 +412,7 @@ describe('Settings › Staff and roles', () => {
       ['kept', 'Saved'],
     ])('says what unlinking did when the sign-in is %s', async (signIn, words) => {
       vi.mocked(linkAccountAction).mockResolvedValue({ ok: true, details: { signIn } })
-      await choose(view({ people: [ana({ accountId: 'u2' })] }), 'Unlink the account')
+      await choose(view({ people: [ana({ hasAccount: true })] }), 'Unlink the account')
       await waitFor(() => expect(toast.success).toHaveBeenCalled())
       expect(said()?.[0]).toBe(words)
     })
@@ -457,7 +422,7 @@ describe('Settings › Staff and roles', () => {
       vi.mocked(linkAccountAction).mockResolvedValue(last)
       vi.mocked(removeForGoodAction).mockResolvedValue(last)
       const user = await choose(
-        view({ people: [ana({ accountId: 'u2', everywhere: true })] }),
+        view({ people: [ana({ hasAccount: true, everywhere: true })] }),
         'Unlink the account',
       )
       const refused = async (words: string) =>
@@ -475,20 +440,21 @@ describe('Settings › Staff and roles', () => {
 
     it('lists the people with no role apart, to give a role or remove for good', async () => {
       const MILA = 'sm_0000000000000000000003'
-      vi.mocked(assignRoleAction).mockResolvedValue(OK)
+      vi.mocked(giveRoleAction).mockResolvedValue(OK)
       vi.mocked(removeForGoodAction).mockResolvedValue(OK)
       const user = userEvent.setup()
       renderWithIntl(
         <StaffPanel
+          team={NO_TEAM}
           view={view({
             people: [],
             withoutRole: [
               {
                 id: MILA,
                 name: 'Mila',
-                accountId: null,
+                hasAccount: false,
                 telegramGroup: true,
-                organizationRole: null,
+                organizationRoles: [],
                 manageable: true,
                 removable: true,
               },
@@ -500,10 +466,11 @@ describe('Settings › Staff and roles', () => {
       await user.click(within(group).getByRole('combobox', { name: 'Role: Mila' }))
       await user.click(await screen.findByRole('option', { name: 'Manager' }))
       await waitFor(() =>
-        expect(assignRoleAction).toHaveBeenCalledWith({
+        expect(giveRoleAction).toHaveBeenCalledWith({
           venueId: VENUE,
           staffMemberId: MILA,
           roleId: 'manager',
+          where: [VENUE],
         }),
       )
       const remove = within(group).getByRole('button', { name: 'Remove for good: Mila' })
@@ -519,9 +486,10 @@ describe('Settings › Staff and roles', () => {
     })
 
     it('names the organisation role there, and offers nothing the person may not do', () => {
-      const person = { accountId: null, telegramGroup: false }
+      const person = { hasAccount: false, telegramGroup: false }
       renderWithIntl(
         <StaffPanel
+          team={NO_TEAM}
           view={view({
             people: [],
             withoutRole: [
@@ -529,7 +497,7 @@ describe('Settings › Staff and roles', () => {
                 ...person,
                 id: 'sm_0000000000000000000003',
                 name: 'Mila',
-                organizationRole: 'Owner',
+                organizationRoles: [{ name: 'Owner', kind: 'owner' }],
                 manageable: false,
                 removable: false,
               },
@@ -537,7 +505,7 @@ describe('Settings › Staff and roles', () => {
                 ...person,
                 id: 'sm_0000000000000000000004',
                 name: 'Petar',
-                organizationRole: 'Admin',
+                organizationRoles: [{ name: 'Admin', kind: 'admin' }],
                 manageable: true,
                 removable: true,
               },
@@ -557,7 +525,7 @@ describe('Settings › Staff and roles', () => {
     })
 
     it('shows no such group while everybody has a role', () => {
-      renderWithIntl(<StaffPanel view={view()} />)
+      renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
       expect(screen.queryByText('No role at any venue')).toBeNull()
     })
 
@@ -565,6 +533,7 @@ describe('Settings › Staff and roles', () => {
       const user = userEvent.setup()
       renderWithIntl(
         <StaffPanel
+          team={NO_TEAM}
           view={view({
             devices: [
               {
@@ -592,7 +561,7 @@ describe('Settings › Staff and roles', () => {
       .mockResolvedValueOnce({ ok: true, details: {}, staffMemberId: ANA, pin: '1234' })
     vi.mocked(authClient.signIn.email).mockResolvedValue({ data: {}, error: null } as never)
     const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
     await user.click(screen.getByRole('button', { name: 'Ana' }))
     await user.click(await screen.findByRole('menuitem', { name: 'New PIN' }))
     expect(await screen.findByText('Enter your password to change settings')).toBeTruthy()
@@ -628,7 +597,7 @@ describe('Settings › Staff and roles', () => {
       return { ok: true }
     })
     const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
     await user.click(screen.getByRole('button', { name: 'Ana' }))
     await user.click(await screen.findByRole('menuitem', { name: 'New PIN' }))
     await user.type(await screen.findByLabelText('Password'), 'secret-pass')
@@ -642,7 +611,7 @@ describe('Settings › Staff and roles', () => {
     vi.mocked(newPinAction).mockResolvedValue({ ok: false, error: 'sign_in_again' })
     vi.mocked(authClient.signIn.email).mockRejectedValueOnce(new TypeError('Failed to fetch'))
     const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
     await user.click(screen.getByRole('button', { name: 'Ana' }))
     await user.click(await screen.findByRole('menuitem', { name: 'New PIN' }))
     await user.type(await screen.findByLabelText('Password'), 'secret-pass')
@@ -672,7 +641,7 @@ describe('Settings › Staff and roles', () => {
       .mockResolvedValueOnce({ ok: false })
       .mockResolvedValue({ ok: true })
     const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
     await user.click(screen.getByRole('button', { name: 'Ana' }))
     await user.click(await screen.findByRole('menuitem', { name: 'New PIN' }))
     await user.type(await screen.findByLabelText('Password'), 'secret-pass')
@@ -693,7 +662,7 @@ describe('Settings › Staff and roles', () => {
       error: { status: 500 },
     } as never)
     const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
     await user.click(screen.getByRole('button', { name: 'Ana' }))
     await user.click(await screen.findByRole('menuitem', { name: 'New PIN' }))
     await user.type(await screen.findByLabelText('Password'), 'secret-pass')
@@ -704,133 +673,23 @@ describe('Settings › Staff and roles', () => {
   })
 
   it('words a refusal and keeps the toast', async () => {
-    vi.mocked(assignRoleAction).mockResolvedValue({ ok: false, error: 'permission_denied' })
+    vi.mocked(removeFromVenueAction).mockResolvedValue({ ok: false, error: 'permission_denied' })
     const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
-    await user.click(screen.getByRole('combobox', { name: 'Role: Ana' }))
-    await user.click(await screen.findByRole('option', { name: 'Manager' }))
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
+    await user.click(screen.getByRole('button', { name: 'Ana' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove from Club Nova' }))
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        "You can't change Ana: they hold rights you don't.",
-        {
-          duration: Number.POSITIVE_INFINITY,
-          closeButton: true,
-        },
+        "You can't change Ana: they have permissions you don't.",
+        { duration: Number.POSITIVE_INFINITY, closeButton: true },
       ),
-    )
-  })
-
-  it('lists roles with their people, and the Owner role alone is fixed (#366)', async () => {
-    const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
-    const roles = screen.getByTestId('staff-roles')
-    expect(within(roles).getAllByRole('listitem')).toHaveLength(4)
-    expect(within(roles).getAllByText(/Default/)).toHaveLength(3)
-    await user.click(within(roles).getByText('Owner'))
-    const sheet = await screen.findByRole('dialog')
-    expect(within(sheet).getByTestId('role-owner-fixed').textContent).toContain('every ability')
-    // Codes are the owner's and admin's: a tick for them would decide nothing.
-    expect(within(sheet).queryByText('Make new table codes')).toBeNull()
-    for (const box of within(sheet).getAllByRole('checkbox')) {
-      expect((box as HTMLInputElement).disabled || box.getAttribute('data-disabled') !== null).toBe(
-        true,
-      )
-    }
-  })
-
-  it('unticks an ability on the Staff role in place, named by its kind (#366)', async () => {
-    vi.mocked(updateRoleAction).mockResolvedValue(OK)
-    const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view({ held: ALL_PERMISSIONS })} />)
-    await user.click(within(screen.getByTestId('staff-roles')).getByText('Staff'))
-    const sheet = await screen.findByRole('dialog')
-    // No copy, no new screen: the tick on the role itself, saved at once.
-    await user.click(within(sheet).getByRole('checkbox', { name: /Resume a paused table/ }))
-    await waitFor(() =>
-      expect(updateRoleAction).toHaveBeenCalledWith({
-        venueId: VENUE,
-        roleId: 'staff',
-        permissions: ['tables.open_close', 'ordering.pause', 'alerts.answer', 'night.view'],
-      }),
-    )
-  })
-
-  it('offers one Reset on an edited default role, with the confirm naming what it will hold', async () => {
-    vi.mocked(resetRoleAction).mockResolvedValue(OK)
-    const user = userEvent.setup()
-    const edited = view()
-    const roles = edited.roles.map((role) =>
-      role.ref === 'staff'
-        ? { ...role, edited: true, permissions: ['tables.open_close'] as const }
-        : role,
-    )
-    renderWithIntl(<StaffPanel view={{ ...edited, roles, held: ALL_PERMISSIONS }} />)
-    await user.click(within(screen.getByTestId('staff-roles')).getByText('Staff'))
-    const sheet = await screen.findByRole('dialog')
-    await user.click(within(sheet).getByRole('button', { name: /Reset to what Restro ships/ }))
-    const confirm = await screen.findByTestId('role-reset-body')
-    expect(confirm.textContent).toContain('Open and close tables for phones')
-    expect(confirm.textContent).toContain('Resume a paused table')
-    await user.click(screen.getByRole('button', { name: 'Reset role' }))
-    await waitFor(() =>
-      expect(resetRoleAction).toHaveBeenCalledWith({ venueId: VENUE, roleId: 'staff' }),
-    )
-  })
-
-  it('shows a role the venue has never edited with no Reset and nothing marked new', async () => {
-    const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
-    await user.click(within(screen.getByTestId('staff-roles')).getByText('Staff'))
-    const sheet = await screen.findByRole('dialog')
-    expect(within(sheet).queryByRole('button', { name: /Reset/ })).toBeNull()
-    expect(within(sheet).queryByText(/Restro added a new ability/)).toBeNull()
-  })
-
-  it('marks an ability Restro added after the venue’s edit, unticked in its own group (#366)', async () => {
-    const user = userEvent.setup()
-    const base = view()
-    const roles = base.roles.map((role) =>
-      role.ref === 'staff'
-        ? { ...role, edited: true, newPermissions: ['sold_out'] as const }
-        : role,
-    )
-    renderWithIntl(<StaffPanel view={{ ...base, roles, held: ALL_PERMISSIONS }} />)
-    await user.click(within(screen.getByTestId('staff-roles')).getByText('Staff'))
-    const sheet = await screen.findByRole('dialog')
-    expect(within(sheet).getByTestId('perm-new-sold_out').textContent).toContain(
-      'Restro added a new ability',
-    )
-    expect(
-      within(sheet)
-        .getByRole('checkbox', { name: /Mark items sold out/ })
-        .getAttribute('aria-checked'),
-    ).toBe('false')
-  })
-
-  it('saves a tick on a venue’s own role at once and shows what the actor cannot give as read-only', async () => {
-    vi.mocked(updateRoleAction).mockResolvedValue(OK)
-    const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
-    await user.click(within(screen.getByTestId('staff-roles')).getByText('Bar lead'))
-    const sheet = await screen.findByRole('dialog')
-    expect(
-      within(sheet).getAllByText("You can't give what you don't hold.").length,
-    ).toBeGreaterThan(0)
-    await user.click(
-      within(sheet).getByRole('checkbox', { name: 'Open and close tables for phones' }),
-    )
-    await waitFor(() =>
-      expect(updateRoleAction).toHaveBeenCalledWith({
-        venueId: VENUE,
-        roleId: 'rl_0000000000000000000009',
-        permissions: [],
-      }),
     )
   })
 
   it('lets the owner add a tablet with a code; a paired one is marked, a waiting code can be cancelled (#311)', () => {
     renderWithIntl(
       <StaffPanel
+        team={NO_TEAM}
         view={view({
           may: TEAM_KEYS,
           devices: [
@@ -865,6 +724,7 @@ describe('Settings › Staff and roles', () => {
   it('lets a paired tablet with no role be given one', () => {
     renderWithIntl(
       <StaffPanel
+        team={NO_TEAM}
         view={view({
           may: TEAM_KEYS,
           devices: [
@@ -884,7 +744,7 @@ describe('Settings › Staff and roles', () => {
   })
 
   it('offers no code without the permission to add tablets', () => {
-    renderWithIntl(<StaffPanel view={view()} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
     expect(screen.queryByRole('button', { name: 'Add a device' })).toBeNull()
   })
 })
@@ -903,6 +763,7 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
     const { people } = view()
     return renderWithIntl(
       <StaffPanel
+        team={NO_TEAM}
         view={view({ may, devices: [tablet], people: people.filter((one) => one.id === ANA) })}
       />,
     )
@@ -915,6 +776,7 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
   it('says so at the top when the person can change nothing on the page', () => {
     renderWithIntl(
       <StaffPanel
+        team={NO_TEAM}
         view={view({ may: [SEES.people, SEES.roles, SEES.devices], mayMovePinFall: false })}
       />,
     )
@@ -931,20 +793,22 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
     'devices.add',
     'devices.remove',
   ] as const)('does not say so to somebody who holds %s', (key) => {
-    renderWithIntl(<StaffPanel view={view({ may: [SEES.people, key], mayMovePinFall: false })} />)
+    renderWithIntl(
+      <StaffPanel team={NO_TEAM} view={view({ may: [SEES.people, key], mayMovePinFall: false })} />,
+    )
     expect(screen.queryByTestId('staff-read-only')).toBeNull()
   })
 
   it('does not say so to somebody who may move where the PIN falls', () => {
-    renderWithIntl(<StaffPanel view={view({ may: [SEES.people], mayMovePinFall: true })} />)
+    renderWithIntl(
+      <StaffPanel team={NO_TEAM} view={view({ may: [SEES.people], mayMovePinFall: true })} />,
+    )
     expect(screen.queryByTestId('staff-read-only')).toBeNull()
   })
 
   it('says so when the page may not let them move where the PIN falls', () => {
     renderWithIntl(
-      <StaffPanel
-        view={view({ may: [SEES.people], held: ['settings.reservations'], mayMovePinFall: false })}
-      />,
+      <StaffPanel team={NO_TEAM} view={view({ may: [SEES.people], mayMovePinFall: false })} />,
     )
     expect(screen.getByTestId('staff-read-only')).toBeTruthy()
   })
@@ -959,16 +823,11 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
     expect(combo('Role: Bar tablet')).toBeNull()
   })
 
-  it.each([
-    ['people.give_role', 'Role: Ana'],
-    ['people.pin', 'Show PIN: Ana'],
-  ] as const)('with %s alone offers its own control and no other', (key, own) => {
-    shown([SEES.people, key])
-    expect(button(own) ?? combo(own)).toBeTruthy()
-    for (const other of ['Add person', 'Role: Ana', 'Show PIN: Ana']) {
-      if (other !== own) expect(button(other) ?? combo(other)).toBeNull()
-    }
-    expect(button('Ana') === null).toBe(key === 'people.give_role')
+  it('with people.pin alone offers the eye and no other control', () => {
+    shown([SEES.people, 'people.pin'])
+    expect(button('Show PIN: Ana')).toBeTruthy()
+    expect(button('Add person')).toBeNull()
+    expect(button('Ana')).toBeTruthy()
   })
 
   it('offers "Add person" only to somebody who can also give a role', () => {
@@ -989,43 +848,6 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Ana' }))
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(items)
   })
-
-  it('lets nobody change a role without roles.edit', async () => {
-    shown([SEES.roles])
-    expect(button(/^Copy/)).toBeNull()
-    await userEvent.setup().click(screen.getByRole('button', { name: /^Bar lead/ }))
-    for (const box of screen.getAllByRole('checkbox')) {
-      expect((box as HTMLButtonElement).disabled).toBe(true)
-    }
-    expect(screen.queryByLabelText('Name')).toBeNull()
-  })
-
-  it.each([
-    [
-      true,
-      "This role is for the whole organisation, so you can't change it here. Copy it and change the copy.",
-    ],
-    [false, "This role is for the whole organisation, so you can't change it here."],
-  ])(
-    'locks a role of the organisation, and advises a copy only where it can be made (%s)',
-    async (givable, words) => {
-      const roles = view().roles.map((role) =>
-        role.defaultKind === null ? { ...role, edited: true, changeable: false, givable } : role,
-      )
-      renderWithIntl(<StaffPanel view={view({ roles })} />)
-      const copy = screen.queryByRole('button', { name: 'Copy: Bar lead' })
-      expect(copy !== null).toBe(givable)
-      await userEvent.setup().click(screen.getByRole('button', { name: /^Bar lead/ }))
-      expect(screen.getByTestId('role-organisation').textContent).toBe(words)
-      for (const box of screen.getAllByRole('checkbox')) {
-        expect((box as HTMLButtonElement).disabled).toBe(true)
-      }
-      for (const name of ['Archive role', /^Reset/]) {
-        expect(screen.queryByRole('button', { name })).toBeNull()
-      }
-      expect(screen.queryByLabelText('Name')).toBeNull()
-    },
-  )
 
   it('offers a tablet its role and the code with devices.add, and no removal', () => {
     shown([SEES.devices, 'devices.add'])
@@ -1050,6 +872,7 @@ describe('Settings › Staff and roles › Where the PIN falls (D141, #324)', ()
   it('draws every action where D141 puts it, and says so where the venue moved one', () => {
     renderWithIntl(
       <StaffPanel
+        team={NO_TEAM}
         view={view({
           pinFall: { falls: { ...DEFAULT_FALLS, cancel: 'tap' }, settingsExist: true },
         })}
@@ -1068,7 +891,7 @@ describe('Settings › Staff and roles › Where the PIN falls (D141, #324)', ()
   it('moves one line at once, with Undo, and leaves the others alone', async () => {
     vi.mocked(setPinFallAction).mockResolvedValue(OK)
     const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view()} />)
     await user.click(screen.getByTestId('pin-fall-walk_in-pin'))
     await waitFor(() =>
       expect(setPinFallAction).toHaveBeenCalledWith({
@@ -1085,7 +908,10 @@ describe('Settings › Staff and roles › Where the PIN falls (D141, #324)', ()
 
   it('says what is missing when the venue has no reservation settings yet, and changes nothing', () => {
     renderWithIntl(
-      <StaffPanel view={view({ pinFall: { falls: DEFAULT_FALLS, settingsExist: false } })} />,
+      <StaffPanel
+        team={NO_TEAM}
+        view={view({ pinFall: { falls: DEFAULT_FALLS, settingsExist: false } })}
+      />,
     )
     expect(screen.getByTestId('staff-panel').textContent).toContain(
       "Set this venue's reservation settings first.",
@@ -1095,58 +921,10 @@ describe('Settings › Staff and roles › Where the PIN falls (D141, #324)', ()
   })
 
   it('shows the list read-only to someone who may not change the reservation settings', () => {
-    renderWithIntl(<StaffPanel view={view({ mayMovePinFall: false })} />)
+    renderWithIntl(<StaffPanel team={NO_TEAM} view={view({ mayMovePinFall: false })} />)
     expect(screen.getByTestId('staff-panel').textContent).toContain(
       'Only someone who may change the reservation settings can move these.',
     )
     expect(radio('create', 'tap').disabled).toBe(true)
-  })
-
-  it('gives the roles sheet a Reservations group whose settings two need an own sign-in', async () => {
-    const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
-    await user.click(screen.getByRole('button', { name: /^Owner/ }))
-    const sheet = await screen.findByRole('dialog')
-    expect(within(sheet).getByRole('group', { name: 'Reservations' })).toBeTruthy()
-    expect(sheet.textContent).toContain(
-      "Work tonight's reservations: arrivals, walk-ins, the waiting list",
-    )
-    expect(sheet.textContent).toContain('Change the reservation settings')
-    expect(sheet.textContent).toContain(
-      "The reservation settings and the guest records need the person's own sign-in",
-    )
-  })
-
-  // #885, D171: before this group the two song rights were on no screen at all, so the DJ-only
-  // role D171 describes could be seeded and never made by the venue.
-  it('gives the roles sheet a Song requests group with both song rights and its note', async () => {
-    const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
-    await user.click(screen.getByRole('button', { name: /^Owner/ }))
-    const sheet = await screen.findByRole('dialog')
-    const group = within(sheet).getByRole('group', { name: 'Song requests' })
-    expect(group.textContent).toContain('Work the song queue on the DJ screen')
-    expect(group.textContent).toContain('Change the song request settings and prices')
-    // Two ticks and no third: D171 gives the door to whoever holds `ordering.pause` already.
-    expect(within(group).getAllByRole('checkbox')).toHaveLength(2)
-  })
-
-  // The note says what no tick can: the door comes with Pause ordering (`songs.open_door` asks for
-  // `ordering.pause`, core's `songs/commands.ts`), a queue-only role lands on the DJ screen and
-  // nowhere else (`holdsSongRightsOnly`, `opensVenueScreen`), and the prices need an own sign-in
-  // (`isSettingsPermission` plus the engine's `own_sign_in_required` for a staff actor).
-  it('warns under the Song requests group about the door, the DJ-only ceiling and the PIN', async () => {
-    const user = userEvent.setup()
-    renderWithIntl(<StaffPanel view={view()} />)
-    await user.click(screen.getByRole('button', { name: /^Owner/ }))
-    const sheet = await screen.findByRole('dialog')
-    const group = within(sheet).getByRole('group', { name: 'Song requests' })
-    expect(group.textContent).toContain('goes straight to the DJ screen and sees nothing else')
-    expect(group.textContent).toContain('Opening and closing requests comes with Pause ordering.')
-    expect(group.textContent).toContain(
-      "The song request settings need the person's own sign-in; a PIN never opens them.",
-    )
-    // The note quotes the visible label of `ordering.pause`: the two must stay the same words.
-    expect(sheet.textContent).toContain('Pause ordering')
   })
 })

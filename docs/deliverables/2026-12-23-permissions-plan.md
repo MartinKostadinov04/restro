@@ -265,13 +265,13 @@ Fable tested twelve likely wishes against the plan. None needs a rebuild, as lon
 | `menu.item_add` | Add items | Добавя артикули | own | owner or admin |
 | `menu.item_delete` | Delete and restore items | Изтрива и връща артикули | own | owner or admin |
 | `menu.item_pay_rule` | How an item is paid | Как се плаща артикулът | own | owner or admin |
-| **Sections** | | Раздели | | |
-| `menu.section_add` | Add sections | Добавя раздели | own | owner or admin |
-| `menu.section_name` | Rename sections | Преименува раздели | own | owner or admin |
-| `menu.section_move` | Reorder sections | Подрежда раздели | own | owner or admin |
-| `menu.section_hide` | Hide and show sections | Скрива и показва раздели | own | owner or admin |
-| `menu.section_layout` | How a section is laid out | Как изглежда разделът | own | owner or admin |
-| `menu.section_delete` | Delete and restore sections | Изтрива и връща раздели | own | owner or admin |
+| **Sections** | | Секции | | |
+| `menu.section_add` | Add sections | Добавя секции | own | owner or admin |
+| `menu.section_name` | Rename sections | Преименува секции | own | owner or admin |
+| `menu.section_move` | Reorder sections | Подрежда секции | own | owner or admin |
+| `menu.section_hide` | Hide and show sections | Скрива и показва секции | own | owner or admin |
+| `menu.section_layout` | How a section is laid out | Как изглежда секцията | own | owner or admin |
+| `menu.section_delete` | Delete and restore sections | Изтрива и връща секции | own | owner or admin |
 | **Menus and tags** | | Менюта и тагове | | |
 | `menu.tags_edit` | The list of tags | Списъкът с тагове | own | owner or admin |
 | `menu.menu_edit` | Create, rename and reorder menus | Създава, преименува и подрежда менюта | own | owner or admin |
@@ -301,7 +301,7 @@ Fable tested twelve likely wishes against the plan. None needs a rebuild, as lon
 | `tables.table_edit` | Add and change tables | Добавя и променя маси | own | owner or admin |
 | `tables.table_delete` | Delete tables | Изтрива маси | fresh | owner or admin |
 | `tables.payment_table` | Payment tables | Служебни маси за плащане | fresh | `settings.payment_tables` |
-| `tables.pos_tables` | Link POS tables and remove missing ones | Свързва маси от касата и маха изчезнали | fresh | `settings.payment_tables` |
+| `tables.pos_tables` | Link POS tables and remove missing ones | Свързва маси от POS системата и маха изчезнали | fresh | `settings.payment_tables` |
 | `tables.pay_first` | Pay first for a table or area | Плащане преди поръчка за маса или зона | fresh | `settings.payment_tables` |
 | **QR codes** | | QR кодове | | |
 | `codes.see` | See and print codes | Вижда и печата кодове | own | owner or admin |
@@ -448,8 +448,8 @@ Fable tested twelve likely wishes against the plan. None needs a rebuild, as lon
 | `account.legal` | Company details | Фирмени данни | fresh | `settings.connect_payments` |
 | `account.minimum` | Smallest card payment | Най-малка сума с карта | fresh | `settings.connect_payments` |
 | `account.pay_first` | Pay first for the venue | Плащане преди поръчка за заведението | fresh | `settings.connect_payments` |
-| **The venue’s POS** | | Каса на заведението | | |
-| `venue_pos.see` | See the POS and its syncing | Вижда касата и синхронизирането | own | any permission beyond Staff |
+| **The venue’s POS** | | POS система на заведението | | |
+| `venue_pos.see` | See the POS and its syncing | Вижда POS системата и синхронизирането | own | any permission beyond Staff |
 | `venue_pos.rules` | Sync rules | Правила за синхронизация | own | owner or admin |
 | `venue_pos.now` | Sync now | Синхронизира сега | own | owner or admin |
 
@@ -463,19 +463,19 @@ Fable tested twelve likely wishes against the plan. None needs a rebuild, as lon
 | **Styles** | | Стилове | | |
 | `styles.save` | Save Styles | Запазва стилове | own | owner or admin |
 | `styles.delete` | Change and delete Styles (shared by all venues) | Променя и изтрива стилове (общи за всички заведения) | own | owner or admin |
-| **POS connections** | | Връзки с каса | | |
+| **POS connections** | | Връзки с POS системи | | |
 | `pos.edit` | Rename, check and set up a connection | Преименува, проверява и настройва връзка | own | owner or admin |
-| `pos.connect` | Connect a POS and change its access | Свързва каса и променя достъпа | fresh | owner or admin |
+| `pos.connect` | Connect a POS and change its access | Свързва POS система и променя достъпа | fresh | owner or admin |
 | `pos.remove` | Remove a connection | Маха връзка | fresh | owner or admin |
 | `pos.sync_all` | Sync every venue | Синхронизира всички заведения | own | owner or admin |
 | **Venues** | | Заведения | | |
 | `venues.create` | Create a venue | Създава заведение | own | owner or admin |
 
-### Owner only (Само за собственика) · whole organisation
+### Ownership (Собственост) · whole organisation
 
 | Permission | Meaning | Bulgarian | Sign-in | Today |
 |---|---|---|---|---|
-| **Owner only** | | Само за собственика | | |
+| **Ownership** | | Собственост | | |
 | `owner.venue_delete` | Delete, restore and erase a venue | Изтрива, връща и заличава заведение | fresh | owner only |
 | `owner.rename` | Change the organisation’s name and address | Променя името и адреса на организацията | fresh | owner only |
 | `owner.owners` | Add and remove an owner | Добавя и маха собственик | fresh | not possible in the app |
