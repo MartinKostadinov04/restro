@@ -34,6 +34,11 @@ export const TONIGHT_ASKS = {
   recordMoney: { key: 'booking_money.rule', pin: true, staff: false },
   deducted: { key: 'booking_money.till', pin: false, staff: true },
   endNight: { key: 'bookings.end_night', pin: true, staff: false },
+  // What a row of the end of the night or the Log opens, and the lists behind "Show all".
+  openPayment: { key: 'payments.see', pin: false, staff: true },
+  todaysOrders: { key: 'tonight.orders_see', pin: false, staff: true },
+  earlierNights: { key: 'records.past', pin: false, staff: true },
+  readLog: { key: 'records.log', pin: true, staff: false },
 } as const satisfies Record<string, Ask>
 
 export type TonightAsk = keyof typeof TONIGHT_ASKS

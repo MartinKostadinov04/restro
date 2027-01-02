@@ -115,7 +115,10 @@ function Content({ view, frame, slots, mark }: NightPageProps) {
   const sections = visibleSections(slots.sections, view.full)
   const counts = view.sent.counts
   const shownRows = all?.list?.rows ?? view.sent.rows
-  const canShowAll = all === null && counts.all > view.sent.rows.length
+  // The list of a night, and one order of it: each its own read's permission.
+  const lists = view.today ? frame.can.todaysOrders : frame.can.earlierNights
+  const opens = lists || frame.can.readLog
+  const canShowAll = lists && all === null && counts.all > view.sent.rows.length
   const refreshed = () => router.refresh()
 
   const jumps = [
@@ -288,7 +291,7 @@ function Content({ view, frame, slots, mark }: NightPageProps) {
                     row={row}
                     source={frame.source}
                     currency={frame.currency}
-                    onOpen={setOpen}
+                    onOpen={opens ? setOpen : undefined}
                   />
                 ))}
               </ul>
