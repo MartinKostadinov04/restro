@@ -748,13 +748,15 @@ export async function readNightPayments(
       day === reader.today
         ? or(
             eq(payments.serviceDate, day),
+            // The payments of the open alerts, read first, as an array: an `exists` inside this
+            // `or` makes Postgres test every payment of the venue (#1553).
             and(
               lt(payments.serviceDate, day),
-              sql`exists (select 1 from ${alerts} a where a.subject_id = ${payments.id}
-                and a.done_at is null and a.kind in (${sql.join(
+              sql`${payments.id} = any(array(select a.subject_id from ${alerts} a
+                where a.venue_id = ${venue.id} and a.done_at is null and a.kind in (${sql.join(
                   PAYMENT_ALERT_KINDS.map((kind) => sql`${kind}`),
                   sql`, `,
-                )}))`,
+                )})))`,
             ),
           )
         : eq(payments.serviceDate, day),
