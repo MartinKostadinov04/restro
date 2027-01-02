@@ -25,6 +25,7 @@ import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
 
 import { PERMISSION_LIST, type PermissionKey, shippedRole, type VenueKey } from '../access'
 import { readOrderingSettings } from '../ordering-settings'
+import { isPhoneAccountEmail } from '../phone-account'
 import { newPermissionsOfRole, standingIn } from './access'
 import { oldPermissionsOfRoles } from './access/convert'
 import type { ActorFacts } from './access/facts'
@@ -44,7 +45,6 @@ import {
   PERMISSIONS,
   type Permission,
 } from './permissions'
-import { isPhoneAccountEmail } from './phone-account'
 import { mayChangePerson, mayGive } from './power'
 import { rolesHeld } from './roles-held'
 import { defaultKindOf, SHIPPED_KIND } from './shipped-roles'

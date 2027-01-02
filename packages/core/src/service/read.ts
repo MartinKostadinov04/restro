@@ -51,8 +51,7 @@ import {
   sql,
 } from 'drizzle-orm'
 
-import { TABLET_PERMISSIONS, type VenueKey } from '../access'
-import { holdsStaffRightsOnly } from '../access/today'
+import type { VenueKey } from '../access'
 import { resolveRoutesIn } from '../apply/menu-routes'
 import type { AreaId, BarId, TableId } from '../ids'
 import type { LegalDetails } from '../legal-details'
@@ -150,7 +149,6 @@ import { type SeatedParty, seatedPartiesAtTables } from './reservations/seated-p
 import type { PriceChange } from './results'
 import { sentOrderLinesOf } from './send'
 import { type GatheringShare, gatheringShares } from './share-rows'
-import { askedOfAMarker } from './staff'
 import { withoutTipMinor } from './staff-amount'
 import { staffNames } from './staff-names'
 import { readTableCapabilities } from './table-capabilities'
@@ -1281,12 +1279,6 @@ export interface Tonight {
   /** What the actor holds here (D212); the screen hides what the server would refuse anyway. */
   readonly keys: readonly VenueKey[]
   /**
-   * What `device.mark_shared` asks of the account that makes its own browser the bar's tablet
-   * (RR-O35), so the screen offers it to nobody else. It compares them with what Restro ships for a
-   * tablet: one the club gave more is compared when it is pressed.
-   */
-  readonly mayBecomeTablet: boolean
-  /**
    * True when the actor is a shared device's own account: it reads Tonight with what the tablet's
    * own role holds, and a person's PIN names who answers (D122 §7).
    */
@@ -1489,7 +1481,7 @@ export async function readTonight(
 
     const opened = await open(tx, input)
     if (!opened.ok) return opened
-    const { may, held, device, today: day } = opened.reader
+    const { may, device, today: day } = opened.reader
     if (!may('tonight.see')) return { ok: false, code: 'permission_denied' } as const
     const readsTips = may('records.tips')
 
@@ -1828,10 +1820,6 @@ export async function readTonight(
     const tonight: Tonight = {
       serviceDate: day,
       keys: nightKeysOf(opened.reader),
-      mayBecomeTablet:
-        held.has('night.view') &&
-        holdsStaffRightsOnly(held) &&
-        askedOfAMarker(TABLET_PERMISSIONS).every((key) => may(key)),
       device,
       bars: venueBars,
       tables: tables.map((row) => ({

@@ -26,7 +26,15 @@ vi.mock('next/navigation', () => ({
 }))
 
 function studio(held: readonly MenuKey[]) {
-  const { view, ids } = makeTestView()
+  const { view: made, ids } = makeTestView()
+  // Every section with its stored names, which the names dialog opens over.
+  const sections = Object.fromEntries(
+    Object.entries(made.sections).map(([id, section]) => [
+      id,
+      { ...section, names: { own: {}, pos: {} } },
+    ]),
+  )
+  const view = { ...made, sections }
   return renderWithIntl(
     <Composer
       venueId="vn_0123456789ABCDEFGHIJKL"
@@ -106,5 +114,41 @@ describe('an item’s boxes', () => {
     expect(may('menu.item_name')('name', 'en_US')).toBe(false)
     expect(may('menu.item_translate')('description', 'en_US')).toBe(true)
     expect(may('menu.item_translate')('description', 'bg_BG')).toBe(false)
+  })
+})
+
+// The screen is in English here and the menu's main language is Bulgarian (#1281): renaming in place
+// writes English, which asks translating; the names dialog opens each field by its own permission.
+describe('renaming by either permission', () => {
+  const namesDialog = async (held: readonly MenuKey[]) => {
+    studio(held)
+    await userEvent.click(screen.getAllByTestId('section-menu')[0] as HTMLElement)
+    await userEvent.click(screen.getByTestId('section-names'))
+    const panel = await screen.findByTestId('names-panel')
+    return [...panel.querySelectorAll('input')].map((input) => [input.lang, !input.disabled])
+  }
+
+  it('lets a translator type in the other languages only', async () => {
+    expect(await namesDialog(['menu.item_translate'])).toEqual([
+      ['bg', false],
+      ['en', true],
+    ])
+  })
+
+  it('lets whoever names sections type in the main language only', async () => {
+    expect(await namesDialog(['menu.section_name'])).toEqual([
+      ['bg', true],
+      ['en', false],
+    ])
+  })
+
+  it('offers the pencil for the language it would write', () => {
+    studio(['menu.item_translate'])
+    expect(screen.queryByTestId('section-rename-start')).not.toBeNull()
+  })
+
+  it('offers no pencil that the server would refuse', () => {
+    studio(['menu.section_name'])
+    expect(screen.queryByTestId('section-rename-start')).toBeNull()
   })
 })

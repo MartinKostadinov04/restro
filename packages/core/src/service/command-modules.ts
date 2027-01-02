@@ -219,7 +219,6 @@ export const COMMAND_MODULES = {
   'pin.reset': null,
   'pin.reset_many': null,
   'pin.reveal': null,
-  'device.mark_shared': null,
   'device.revoke': null,
   'device.code_issue': null,
   'device.code_cancel': null,

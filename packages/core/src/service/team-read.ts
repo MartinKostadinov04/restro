@@ -28,11 +28,11 @@ import {
   type PermissionKey,
   shippedRole,
 } from '../access'
+import { isPhoneAccountEmail } from '../phone-account'
 import { type Standing, type StandingInput, standingIn } from './access'
 import type { ReadOnly } from './grants'
 import { holdsEverywhere, mayRemoveWithoutRole, peopleWithoutRole } from './leaving'
 import { restroGiver } from './own-phones'
-import { isPhoneAccountEmail } from './phone-account'
 import { shownToLess } from './pin-marks'
 import { givenByRole, mayAt, mayChangePerson, mayGive, type Place } from './power'
 import { editedAt } from './role-use'

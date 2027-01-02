@@ -69,8 +69,8 @@ function isRefusal(answer: unknown): boolean {
   return (answer as { ok?: unknown }).ok === false
 }
 
-/** Just under how many actions there are (241), so that a way of finding them that loses some is seen. */
-const FLOOR = 235
+/** Just under how many actions there are (253), so that a way of finding them that loses some is seen. */
+const FLOOR = 245
 
 describe.skipIf(!hasDatabase)('organisation B against organisation A (as restro_app)', () => {
   let owner: pg.Pool

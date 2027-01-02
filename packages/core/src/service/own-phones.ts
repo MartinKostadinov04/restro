@@ -13,13 +13,12 @@
 
 import { authPasskey, authUser, personPhoneCodes, personPhones } from '@restro/db'
 import { and, asc, eq, gt, inArray, isNull, like, or, type SQL, sql } from 'drizzle-orm'
-
+import { PHONE_ACCOUNT_EMAIL_DOMAIN } from '../phone-account'
 import type { ServiceTx } from './definition'
 import type { ReadOnly } from './grants'
 import { endPhonesOf } from './leaving'
 import type { LogEntryInput } from './log'
 import type { OrganizationTx } from './organization/definition'
-import { PHONE_ACCOUNT_EMAIL_DOMAIN } from './phone-account'
 import { holdsMore } from './pin-marks'
 import { roleLogsOf } from './role-use'
 import { type HeldAssignment, rolesHeldBy } from './roles-held'

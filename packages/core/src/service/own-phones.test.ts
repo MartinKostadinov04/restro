@@ -8,10 +8,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import type { PermissionKey } from '../access'
 import { hasDatabase } from '../apply/test-database'
+import { isPhoneAccountEmail, PHONE_ACCOUNT_EMAIL_DOMAIN } from '../phone-account'
 import { openTeamRows } from '../testing/team-world'
 import { deviceCodeHash, deviceCodeSelector, generateDeviceCode } from './device-pairing'
 import { applyService, SERVICE_COMMANDS, type ServiceCommand } from './index'
-import { isPhoneAccountEmail, PHONE_ACCOUNT_EMAIL_DOMAIN } from './phone-account'
 import {
   NewPasskeySchema,
   PHONE_CODE_LIVE_MAX,
@@ -938,7 +938,7 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
         staffMemberId: mine.id,
         roleId: more,
         where: [second as `vn_${string}`],
-      } as const
+      } satisfies ServiceCommand
       await agreeing(giving, 1, [phone])
       expect((await logOf(mine)).at(-1)).toMatchObject({
         to_state: 'own_phone_ended',
@@ -958,7 +958,7 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
         staffMemberId: narrowed.id,
         roleId: managing,
         where: 'organization',
-      } as const
+      } satisfies ServiceCommand
       await agreeing(ending, 1, [theirs])
 
       const boss = await world.everywhere('owner')
@@ -1018,7 +1018,7 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
         version: 1,
         add: [],
         remove: ['tonight.see'],
-      } as const
+      } satisfies ServiceCommand
       const held = () =>
         one<{ version: number; permissions: string[] }>(
           'select version, permissions from restro.roles where id = $1',
@@ -1098,7 +1098,7 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
         staffMemberId: giver.id,
         roleId: managing,
         where: [first as `vn_${string}`],
-      } as const
+      } satisfies ServiceCommand
       await world.accepted(leaving, owner.as)
       expect((await person(who, here.as)).phones).toMatchObject([{ givenBy: null }])
       expect((await person(who)).phones).toMatchObject([{ givenBy: { name: expect.any(String) } }])

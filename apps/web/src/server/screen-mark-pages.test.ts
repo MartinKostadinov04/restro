@@ -29,7 +29,7 @@ vi.mock('@/server/staff/acting', () => ({
   signedInActor: async () => ({ kind: 'user', userId: 'u1', sessionId: 's1' }),
 }))
 vi.mock('@/server/tonight/load', () => ({
-  loadTonightView: read('actions', { ok: true, view: { can: {}, barTablet: false } }),
+  loadTonightView: read('actions', { ok: true, view: { can: {} } }),
 }))
 vi.mock('@/server/tonight/night-load', () => ({
   loadNightAccess: async () => ({
