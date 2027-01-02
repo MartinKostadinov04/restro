@@ -5,16 +5,19 @@
  * word: nothing says "not charged" after it.
  */
 import {
+  alerts,
   logEntries,
   PAYMENT_HOLD_FINAL_STATES,
   paymentHolds,
   payments,
   type ReadTx,
 } from '@restro/db'
-import { and, type Column, eq, gt, inArray, type SQL, sql } from 'drizzle-orm'
+import { and, type Column, eq, exists, gt, inArray, isNull, type SQL, sql } from 'drizzle-orm'
 
+import { PAYMENT_CHECK_FAILED_KIND } from './alert-rules'
 import { billClosedUntaken, captureAnswers, isFinalPaymentState } from './capture-state'
 import type { ServiceTx } from './definition'
+import { insertPaymentAlert } from './payment-alert'
 
 export const LATE_ANSWER_KIND = 'payment.late_answer'
 /** *Backend*: on that entry, the card of a group payment that was charged. */
@@ -34,6 +37,33 @@ export function lateChargesOf(payment: PaymentRef): SQL | undefined {
     eq(logEntries.kind, LATE_ANSWER_KIND),
     eq(logEntries.toState, 'charged'),
   )
+}
+
+/**
+ * Of these payments, the one-card ones that ended not charged and whose provider said later that the
+ * card was charged, each with its provider's kind (#1529): what the `payment_check_failed` alert then
+ * says, who may clear it and when it is raised once more all ask here. Never a group payment: its late
+ * charge is of one of its cards, and the alert has no words for that.
+ */
+export async function chargedAfterNotCharged(
+  tx: Pick<ReadTx, 'select'>,
+  venueId: string,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  if (ids.length === 0) return new Map()
+  const rows = await tx
+    .select({ id: payments.id, providerKind: payments.providerKind })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.venueId, venueId),
+        inArray(payments.id, [...ids]),
+        eq(payments.state, 'not_charged'),
+        isNull(payments.sharedMinor),
+        exists(tx.select({ seq: logEntries.seq }).from(logEntries).where(lateChargesOf(payments))),
+      ),
+    )
+  return new Map(rows.map((row) => [row.id, row.providerKind]))
 }
 
 export interface LateAnswer {
@@ -113,7 +143,8 @@ export async function logLateStep(stx: ServiceTx, id: string, step: StepOutcome)
  * charged" is of the whole payment: news only where it was not known, and only once every card of it
  * is answered and none was charged. One card's payment whose bill was closed first
  * (`billClosedUntaken`) still waits for its money: that charge is no late answer, and
- * `payment.captured` records it.
+ * `payment.captured` records it. A charge staff were told would not come is told them too
+ * (`tellLateCharge`).
  */
 export async function logLateAnswer(
   stx: ServiceTx,
@@ -159,6 +190,32 @@ export async function logLateAnswer(
       ...(answer === 'charged' && holdId !== null ? { [LATE_HOLD_DETAIL]: holdId } : {}),
     },
   })
+  if (answer === 'charged') await tellLateCharge(stx, payment)
+}
+
+/**
+ * The alert of a payment stopped before its close says by itself that the card was charged, as long as
+ * it is open. Where staff are done with it, it is raised once more, with the Log's entry and so once
+ * per charge (#1529). A payment that never had one gets none here. The alerts are read without a lock:
+ * Done waits for the payment, which the caller holds (`alertDone`).
+ */
+async function tellLateCharge(
+  stx: ServiceTx,
+  payment: typeof payments.$inferSelect,
+): Promise<void> {
+  if (!(await chargedAfterNotCharged(stx.tx, stx.venueId, [payment.id])).has(payment.id)) return
+  const told = await stx.tx
+    .select({ doneAt: alerts.doneAt })
+    .from(alerts)
+    .where(
+      and(
+        eq(alerts.venueId, stx.venueId),
+        eq(alerts.kind, PAYMENT_CHECK_FAILED_KIND),
+        eq(alerts.subjectId, payment.id),
+      ),
+    )
+  if (told.length === 0 || told.some((alert) => alert.doneAt === null)) return
+  await insertPaymentAlert(stx, payment, PAYMENT_CHECK_FAILED_KIND)
 }
 
 /**

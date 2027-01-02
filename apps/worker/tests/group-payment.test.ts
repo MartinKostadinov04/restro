@@ -5933,7 +5933,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
 
     it.each(causes)(
       '%s, and a card its guest took back was charged: that card is refunded, and told of first',
-      async (_name, _expected, happens) => {
+      async (_name, expected, happens) => {
         const id = await shared()
         await holding(id, 6_000)
         await chargedAfterWithdrawal(id, 2_000)
@@ -5944,7 +5944,10 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         expect(charged).toHaveLength(1)
         // Every charged card, in full, and the provider took the refund.
         expect(await refundRows(id)).toMatchObject([{ hold_id: charged[0]?.id, sent: true }])
-        expect(await told(id)).toEqual(toldEverywhere('charged'))
+        // Where paying in the app no longer works, the guests pay at the till.
+        expect(await told(id)).toEqual(
+          toldEverywhere(expected === 'not_charged' ? 'charged' : 'charged_pos'),
+        )
       },
     )
 

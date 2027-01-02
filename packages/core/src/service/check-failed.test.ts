@@ -14,6 +14,7 @@ import { applyService } from './apply-service'
 import { paymentsWithChargedCard } from './check-failed'
 import type { ServiceActor } from './context'
 import { readTonight, type ServiceCommand } from './index'
+import { chargedAfterNotCharged } from './late-answer'
 
 const CHECK_FAILED = 'payment_check_failed'
 const RELEASE_REFUSED = 'payment_release_refused'
@@ -145,8 +146,12 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       const refused = { reason: 'access_refused', providerKind: 'sim-pay' }
       const expected = [
         [await addStopped({ cards: [null, 2000] }), 'charged'],
-        [await addStopped({ cards: [2000, null], alert: refused }), 'charged'],
-        [await addStopped({ cards: [2000, null], alert: { reason: 'access_removed' } }), 'charged'],
+        [await addStopped({ cards: [2000, null], alert: { reason: 'paying_paused' } }), 'charged'],
+        [await addStopped({ cards: [2000, null], alert: refused }), 'charged_pos'],
+        [
+          await addStopped({ cards: [2000, null], alert: { reason: 'access_removed' } }),
+          'charged_pos',
+        ],
         [await addStopped({ cards: [null, null] }), 'not_charged'],
         [await addStopped(), 'not_charged'],
         [await addStopped({ alert: refused }), 'access_refused'],
@@ -331,12 +336,179 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       expect(before).toMatchObject([{ code, done_at: null }])
     })
 
-    it('stays where the refused release is done with, so one of the two is always open', async () => {
+    it('a charged card is told once more where the refused release is done with (#1529)', async () => {
       const id = await addStopped({ state: 'cancelling' })
       await refuses(id, 'not_supported')
       await closeReleaseRefused(id)
       await refuses(id, 'already_captured')
-      expect(await openOf(id)).toEqual([CHECK_FAILED])
+      expect(await openOf(id)).toEqual([RELEASE_REFUSED])
+      const told = await releaseRefusedOf(id)
+      expect(told.map((row) => row.code)).toEqual(['not_supported', 'already_captured'])
+      await refuses(id, 'already_captured')
+      expect(await releaseRefusedOf(id)).toEqual(told)
+      // Done with too: another try of the release tells nobody again.
+      await closeReleaseRefused(id)
+      await refuses(id, 'already_captured')
+      expect(await openOf(id)).toEqual([])
+    })
+  })
+
+  describe('the provider says later that the card was charged (#1529)', () => {
+    const send = async (
+      command: Record<string, unknown>,
+      actor: ServiceActor = { kind: 'system' },
+    ) => {
+      const { result } = await applyService(world.app, command as unknown as ServiceCommand, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        origin: actor.kind === 'system' ? 'worker' : 'staff',
+        actor,
+        jobId: `job-${randomUUID()}`,
+      })
+      return result
+    }
+    /** The provider's answer to the capture, which comes after the payment's end. */
+    const chargedLate = async (paymentId: string, holdId?: string) =>
+      expect(
+        await send({
+          type: 'payment.step',
+          paymentId,
+          ...(holdId === undefined ? {} : { holdId }),
+          step: 'capture',
+          outcome: 'done',
+          answer: null,
+          idempotencyKey: `restro:${holdId ?? paymentId}:capture`,
+        }),
+      ).toMatchObject({ status: 'accepted' })
+    const lateEntries = async (paymentId: string) =>
+      (
+        await run(
+          `select kind from restro.log_entries
+            where payment_id = $1 and kind = 'payment.late_answer'`,
+          [paymentId],
+        )
+      ).rowCount
+    const alertIds = async (paymentId: string) =>
+      (
+        await run(
+          `select id, done_at is null as open from restro.alerts
+            where subject_id = $1 and kind = $2 order by raised_at, done_at nulls last`,
+          [paymentId, CHECK_FAILED],
+        )
+      ).rows as { id: string; open: boolean }[]
+    const openId = async (paymentId: string) =>
+      (await alertIds(paymentId)).find((row) => row.open)?.id as string
+    const markDone = (alertId: string, actor: ServiceActor = owner) =>
+      send({ type: 'alert.done', alertId }, actor)
+    /** Somebody who sees and clears alerts, and holds these permissions too. */
+    const staffWith = async (...more: string[]) => {
+      const userId = await world.addUser('member')
+      const staffMemberId = await world.addStaff(['alerts.answer'], userId)
+      await run(
+        `update restro.roles set permissions = permissions || $2::text[]
+          where id in (select role_id from restro.role_assignments where staff_member_id = $1)`,
+        [staffMemberId, more],
+      )
+      return asUser(userId)
+    }
+    const removed = { reason: 'access_removed' }
+
+    it('the open alert says so, with the provider, and is not raised again', async () => {
+      const id = await addStopped({ state: 'not_charged', alert: removed })
+      const before = await alertIds(id)
+      expect(await caseOf(id)).toBe('access_removed')
+      await chargedLate(id)
+      const [alert] = await alertsOnTonight()
+      expect(alert).toMatchObject({ checkFailed: 'late', lateProviderKind: 'sim-pay' })
+      await chargedLate(id)
+      expect(await alertIds(id)).toEqual(before)
+    })
+
+    it('an alert that is done is raised once more, once per charge', async () => {
+      const id = await addStopped({ state: 'not_charged', alert: removed })
+      expect(await markDone(await openId(id))).toMatchObject({ status: 'accepted' })
+      await chargedLate(id)
+      const raised = await alertIds(id)
+      expect(raised.map((row) => row.open).sort()).toEqual([false, true])
+      expect(await caseOf(id)).toBe('late')
+      await chargedLate(id)
+      expect(await alertIds(id)).toEqual(raised)
+      expect(await markDone(await openId(id))).toMatchObject({ status: 'accepted' })
+      await chargedLate(id)
+      expect((await alertIds(id)).map((row) => row.open)).toEqual([false, false])
+      expect(await lateEntries(id)).toBe(1)
+    })
+
+    it('only who may follow up payments says it is seen', async () => {
+      const id = await addStopped({ state: 'not_charged', alert: removed })
+      await chargedLate(id)
+      const alertId = await openId(id)
+      expect(await markDone(alertId, await staffWith())).toMatchObject({
+        status: 'refused',
+        code: 'permission_denied',
+      })
+      expect(await openId(id)).toBe(alertId)
+      expect(await markDone(alertId, await staffWith('payments.answer'))).toMatchObject({
+        status: 'accepted',
+      })
+      expect(await openId(id)).toBeUndefined()
+    })
+
+    it('whoever clears alerts still clears one whose card was not charged', async () => {
+      const waiter = await staffWith()
+      for (const alert of [removed, {}]) {
+        const id = await addStopped({ state: 'not_charged', alert })
+        expect(await markDone(await openId(id), waiter)).toMatchObject({ status: 'accepted' })
+        expect(await openId(id)).toBeUndefined()
+      }
+    })
+
+    it('raises nothing for a payment whose end staff were never alerted to', async () => {
+      const id = await addStopped({ state: 'not_charged' })
+      await run('delete from restro.alerts where subject_id = $1', [id])
+      await chargedLate(id)
+      expect(await lateEntries(id)).toBe(1)
+      expect(await alertIds(id)).toEqual([])
+    })
+
+    // No words are settled for one card of several, so a shared payment keeps what it said.
+    it('a card of a shared payment changes no words, raises nothing and asks nobody more', async () => {
+      const waiter = await staffWith()
+      const id = await addStopped({ state: 'not_charged', cards: [null, null], alert: removed })
+      const [card] = (
+        await run('select id from restro.payment_holds where payment_id = $1 limit 1', [id])
+      ).rows
+      await chargedLate(id, card.id)
+      expect(await lateEntries(id)).toBe(1)
+      expect(await caseOf(id)).toBe('access_removed')
+      expect(await markDone(await openId(id), waiter)).toMatchObject({ status: 'accepted' })
+
+      const done = await addStopped({ state: 'not_charged', cards: [null, null], alert: removed })
+      const [other] = (
+        await run('select id from restro.payment_holds where payment_id = $1 limit 1', [done])
+      ).rows
+      await markDone(await openId(done), waiter)
+      await chargedLate(done, other.id)
+      expect(await lateEntries(done)).toBe(1)
+      expect((await alertIds(done)).map((row) => row.open)).toEqual([false])
+    })
+
+    it('reads them in one statement, however many, and of this venue only', async () => {
+      const first = await addStopped({ state: 'not_charged', alert: removed })
+      const one = await counted()
+      await chargedLate(first)
+      const second = await addStopped({ state: 'not_charged', alert: removed })
+      await chargedLate(second)
+      expect(await counted()).toBe(one)
+      const read = (venueId: string) =>
+        chargedAfterNotCharged(drizzle(world.owner), venueId, [first, second])
+      expect(await read(world.venueId)).toEqual(
+        new Map([
+          [first, 'sim-pay'],
+          [second, 'sim-pay'],
+        ]),
+      )
+      expect(await read(newId('vn'))).toEqual(new Map())
     })
   })
 })

@@ -158,9 +158,11 @@ const PAID_TWICE = {
   toast: 'm_paid_twice_toast',
 } as const
 
-/** Why a payment was stopped before its close (#1516): none but the first says a card was charged. */
+/** Why a payment was stopped before its close (#1516): only the first three say a card was charged. */
 const STOPPED_WORDS = {
   charged: 'mc_d_charged',
+  charged_pos: 'mc_d_charged_pos',
+  late: 'mc_d_late',
   access_refused: 'mc_d_access',
   access_removed: 'mc_d_removed',
   not_charged: 'mc_d',
@@ -406,10 +408,14 @@ export function useMoneyRowParts(
       {earlier === null ? null : <p className="text-muted-foreground">{earlier}</p>}
     </div>
   )
+  // A charge the provider told of too late leaves its refund to a person: only who may answer a
+  // payment says it is seen (#1529), and core lets nobody else.
+  const late = m.checkFailed === 'late'
   const mayAck =
     m.alertId !== '' &&
     offered(view, 'alertDone') &&
-    (!ack.money || view.can.moneyTodo || view.device)
+    (!ack.money || view.can.moneyTodo || view.device) &&
+    (!late || offered(view, 'answerMoney'))
   // A booking's row opens its night's reservations, as the 48-hour warning's does (#583).
   const open =
     booking === undefined ? null : (
@@ -436,7 +442,11 @@ export function useMoneyRowParts(
               ...(view.device
                 ? {
                     pin: {
-                      level: ack.money ? pinFor('alertDone', 'moneyTodo') : pinFor('alertDone'),
+                      level: ack.money
+                        ? pinFor('alertDone', 'moneyTodo')
+                        : late
+                          ? pinFor('alertDone', 'answerMoney')
+                          : pinFor('alertDone'),
                       title: t(ack.label),
                       body: description,
                       // A money alert's answer is confirmed on the sheet, remembered person or not.

@@ -4,19 +4,21 @@
 // it sent and to whom, and a venue-level pause is kept as an alert that closes when the pause
 // lifts, so "paused" and "back" travel like every other alert.
 //
-// Locks, in the fixed order (lock-order.ts): the pauses are only read, then the alert rows.
+// Locks, in the fixed order (lock-order.ts): the pauses are only read, then the alert rows, then the
+// payment of a stopped payment's alert.
 
 import { createHash } from 'node:crypto'
 
-import { alerts, bars, pauses, pushSubscriptions } from '@restro/db'
+import { alerts, bars, pauses, payments, pushSubscriptions } from '@restro/db'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { newId } from '../ids'
 import { readModules } from '../modules'
 import { RECEIVERS, readDelivery, recordStep, STEPS, withDelivery } from './alert-delivery'
-import { alertPermission, PAUSED_KIND, ruleOf } from './alert-rules'
+import { alertPermission, PAUSED_KIND, PAYMENT_CHECK_FAILED_KIND, ruleOf } from './alert-rules'
 import type { ServiceTx } from './definition'
+import { chargedAfterNotCharged } from './late-answer'
 import { tableOfAlert } from './log'
 import type { OrganizationTx } from './organization/definition'
 import { pausesOfVenue } from './pause-scope'
@@ -104,8 +106,9 @@ export function endpointHashOf(endpoint: string): string {
  * `alert.done`: staff mark an alert Done, in Tonight or from the venue's Telegram group (`via`
  * says which). Needs `calls.alert_done` and the permission of the alert's kind; an alert for Restro's admin
  * team only an operator answers; one that closes by itself (a pause) has no Done, nor has a card
- * payment's question, which only its answer closes (#112). A repeat finds it done and changes
- * nothing.
+ * payment's question, which only its answer closes (#112). While a stopped payment's alert says that
+ * the card was charged after all, it needs `payments.answer` too (#1529): a person has that money to
+ * refund. A repeat finds it done and changes nothing.
  */
 export async function alertDone(
   stx: ServiceTx,
@@ -130,6 +133,20 @@ export async function alertDone(
   if (rule.closesByAnswer) return refused(null, 'alert_needs_answer')
   if (alert.doneAt !== null) {
     return accepted(null, { details: { state: 'done', changed: false, kind: alert.kind } })
+  }
+  if (alert.kind === PAYMENT_CHECK_FAILED_KIND) {
+    // Locked whoever asks, so a charge being recorded right now is either read here or finds this
+    // alert done and raises it once more (`logLateAnswer`).
+    stx.rows.claim('payment', [alert.subjectId])
+    await stx.tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(eq(payments.id, alert.subjectId))
+      .for('update')
+    const late = await chargedAfterNotCharged(stx.tx, stx.venueId, [alert.subjectId])
+    if (late.has(alert.subjectId) && !stx.inRole('payments.answer')) {
+      return refused(null, 'permission_denied')
+    }
   }
   await stx.tx
     .update(alerts)

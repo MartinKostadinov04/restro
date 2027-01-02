@@ -345,6 +345,7 @@ export {
   nextIdleCheckAt,
 } from './idle-check'
 export { languageTrace } from './language-trace'
+export { chargedAfterNotCharged } from './late-answer'
 export {
   holdsLease,
   LEASE_SCOPES,

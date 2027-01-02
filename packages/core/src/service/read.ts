@@ -87,6 +87,7 @@ import { type CheckFailedCase, checkFailedCase, paymentsWithChargedCard } from '
 import type { ServiceActor } from './context'
 import { groupPaysAcross } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
+import { chargedAfterNotCharged } from './late-answer'
 import type { LeaseScope } from './leases'
 import { lineRefundStanding } from './line-refund-state'
 import { nightKeysOf, open, type TonightRefusal } from './night-read'
@@ -1319,6 +1320,8 @@ export interface Tonight {
     readonly booking?: AlertBooking
     /** Why a payment stopped before its close (`payment_check_failed`, #1516). */
     readonly checkFailed?: CheckFailedCase
+    /** The kind of the provider that said later that the card was charged (`late`, #1529). */
+    readonly lateProviderKind?: string
   }[]
   /**
    * Why card payments in the app are stopped at the venue, or null while they flow (or were never
@@ -1601,16 +1604,15 @@ export async function readTonight(
             )
             .orderBy(logEntries.at)
 
-    // The payments stopped before their close, for who reads that alert: whether a card was charged.
+    // The payments stopped before their close, for who reads that alert: whether a card was charged,
+    // and whether the provider said so only later.
     const checkFailedNeeds = alertPermission(PAYMENT_CHECK_FAILED_KIND, 'venue')
     const seesCheckFailed = checkFailedNeeds === null || may(checkFailedNeeds)
-    const withChargedCard = await paymentsWithChargedCard(
-      tx,
-      venue.id,
-      openAlerts.flatMap((alert) =>
-        seesCheckFailed && alert.kind === PAYMENT_CHECK_FAILED_KIND ? [alert.subjectId] : [],
-      ),
+    const stoppedIds = openAlerts.flatMap((alert) =>
+      seesCheckFailed && alert.kind === PAYMENT_CHECK_FAILED_KIND ? [alert.subjectId] : [],
     )
+    const withChargedCard = await paymentsWithChargedCard(tx, venue.id, stoppedIds)
+    const chargedLate = await chargedAfterNotCharged(tx, venue.id, stoppedIds)
 
     // The shares still gathering their holds: every role reads them, they name nobody (D160 2.16).
     const shares = await gatheringShares(tx, venue.id)
@@ -1888,14 +1890,19 @@ export async function readTonight(
               : undefined
           return booking === undefined ? alert : { ...alert, booking }
         })
-        .map((alert) =>
-          alert.kind === PAYMENT_CHECK_FAILED_KIND
-            ? {
-                ...alert,
-                checkFailed: checkFailedCase(alert.details, withChargedCard.has(alert.subjectId)),
-              }
-            : alert,
-        ),
+        .map((alert) => {
+          if (alert.kind !== PAYMENT_CHECK_FAILED_KIND) return alert
+          const lateProviderKind = chargedLate.get(alert.subjectId)
+          return {
+            ...alert,
+            checkFailed: checkFailedCase(
+              alert.details,
+              withChargedCard.has(alert.subjectId),
+              lateProviderKind !== undefined,
+            ),
+            ...(lateProviderKind === undefined ? {} : { lateProviderKind }),
+          }
+        }),
       landedLate: landed.flatMap((row) =>
         row.sentOrderId === null ? [] : [{ sentOrderId: row.sentOrderId, at: row.at }],
       ),
