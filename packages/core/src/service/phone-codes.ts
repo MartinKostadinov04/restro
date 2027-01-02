@@ -43,7 +43,14 @@ import { isPhoneAccountEmail, phoneAccountEmail } from '../phone-account'
 import { AccountIdSchema } from './context'
 import { defineCommand, type ServiceTx } from './definition'
 import { holdsOperatorGrant } from './grants'
-import { asRestroGiver, codeEntry, endOwnPhones, givenInLog, restroGiver } from './own-phones'
+import {
+  asRestroGiver,
+  authRowId,
+  codeEntry,
+  endOwnPhones,
+  givenInLog,
+  restroGiver,
+} from './own-phones'
 import { holdsMore, powerNextTo } from './pin-marks'
 import { accepted, refused, type ServiceResult } from './results'
 import { type HeldAssignment, rolesHeldBy } from './roles-held'
@@ -406,9 +413,6 @@ export async function tryPhoneCode(
   })
   return refused(null, locked ? 'code_locked' : 'code_wrong')
 }
-
-/** A new id for a row of Better Auth's, which has no prefix. */
-const authRowId = (): string => newId('pn').slice('pn_'.length)
 
 /** The account for this person's phones, its one membership, and the person's link to it. */
 async function makeAccount(stx: ServiceTx, person: Person, userId: string): Promise<boolean> {

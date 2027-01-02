@@ -47,53 +47,76 @@ export async function applyOrganization(
   if (!parsed.success) return refused(null, 'invalid_command')
   if (definition.sender.origin !== context.origin) return refused(null, 'origin_not_allowed')
 
-  const { tenantId } = context
-  const now = context.now ?? new Date()
-  const provenance = provenanceOf(context)
-  const via: Via = context.origin === 'staff' ? 'studio' : 'worker'
-  try {
-    return await withTenantWrite(pool, tenantId, async (tx) => {
-      await tx.execute(sql.raw(`set local lock_timeout = '${SERVICE_LOCK_TIMEOUT}'`))
-      await tx.execute(sql.raw(`set local statement_timeout = '${SERVICE_STATEMENT_TIMEOUT}'`))
-      const live = await lockWholeOrganization(tx, tenantId, 'share')
-      // Asked once the locks are held: somebody whose role ended while this waited is refused.
-      const refusal = await senderRefusal(tx, definition.sender, context, now)
-      if (refusal !== null) return refused(null, refusal)
-
-      const otx: OrganizationTx = {
-        tx,
-        tenantId,
-        now,
-        provenance,
-        actor: context.actor,
-        venues: live,
-        log: async (entry) => {
-          await appendOrganizationLogEntry(tx, { tenantId, provenance, via }, entry)
-        },
-        logAt: async (venue, entry) => {
-          await appendLogEntry(
-            tx,
-            {
-              tenantId,
-              venueId: venue.id,
-              serviceDate: serviceDate(now, venue.timezone, venue.serviceDayEndsAt),
-              provenance,
-              via,
-            },
-            entry,
-          )
-        },
-      }
-      const result = await definition.handle(otx, parsed.data)
-      if (result.status === 'refused') throw new Refusal(result)
+  return allOrNothing(() =>
+    withTenantWrite(pool, context.tenantId, async (tx) => {
+      const otx = await lockedOrganization(tx, definition.sender, context)
+      const result = undoIfRefused(await definition.handle(otx, parsed.data))
       if (definition.holds === 'changed') await endOutgrownPhones(otx)
       return result
-    })
+    }),
+  )
+}
+
+/** Passes an accepted answer on; a refusal takes back all the transaction wrote. */
+export function undoIfRefused(result: ServiceResult): ServiceResult {
+  if (result.status === 'refused') throw new Refusal(result)
+  return result
+}
+
+/** The answer of a transaction: what it gave, or the refusal that rolled it back. */
+export async function allOrNothing(run: () => Promise<ServiceResult>): Promise<ServiceResult> {
+  try {
+    return await run()
   } catch (error) {
     if (error instanceof Refusal) return error.result
     const code = postgresCode(error)
     if (code !== null && BUSY_CODES.has(code)) return refused(null, 'busy')
     throw error
+  }
+}
+
+/**
+ * Locks the organisation the transaction is scoped to and asks whether the sender may: what its
+ * change is written with. Throws the refusal otherwise (`allOrNothing`).
+ */
+export async function lockedOrganization(
+  tx: WriteTx,
+  sender: OrganizationSender,
+  context: OrganizationContext,
+): Promise<OrganizationTx> {
+  const { tenantId } = context
+  const now = context.now ?? new Date()
+  const provenance = provenanceOf(context)
+  const via: Via = context.origin === 'staff' ? 'studio' : 'worker'
+  await tx.execute(sql.raw(`set local lock_timeout = '${SERVICE_LOCK_TIMEOUT}'`))
+  await tx.execute(sql.raw(`set local statement_timeout = '${SERVICE_STATEMENT_TIMEOUT}'`))
+  const live = await lockWholeOrganization(tx, tenantId, 'share')
+  // Asked once the locks are held: somebody whose role ended while this waited is refused.
+  const refusal = await senderRefusal(tx, sender, context, now)
+  if (refusal !== null) throw new Refusal(refused(null, refusal))
+  return {
+    tx,
+    tenantId,
+    now,
+    provenance,
+    actor: context.actor,
+    venues: live,
+    log: async (entry) => {
+      await appendOrganizationLogEntry(tx, { tenantId, provenance, via }, entry)
+    },
+    logAt: async (venue, entry) => {
+      await appendLogEntry(
+        tx,
+        {
+          tenantId,
+          venueId: venue.id,
+          serviceDate: serviceDate(now, venue.timezone, venue.serviceDayEndsAt),
+          provenance,
+          via,
+        },
+        entry,
+      )
+    },
   }
 }
 

@@ -11,7 +11,13 @@ import { hasDatabase } from '../apply/test-database'
 import { isPhoneAccountEmail, PHONE_ACCOUNT_EMAIL_DOMAIN } from '../phone-account'
 import { openTeamRows } from '../testing/team-world'
 import { deviceCodeHash, deviceCodeSelector, generateDeviceCode } from './device-pairing'
-import { applyService, SERVICE_COMMANDS, type ServiceCommand } from './index'
+import {
+  applyMyPasskey,
+  applyService,
+  type MyPasskeyChange,
+  SERVICE_COMMANDS,
+  type ServiceCommand,
+} from './index'
 import { readLog } from './night-read'
 import {
   NewPasskeySchema,
@@ -923,7 +929,34 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
     })
 
     describe('the Log’s line about a passkey of somebody’s own account', () => {
-      const added = { type: 'passkey.log_mine', step: 'passkey_added', device: 'Mac' } as const
+      const passkey = (device: 'Mac' | null) => ({
+        credentialId: randomUUID(),
+        publicKey: 'a-key',
+        counter: 0,
+        transports: [],
+        rpId: 'localhost',
+        device,
+        copyable: false,
+        copied: false,
+      })
+      const change = (
+        what: MyPasskeyChange,
+        actor: Parameters<typeof applyMyPasskey>[2]['actor'],
+        signedInAt = new Date(),
+      ) =>
+        applyMyPasskey(world.app, what, {
+          actor,
+          organizations: [world.tenantId],
+          signedInAt,
+          jobId: `req-${randomUUID()}`,
+        })
+      const keysOf = async (userId: string) =>
+        (
+          await world.owner.query<{ id: string; live: boolean }>(
+            'select id, revoked_at is null as live from restro.auth_passkey where user_id = $1',
+            [userId],
+          )
+        ).rows
       const linesOf = async (who: { readonly id: string }) =>
         (await world.logOf('staffMemberId', who.id))
           .filter(({ to_state }) => /^passkey_/.test(to_state))
@@ -931,9 +964,13 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
 
       it('is the organisation’s, and every venue’s they work at', async () => {
         const who = await world.person([small, first])
-        expect(await world.runWide(added, who.as)).toMatchObject({ status: 'accepted' })
-        const removed = { ...added, step: 'passkey_removed', device: null } as const
-        expect(await world.runWide(removed, who.as)).toMatchObject({ status: 'accepted' })
+        const done = { status: 'accepted' }
+        expect(await change({ type: 'add', passkey: passkey('Mac') }, who.as)).toMatchObject(done)
+        const [key] = await keysOf(who.userId)
+        const remove = { type: 'remove', passkeyId: key?.id ?? '', alertsHere: null } as const
+        expect(await change(remove, who.as)).toMatchObject(done)
+        expect(await keysOf(who.userId)).toEqual([{ id: key?.id, live: false }])
+        expect(await change(remove, who.as)).toMatchObject(refused('phone_missing'))
         const at = (step: string, device: string | null) =>
           [null, first].map((venue_id) => ({
             venue_id,
@@ -942,7 +979,7 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
           }))
         expect(await linesOf(who)).toEqual([
           ...at('passkey_added', 'Mac'),
-          ...at('passkey_removed', null),
+          ...at('passkey_removed', 'Mac'),
         ])
         const read = await readLog(world.app, {
           tenantId: world.tenantId,
@@ -963,14 +1000,15 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       it('is nobody’s who doesn’t work here, and asks for a fresh sign-in of their own', async () => {
         const who = await world.person([small, first])
         const signedInAt = new Date(Date.now() - 20 * 60_000)
-        expect(await world.runWide(added, who.as, { signedInAt })).toMatchObject(
-          refused('sign_in_again'),
-        )
-        expect(await world.runWide(added, await world.operator())).toMatchObject(
+        const added = { type: 'add', passkey: passkey(null) } as const
+        expect(await change(added, who.as, signedInAt)).toMatchObject(refused('sign_in_again'))
+        expect(await change(added, await world.operator())).toMatchObject(
           refused('own_sign_in_required'),
         )
+        expect(await keysOf(who.userId)).toEqual([])
         await world.accepted({ type: 'staff.archive', staffMemberId: who.id }, owner.as)
-        expect(await world.runWide(added, who.as)).toMatchObject({ status: 'accepted' })
+        expect(await change(added, who.as)).toMatchObject({ status: 'accepted' })
+        expect(await keysOf(who.userId)).toHaveLength(1)
         expect(await linesOf(who)).toEqual([])
       })
     })

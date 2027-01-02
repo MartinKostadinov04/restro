@@ -13,8 +13,17 @@
 
 import { createHash } from 'node:crypto'
 
-import { authPasskey, authUser, personPhoneCodes, personPhones, staffMembers } from '@restro/db'
+import {
+  authPasskey,
+  authSession,
+  authUser,
+  personPhoneCodes,
+  personPhones,
+  staffMembers,
+} from '@restro/db'
+import type { WriteTx } from '@restro/db/write'
 import { and, asc, eq, gt, inArray, isNull, like, or, type SQL, sql } from 'drizzle-orm'
+import { newId } from '../ids'
 import { PHONE_ACCOUNT_EMAIL_DOMAIN } from '../phone-account'
 import type { ServiceTx } from './definition'
 import type { ReadOnly } from './grants'
@@ -42,9 +51,11 @@ export interface OwnPhone {
   readonly device: string | null
 }
 
+/** A new id for a row of Better Auth's, which has no prefix. */
+export const authRowId = (): string => newId('pn').slice('pn_'.length)
+
 /** What may happen to a passkey of somebody's own account, as its Log entry says it. */
-export const PASSKEY_STEPS = ['passkey_added', 'passkey_removed'] as const
-type PasskeyStep = (typeof PASSKEY_STEPS)[number]
+type PasskeyStep = 'passkey_added' | 'passkey_removed'
 
 /** Somebody of Restro's team gave it: `operator:` and their account. */
 const BY_RESTRO = 'operator:'
@@ -341,9 +352,8 @@ export async function removeMyPhone(
 }
 
 /**
- * `passkey.log_mine`: the Log's line about a passkey somebody added to the account they sign in to with
- * an email, or removed from it. The passkey itself belongs to no organisation, so the web app writes
- * it and sends this for each one the person is in; nothing is written where they don't work any more.
+ * The Log's line about a passkey somebody added to the account they sign in to with an email, or
+ * removed from it (`applyMyPasskey`); none where they don't work any more.
  */
 export async function logMyPasskey(
   otx: OrganizationTx,
@@ -369,6 +379,87 @@ export async function logMyPasskey(
     details: { staffMemberId: person.id, device },
   })
   return accepted(null)
+}
+
+/** A live passkey of somebody's own account, as it was before they remove it. */
+interface MyPasskey {
+  readonly userId: string
+  readonly device: string | null
+  /** Whether it has ever signed anybody in. */
+  readonly used: boolean
+  /** Whether the sign-in that asks was made with it. */
+  readonly ofThisSignIn: boolean
+}
+
+/** The passkey, or null when it ended already or is anybody else's. */
+export async function myPasskey(
+  tx: ReadOnly,
+  passkeyId: string,
+  mine: { readonly userId: string; readonly sessionId: string },
+): Promise<MyPasskey | null> {
+  const [key] = await tx
+    .select({
+      device: authPasskey.device,
+      lastUsedAt: authPasskey.lastUsedAt,
+      session: authSession.id,
+    })
+    .from(authPasskey)
+    .leftJoin(
+      authSession,
+      and(eq(authSession.passkeyId, authPasskey.id), eq(authSession.id, mine.sessionId)),
+    )
+    .where(
+      and(
+        eq(authPasskey.id, passkeyId),
+        eq(authPasskey.userId, mine.userId),
+        isNull(authPasskey.revokedAt),
+      ),
+    )
+  if (key === undefined) return null
+  return {
+    userId: mine.userId,
+    device: key.device,
+    used: key.lastUsedAt !== null,
+    ofThisSignIn: key.session !== null,
+  }
+}
+
+/** Adds the passkey to somebody's own account. */
+export async function saveMyPasskey(
+  tx: WriteTx,
+  userId: string,
+  passkey: Omit<typeof authPasskey.$inferInsert, 'id' | 'userId'>,
+): Promise<ServiceResult> {
+  const saved = await tx
+    .insert(authPasskey)
+    .values({ id: authRowId(), userId, ...passkey })
+    .onConflictDoNothing({ target: authPasskey.credentialId })
+    .returning({ id: authPasskey.id })
+  return saved.length === 0 ? refused(null, 'already_here') : accepted(null)
+}
+
+/**
+ * Ends it. `busy` when it signed somebody in for the first time since `before` was read: alerts may
+ * have been switched on with it, and nobody has ended them.
+ */
+export async function endMyPasskey(
+  tx: WriteTx,
+  passkeyId: string,
+  before: MyPasskey,
+): Promise<ServiceResult> {
+  const [ended] = await tx
+    .update(authPasskey)
+    .set({ revokedAt: sql`now()`, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(authPasskey.id, passkeyId),
+        eq(authPasskey.userId, before.userId),
+        isNull(authPasskey.revokedAt),
+      ),
+    )
+    .returning({ lastUsedAt: authPasskey.lastUsedAt })
+  if (ended === undefined) return refused(null, 'phone_missing')
+  return ended.lastUsedAt !== null && !before.used ? refused(null, 'busy') : accepted(null)
 }
 
 /** The same, from a venue's command. */

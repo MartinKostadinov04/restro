@@ -18,7 +18,7 @@ import {
   venues,
 } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 
 import type { VenueKey } from '../access'
 import { newId } from '../ids'
@@ -85,15 +85,25 @@ export async function markedDevicesOf(
   return rows.map((row) => row.id)
 }
 
-/** Ends the account's installed devices for alerts in this organisation; how many there were. */
+/**
+ * Ends the account's installed devices for alerts in this organisation, but for the one of `keep`
+ * (an endpoint's hash); how many there were.
+ */
 export async function endPhonesOf(
   stx: Pick<ServiceTx, 'tx' | 'provenance'>,
   userId: string,
+  keep: string | null = null,
 ): Promise<number> {
   const ended = await stx.tx
     .update(pushSubscriptions)
     .set({ revokedAt: sql`now()`, ...stx.provenance, updatedAt: sql`now()` })
-    .where(and(eq(pushSubscriptions.userId, userId), isNull(pushSubscriptions.revokedAt)))
+    .where(
+      and(
+        eq(pushSubscriptions.userId, userId),
+        isNull(pushSubscriptions.revokedAt),
+        keep === null ? undefined : ne(pushSubscriptions.endpointHash, keep),
+      ),
+    )
     .returning({ endpointHash: pushSubscriptions.endpointHash })
   return ended.length
 }
