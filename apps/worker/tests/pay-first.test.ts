@@ -36,10 +36,10 @@ import {
   upsertBarsyVenues,
 } from '@restro/core/apply'
 import { prepareMenu, prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
+import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import {
   applyService,
-  DEFAULT_ROLE_PERMISSIONS,
   GUEST_LIMITS,
   GuestLimiter,
   guestState,
@@ -754,7 +754,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     const id = await held(1_000)
     const row = await drive(id)
     expect(row).toMatchObject({ state: 'unconfirmed', reason: 'entered_check_failed' })
-    expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
+    expect(await alertsOf(id)).toEqual(['payment_unconfirmed:payments.todo_see'])
     expect(calls('closeBill')).toBe(0)
     await drive(id, 3)
     expect(await stored(id)).toMatchObject({ state: 'unconfirmed' })
@@ -866,7 +866,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       })
       expect((await steps(id)).slice(-2)).toEqual(['release:attempting', 'release:done'])
       expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'released' })])
-      expect(await alertsOf(id)).toEqual(['payment_capture_failed:money.follow_up'])
+      expect(await alertsOf(id)).toEqual(['payment_capture_failed:payments.todo_see'])
       expect(await saysBillClosed(id)).toEqual([{ closed: false }])
       expect(engine.movedMinor(own())).toBe(moved)
     })
@@ -928,7 +928,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(await sentOrderOf(id)).toMatchObject({ state: 'added' })
       expect(paymentBills()).toEqual([expect.objectContaining({ state: 'open' })])
       expect(calls('closeBill')).toBe(0)
-      expect(await alertsOf(id)).toEqual(['payment_stranded:alerts.answer'])
+      expect(await alertsOf(id)).toEqual(['payment_stranded:calls.see'])
       expect(await strandedBecause(id)).toEqual([because])
 
       // Staff clear the payment table on the till: it is free for the next payment.
@@ -1106,7 +1106,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
         captured_minor: null,
       })
       expect(await sentOrderOf(id)).toMatchObject({ state: 'added' })
-      expect(await alertsOf(id)).toEqual(['payment_stranded:alerts.answer'])
+      expect(await alertsOf(id)).toEqual(['payment_stranded:calls.see'])
       expect(paymentBills().map((bill) => bill.state)).toEqual(['open'])
     })
 
@@ -1192,7 +1192,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
         await pass(id, BETWEEN_RUNS_MS)
         await drive(id, 2)
         expect(await linesChecked(id)).toEqual({ back: false, checked: ['not_recorded'] })
-        expect(await alertsOf(id)).toEqual(['payment_stranded:alerts.answer'])
+        expect(await alertsOf(id)).toEqual(['payment_stranded:calls.see'])
       },
     )
 
@@ -1225,7 +1225,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       await pass(id, BETWEEN_RUNS_MS)
       await drive(id, 2)
       expect(await linesChecked(id)).toEqual({ back: false, checked: ['not_recorded'] })
-      expect(await alertsOf(id)).toEqual(['payment_stranded:alerts.answer'])
+      expect(await alertsOf(id)).toEqual(['payment_stranded:calls.see'])
     })
 
     it('with a capture that got no answer: outcome unknown, for staff and for Restro’s team', async () => {
@@ -1238,7 +1238,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(await drive(id, 3)).toMatchObject({ state: 'outcome_unknown', captured_minor: null })
       expect((await alertsOf(id)).sort()).toEqual([
         'payment_outcome_unknown:null',
-        'payment_stranded:alerts.answer',
+        'payment_stranded:calls.see',
       ])
     })
   })
@@ -1253,7 +1253,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     await query(VENUE_ACCOUNT_IS, [other.provider, demo.venueId])
     const row = await drive(id).finally(() => query(VENUE_ACCOUNT_IS, [accountRef, demo.venueId]))
     expect(row).toMatchObject({ state: 'unconfirmed', reason: 'entered_check_failed' })
-    expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
+    expect(await alertsOf(id)).toEqual(['payment_unconfirmed:payments.todo_see'])
     expect(calls('closeBill')).toBe(0)
     expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'held' })])
     const [tries] = await query<{ count: string }>(
@@ -1347,7 +1347,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       fault({ on: 'addRows', fault: { kind: 'hang' } })
       const row = await drive(id)
       expect(row).toMatchObject({ state: 'unconfirmed', reason: 'enter_unknown' })
-      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
+      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:payments.todo_see'])
       expect(await sentOrderOf(id)).toMatchObject({ state: 'unconfirmed' })
       await drive(id, 3)
       expect(await stored(id)).toMatchObject({ state: 'unconfirmed', reason: 'enter_unknown' })
@@ -1386,7 +1386,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       fault({ on: 'closeBill', fault: { kind: 'landsThenHangs' } })
       expect(await drive(id)).toMatchObject({ state: 'unconfirmed', reason: 'close_unknown' })
       // A fresh question for the close, one only.
-      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
+      expect(await alertsOf(id)).toEqual(['payment_unconfirmed:payments.todo_see'])
       expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
       expect(await alertsOf(id)).toEqual([])
       expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
@@ -1406,7 +1406,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       await query(`update restro.places set state = 'deleted' where table_id = $1`, [tableId])
       try {
         expect(await drive(id, 3)).toMatchObject({ state: 'unconfirmed', reason: 'enter_unknown' })
-        expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
+        expect(await alertsOf(id)).toEqual(['payment_unconfirmed:payments.todo_see'])
         expect(await steps(id)).not.toContainEqual(expect.stringMatching(/^release:/))
         expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'held' })])
       } finally {
