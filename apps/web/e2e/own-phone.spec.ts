@@ -1,0 +1,183 @@
+import { type Browser, type CDPSession, expect, type Page, test } from '@playwright/test'
+
+import { signInAs } from './sign-in'
+import { ADMIN_EMAIL, expectHydrated, PASSKEY_ORIGIN, VENUE_NAME } from './support'
+
+// A person's own phone (#1280) on a production build, in Bulgarian, as the demo owner and the person:
+//
+//   The owner adds a person, opens their sheet and gets a code for a phone; the phone types it on
+//   /phone, its lock is used, and it is signed in; the owner's dialog says so by itself
+//   The phone signs out and in again with its lock, and no email
+//   The code works once; a phone whose lock isn't used gets nothing, and the code stays good
+//   The owner removes the phone: it is out at its next page and can't sign in again
+//   Where a phone can't be set up, the page names the shared tablet
+//
+// A passkey belongs to a name, never to an IP address, so these pages are served on `localhost`
+// (`PASSKEY_ORIGIN`, a web server of its own). The phone's lock is Chromium's own stand-in, which the
+// DevTools protocol gives (`WebAuthn.addVirtualAuthenticator`): the signature, the challenge and the
+// "was the lock used" mark are real, and our server checks them as on a phone.
+test.describe.configure({ mode: 'serial' })
+test.setTimeout(180_000)
+
+// A name of this run's own: an earlier run's person may still be in a reused database.
+const PERSON = `Тест Телефон ${Date.now()}`
+
+/** The first screen the person's role opens; its address takes a few steps to settle on. */
+const INSIDE = /\/venues\/vn_[^/?]+\//
+
+interface Phone {
+  readonly page: Page
+  /** Whether whoever holds the phone uses its lock when it asks. */
+  readonly lockIsUsed: (used: boolean) => Promise<void>
+  readonly close: () => Promise<void>
+}
+
+/** A phone: a browser of its own at a phone's size, with a screen lock. */
+async function phone(browser: Browser): Promise<Phone> {
+  const context = await browser.newContext({
+    baseURL: PASSKEY_ORIGIN,
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  })
+  const page = await context.newPage()
+  const devtools: CDPSession = await context.newCDPSession(page)
+  await devtools.send('WebAuthn.enable')
+  const { authenticatorId } = await devtools.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  })
+  return {
+    page,
+    lockIsUsed: async (isUserVerified) => {
+      await devtools.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified })
+    },
+    close: () => context.close(),
+  }
+}
+
+async function typeCode(page: Page, code: string) {
+  await page.goto('/phone')
+  const field = page.getByLabel('Код')
+  await expectHydrated(field)
+  await field.fill(code)
+  await page.getByRole('button', { name: 'Настрой този телефон' }).click()
+}
+
+const noSidewaysScroll = async (page: Page) =>
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  )
+
+let owner: Page
+let theirs: Phone
+let inside = ''
+
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(180_000)
+  const context = await browser.newContext({
+    baseURL: PASSKEY_ORIGIN,
+    viewport: { width: 1280, height: 900 },
+  })
+  owner = await context.newPage()
+  // Through the form: a session kept from another spec is another address's.
+  await signInAs(owner, ADMIN_EMAIL, { lands: /\/venues$/, fresh: true })
+  await owner
+    .getByRole('link', { name: new RegExp(VENUE_NAME) })
+    .first()
+    .click()
+  await expect(owner).toHaveURL(/\/venues\/vn_[^/?]+/)
+  const venueId = new URL(owner.url()).pathname.split('/')[2] ?? ''
+  await owner.goto(`/venues/${venueId}/settings?section=staff`)
+  await owner.getByRole('button', { name: 'Добави човек' }).first().click()
+  await owner.getByLabel('Име').fill(PERSON)
+  await owner.getByRole('button', { name: 'Добави', exact: true }).click()
+  await expect(owner.getByTestId('pin-result')).toBeVisible()
+  await owner.getByRole('button', { name: 'Готово' }).click()
+  await owner.getByRole('button', { name: `Какво може да прави ${PERSON}` }).click()
+  await expect(owner.getByTestId('person-phones')).toContainText('Още няма телефони.')
+  theirs = await phone(browser)
+})
+test.afterAll(async () => {
+  await theirs?.close()
+  await owner?.context().close()
+})
+
+const dialog = () => owner.getByRole('dialog', { name: `Код за ${PERSON}` })
+
+test('sets a phone up with a code, and the owner sees it come in', async () => {
+  await owner.getByRole('button', { name: 'Добави телефон' }).click()
+  const shown = dialog().getByTestId('person-phone-code')
+  await expect(shown).toHaveText(/^[0-9A-Z]{3}-[0-9A-Z]{3}-[0-9A-Z]{3}$/)
+  const code = (await shown.textContent()) ?? ''
+  await expect(dialog()).toContainText(`${PASSKEY_ORIGIN}/phone`)
+  const { page } = theirs
+
+  // The lock isn't used: nothing is set up, and the code is still good.
+  await theirs.lockIsUsed(false)
+  await typeCode(page, code)
+  await expect(page.getByTestId('phone-error')).toBeVisible()
+  await noSidewaysScroll(page)
+  await theirs.lockIsUsed(true)
+
+  // Typed the way people type: small letters, spaces.
+  await typeCode(page, code.toLowerCase().replaceAll('-', ' '))
+  await expect(page).toHaveURL(INSIDE, { timeout: 30_000 })
+  inside = page.url()
+  // The address made for their account is nobody's business, theirs included.
+  await expect(page.locator('body')).not.toContainText('@')
+
+  await expect(dialog().getByRole('status')).toHaveText('Телефонът е добавен.')
+  await dialog().getByRole('button', { name: 'Готово' }).click()
+  await expect(owner.getByTestId('person-phones').getByRole('listitem')).toHaveCount(1)
+
+  // It worked once.
+  await typeCode(page, code)
+  await expect(page.getByTestId('phone-error')).toHaveText('Кодът вече не важи. Поискайте нов.')
+})
+
+test('signs out, and in again with the lock alone', async () => {
+  const { page } = theirs
+  await page.goto('/login')
+  // Still signed in: the failed code took nothing away.
+  await expect(page).not.toHaveURL(/\/login/)
+  await page.context().clearCookies()
+  await page.goto('/login')
+  await noSidewaysScroll(page)
+  await page.getByRole('button', { name: 'Влез без парола' }).click()
+  await expect(page).toHaveURL(INSIDE, { timeout: 30_000 })
+})
+
+test('ends at once when the owner removes the phone', async () => {
+  const section = owner.getByTestId('person-phones')
+  await section.getByRole('button', { name: /^Премахни: / }).click()
+  await owner.getByRole('button', { name: 'Премахни телефона' }).click()
+  await expect(owner.getByText('Телефонът е премахнат.')).toBeVisible()
+  await expect(section.getByRole('listitem')).toHaveCount(0)
+
+  const { page } = theirs
+  await page.goto(inside)
+  await expect(page).toHaveURL(/\/login/)
+  await page.getByRole('button', { name: 'Влез без парола' }).click()
+  await expect(page.getByTestId('login-error')).toHaveText(
+    'Това устройство вече не може да влиза. Поискайте нов код или влезте с имейл.',
+  )
+  await expect(page).toHaveURL(/\/login/)
+})
+
+test('names the shared tablet where a phone can’t be set up', async ({ page }) => {
+  // The other web server's address is an IP address, which can have no passkey.
+  await page.goto('/phone')
+  await expect(page.getByTestId('phone-error')).toHaveText(
+    'На този телефон не може да се влиза така. Използвайте своя ПИН на общия таблет.',
+  )
+  await page.goto('/login')
+  await expect(page.getByLabel('Имейл')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Влез без парола' })).toHaveCount(0)
+})

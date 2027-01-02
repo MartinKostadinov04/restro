@@ -117,6 +117,7 @@ const view = (
         roleRefs: [BAR],
         hasPin: true,
         hasAccount: false,
+        ownAccount: false,
         everywhere: false,
         telegramGroup: false,
         manageable: true,
@@ -124,7 +125,6 @@ const view = (
     ],
     withoutRole: [],
     telegramGroup: false,
-    accounts: [],
     devices: [],
     pendingDevices: [],
     may,
@@ -697,6 +697,7 @@ describe('somebody whose only role is for the whole organisation', () => {
           id: ANA,
           name: 'Ana',
           hasAccount: true,
+          ownAccount: true,
           telegramGroup: false,
           organizationRoles: [{ name: 'Admin', kind: 'admin' }],
           manageable: true,
@@ -784,6 +785,10 @@ describe('one person', () => {
     permissions: [{ key: 'menu.see' as const, from: [{ roleId: BAR, venueId: HERE }] }],
     rolesElsewhere: false,
     mayChange: true,
+    phones: [],
+    ownAccount: false,
+    mayAddPhone: false,
+    mayEndPhone: false,
   }
   const answers = (over: Partial<typeof person> = {}) =>
     vi.mocked(readPersonAction).mockResolvedValue({ ...OK, person: { ...person, ...over } })

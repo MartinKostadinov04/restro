@@ -7,7 +7,11 @@
 // itself when it is pressed.
 
 import {
+  authPasskey,
+  authUser,
   type DbPool,
+  personPhoneCodes,
+  personPhones,
   roleAssignments,
   roles,
   sharedDevices,
@@ -15,7 +19,7 @@ import {
   venues,
   withTenant,
 } from '@restro/db'
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
 
 import {
   isPermissionKey,
@@ -26,7 +30,9 @@ import {
 } from '../access'
 import { type Standing, type StandingInput, standingIn } from './access'
 import type { ReadOnly } from './grants'
-import { mayRemoveWithoutRole, peopleWithoutRole, removesEverywhere } from './leaving'
+import { holdsEverywhere, mayRemoveWithoutRole, peopleWithoutRole } from './leaving'
+import { restroGiver } from './own-phones'
+import { isPhoneAccountEmail } from './phone-account'
 import { shownToLess } from './pin-marks'
 import { givenByRole, mayAt, mayChangePerson, mayGive, type Place } from './power'
 import { editedAt } from './role-use'
@@ -146,7 +152,28 @@ export interface PersonPermissions {
   readonly rolesElsewhere: boolean
   /** They hold nothing the viewer doesn't, anywhere: the viewer may change them. */
   readonly mayChange: boolean
+  /** Their own phones (#1280), the newest first. */
+  readonly phones: readonly PhoneShown[]
+  /** They sign in with an account of their own, so their phones are theirs to add. */
+  readonly ownAccount: boolean
+  /** Whether the viewer may make a code for another phone here (`phone.code_issue`). */
+  readonly mayAddPhone: boolean
+  /** Whether the viewer may end one of their phones (`phone.end`). */
+  readonly mayEndPhone: boolean
 }
+
+/** One of a person's own phones, as the viewer may be told of it. */
+export interface PhoneShown {
+  readonly id: string
+  /** What the browser said it runs on, or null when it said nothing known. */
+  readonly device: string | null
+  readonly addedAt: Date
+  /** Who gave the code; null for somebody the viewer doesn't see. */
+  readonly givenBy: { readonly name: string } | 'restro' | null
+}
+
+/** What became of a code: still waiting, a phone was added with it, or it no longer works. */
+export type PhoneCodeState = 'waiting' | 'added' | 'over'
 
 /** Somebody whose PIN has been shown to a person who holds less than they do. */
 export interface SeenPin {
@@ -332,22 +359,90 @@ const unmadeRole = (
   archivedAt: null,
 })
 
-/** Whether the Staff page of this venue lists a person who works nowhere to this viewer. */
-async function listedWithoutRole(
+/**
+ * Whether this viewer reaches a person who works nowhere from this venue: the Staff page lists them
+ * to whoever may remove them, or may end a phone they still have.
+ */
+async function reachesWithoutRole(
   tx: ReadOnly,
   standing: Standing,
   venueId: string,
   staffMemberId: string,
+  key: 'people.remove' | 'people.phone',
 ): Promise<boolean> {
   const last = (await peopleWithoutRole(tx, staffMemberId)).get(staffMemberId)
   if (last === undefined) return false
   const answer = mayRemoveWithoutRole(last, {
     venueId,
-    may: standing.access.holds('people.remove', { venueId }),
+    may: standing.access.holds(key, { venueId }),
     holdsAll: (keys) => standing.holdsAllOf([{ venueId, keys }]),
-    everywhere: removesEverywhere(standing),
+    everywhere: holdsEverywhere(standing, key),
   })
   return answer === 'yes'
+}
+
+/** A person's live phones, the newest first, each with who gave it where the viewer sees them. */
+async function phonesShown(
+  tx: ReadOnly,
+  staffMemberId: string,
+  sees: (held: readonly EverybodysRole[]) => boolean,
+  everybody: ReadonlyMap<string, readonly EverybodysRole[]>,
+): Promise<PhoneShown[]> {
+  const phones = await tx
+    .select({
+      id: personPhones.id,
+      device: authPasskey.device,
+      addedAt: personPhones.createdAt,
+      givenBy: personPhones.givenBy,
+      giver: staffMembers.displayName,
+    })
+    .from(personPhones)
+    .innerJoin(authPasskey, eq(authPasskey.id, personPhones.passkeyId))
+    .leftJoin(staffMembers, eq(staffMembers.id, personPhones.givenBy))
+    .where(and(eq(personPhones.staffMemberId, staffMemberId), isNull(personPhones.revokedAt)))
+    .orderBy(desc(personPhones.createdAt), desc(personPhones.id))
+  return phones.map(({ givenBy, giver, ...phone }) => ({
+    ...phone,
+    givenBy:
+      restroGiver(givenBy) !== null
+        ? 'restro'
+        : giver !== null && sees(everybody.get(givenBy) ?? [])
+          ? { name: giver }
+          : null,
+  }))
+}
+
+/** What became of a code made here, for whoever may make one. */
+export async function readPhoneCodeState(
+  pool: DbPool,
+  input: TeamReadInput & { readonly codeId: string },
+): Promise<
+  | { readonly ok: true; readonly state: PhoneCodeState }
+  | Refusal
+  | { readonly ok: false; readonly code: 'code_missing' }
+> {
+  return withTenant(pool, input.tenantId, async (tx) => {
+    const { standing, live } = await viewerOf(tx, input)
+    if (!live.some(({ id }) => id === input.venueId)) {
+      return { ok: false, code: 'venue_missing' } as const
+    }
+    if (!standing.access.holds('people.phone', { venueId: input.venueId })) {
+      return { ok: false, code: 'permission_denied' } as const
+    }
+    const [code] = await tx
+      .select({
+        endedAt: personPhoneCodes.endedAt,
+        endReason: personPhoneCodes.endReason,
+        late: sql<boolean>`${personPhoneCodes.expiresAt} <= now()`,
+      })
+      .from(personPhoneCodes)
+      .where(
+        and(eq(personPhoneCodes.id, input.codeId), eq(personPhoneCodes.venueId, input.venueId)),
+      )
+    if (code === undefined) return { ok: false, code: 'code_missing' } as const
+    if (code.endReason === 'used') return { ok: true, state: 'added' } as const
+    return { ok: true, state: code.endedAt !== null || code.late ? 'over' : 'waiting' } as const
+  })
 }
 
 /** What one person holds and where from, for somebody who holds `people.see` at this venue. */
@@ -368,22 +463,39 @@ export async function readPersonPermissions(
       return { ok: false, code: 'permission_denied' } as const
     }
     const [member] = await tx
-      .select({ id: staffMembers.id, name: staffMembers.displayName })
+      .select({
+        id: staffMembers.id,
+        name: staffMembers.displayName,
+        email: authUser.email,
+      })
       .from(staffMembers)
+      .leftJoin(authUser, eq(authUser.id, staffMembers.userId))
       .where(and(eq(staffMembers.id, input.staffMemberId), isNull(staffMembers.archivedAt)))
-    const all = (await rolesOfEverybody(tx)).get(input.staffMemberId) ?? []
+    const everybody = await rolesOfEverybody(tx)
+    const all = everybody.get(input.staffMemberId) ?? []
     const held = all.filter(({ deleted }) => !deleted)
-    const visible = held.filter(
-      ({ venueId }) => venueId === null || sees.some(({ id }) => id === venueId),
-    )
+    const isVisible = ({ venueId, deleted }: EverybodysRole) =>
+      !deleted && (venueId === null || sees.some(({ id }) => id === venueId))
+    const visible = held.filter(isVisible)
     const mayChange = mayChangePerson(standing, all)
+    // A role at a deleted venue asks for the permission in the whole organisation.
+    const reaches = async (key: 'people.remove' | 'people.phone') =>
+      (all.length === 0 || holdsEverywhere(standing, key)) &&
+      (await reachesWithoutRole(tx, standing, input.venueId, input.staffMemberId, key))
     // Somebody who works only at venues the viewer doesn't see is nobody they may be told of; nor is
     // somebody who works nowhere, but to those whose Staff page lists them.
     const told =
       held.length === 0
         ? mayChange &&
-          (all.length === 0 || removesEverywhere(standing)) &&
-          (await listedWithoutRole(tx, standing, input.venueId, input.staffMemberId))
+          ((await reaches('people.remove')) ||
+            ((await reaches('people.phone')) &&
+              (await tx.$count(
+                personPhones,
+                and(
+                  eq(personPhones.staffMemberId, input.staffMemberId),
+                  isNull(personPhones.revokedAt),
+                ),
+              )) > 0))
         : visible.length > 0
     if (member === undefined || !told) return { ok: false, code: 'staff_missing' } as const
     const gone = standing.holdsAllOf([{ venueId: null, keys: ['people.see'] }])
@@ -414,10 +526,22 @@ export async function readPersonPermissions(
           ))
       )
     }
+    // As `phone.end` and `phone.code_issue` ask it: at every place the person works.
+    const worksHere = all.some(({ venueId }) => venueId === null || venueId === input.venueId)
+    const mayEndPhone =
+      mayChange &&
+      all.every(({ venueId }) => mayAt(standing, 'people.phone', venueId)) &&
+      (worksHere || (await reaches('people.phone')))
+    const ownAccount = member.email !== null && !isPhoneAccountEmail(member.email)
     return {
       ok: true,
       person: {
-        ...member,
+        id: member.id,
+        name: member.name,
+        phones: await phonesShown(tx, member.id, (roles) => roles.some(isVisible), everybody),
+        ownAccount,
+        mayAddPhone: mayEndPhone && worksHere && !ownAccount,
+        mayEndPhone,
         roles: [...visible, ...gone].map((role) => ({
           roleId: role.roleId,
           name: role.name,

@@ -19,6 +19,8 @@ import {
   PHONE_CODE_VALID_SECONDS,
   phoneCodeHash,
 } from './phone-codes'
+import { readStaffSettings } from './staff-read'
+import { readPersonPermissions, readPhoneCodeState } from './team-read'
 import { withCommands } from './team-testing'
 
 const KEY = 'a-test-phone-code-key-of-32-characters-or-more'
@@ -190,6 +192,20 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       [sessionId, phone.userId, phone.passkeyId],
     )
     return { kind: 'user', userId: phone.userId, sessionId } as const
+  }
+  /** A change that ends phones: it asks first, with their number, and is made once that is agreed. */
+  const agreeing = async (
+    command: ServiceCommand,
+    phones: number,
+    ends: readonly { readonly phoneId: string }[],
+  ) => {
+    expect(await world.run(command, owner.as)).toMatchObject({
+      ...refused('phones_would_end'),
+      details: { phones },
+    })
+    for (const phone of ends) expect(await live(phone)).toBe(true)
+    await world.accepted({ ...command, endsPhones: phones } as ServiceCommand, owner.as)
+    for (const phone of ends) expect(await live(phone)).toBe(false)
   }
   const one = async <Row extends object>(text: string, ...values: unknown[]) =>
     (await world.owner.query<Row>(text, values)).rows[0]
@@ -702,7 +718,7 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       await world.accepted({ type: 'phone.end', phoneId: removed.phoneId }, owner.as)
       expect(await alertsOf(removed.userId)).toEqual([{ live: false }])
       expect(await alertsOf(outgrown.userId)).toEqual([{ live: true }])
-      await world.accepted({ type: 'staff.archive', staffMemberId: giver.id }, owner.as)
+      await agreeing({ type: 'staff.archive', staffMemberId: giver.id }, 1, [outgrown])
       expect(await alertsOf(outgrown.userId)).toEqual([{ live: false }])
     })
 
@@ -792,9 +808,7 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
         const as = await signedInOn(phone)
         const next = await phoneOf(who, as)
         const code = await codeFor(await somebody(), as)
-        await world.accepted({ type: 'staff.archive', staffMemberId: giver.id }, owner.as)
-        expect(await live(phone)).toBe(false)
-        expect(await live(next)).toBe(false)
+        await agreeing({ type: 'staff.archive', staffMemberId: giver.id }, 2, [phone, next])
         expect(await codeRow(code.codeId)).toMatchObject({ end_reason: 'cancelled' })
       })
 
@@ -919,16 +933,13 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       expect(await live(phone)).toBe(true)
       // The person is given more.
       const more = await world.role(['menu.item_price'])
-      await world.accepted(
-        {
-          type: 'staff.give_role',
-          staffMemberId: mine.id,
-          roleId: more,
-          where: [second as `vn_${string}`],
-        },
-        owner.as,
-      )
-      expect(await live(phone)).toBe(false)
+      const giving = {
+        type: 'staff.give_role',
+        staffMemberId: mine.id,
+        roleId: more,
+        where: [second as `vn_${string}`],
+      } as const
+      await agreeing(giving, 1, [phone])
       expect((await logOf(mine)).at(-1)).toMatchObject({
         to_state: 'own_phone_ended',
         details: { givenBy: giver.id },
@@ -938,21 +949,17 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
     it('the giver leaves, loses a role, or stops being an owner', async () => {
       const giver = await world.person([managing, null])
       const phone = await phoneOf(await somebody(), giver.as)
-      await world.accepted({ type: 'staff.archive', staffMemberId: giver.id }, owner.as)
-      expect(await live(phone)).toBe(false)
+      await agreeing({ type: 'staff.archive', staffMemberId: giver.id }, 1, [phone])
 
       const narrowed = await world.person([managing, null])
       const theirs = await phoneOf(await somebody(), narrowed.as)
-      await world.accepted(
-        {
-          type: 'staff.end_role',
-          staffMemberId: narrowed.id,
-          roleId: managing,
-          where: 'organization',
-        },
-        owner.as,
-      )
-      expect(await live(theirs)).toBe(false)
+      const ending = {
+        type: 'staff.end_role',
+        staffMemberId: narrowed.id,
+        roleId: managing,
+        where: 'organization',
+      } as const
+      await agreeing(ending, 1, [theirs])
 
       const boss = await world.everywhere('owner')
       const given = await phoneOf(await somebody(), boss.as)
@@ -996,9 +1003,206 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       // From a session that no live phone made, there is nobody whose word the new one could have.
       const other = { ...self, sessionId: `sess-${randomUUID()}` }
       expect(await world.run(issuing(who), other)).toMatchObject(refused('own_session_required'))
-      await world.accepted({ type: 'staff.archive', staffMemberId: giver.id }, owner.as)
-      expect(await live(phone)).toBe(false)
-      expect(await live(next)).toBe(false)
+      await agreeing({ type: 'staff.archive', staffMemberId: giver.id }, 2, [phone, next])
+    })
+
+    it('a change is not made, and nothing of it stays, until as many phones are agreed to', async () => {
+      const role = await world.role([...MANAGING])
+      const giver = await world.person([role, null])
+      await phoneOf(await somebody(), giver.as)
+      const code = await codeFor(await somebody(), giver.as)
+      await phoneOf(await somebody(), giver.as)
+      const save = {
+        type: 'role.save',
+        roleId: role,
+        version: 1,
+        add: [],
+        remove: ['tonight.see'],
+      } as const
+      const held = () =>
+        one<{ version: number; permissions: string[] }>(
+          'select version, permissions from restro.roles where id = $1',
+          role,
+        )
+      for (const endsPhones of [undefined, 0, 1]) {
+        const command = endsPhones === undefined ? save : { ...save, endsPhones }
+        expect(await world.run(command, owner.as)).toMatchObject({
+          ...refused('phones_would_end'),
+          details: { phones: 2 },
+        })
+      }
+      expect(await held()).toMatchObject({ version: 1 })
+      expect((await held())?.permissions).toContain('tonight.see')
+      expect(await codeRow(code.codeId)).toMatchObject({ end_reason: null })
+      const saved = await world.run({ ...save, endsPhones: 2 }, owner.as)
+      expect(saved).toMatchObject({ status: 'accepted', details: { ownPhonesEnded: 2 } })
+      expect((await held())?.permissions).not.toContain('tonight.see')
+    })
+  })
+
+  describe('what the settings read', () => {
+    const reading = async (who: { readonly id: string }, by: Actor = owner.as, venueId = first) =>
+      readPersonPermissions(world.app, {
+        tenantId: world.tenantId,
+        venueId,
+        actor: by,
+        staffMemberId: who.id,
+      })
+    const person = async (...args: Parameters<typeof reading>) => {
+      const read = await reading(...args)
+      if (!read.ok) throw new Error(read.code)
+      return read.person
+    }
+    const team = async (by: Actor, venueId = first) => {
+      const read = await readStaffSettings(world.app, {
+        tenantId: world.tenantId,
+        venueId,
+        actor: by,
+      })
+      if (!read.ok) throw new Error(read.code)
+      return read.settings
+    }
+
+    it('shows a person’s live phones, the newest first, with who gave each', async () => {
+      const giver = await world.person([managing, null])
+      const who = await somebody()
+      const older = await phoneOf(who, giver.as)
+      const gone = await phoneOf(who)
+      const newer = await phoneOf(who, await world.operator())
+      await world.accepted({ type: 'phone.end', phoneId: gone.phoneId }, owner.as)
+      const names = await one<{ name: string }>(
+        'select display_name as name from restro.staff_members where id = $1',
+        giver.id,
+      )
+      const read = await person(who)
+      expect(read).toMatchObject({ ownAccount: false, mayAddPhone: true, mayEndPhone: true })
+      expect(read.phones.map(({ id, givenBy }) => ({ id, givenBy }))).toEqual([
+        { id: newer.phoneId, givenBy: 'restro' },
+        { id: older.phoneId, givenBy: { name: names?.name } },
+      ])
+      expect(read.phones[0]).toMatchObject({ device: 'iPhone', addedAt: expect.any(Date) })
+      expect(JSON.stringify(read)).not.toContain(PHONE_ACCOUNT_EMAIL_DOMAIN)
+      expect(JSON.stringify(read)).not.toContain(older.passkeyId)
+    })
+
+    it('names a giver only to somebody who sees them', async () => {
+      const giver = await world.person([managing, second], [managing, first])
+      const who = await somebody()
+      await phoneOf(who, giver.as)
+      const here = await world.person([managing, first])
+      expect((await person(who, here.as)).phones[0]?.givenBy).toEqual({ name: expect.any(String) })
+      // The person works nowhere any more and the giver only at the other venue: the phone stays.
+      await world.accepted({ type: 'staff.unassign', staffMemberId: who.id }, owner.as)
+      const leaving = {
+        type: 'staff.end_role',
+        staffMemberId: giver.id,
+        roleId: managing,
+        where: [first as `vn_${string}`],
+      } as const
+      await world.accepted(leaving, owner.as)
+      expect((await person(who, here.as)).phones).toMatchObject([{ givenBy: null }])
+      expect((await person(who)).phones).toMatchObject([{ givenBy: { name: expect.any(String) } }])
+    })
+
+    it('offers nothing to somebody who may not do it', async () => {
+      const who = await somebody()
+      await phoneOf(who)
+      const nothing = { mayAddPhone: false, mayEndPhone: false }
+      const looking = await world.person([await world.role(['people.see']), first])
+      expect(await person(who, looking.as)).toMatchObject(nothing)
+      const senior = await world.withoutAccount([await world.role(['menu.item_price']), first])
+      const manager = await world.person([managing, first])
+      expect(await person(senior, manager.as)).toMatchObject({ mayChange: false, ...nothing })
+      // At every venue they work at: one without the permission there can do neither.
+      const both = await world.withoutAccount([small, first], [small, second])
+      const seesBoth = await world.person(
+        [managing, first],
+        [await world.role(['people.see', 'tonight.see']), second],
+      )
+      expect(await person(both, seesBoth.as)).toMatchObject({ mayChange: true, ...nothing })
+      // And what is offered is what the commands allow.
+      expect(await world.run(issuing(both), seesBoth.as)).toMatchObject(
+        refused('permission_denied'),
+      )
+    })
+
+    it('offers somebody with an account of their own no code', async () => {
+      const own = await world.person([small, first])
+      expect(await person(own)).toMatchObject({
+        ownAccount: true,
+        mayAddPhone: false,
+        mayEndPhone: true,
+        phones: [],
+      })
+    })
+
+    it('lists somebody with no role left to whoever may end the phone they still have', async () => {
+      const who = await somebody()
+      const phone = await phoneOf(who)
+      await world.accepted({ type: 'staff.unassign', staffMemberId: who.id }, owner.as)
+      const may = await world.person([
+        await world.role(['people.see', 'people.phone', 'tonight.see']),
+        first,
+      ])
+      const row = async () => (await team(may.as)).withoutRole.find(({ id }) => id === who.id)
+      expect(await row()).toMatchObject({ removable: false, hasAccount: true, ownAccount: false })
+      expect(await person(who, may.as)).toMatchObject({
+        mayEndPhone: true,
+        mayAddPhone: false,
+        phones: [{ id: phone.phoneId }],
+      })
+      const looks = await world.person([await world.role(['people.see', 'tonight.see']), first])
+      expect((await team(looks.as)).withoutRole.map(({ id }) => id)).not.toContain(who.id)
+      expect(await reading(who, looks.as)).toEqual({ ok: false, code: 'staff_missing' })
+      await world.accepted({ type: 'phone.end', phoneId: phone.phoneId }, may.as)
+      expect(await row()).toBeUndefined()
+      expect(await reading(who, may.as)).toEqual({ ok: false, code: 'staff_missing' })
+    })
+
+    it('says a person signs in on their own only while they have a phone', async () => {
+      const who = await somebody()
+      const row = async () => (await team(owner.as)).staff.find(({ id }) => id === who.id)
+      expect(await row()).toMatchObject({ hasAccount: false, ownAccount: false })
+      const phone = await phoneOf(who)
+      expect(await row()).toMatchObject({ hasAccount: true, ownAccount: false })
+      await world.accepted({ type: 'phone.end', phoneId: phone.phoneId }, owner.as)
+      expect(await row()).toMatchObject({ hasAccount: false, ownAccount: false })
+    })
+
+    it('says what became of a code, to whoever may make one here', async () => {
+      const state = (code: Code, by: Actor = owner.as, venueId = first) =>
+        readPhoneCodeState(world.app, {
+          tenantId: world.tenantId,
+          venueId,
+          actor: by,
+          codeId: code.codeId,
+        })
+      const who = await somebody()
+      const used = await codeFor(who)
+      expect(await state(used)).toEqual({ ok: true, state: 'waiting' })
+      await asPhone(saving(used, newAccount()))
+      expect(await state(used)).toEqual({ ok: true, state: 'added' })
+      const cancelled = await codeFor(who)
+      await world.accepted({ type: 'phone.code_cancel', codeId: cancelled.codeId }, owner.as)
+      expect(await state(cancelled)).toEqual({ ok: true, state: 'over' })
+      const late = await codeFor(who)
+      await world.owner.query(
+        "update restro.person_phone_codes set expires_at = now() - interval '1 second' where id = $1",
+        [late.codeId],
+      )
+      expect(await state(late)).toEqual({ ok: true, state: 'over' })
+      expect(await state(late, owner.as, second)).toEqual({ ok: false, code: 'code_missing' })
+      const looking = await world.person([await world.role(['people.see']), first])
+      expect(await state(late, looking.as)).toEqual({ ok: false, code: 'permission_denied' })
+      const boss = await elsewhere.everywhere('owner')
+      expect(
+        await readPhoneCodeState(elsewhere.app, {
+          tenantId: elsewhere.tenantId,
+          venueId: elsewhere.first,
+          actor: boss.as,
+          codeId: late.codeId,
+        }),
+      ).toEqual({ ok: false, code: 'code_missing' })
     })
   })
 

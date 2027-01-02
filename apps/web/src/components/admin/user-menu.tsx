@@ -41,7 +41,8 @@ import { stopPushOnThisBrowser } from '@/service/push-device'
 
 interface UserMenuProps {
   name: string
-  email: string
+  /** Null for somebody who signs in with their phone and has none. */
+  email: string | null
 }
 
 function initialOf(name: string): string {
@@ -136,7 +137,9 @@ export function UserMenu({ name, email }: UserMenuProps) {
               </Avatar>
               <div className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-semibold">{name}</span>
-                <span className="truncate text-xs text-muted-foreground">{email}</span>
+                {email === null ? null : (
+                  <span className="truncate text-xs text-muted-foreground">{email}</span>
+                )}
               </div>
               <ChevronsUpDownIcon className="ml-auto size-4" />
             </SidebarMenuButton>
@@ -154,7 +157,9 @@ export function UserMenu({ name, email }: UserMenuProps) {
                 </Avatar>
                 <div className="grid flex-1 text-left text-sm leading-tight">
                   <span className="truncate font-semibold">{name}</span>
-                  <span className="truncate text-xs text-muted-foreground">{email}</span>
+                  {email === null ? null : (
+                    <span className="truncate text-xs text-muted-foreground">{email}</span>
+                  )}
                 </div>
               </div>
             </DropdownMenuLabel>

@@ -15,19 +15,20 @@ import { getPool } from '../db'
 import { getAccess } from '../session'
 import {
   addPersonAction,
-  linkAccountAction,
   markSharedDeviceAction,
   removeForGoodAction,
   removeFromVenueAction,
   revokeSharedDeviceAction,
+  unlinkAccountAction,
 } from '../settings/staff-actions'
 import { loadStaffView } from '../settings/staff-view'
+import { settleMemberships } from '../staff/leaving'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { openTableAction, subscribePushAction } from '../tonight/actions'
 import { sentOrdersAction } from '../tonight/night-actions'
 import { venuePageGuard } from '../venue-page-guard'
 import { refusingFetch } from './attack-session'
-import { removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
+import { linkAccount, removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
 
 /** The browser asking: its cookies. The fakes of next/headers read it. */
 const browser = vi.hoisted(() => ({ cookie: '' }))
@@ -214,10 +215,7 @@ describe.skipIf(!hasDatabase)(
       )
       if (!added.ok) throw new Error(`not added: ${added.error}`)
       const staffMemberId = added.staffMemberId
-      const linked = await asOwner(org, () =>
-        linkAccountAction({ venueId: org.venues[0].id, staffMemberId, userId }),
-      )
-      expect(linked).toMatchObject({ ok: true })
+      await linkAccount(app, org, staffMemberId, userId)
       if (venues.includes(1)) {
         await roleRows(owner, org.tenantId).holdAtVenue(
           staffMemberId,
@@ -481,37 +479,27 @@ describe.skipIf(!hasDatabase)(
       expect(rows).toEqual([])
     }, 60_000)
 
-    it.each(['unlinked', 'replaced'] as const)(
-      'signs the old account out when it is %s, and removing the person afterwards leaves nobody in',
-      async (how) => {
-        const userId = await account(a)
-        const other = await account(a)
-        const staffMemberId = await hire(a, userId, [0, 1])
-        const phone = await signIn(userId)
-        const venueId = a.venues[0].id
-        const next_ = how === 'unlinked' ? null : other
-        const link = () =>
-          asOwner(a, () => linkAccountAction({ venueId, staffMemberId, userId: next_ }))
-        during.signOutFails = true
-        expect(await link()).toEqual({ ok: false, error: 'failed' })
-        // Out already: the sign-in is there and opens nothing.
-        expect(await sessionsOf(userId)).toHaveLength(1)
-        expect(await as(phone, () => page(a).catch(() => 'no answer'))).toBe('no answer')
-        during.signOutFails = false
-        // Asked again it changes nothing more and finishes the sign-out.
-        expect(await link()).toMatchObject({ ok: true })
-        expect(await sessionsOf(userId)).toEqual([])
-        expect(await memberRole(userId, a.tenantId)).toBe('left')
-        expect(await next(phone, a)).toEqual(REFUSED)
+    it('signs the account out when it is unlinked, and removing the person afterwards leaves nobody in', async () => {
+      const userId = await account(a)
+      const staffMemberId = await hire(a, userId, [0, 1])
+      const phone = await signIn(userId)
+      const venueId = a.venues[0].id
+      const unlink = () => asOwner(a, () => unlinkAccountAction({ venueId, staffMemberId }))
+      during.signOutFails = true
+      expect(await unlink()).toEqual({ ok: false, error: 'failed' })
+      // Out already: the sign-in is there and opens nothing.
+      expect(await sessionsOf(userId)).toHaveLength(1)
+      expect(await as(phone, () => page(a).catch(() => 'no answer'))).toBe('no answer')
+      during.signOutFails = false
+      // Asked again it changes nothing more and finishes the sign-out.
+      expect(await unlink()).toMatchObject({ ok: true })
+      expect(await sessionsOf(userId)).toEqual([])
+      expect(await memberRole(userId, a.tenantId)).toBe('left')
+      expect(await next(phone, a)).toEqual(REFUSED)
 
-        const mine = await signIn(other)
-        if (how === 'replaced') expect(await as(mine, () => page(a))).toBe(venueId)
-        expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })
-        expect(await as(await signIn(userId), () => page(a))).toBe('/no-organization')
-        if (how === 'replaced') expect(await as(mine, () => page(a))).toBe('/login')
-      },
-      60_000,
-    )
+      expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })
+      expect(await as(await signIn(userId), () => page(a))).toBe('/no-organization')
+    }, 60_000)
 
     it('signs an unlinked account out and says so, an owner’s and an admin’s too', async () => {
       const venueId = a.venues[0].id
@@ -520,9 +508,7 @@ describe.skipIf(!hasDatabase)(
         const staffMemberId =
           role === 'member' ? await hire(a, userId) : await alsoAtVenue(a, userId)
         await signIn(userId)
-        const answer = await asOwner(a, () =>
-          linkAccountAction({ venueId, staffMemberId, userId: null }),
-        )
+        const answer = await asOwner(a, () => unlinkAccountAction({ venueId, staffMemberId }))
         expect(answer, role).toMatchObject({ ok: true, details: { signIn: 'ended' } })
         expect(await sessionsOf(userId), role).toEqual([])
       }
@@ -532,11 +518,10 @@ describe.skipIf(!hasDatabase)(
       const userId = await account(a)
       const staffMemberId = await hire(a, userId)
       const venueId = a.venues[0].id
-      const link = (to: string | null) =>
-        asOwner(a, () => linkAccountAction({ venueId, staffMemberId, userId: to }))
-      await link(null)
+      await asOwner(a, () => unlinkAccountAction({ venueId, staffMemberId }))
       expect(await memberRole(userId, a.tenantId)).toBe('left')
-      expect(await link(userId)).toMatchObject({ ok: true })
+      await linkAccount(app, a, staffMemberId, userId)
+      await settleMemberships(a.tenantId)
       expect(await memberRole(userId, a.tenantId)).toBe('member')
       const phone = await signIn(userId)
       expect(await next(phone, a)).toMatchObject({ page: venueId, refresh: true })
@@ -651,6 +636,7 @@ describe.skipIf(!hasDatabase)(
         id: staffMemberId,
         name: 'Waiter',
         hasAccount: true,
+        ownAccount: true,
         telegramGroup: false,
         organizationRoles: [],
         manageable: true,
@@ -661,7 +647,7 @@ describe.skipIf(!hasDatabase)(
       expect(await as(phone, () => page(a))).toBe('/login')
     }, 60_000)
 
-    it('serves a reader the accounts and names of only the people they are shown', async () => {
+    it('serves a reader the names of only the people they are shown, and nobody’s account', async () => {
       const [first, second] = a.venues
       const rows = roleRows(owner, a.tenantId)
       const works = async (name: string, venueId: string, roleId: string) => {
@@ -694,19 +680,9 @@ describe.skipIf(!hasDatabase)(
         expect(served).toContain('Works Here')
         for (const secret of [there, 'Works Elsewhere']) expect(served).not.toContain(secret)
       }
-      const theirs = await read(oneOwner)
-      expect(theirs?.accounts.find(({ userId }) => userId === here)?.linkedTo).toBe('Works Here')
-      const whole = await read(admin)
-      expect(whole?.accounts.find(({ userId }) => userId === there)?.linkedTo).toBe(
-        'Works Elsewhere',
-      )
-      // Taking an account somebody unseen has: refused, and nobody is named.
-      const staffMemberId = await rows.personOf(here)
-      const refused = await as(await signIn(oneOwner), () =>
-        linkAccountAction({ venueId: first.id, staffMemberId, userId: there }),
-      )
-      expect(refused).toMatchObject({ ok: false, error: 'account_taken' })
-      expect(JSON.stringify(refused)).not.toContain('Works Elsewhere')
+      // No account and no address but the reader's own, to anybody.
+      const whole = JSON.stringify({ ...(await read(admin)), email: null })
+      for (const account of [here, there, '@']) expect(whole).not.toContain(account)
     }, 60_000)
 
     it('asks the database as often however many organisations an account has', async () => {

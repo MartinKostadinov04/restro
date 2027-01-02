@@ -29,7 +29,13 @@ import {
 } from '@restro/core/prepare-venue'
 import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
-import { endpointHashOf } from '@restro/core/service'
+import {
+  applyService,
+  deviceCodeSelector,
+  endpointHashOf,
+  generateDeviceCode,
+  PHONE_ACCOUNT_EMAIL_DOMAIN,
+} from '@restro/core/service'
 import type pg from 'pg'
 
 import { createItemAction, createSectionAction } from '@/composer/actions'
@@ -61,6 +67,12 @@ export interface SeededVenue {
   readonly role: string
   readonly staff: string
   readonly device: string
+  /** Somebody who signs in on their own phone (#1280), with the phone and its account. */
+  readonly phonePerson: string
+  readonly phoneAccount: string
+  readonly phone: string
+  /** A live code `staff` could add a phone with. */
+  readonly phoneCode: string
   /** The venue's floor plan, named after the organisation's marker (#327). */
   readonly plan: string
   /** A spot on the venue's floor plan, with its seats (#325), named after the marker too. */
@@ -126,6 +138,85 @@ export function idsOf(org: SeededOrg): string[] {
 /** A random 64-character hash, as the hash columns want. */
 function hex64(): string {
   return `${randomUUID()}${randomUUID()}`.replaceAll('-', '')
+}
+
+/** A person with a phone of their own, as setting one up leaves the rows, and a code for `staff`. */
+async function seedOwnPhone(
+  owner: pg.Pool,
+  at: { tenantId: string; venueId: string; staff: string; marker: string },
+): Promise<Pick<SeededVenue, 'phonePerson' | 'phoneAccount' | 'phone' | 'phoneCode'>> {
+  const phonePerson = newId('sm')
+  const phoneAccount = `phone-${randomUUID()}`
+  const phone = newId('pn')
+  const phoneCode = newId('pc')
+  await owner.query(
+    'insert into restro.auth_user (id, name, email, email_verified) values ($1, $2, $3, true)',
+    [phoneAccount, 'A made-up person', `${randomUUID()}@${PHONE_ACCOUNT_EMAIL_DOMAIN}`],
+  )
+  await owner.query(
+    `insert into restro.auth_member (id, organization_id, user_id, role)
+     values ($1, $2, $3, 'member')`,
+    [`mb-${phoneAccount}`, at.tenantId, phoneAccount],
+  )
+  await owner.query(
+    `insert into restro.auth_passkey
+       (id, user_id, credential_id, public_key, rp_id, device, copyable, copied)
+     values ($1, $1, $1, 'key', 'localhost', 'iPhone', true, true)`,
+    [phoneAccount],
+  )
+  await owner.query(
+    `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
+     values ($1, $2, $3, $4, $5, $6, $7)`,
+    [phonePerson, at.tenantId, `${at.marker} on a phone`, phoneAccount, ...SEED],
+  )
+  await owner.query(
+    `insert into restro.person_phones
+       (id, tenant_id, staff_member_id, passkey_id, given_by, source, actor, job_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [phone, at.tenantId, phonePerson, phoneAccount, 'operator:attack-seed', ...SEED],
+  )
+  await owner.query(
+    `insert into restro.person_phone_codes
+       (id, tenant_id, staff_member_id, venue_id, given_by, selector, code_hash, expires_at,
+        source, actor, job_id)
+     values ($1, $2, $3, $4, $5, $6, $7, now() + interval '1 hour', $8, $9, $10)`,
+    [
+      phoneCode,
+      at.tenantId,
+      at.staff,
+      at.venueId,
+      'operator:attack-seed',
+      deviceCodeSelector(generateDeviceCode()),
+      hex64(),
+      ...SEED,
+    ],
+  )
+  return { phonePerson, phoneAccount, phone, phoneCode }
+}
+
+/**
+ * Links an account to a person at the first venue, by the owner. The command only: no screen of the
+ * web app links one any more (#1280), and organisations from before still have linked people.
+ */
+export async function linkAccount(
+  app: Parameters<typeof prepareVenue>[0],
+  org: SeededOrg,
+  staffMemberId: string,
+  userId: string,
+): Promise<void> {
+  const { result } = await applyService(
+    app,
+    { type: 'staff.link_account', staffMemberId: staffMemberId as `sm_${string}`, userId },
+    {
+      tenantId: org.tenantId,
+      venueId: org.venues[0].id,
+      origin: 'staff',
+      actor: { kind: 'user', userId: org.ownerId, sessionId: `s-${org.ownerId}` },
+      jobId: `req-${randomUUID()}`,
+      signedInAt: new Date(),
+    },
+  )
+  if (result.status !== 'accepted') throw new Error(`not linked: ${JSON.stringify(result)}`)
 }
 
 /** When a venue's night turns: its time zone and the hour its service day ends. */
@@ -227,6 +318,8 @@ async function seedVenue(
     permissions: ['night.view', 'tables.open_close'],
   })
   await roles.holdAtVenue(staff, venue.id, role)
+  const own = await seedOwnPhone(owner, { tenantId, venueId: venue.id, staff, marker })
+  await roles.holdAtVenue(own.phonePerson, venue.id, role)
   const device = newId('dv')
   const deviceSession = `device-${randomUUID()}`
   await owner.query(
@@ -457,6 +550,7 @@ async function seedVenue(
     role,
     staff,
     device,
+    ...own,
     plan,
     spot,
     blockedSpot,
@@ -712,8 +806,10 @@ export async function removeOrgs(owner: pg.Pool, orgs: readonly SeededOrg[]): Pr
         org.tenantId,
       ])
       await client.query('delete from restro.auth_organization where id = $1', [org.tenantId])
+      const phones = org.venues.map((venue) => venue.phoneAccount)
+      await client.query('delete from restro.auth_passkey where user_id = any($1)', [phones])
       await client.query('delete from restro.auth_user where id = any($1)', [
-        [org.ownerId, org.adminId, org.memberId],
+        [org.ownerId, org.adminId, org.memberId, ...phones],
       ])
       await client.query('delete from restro.tenants where id = $1', [org.tenantId])
     }

@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+// What the settings runner asks before a change goes through (#1280): the phones it would end, and
+// the phone's own lock from somebody who signs in with it.
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { authClient } from '@/lib/auth-client'
+import { signInByPasskey } from '@/lib/own-phone'
+import { returnToOrganization } from '@/server/actions'
+import { renderWithIntl } from '@/test-utils'
+
+import { type Answer, type RunOptions, useSettingsRun } from './use-settings-run'
+
+vi.mock('@/lib/auth-client', () => ({
+  authClient: { getSession: vi.fn(), signIn: { email: vi.fn() } },
+}))
+vi.mock('@/lib/own-phone', async (original) => ({
+  ...(await original<typeof import('@/lib/own-phone')>()),
+  signInByPasskey: vi.fn(),
+}))
+vi.mock('@/server/actions', () => ({ returnToOrganization: vi.fn() }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+
+const BY_EMAIL = 'owner@example.test'
+const BY_PHONE = 'abc@people.restro.invalid'
+const OK = { ok: true } as const
+const ends = (phones: number) => ({ ok: false, error: 'phones_would_end', details: { phones } })
+const action = vi.fn<(endsPhones?: number) => Promise<Answer>>()
+
+function Screen({ email, options }: { email: string; options: RunOptions<Answer> }) {
+  const { run, dialog } = useSettingsRun(email)
+  return (
+    <>
+      <button type="button" onClick={() => run(action, options)}>
+        Change
+      </button>
+      {dialog}
+    </>
+  )
+}
+const change = async (options: RunOptions<Answer> = {}, email = BY_EMAIL) => {
+  const user = userEvent.setup()
+  renderWithIntl(<Screen email={email} options={options} />)
+  await user.click(screen.getByRole('button', { name: 'Change' }))
+  return user
+}
+const undoOf = () =>
+  (vi.mocked(toast.success).mock.calls[0]?.[1] as { action?: { onClick: () => void } } | undefined)
+    ?.action
+
+beforeEach(() => {
+  for (const mock of [
+    action,
+    toast.success,
+    toast.error,
+    authClient.getSession,
+    signInByPasskey,
+    returnToOrganization,
+  ]) {
+    vi.mocked(mock as typeof action).mockReset()
+  }
+  vi.mocked(authClient.getSession).mockResolvedValue({
+    data: { session: { activeOrganizationId: 'tn_second' } },
+    error: null,
+  } as never)
+  vi.mocked(returnToOrganization).mockResolvedValue({ ok: true })
+})
+
+describe('a change that would end phones', () => {
+  it('says how many, and is made with that number once agreed to, without Undo', async () => {
+    action.mockResolvedValueOnce(ends(2)).mockResolvedValueOnce(OK)
+    const user = await change({ done: 'Done', undo: action })
+    const dialog = await screen.findByRole('dialog', { name: 'Remove 2 phones too?' })
+    expect(dialog.textContent).toContain("This can't be undone.")
+    expect(action).toHaveBeenCalledTimes(1)
+    expect(action).toHaveBeenLastCalledWith(undefined)
+    await user.click(screen.getByRole('button', { name: 'Change and remove phones' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(action).toHaveBeenLastCalledWith(2)
+    expect(undoOf()).toBeUndefined()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('is not made when they keep it as it is', async () => {
+    action.mockResolvedValue(ends(1))
+    const onCancel = vi.fn()
+    const user = await change({ done: 'Done', onCancel })
+    await screen.findByRole('dialog', { name: 'Remove 1 phone too?' })
+    await user.click(screen.getByRole('button', { name: 'Keep as it is' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(action).toHaveBeenCalledTimes(1)
+    expect(onCancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again when more phones would end by then', async () => {
+    action.mockResolvedValueOnce(ends(1)).mockResolvedValueOnce(ends(3)).mockResolvedValueOnce(OK)
+    const user = await change({ done: 'Done' })
+    await screen.findByRole('dialog', { name: 'Remove 1 phone too?' })
+    await user.click(screen.getByRole('button', { name: 'Change and remove phone' }))
+    await screen.findByRole('dialog', { name: 'Remove 3 phones too?' })
+    await user.click(screen.getByRole('button', { name: 'Change and remove phones' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(action.mock.calls).toEqual([[undefined], [1], [3]])
+  })
+
+  it('has Undo as before when it ended none', async () => {
+    action.mockResolvedValue(OK)
+    await change({ done: 'Done', undo: action })
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(undoOf()).toBeDefined()
+  })
+})
+
+describe('a sign-in that is too old', () => {
+  beforeEach(() => {
+    action.mockResolvedValueOnce({ ok: false, error: 'sign_in_again' }).mockResolvedValue(OK)
+  })
+
+  it('is made fresh with the phone by somebody who signs in with it, in the same organisation', async () => {
+    vi.mocked(signInByPasskey).mockResolvedValue({ ok: true })
+    const user = await change({ done: 'Done' }, BY_PHONE)
+    const dialog = await screen.findByRole('dialog', { name: "Confirm it's you" })
+    expect(dialog.textContent).not.toContain('@')
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Confirm without a password' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(signInByPasskey).toHaveBeenCalledWith('confirm')
+    expect(returnToOrganization).toHaveBeenCalledWith('tn_second')
+    expect(action).toHaveBeenCalledTimes(2)
+  })
+
+  it('stays asked for when the phone did not confirm', async () => {
+    vi.mocked(signInByPasskey).mockResolvedValue({ ok: false, error: 'cancelled' })
+    const user = await change({ done: 'Done' }, BY_PHONE)
+    await screen.findByRole('dialog', { name: "Confirm it's you" })
+    await user.click(screen.getByRole('button', { name: 'Confirm without a password' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Signing in failed. Try again.')
+    expect(action).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks for the password of everybody else', async () => {
+    await change({}, BY_EMAIL)
+    expect(await screen.findByLabelText('Password')).toBeTruthy()
+    expect(signInByPasskey).not.toHaveBeenCalled()
+  })
+})

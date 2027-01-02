@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
 
 import { e2eSealEnvironment } from '../worker/src/e2e-seal-keys'
-import { E2E_GUEST_LINK_KEY, TONIGHT_PIN_PEPPER } from './e2e/support'
+import { E2E_GUEST_LINK_KEY, PASSKEY_ORIGIN, TONIGHT_PIN_PEPPER } from './e2e/support'
 
 // The repo keeps one `.env.local` at its root (docs/guides/local-development.md): use it for the database address when
 // there is one. Values already in the environment win; CI sets DATABASE_URL itself.
@@ -48,6 +48,8 @@ const SIM_PORT = PORT + 3
 const FRAME_HOST_PORT = PORT + 4
 // PORT + 5 is Booking Club's own website (#609, `e2eVenueWebsite` in e2e/support.ts): the fixture
 // names it in the venue's settings, and the embed spec serves the club's page there over https.
+// PORT + 6 serves the same build on `localhost` (#1280, `PASSKEY_ORIGIN` in e2e/support.ts): a
+// passkey can't belong to an IP address, which every other address here is.
 
 const serverEnvironment = (origin: string) => ({
   ...(process.env as Record<string, string>),
@@ -187,6 +189,13 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 180_000,
       env: { ...serverEnvironment(DEV_ORIGIN), NODE_ENV: 'development' },
+    },
+    {
+      command: `next start --hostname localhost --port ${new URL(PASSKEY_ORIGIN).port}`,
+      url: `${PASSKEY_ORIGIN}/api/health`,
+      reuseExistingServer: false,
+      timeout: 120_000,
+      env: serverEnvironment(PASSKEY_ORIGIN),
     },
     {
       command: 'pnpm --filter @restro/worker exec tsx src/index.ts',

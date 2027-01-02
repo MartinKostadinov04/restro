@@ -1,7 +1,7 @@
 'use client'
 
-// One person (#1279): their roles and where each counts, giving and ending one, and "what they can
-// do, and through which role". All of it is read when the sheet opens and again after every change,
+// One person (#1279): their roles and where each counts, giving and ending one, their own phones
+// (#1280), and "what they can do, and through which role". All of it is read when the sheet opens and again after every change,
 // so core decides what this viewer may be told of it. A read that fails says so; it is never an
 // empty list.
 import { PERMISSION_GROUPS, PERMISSION_LIST, type PermissionKey } from '@restro/core'
@@ -42,6 +42,7 @@ import type { TeamView } from '@/server/settings/team-view'
 import { SectionFailed } from '@/service/section-notices'
 import { STAYS, type useSettingsRun } from '@/service/use-settings-run'
 
+import { PersonPhones } from './person-phones'
 import { roleName } from './role-names'
 import { type Lang, searchKeys } from './role-ticks'
 
@@ -172,13 +173,13 @@ function Person({
     const where = role.venue === null ? ('organization' as const) : [role.venue.id]
     const input = { venueId: view.venueId, staffMemberId: person.id, roleId: role.roleId, where }
     const returns = role.venue === null || !role.venue.deleted
-    run(() => endRoleAction(input), {
+    run((endsPhones) => endRoleAction({ ...input, endsPhones }), {
       done: t('sf_role_taken', { name: person.name, role: name(role) }),
       words,
       ...(returns
         ? {
-            undo: async () => {
-              const answer = await giveRoleAction(input)
+            undo: async (endsPhones?: number) => {
+              const answer = await giveRoleAction({ ...input, endsPhones })
               if (answer.ok && 'pin' in answer && answer.pin !== undefined) {
                 onNewPin({
                   name: person.name,
@@ -249,6 +250,7 @@ function Person({
                 </div>
               ) : null}
             </section>
+            <PersonPhones known={known} venueId={view.venueId} runner={runner} words={words} />
             <CanDo person={person} known={known} view={view} team={team} />
           </>
         )}
@@ -429,7 +431,7 @@ function GiveDialog({
     const input = { venueId: view.venueId, staffMemberId: person.id, roleId: offer.ref, where }
     // A default role the venue lacks yet has no id to end it by.
     const undoable = offer.ref.startsWith('rl_')
-    run(() => giveRoleAction(input), {
+    run((endsPhones) => giveRoleAction({ ...input, endsPhones }), {
       done: t('sf_given', { name: person.name, role: offer.name }),
       words: (error) =>
         error === 'permission_denied' ? t('sf_e_denied', { name: person.name }) : undefined,
@@ -444,7 +446,9 @@ function GiveDialog({
           })
         }
       },
-      ...(undoable ? { undo: () => endRoleAction(input) } : {}),
+      ...(undoable
+        ? { undo: (endsPhones?: number) => endRoleAction({ ...input, endsPhones }) }
+        : {}),
     })
   }
 

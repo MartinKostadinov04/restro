@@ -9,13 +9,13 @@ import { returnToOrganization } from '@/server/actions'
 import {
   addPersonAction,
   giveRoleAction,
-  linkAccountAction,
   newPinAction,
   removeForGoodAction,
   removeFromVenueAction,
   revealPinAction,
   revokeSharedDeviceAction,
   setPinFallAction,
+  unlinkAccountAction,
 } from '@/server/settings/staff-actions'
 import type { StaffView } from '@/server/settings/staff-view'
 import { NO_TEAM } from '@/server/settings/team-view'
@@ -30,7 +30,11 @@ vi.mock('@/server/settings/staff-actions', () => ({
   endRoleAction: vi.fn(),
   readPersonAction: vi.fn(),
   newPinsAction: vi.fn(),
-  linkAccountAction: vi.fn(),
+  unlinkAccountAction: vi.fn(),
+  addPhoneAction: vi.fn(),
+  cancelPhoneCodeAction: vi.fn(),
+  readPhoneCodeAction: vi.fn(),
+  endPhoneAction: vi.fn(),
   newPinAction: vi.fn(),
   removeForGoodAction: vi.fn(),
   removeFromVenueAction: vi.fn(),
@@ -110,6 +114,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         roleRefs: ['staff'],
         hasPin: true,
         hasAccount: false,
+        ownAccount: false,
         everywhere: false,
         telegramGroup: false,
         manageable: true,
@@ -120,6 +125,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         roleRefs: ['owner'],
         hasPin: true,
         hasAccount: true,
+        ownAccount: true,
         everywhere: true,
         telegramGroup: false,
         manageable: false,
@@ -127,7 +133,6 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
     ],
     withoutRole: [],
     telegramGroup: false,
-    accounts: [],
     devices: [],
     pendingDevices: [],
     may: TEAM_KEYS.filter((key) => key !== 'devices.add'),
@@ -151,7 +156,7 @@ beforeEach(() => {
   for (const action of [
     addPersonAction,
     giveRoleAction,
-    linkAccountAction,
+    unlinkAccountAction,
     newPinAction,
     removeForGoodAction,
     removeFromVenueAction,
@@ -251,6 +256,7 @@ describe('Settings › Staff and roles', () => {
       id: 'sm_0000000000000000000003',
       name: 'Mila',
       hasAccount: false,
+      ownAccount: false,
       telegramGroup: false,
       organizationRoles: [],
       manageable: true,
@@ -350,25 +356,25 @@ describe('Settings › Staff and roles', () => {
       [
         'a PIN only',
         {},
-        'Ana is removed from every venue and their PIN stops working. Their past actions stay in the Log.',
+        'Ana is removed from every venue and their PIN stops working. Their phones are signed out. Their past actions stay in the Log.',
         false,
       ],
       [
         'a PIN only and a Telegram group',
         { telegramGroup: true },
-        'Ana is removed from every venue and their PIN stops working. Their past actions stay in the Log.',
+        'Ana is removed from every venue and their PIN stops working. Their phones are signed out. Their past actions stay in the Log.',
         true,
       ],
       [
         'their own account and a Telegram group',
         { hasAccount: true, telegramGroup: true },
-        'Ana is removed from every venue. Their PIN, their access with their own account and the alerts sent to them personally stop at once. A shared device signed in with their account is signed out too. Their past actions stay in the Log.',
+        'Ana is removed from every venue. Their PIN, their access with their own account and the alerts sent to them personally stop at once. A shared device signed in with their account is signed out too. Their phones are signed out. Their past actions stay in the Log.',
         true,
       ],
       [
         'an owner’s account and a Telegram group',
         { hasAccount: true, everywhere: true, telegramGroup: true },
-        'Ana is removed from every venue. Their PIN, their access with their own account and the alerts sent to them personally stop at once. A shared device signed in with their account is signed out too. Their past actions stay in the Log.',
+        'Ana is removed from every venue. Their PIN, their access with their own account and the alerts sent to them personally stop at once. A shared device signed in with their account is signed out too. Their phones are signed out. Their past actions stay in the Log.',
         true,
       ],
     ])('says what removing for good ends: %s', async (_who, over, words, telegram) => {
@@ -407,23 +413,49 @@ describe('Settings › Staff and roles', () => {
     it.each([
       [
         'ended',
-        'Ana no longer signs in here with that account. Their alerts and shared devices here have stopped. Linking it again brings back only the sign-in.',
+        'Ana no longer signs in here with that account. Their alerts and shared devices here have stopped. For a new sign-in, add a phone for them.',
       ],
       ['kept', 'Saved'],
     ])('says what unlinking did when the sign-in is %s', async (signIn, words) => {
-      vi.mocked(linkAccountAction).mockResolvedValue({ ok: true, details: { signIn } })
-      await choose(view({ people: [ana({ hasAccount: true })] }), 'Unlink the account')
+      vi.mocked(unlinkAccountAction).mockResolvedValue({ ok: true, details: { signIn } })
+      const user = await choose(
+        view({ people: [ana({ hasAccount: true, ownAccount: true })] }),
+        'Unlink the account',
+      )
+      const dialog = await screen.findByRole('dialog')
+      expect(dialog.textContent).toContain("it can't be linked again")
+      expect(unlinkAccountAction).not.toHaveBeenCalled()
+      await user.click(within(dialog).getByRole('button', { name: 'Unlink the account' }))
+      expect(unlinkAccountAction).toHaveBeenCalledWith({ venueId: VENUE, staffMemberId: ANA })
       await waitFor(() => expect(toast.success).toHaveBeenCalled())
       expect(said()?.[0]).toBe(words)
     })
 
+    it('offers no account to link, and nothing to unlink without one of their own', async () => {
+      const user = userEvent.setup()
+      renderWithIntl(
+        <StaffPanel
+          team={NO_TEAM}
+          view={view({ people: [ana({ hasAccount: true, ownAccount: false })] })}
+        />,
+      )
+      await user.click(screen.getByRole('button', { name: 'Ana' }))
+      await screen.findByRole('menuitem', { name: 'Remove for good' })
+      expect(screen.queryByRole('menuitem', { name: /link/i })).toBeNull()
+    })
+
     it('says what stayed as it was when no owner would be left who can sign in', async () => {
       const last = { ok: false, error: 'last_owner' } as const
-      vi.mocked(linkAccountAction).mockResolvedValue(last)
+      vi.mocked(unlinkAccountAction).mockResolvedValue(last)
       vi.mocked(removeForGoodAction).mockResolvedValue(last)
       const user = await choose(
-        view({ people: [ana({ hasAccount: true, everywhere: true })] }),
+        view({ people: [ana({ hasAccount: true, ownAccount: true, everywhere: true })] }),
         'Unlink the account',
+      )
+      await user.click(
+        within(await screen.findByRole('dialog')).getByRole('button', {
+          name: 'Unlink the account',
+        }),
       )
       const refused = async (words: string) =>
         waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(words, expect.anything()))
@@ -453,6 +485,7 @@ describe('Settings › Staff and roles', () => {
                 id: MILA,
                 name: 'Mila',
                 hasAccount: false,
+                ownAccount: false,
                 telegramGroup: true,
                 organizationRoles: [],
                 manageable: true,
@@ -486,7 +519,7 @@ describe('Settings › Staff and roles', () => {
     })
 
     it('names the organisation role there, and offers nothing the person may not do', () => {
-      const person = { hasAccount: false, telegramGroup: false }
+      const person = { hasAccount: false, ownAccount: false, telegramGroup: false }
       renderWithIntl(
         <StaffPanel
           team={NO_TEAM}
@@ -759,8 +792,11 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
     paired: true,
     role: TABLET_ROLES[0],
   }
-  const shown = (may: StaffView['may'][number][]) => {
-    const { people } = view()
+  const shown = (
+    may: StaffView['may'][number][],
+    over: Partial<StaffView['people'][number]> = {},
+  ) => {
+    const people = view().people.map((one) => ({ ...one, ...over }))
     return renderWithIntl(
       <StaffPanel
         team={NO_TEAM}
@@ -841,12 +877,24 @@ describe('Settings › Staff and roles with one permission at a time (D212)', ()
   it.each([
     ['people.edit', ['Rename']],
     ['people.pin', ['New PIN']],
-    ['people.phone', ['Link to an account']],
     ['people.remove', ['Remove from Club Nova', 'Remove for good']],
   ] as const)('with %s alone, the menu of a person holds its own items', async (key, items) => {
     shown([SEES.people, key])
     await userEvent.setup().click(screen.getByRole('button', { name: 'Ana' }))
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(items)
+  })
+
+  it('with people.phone alone, offers a menu only for an account of one’s own (#1280)', async () => {
+    const { unmount } = shown([SEES.people, 'people.phone'])
+    // Their phones are in the sheet their name opens; the menu would be empty.
+    expect(button('What Ana can do')).toBeTruthy()
+    expect(button('Ana')).toBeNull()
+    unmount()
+    shown([SEES.people, 'people.phone'], { ownAccount: true })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ana' }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Unlink the account',
+    ])
   })
 
   it('offers a tablet its role and the code with devices.add, and no removal', () => {

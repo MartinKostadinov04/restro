@@ -4,6 +4,7 @@ import { NoOrganizationNotice } from '@/components/auth/no-organization-notice'
 import { SignOutButton } from '@/components/auth/sign-out-button'
 import { LocaleToggle } from '@/components/locale-toggle'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { shownEmail } from '@/lib/shown-email'
 import { serverEnv } from '@/server/env'
 import { requireAccess, TEAM_PATH } from '@/server/session'
 
@@ -32,7 +33,7 @@ export default async function NoOrganizationPage() {
           </CardTitle>
           <CardDescription>
             <NoOrganizationNotice
-              email={access.user.email}
+              email={shownEmail(access.user.email) ?? access.user.name}
               supportEmail={serverEnv().SUPPORT_EMAIL}
             />
           </CardDescription>

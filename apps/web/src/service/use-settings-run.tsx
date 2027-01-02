@@ -4,7 +4,10 @@
 // while it works, a refusal shows its sentence in an error toast that stays, a success shows its
 // sentence with Undo where the change can be put back (plans: "single reversible writes"), and a
 // settings change older than 15 minutes since the password asks for it again (D122 §7) and then
-// does the change: the existing sign-in (Better Auth's `signIn.email`), not a new form.
+// does the change: the existing sign-in (Better Auth's `signIn.email`), not a new form. Somebody who
+// signs in with their phone confirms with its lock instead (#1280). A change that would end people's
+// phones says how many first, and is made once that is agreed to.
+import { isPhoneAccountEmail } from '@restro/core'
 import { unstable_rethrow } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { type ReactNode, useCallback, useEffect, useRef, useState, useTransition } from 'react'
@@ -22,6 +25,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { authClient } from '@/lib/auth-client'
+import { signInByPasskey, signInTrouble } from '@/lib/own-phone'
 import { returnToOrganization } from '@/server/actions'
 
 /** An error toast stays until it is closed. */
@@ -41,13 +45,16 @@ export interface RunOptions<R extends Answer> {
   readonly done?: string | ((answer: R) => string)
   /** A line of its own under the success toast. */
   readonly note?: string | ((answer: R) => string)
-  /** Puts the change back; the toast then carries "Undo". */
-  readonly undo?: () => Promise<R>
+  /** Puts the change back; the toast then carries "Undo", unless the change ended phones for good. */
+  readonly undo?: (endsPhones?: number) => Promise<R>
   /** Called with the accepted answer. */
   readonly onOk?: (answer: R) => void
   /** Called when the change did not happen (the control returns to its saved value). */
   readonly onFail?: (error: string) => void
-  /** The password was asked for and not given: the change will not be made. */
+  /**
+   * The password, or the yes to ending phones, was asked for and not given: the change will not be
+   * made.
+   */
   readonly onCancel?: () => void
   /**
    * Runs outside a transition, and `pending` stays false: a transition that lasts as long as the
@@ -59,6 +66,12 @@ export interface RunOptions<R extends Answer> {
 }
 
 type Words = (error: string, details?: unknown) => string | undefined
+
+/**
+ * A change as `run` makes it. `endsPhones` is how many phones somebody agreed to end with it, for an
+ * action that can (`phones_would_end`).
+ */
+type Action<R extends Answer> = (endsPhones?: number) => Promise<R>
 
 /** Refusal codes with a sentence of their own under `ownerSettings.err`. */
 const KNOWN = new Set([
@@ -75,10 +88,8 @@ const KNOWN = new Set([
   'role_missing',
   'device_missing',
   'own_session_required',
-  'account_unknown',
   'role_read_only',
   'role_name_taken',
-  'account_taken',
   'already_shared',
   'role_in_use',
   'role_changed',
@@ -113,6 +124,20 @@ export function useSettingsRun(email: string) {
   // Every change the password is asked for, not only the latest: two can be on their way at once.
   const waiting = useRef<{ retry: () => void; cancel: (() => void) | undefined }[]>([])
   const taken = () => waiting.current.splice(0)
+  // Changes that would end phones, asked about one after the other.
+  const [ending, setEnding] = useState<
+    readonly { phones: number; go: () => void; cancel: (() => void) | undefined }[]
+  >([])
+  const first = ending[0]
+  const asked = useRef<typeof first>(undefined)
+  const answerEnding = (go: boolean) => {
+    // Once: closing the dialog says no too.
+    if (first === undefined || asked.current === first) return
+    asked.current = first
+    setEnding((all) => all.slice(1))
+    if (go) first.go()
+    else first.cancel?.()
+  }
 
   const sentence = useCallback(
     (error: string, words?: Words, details?: unknown): string => {
@@ -124,14 +149,14 @@ export function useSettingsRun(email: string) {
   )
 
   const run = useCallback(
-    <R extends Answer>(action: () => Promise<R>, options: RunOptions<R> = {}) => {
+    <R extends Answer>(action: Action<R>, options: RunOptions<R> = {}, endsPhones?: number) => {
       const start = options.background
         ? (work: () => Promise<void>) => void work()
         : startTransition
       start(async () => {
         let answer: R
         try {
-          answer = await action()
+          answer = await action(endsPhones)
         } catch (error) {
           // A redirect or a not-found is the router's. Anything else (the connection is down, the
           // server failed) is a failed save: the screen and what was typed stay (RR-76).
@@ -143,8 +168,18 @@ export function useSettingsRun(email: string) {
         if (!answer.ok) {
           const error = answer.error ?? 'failed'
           if (error === 'sign_in_again') {
-            waiting.current.push({ retry: () => run(action, options), cancel: options.onCancel })
+            waiting.current.push({
+              retry: () => run(action, options, endsPhones),
+              cancel: options.onCancel,
+            })
             setAsking(true)
+            options.onFail?.(error)
+            return
+          }
+          const phones = phonesIn(answer.details)
+          if (error === 'phones_would_end' && phones !== null) {
+            const go = () => run(action, options, phones)
+            setEnding((all) => [...all, { phones, go, cancel: options.onCancel }])
             options.onFail?.(error)
             return
           }
@@ -154,7 +189,7 @@ export function useSettingsRun(email: string) {
         }
         options.onOk?.(answer)
         if (options.done === undefined) return
-        const { undo } = options
+        const undo = endsPhones === undefined ? options.undo : undefined
         const note =
           typeof options.note === 'function' ? options.note(answer) || undefined : options.note
         toast.success(typeof options.done === 'string' ? options.done : options.done(answer), {
@@ -174,20 +209,51 @@ export function useSettingsRun(email: string) {
   )
 
   const dialog = (
-    <PasswordAgain
-      open={asking}
-      email={email}
-      onOpenChange={(open) => {
-        setAsking(open)
-        if (!open) for (const one of taken()) one.cancel?.()
-      }}
-      onSignedIn={() => {
-        setAsking(false)
-        for (const one of taken()) one.retry()
-      }}
-    />
+    <>
+      <SignInAgain
+        open={asking}
+        email={email}
+        onOpenChange={(open) => {
+          setAsking(open)
+          if (!open) for (const one of taken()) one.cancel?.()
+        }}
+        onSignedIn={() => {
+          setAsking(false)
+          for (const one of taken()) one.retry()
+        }}
+      />
+      <Dialog open={first !== undefined} onOpenChange={(open) => !open && answerEnding(false)}>
+        <DialogContent>
+          {first === undefined ? null : (
+            <>
+              <DialogHeader>
+                <DialogTitle>{t('sf_phones_end_q', { n: first.phones })}</DialogTitle>
+                <DialogDescription>
+                  {t('sf_phones_end_body', { n: first.phones })}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => answerEnding(false)}>
+                  {t('sf_keep_role')}
+                </Button>
+                <Button variant="destructive" onClick={() => answerEnding(true)}>
+                  {t('sf_phones_end_go', { n: first.phones })}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   )
   return { pending, run, dialog, sentence }
+}
+
+/** How many phones a refused change would end, from what it answered. */
+function phonesIn(details: unknown): number | null {
+  const phones =
+    typeof details === 'object' && details !== null && 'phones' in details ? details.phones : null
+  return typeof phones === 'number' ? phones : null
 }
 
 /**
@@ -224,7 +290,7 @@ export function useSignInAgain(latest?: () => void) {
     [t],
   )
   const dialog = (
-    <PasswordAgain
+    <SignInAgain
       open={email !== null}
       email={email ?? ''}
       onOpenChange={(open) => {
@@ -243,21 +309,27 @@ export function useSignInAgain(latest?: () => void) {
   return { ask, dialog }
 }
 
-/** "Enter your password to change settings": a fresh sign-in, then the change goes through. */
-function PasswordAgain({
+interface SignInAgainProps {
+  readonly open: boolean
+  readonly email: string
+  readonly onOpenChange: (open: boolean) => void
+  readonly onSignedIn: () => void
+}
+
+/** A fresh sign-in, the way this person signs in, then the change goes through. */
+function SignInAgain(props: SignInAgainProps): ReactNode {
+  return isPhoneAccountEmail(props.email) ? <PhoneAgain {...props} /> : <PasswordAgain {...props} />
+}
+
+/**
+ * Signs in again and stays in the same organisation. `again` answers what went wrong, or null; so does
+ * `submit`, which has called `onSignedIn` by then.
+ */
+function useSameOrganization<Wrong extends string>({
   open,
-  email,
-  onOpenChange,
   onSignedIn,
-}: {
-  open: boolean
-  email: string
-  onOpenChange: (open: boolean) => void
-  onSignedIn: () => void
-}): ReactNode {
-  const t = useTranslations('ownerSettings')
-  const [password, setPassword] = useState('')
-  const [wrong, setWrong] = useState<'invalid' | 'tooMany' | 'unknown' | null>(null)
+}: Pick<SignInAgainProps, 'open' | 'onSignedIn'>) {
+  const [wrong, setWrong] = useState<Wrong | 'unknown' | null>(null)
   const [busy, setBusy] = useState(false)
   // The organisation the change is for, read once per opening: after a sign-in whose switch back
   // failed, the session reads the first organisation, so a second press must not read it again.
@@ -266,7 +338,7 @@ function PasswordAgain({
     if (!open) kept.current = undefined
   }, [open])
 
-  async function submit() {
+  async function submit(again: () => Promise<Wrong | 'unknown' | null>) {
     setBusy(true)
     setWrong(null)
     try {
@@ -282,9 +354,9 @@ function PasswordAgain({
         kept.current = before.session.activeOrganizationId ?? null
       }
       const organizationId = kept.current
-      const { error } = await authClient.signIn.email({ email, password })
-      if (error) {
-        setWrong(error.status === 429 ? 'tooMany' : error.status === 401 ? 'invalid' : 'unknown')
+      const trouble = await again()
+      if (trouble !== null) {
+        setWrong(trouble)
         return
       }
       if (organizationId !== null) {
@@ -302,9 +374,62 @@ function PasswordAgain({
     } finally {
       setBusy(false)
     }
-    setPassword('')
     onSignedIn()
   }
+  return { wrong, busy, submit }
+}
+
+/** "Confirm it's you": the lock of the phone they signed in with. */
+function PhoneAgain({ open, onOpenChange, onSignedIn }: SignInAgainProps): ReactNode {
+  const t = useTranslations('auth')
+  const cancel = useTranslations('ownerSettings')('st_cancel')
+  const { wrong, busy, submit } = useSameOrganization<'tooMany' | 'phone_gone'>({
+    open,
+    onSignedIn,
+  })
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{t('confirm_title')}</DialogTitle>
+        </DialogHeader>
+        {wrong === null ? null : (
+          <p className="text-sm text-destructive" role="alert">
+            {t(`error.${wrong}`)}
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            {cancel}
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void submit(async () => {
+                const answer = await signInByPasskey('confirm')
+                return answer.ok ? null : signInTrouble(answer.error)
+              })
+            }
+          >
+            {t('confirm_phone')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** "Enter your password to change settings". */
+function PasswordAgain({ open, email, onOpenChange, onSignedIn }: SignInAgainProps): ReactNode {
+  const t = useTranslations('ownerSettings')
+  const [password, setPassword] = useState('')
+  const { wrong, busy, submit } = useSameOrganization<'invalid' | 'tooMany'>({
+    open,
+    onSignedIn: () => {
+      setPassword('')
+      onSignedIn()
+    },
+  })
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -315,7 +440,11 @@ function PasswordAgain({
             event.preventDefault()
             // The dialog may sit inside a screen's own form (a portal still bubbles in React).
             event.stopPropagation()
-            void submit()
+            void submit(async () => {
+              const { error } = await authClient.signIn.email({ email, password })
+              if (!error) return null
+              return error.status === 429 ? 'tooMany' : error.status === 401 ? 'invalid' : 'unknown'
+            })
           }}
           className="grid grid-cols-1 gap-4"
         >

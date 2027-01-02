@@ -144,6 +144,7 @@ import { REFUND_ANSWER_COMMANDS } from './refund-answers'
 import { paymentRefundLine, paymentRefundRouteOn, paymentRefundSent } from './refund-line'
 import { RESERVATION_COMMANDS } from './reservations/commands'
 import { PREPAYMENT_RECEIPT_COMMANDS } from './reservations/prepayment-receipt'
+import { refused } from './results'
 import { sendOrder } from './send'
 import { SENT_ORDER_COMMANDS } from './sent-order'
 import { sentOrderAnswer } from './sent-order-answer'
@@ -327,7 +328,12 @@ function rolesChange<T extends string, F extends z.ZodRawShape>(
   more: Pick<CommandDefinition, 'venueLock' | 'organizationLock' | 'proves' | 'asks' | 'asksOf'>,
 ) {
   return defineCommand({
-    schema: z.strictObject({ type: z.literal(type), ...fields }),
+    schema: z.strictObject({
+      type: z.literal(type),
+      ...fields,
+      /** How many phones whoever asks has agreed to end with it (`phones_would_end`). */
+      endsPhones: z.int().nonnegative().optional(),
+    }),
     origins: ['staff'],
     permission: 'settings.roles',
     venueLock: 'share',
@@ -335,12 +341,17 @@ function rolesChange<T extends string, F extends z.ZodRawShape>(
     ...more,
     freshSignIn: true,
     idempotency: 'by_nature',
-    // Asked after every one of them, so that no change of who holds what can forget it.
+    // Asked after every one of them, so that no change of who holds what can forget it. A phone can't
+    // be brought back, so the change is refused with their number, and nothing of it stays, until it
+    // comes with the number somebody was shown.
     handle: async (stx, command) => {
-      const result = await handle(stx, command)
+      const result = await handle(stx, command as Parameters<typeof handle>[1])
       if (result.status === 'refused') return result
       const ownPhonesEnded = await endOutgrownPhonesAfter(stx)
       if (ownPhonesEnded === 0) return result
+      if (ownPhonesEnded > ((command as { endsPhones?: number }).endsPhones ?? 0)) {
+        return refused(null, 'phones_would_end', { phones: ownPhonesEnded })
+      }
       return { ...result, details: { ...result.details, ownPhonesEnded } }
     },
   })

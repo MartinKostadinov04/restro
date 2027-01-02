@@ -1117,10 +1117,38 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
-    action: 'linkAccountAction',
-    call: (v, a) => {
+    action: 'unlinkAccountAction',
+    call: (v) => {
       const x = v.venues[0]
-      return staff.linkAccountAction({ venueId: x.id, staffMemberId: x.staff, userId: a.memberId })
+      return staff.unlinkAccountAction({ venueId: x.id, staffMemberId: x.phonePerson })
+    },
+  },
+  {
+    action: 'addPhoneAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return staff.addPhoneAction({ venueId: x.id, staffMemberId: x.phonePerson })
+    },
+  },
+  {
+    action: 'cancelPhoneCodeAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return staff.cancelPhoneCodeAction({ venueId: x.id, codeId: x.phoneCode })
+    },
+  },
+  {
+    action: 'readPhoneCodeAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return staff.readPhoneCodeAction({ venueId: x.id, codeId: x.phoneCode })
+    },
+  },
+  {
+    action: 'endPhoneAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return staff.endPhoneAction({ venueId: x.id, phoneId: x.phone })
     },
   },
   {
@@ -3053,12 +3081,31 @@ export const MIXED: readonly Attack[] = [
       staff.removeForGoodAction({ venueId: a.venues[0].id, staffMemberId: v.venues[0].staff }),
   },
   {
-    action: 'linkAccountAction',
-    how: "my person, the victim's owner",
-    call: (v, a) => {
-      const m = a.venues[0]
-      return staff.linkAccountAction({ venueId: m.id, staffMemberId: m.staff, userId: v.ownerId })
-    },
+    action: 'unlinkAccountAction',
+    call: (v, a) =>
+      staff.unlinkAccountAction({
+        venueId: a.venues[0].id,
+        staffMemberId: v.venues[0].phonePerson,
+      }),
+  },
+  {
+    action: 'addPhoneAction',
+    call: (v, a) =>
+      staff.addPhoneAction({ venueId: a.venues[0].id, staffMemberId: v.venues[0].phonePerson }),
+  },
+  {
+    action: 'cancelPhoneCodeAction',
+    call: (v, a) =>
+      staff.cancelPhoneCodeAction({ venueId: a.venues[0].id, codeId: v.venues[0].phoneCode }),
+  },
+  {
+    action: 'readPhoneCodeAction',
+    call: (v, a) =>
+      staff.readPhoneCodeAction({ venueId: a.venues[0].id, codeId: v.venues[0].phoneCode }),
+  },
+  {
+    action: 'endPhoneAction',
+    call: (v, a) => staff.endPhoneAction({ venueId: a.venues[0].id, phoneId: v.venues[0].phone }),
   },
   {
     action: 'duplicateRoleAction',

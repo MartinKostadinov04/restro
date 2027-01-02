@@ -1106,8 +1106,11 @@ export { TICKABLE_PERMISSIONS } from './team'
 export {
   type PermissionFrom,
   type PersonPermissions,
+  type PhoneCodeState,
+  type PhoneShown,
   type PlacesShown,
   readPersonPermissions,
+  readPhoneCodeState,
   readSeenPins,
   readTeamRoles,
   type SeenPin,

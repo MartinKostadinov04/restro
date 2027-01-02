@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { authClient } from '@/lib/auth-client'
+import { passkeysHere, signInByPasskey, signInTrouble } from '@/lib/own-phone'
 
 const LoginSchema = z.object({
   email: z.email(),
@@ -19,17 +20,25 @@ const LoginSchema = z.object({
 
 type LoginValues = z.infer<typeof LoginSchema>
 
-type LoginError = 'invalid' | 'tooMany' | 'unknown'
+type LoginError = 'invalid' | 'tooMany' | 'unknown' | 'phone_gone'
 
-/** Email + password sign-in against Better Auth's HTTP API. There is no sign-up link: invite-only. */
-export function LoginForm({ next }: { next: string }) {
+/**
+ * Email + password sign-in against Better Auth's HTTP API, and above it the way in of whoever set
+ * this device up with a code (#1280). There is no sign-up link: invite-only.
+ */
+export function LoginForm({ next, passkeys }: { next: string; passkeys: boolean }) {
   const t = useTranslations('auth')
   const router = useRouter()
   const [error, setError] = useState<LoginError | null>(null)
   // Until the page is interactive the button stays disabled: a submit before then would be the
   // browser's own form submit, which puts the email and password into the address bar.
   const [ready, setReady] = useState(false)
-  useEffect(() => setReady(true), [])
+  const [byPhone, setByPhone] = useState(passkeys)
+  const [asking, setAsking] = useState(false)
+  useEffect(() => {
+    setReady(true)
+    setByPhone(passkeys && passkeysHere())
+  }, [passkeys])
   const {
     register,
     handleSubmit,
@@ -53,10 +62,34 @@ export function LoginForm({ next }: { next: string }) {
     router.refresh()
   }
 
+  async function signInHere() {
+    setError(null)
+    setAsking(true)
+    const answer = await signInByPasskey('sign_in')
+    if (!answer.ok) {
+      setError(signInTrouble(answer.error))
+      setAsking(false)
+      return
+    }
+    router.replace(next)
+    router.refresh()
+  }
+
   return (
     // method="post" is only a fallback: if JavaScript failed to load, credentials would not go
     // into the URL.
     <form method="post" onSubmit={handleSubmit(onSubmit)} className="grid gap-4" noValidate>
+      {byPhone ? (
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-11"
+          disabled={!ready || asking || isSubmitting}
+          onClick={() => void signInHere()}
+        >
+          {asking ? t('signingIn') : t('phone')}
+        </Button>
+      ) : null}
       <div className="grid gap-2">
         <Label htmlFor="email">{t('email')}</Label>
         <Input
@@ -101,7 +134,7 @@ export function LoginForm({ next }: { next: string }) {
           {t(`error.${error}`)}
         </p>
       ) : null}
-      <Button type="submit" disabled={!ready || isSubmitting}>
+      <Button type="submit" disabled={!ready || asking || isSubmitting}>
         {isSubmitting ? t('signingIn') : t('signIn')}
       </Button>
     </form>
