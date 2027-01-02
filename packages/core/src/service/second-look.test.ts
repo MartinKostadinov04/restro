@@ -17,6 +17,7 @@ import { openTeamRows } from '../testing/team-world'
 import { copyAuthority, placeAuthority } from './access/authority'
 import { applyService } from './apply-service'
 import { readNight } from './night-read'
+import { readStaffSettings } from './staff-read'
 import { readTeamRoles } from './team-read'
 import { withCommands } from './team-testing'
 
@@ -228,6 +229,45 @@ describe.skipIf(!hasDatabase)('a second look (as the restro_app role)', () => {
     await save(3, [], ['records.tips'])
     expect(await stored()).toEqual(['records.night', 'records.past'])
     expect(await read()).toEqual({ money: false, tips: false })
+  })
+
+  it('compares two people with one such stored role as equals', async () => {
+    const roleId = await world.role([
+      ...(['people.see', 'people.edit', 'people.pin', 'people.give_role'] as const),
+      ...(['devices.see', 'devices.add', 'roles.see', 'records.night', 'records.money'] as const),
+    ])
+    const plain = await world.role(['records.night', 'records.money'])
+    const [one, other] = [
+      await world.person([roleId, world.first]),
+      await world.person([roleId, world.first]),
+    ]
+    const staffMemberId = other.id
+    await world.accepted({ type: 'staff.rename', staffMemberId, displayName: 'Two' }, one.as)
+    await world.accepted({ type: 'pin.reset', staffMemberId }, one.as)
+    await world.accepted({ type: 'pin.reset_many', staffMemberIds: [staffMemberId] }, one.as)
+    await world.accepted({ type: 'staff.add', displayName: 'Three', roleId }, one.as)
+    const third = (await world.person([plain, world.first])).id
+    await world.accepted({ type: 'staff.assign', staffMemberId: third, roleId }, one.as)
+    await world.accepted(
+      {
+        type: 'staff.give_role',
+        staffMemberId: third,
+        roleId: plain,
+        where: [world.first as never],
+      },
+      one.as,
+    )
+    const deviceId = await world.tablet(world.first)
+    await world.accepted({ type: 'device.set_role', deviceId, roleId: plain }, one.as)
+
+    const at = { tenantId: world.tenantId, venueId: world.first, signedInAt: new Date() }
+    const answer = await readStaffSettings(world.app, { ...at, actor: one.as })
+    if (!answer.ok) throw new Error(answer.code)
+    const { coveredPeople, coveredRoles, tabletRoles, roles } = answer.settings
+    expect(coveredPeople.has(staffMemberId)).toBe(true)
+    expect([...coveredRoles]).toEqual(expect.arrayContaining([roleId, plain]))
+    expect(tabletRoles.map(({ ref }) => ref)).toContain(plain)
+    expect(roles.find(({ id }) => id === plain)?.permissions).toEqual(['records.night'])
   })
 
   /** A PIN of theirs, set a while ago. */

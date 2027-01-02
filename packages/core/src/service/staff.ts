@@ -54,6 +54,7 @@ import { postgresCode } from './engine'
 import { holdsOperatorGrant } from './grants'
 import {
   accountOfStaff,
+  canSignIn,
   endPhonesOf,
   holdsEverywhere,
   keepAccountEnded,
@@ -86,7 +87,7 @@ import {
   roleWriteRefusal,
   standingOf,
 } from './role-use'
-import { type HeldAssignment, logRole, rolesHeld, rolesHeldBy } from './roles-held'
+import { type HeldAssignment, logRole, ROLE_COLUMNS, rolesHeld, rolesHeldBy } from './roles-held'
 import { defaultRoleOf, organizationRoleOf } from './shipped-roles'
 
 /** The most people one `pin.reveal` shows: a venue's whole team. */
@@ -145,7 +146,11 @@ export async function lockStaffRows(
   const found = { roles: new Map(), members: new Map(), devices: new Map() }
   for (const key of stx.rows.claim('staff', keys)) {
     if (key.startsWith('rl_')) {
-      const [row] = await stx.tx.select().from(roles).where(eq(roles.id, key)).for('update')
+      const [row] = await stx.tx
+        .select(ROLE_COLUMNS)
+        .from(roles)
+        .where(eq(roles.id, key))
+        .for('update')
       if (row !== undefined) found.roles.set(key, row)
     } else if (key.startsWith('sm_')) {
       const [row] = await stx.tx
@@ -1203,8 +1208,9 @@ export const linkMakerKeys = (madeBy: string): string[] =>
 
 /**
  * Whether whoever made a Telegram link could make it now, as they were asked when they did
- * (`telegram-link-api.ts` of the worker): they still have `venue.telegram` at this venue and, for
- * somebody else's link, that person holds nothing they don't. Asked once their row is locked.
+ * (`telegram-link-api.ts` of the worker): they can still sign in and have `venue.telegram` at this
+ * venue and, for somebody else's link, that person holds nothing they don't. Asked once their row is
+ * locked.
  */
 export async function mayStillLink(
   stx: ServiceTx,
@@ -1217,7 +1223,7 @@ export async function mayStillLink(
     .select({ id: staffMembers.id })
     .from(staffMembers)
     .where(and(eq(staffMembers.id, madeBy), isNull(staffMembers.archivedAt)))
-  if (maker === undefined) return false
+  if (maker === undefined || !(await canSignIn(stx, maker.id))) return false
   const held = await rolesHeld(stx.tx, maker.id)
   const here = { venueId: stx.venueId, keys: ['venue.telegram'] }
   const power = powerOfRoles({ tenantId: stx.tenantId, venueIds: [stx.venueId], roles: held })

@@ -4,7 +4,6 @@
 
 import { roleAssignments, type roles, sharedDevices } from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
-import { countedKeys } from '../access/closure'
 import { serviceDate } from '../service-day'
 import { standingIn } from './access'
 import type { LiveVenue, ServiceTx } from './definition'
@@ -67,7 +66,7 @@ export async function roleWriteRefusal(
   const use = await roleUseOf(stx.tx, role)
   // Used nowhere yet, it counts where whoever edits it stands.
   const at = use.at.size === 0 ? new Set<Place>([stx.venueId]) : use.at
-  const before = countedKeys(role.permissions)
+  const before = role.permissions
   const added = keys.filter((key) => !before.includes(key))
   const takesOut = before.some((key) => !keys.includes(key))
   const people: readonly HeldAssignment[][] = takesOut

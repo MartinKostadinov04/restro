@@ -14,7 +14,7 @@ import {
   PERMISSION_LIST_VERSION,
   type PermissionKey,
 } from '../access'
-import { changedKeys, countedKeys } from '../access/closure'
+import { changedKeys } from '../access/closure'
 import { idSchema, newId } from '../ids'
 import type { ServiceTx } from './definition'
 import { accountOfStaff, markedDevicesOf } from './leaving'
@@ -100,7 +100,7 @@ export async function saveRole(
   if (role.kind === 'owner' || (renamed && role.kind !== null)) {
     return refused(null, 'role_read_only')
   }
-  const change = changedKeys(countedKeys(role.permissions), command, command.exactly)
+  const change = changedKeys(role.permissions, command, command.exactly)
   if (change === null) return refused(null, 'invalid_command')
   const { added, removed, alsoAdded, alsoRemoved } = change
   // A permission this release doesn't know stays where it is: it is a later one's.
@@ -165,7 +165,7 @@ export async function duplicateRole(
   const { roles: found } = await lockStaffRows(stx, fromId === null ? [] : [fromId])
   const source = liveRoleHere(stx, fromId === null ? undefined : found.get(fromId))
   if (source === null) return refused(null, 'role_missing')
-  const permissions = countedKeys(source.permissions).filter(
+  const permissions = source.permissions.filter(
     (key) => key !== OWNERS_PERMISSION && isPermissionKey(key),
   )
   const here = [stx.venueId]

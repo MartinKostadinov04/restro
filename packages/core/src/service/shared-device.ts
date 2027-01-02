@@ -83,26 +83,45 @@ export async function keepDevicePerson(
 /**
  * Pushes the session of the person on the device forward: called on every write they make (the
  * engine). It only ever lengthens their own session: it starts none, takes no device over from
- * somebody else and brings none back whose PIN has changed.
+ * somebody else and brings none back whose PIN has changed. Nor does it while their row is being
+ * changed, by a new PIN that is still being saved perhaps: it waits for nothing, and at worst they
+ * type their PIN again a little sooner. A change that begins after waits for this write, and its new
+ * PIN is then the later of the two.
  */
 export async function extendDevicePerson(
   tx: WriteOnly & ReadOnly,
   input: Parameters<typeof keepDevicePerson>[1],
 ): Promise<void> {
+  const theirs = and(
+    eq(sharedDevices.sessionId, input.sessionId),
+    eq(sharedDevices.venueId, input.venueId),
+    isNull(sharedDevices.revokedAt),
+    eq(sharedDevices.personStaffMemberId, input.staffMemberId),
+  )
+  // The device before the person, as every command locks the two.
+  const [device] = await tx
+    .select({ id: sharedDevices.id })
+    .from(sharedDevices)
+    .where(theirs)
+    .for('update')
+  if (device === undefined) return
+  const [person] = await tx
+    .select({ id: staffMembers.id })
+    .from(staffMembers)
+    .where(eq(staffMembers.id, input.staffMemberId))
+    .for('share', { skipLocked: true })
+  if (person === undefined) return
   await tx
     .update(sharedDevices)
     .set({ personAt: input.at, ...input.provenance, updatedAt: sql`now()` })
     .where(
       and(
-        eq(sharedDevices.sessionId, input.sessionId),
-        eq(sharedDevices.venueId, input.venueId),
-        isNull(sharedDevices.revokedAt),
-        eq(sharedDevices.personStaffMemberId, input.staffMemberId),
+        theirs,
         exists(
           tx
             .select({ id: staffMembers.id })
             .from(staffMembers)
-            .where(and(eq(staffMembers.id, input.staffMemberId), PIN_STILL_THEIRS)),
+            .where(and(eq(staffMembers.id, person.id), PIN_STILL_THEIRS)),
         ),
       ),
     )

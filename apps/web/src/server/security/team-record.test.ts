@@ -10,7 +10,7 @@
 // What this cannot see: route handlers and pages (no entry in the table), what the worker writes
 // later from a job (the job's own actor is checked, its writes are not), a branch of an action the
 // entry does not take, and an action that changed nothing here (`CHANGED_NOTHING`).
-import { generateKeyPairSync, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 
 import { DEFAULT_DESIGN, newId } from '@restro/core'
 import type { DbPool } from '@restro/db'
@@ -26,7 +26,7 @@ import * as venues from '@/server/venues-actions'
 
 import { getPool } from '../db'
 import { personRecord } from '../restro-record'
-import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { hasDatabase, openOwnerPool } from '../test-database'
 import { type AskedPerson, asked, refusingFetch, seen } from './attack-session'
 import { ATTACKS, type Attack } from './attack-table'
 import {
@@ -39,6 +39,7 @@ import {
   rowsMentioning,
   type SeededOrg,
   seedOrg,
+  useAttackEnvironment,
 } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
@@ -270,13 +271,7 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
   }
 
   beforeAll(async () => {
-    useTestServerEnvironment()
-    process.env.WORKER_REVEAL_URL = 'http://localhost:9/attack-no-worker'
-    process.env.REVEAL_SERVICE_TOKEN = 'attack-test-token-attack-test-token-000'
-    process.env.SEAL_PUBLIC_KEY = generateKeyPairSync('x25519')
-      .publicKey.export({ type: 'spki', format: 'der' })
-      .toString('base64url')
-    process.env.STAFF_PIN_PEPPER = randomBytes(32).toString('base64url')
+    useAttackEnvironment()
     vi.stubGlobal('fetch', refusingFetch)
     owner = openOwnerPool()
     app = getPool()

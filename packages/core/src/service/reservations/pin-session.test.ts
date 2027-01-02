@@ -451,6 +451,34 @@ describe.skipIf(!hasDatabase)('reservations: the permissions and the shared devi
     expect(await personOn()).toBeNull()
   })
 
+  it('keeps nobody on by a write made while their new PIN is being saved', async () => {
+    const party = await book(21)
+    const typed = await identifyStaffByPin(world.app, {
+      ...{ tenantId: world.tenantId, venueId: world.venueId, userId: tabletId },
+      ...{ sessionId: tabletSession, pin: hostessPin, pepper: PEPPER },
+      ...{ guard: new PinGuard(), jobId: `req-${randomUUID()}` },
+    })
+    expect(typed).toMatchObject({ ok: true })
+    const saving = await world.owner.connect()
+    try {
+      await saving.query('begin')
+      await saving.query(
+        'update restro.staff_members set pin_set_at = clock_timestamp() where id = $1',
+        [hostessStaffId],
+      )
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      // The write itself goes through, and waits for nothing.
+      await accept(
+        { type: 'reservation.edit', reservationId: party, partySize: 6 },
+        person(hostessStaffId),
+      )
+      await saving.query('commit')
+    } finally {
+      saving.release()
+    }
+    expect(await personOn()).toBeNull()
+  })
+
   it('keeps nobody on any device whose PIN has changed since', async () => {
     const other = `sess-${randomUUID()}`
     await world.addSharedDevice(other)

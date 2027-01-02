@@ -868,6 +868,24 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       expect(await alertsOf(outgrown.userId)).toEqual([{ live: false }])
     })
 
+    it('stays while both have the same stored role, whatever else changes', async () => {
+      const role = await world.role([...MANAGING, 'records.night', 'records.money'])
+      const giver = await world.person([role, first])
+      const who = await world.withoutAccount([role, first])
+      const phone = await phoneOf(who, giver.as)
+      const third = await somebody()
+      await world.accepted(
+        {
+          type: 'staff.give_role',
+          staffMemberId: third.id,
+          roleId: small,
+          where: [second as never],
+        },
+        owner.as,
+      )
+      expect(await live(phone)).toBe(true)
+    })
+
     describe('somebody ends one of their own', () => {
       const mine = ({ passkeyId }: { readonly passkeyId: string }) =>
         ({ type: 'phone.end_mine', passkeyId }) as const

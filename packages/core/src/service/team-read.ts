@@ -22,7 +22,6 @@ import {
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
 
 import {
-  countedKeys,
   isPermissionKey,
   PERMISSION_KEYS,
   PERMISSION_LIST,
@@ -37,7 +36,7 @@ import { restroGiver } from './own-phones'
 import { shownToLess } from './pin-marks'
 import { givenByRole, mayAt, mayChangePerson, mayGive, type Place } from './power'
 import { editedAt } from './role-use'
-import type { HeldAssignment } from './roles-held'
+import { type HeldAssignment, ROLE_COLUMNS } from './roles-held'
 import { SHIPPED_KIND } from './shipped-roles'
 import { fitsAPerson } from './staff'
 import { TICKABLE_PERMISSIONS } from './team'
@@ -58,7 +57,7 @@ export async function rolesOfEverybody(tx: ReadOnly): Promise<Map<string, Everyb
       deleted: sql<boolean>`${venues.archivedAt} is not null`,
       kind: roles.kind,
       name: roles.name,
-      permissions: roles.permissions,
+      permissions: ROLE_COLUMNS.permissions,
     })
     .from(roleAssignments)
     .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
@@ -236,7 +235,7 @@ export async function readTeamRoles(
       return { ok: false, code: 'permission_denied' } as const
     }
     const stored = await tx
-      .select()
+      .select(ROLE_COLUMNS)
       .from(roles)
       .where(isNull(roles.archivedAt))
       .orderBy(asc(roles.createdAt), asc(roles.id))
@@ -252,7 +251,7 @@ export async function readTeamRoles(
     const seen = (venueId: Place) =>
       venueId === null ? sees.length > 0 : sees.some(({ id }) => id === venueId)
     const view = (role: RoleShown): TeamRole => {
-      const permissions = countedKeys(role.permissions)
+      const { permissions } = role
       const given = [...people.values()].flat().filter(({ roleId }) => roleId === role.id)
       const holders = [...people.values()].filter((held) =>
         held.some(({ roleId }) => roleId === role.id),
@@ -505,7 +504,7 @@ export async function readPersonPermissions(
     const names = new Map((await tx.select().from(venues)).map(({ id, name }) => [id, name]))
     const counts = (key: PermissionKey, role: EverybodysRole) =>
       PERMISSION_LIST[key].place !== 'restro' &&
-      (role.kind === 'owner' || countedKeys(role.permissions).includes(key)) &&
+      (role.kind === 'owner' || role.permissions.includes(key)) &&
       (PERMISSION_LIST[key].place !== 'org' || role.venueId === null)
     const reached = (from: readonly EverybodysRole[]) =>
       live.filter(({ id }) => from.some(({ venueId }) => venueId === null || venueId === id))

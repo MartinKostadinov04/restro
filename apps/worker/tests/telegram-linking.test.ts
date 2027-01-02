@@ -9,7 +9,7 @@ import { newId } from '@restro/core'
 import { changeVenueLanguages } from '@restro/core/apply'
 import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
-import { applyService, asRestroGiver } from '@restro/core/service'
+import { applyService, asRestroGiver, PHONE_ACCOUNT_EMAIL_DOMAIN } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -393,6 +393,24 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
         },
       )
       expect(result.status).toBe('accepted')
+      await expectSpent(links)
+    })
+
+    it('not once they can’t sign in, whatever roles they have', async () => {
+      const none = await maker('Maker without an account', ['alerts.answer'])
+      const noAccount = await linksOf(none.userId)
+      await query('update restro.staff_members set user_id = null where id = $1', [
+        none.staffMemberId,
+      ])
+      await expectSpent(noAccount)
+
+      // The account made for somebody's phones signs in with one of them or not at all.
+      const byPhone = await maker('Maker on a phone', ['alerts.answer'])
+      const links = await linksOf(byPhone.userId)
+      await query('update restro.auth_user set email = $2 where id = $1', [
+        byPhone.userId,
+        `${byPhone.userId}@${PHONE_ACCOUNT_EMAIL_DOMAIN}`,
+      ])
       await expectSpent(links)
     })
 

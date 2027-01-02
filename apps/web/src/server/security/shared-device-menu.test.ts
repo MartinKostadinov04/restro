@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from '../db'
 import { onSharedDevice } from '../staff/shared-device'
-import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { hasDatabase, openOwnerPool } from '../test-database'
 import { asked, refusingFetch, seen } from './attack-session'
 import { ATTACKS } from './attack-table'
 import {
@@ -19,6 +19,7 @@ import {
   removeOrgs,
   type SeededOrg,
   seedOrg,
+  useAttackEnvironment,
 } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
@@ -101,7 +102,7 @@ describe.skipIf(!hasDatabase)('the shared tablet and the menu (RR-83)', () => {
   let app: DbPool
 
   beforeAll(() => {
-    useTestServerEnvironment()
+    useAttackEnvironment()
     vi.stubGlobal('fetch', refusingFetch)
     owner = openOwnerPool()
     app = getPool()

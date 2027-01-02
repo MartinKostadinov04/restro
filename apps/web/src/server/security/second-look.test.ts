@@ -1,8 +1,6 @@
 // A person who holds every permission of a venue at venue 1 and nothing at venue 2 of the same
 // organisation, against every action, with venue 2's ids: beside roles-actions.test.ts, which has the
 // permissions of before D212 and leaves out the actions that act on the organisation's people.
-import { generateKeyPairSync } from 'node:crypto'
-
 import { newId, PERMISSION_KEYS, PERMISSION_LIST } from '@restro/core'
 import { roleRows } from '@restro/core/role-rows-testing'
 import type { DbPool } from '@restro/db'
@@ -10,18 +8,20 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from '../db'
-import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { hasDatabase, openOwnerPool } from '../test-database'
 import { asked, refusingFetch, seen } from './attack-session'
 import { ATTACKS, type Attack, MIXED } from './attack-table'
 import {
   changedTables,
   endOpenPayments,
+  fingerprint,
   fingerprintMentioning,
   idsOfVenue,
   openTheVenues,
   removeOrgs,
   type SeededOrg,
   seedOrg,
+  useAttackEnvironment,
 } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
@@ -42,11 +42,13 @@ describe.skipIf(!hasDatabase)('everything at venue 1, nothing at venue 2 (as res
   let app: DbPool
   const orgs: SeededOrg[] = []
 
-  async function freshOrg(entry: Attack): Promise<SeededOrg> {
+  /** The organisation of the last call, while nothing at all has changed in it. */
+  let untouched: SeededOrg | null = null
+
+  async function freshOrg(): Promise<SeededOrg> {
     const org = await seedOrg(app, owner, 'LOOK')
     orgs.push(org)
     await openTheVenues(owner, org)
-    if (entry.needsNoOpenPayment) await endOpenPayments(owner, org.tenantId)
     const rows = roleRows(owner, org.tenantId)
     const role = newId('rl')
     await owner.query(
@@ -65,13 +67,7 @@ describe.skipIf(!hasDatabase)('everything at venue 1, nothing at venue 2 (as res
   }
 
   beforeAll(() => {
-    useTestServerEnvironment()
-    process.env.WORKER_REVEAL_URL = 'http://localhost:9/attack-no-worker'
-    process.env.REVEAL_SERVICE_TOKEN = 'attack-test-token-attack-test-token-000'
-    process.env.STAFF_PIN_PEPPER = 'a-test-pepper-of-at-least-32-characters'
-    process.env.SEAL_PUBLIC_KEY = generateKeyPairSync('x25519')
-      .publicKey.export({ type: 'spki', format: 'der' })
-      .toString('base64url')
+    useAttackEnvironment()
     vi.stubGlobal('fetch', refusingFetch)
     owner = openOwnerPool()
     app = getPool()
@@ -89,13 +85,18 @@ describe.skipIf(!hasDatabase)('everything at venue 1, nothing at venue 2 (as res
   ] as const)('%s', (_how, entries) => {
     for (const entry of entries.filter(({ ownOrganisation }) => ownOrganisation !== true)) {
       it(`${label(entry)}: venue 2 did not move`, async () => {
-        const org = await freshOrg(entry)
+        const org = untouched ?? (await freshOrg())
+        untouched = null
+        if (entry.needsNoOpenPayment) await endOpenPayments(owner, org.tenantId)
         seen.reset()
         const ids = idsOfVenue(org.venues[1])
+        const all = await fingerprint(owner, org.tenantId)
         const before = await fingerprintMentioning(owner, org.tenantId, ids)
         const answer = await entry.call({ ...org, venues: [org.venues[1], org.venues[0]] }, org)
         const moved = changedTables(before, await fingerprintMentioning(owner, org.tenantId, ids))
         expect(moved, `moved, answering ${JSON.stringify(answer)}`).toEqual([])
+        const moves = changedTables(all, await fingerprint(owner, org.tenantId))
+        if (moves.length === 0 && !entry.needsNoOpenPayment) untouched = org
         const jobs = JSON.stringify(seen.jobs)
         expect(ids.filter((id) => jobs.includes(id))).toEqual([])
       }, 30_000)
