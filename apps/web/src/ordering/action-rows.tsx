@@ -498,6 +498,7 @@ export function ActionRowItem({
               method: owed.method,
               returned: 'none',
               refundedMinor: 0,
+              refundHeldMinor: 0,
               taking: false,
               dispute: null,
             }}

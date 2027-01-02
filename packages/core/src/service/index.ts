@@ -68,6 +68,7 @@ export {
   PAYMENT_LINES_NOT_BACK_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_REFUND_ALARM_KIND,
+  PAYMENT_REFUND_HELD_KIND,
   PAYMENT_REFUND_KEY_REFUSED_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
@@ -334,6 +335,7 @@ export {
 } from './guest'
 export { GUEST_LIMITS, type GuestLimit, GuestLimiter, type GuestLimitName } from './guest-limits'
 export { tableCountsAsGuest, tableIsGone, tableIsNotGone } from './guest-tables'
+export { type HeldRefund, type HeldRefundRead, heldRefundReads } from './held-refund'
 export { identifyStaffByPin, type PinIdentity } from './identify'
 export {
   firstIdleCheckAt,
@@ -677,7 +679,7 @@ export {
   nightlyRefundReads,
 } from './refund-nightly'
 export { REFUND_ANSWERS, type RefundAnswer, refundResultColumns } from './refund-result'
-export { REFUND_LINE_STEP } from './refund-steps'
+export { REFUND_LINE_STEP, REFUND_NOT_LISTED_STEP } from './refund-steps'
 export {
   REFUND_ALARM,
   type RefundNight,

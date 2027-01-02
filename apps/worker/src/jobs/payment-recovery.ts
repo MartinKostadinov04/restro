@@ -77,6 +77,7 @@ import {
   RECEIPT_EMAIL_KEPT_MS,
   RECOVERY_PHASES,
   REFUND_LINE_STEP,
+  REFUND_NOT_LISTED_STEP,
   type RecoveryPhase,
   SONG_RECONCILE_BEFORE_MS,
   SONG_TAKE_AFTER_MS,
@@ -430,7 +431,7 @@ const paymentFields = () => ({
   paymentTableId: payments.paymentTableId,
   idleMs: sql<string>`(extract(epoch from now() - greatest(${payments.updatedAt},
   (select max(s.at) from restro.payment_steps s where s.payment_id = restro.payments.id
-    and s.step <> ${REFUND_LINE_STEP})))
+    and s.step not in (${REFUND_LINE_STEP}, ${REFUND_NOT_LISTED_STEP}))))
   * 1000)::text`,
   changedMs: sql<string>`(extract(epoch from now() - ${payments.updatedAt}) * 1000)::text`,
   captureDue: sql<boolean>`coalesce(${payments.captureBefore} <= now(), false)`,

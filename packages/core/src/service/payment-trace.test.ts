@@ -808,7 +808,7 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
         providerKind: 'sim-pay',
         providerPaymentRef: `simpay_${card}`,
         capturedMinor: 1100,
-        refunds: [{ ref: `re_${randomUUID()}`, amountMinor, failed: false }],
+        refunds: [{ ref: `re_${randomUUID()}`, amountMinor, failed: false, pending: false }],
         dispute: null,
         disputeDueAt: null,
       })

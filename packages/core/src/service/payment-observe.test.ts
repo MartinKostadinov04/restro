@@ -12,7 +12,7 @@ import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceContext } from './context'
 import { applyService } from './index'
 
-type Listed = { ref: string; amountMinor: number; failed: boolean }
+type Listed = { ref: string; amountMinor: number; failed: boolean; pending: boolean }
 
 describe.skipIf(!hasDatabase)('recording a payment as the provider reads it back', () => {
   let world: ServiceWorld
@@ -76,7 +76,12 @@ describe.skipIf(!hasDatabase)('recording a payment as the provider reads it back
     )
     return { id, providerPaymentRef }
   }
-  const refund = (ref: string, amountMinor: number): Listed => ({ ref, amountMinor, failed: false })
+  const refund = (ref: string, amountMinor: number): Listed => ({
+    ref,
+    amountMinor,
+    failed: false,
+    pending: false,
+  })
   const observe = (
     target: { id: string; providerPaymentRef: string },
     reading: { refunds: readonly Listed[] | null; dispute: 'open' | 'won' | 'lost' | null },

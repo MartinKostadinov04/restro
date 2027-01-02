@@ -2,7 +2,7 @@
 // holds their locks (`lockRoute`, `lockRefundRoute`).
 
 import { alerts } from '@restro/db'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
 import type { ServiceTx } from './definition'
 
@@ -29,6 +29,37 @@ export async function closeAlertRows(
           rows.map((row) => row.id),
         ),
         isNull(alerts.doneAt),
+      ),
+    )
+}
+
+/**
+ * Brings back the closed alerts of a kind about a payment that carry this mark in their details, with
+ * the details they had. The details also say who is told nothing more; no reminder is set.
+ */
+export async function reopenAlertRows(
+  stx: ServiceTx,
+  paymentId: string,
+  kind: string,
+  mark: string,
+): Promise<void> {
+  await stx.tx
+    .update(alerts)
+    .set({
+      doneAt: null,
+      doneBy: null,
+      via: null,
+      nextRepeatAt: null,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(
+      and(
+        eq(alerts.venueId, stx.venueId),
+        eq(alerts.kind, kind),
+        eq(alerts.subjectId, paymentId),
+        isNotNull(alerts.doneAt),
+        sql`${alerts.details} ->> ${mark}::text = 'true'`,
       ),
     )
 }

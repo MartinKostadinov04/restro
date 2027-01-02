@@ -16,6 +16,7 @@ const card = (
 const blank = {
   failedAt: null,
   providerRefundRef: null,
+  pendingAt: null,
   confirmedAt: null,
   unknownAt: null,
   answer: null,

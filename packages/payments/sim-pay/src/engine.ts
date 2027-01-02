@@ -147,6 +147,8 @@ interface SimPayment {
     readonly ref: string
     readonly amountMinor: number
     failed: boolean
+    /** The provider holds it: asked for, not made yet. */
+    pending: boolean
     /** Our refund row, stamped by `refundLine`; none on a dashboard refund. */
     readonly restroRefundId?: RefundLineRequest['refundId']
   }[]
@@ -231,6 +233,8 @@ export class SimPayEngine {
   }
   /** What the refund key's reading answers where it is refused or not answered (`refuseRefundKey`). */
   #refundKeyRefuses: SimAccessAnswer | null = null
+  /** Refunds asked for from now on are held (`holdRefunds`). */
+  #holdsRefunds = false
   #requests = 0
   #nextHoldNeedsStep = false
   #nextCardDeclined = false
@@ -363,6 +367,14 @@ export class SimPayEngine {
     this.#refundKeyRefuses = why
   }
 
+  /**
+   * The accounts hold too little for a refund: each one asked for from now on, by Restro or in the
+   * dashboard, is held (`pending`) until `venue.heldRefundIsMade` or `venue.refundFails`.
+   */
+  holdRefunds(held: boolean): void {
+    this.#holdsRefunds = held
+  }
+
   /** The key belongs to another of Restro's accounts from now on. */
   changePlatform(ref: string = `${PLATFORM_ACCOUNT}_other`): void {
     this.#platform.ref = ref
@@ -453,8 +465,22 @@ export class SimPayEngine {
       payment.refundedMinor = addMinor(payment.refundedMinor, amountMinor)
       const ref = `simrefund_${this.#tag()}`
       this.#refunds.set(ref, { payment: payment.ref.provider })
-      payment.refunds.push({ ref, amountMinor, failed: false })
+      payment.refunds.push({ ref, amountMinor, failed: false, pending: this.#holdsRefunds })
       return this.#send('refund.made', payment.account, ref, this.switches.refundNotices)
+    },
+    /** The newest held refund of that amount is made, and the provider sends its notice about it. */
+    heldRefundIsMade: (
+      accountRef: ProviderRef,
+      paymentRef: ProviderRef,
+      amountMinor: number,
+    ): SimPayEvent => {
+      const payment = this.#capturedPayment(accountRef, paymentRef)
+      const refund = payment.refunds.findLast(
+        (held) => held.pending && held.amountMinor === amountMinor,
+      )
+      if (refund === undefined) throw new Error(`the payment has no held refund of ${amountMinor}`)
+      refund.pending = false
+      return this.#send('refund.made', payment.account, refund.ref, this.switches.refundNotices)
     },
     /**
      * A refund the venue made does not go through at the provider (#222): the newest refund of that
@@ -475,6 +501,7 @@ export class SimPayEngine {
         throw new Error(`a refund of ${amountMinor} failed where the payment has none of it`)
       }
       refund.failed = true
+      refund.pending = false
       payment.refundedMinor = subtractMinor(payment.refundedMinor, amountMinor)
       return this.#send('refund.failed', payment.account, refund.ref, this.switches.refundNotices)
     },
@@ -733,6 +760,7 @@ export class SimPayEngine {
         ref: providerRef(refund.ref),
         amountMinor: refund.amountMinor,
         failed: refund.failed,
+        pending: refund.pending,
         ...(refund.restroRefundId === undefined ? {} : { restroRefundId: refund.restroRefundId }),
       })),
     }
@@ -791,6 +819,7 @@ export class SimPayEngine {
         ref,
         amountMinor: request.amountMinor,
         failed: false,
+        pending: this.#holdsRefunds,
         restroRefundId: request.refundId,
       })
       payment.refundedMinor = addMinor(payment.refundedMinor, request.amountMinor)
@@ -799,6 +828,7 @@ export class SimPayEngine {
         ref: providerRef(ref),
         amountMinor: request.amountMinor,
         failed: false,
+        pending: this.#holdsRefunds,
         restroRefundId: request.refundId,
       })
     })

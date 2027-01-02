@@ -18,6 +18,7 @@ import { CANCELLED, type Cancel, cancelsOf } from './cancelled-by'
 import { chargedAfterLetGo } from './pay'
 import { failedRefundStanding } from './payment-todos'
 import { TEAM_TOLD_KIND } from './payment-trace'
+import { cardRefundsHeldSql, refundMadeMinor } from './refund-result'
 import { withoutTipMinor } from './staff-amount'
 import { RESTRO, type Who, whoOf } from './staff-names'
 import { PAUSED_BY } from './stop-cause'
@@ -244,6 +245,7 @@ export async function stoppedCardsOf(
       tipMinor: paymentHolds.tipMinor,
       capturedMinor: paymentHolds.capturedMinor,
       refundedMinor: paymentHolds.refundedMinor,
+      heldMinor: cardRefundsHeldSql,
       id: paymentHolds.id,
       providerKind: payments.providerKind,
     })
@@ -276,7 +278,7 @@ export async function stoppedCardsOf(
   const notBack = new Set(failed.map((refund) => refund.holdId))
   for (const row of rows) {
     const refundFailed = notBack.has(row.id)
-    const chargedLate = chargedAfterLetGo(row) && row.refundedMinor === 0
+    const chargedLate = chargedAfterLetGo(row) && refundMadeMinor(row) === 0
     if (row.state === 'captured' && !refundFailed && !chargedLate) continue
     const charged =
       row.state === 'captured' ? (row.capturedMinor ?? row.amountMinor) : row.amountMinor

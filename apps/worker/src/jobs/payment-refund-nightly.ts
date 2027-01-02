@@ -77,6 +77,7 @@ async function readOne(
         ref: refund.ref.provider,
         amountMinor: refund.amountMinor,
         failed: refund.failed,
+        pending: refund.pending,
         ...(refund.restroRefundId === undefined ? {} : { restroRefundId: refund.restroRefundId }),
       })),
       // A card of a group payment has nowhere to keep a dispute (`payment.observe` refuses one): its

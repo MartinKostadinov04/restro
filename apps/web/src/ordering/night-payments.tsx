@@ -516,7 +516,7 @@ export function NightRefunds({
           const base = refundStateText(refund, {
             say: t,
             who,
-            provider: provider ?? t('pb_provider_none'),
+            provider: refund.provider ?? provider ?? t('pb_provider_none'),
             amt: money(refund.amountMinor, refund.currency),
           })
           // A refund Restro sent for a line marked "Not served" names who asked (148).

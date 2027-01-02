@@ -101,7 +101,7 @@ export function moneyCsvRows(
       state: refundStateText(refund, {
         say,
         who: (by) => whoText(say, by),
-        provider,
+        provider: refund.provider ?? provider,
         amt: input.amount(refund.amountMinor, refund.currency),
         short: true,
         stornoInColumns: true,

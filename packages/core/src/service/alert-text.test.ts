@@ -1173,6 +1173,41 @@ describe('a refund outside Restro reaches the owners (#503)', () => {
     }
   })
 
+  it('says that one the provider holds was started, and is not made yet (#1398)', () => {
+    const held = { ...outside, details: { ...outside.details, held: true } }
+    expect(alertMessage(held, sofia('en'), 'new', 'push')).toEqual({
+      title:
+        'Club Nova: a €40.00 refund was started in Stripe’s dashboard or outside Restro at 02:00, not made yet',
+      body: 'If nobody at the venue started it, tell Restro.',
+    })
+    expect(alertMessage(held, sofia('bg'), 'new', 'push')).toEqual({
+      title:
+        'Club Nova: започнато е връщане на 40,00 € в таблото на Stripe или извън Restro в 02:00, още не е направено',
+      body: 'Ако никой в обекта не го е започнал, кажете на Restro.',
+    })
+    const nightly = { ...held, details: { ...held.details, found: 'nightly' } }
+    expect(alertMessage(nightly, sofia('en'), 'new', 'push')).toEqual({
+      title:
+        'Club Nova: a €40.00 refund was started in Stripe’s dashboard or outside Restro, not made yet',
+      body: 'Restro’s nightly check found it at 02:00. If nobody at the venue started it, tell Restro.',
+    })
+  })
+
+  it('says after a day that a held refund isn’t made, and what to check (#1398)', () => {
+    const day = {
+      kind: 'payment_refund_held',
+      details: { paymentId: 'py_1', refundId: 'rf_1', providerKind: 'stripe' },
+    }
+    expect(alertMessage(day, sofia('en'), 'new', 'push')).toEqual({
+      title: 'Club Nova: a refund still isn’t made after a day',
+      body: 'It’s held by Stripe, usually because the balance in the account doesn’t cover it. Check the balance in Stripe: if it stays too low, the refund fails. Payment py_1.',
+    })
+    expect(alertMessage(day, sofia('bg'), 'new', 'push')).toEqual({
+      title: 'Club Nova: връщане все още не е направено след един ден',
+      body: 'Задържано е от Stripe, обикновено защото наличността в сметката не стига. Проверете наличността в Stripe: ако остане недостатъчна, връщането няма да мине. Плащане py_1.',
+    })
+  })
+
   it('says the same to the owners where Restro did not know of a receipt (#1290)', () => {
     const unknown = { ...outside, details: { ...outside.details, receiptNotKnown: true } }
     for (const locale of ['en', 'bg'] as const) {

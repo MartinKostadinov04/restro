@@ -15,7 +15,7 @@ import { captureAnswers, captureStopped, isFinalPaymentState } from './capture-s
 import { type AccountRow, payingStoppedAt, stoppedAtAccount } from './capture-stop-rule'
 import { SHARE_REFUNDED } from './group-payment'
 import { chargedAfterLetGo } from './pay'
-import { refundedInFull } from './refund-result'
+import { type RefundedRow, refundMadeInFull } from './refund-result'
 
 /**
  * How one guest's money stands at a payment that is stopped:
@@ -132,12 +132,11 @@ export async function paymentStop(
 }
 
 /** What the stop of a shared bill reads of one of its cards. */
-export interface StoppableHold extends Kept {
+export interface StoppableHold extends Kept, RefundedRow {
   readonly id: string
   readonly state: string
   readonly reason: string | null
   readonly capturedMinor: number | null
-  readonly refundedMinor: number
 }
 
 /** The stop of a shared bill, for the whole table and for the card of the phone that asks. */
@@ -155,7 +154,8 @@ const HOLD_SAYS_ITSELF: readonly string[] = ['not_charged', 'outcome_unknown', '
  * The stop of a bill shared by several cards (way B): the record is one for all of them, so each
  * guest whose card was not charged reads that nothing was, one whose card was charged reads that it
  * was, and one whose card has no answer reads that it is being checked. A charge the provider's
- * refunds cover is no charge any more; one refunded in part, or only asked for, still is.
+ * refunds cover is no charge any more; one refunded in part, only asked for, or still held by the
+ * provider (#1398), still is.
  */
 export async function shareStop(
   reads: Reads,
@@ -186,7 +186,7 @@ export async function shareStop(
     }
     if (mine.state === 'captured') {
       if (ended) return undefined
-      if (refundedInFull(mine)) return 'refunded'
+      if (refundMadeInFull(mine)) return 'refunded'
       return recorded ? 'charged' : undefined
     }
     if (unanswered.has(mine.id)) return 'checking'

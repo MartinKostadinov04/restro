@@ -311,6 +311,9 @@ interface Strings {
   /** A refund outside Restro, to the owners (#503): its amount and when Restro saw it. */
   readonly refundOutsideTitle: (venue: string, provider: string, refund: RefundWords) => string
   readonly refundOutsideBody: (refund: RefundWords) => string
+  /** A refund the provider has held for a day (#1398). */
+  readonly refundHeld: (venue: string) => string
+  readonly refundHeldBody: (provider: string, paymentId: string) => string
   /** A card dispute (#222): the table and the payment's day, with no amount. */
   readonly paymentDisputed: (table: string, date: string) => string
   /**
@@ -343,6 +346,8 @@ interface RefundWords {
   readonly time: string | null
   /** Found by the nightly backup read, not by a notice: the time is when that read saw it. */
   readonly nightly: boolean
+  /** The provider holds it (#1398): it was started, and is not made. */
+  readonly held: boolean
 }
 
 const EN: Strings = {
@@ -615,15 +620,18 @@ const EN: Strings = {
     `A booking’s prepayment was refunded in ${provider}. If a receipt was printed for it, make the storno in ${source}.`,
   songPaymentRefunded: (provider) => `A song request’s card payment was refunded in ${provider}.`,
   refundOutsideTitle: (venue, provider, refund) =>
-    `${venue}: a ${refund.amount} refund was made in ${provider}’s dashboard or outside Restro${
+    `${venue}: a ${refund.amount} refund was ${refund.held ? 'started' : 'made'} in ${provider}’s dashboard or outside Restro${
       refund.time === null || refund.nightly ? '' : ` at ${refund.time}`
-    }`,
+    }${refund.held ? ', not made yet' : ''}`,
   refundOutsideBody: (refund) =>
     `${
       refund.nightly && refund.time !== null
         ? `Restro’s nightly check found it at ${refund.time}. `
         : ''
-    }If nobody at the venue made it, tell Restro.`,
+    }If nobody at the venue ${refund.held ? 'started' : 'made'} it, tell Restro.`,
+  refundHeld: (venue) => `${venue}: a refund still isn’t made after a day`,
+  refundHeldBody: (provider, paymentId) =>
+    `It’s held by ${provider}, usually because the balance in the account doesn’t cover it. Check the balance in ${provider}: if it stays too low, the refund fails. Payment ${paymentId}.`,
   paymentDisputed: (table, date) =>
     `${table}: card dispute on a payment of ${date}. The evidence is in Restro.`,
   prepaymentDisputed: (date, provider) =>
@@ -921,15 +929,18 @@ const BG: Strings = {
     `Предплащане по резервация е върнато в ${provider}. Ако за него е отпечатана касова бележка, направете сторно в ${source}.`,
   songPaymentRefunded: (provider) => `Картово плащане за музикална заявка е върнато в ${provider}.`,
   refundOutsideTitle: (venue, provider, refund) =>
-    `${venue}: направено е връщане на ${refund.amount} в таблото на ${provider} или извън Restro${
+    `${venue}: ${refund.held ? 'започнато' : 'направено'} е връщане на ${refund.amount} в таблото на ${provider} или извън Restro${
       refund.time === null || refund.nightly ? '' : ` в ${refund.time}`
-    }`,
+    }${refund.held ? ', още не е направено' : ''}`,
   refundOutsideBody: (refund) =>
     `${
       refund.nightly && refund.time !== null
         ? `Нощната проверка на Restro го откри в ${refund.time}. `
         : ''
-    }Ако никой в обекта не го е направил, кажете на Restro.`,
+    }Ако никой в обекта не го е ${refund.held ? 'започнал' : 'направил'}, кажете на Restro.`,
+  refundHeld: (venue) => `${venue}: връщане все още не е направено след един ден`,
+  refundHeldBody: (provider, paymentId) =>
+    `Задържано е от ${provider}, обикновено защото наличността в сметката не стига. Проверете наличността в ${provider}: ако остане недостатъчна, връщането няма да мине. Плащане ${paymentId}.`,
   paymentDisputed: (table, date) =>
     `${table}: спор по картово плащане от ${date}. Доказателствата са в Restro.`,
   prepaymentDisputed: (date, provider) =>
@@ -1044,6 +1055,7 @@ function refundWordsOf(
     ),
     time,
     nightly: details.found === 'nightly',
+    held: details.held === true,
   }
 }
 
@@ -1541,6 +1553,11 @@ export function alertMessage(
         body: words.recoveryFailingBody(failureWordsOf(alert.details)),
       }
     }
+    case 'payment_refund_held':
+      return {
+        title: words.refundHeld(venueName),
+        body: words.refundHeldBody(provider, asText(alert.details.paymentId) ?? ''),
+      }
     case 'payment_refund_alarm':
       return { title: words.refundAlarm(venueName), body: words.refundAlarmBody }
     case 'payment_refund_route_off':

@@ -170,7 +170,12 @@ describe.skipIf(!hasDatabase)("a party's prepayment off the bill (as the restro_
   const observePrepayment = (
     party: string,
     reading: {
-      readonly refunds?: readonly { ref: string; amountMinor: number }[]
+      readonly refunds?: readonly {
+        ref: string
+        amountMinor: number
+        pending?: boolean
+        failed?: boolean
+      }[]
       readonly dispute?: 'open' | 'won' | 'lost' | null
     },
   ) => {
@@ -183,7 +188,7 @@ describe.skipIf(!hasDatabase)("a party's prepayment off the bill (as the restro_
         providerKind: 'sim-pay',
         providerPaymentRef: prepayment?.ref,
         capturedMinor: 20_000,
-        refunds: (reading.refunds ?? []).map((one) => ({ ...one, failed: false })),
+        refunds: (reading.refunds ?? []).map((one) => ({ failed: false, pending: false, ...one })),
         dispute: reading.dispute ?? null,
         disputeDueAt: reading.dispute === 'open' ? '2026-12-20T00:00:00.000Z' : null,
       } as never,
@@ -664,6 +669,92 @@ describe.skipIf(!hasDatabase)("a party's prepayment off the bill (as the restro_
         details: { paymentId: claim?.id, tableId: tableOf('C1'), reservationId: party },
       }),
     ])
+  })
+
+  it.each(['made', 'failed'] as const)(
+    'a refund the provider holds is told of once it is made, not before nor where it fails: %s (#1398)',
+    async (ends) => {
+      const party = await prepaidOnline(['C1'])
+      await record('C1', [30_000, 24_000])
+      const code = await codeOn('C1')
+      expect(await pay(code, 'whole')).toMatchObject({ status: 'accepted' })
+      const claim = await lastPayment('C1')
+      const observe = (more: { pending?: boolean; failed?: boolean }) =>
+        observePrepayment(party, { refunds: [{ ref: 're_held', amountMinor: 5_000, ...more }] })
+      await observe({ pending: true })
+      const told = () => alertsOf('prepayment_refunded_while_deducted', claim?.id ?? '')
+      expect(await told(), ends).toEqual([])
+      await observe(ends === 'made' ? {} : { failed: true })
+      expect(await told(), ends).toHaveLength(ends === 'made' ? 1 : 0)
+    },
+  )
+
+  it('a bill that took the credit off after the refund was held is not told of it (#1398)', async () => {
+    // What is held had already left the credit, so that bill took none of it.
+    const party = await prepaidOnline(['C1'])
+    await record('C1', [30_000, 24_000])
+    const refund = { ref: 're_before', amountMinor: 5_000 }
+    await observePrepayment(party, { refunds: [{ ...refund, pending: true }] })
+    expect(await pay(await codeOn('C1'), 'whole')).toMatchObject({ status: 'accepted' })
+    const claim = await lastPayment('C1')
+    await observePrepayment(party, { refunds: [refund] })
+    expect(await alertsOf('prepayment_refunded_while_deducted', claim?.id ?? '')).toEqual([])
+  })
+
+  /** What the Log says of a booking's money, oldest first, and how its record stands. */
+  const moneyOf = async (party: string) => {
+    const log = await world.owner.query<{ to_state: string; details: Record<string, unknown> }>(
+      `select to_state, details from restro.log_entries
+        where reservation_id = $1 and kind = 'reservation.money' order by seq`,
+      [party],
+    )
+    const record = await world.owner.query<{ prepay_return: string }>(
+      'select prepay_return from restro.reservations where id = $1',
+      [party],
+    )
+    return {
+      log: log.rows.map((row) => row.to_state),
+      last: log.rows.at(-1)?.details,
+      returned: record.rows[0]?.prepay_return,
+    }
+  }
+
+  it.each([
+    ['held in between', true],
+    ['not held in between', false],
+  ] as const)(
+    'a booking marked given back whose refund fails: the Log says so once, %s (#1398)',
+    async (_, held) => {
+      // The app before this one read a refund the provider holds as made.
+      const party = await prepaidOnline(['C1'])
+      const refund = { ref: 're_whole', amountMinor: 20_000 }
+      const before = (await moneyOf(party)).log
+      await observePrepayment(party, { refunds: [refund] })
+      const told = [...before, 'given_back']
+      expect(await moneyOf(party)).toMatchObject({ log: told, returned: 'given_back' })
+      if (held) {
+        await observePrepayment(party, { refunds: [{ ...refund, pending: true }] })
+        // Still under way: nothing was taken back.
+        expect(await moneyOf(party)).toMatchObject({ log: told, returned: 'given_back' })
+      }
+      for (const _again of [1, 2]) {
+        await observePrepayment(party, { refunds: [{ ...refund, failed: true }] })
+        expect(await moneyOf(party)).toMatchObject({
+          log: [...told, 'refund_undone'],
+          last: { refundedMinor: 0, fromRefundedMinor: 20_000, fromReturned: 'given_back' },
+          returned: 'given_back',
+        })
+      }
+    },
+  )
+
+  it('a held refund that fails says nothing on a booking nobody marked given back (#1398)', async () => {
+    const party = await prepaidOnline(['C1'])
+    const refund = { ref: 're_never', amountMinor: 20_000 }
+    const before = await moneyOf(party)
+    await observePrepayment(party, { refunds: [{ ...refund, pending: true }] })
+    await observePrepayment(party, { refunds: [{ ...refund, failed: true }] })
+    expect(await moneyOf(party)).toEqual(before)
   })
 
   it('takes nothing off a prepayment whose card dispute is open or lost; a won one is taken off', async () => {

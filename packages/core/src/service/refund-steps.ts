@@ -4,7 +4,11 @@
 import { alerts, logEntries, paymentRefunds, paymentSteps } from '@restro/db'
 import { and, eq, gte, isNull, or, type SQL, sql } from 'drizzle-orm'
 
-import { type PAYMENT_ACCESS_WAITING_KIND, PAYMENT_STUCK_KIND } from './alert-rules'
+import {
+  type PAYMENT_ACCESS_WAITING_KIND,
+  PAYMENT_REFUND_HELD_KIND,
+  PAYMENT_STUCK_KIND,
+} from './alert-rules'
 import type { ServiceTx } from './definition'
 
 /**
@@ -106,17 +110,54 @@ export const UNREAD_REFUND_STEP = 'refundRead'
 
 /**
  * True where a refund was sent a day ago or more, is not read back, and Restro's team was never told
- * of it, by an alert open or done: they are told once per refund.
+ * of it, by an alert open or done: they are told once per refund. One the provider holds (#1398) was
+ * read back: the venue is told of it instead (`refundHeldUntoldSql`).
  */
 export const refundUnreadUntoldSql = sql<boolean>`(case
   when ${paymentRefunds.providerRefundRef} is null or ${paymentRefunds.failedAt} is not null
-    or ${paymentRefunds.confirmedAt} is not null then false
+    or ${paymentRefunds.confirmedAt} is not null or ${paymentRefunds.pendingAt} is not null
+    then false
   when ${refundSentAtSql} > now() - ${REFUND_UNREAD_ALERT_MS} * interval '1 millisecond' then false
   else not exists(select 1 from ${alerts} a
     where a.venue_id = ${paymentRefunds.venueId} and a.kind = ${PAYMENT_STUCK_KIND}
       and a.subject_id = ${paymentRefunds.paymentId}
       and a.details->>'step' = ${UNREAD_REFUND_STEP}
       and a.details->>'refundId' = ${paymentRefunds.id}) end)`
+
+/**
+ * A refund's columns under the table's full name, for a sub-select: in a select from this one table
+ * Drizzle writes a column bare, which inside the sub-select is the sub-select's own column.
+ */
+const OF_REFUND = {
+  id: sql.raw('"restro"."payment_refunds"."id"'),
+  venueId: sql.raw('"restro"."payment_refunds"."venue_id"'),
+  paymentId: sql.raw('"restro"."payment_refunds"."payment_id"'),
+}
+
+/** How long a refund may be held by the provider before the venue is told (#1398). */
+export const REFUND_HELD_ALERT_MS = 24 * 60 * 60_000
+
+/** True where the provider has held a refund for a day or more, and the venue was never told of it. */
+export const refundHeldUntoldSql = sql<boolean>`(case
+  when ${paymentRefunds.pendingAt} is null or ${paymentRefunds.failedAt} is not null then false
+  when ${paymentRefunds.pendingAt} > now() - ${REFUND_HELD_ALERT_MS} * interval '1 millisecond'
+    then false
+  else not exists(select 1 from ${alerts} a
+    where a.venue_id = ${OF_REFUND.venueId} and a.kind = ${PAYMENT_REFUND_HELD_KIND}
+      and a.subject_id = ${OF_REFUND.paymentId}
+      and a.details->>'refundId' = ${OF_REFUND.id}) end)`
+
+/**
+ * Restro's own record that the provider's complete list of a card's refunds no longer holds one it
+ * held (#1398), under the refund's id as the key: the refund is not read again. No call, and no answer
+ * to whether it was made.
+ */
+export const REFUND_NOT_LISTED_STEP = 'refundNotListed'
+
+/** True where the provider's list no longer held a refund it holds on our record. */
+export const refundNotListedSql = sql<boolean>`exists(select 1 from ${paymentSteps} s
+  where s.payment_id = ${OF_REFUND.paymentId} and s.step = ${REFUND_NOT_LISTED_STEP}
+    and s.idempotency_key = ${OF_REFUND.id})`
 
 /** What `details.step` says on an alert about a refund that waits, whatever its kind. */
 export const STUCK_REFUND_STEP = 'refund'

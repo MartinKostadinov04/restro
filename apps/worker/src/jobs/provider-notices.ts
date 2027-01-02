@@ -354,6 +354,7 @@ export async function handleProviderNotice(
                 ref: refund.ref.provider,
                 amountMinor: refund.amountMinor,
                 failed: refund.failed,
+                pending: refund.pending,
               })),
         dispute: payment.dispute,
         disputeDueAt: payment.disputeDueAt,

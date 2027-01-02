@@ -59,9 +59,9 @@ describe("reading a payment's refunds", () => {
     expect(await stripe.readRefunds(ACCOUNT, PAYMENT)).toEqual({
       complete: true,
       value: [
-        { ref: providerRef('re_1'), amountMinor: 300, failed: false },
-        { ref: providerRef('re_2'), amountMinor: 500, failed: true },
-        { ref: providerRef('re_3'), amountMinor: 500, failed: false },
+        { ref: providerRef('re_1'), amountMinor: 300, failed: false, pending: true },
+        { ref: providerRef('re_2'), amountMinor: 500, failed: true, pending: false },
+        { ref: providerRef('re_3'), amountMinor: 500, failed: false, pending: false },
       ],
     })
     expect(asked).toHaveLength(1)
@@ -70,7 +70,7 @@ describe("reading a payment's refunds", () => {
     expect(asked[0]?.query.get('limit')).toBe('100')
   }, 60_000)
 
-  it('reads every status Stripe documents, and a cancelled refund as failed', async () => {
+  it('reads every status Stripe documents: two are held, a cancelled refund failed (#1398)', async () => {
     const { stripe } = providerAnswering([
       [
         refund('re_5', 100, 'canceled'),
@@ -81,12 +81,15 @@ describe("reading a payment's refunds", () => {
       ],
     ])
     const reading = await stripe.readRefunds(ACCOUNT, PAYMENT)
-    expect(reading.complete && reading.value.map((r) => r.failed)).toEqual([
-      false,
-      false,
-      false,
-      true,
-      true,
+    expect(
+      reading.complete &&
+        reading.value.map(({ ref, pending, failed }) => [ref.provider, pending, failed]),
+    ).toEqual([
+      ['re_1', true, false],
+      ['re_2', true, false],
+      ['re_3', false, false],
+      ['re_4', false, true],
+      ['re_5', false, true],
     ])
   }, 60_000)
 

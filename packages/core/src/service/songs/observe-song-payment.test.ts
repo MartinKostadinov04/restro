@@ -99,7 +99,7 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
   const observe = (
     target: { id: string; ref: string },
     reading: {
-      refunds: { ref: string; amountMinor: number; failed: boolean }[] | null
+      refunds: { ref: string; amountMinor: number; failed: boolean; pending: boolean }[] | null
       dispute: 'open' | null
       disputeDueAt?: string
     },
@@ -221,7 +221,7 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
   it('records a refund the venue made in its dashboard, with its alert naming the request', async () => {
     const target = await capturedSongPayment()
     const reading = observe(target, {
-      refunds: [{ ref: 're_796_song', amountMinor: 200, failed: false }],
+      refunds: [{ ref: 're_796_song', amountMinor: 200, failed: false, pending: false }],
       dispute: null,
     })
     expect(await accepted(reading, worker())).toMatchObject({
@@ -252,7 +252,7 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
     const target = await capturedSongPayment()
     await accepted(
       observe(target, {
-        refunds: [{ ref: 're_796_night', amountMinor: 150, failed: false }],
+        refunds: [{ ref: 're_796_night', amountMinor: 150, failed: false, pending: false }],
         dispute: 'open',
         disputeDueAt: '2026-12-21T12:00:00.000Z',
       }),
@@ -320,7 +320,7 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
     const target = await capturedSongPayment()
     await accepted(
       observe(target, {
-        refunds: [{ ref: 're_869_song', amountMinor: 100, failed: false }],
+        refunds: [{ ref: 're_869_song', amountMinor: 100, failed: false, pending: false }],
         dispute: null,
       }),
       worker(),

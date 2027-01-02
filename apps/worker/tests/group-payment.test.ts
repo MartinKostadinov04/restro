@@ -631,7 +631,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         providerKind: hold?.kind ?? '',
         providerPaymentRef: hold?.ref ?? '',
         capturedMinor: amountMinor,
-        refunds: [{ ref: `re_page_${holdId}`, amountMinor, failed: false }],
+        refunds: [{ ref: `re_page_${holdId}`, amountMinor, failed: false, pending: false }],
         dispute: null,
       },
       worker(),
@@ -4725,7 +4725,13 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
               providerPaymentRef: card?.ref ?? '',
               capturedMinor: 6_000,
               refunds: [
-                { ref: 're_stray', amountMinor: 700, failed: false, restroRefundId: newId('rf') },
+                {
+                  ref: 're_stray',
+                  amountMinor: 700,
+                  failed: false,
+                  pending: false,
+                  restroRefundId: newId('rf'),
+                },
               ],
               dispute: null,
             })
