@@ -550,8 +550,9 @@ const newer = sql`(r.seen_at, r.id) > ("payment_refunds"."seen_at", "payment_ref
 const twoStornosMinorSql = sql<number | null>`(select r.amount_minor from ${paymentRefunds} r
   where "payment_refunds"."origin" = 'line' and "payment_refunds"."failed_at" is not null
     and "payment_refunds"."storno_at" is not null
-    and ${sameMoney} and r.origin = 'line' and r.failed_at is null and r.pending_at is null
-    and r.storno_at is not null and (r.confirmed_at is not null or r.answer = 'refunded')
+    and ${sameMoney} and r.origin = 'line' and r.failed_at is null and r.storno_at is not null
+    and (r.pending_at is null and (r.confirmed_at is not null or r.answer = 'refunded')
+      or r.answer = 'refunded' and r.unknown_at >= r.pending_at)
     and not exists (select 1 from ${paymentRefunds} s
       where s.payment_id = r.payment_id
         and s.line_position is not distinct from r.line_position

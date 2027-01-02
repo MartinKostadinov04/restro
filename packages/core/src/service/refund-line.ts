@@ -86,9 +86,11 @@ import {
   PAYMENT_ACCESS_WAITING_KIND,
   PAYMENT_REFUND_ALARM_KIND,
   PAYMENT_REFUND_FAILED_KIND,
+  PAYMENT_REFUND_HELD_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
   PAYMENT_STUCK_KIND,
+  PAYMENT_UNCONFIRMED_KIND,
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { standingRefundRows } from './line-refund-state'
@@ -102,8 +104,10 @@ import {
   closeRefundAlert,
   insertRefundAlert,
   lockRefundRoute,
+  logNotKnown,
   type RefundPayment,
   type RefundRow,
+  recordNotKnown,
   refundPlaceOf,
   reviveNotRefunded,
 } from './payment-refunds'
@@ -111,7 +115,7 @@ import { advanceBill, advanceBillOn, advancePrepaymentOf, refundBillIdSql } from
 import { settleFailedAlerts } from './refund-alerts'
 import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
 import { stornoCoveredSql } from './refund-receipt'
-import { refundGivenUpSql, refundHeld, standingAnswer } from './refund-result'
+import { refundGivenUpSql, refundHeld, refundNotKnown, standingAnswer } from './refund-result'
 import {
   earlierUnknownSql,
   refundAccessRefusalsSql,
@@ -1173,6 +1177,8 @@ async function refundAdvanceLine(
  *   again, and the next run reads and records once more;
  * - after an earlier attempt the provider's refunds can't be read (`unread`): whether it made this one
  *   is not known, so no call is made.
+ * `unread` is also said of a refund the provider has and no reading showed yet. It changes nothing
+ * (`refund_sent`) unless the venue removed Restro from the account: then it ends as not known.
  * The worker may say each of them on every run; the result then carries `waiting`.
  */
 export function paymentRefundSent() {
@@ -1240,6 +1246,8 @@ export function paymentRefundSent() {
               PAYMENT_REFUND_FAILED_KIND,
               PAYMENT_ACCESS_WAITING_KIND,
               PAYMENT_STUCK_KIND,
+              PAYMENT_REFUND_HELD_KIND,
+              PAYMENT_UNCONFIRMED_KIND,
             ]
           : [PAYMENT_REFUNDED_KIND],
         alertsAlsoOf,
@@ -1304,8 +1312,23 @@ export function paymentRefundSent() {
       if (row.failedAt !== null) {
         return accepted(null, { details: { refundId: row.id, changed: false } })
       }
-      // A refund the provider already holds (named by the read-back) did not fail.
-      if (row.providerRefundRef !== null) return refused(null, 'refund_sent')
+      if (row.providerRefundRef !== null) {
+        // A refund the provider has did not fail. One that no reading showed yet can't be read any
+        // more where Restro was removed from the account: nobody knows how it ends (#1412).
+        if (command.outcome !== 'unread') return refused(null, 'refund_sent')
+        if (refundNotKnown(row) || standingAnswer(row) !== null) {
+          return accepted(null, { details: { refundId: row.id, changed: false, unknown: true } })
+        }
+        if (
+          row.confirmedAt !== null ||
+          refundHeld(row) ||
+          !(await refundAccountRemoved(stx, payment, row.holdId))
+        ) {
+          return refused(null, 'refund_sent')
+        }
+        await recordNotKnown(stx, payment, row, 'access_lost')
+        return accepted(null, { details: { refundId: row.id, changed: true, unknown: true } })
+      }
       const wait = refundWaitOf(command)
       // Restro said already that nobody knows: only a definite answer of the provider adds to that.
       if (row.unknownAt !== null && wait !== null) {
@@ -1327,19 +1350,7 @@ export function paymentRefundSent() {
           .update(paymentRefunds)
           .set({ unknownAt: sql`now()`, ...stx.provenance, updatedAt: sql`now()` })
           .where(eq(paymentRefunds.id, row.id))
-        await stx.log({
-          kind: 'payment.refund_unknown',
-          paymentId: payment.id,
-          ...refundPlaceOf(payment),
-          toState: 'unknown',
-          reason: 'access_lost',
-          details: {
-            refundId: row.id,
-            amountMinor: row.amountMinor,
-            providerKind: payment.providerKind,
-            ...cardOf(row),
-          },
-        })
+        await logNotKnown(stx, payment, row, 'access_lost')
         await closeRefundAlert(stx, payment, row)
         return accepted(null, { details: { refundId: row.id, changed: true, unknown: true } })
       }

@@ -52,7 +52,7 @@ import { z } from 'zod'
 import { idSchema } from '../../ids'
 import { addMinor, subtractMinor } from '../../money'
 import type { ServiceTx } from '../definition'
-import { refundsHeldSql } from '../refund-result'
+import { refundMadeMinor, refundsHeldSql, refundsNotKnownSql } from '../refund-result'
 import { accepted, refused, type ServiceResult } from '../results'
 import { PREPAYMENT_MAX_MINOR } from './online-settings'
 import { prepaymentCaptureDue, prepaymentNotTaken } from './prepayment'
@@ -133,6 +133,8 @@ export interface ReservationMoneyRead {
    * for what people are told; 0 otherwise.
    */
   readonly refundHeldMinor: number
+  /** What of `refundHeldMinor` nobody knows the end of (#1412): nobody says it is being given back. */
+  readonly refundNotKnownMinor: number
   /**
    * Confirm made the held prepayment due to be taken and its capture has not landed yet: it is the
    * club's money already (D136: once due, it is taken whatever the booking becomes).
@@ -180,6 +182,7 @@ export async function readMoney(
               reason: payments.reason,
               refundedMinor: payments.refundedMinor,
               heldMinor: refundsHeldSql,
+              notKnownMinor: refundsNotKnownSql,
               dispute: payments.dispute,
               disputeDueAt: payments.disputeDueAt,
               providerKind: payments.providerKind,
@@ -194,11 +197,16 @@ export async function readMoney(
   }
   if (row.prepayMethod !== null) {
     const online = row.prepayMethod === 'online'
+    // A person's "It was refunded" counts as made (#1412), and no reading wrote it on the record.
+    const allMade =
+      online && payment !== undefined && refundMadeMinor(payment) >= Math.max(row.prepayMinor, 1)
     return {
       ...base,
+      ...(allMade ? { returned: 'given_back' as const } : {}),
       method: row.prepayMethod as ReservationMoneyRead['method'],
       refundedMinor: online ? (payment?.refundedMinor ?? 0) : 0,
       refundHeldMinor: online ? (payment?.heldMinor ?? 0) : 0,
+      refundNotKnownMinor: online ? (payment?.notKnownMinor ?? 0) : 0,
       taking: false,
       dispute: online && payment !== undefined ? disputeOf(payment) : null,
     }
@@ -219,6 +227,7 @@ export async function readMoney(
     method: 'online',
     refundedMinor: 0,
     refundHeldMinor: 0,
+    refundNotKnownMinor: 0,
     taking: true,
     dispute: null,
   }

@@ -140,6 +140,7 @@ export const REFUND_HELD_ALERT_MS = 24 * 60 * 60_000
 /** True where the provider has held a refund for a day or more, and the venue was never told of it. */
 export const refundHeldUntoldSql = sql<boolean>`(case
   when ${paymentRefunds.pendingAt} is null or ${paymentRefunds.failedAt} is not null then false
+  when ${paymentRefunds.unknownAt} >= ${paymentRefunds.pendingAt} then false
   when ${paymentRefunds.pendingAt} > now() - ${REFUND_HELD_ALERT_MS} * interval '1 millisecond'
     then false
   else not exists(select 1 from ${alerts} a
@@ -148,16 +149,12 @@ export const refundHeldUntoldSql = sql<boolean>`(case
       and a.details->>'refundId' = ${OF_REFUND.id}) end)`
 
 /**
- * Restro's own record that the provider's complete list of a card's refunds no longer holds one it
- * held (#1398), under the refund's id as the key: the refund is not read again. No call, and no answer
- * to whether it was made.
+ * A step that the app before migration 0109 wrote when the provider's complete list didn't hold a refund
+ * it held (#1398). Nothing writes it now: such a refund ends as not known (`recordNotKnown`), and the
+ * next reading ends the ones that have only this step. It is no call, so what counts a payment's calls
+ * leaves it out.
  */
 export const REFUND_NOT_LISTED_STEP = 'refundNotListed'
-
-/** True where the provider's list no longer held a refund it holds on our record. */
-export const refundNotListedSql = sql<boolean>`exists(select 1 from ${paymentSteps} s
-  where s.payment_id = ${OF_REFUND.paymentId} and s.step = ${REFUND_NOT_LISTED_STEP}
-    and s.idempotency_key = ${OF_REFUND.id})`
 
 /** What `details.step` says on an alert about a refund that waits, whatever its kind. */
 export const STUCK_REFUND_STEP = 'refund'

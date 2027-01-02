@@ -144,6 +144,7 @@ import {
   cardRefundsHeldSql,
   refundHeld,
   refundMadeInFull,
+  refundNotKnown,
   refundResultColumns,
   refundsHeldSql,
   standingAnswer,
@@ -2611,6 +2612,7 @@ async function readShare(
         (row) =>
           row.failedAt === null &&
           !refundHeld(row) &&
+          !refundNotKnown(row) &&
           (row.providerRefundRef !== null || standingAnswer(row) === 'refunded'),
       ) ||
         refundMadeInFull(mine))

@@ -110,6 +110,7 @@ import {
   refundMadeInFull,
   refundMadeMinor,
   refundNotKnown,
+  refundNotKnownSql,
   refundsHeldSql,
   refundUnderWay,
   standingAnswer,
@@ -1249,6 +1250,7 @@ async function moneySections(
                 // storno, unless a person recorded that no receipt was printed.
                 or(
                   and(isNull(paymentRefunds.providerRefundRef), isNull(paymentRefunds.answer)),
+                  refundNotKnownSql,
                   not(refundOwesNoStorno(tx)),
                 ),
                 not(noReceiptSaidSql),
@@ -1733,7 +1735,10 @@ export async function readPaymentDetail(
           refund.origin === 'line'
             ? (names.get(askers.get(refund.refundId) ?? UNKNOWN_ASKER) ?? RESTRO)
             : null,
-        confirmed: !refundHeld(refund) && (!ownRefund(refund) || refund.confirmedAt !== null),
+        confirmed:
+          !refundHeld(refund) &&
+          !refundNotKnown(refund) &&
+          (!ownRefund(refund) || refund.confirmedAt !== null),
         waitsForAccess: refund.waitsForAccess,
         noReceipt: refund.noReceipt,
         storno:

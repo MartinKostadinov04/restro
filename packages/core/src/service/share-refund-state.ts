@@ -82,13 +82,15 @@ export function cardRefundFailed(card: ShareRefundCard, tries: readonly ShareRef
 
 /**
  * True while the card is charged and nobody knows whether it was given back (#1290): the guest who
- * paid with it is told so, and to ask the staff.
+ * paid with it is told so, and to ask the staff. A refund the provider had keeps its amount in
+ * `refundedMinor` (#1412), so the card's total alone never says that the money went back.
  */
 export function cardRefundNotKnown(
   card: ShareRefundCard,
   tries: readonly ShareRefundTry[],
 ): boolean {
   const captured = card.capturedMinor ?? 0
-  if (card.state !== 'captured' || captured <= 0 || card.refundedMinor >= captured) return false
-  return tries.some((row) => row.holdId === card.id && refundNotKnown(row))
+  if (card.state !== 'captured' || captured <= 0) return false
+  const unknown = tries.filter((row) => row.holdId === card.id && refundNotKnown(row))
+  return unknown.some((row) => row.pendingAt !== null || card.refundedMinor < captured)
 }

@@ -37,7 +37,7 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { addMinor } from '../money'
-import { closeAlertRows, openAlertsOf, reopenAlertRows } from './alert-rows'
+import { closeAlertRows, openAlertsOf } from './alert-rows'
 import {
   alertPermission,
   PAYMENT_DISPUTED_KIND,
@@ -50,12 +50,13 @@ import {
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { logLateAnswer } from './late-answer'
-import { PAID_TWICE_DETAIL, paidTwiceEnded } from './paid-twice'
 import { type Locked, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import {
+  followPaidTwice,
   lockRefundRoute,
   mayBeStray,
+  type ObservedRefund,
   REFUND_LIST_CAP,
   type ReconciledRefunds,
   type RefundLocked,
@@ -64,6 +65,7 @@ import {
   refundPlaceOf,
   refundsCoverCharge,
   refundTotalMinor,
+  unlistedRefundsMinor,
 } from './payment-refunds'
 import { tripStrayRefund } from './refund-line'
 import { noReceiptFor } from './refund-receipt'
@@ -173,14 +175,16 @@ export function paymentObserve() {
         return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
       }
       if (payment.capturedMinor === null) return notCaptured(stx, payment.id, null, command)
-      const refundedMinor =
-        command.refunds === null ? payment.refundedMinor : refundTotalMinor(command.refunds)
       if (
         payment.capturedMinor !== command.capturedMinor ||
-        refundedMinor > payment.capturedMinor
+        refundTotalMinor(command.refunds ?? []) > payment.capturedMinor
       ) {
         return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
       }
+      const refundedMinor =
+        command.refunds === null
+          ? payment.refundedMinor
+          : await totalAfter(stx, payment.id, null, command.refunds, payment.capturedMinor)
       const dueAt = command.disputeDueAt === null ? null : new Date(command.disputeDueAt)
       const sameDue =
         (payment.disputeDueAt?.getTime() ?? null) === (dueAt?.getTime() ?? null) ||
@@ -247,23 +251,20 @@ export function paymentObserve() {
 }
 
 /**
- * The row of a payment answered "Paid twice" follows its refunded total (D221). Once all of it is
- * asked for or made, the row leaves Tonight, so nobody refunds it a second time. Where a refund then
- * did not go through and less than all of it is left (#1398), the same row comes back as it was, and
- * told to nobody again. `payment` is as stored before this reading, so the same reading written
- * twice brings it back once. Only the full refund ever closes this row: it has no Done button, and
- * the end of the day leaves it.
+ * What a payment's or a card's refunded total is after a reading: what the provider's list adds up to,
+ * and what it held before and doesn't list (`unlistedRefundsMinor`), never more than was charged. The
+ * list alone is checked against the charge: a refund nobody knows the end of never makes a good reading
+ * be refused.
  */
-async function followPaidTwice(
+async function totalAfter(
   stx: ServiceTx,
-  payment: Locked['payment'],
-  refundedMinor: number,
-): Promise<void> {
-  if (paidTwiceEnded({ ...payment, refundedMinor })) {
-    await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_UNCONFIRMED_KIND))
-  } else if (paidTwiceEnded(payment)) {
-    await reopenAlertRows(stx, payment.id, PAYMENT_UNCONFIRMED_KIND, PAID_TWICE_DETAIL)
-  }
+  paymentId: string,
+  holdId: string | null,
+  refunds: readonly ObservedRefund[],
+  capturedMinor: number,
+): Promise<number> {
+  const unlisted = await unlistedRefundsMinor(stx, paymentId, holdId, refunds)
+  return Math.min(capturedMinor, addMinor(refundTotalMinor(refunds), unlisted))
 }
 
 /**
@@ -334,11 +335,16 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
     return refused(null, 'payment_mismatch', { reason: 'card_dispute' })
   }
   if (hold.capturedMinor === null) return notCaptured(stx, payment.id, hold.id, command)
-  const refundedMinor =
-    command.refunds === null ? hold.refundedMinor : refundTotalMinor(command.refunds)
-  if (hold.capturedMinor !== command.capturedMinor || refundedMinor > hold.capturedMinor) {
+  if (
+    hold.capturedMinor !== command.capturedMinor ||
+    refundTotalMinor(command.refunds ?? []) > hold.capturedMinor
+  ) {
     return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
   }
+  const refundedMinor =
+    command.refunds === null
+      ? hold.refundedMinor
+      : await totalAfter(stx, payment.id, hold.id, command.refunds, hold.capturedMinor)
   const refunds =
     command.refunds === null
       ? NO_REFUNDS
@@ -415,11 +421,16 @@ async function observeOffTable(stx: ServiceTx, locked: RefundLocked, command: Ob
     return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
   }
   if (payment.capturedMinor === null) return notCaptured(stx, payment.id, null, command)
-  const refundedMinor =
-    command.refunds === null ? payment.refundedMinor : refundTotalMinor(command.refunds)
-  if (payment.capturedMinor !== command.capturedMinor || refundedMinor > payment.capturedMinor) {
+  if (
+    payment.capturedMinor !== command.capturedMinor ||
+    refundTotalMinor(command.refunds ?? []) > payment.capturedMinor
+  ) {
     return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
   }
+  const refundedMinor =
+    command.refunds === null
+      ? payment.refundedMinor
+      : await totalAfter(stx, payment.id, null, command.refunds, payment.capturedMinor)
   const dueAt = command.disputeDueAt === null ? null : new Date(command.disputeDueAt)
   const sameDue =
     (payment.disputeDueAt?.getTime() ?? null) === (dueAt?.getTime() ?? null) ||

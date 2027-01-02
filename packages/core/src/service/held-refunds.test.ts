@@ -530,7 +530,7 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
 
   const HELD = 'payment_refund_held'
   /** What the worker says after a reading of a held refund. */
-  const said = (refundId: string, listed = true) =>
+  const said = (refundId: string, listed: boolean | null = true) =>
     run({ type: 'payment.refund_held', refundId, listed }, worker())
   /** The refund was found held this many hours earlier than it was. */
   const heldEarlier = (refundId: string, hours: number) =>
@@ -595,44 +595,62 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
       expect(await said(refundId)).toMatchObject({ details: { changed: false } })
     })
 
-    it('is not read again once Restro is gone from the account, and nothing says it was made or failed', async () => {
+    it('ends as not known once Restro is gone from the account, and nothing says it was made or failed', async () => {
       const { payment, refundId, read } = await start()
       await read({ pending: true })
       await heldEarlier(refundId, 25)
-      const before = await rowOf(payment.id, refundId)
+      const refunded = await refundedMinor(payment.id)
       await removed()
-      expect(await readAgain(payment.id)).toBeUndefined()
+      expect(await readAgain(payment.id)).toMatchObject({ removed: true })
+      // Not for a day's alert: nobody can read it any more.
       expect(await said(refundId)).toMatchObject({ details: { changed: false } })
       expect(await alertsOf(payment.id, HELD)).toEqual([])
-      expect(await rowOf(payment.id, refundId)).toEqual(before)
-      expect(before).toMatchObject({ confirmed_at: null, failed_at: null })
+      expect(await said(refundId, null)).toMatchObject({ details: { changed: true } })
+      expect(await said(refundId, null)).toMatchObject({ details: { changed: false } })
+      expect(await readAgain(payment.id)).toBeUndefined()
+      const row = await rowOf(payment.id, refundId)
+      expect(row).toMatchObject({ confirmed_at: null, failed_at: null })
+      expect(row.unknown_at).not.toBeNull()
+      // It still counts as asked for.
+      expect(await refundedMinor(payment.id)).toBe(refunded)
     })
 
-    it('is not read again once the provider’s list no longer holds it, and nothing says it was made or failed', async () => {
+    it('goes on while Restro still reaches the account, whoever says it can’t be read', async () => {
+      const { payment, refundId, read } = await start()
+      await read({ pending: true })
+      await removed('key_refused')
+      expect(await said(refundId, null)).toMatchObject({ details: { changed: false } })
+      expect((await rowOf(payment.id, refundId)).unknown_at).toBeNull()
+      expect(await readAgain(payment.id)).toMatchObject({ removed: false })
+    })
+
+    it('ends as not known once the provider’s list no longer holds it, and nothing says it was made or failed', async () => {
       const { payment, refundId, read } = await start()
       await read({ pending: true })
       await heldEarlier(refundId, 25)
       await said(refundId)
-      const before = await rowOf(payment.id, refundId)
+      const refunded = await refundedMinor(payment.id)
       const logged = (await logOf(payment.id, 'payment.refund_seen')).length
       expect(await observe(payment, [])).toMatchObject({ status: 'accepted' })
       expect(await said(refundId, false)).toMatchObject({ details: { changed: true } })
       expect(await said(refundId, false)).toMatchObject({ details: { changed: false } })
       expect(await readAgain(payment.id)).toBeUndefined()
-      expect(await rowOf(payment.id, refundId)).toEqual(before)
+      const row = await rowOf(payment.id, refundId)
+      expect(row).toMatchObject({ confirmed_at: null, failed_at: null, answer: null })
+      expect(row.unknown_at).not.toBeNull()
+      expect(await refundedMinor(payment.id)).toBe(refunded)
       expect(await logOf(payment.id, 'payment.refund_seen')).toHaveLength(logged)
       expect(await openAlerts(payment.id, HELD)).toEqual([])
-      const steps = await world.owner.query(
-        'select step, outcome, answer, idempotency_key from restro.payment_steps where payment_id = $1 and step = $2',
-        [payment.id, 'refundNotListed'],
-      )
-      expect(steps.rows).toEqual([
-        { step: 'refundNotListed', outcome: 'done', answer: null, idempotency_key: refundId },
-      ])
-      // Should a notice's reading show it after all, what the provider says is recorded.
+      // Held again on a later list: read every hour again, and nobody is asked.
+      await read({ pending: true })
+      expect((await seen(payment.id, refundId)).sheet).toMatchObject({ held: true })
+      expect(await readAgain(payment.id)).toBeDefined()
+      expect(await refundedMinor(payment.id)).toBe(refunded)
+      // And once made, what the provider says is recorded.
       await read()
       expect((await seen(payment.id, refundId)).sheet).toMatchObject({ held: false, failed: false })
-      expect((await rowOf(payment.id, refundId)).pending_at).toBeNull()
+      expect(await rowOf(payment.id, refundId)).toMatchObject({ pending_at: null, failed_at: null })
+      expect(await refundedMinor(payment.id)).toBe(refunded)
     })
 
     it('is read again after its own service day where the provider’s list no longer holds it', async () => {
@@ -650,7 +668,7 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
       await read({ pending: true })
       expect(await observe(payment, [])).toMatchObject({ status: 'accepted' })
       await said(refundId, false)
-      const tonight = await readTonight(world.app, { ...reader(), actor: user(annId) })
+      const tonight = await readTonight(world.app, reader())
       if (!tonight.ok) throw new Error(tonight.code)
       expect((tonight.tonight.refunds?.unknown ?? []).map((row) => row.refundId)).toContain(
         refundId,
@@ -659,7 +677,7 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
       expect(now.night).toMatchObject({ held: false })
       expect(now.sheet).toMatchObject({ held: false })
       expect(
-        await run({ type: 'payment.refund_answer', refundId, answer: 'not_refunded' }, by(annId)),
+        await run({ type: 'payment.refund_answer', refundId, answer: 'not_refunded' }, by(milaId)),
       ).toMatchObject({ status: 'accepted' })
     })
   })

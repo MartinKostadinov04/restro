@@ -130,7 +130,7 @@ export function refundUnderWay(row: RefundResultRow): boolean {
 export const refundNotKnownSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.unknownAt} is not null
   and ${paymentRefunds.answer} is null and ${paymentRefunds.failedAt} is null
   and ${paymentRefunds.confirmedAt} is null and (${paymentRefunds.providerRefundRef} is null
-    or ${paymentRefunds.unknownAt} >= ${paymentRefunds.pendingAt}))`
+    or coalesce(${paymentRefunds.unknownAt} >= ${paymentRefunds.pendingAt}, false)))`
 
 /**
  * A person's "It wasn't refunded" that stands (`standingAnswer`), in SQL. A query that reads a
@@ -143,10 +143,11 @@ export const refundSaidNotMadeSql = (
 
 /**
  * True where Restro gave up on ever knowing by itself, whatever a person answered, and the provider
- * never named the refund: no call is made for it, and it keeps nothing waiting.
+ * said nothing of the refund since: no call is made for it, and it keeps nothing waiting.
  */
 export const refundGivenUpSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.unknownAt} is not null
-  and ${paymentRefunds.providerRefundRef} is null)`
+  and (${paymentRefunds.providerRefundRef} is null
+    or coalesce(${paymentRefunds.unknownAt} >= ${paymentRefunds.pendingAt}, false)))`
 
 /** `refundCounted` of a refund `r`, less one that a person recorded as refunded (#1412). */
 const notMadeSql = sql`(r.pending_at is not null and r.failed_at is null
@@ -162,6 +163,11 @@ export const refundsHeldSql: SQL<number> = sql<number>`coalesce((select sum(r.am
   from ${paymentRefunds} r left join ${paymentHolds} h on h.id = r.hold_id
   where r.payment_id = "payments"."id" and ${notMadeSql}
     and (h.id is null or h.state <> 'captured' or h.reason is null)), 0)::int`
+
+/** What of `refundsHeldSql` nobody knows the end of (#1412): it is not on its way either. */
+export const refundsNotKnownSql: SQL<number> = sql<number>`coalesce((select sum(r.amount_minor)
+  from ${paymentRefunds} r where r.payment_id = "payments"."id" and r.failed_at is null
+    and r.confirmed_at is null and r.answer is null and r.unknown_at >= r.pending_at), 0)::int`
 
 /** `refundsHeldSql` of one card's `refunded_minor`, for a select from `payment_holds`. */
 export const cardRefundsHeldSql: SQL<number> = sql<number>`coalesce((select sum(r.amount_minor)
