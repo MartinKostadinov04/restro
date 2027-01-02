@@ -1,5 +1,5 @@
-// Nobody is sent to a page that isn't there (#1281). For every "see" permission of a venue, with
-// what it needs: a role holding just that, a real sign-in, the venue's own address, and the real
+// Nobody is sent to a page that isn't there (#1281). For every "see" permission of a venue, and
+// the two of the records, with what it needs: a role holding just that, a real sign-in, the venue's own address, and the real
 // Settings pages with their section components, on a real Postgres as restro_app.
 import { PERMISSION_KEYS, PERMISSION_LIST, type PermissionKey } from '@restro/core'
 import { roleRows } from '@restro/core/role-rows-testing'
@@ -12,6 +12,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { VenueSettingsScreen } from '@/components/admin/venue-settings-screen'
 import { type SettingsModule, settingsSectionsOf } from '@/components/admin/workspace-tab-defs'
 import { tillVenueLinks } from '@/connectors/till-venues'
+import { LogTab } from '@/ordering/log-tab'
+import { NightPage } from '@/ordering/night-page'
+import { TonightTab } from '@/ordering/tonight-tab'
+import { TonightTabs } from '@/ordering/tonight-tabs'
 import { SectionFailed } from '@/service/section-notices'
 
 import OrderingSettingsPage from '../../../app/(admin)/venues/[venueId]/ordering/settings/page'
@@ -277,6 +281,38 @@ describe.skipIf(!hasDatabase)('a venue’s Settings, for one "see" permission at
     'sends somebody with %s only to pages that are there',
     async (key) => {
       expect(await walk(key)).toEqual(DOORS[key] ?? ANYWHERE_ELSE)
+    },
+    60_000,
+  )
+
+  /** The first element of `type` under `node`. */
+  function find(node: unknown, type: unknown): Element | undefined {
+    if (Array.isArray(node)) return node.map((one) => find(one, type)).find(Boolean)
+    if (!isElement(node)) return undefined
+    return node.type === type ? node : find(node.props.children, type)
+  }
+
+  it.each([
+    ['records.night', 'night', NightPage],
+    ['records.log', 'log', LogTab],
+  ] as const)(
+    'opens Tonight to %s on its own view alone, whatever the address asks for',
+    async (key, own, screen) => {
+      await signedInWith(withNeeds(key))
+      expect(await open(VenuePage)).toContain('/tonight')
+      for (const view of [undefined, 'actions', 'sent', 'log', 'night']) {
+        const page = await open(TonightPage, view === undefined ? {} : { view })
+        if (typeof page === 'string') throw new Error(`${key} ?view=${view}: ${page}`)
+        const tab = find(page.drawn, TonightTab)
+        const tabs = find(
+          await TonightTab(tab?.props as Parameters<typeof TonightTab>[0]),
+          TonightTabs,
+        )
+        expect(tabs?.props.views).toEqual([own])
+        const contents = tabs?.props.contents as Record<string, Element>
+        expect(Object.keys(contents)).toEqual([own])
+        expect(contents[own]?.type).toBe(screen)
+      }
     },
     60_000,
   )

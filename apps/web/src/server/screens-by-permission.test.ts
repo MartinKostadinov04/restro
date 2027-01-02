@@ -1,6 +1,5 @@
 // A role made on the roles page may hold any one group of permissions and nothing else (D212). Each
-// group alone opens the screen it is for, and a role that holds no screen's permission is told there
-// is nothing to open rather than sent to one that refuses it.
+// group alone opens the screen it is for.
 import {
   PERMISSION_KEYS,
   PERMISSION_LIST,
@@ -13,6 +12,7 @@ import { describe, expect, it } from 'vitest'
 import {
   SETTINGS_SEES,
   type SettingsScreenWithSees,
+  TONIGHT_SEES,
   type VenueViewer,
   venueScreenAnswer,
   venueScreensOf,
@@ -33,7 +33,7 @@ function viewerWith(keys: readonly PermissionKey[]): VenueViewer {
     menu: has('menu.see'),
     design: has('menu.see') && has('design.see'),
     tables: has('tables.see'),
-    tonight: has('tonight.see'),
+    tonight: TONIGHT_SEES.some(has),
     reservations: has('bookings.see') || has('guests.see'),
     songs: has('songs.see'),
     modules: { ordering: true, reservations: true, song_requests: true },
@@ -52,13 +52,12 @@ const OPENS: Partial<Record<PermissionKey, VenueScreen>> = {
   'menu.see': 'studio',
   'tables.see': 'tables',
   'tonight.see': 'tonight',
+  'records.night': 'tonight',
+  'records.log': 'tonight',
   'bookings.see': 'reservations',
   'guests.see': 'reservations',
   'songs.see': 'songs',
 }
-
-/** The groups with no screen of their own: the night's money records are read from Tonight. */
-const NO_SCREEN = new Set(['money/records'])
 
 describe('a role that holds one group of permissions alone', () => {
   it.each([...groups])('%s opens the screens it is for, and no other way in', (group, own) => {
@@ -70,9 +69,7 @@ describe('a role that holds one group of permissions alone', () => {
       expect(screens).toContain(screen)
       expect(venueScreenAnswer(screen, viewer)).toEqual({ kind: 'open' })
     }
-    // Without a screen the person is told there is nothing to open, never sent to a refusal.
-    expect(screens.length === 0).toBe(NO_SCREEN.has(group))
-    if (screens.length === 0)
-      expect(venueScreenAnswer('studio', viewer)).toEqual({ kind: 'nothing-to-open' })
+    // Every group has a screen of its own.
+    expect(screens).not.toEqual([])
   })
 })

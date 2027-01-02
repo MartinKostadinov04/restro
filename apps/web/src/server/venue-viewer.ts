@@ -37,6 +37,7 @@ import {
   SETTINGS_SEES,
   type SettingsScreenWithSees,
   screenFactsOf,
+  TONIGHT_SEES,
   type VenueViewer,
 } from './venue-screen-rules'
 import { getVenue, listVenues, venueHasTill } from './venues'
@@ -161,6 +162,11 @@ async function tabletHolds(person: VenuePerson, key: VenueKey): Promise<boolean>
   return (await factsOfSignIn(person)).tablet?.keys.includes(key) === true
 }
 
+/** Whether `holds` answers yes to any of the permissions that open Tonight. */
+async function opensTonight(holds: (key: VenueKey) => Promise<boolean>): Promise<boolean> {
+  return (await Promise.all(TONIGHT_SEES.map(holds))).includes(true)
+}
+
 /**
  * The viewer's facts at `venue`. A fact left out of `read` is not asked and comes back false, so
  * such a viewer answers only for the screens that do not use it (`screenFactsOf`).
@@ -184,8 +190,8 @@ async function viewerReading(
       deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'design.see'),
       deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'tables.see'),
       deviceVenueId === null
-        ? holdsOrIsTeam(person, venue.id, 'tonight.see')
-        : deviceVenueId === venue.id && tabletHolds(person, 'tonight.see'),
+        ? opensTonight((key) => holdsOrIsTeam(person, venue.id, key))
+        : deviceVenueId === venue.id && opensTonight((key) => tabletHolds(person, key)),
       read.reservations(),
       songsOf(person, venue.id, read.songs && modules.song_requests),
       deviceVenueId === null ? settingsOf(person, venue) : new Set<SettingsScreenWithSees>(),

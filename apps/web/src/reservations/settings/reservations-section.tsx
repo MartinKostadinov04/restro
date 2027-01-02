@@ -19,10 +19,7 @@ export async function ReservationsSection({
   venue: Venue
   email: string
 }) {
-  const [can, standing] = await Promise.all([
-    bookingSettingsToShow(venue.id),
-    standingToShow(),
-  ])
+  const [can, standing] = await Promise.all([bookingSettingsToShow(venue.id), standingToShow()])
   const seesHours = heldAt(standing, venue.id, ['venue.see']).length > 0
   const held = new Set(
     heldAt(standing, venue.id, [
@@ -40,7 +37,9 @@ export async function ReservationsSection({
     prepay: held.has('booking_settings.prepay'),
     plan: held.has('booking_settings.plan'),
   }
-  const view = await loadReservationsView({ can, tenantId, venue, may, email, seesHours }).catch(() => null)
+  const view = await loadReservationsView({ can, tenantId, venue, may, email, seesHours }).catch(
+    () => null,
+  )
   if (view === null) return <SectionFailed what="settings" />
   return <ReservationsPanel view={view} />
 }

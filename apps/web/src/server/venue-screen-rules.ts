@@ -7,7 +7,8 @@
 //   has a role here and opens no screen at all (below): the venue's switch is
 //   `venues.settings.modules`, read by core's `readModules`.
 // - Reservations is for a role holding `bookings.see` or `guests.see` (D212), on a device too.
-// - Tonight is for a role holding `tonight.see` (D212), on a device too.
+// - Tonight is for a role holding one of `TONIGHT_SEES` (D212), on a device too: tonight itself, or
+//   the Log or a night's records, each view drawn only for who holds its own.
 // - A shared device works the night (D122 §7, RR-83 to RR-85): of Tonight, Reservations and Song
 //   requests, those the role it holds opens, at its own venue only; any other venue is the 404 of no
 //   venue.
@@ -77,7 +78,7 @@ export interface VenueViewer {
   readonly design: boolean
   /** `tables.see` at this venue: the Table manager and its print sheet are theirs (D212). */
   readonly tables: boolean
-  /** `tonight.see` at this venue: Tonight is theirs, as its reads are (D212). */
+  /** One of `TONIGHT_SEES` at this venue: Tonight is theirs, as its reads are (D212). */
   readonly tonight: boolean
   /** `bookings.see` or `guests.see` at this venue (D212). */
   readonly reservations: boolean
@@ -106,6 +107,9 @@ const NOT_FOUND: VenueScreenAnswer = { kind: 'not-found' }
 const NOTHING_TO_OPEN: VenueScreenAnswer = { kind: 'nothing-to-open' }
 
 /** The service screens: all a shared device opens (D122 §7). */
+/** Any one opens Tonight; each of its views asks its own. */
+export const TONIGHT_SEES = ['tonight.see', 'records.night', 'records.log'] as const
+
 const SERVICE_SCREENS: ReadonlySet<VenueScreen> = new Set(['tonight', 'reservations', 'songs'])
 
 /** The order the screens are listed in (`venueScreensOf`): the sidebar's. */
