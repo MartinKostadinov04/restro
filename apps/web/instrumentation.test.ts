@@ -1,6 +1,6 @@
-// The server's start-up check: a bad BOOKING_FRAME_ANCESTORS (#581, D178), or a Cloudflare test
-// secret for the human check where money is real (#1029), stops the app before it answers anything,
-// naming the variable and never its value.
+// The server's start-up check: a bad BOOKING_FRAME_ANCESTORS (#581, D178), a PAYMENTS_ENV that is no
+// environment (#1412), or a Cloudflare test secret for the human check where money is real (#1029),
+// stops the app before it answers anything, naming the variable and never its value.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { register } from './instrumentation'

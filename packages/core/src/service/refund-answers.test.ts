@@ -1359,6 +1359,21 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       expect(await gotItTakenFor(payment.id)).toEqual([refundId])
     })
 
+    it('a storno too many is told where Restro can no longer follow the new refund, and a person said it was made (#1412)', async () => {
+      const { payment, refundId } = await failedAfterStorno()
+      const next = await askAgain(payment.id)
+      const ref = `re_${randomUUID()}`
+      await begun(next)
+      await sent(next, ref)
+      await observe(payment, [{ ref, amountMinor: 1_200, rf: next, pending: true }])
+      await run({ type: 'payment.refund_held', refundId: next, listed: false }, worker())
+      expect(await failedIds(payment.id)).toEqual([])
+      await answer(next, 'refunded')
+      expect(await storno(next)).toMatchObject({ details: { changed: true } })
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      expect(await gotItTakenFor(payment.id)).toEqual([refundId])
+    })
+
     it('a storno too many is told where a refund in between failed without one', async () => {
       const { payment, refundId } = await failedAfterStorno()
       const between = await askedAndNotKnown(payment.id)

@@ -1,8 +1,9 @@
 // The nightly backup read of refunds (#503; core's `refund-nightly.ts` says when and what).
 //
 //   payment-refund-nightly  every hour: for each venue whose service day ended two hours ago, read
-//     back every payment the night captured (each card of a group payment on its own) with the
-//     seam's two reads, `readPayment` and `readRefunds`, and record the reading through
+//     back every payment the night captured (each card of a group payment on its own), and for 60
+//     days every one with a refund nobody knows the end of (#1412), with the seam's two reads,
+//     `readPayment` and `readRefunds`, and record the reading through
 //     `payment.observe` (`check: 'nightly'`), as a notice's reading is recorded. A refund no notice
 //     told Restro of then reaches the owners; nothing here moves money and no new provider call is
 //     made.

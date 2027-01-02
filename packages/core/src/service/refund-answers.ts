@@ -2,10 +2,11 @@
 //
 // `payment.refund_answer`: nobody knows whether the refund went through (`unknown_at`). Restro was
 // removed from the payment account before it could know, or the provider's list doesn't hold a refund
-// it held, one made outside Restro too (#1412). A person looks in the account at the provider and records "It was refunded" or "It wasn't refunded". The answer is never
-// the provider's confirmation: `confirmed_at` stays empty, and the provider's own word, if it comes,
-// wins over it. "It wasn't refunded" marks the row failed, which leads into everything a failed refund
-// does today, except that nothing sends it again by itself. A refund the provider had is counted in
+// it held, one made outside Restro too (#1412). A person looks in the account at the provider and
+// records "It was refunded" or "It wasn't refunded". The answer is never the provider's confirmation:
+// `confirmed_at` stays empty, and the provider's own word, if it comes, wins over it. "It wasn't
+// refunded" marks the row failed, which leads into everything a failed refund does today, except that
+// nothing sends it again by itself. A refund the provider had is counted in
 // `refunded_minor` until then; this answer takes it off, so the money can be given back again.
 //
 // `payment.no_receipt`: money went back before anybody knew whether a receipt was printed
