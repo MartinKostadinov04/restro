@@ -1,16 +1,13 @@
 // The people side of Tonight (D122 §7; design §5; spec #64, 12; ticket #72): venue roles, staff
-// members, their PINs and shared devices. Every command here needs `settings.roles`, which a PIN
-// never unlocks; each change is a `record` Log entry, kept 18 months.
+// members, their PINs and shared devices. Every command here asks its own permission of the list,
+// none of which a PIN reaches; each change is a `record` Log entry, kept 18 months.
 //
-// - **Roles** belong to the organisation (D212), and each still has the one venue whose settings
-//   page edits it (the permissions plan, step 8, ends that). Every venue has the default roles
-//   Staff, Manager and Owner, created the first time a command needs them. Staff and Manager are a
-//   preselection: the venue ticks and unticks them in place (`role.update`), and `role.reset` puts
-//   back what Restro ships (Martin 11-09, #366). A role's row says what it holds. These commands
-//   still speak of the old permissions: a tick is written as the new ones it stands for
-//   (`newPermissionsOfRole`) and read back the same way. The Owner role is fixed, so nobody takes `settings.roles` off their own role and
-//   locks the venue out. The three names stay as Restro ships them, and no default role is
-//   archived: a venue that wants its own name or its own set copies one.
+// - **Roles** are named sets of permissions of the organisation (D212), and each still has the one
+//   venue whose settings page edits it (the permissions plan, step 8, ends that). A role's row says
+//   what it holds. `role.save` ticks and unticks, and `role.reset` puts a default role back as
+//   Restro ships it (Martin 11-09, #366). The Owner role is fixed, so nobody locks the venue out of
+//   its own settings. The default names stay as Restro ships them, and no default role is archived:
+//   a venue that wants its own name or its own set copies one.
 // - **Staff members** belong to the organisation and need no account; one role per venue
 //   (an assignment; an ended one stays as history). Restro generates each PIN (`pins.ts`): four digits, unique in the
 //   organisation, stored as its HMAC and a copy sealed for the worker. Seeing it again goes through
@@ -49,8 +46,6 @@ import {
 import { dropAlertRecipientIn } from '../apply/ordering-settings'
 import { idSchema, newId } from '../ids'
 import { sealStaffPin } from '../seal/staff-pin'
-import { newPermissionsOfRole } from './access'
-import { oldPermissionsOfRoles } from './access/convert'
 import type { ServiceTx } from './definition'
 import { isDeviceAccountEmail } from './device-account'
 import { postgresCode } from './engine'
@@ -72,13 +67,7 @@ import {
   recordRetainUntil,
 } from './log'
 import { watchOwners } from './owners'
-import {
-  DEFAULT_ROLE_KINDS,
-  isDefaultRoleKind,
-  PERMISSIONS,
-  type Permission,
-  PermissionSchema,
-} from './permissions'
+import { DEFAULT_ROLE_KINDS, isDefaultRoleKind } from './permissions'
 import { holdsMore, markShown, shownToLess } from './pin-marks'
 import { generatePin, pinHmac } from './pins'
 import { mayGive, type Place, powerRefusal, refusedBy } from './power'

@@ -15,6 +15,7 @@ import { tabletOfSignIn } from '@/server/staff/facts'
 import { staffLandingVenue } from '@/server/tonight/landing'
 import { opensOrganizationSettings, venueScreensOf } from '@/server/venue-screen-rules'
 import {
+  ofOrganization,
   organizationViewerOf,
   reachesEveryVenue,
   venuePersonOf,
@@ -74,8 +75,9 @@ export default async function AdminLayout({ children }: { children: ReactNode })
             id: venue.id,
             name: venue.name,
             venueRole: viewer.venueRole,
-            staffOnly: viewer.staffOnly,
-            songsOnly: viewer.songsOnly,
+            menu: viewer.menu,
+            tables: viewer.tables,
+            settings: viewer.settings,
             reservations: viewer.reservations,
             modules: viewer.modules,
             screens: venueScreensOf(viewer),
@@ -88,7 +90,9 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   const staffOnly = landing !== null
   // The organisation's page in "Settings", listed only for whoever they open for (D157), read from the
   // venues already read above.
-  const organizationSettings = opensOrganizationSettings(organizationViewerOf(everyVenue, venues))
+  const organizationSettings = opensOrganizationSettings(
+    organizationViewerOf(await ofOrganization(person), venues),
+  )
 
   return (
     <AdminFrameProvider value={{ device: null, staffOnly }}>

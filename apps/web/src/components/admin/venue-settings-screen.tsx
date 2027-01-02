@@ -145,7 +145,6 @@ export function VenueSettingsScreen({
             <Suspense fallback={skeleton}>
               <VenueSettingsGeneral
                 tenantId={organization.id}
-                role={organization.role}
                 shown={shown}
                 email={user.email}
                 venue={venue}

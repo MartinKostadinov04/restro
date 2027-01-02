@@ -4,7 +4,7 @@
 // that a session cookie exists. The tenant is never taken from the URL or the request body: it is
 // an organisation the signed-in person is a member of, read from the database, or for Restro's team
 // the one they entered (D211).
-import { type ActorFacts, LEFT_ROLE, organizationRoleIn } from '@restro/core/service'
+import { type ActorFacts, LEFT_ROLE } from '@restro/core/service'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { cache } from 'react'
@@ -131,10 +131,7 @@ export const getAccess = cache(async (): Promise<SignedIn | null> => {
     // Their sessions are gone, this one with them.
     if (unfinished.length > 0 && place.current === null) return null
     facts = place.facts
-    const current: Organization | null =
-      place.current === null || facts === null
-        ? null
-        : { ...place.current, role: organizationRoleIn(facts) }
+    const current: Organization | null = facts === null ? null : place.current
     organization = current
     organizations = memberships.flatMap((row) =>
       row.id === current?.id

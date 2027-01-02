@@ -24,7 +24,6 @@ import { VenueSettings } from './venue-settings'
 
 export async function VenueSettingsGeneral({
   tenantId,
-  role,
   shown,
   email,
   venue,
@@ -32,7 +31,6 @@ export async function VenueSettingsGeneral({
   restroTeam,
 }: {
   tenantId: string
-  role: string
   /** The keys whose controls are drawn for this person. */
   shown: ReadonlySet<PermissionKey>
   /** The signed-in person's email: the Modules card asks for the password again with it. */

@@ -29,13 +29,7 @@ import type { ServiceActor } from './context'
 import { type ReadOnly, resolveGrants } from './grants'
 import { mayRemoveWithoutRole, peopleWithoutRole, removesEverywhere } from './leaving'
 import { ownersWhoCanSignIn } from './owners'
-import {
-  DEFAULT_ROLE_KINDS,
-  DEFAULT_ROLE_NAMES,
-  type DefaultRoleKind,
-  PERMISSIONS,
-  type Permission,
-} from './permissions'
+import { DEFAULT_ROLE_KINDS, DEFAULT_ROLE_NAMES, type DefaultRoleKind } from './permissions'
 import { mayChangePerson, mayGive } from './power'
 import { rolesHeld } from './roles-held'
 import { defaultKindOf, SHIPPED_KIND } from './shipped-roles'
