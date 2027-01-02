@@ -31,14 +31,14 @@
 //
 // Every passkey added to an account with an email, or removed from it, leaves a line in the Log of each
 // organisation its person works in, written in the same step. Restro's team works in none: its own
-// leaves a line in the server's log.
+// leaves a line in the server's log, and the team is told (#1541: a job queued in the same step).
 //
 // Only the page's own script may ask (`crossSitePairing`), and never on a shared tablet: a passkey
 // there would be everybody's. So none is made on a browser that is a paired tablet either, whoever has
 // signed in on it. Nothing here logs a code, an address or a key.
 import { randomBytes } from 'node:crypto'
 
-import { newId } from '@restro/core'
+import { JOB_NAMES, newId } from '@restro/core'
 import {
   applyMyPasskey,
   applyOrganization,
@@ -76,6 +76,7 @@ import { crossSitePairing } from './device-pairing-plugin'
 import { clientAddressFrom, type PasskeySite, passkeySite } from './env'
 import { clientNetwork } from './guard/bad-codes'
 import { authModelId } from './ids'
+import { enqueueJobIn } from './jobs'
 import { logError, logInfo, logWarn } from './log'
 import { actorOfSignIn } from './staff/acting'
 import { Alerts, alertsAreTheirs, endAlertsHere } from './staff/alerts-here'
@@ -448,6 +449,7 @@ async function changeMyPasskey(
     organizations: here.organizations,
     signedInAt: here.signedInAt,
     jobId: newId('jb'),
+    tellTeam: (db, news) => enqueueJobIn(db, JOB_NAMES.teamPasskey, news),
   })
   if (changed.status === 'refused') logWarn('my_passkey_not_changed', { code: changed.code })
   return changed

@@ -1,7 +1,11 @@
-import { JOB_NAMES, newId } from '@restro/core'
+import { randomUUID } from 'node:crypto'
+
+import { JOB_NAMES, newId, TEAM_PASSKEY_QUEUE } from '@restro/core'
+import { PgBoss } from 'pg-boss'
 import { describe, expect, it } from 'vitest'
 
-import { enqueueJob, enqueueJobIn, type JobSender } from './jobs'
+import { closeJobProducer, enqueueJob, enqueueJobIn, type JobSender } from './jobs'
+import { hasDatabase, openOwnerPool, useTestServerEnvironment } from './test-database'
 
 const tenantId = newId('tn')
 const integrationId = newId('in')
@@ -10,6 +14,7 @@ const venueId = newId('vn')
 function recorder(answer: string | null = 'job-1') {
   const sent: { name: string; data: object; options: Parameters<JobSender['send']>[2] }[] = []
   const sender: JobSender = {
+    async createQueue() {},
     async send(name, data, options) {
       sent.push({ name, data, options })
       return answer
@@ -108,6 +113,7 @@ describe('enqueueJobIn', () => {
 
   it('throws when the queue fails, so the caller’s transaction rolls back', async () => {
     const sender: JobSender = {
+      async createQueue() {},
       send: async () => {
         throw new Error('queue unreachable')
       },
@@ -122,4 +128,44 @@ describe('enqueueJobIn', () => {
       ),
     ).rejects.toThrow('queue unreachable')
   })
+})
+
+describe.skipIf(!hasDatabase)('a team passkey job before the worker made its queue (#1541)', () => {
+  it('is saved, with the queue’s retries', async () => {
+    useTestServerEnvironment()
+    const admin = new PgBoss({
+      connectionString: process.env.DATABASE_URL ?? '',
+      schema: 'pgboss',
+      createSchema: false,
+      migrate: true,
+      supervise: false,
+      schedule: false,
+      max: 1,
+    })
+    const owner = openOwnerPool()
+    const userId = `us-${randomUUID()}`
+    await admin.start()
+    try {
+      if (await admin.getQueue(JOB_NAMES.teamPasskey)) {
+        await admin.deleteQueue(JOB_NAMES.teamPasskey)
+      }
+      const id = await enqueueJobIn(
+        {
+          executeSql: async (text, values) => owner.query(text, values as unknown[]),
+        },
+        JOB_NAMES.teamPasskey,
+        { userId, step: 'removed', device: null, at: new Date().toISOString() },
+      )
+      const { rows } = await owner.query(
+        'select retry_limit, policy from pgboss.job where id = $1',
+        [id],
+      )
+      expect(rows).toEqual([{ retry_limit: TEAM_PASSKEY_QUEUE.retryLimit, policy: 'exclusive' }])
+    } finally {
+      await owner.query("delete from pgboss.job where data ->> 'userId' = $1", [userId])
+      await closeJobProducer()
+      await admin.stop({ graceful: false })
+      await owner.end()
+    }
+  }, 60_000)
 })

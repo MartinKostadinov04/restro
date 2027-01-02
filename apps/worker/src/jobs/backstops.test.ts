@@ -41,7 +41,7 @@ const EVERYTHING = {
   },
   alerts: {
     telegramToken: 'test-token',
-    teamChatId: null,
+    teamChatId: '-1',
     healthchecksUrl: 'https://watchdog.example.com/ping',
     vapid: null,
   },
