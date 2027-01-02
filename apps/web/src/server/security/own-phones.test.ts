@@ -1456,6 +1456,22 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       expect(await list(browser)).toEqual([])
     })
 
+    /** What was queued for Restro’s team since there were `from` jobs. */
+    const teamNews = (from: number) =>
+      seen.jobs
+        .slice(from)
+        .filter(({ name }) => name === 'team-passkey')
+        .map(({ data }) => data)
+
+    it('a club’s person adds and removes one, and Restro’s team hears nothing', async () => {
+      const { browser } = await somebody()
+      const told = seen.jobs.length
+      expect(await add(browser, new SoftwarePhone())).toEqual({ ok: true })
+      const [only] = await list(browser)
+      expect(await browser.ask('/passkey/remove', { id: only?.id })).toMatchObject({ ok: true })
+      expect(teamNews(told)).toEqual([])
+    })
+
     it('Restro’s team signs in with one, for 12 hours, and as nobody once its grant ends', async () => {
       const { userId } = await withPassword(b, 'manager')
       const granted = new Date(Date.now() - 48 * 3_600_000)
@@ -1466,7 +1482,11 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       try {
         const phone = new SoftwarePhone()
         const before = seen.infos.length
+        const told = seen.jobs.length
         expect(await add(await signedInWithPassword(userId), phone)).toEqual({ ok: true })
+        expect(teamNews(told)).toEqual([
+          { userId, step: 'added', device: null, at: expect.any(String) },
+        ])
         expect(seen.infos.slice(before)).toEqual([
           { event: 'team_passkey_added', account: userId, device: 'unknown' },
         ])
@@ -1517,7 +1537,11 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       try {
         const [only] = await list(browser)
         const before = seen.infos.length
+        const told = seen.jobs.length
         await browser.ask('/passkey/remove', { id: only?.id })
+        expect(teamNews(told)).toEqual([
+          { userId, step: 'removed', device: null, at: expect.any(String) },
+        ])
         expect(seen.infos.slice(before)).toEqual([
           { event: 'team_passkey_removed', account: userId, device: 'unknown' },
         ])

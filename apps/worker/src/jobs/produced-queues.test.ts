@@ -27,9 +27,10 @@ const SETTINGS = [
   'paymentProvider',
   'catalogueUpload',
   'purge',
+  'teamChat',
 ] as const satisfies readonly (keyof JobSettings)[]
 
-/** Every combination of the settings a produced job may need: 2^7 workers. */
+/** Every combination of the settings a produced job may need: 2^8 workers. */
 function everyCombination(): JobSettings[] {
   return Array.from({ length: 2 ** SETTINGS.length }, (_, bits) =>
     Object.fromEntries(SETTINGS.map((name, i) => [name, (bits & (1 << i)) !== 0])),
@@ -56,6 +57,16 @@ function configOf(settings: JobSettings): WorkerConfig {
     posSync: settings.posSync,
     send: settings.send,
     catalogueUpload: settings.catalogueUpload ? { importDir: tmpdir(), controlToken: null } : null,
+    ...(settings.teamChat
+      ? {
+          alerts: {
+            telegramToken: '1:a-test-token',
+            teamChatId: '-1',
+            healthchecksUrl: null,
+            vapid: null,
+          },
+        }
+      : {}),
   } as WorkerConfig
 }
 

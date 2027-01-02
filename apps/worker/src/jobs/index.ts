@@ -75,6 +75,7 @@ import { songDoorTick } from './song-door'
 import { songNightTick } from './song-nights'
 import { hasMusicKey, songRefreshJob } from './song-refresh'
 import { createStockJobs } from './stock'
+import { createTeamPasskeyJob, teamPasskeyQueue } from './team-passkey'
 import type { JobDefinition, QueueDefinition } from './types'
 import { createWalletDomainJob } from './wallet-domain'
 import { workerHeartbeat } from './worker-heartbeat'
@@ -134,6 +135,10 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
       : async (text: string) => {
           await teamTelegram.sendMessage(teamChat, text)
         }
+  // A passkey added to or removed from an account of the team (#1541). Without the chat the
+  // messages wait in their queue for a worker that has one.
+  const teamPasskeyJobs =
+    tellTheTeam === null ? [] : [createTeamPasskeyJob({ notify: tellTheTeam })]
   if (tellTheTeam === null) {
     log.warn(
       "TELEGRAM_BOT_TOKEN and TELEGRAM_TEAM_CHAT_ID are not both set: a provider's message that belongs to no venue is only in the log",
@@ -265,6 +270,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
       ...publishJobs,
       ...uploadJobs,
       ...noticeJobs,
+      ...teamPasskeyJobs,
       ...guestEmailJobs,
       ...alertJobs,
       ...purgeJobs,
@@ -281,6 +287,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
       ...publishJobs,
       ...uploadJobs,
       ...noticeJobs,
+      ...teamPasskeyJobs,
       ...guestEmailJobs,
       ...alertJobs,
       ...purgeJobs,
@@ -297,6 +304,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
     ...publishJobs,
     ...uploadJobs,
     ...noticeJobs,
+    ...teamPasskeyJobs,
     ...guestEmailJobs,
     ...alertJobs,
     ...purgeJobs,
@@ -319,6 +327,7 @@ export interface JobSettings {
   readonly paymentProvider: boolean
   readonly catalogueUpload: boolean
   readonly purge: boolean
+  readonly teamChat: boolean
 }
 
 /** Which of the settings `buildJobs` reads are set. `paymentProvider`: `hasPaymentProvider()`. */
@@ -331,6 +340,9 @@ export function jobSettingsOf(config: WorkerConfig, paymentProvider: boolean): J
     paymentProvider,
     catalogueUpload: (config.catalogueUpload ?? null) !== null,
     purge: (config.purgeDatabaseUrl ?? null) !== null,
+    teamChat:
+      (config.alerts?.telegramToken ?? null) !== null &&
+      (config.alerts?.teamChatId ?? null) !== null,
   }
 }
 
@@ -357,6 +369,8 @@ const connectionNeeds: Needs = (s) =>
   lacking([s.send || s.posSync, 'WORKER_SEND=on or WORKER_POS_SYNC=on'])
 const uploadNeeds: Needs = (s) => lacking([s.catalogueUpload, 'CATALOGUE_IMPORT_DIR'])
 const purgeNeeds: Needs = (s) => lacking([s.purge, 'DATABASE_URL_PURGE'])
+const teamNeeds: Needs = (s) =>
+  lacking([s.teamChat, 'TELEGRAM_BOT_TOKEN and TELEGRAM_TEAM_CHAT_ID'])
 
 /** A job the web app sends: its queue (the same constant its definition spreads) and its needs. */
 export interface ProducedQueue {
@@ -401,6 +415,7 @@ export const PRODUCED_QUEUES: readonly ProducedQueue[] = everyProducedJob([
   { queue: connectionIdleCheckQueue, needs: connectionNeeds },
   { queue: catalogueUploadQueue, needs: uploadNeeds },
   { queue: purgeVenueQueue, needs: purgeNeeds },
+  { queue: teamPasskeyQueue, needs: teamNeeds },
   { queue: publishMenuQueue, needs: always },
   { queue: publishFilesQueue, needs: always },
   { queue: publishLiveQueue, needs: always },

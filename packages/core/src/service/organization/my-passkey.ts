@@ -8,13 +8,19 @@
 // too, and would otherwise wait for the busy organisation as well. The alerts end after the passkey so
 // that a device added while this waited ends too. Nobody waits for this with one of those devices
 // locked: a venue's command locks it last, and every other writer locks the organisation first.
+//
+// For an account of Restro's team the same transaction queues the message to the team (#1541), so
+// the change and its message are saved together or not at all.
 
 import type { DbPool } from '@restro/db'
 import { withTenantsWrite } from '@restro/db/write'
 import { z } from 'zod'
 
+import { type QueueExecutor, queueExecutorOf } from '../../apply/queue-executor'
+import type { TeamPasskeyJob } from '../../jobs'
 import { EndpointHash } from '../alerts'
 import { isFreshSignIn, provenanceOf } from '../context'
+import { holdsOperatorGrant } from '../grants'
 import { endPhonesOf } from '../leaving'
 import { endMyPasskey, logMyPasskey, myPasskey, saveMyPasskey } from '../own-phones'
 import { NewPasskeySchema } from '../phone-codes'
@@ -41,13 +47,15 @@ interface Mine {
   readonly organizations: readonly string[]
   readonly signedInAt: Date
   readonly jobId: string
+  /** Queues the message about a team account's passkey on this transaction (`team-passkey`). */
+  readonly tellTeam: (queue: QueueExecutor, news: TeamPasskeyJob) => Promise<unknown>
 }
 
 /** Adds or removes it: accepted with the kind of device, or refused with a code and nothing written. */
 export async function applyMyPasskey(
   pool: DbPool,
   changeInput: MyPasskeyChange,
-  { actor, organizations, signedInAt, jobId }: Mine,
+  { actor, organizations, signedInAt, jobId, tellTeam }: Mine,
 ): Promise<ServiceResult> {
   const parsed = MyPasskeyChangeSchema.safeParse(changeInput)
   if (!parsed.success) return refused(null, 'invalid_command')
@@ -88,6 +96,14 @@ export async function applyMyPasskey(
             await endPhonesOf(stx, userId, keep)
           })
         }
+      }
+      if (await holdsOperatorGrant(tx, userId)) {
+        await tellTeam(queueExecutorOf(tx), {
+          userId,
+          step: change.type === 'add' ? 'added' : 'removed',
+          device: line.device,
+          at: new Date().toISOString(),
+        })
       }
       return accepted(null, { details: { device: line.device } })
     }),

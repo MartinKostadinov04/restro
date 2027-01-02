@@ -131,6 +131,13 @@ const item = (overrides: Parameters<typeof sheetData>[0] = {}) =>
 const field = (key: string) => document.querySelector(`[data-panel-field="${key}"]`) as HTMLElement
 const bar = () => screen.queryByTestId('item-panel-bar')
 const save = () => userEvent.click(screen.getByRole('button', { name: 'Save' }))
+/** The failure message is shown before the panel has drawn itself without its saving state. */
+const idle = () =>
+  waitFor(() =>
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  )
 const fold = (name: RegExp) => userEvent.click(screen.getByRole('button', { name }))
 
 async function open(data: Data = item(), props: Partial<Parameters<typeof ItemSheet>[0]> = {}) {
@@ -306,6 +313,7 @@ describe('ItemSheet', () => {
       till: null,
     })
     expect((box as HTMLInputElement).value).toBe('30')
+    await idle()
     await save()
     await waitFor(() => expect(A.saveItemAction).toHaveBeenCalledTimes(2))
     // The second Save is based on what the field holds now.
@@ -374,6 +382,7 @@ describe('ItemSheet', () => {
     await closeKey()
     await userEvent.click(screen.getByRole('button', { name: 'Save and close' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    await idle()
     expect(screen.getByTestId('item-sheet')).toBeTruthy()
 
     A.saveItemAction.mockResolvedValueOnce({ ok: true, data: item() })
@@ -395,8 +404,12 @@ describe('ItemSheet', () => {
     await openHosted()
     const back = vi.spyOn(window.history, 'back')
     A.saveItemAction.mockResolvedValueOnce({ ok: false, error: 'failed' })
+    const taken = vi.spyOn(window.history, 'pushState')
     await save()
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    // The message is shown before the panel has drawn itself and taken the entry again.
+    await waitFor(() => expect(taken).toHaveBeenCalled())
+    taken.mockRestore()
     expect(back.mock.invocationCallOrder[0]!).toBeLessThan(
       A.saveItemAction.mock.invocationCallOrder[0]!,
     )
@@ -856,6 +869,7 @@ describe('ItemSheet', () => {
       A.saveItemAction.mockResolvedValueOnce({ ok: false, error: 'failed' })
       await save()
       await waitFor(() => expect(failures()).toHaveLength(1))
+      await idle()
     }
 
     async function typedAndRefused() {
