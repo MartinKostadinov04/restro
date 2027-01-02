@@ -6872,6 +6872,24 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(await alertsOf(id)).toEqual([])
     }
 
+    /** A waiter moves the payment's item to a table of another bill. */
+    function takenElsewhere() {
+      const till = sim.host.engine
+      for (const bill of till.state.bills.filter(
+        (one) => one.table === POS_TABLE && one.state === 'open',
+      )) {
+        const row = bill.rows.find((one) => one.article === '2002')
+        if (row !== undefined) till.waiter.moveLines(bill.id, [{ row: row.id }], '30002')
+      }
+    }
+    /** The stop's record says that the provider refused Restro's access. */
+    const refusedAccessInstead = (id: string) =>
+      query(
+        `update restro.payment_steps set answer = 'access_refused'
+          where payment_id = $1 and step = 'stopCapture'`,
+        [id],
+      )
+
     it('asks again in two seconds, and the items move once', async () => {
       const id = await busyOnce()
       expect(sent).toContainEqual(
@@ -6950,7 +6968,11 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         await drive(id, 6)
         expect(calls('moveRows')).toBe(1)
         expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
-        expect(await stored(id)).toMatchObject({ state: 'not_charged', captured_minor: null })
+        expect(await stored(id)).toMatchObject({
+          state: 'not_charged',
+          reason: 'access_removed',
+          captured_minor: null,
+        })
         expect(
           await query(
             'select lines_back_at is not null as back from restro.payments where id = $1',
@@ -6965,22 +6987,34 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       }
     })
 
-    /** An ordering pause as a send left without an answer starts it. */
-    const pause = (scope: 'table' | 'connection') =>
-      query(
+    /** An ordering pause as a send left without an answer starts it: its id. */
+    const pause = async (scope: 'table' | 'connection') => {
+      const id = newId('pa')
+      await query(
         `insert into restro.pauses
            (id, tenant_id, venue_id, service_date, scope, target_id, cause, restro_started, details,
             source, actor, job_id)
          values ($1, $2, $3, current_date, $4, $5, 'order_unconfirmed', true, $6::jsonb, 'restro',
                  'system', 'test-seed')`,
         [
-          newId('pa'),
+          id,
           tenantId,
           demo.venueId,
           scope,
           scope === 'table' ? tableId : demo.integrationId,
           JSON.stringify(scope === 'table' ? {} : { venueIds: [demo.venueId] }),
         ],
+      )
+      return id
+    }
+    /** Which pause the Log's lines name, for each step of the ending. */
+    const pausesLogged = (id: string) =>
+      query<{ to: string; by: string | null; pause: string | null }>(
+        `select to_state as to, details->>'pausedBy' as by, details->>'pauseId' as pause
+           from restro.log_entries
+          where payment_id = $1 and kind = 'payment.state' and to_state in ('cancelling', 'released')
+          order by seq`,
+        [id],
       )
 
     it.each(['table', 'connection'] as const)(
@@ -7001,33 +7035,113 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     )
 
     it.each(['table', 'connection'] as const)(
-      'still paused when its wait is used up (the %s): let go, with no ask',
+      'still paused when its wait is used up (the %s): let go as paused, with no ask',
       async (scope) => {
         const id = await busyOnce()
-        await pause(scope)
+        const pauseId = await pause(scope)
         await waits(id, -1)
         await drive(id)
         expect(await stored(id)).toMatchObject({ state: 'released', settled: true })
+        expect(await pausesLogged(id)).toEqual([
+          { to: 'cancelling', by: 'ordering', pause: pauseId },
+          { to: 'released', by: 'ordering', pause: pauseId },
+        ])
         // A paused connection reads nothing: the payment table is looked at once it is lifted.
         await query(
           'update restro.pauses set lifted_at = now() where venue_id = $1 and lifted_at is null',
           [demo.venueId],
         )
         await drive(id)
-        await letGo(id, 'busy')
+        await letGo(id, 'paying_paused')
         expect(calls('moveRows')).toBe(1)
       },
     )
 
+    it('a pause already lifted when its wait is used up: busy, and no pause is named', async () => {
+      const id = await busyOnce()
+      await pause('table')
+      await run(id)
+      await query(
+        'update restro.pauses set lifted_at = now() where venue_id = $1 and lifted_at is null',
+        [demo.venueId],
+      )
+      await waits(id, -1)
+      await drive(id)
+      await letGo(id, 'busy')
+      expect(await pausesLogged(id)).toEqual([
+        { to: 'cancelling', by: null, pause: null },
+        { to: 'released', by: null, pause: null },
+      ])
+    })
+
+    describe('a long wait is counted', () => {
+      /** How long the Log says the payment waited when its items moved, and if that was long. */
+      const waited = (id: string, state = 'isolated') =>
+        query<{ ms: string | null; long: string | null }>(
+          `select details->>'waitedMs' as ms, details->>'longWait' as long
+             from restro.log_entries
+            where payment_id = $1 and kind = 'payment.state' and to_state = $2 order by seq`,
+          [id, state],
+        )
+      const counted = (info: { mock: { calls: unknown[][] } }, id: string) =>
+        info.mock.calls.filter(
+          ([fields, words]) =>
+            (fields as { paymentId?: string }).paymentId === id &&
+            words === 'a payment waited long for a busy POS',
+        )
+      let before: Date
+      // The wait is measured on the database's clock, so the runs read the same one.
+      beforeEach(() => {
+        before = clock
+        clock = new Date()
+      })
+      afterEach(() => {
+        vi.restoreAllMocks()
+        clock = before
+      })
+
+      it('over 10 s until the POS said yes: on the Log’s line of the move', async () => {
+        const info = vi.spyOn(log, 'info')
+        const id = await busyOnce()
+        // Half of its 60 s are gone.
+        await waits(id, MINUTE / 2)
+        await paidOnce(id)
+        const [line, ...more] = await waited(id)
+        expect(more).toEqual([])
+        expect(line?.long).toBe('true')
+        expect(Number(line?.ms)).toBeGreaterThan(25_000)
+        expect(Number(line?.ms)).toBeLessThan(60_000)
+        expect(counted(info, id)).toHaveLength(1)
+      })
+
+      it('shorter: its length is kept, and it is not counted as long', async () => {
+        const info = vi.spyOn(log, 'info')
+        const id = await busyOnce()
+        await paidOnce(id)
+        expect(await waited(id)).toEqual([{ ms: expect.any(String), long: 'false' }])
+        expect(counted(info, id)).toEqual([])
+      })
+
+      it('used up: on the line of its ending', async () => {
+        const info = vi.spyOn(log, 'info')
+        const id = await busyOnce()
+        await waits(id, -1)
+        await drive(id)
+        expect(await waited(id, 'cancelling')).toEqual([{ ms: expect.any(String), long: 'true' }])
+        expect(counted(info, id)).toHaveLength(1)
+      })
+
+      it('a payment the POS never answered "busy": its move’s line says nothing of a wait', async () => {
+        const id = await held(1)
+        await waits(id, MINUTE / 2)
+        await paidOnce(id)
+        expect(await waited(id)).toEqual([{ ms: null, long: null }])
+      })
+    })
+
     it('the item taken off the bill between two tries: the bill changed, nothing moves', async () => {
       const id = await busyOnce()
-      const till = sim.host.engine
-      for (const bill of till.state.bills.filter(
-        (one) => one.table === POS_TABLE && one.state === 'open',
-      )) {
-        const row = bill.rows.find((one) => one.article === '2002')
-        if (row !== undefined) till.waiter.moveLines(bill.id, [{ row: row.id }], '30002')
-      }
+      takenElsewhere()
       await drive(id)
       await letGo(id, 'bill_changed')
       expect(calls('moveRows')).toBe(1)
@@ -7125,13 +7239,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
       it('the wait used up, the items not seen there: never counted as not moved', async () => {
         const id = await unansweredThenBusy()
-        const till = sim.host.engine
-        for (const bill of till.state.bills.filter(
-          (one) => one.table === POS_TABLE && one.state === 'open',
-        )) {
-          const row = bill.rows.find((one) => one.article === '2002')
-          if (row !== undefined) till.waiter.moveLines(bill.id, [{ row: row.id }], '30002')
-        }
+        takenElsewhere()
         await waits(id, -1)
         const { row } = await drive(id)
         expect(row).toMatchObject({ state: 'stranded', captured_minor: null })
@@ -7144,7 +7252,68 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         await drive(id)
         expect(calls('moveRows')).toBe(2)
         expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
-        expect(await stored(id)).toMatchObject({ state: 'released', captured_minor: null })
+        await letGo(id, 'paying_paused')
+      })
+
+      it('paying paused for the venue: let go as paused, not as busy', async () => {
+        const id = await unansweredThenBusy()
+        await pausePaying()
+        try {
+          await drive(id)
+          expect(calls('moveRows')).toBe(2)
+          await letGo(id, 'paying_paused')
+        } finally {
+          await liftPaying()
+        }
+      })
+
+      it('the provider refusing Restro’s access: let go with that reason', async () => {
+        const id = await unansweredThenBusy()
+        await stop(id)
+        await refusedAccessInstead(id)
+        await drive(id)
+        expect(calls('moveRows')).toBe(2)
+        await letGo(id, 'access_refused')
+      })
+
+      it('its capture stopped, the items not seen there: never counted as not moved', async () => {
+        const id = await unansweredThenBusy()
+        await stop(id)
+        takenElsewhere()
+        const { row } = await drive(id)
+        expect(row).toMatchObject({ state: 'stranded', captured_minor: null })
+        expect(calls('moveRows')).toBe(2)
+      })
+
+      it('ordering still paused when the wait is used up: let go as paused', async () => {
+        const id = await unansweredThenBusy()
+        const pauseId = await pause('table')
+        await waits(id, -1)
+        await drive(id)
+        expect(calls('moveRows')).toBe(2)
+        await letGo(id, 'paying_paused')
+        expect(await pausesLogged(id)).toEqual([
+          { to: 'cancelling', by: 'ordering', pause: pauseId },
+          { to: 'released', by: 'ordering', pause: pauseId },
+        ])
+      })
+
+      it('the venue’s provider account removed: ended as a removal says', async () => {
+        const id = await unansweredThenBusy()
+        await access.remove(accountRef)
+        try {
+          await drive(id, 6)
+          expect(calls('moveRows')).toBe(2)
+          expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+          expect(await stored(id)).toMatchObject({
+            state: 'not_charged',
+            reason: 'access_removed',
+            captured_minor: null,
+          })
+        } finally {
+          await access.noticeOfRemoval(accountRef)
+          accountRef = await access.reconnect()
+        }
       })
     })
   })

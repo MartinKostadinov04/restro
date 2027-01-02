@@ -85,6 +85,7 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { captureStops } from './capture-stopped'
 import { removedAccess } from './removed-access'
 import { simBudgets, TEST_WRITE_TIMEOUT_MS } from './sim-pace'
 
@@ -824,11 +825,103 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
       try {
         await drive(id)
         expect((await steps(id)).filter((one) => one === 'isolateLines:attempting')).toHaveLength(2)
-        expect(await stored(id)).toMatchObject({ state: 'not_charged', captured_minor: null })
+        expect(await stored(id)).toMatchObject({
+          state: 'not_charged',
+          reason: 'access_removed',
+          captured_minor: null,
+        })
         expect(everyTableRows()).toEqual(before)
       } finally {
         accountRef = await access.reconnect()
       }
+    })
+
+    describe('on the second of two moves, then stopped: the first goes back, as the stop says', () => {
+      const { stop, pausePaying, liftPaying } = captureStops({
+        pool: () => pool,
+        venue: () => ({ tenantId, venueId: demo.venueId }),
+        ownerUrl: () => db.ownerUrl,
+      })
+      /** Nothing more was asked, every line is back, and the hold was let go for `reason`. */
+      async function firstGoesBack(reason: string, act: (id: string) => Promise<unknown>) {
+        const before = everyTableRows()
+        const id = await busyAt(2, 1)
+        await waiting(id)
+        await act(id)
+        expect(await drive(id)).toMatchObject({ state: 'released', captured_minor: null })
+        expect(await stored(id)).toMatchObject({ reason })
+        expect((await moves(id)).filter((one) => one === 'isolateLines:attempting')).toHaveLength(2)
+        expect(await steps(id)).not.toContain('capture:attempting')
+        expect(everyTableRows()).toEqual(before)
+        expect(paymentTablesEmpty()).toBe(true)
+        return id
+      }
+      /** Whether a manager was told, and with which words' reason. */
+      const told = (id: string) =>
+        query<{ kind: string; reason: string | null }>(
+          `select kind, details->>'reason' as reason from restro.alerts where subject_id = $1`,
+          [id],
+        )
+      const pausesLogged = (id: string) =>
+        query<{ to: string; by: string | null; pause: string | null }>(
+          `select to_state as to, details->>'pausedBy' as by, details->>'pauseId' as pause
+             from restro.log_entries
+            where payment_id = $1 and kind = 'payment.state'
+              and to_state in ('isolated', 'cancelling', 'released') order by seq`,
+          [id],
+        )
+
+      it('its capture stopped', async () => {
+        const id = await firstGoesBack('paying_paused', (one) => stop(one))
+        expect(await told(id)).toEqual([{ kind: 'payment_check_failed', reason: null }])
+      })
+
+      it('paying paused for the venue', async () => {
+        try {
+          await firstGoesBack('paying_paused', () => pausePaying())
+        } finally {
+          await liftPaying()
+        }
+      })
+
+      it('the provider refusing Restro’s access', async () => {
+        const id = await firstGoesBack('access_refused', async (one) => {
+          await stop(one)
+          await query(
+            `update restro.payment_steps set answer = 'access_refused'
+              where payment_id = $1 and step = 'stopCapture'`,
+            [one],
+          )
+        })
+        expect(await told(id)).toEqual([{ kind: 'payment_check_failed', reason: 'access_refused' }])
+      })
+
+      it('ordering still paused when the wait is used up', async () => {
+        const pauseId = newId('pa')
+        try {
+          const id = await firstGoesBack('paying_paused', async (one) => {
+            await query(
+              `insert into restro.pauses
+                 (id, tenant_id, venue_id, service_date, scope, target_id, cause, restro_started,
+                  details, source, actor, job_id)
+               select $1, $2, $3, current_date, 'table', p.table_id, 'order_unconfirmed', true,
+                      '{}'::jsonb, 'restro', 'system', 'test-seed'
+                 from restro.payments p where p.id = $4`,
+              [pauseId, tenantId, demo.venueId, one],
+            )
+            await waits(one, -1)
+          })
+          const logged = { by: 'ordering', pause: pauseId }
+          expect(await pausesLogged(id)).toEqual([
+            { to: 'isolated', ...logged },
+            { to: 'cancelling', ...logged },
+            { to: 'released', ...logged },
+          ])
+          expect(await told(id)).toEqual([])
+        } finally {
+          await query('update restro.pauses set lifted_at = now() where id = $1', [pauseId])
+        }
+      })
     })
 
     it('on a move sent again after no answer, then yes: each table’s lines moved once', async () => {

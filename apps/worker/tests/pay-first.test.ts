@@ -952,6 +952,53 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       await notSent(id, 'busy')
     })
 
+    it('ordering still paused when the wait is used up: not sent, and let go as paused', async () => {
+      const id = await busyOnce()
+      const pauseId = newId('pa')
+      await query(
+        `insert into restro.pauses
+           (id, tenant_id, venue_id, service_date, scope, target_id, cause, restro_started, details,
+            source, actor, job_id)
+         select $1, $2, $3, current_date, 'table', p.table_id, 'order_unconfirmed', true,
+                '{}'::jsonb, 'restro', 'system', 'test-seed'
+           from restro.payments p where p.id = $4`,
+        [pauseId, tenantId, demo.venueId, id],
+      )
+      try {
+        await waits(id, -1)
+        await drive(id)
+        await notSent(id, 'paying_paused')
+        expect(
+          await query(
+            `select to_state as to, details->>'pausedBy' as by, details->>'pauseId' as pause
+               from restro.log_entries
+              where payment_id = $1 and kind = 'payment.state'
+                and to_state in ('cancelling', 'released') order by seq`,
+            [id],
+          ),
+        ).toEqual([
+          { to: 'cancelling', by: 'ordering', pause: pauseId },
+          { to: 'released', by: 'ordering', pause: pauseId },
+        ])
+      } finally {
+        await query('update restro.pauses set lifted_at = now() where id = $1', [pauseId])
+      }
+    })
+
+    it('a wait over 10 s until the POS said yes is counted on the Log’s line of the entry', async () => {
+      const id = await busyOnce()
+      // All but ten seconds of its 60 s are gone.
+      await waits(id, 10_000)
+      expect(await drive(id)).toMatchObject({ state: 'captured' })
+      expect(
+        await query(
+          `select details->>'longWait' as long from restro.log_entries
+            where payment_id = $1 and kind = 'payment.state' and to_state = 'entered'`,
+          [id],
+        ),
+      ).toEqual([{ long: 'true' }])
+    })
+
     it('its capture stopped between two tries: not sent, and let go at once', async () => {
       const id = await busyOnce()
       expect(await stop(id)).toMatchObject({ status: 'accepted' })
