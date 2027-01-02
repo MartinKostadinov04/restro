@@ -778,6 +778,18 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
       expect(await stored(id)).toMatchObject({ state: 'queued', captured_minor: null })
     }
 
+    /** Ordering paused at the payment's own table. */
+    const pauseOrdering = (pauseId: string, id: string) =>
+      query(
+        `insert into restro.pauses
+           (id, tenant_id, venue_id, service_date, scope, target_id, cause, restro_started,
+            details, source, actor, job_id)
+         select $1, $2, $3, current_date, 'table', p.table_id, 'order_unconfirmed', true,
+                '{}'::jsonb, 'restro', 'system', 'test-seed'
+           from restro.payments p where p.id = $4`,
+        [pauseId, tenantId, demo.venueId, id],
+      )
+
     it('on the second of two moves, then yes: the first table’s lines are not moved again', async () => {
       const id = await busyAt(2, 1)
       await waiting(id)
@@ -911,15 +923,7 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
         const pauseId = newId('pa')
         try {
           const id = await firstGoesBack('paying_paused', async (one) => {
-            await query(
-              `insert into restro.pauses
-                 (id, tenant_id, venue_id, service_date, scope, target_id, cause, restro_started,
-                  details, source, actor, job_id)
-               select $1, $2, $3, current_date, 'table', p.table_id, 'order_unconfirmed', true,
-                      '{}'::jsonb, 'restro', 'system', 'test-seed'
-                 from restro.payments p where p.id = $4`,
-              [pauseId, tenantId, demo.venueId, one],
-            )
+            await pauseOrdering(pauseId, one)
             await waits(one, -1)
           })
           const logged = { by: 'ordering', pause: pauseId }
@@ -933,6 +937,83 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
           await query('update restro.pauses set lifted_at = now() where id = $1', [pauseId])
         }
       })
+    })
+
+    it('a group payment of two cards, ordering paused until the wait is used up: both let go', async () => {
+      // A till that closes one bill with several card payments.
+      await reset({ severalPaymentsPerClose: true })
+      await readFloor()
+      const pauseId = newId('pa')
+      try {
+        const before = everyTableRows()
+        const picked = [(await linesOf('3'))[0] as Line, (await linesOf('4'))[0] as Line]
+        const act = async (command: Record<string, unknown> & { type: string }) => {
+          const answer = await guestAct(pool, {
+            code: codes.get('3') as string,
+            command: { actionId: randomUUID(), ...command },
+            ageMs: 10,
+            view: 'bill',
+            phone: randomUUID(),
+            limiter: LOOSE,
+            check: { humanToken: 'XXXX.DUMMY.TOKEN.XXXX' },
+            humanCheck: async () => 'passed',
+          })
+          if (!answer.ok || answer.result.status !== 'accepted') {
+            throw new Error(`${command.type} was refused: ${JSON.stringify(answer)}`)
+          }
+          return answer.result.subjectId as string
+        }
+        const id = await act({
+          type: 'share.start',
+          pick: {
+            kind: 'lines',
+            lines: picked.map((l) => ({ lineId: l.id, quantity: l.quantity })),
+          },
+          seen: picked.map((l) => ({
+            lineId: l.id,
+            quantity: l.quantity,
+            amountMinor: l.amountMinor,
+          })),
+        })
+        await preparePayment(env(), target(id), deps())
+        const cards = () =>
+          query<{ state: string; ref: string | null }>(
+            `select state, provider_payment_ref as ref from restro.payment_holds
+              where payment_id = $1 order by created_at`,
+            [id],
+          )
+        for (const part of [{ kind: 'amount', minor: 500 }, { kind: 'rest' }]) {
+          await act({ type: 'share.hold', paymentId: id, part, tipMinor: null, tipPercent: null })
+          await preparePayment(env(), target(id), deps())
+          engine.guest.pay(providerRef((await cards()).at(-1)?.ref ?? ''))
+          await checkPayment(env(), target(id), deps())
+        }
+        expect((await cards()).map((card) => card.state)).toEqual(['held', 'held'])
+
+        await waits(id, 60_000)
+        fault({ on: 'moveRows', from: 2, times: Number.POSITIVE_INFINITY, fault: BUSY })
+        await waiting(id)
+        await pauseOrdering(pauseId, id)
+        await waiting(id)
+        // Table 3's line moved, table 4's was refused; the pause asks for nothing more.
+        expect(calls('moveRows')).toBe(2)
+        sim.host.engine.faults.clear()
+        await waits(id, -1)
+        expect(await drive(id)).toMatchObject({
+          state: 'released',
+          reason: 'paying_paused',
+          captured_minor: null,
+        })
+        expect((await cards()).map((card) => card.state)).toEqual(['released', 'released'])
+        expect(await steps(id)).not.toContain('capture:attempting')
+        expect(calls('closeBill')).toBe(0)
+        expect(everyTableRows()).toEqual(before)
+        expect(paymentTablesEmpty()).toBe(true)
+      } finally {
+        await query('update restro.pauses set lifted_at = now() where id = $1', [pauseId])
+        await reset()
+        await readFloor()
+      }
     })
 
     it('on a move sent again after no answer, then yes: each table’s lines moved once', async () => {

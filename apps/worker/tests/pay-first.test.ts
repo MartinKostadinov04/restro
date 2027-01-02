@@ -988,7 +988,8 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
 
     it('a wait over 10 s until the POS said yes is counted on the Log’s line of the entry', async () => {
       const id = await busyOnce()
-      // All but ten seconds of its 60 s are gone.
+      // The POS said "busy" 50 s ago, and ten seconds of the 60 are left.
+      await pass(id, 50_000)
       await waits(id, 10_000)
       expect(await drive(id)).toMatchObject({ state: 'captured' })
       expect(

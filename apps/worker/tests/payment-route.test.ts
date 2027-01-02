@@ -7083,11 +7083,11 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
             where payment_id = $1 and kind = 'payment.state' and to_state = $2 order by seq`,
           [id, state],
         )
-      const counted = (info: { mock: { calls: unknown[][] } }, id: string) =>
+      const counted = (info: { mock: { calls: unknown[][] } }, id: string, what = 'busy POS') =>
         info.mock.calls.filter(
           ([fields, words]) =>
             (fields as { paymentId?: string }).paymentId === id &&
-            words === 'a payment waited long for a busy POS',
+            words === `a payment waited long for a ${what}`,
         )
       let before: Date
       // The wait is measured on the database's clock, so the runs read the same one.
@@ -7103,7 +7103,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       it('over 10 s until the POS said yes: on the Log’s line of the move', async () => {
         const info = vi.spyOn(log, 'info')
         const id = await busyOnce()
-        // Half of its 60 s are gone.
+        // The POS said "busy" half a minute ago, and half of the 60 s are gone.
+        await pass(id, MINUTE / 2)
         await waits(id, MINUTE / 2)
         await paidOnce(id)
         const [line, ...more] = await waited(id)
@@ -7122,9 +7123,43 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(counted(info, id)).toEqual([])
       })
 
+      /** One "busy" right after 15 s of waiting for the payment table, which are counted once. */
+      async function busyAfterTheTable() {
+        const info = vi.spyOn(log, 'info')
+        const id = await held(1)
+        await waits(id, MINUTE - 15_000)
+        fault({ on: 'moveRows', fault: BUSY })
+        await run(id)
+        expect(await moves(id)).toEqual(ONE_NO)
+        expect(counted(info, id, 'payment table')).toHaveLength(1)
+        return { id, info }
+      }
+
+      it('a short one after a long wait for the payment table: only the table’s is counted', async () => {
+        const { id, info } = await busyAfterTheTable()
+        await paidOnce(id)
+        const [line, ...more] = await waited(id)
+        expect(more).toEqual([])
+        expect(line?.long).toBe('false')
+        expect(Number(line?.ms)).toBeLessThan(10_000)
+        expect(counted(info, id)).toEqual([])
+        expect(counted(info, id, 'payment table')).toHaveLength(1)
+      })
+
+      it('the same, ending as the wait is used up: only the table’s is counted', async () => {
+        const { id, info } = await busyAfterTheTable()
+        await waits(id, -1)
+        await drive(id)
+        await letGo(id, 'busy')
+        expect(await waited(id, 'cancelling')).toEqual([{ ms: expect.any(String), long: 'false' }])
+        expect(counted(info, id)).toEqual([])
+        expect(counted(info, id, 'payment table')).toHaveLength(1)
+      })
+
       it('used up: on the line of its ending', async () => {
         const info = vi.spyOn(log, 'info')
         const id = await busyOnce()
+        await pass(id, MINUTE)
         await waits(id, -1)
         await drive(id)
         expect(await waited(id, 'cancelling')).toEqual([{ ms: expect.any(String), long: 'true' }])
