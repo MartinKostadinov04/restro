@@ -56,6 +56,13 @@ export async function openTeamRows(name: string) {
     return { id, userId, as: { kind: 'user', userId, sessionId: randomUUID() } satisfies Account }
   }
 
+  /** Somebody with these roles and no account: they use the tablet, or a phone added with a code. */
+  async function withoutAccount(...held: readonly (readonly [role: string, at: At])[]) {
+    const them = await person(...held)
+    await owner.query('update restro.staff_members set user_id = null where id = $1', [them.id])
+    return them
+  }
+
   /** An owner or an admin of the organisation, who can sign in. */
   async function everywhere(kind: 'owner' | 'admin') {
     const userId = await world.addUser(kind)
@@ -145,6 +152,8 @@ export async function openTeamRows(name: string) {
           (select jsonb_agg(to_jsonb(a) order by a.id) from restro.role_assignments a where a.tenant_id = $1),
           (select jsonb_agg(to_jsonb(s) order by s.id) from restro.staff_members s where s.tenant_id = $1),
           (select jsonb_agg(to_jsonb(d) order by d.id) from restro.shared_devices d where d.tenant_id = $1),
+          (select jsonb_agg(to_jsonb(c) order by c.id) from restro.person_phone_codes c where c.tenant_id = $1),
+          (select jsonb_agg(to_jsonb(p) order by p.id) from restro.person_phones p where p.tenant_id = $1),
           (select count(*) from restro.log_entries l where l.tenant_id = $1))::text as state`,
       [tenantId],
     )
@@ -172,6 +181,7 @@ export async function openTeamRows(name: string) {
     rows,
     role,
     person,
+    withoutAccount,
     everywhere,
     tablet,
     thirdVenue,

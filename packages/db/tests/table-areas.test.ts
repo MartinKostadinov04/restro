@@ -107,6 +107,8 @@ const PINNED_AREAS: Readonly<Record<string, TableArea>> = {
   role_assignments: 'core',
   shared_devices: 'core',
   device_pairing_codes: 'core',
+  person_phones: 'core',
+  person_phone_codes: 'core',
   push_subscriptions: 'core',
   // events: guest events, no foreign key into the core (D103)
   guest_events: 'events',
@@ -133,6 +135,7 @@ const PINNED_AREAS: Readonly<Record<string, TableArea>> = {
   auth_user: 'auth',
   auth_session: 'auth',
   auth_account: 'auth',
+  auth_passkey: 'auth',
   auth_verification: 'auth',
   auth_organization: 'auth',
   auth_member: 'auth',

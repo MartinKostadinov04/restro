@@ -23,6 +23,7 @@ import { z } from 'zod'
  * `sb` one backing of a song request — one guest's `song_supports` row (D166, D200), which the DJ
  * needs an id for because its own key is the guest's session hash and that may never reach a
  * screen (rule 3, D165).
+ * Signing in on your own phone (D212, #1280): `pc` one code for a person's phone, `pn` one phone.
  */
 export const ID_KINDS = [
   'nd',
@@ -67,6 +68,8 @@ export const ID_KINDS = [
   'pl',
   'sb',
   'im',
+  'pc',
+  'pn',
 ] as const
 
 /** One of the id kind prefixes. */
@@ -133,6 +136,10 @@ export type RoleAssignmentId = Id<'ra'>
 export type StaffMemberId = Id<'sm'>
 /** Id of a shared device of a venue (D122 §7). */
 export type SharedDeviceId = Id<'dv'>
+/** Id of a code for a person's own phone (#1280). */
+export type PhoneCodeId = Id<'pc'>
+/** Id of a person's own phone (#1280). */
+export type PersonPhoneId = Id<'pn'>
 /** Id of a payment from a phone (D127); also the key of its provider calls' idempotency. */
 export type PaymentId = Id<'py'>
 /** Id of one guest's card hold in a group payment (D160 §3, #543); the key of its provider calls. */

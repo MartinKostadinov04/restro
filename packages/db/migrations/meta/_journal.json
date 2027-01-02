@@ -743,6 +743,13 @@
       "when": 1798832822782,
       "tag": "0105_join_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1798854036098,
+      "tag": "0106_own_phones",
+      "breakpoints": true
     }
   ]
 }

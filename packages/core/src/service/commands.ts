@@ -61,6 +61,7 @@ import { SHARE_COMMANDS } from './group-payment'
 import { menuChangedALot } from './menu-change'
 import { markNightReportSent } from './night-report-sent'
 import { editOrder, type OrderEditCommand, tidyTableOrder } from './order'
+import { endOutgrownPhonesAfter } from './own-phones'
 import {
   AlertChangesSchema,
   OrderingChangesSchema,
@@ -135,6 +136,7 @@ import {
   paymentStornoDone,
   paymentStornoUndo,
 } from './payment-refunds'
+import { OWN_PHONE_COMMANDS } from './phone-codes'
 import { preOpeningAlert } from './pre-opening'
 import { recordReading } from './readings'
 import { receiptBrought, receiptUnbrought } from './receipt-brought'
@@ -333,7 +335,14 @@ function rolesChange<T extends string, F extends z.ZodRawShape>(
     ...more,
     freshSignIn: true,
     idempotency: 'by_nature',
-    handle,
+    // Asked after every one of them, so that no change of who holds what can forget it.
+    handle: async (stx, command) => {
+      const result = await handle(stx, command)
+      if (result.status === 'refused') return result
+      const ownPhonesEnded = await endOutgrownPhonesAfter(stx)
+      if (ownPhonesEnded === 0) return result
+      return { ...result, details: { ...result.details, ownPhonesEnded } }
+    },
   })
 }
 
@@ -903,6 +912,8 @@ export const SERVICE_COMMANDS = {
   }),
   // #311 (D153): a bar tablet paired with a one-time code from Settings › Team.
   ...DEVICE_PAIRING_COMMANDS,
+  // #1280 (D212): a person's own phone, set up with a one-time code.
+  ...OWN_PHONE_COMMANDS,
 
   // Worker (D122 §9: readings, sent orders, pauses, sittings, notices, sweeps, the day's end).
   // The floor reading (#71): a vanished table pauses its sitting, a returned one lifts the pause.

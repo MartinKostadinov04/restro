@@ -10,6 +10,7 @@ import { newId } from '../../ids'
 import { isDeviceAccountEmail } from '../device-account'
 import { endedAccounts, holdsOperatorGrant } from '../grants'
 import { hasOwnerWhoCanSignIn, ownersOf } from '../owners'
+import { isPhoneAccountEmail } from '../phone-account'
 import { accepted, refused, type ServiceResult } from '../results'
 import { logRole, rolesHeld } from '../roles-held'
 import { organizationRoleOf } from '../shipped-roles'
@@ -85,7 +86,7 @@ export async function removeOwner(
 
 /**
  * Whether the account may be a person of this organisation: a member who has not left, not a
- * tablet's own account, and not on Restro's team (D212: the team's access is never a club's role).
+ * tablet's own account, not one made for the phones of somebody who is no longer linked to it, and not on Restro's team (D212: the team's access is never a club's role).
  */
 async function mayBeAPerson(otx: OrganizationTx, userId: string): Promise<boolean> {
   const { tx, tenantId } = otx
@@ -100,6 +101,13 @@ async function mayBeAPerson(otx: OrganizationTx, userId: string): Promise<boolea
     .from(sharedDevices)
     .where(eq(sharedDevices.accountUserId, userId))
   if (device !== undefined) return false
+  if (isPhoneAccountEmail(membership.email)) {
+    const [theirs] = await tx
+      .select({ id: staffMembers.id })
+      .from(staffMembers)
+      .where(and(eq(staffMembers.userId, userId), isNull(staffMembers.archivedAt)))
+    if (theirs === undefined) return false
+  }
   if ((await endedAccounts(tx, tenantId, [userId])).has(userId)) return false
   return !(await holdsOperatorGrant(tx, userId))
 }

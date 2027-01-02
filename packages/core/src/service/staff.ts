@@ -72,6 +72,7 @@ import {
   listDetails,
   recordRetainUntil,
 } from './log'
+import { endOwnPhonesAndCodes, renamePhoneAccount } from './own-phones'
 import { watchOwners } from './owners'
 import {
   DEFAULT_ROLE_KINDS,
@@ -81,6 +82,7 @@ import {
   type Permission,
   PermissionSchema,
 } from './permissions'
+import { isPhoneAccountEmail } from './phone-account'
 import { holdsMore, markShown, shownToLess } from './pin-marks'
 import { generatePin, pinHmac } from './pins'
 import { mayGive, type Place, powerRefusal, refusedBy } from './power'
@@ -678,6 +680,7 @@ export async function renameStaff(
     .update(staffMembers)
     .set({ displayName: command.displayName, ...stx.provenance })
     .where(eq(staffMembers.id, found.member.id))
+  await renamePhoneAccount(stx, found.member.userId, command.displayName)
   await stx.log({
     kind: 'staff.changed',
     toState: 'renamed',
@@ -799,26 +802,33 @@ export async function leaveAlertLists(
 interface AccountEnded {
   readonly signIn: 'none' | 'ended' | 'kept'
   readonly phonesEnded: number
+  /** The person's own phones, which signed in to it (#1280); `phonesEnded` are its alert devices. */
+  readonly ownPhonesEnded: number
   readonly alertListsLeft: number
   readonly devicesStopped: number
 }
 
 /**
- * Ends what an account has in the whole organisation (#1252): its installed devices, its place on
- * every venue's alert list, and the browsers it shares (locked already), whatever roles the person
- * had (D212). Called once the person's row says they left, or that the account isn't theirs.
+ * Ends what an account has in the whole organisation (#1252): the person's own phones and a code for
+ * one that nobody has used yet, its installed devices, its place on every venue's alert list, and the
+ * browsers it shares (locked already), whatever roles the person had (D212). Called once the person's
+ * row says they left, or that the account isn't theirs.
  */
 async function endAccountHere(
   stx: ServiceTx,
+  staffMemberId: string,
   account: StaffAccount | null,
   venueIds: readonly string[],
   devices: readonly string[],
+  reason: 'person_left' | 'account_unlinked',
 ): Promise<AccountEnded> {
+  const ownPhonesEnded = await endOwnPhonesAndCodes(stx, staffMemberId, reason)
   if (account === null) {
-    return { signIn: 'none', phonesEnded: 0, alertListsLeft: 0, devicesStopped: 0 }
+    return { signIn: 'none', phonesEnded: 0, ownPhonesEnded, alertListsLeft: 0, devicesStopped: 0 }
   }
   return {
     signIn: (await membershipIsEnded(stx, account)) ? 'ended' : 'kept',
+    ownPhonesEnded,
     phonesEnded: await endPhonesOf(stx, account.userId),
     alertListsLeft: await leaveAlertLists(stx, venueIds, account.userId),
     devicesStopped: await stopDevices(stx, devices),
@@ -923,7 +933,7 @@ export async function archiveStaff(
       after: [],
     })
   }
-  const ended = await endAccountHere(stx, account, venueIds, devices)
+  const ended = await endAccountHere(stx, member.id, account, venueIds, devices, 'person_left')
   await stx.log({
     kind: 'staff.changed',
     toState: 'archived',
@@ -974,6 +984,9 @@ export async function linkStaffAccount(
     // whether the device is live, removed or gone with a purged venue (its email marks it), so a
     // device's account can't come back as a person.
     if (isDeviceAccountEmail(membership.email)) return refused(null, 'account_unknown')
+    // So is the account made for somebody's own phones (#1280), also for that somebody: once it is
+    // unlinked it has ended, and the next phone gets a new one.
+    if (isPhoneAccountEmail(membership.email)) return refused(null, 'account_unknown')
     const [device] = await stx.tx
       .select({ id: sharedDevices.id })
       .from(sharedDevices)
@@ -1003,7 +1016,9 @@ export async function linkStaffAccount(
       retainUntil: recordRetainUntil(stx.now),
     })
   }
-  const ended = replaced ? await endAccountHere(stx, account, venueIds, devices) : null
+  const ended = replaced
+    ? await endAccountHere(stx, member.id, account, venueIds, devices, 'account_unlinked')
+    : null
   await stx.log({
     kind: 'staff.changed',
     toState: command.userId === null ? 'account_unlinked' : 'account_linked',

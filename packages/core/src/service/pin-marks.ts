@@ -19,7 +19,7 @@ const GONE = 'gone'
  * it will once the venue is brought back, so that neither deleting nor restoring one changes who
  * holds more.
  */
-function powerNextTo(
+export function powerNextTo(
   tenantId: string,
   roles: readonly HeldAssignment[],
   others: readonly HeldAssignment[],

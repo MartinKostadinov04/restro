@@ -38,6 +38,8 @@ const SERVICE_TABLES: Readonly<Record<string, string>> = {
   roleAssignments: 'role_assignments',
   sharedDevices: 'shared_devices',
   devicePairingCodes: 'device_pairing_codes',
+  personPhones: 'person_phones',
+  personPhoneCodes: 'person_phone_codes',
   pushSubscriptions: 'push_subscriptions',
   operators: 'operators',
   // Paying (D127, #104): no code writes them yet; the tickets that do add them to
@@ -159,6 +161,9 @@ const SERVICE_WRITE_TARGETS: readonly string[] = [
   'sharedDevices',
   // #311: a bar tablet's one-time pairing codes (issued, tried, used, cancelled, locked).
   'devicePairingCodes',
+  // #1280: a person's own phones and the one-time codes for them.
+  'personPhones',
+  'personPhoneCodes',
   'alerts',
   'waiterCalls',
   // #83: a signed-in account registers an installed device for Web Push; the worker ends one the
@@ -214,6 +219,17 @@ const SERVICE_WRITE_TARGETS: readonly string[] = [
   // `songs/commands.ts`: it is the search layer's own counter, not a row of a venue's night.
   'musicVenueSearches',
 ]
+
+/**
+ * The one exception to "Better Auth's rows are the web app's" (#1280, agreed by the lead on
+ * 2 January 2027): the command that saves a person's own phone makes the account it signs in with,
+ * its one membership and its passkey in the same transaction, and whatever ends the phone ends the
+ * passkey. Only these two files, and only these tables.
+ */
+const PHONE_ACCOUNT_WRITES: Readonly<Record<string, readonly string[]>> = {
+  'service/phone-codes.ts': ['authUser', 'authMember', 'authPasskey'],
+  'service/own-phones.ts': ['authUser', 'authPasskey'],
+}
 
 function sourceFiles(dir: string): string[] {
   if (!existsSync(dir)) return []
@@ -273,6 +289,8 @@ const STAFF_TABLES = [
   'role_assignments',
   'shared_devices',
   'device_pairing_codes',
+  'person_phones',
+  'person_phone_codes',
   'operators',
 ]
 
@@ -360,7 +378,9 @@ describe('the write-target guard', () => {
     const found = serviceFiles.flatMap((file) => {
       const text = readFileSync(file, 'utf8')
       return [
-        ...drizzleWriteTargets(text).filter((name) => !allowed.has(name)),
+        ...drizzleWriteTargets(text).filter(
+          (name) => !allowed.has(name) && !PHONE_ACCOUNT_WRITES[rel(file)]?.includes(name),
+        ),
         ...sqlWriteTargets(text).filter((name) => !allowedSql.has(name)),
       ].map((name) => `${rel(file)}: ${name}`)
     })
