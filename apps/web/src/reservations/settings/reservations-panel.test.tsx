@@ -823,7 +823,7 @@ describe('a role without the right', () => {
       />,
     )
     expect(screen.getByTestId('settings-readonly').textContent).toBe(
-      "Your role doesn't include changing these. Ask someone whose role does.",
+      "You can see this. Your role doesn't include changing it.",
     )
     expect(screen.queryByRole('switch')).toBeNull()
     expect(screen.queryByRole('textbox')).toBeNull()

@@ -840,9 +840,9 @@ export function DesignPage({
           className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-6 p-4 max-md:[&_*]:scroll-mb-[calc(40svh+5rem)] md:overflow-y-auto md:border-r"
           data-testid="design-panel"
         >
-          {canEdit || styleKeys.length > 0 ? null : (
+          {canEdit ? null : (
             <p className="text-sm text-muted-foreground" data-testid="design-read-only">
-              {t('readOnly')}
+              {t(styleKeys.length > 0 ? 'readOnlyStyle' : 'readOnly')}
             </p>
           )}
           <Segmented
