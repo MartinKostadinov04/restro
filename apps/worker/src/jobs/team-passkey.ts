@@ -16,11 +16,14 @@ import { eq } from 'drizzle-orm'
 
 import { defineJob, defineQueue, type JobDefinition } from './types'
 
+const { policy, ...queue } = TEAM_PASSKEY_QUEUE
+
 export const teamPasskeyQueue = defineQueue({
   name: JOB_NAMES.teamPasskey,
   options: {
     // A job nobody could send ends in `team-passkey.dead`.
-    queue: { ...TEAM_PASSKEY_QUEUE },
+    policy,
+    queue,
     work: { pollingIntervalSeconds: 5 },
   },
 })

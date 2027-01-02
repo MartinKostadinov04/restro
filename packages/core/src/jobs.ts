@@ -516,6 +516,8 @@ export type TeamPasskeyJob = z.output<typeof TeamPasskeyJobSchema>
  * (the worker, and the web app before it sends) and a job keeps what its queue said when it was sent.
  */
 export const TEAM_PASSKEY_QUEUE = {
+  // Every change has its own key, so none is ever dropped for another.
+  policy: 'exclusive',
   retryLimit: 1000,
   retryDelay: 60,
   retryBackoff: true,
@@ -579,6 +581,7 @@ export const EXCLUSIVE_JOBS: ReadonlySet<string> = new Set<string>([
   JOB_NAMES.floorRead,
   JOB_NAMES.catalogueUpload,
   JOB_NAMES.tableRead,
+  JOB_NAMES.teamPasskey,
 ])
 
 /**
@@ -623,7 +626,7 @@ export function jobSingletonKey<N extends ProducedJobName>(name: N, data: JobPay
       return (data as PurgeVenueJob).venueId
     case JOB_NAMES.teamPasskey: {
       const news = data as TeamPasskeyJob
-      return `${news.userId}:${news.at}`
+      return `${news.userId}:${news.step}:${news.at}`
     }
     case JOB_NAMES.guestEmail: {
       // One per piece of news: the reservation, the kind and the Log entry that recorded it.

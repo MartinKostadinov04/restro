@@ -156,8 +156,11 @@ describe.skipIf(!hasDatabase)('a team passkey job before the worker made its que
         JOB_NAMES.teamPasskey,
         { userId, step: 'removed', device: null, at: new Date().toISOString() },
       )
-      const { rows } = await owner.query('select retry_limit from pgboss.job where id = $1', [id])
-      expect(rows).toEqual([{ retry_limit: TEAM_PASSKEY_QUEUE.retryLimit }])
+      const { rows } = await owner.query(
+        'select retry_limit, policy from pgboss.job where id = $1',
+        [id],
+      )
+      expect(rows).toEqual([{ retry_limit: TEAM_PASSKEY_QUEUE.retryLimit, policy: 'exclusive' }])
     } finally {
       await owner.query("delete from pgboss.job where data ->> 'userId' = $1", [userId])
       await closeJobProducer()

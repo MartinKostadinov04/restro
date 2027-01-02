@@ -87,6 +87,7 @@ describe.skipIf(!hasDatabase)('a team account’s passkey, told to the team (#15
     const { retryDelayMax: _, ...options } = teamPasskeyQueue.options.queue ?? {}
     await boss.createQueue(JOB_NAMES.teamPasskey, {
       ...options,
+      policy: teamPasskeyQueue.options.policy,
       retryDelay: 0,
       retryBackoff: false,
     })
