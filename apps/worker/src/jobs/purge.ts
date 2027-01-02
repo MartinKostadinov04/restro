@@ -26,7 +26,8 @@
 //                 they took (D186: `clearArchivedMakers`, through `applyService` as the app role,
 //                 never a delete), so the member can then go with the rest. Last, the tablet
 //                 accounts a refused pairing left behind, once a day old (#935:
-//                 `purgeOrphanDeviceAccounts`).
+//                 `purgeOrphanDeviceAccounts`). An erased person's own phones go with them,
+//                 and the account only those phones signed in to (#1280).
 //
 // A venue's payments are money records kept 18 months (D122 §9): a deleted venue is purged only
 // once every payment of it is due (#112, with D83), so its purge waits (`payments_kept`) while one
@@ -410,6 +411,9 @@ const VENUE_SERVICE_TABLES = [
   // through the routine that takes their own accounts with them (#863).
   // A bar tablet's pairing codes (D153, #311): they name the venue alone.
   'device_pairing_codes',
+  // The codes for a person's own phone that were made here (D212, #1280). The phones are the
+  // person's, who belongs to the organisation: `purgeService` erases those.
+  'person_phone_codes',
   // Reservations (#361): children before the rows they name.
   'guest_private_notes',
   'reservations',
@@ -1692,7 +1696,28 @@ export async function purgeService(
         sql`staff_member_id in (select id from restro.staff_members where ${archivedAndFree})`,
       ),
     )
+    // Their own phones and the codes for them (D212, #1280), live or ended, before the person.
+    for (const table of ['person_phones', 'person_phone_codes'] as const) {
+      count(
+        counts,
+        table,
+        await deleteRows(
+          tx,
+          table,
+          sql`staff_member_id in (select id from restro.staff_members where ${archivedAndFree})`,
+        ),
+      )
+    }
     count(counts, 'staff_members', await deleteRows(tx, 'staff_members', archivedAndFree))
+    // And the account those phones signed in to, which nobody else has. The purge role holds
+    // nothing on the `auth_*` tables, so the routine of migration 0106 finds and erases them, with
+    // their alert devices, sessions and passkeys; one that anything still names stays. Asked every
+    // night, not only after a person went: an account unlinked earlier has nobody to go with.
+    const accounts = await tx.execute<{ accounts: number }>(
+      sql`select restro.purge_phone_accounts(${tenantId}) as accounts`,
+    )
+    const phoneAccounts = accounts.rows[0]?.accounts ?? 0
+    if (phoneAccounts > 0) counts.phone_accounts = phoneAccounts
     count(
       counts,
       'push_subscriptions',

@@ -57,6 +57,7 @@ import { postgresCode } from './engine'
 import {
   accountOfStaff,
   endPhonesOf,
+  holdsEverywhere,
   keepAccountEnded,
   markedDevicesOf,
   mayRemoveWithoutRole,
@@ -71,6 +72,7 @@ import {
   listDetails,
   recordRetainUntil,
 } from './log'
+import { endOwnPhonesAndCodes, renamePhoneAccount } from './own-phones'
 import { watchOwners } from './owners'
 import {
   DEFAULT_ROLE_KINDS,
@@ -79,6 +81,7 @@ import {
   type Permission,
   PermissionSchema,
 } from './permissions'
+import { isPhoneAccountEmail } from './phone-account'
 import { holdsMore, markShown, shownToLess } from './pin-marks'
 import { generatePin, pinHmac } from './pins'
 import { mayGive, type Place, powerRefusal, refusedBy } from './power'
@@ -223,6 +226,7 @@ export async function manageableMember(
     key,
     deviceIds = [],
     forGood = false,
+    evenWithoutRole = false,
     hereOnly = false,
   }: {
     /** The permission of the command, asked at every venue the person works at. */
@@ -231,6 +235,8 @@ export async function manageableMember(
     readonly deviceIds?: readonly string[]
     /** Removing for good: a person with no role left anywhere counts too, by its own rule. */
     readonly forGood?: boolean
+    /** The same for a person with no role left anywhere, where the command isn't removing them. */
+    readonly evenWithoutRole?: boolean
     /** Only somebody with a role at this venue itself, whatever they have everywhere. */
     readonly hereOnly?: boolean
   },
@@ -246,14 +252,15 @@ export async function manageableMember(
   const at = placesOf(held)
   const ofThisVenue = at.has(stx.venueId) || (at.has(null) && !forGood && !hereOnly)
   if (!ofThisVenue) {
-    const refusal = forGood
-      ? await removableWithoutRole(stx, member, held)
-      : refused(null, 'staff_missing')
+    const refusal =
+      forGood || evenWithoutRole
+        ? await reachableWithoutRole(stx, member, held, key)
+        : refused(null, 'staff_missing')
     if (refusal !== null) return { ok: false, result: refusal }
   }
   const refusal = powerRefusal(await standingOf(stx), {
     // Ending a role here leaves what they have for the whole organisation, so that place isn't asked;
-    // for somebody without a role here `removableWithoutRole` has asked it.
+    // for somebody without a role here `reachableWithoutRole` has asked it.
     asks: [{ key, at: ofThisVenue && !hereOnly ? at : venuesOf(held) }],
     people: [held],
   })
@@ -282,19 +289,21 @@ const worksEverywhere = (held: readonly HeldAssignment[]): boolean =>
   held.some(({ venueId }) => venueId === null)
 
 /**
- * Whether a person with no role at this venue may be removed for good from here; or the refusal
- * (`mayRemoveWithoutRole`). Their row is locked, so nobody gives them a role meanwhile. Somebody
- * with a role for the whole organisation works at every venue, so whoever may remove people
- * everywhere may ask from any; their roles are then compared like anybody's.
+ * Whether a person with no role at this venue may be removed for good from here, or have their phone
+ * ended, by somebody who holds `key`; or the refusal (`mayRemoveWithoutRole`). Their row is locked,
+ * so nobody gives them a role meanwhile. Somebody with a role for the whole organisation works at
+ * every venue, so whoever holds `key` everywhere may ask from any; their roles are then compared
+ * like anybody's.
  */
-async function removableWithoutRole(
+async function reachableWithoutRole(
   stx: ServiceTx,
   member: Member,
   held: readonly HeldAssignment[],
+  key: VenueKey,
 ): Promise<ServiceResult | null> {
   const standing = await standingOf(stx)
-  const everywhere = removesEverywhere(standing)
-  const may = standing.access.holds('people.remove', { venueId: stx.venueId })
+  const everywhere = holdsEverywhere(standing, key)
+  const may = standing.access.holds(key, { venueId: stx.venueId })
   const last = (await peopleWithoutRole(stx.tx, member.id)).get(member.id)
   if (last === undefined) {
     if (!worksEverywhere(held)) return refused(null, 'staff_missing')
@@ -676,6 +685,7 @@ export async function renameStaff(
     .update(staffMembers)
     .set({ displayName: command.displayName, ...stx.provenance })
     .where(eq(staffMembers.id, found.member.id))
+  await renamePhoneAccount(stx, found.member.userId, command.displayName)
   await stx.log({
     kind: 'staff.changed',
     toState: 'renamed',
@@ -797,26 +807,33 @@ export async function leaveAlertLists(
 interface AccountEnded {
   readonly signIn: 'none' | 'ended' | 'kept'
   readonly phonesEnded: number
+  /** The person's own phones, which signed in to it (#1280); `phonesEnded` are its alert devices. */
+  readonly ownPhonesEnded: number
   readonly alertListsLeft: number
   readonly devicesStopped: number
 }
 
 /**
- * Ends what an account has in the whole organisation (#1252): its installed devices, its place on
- * every venue's alert list, and the browsers it shares (locked already), whatever roles the person
- * had (D212). Called once the person's row says they left, or that the account isn't theirs.
+ * Ends what an account has in the whole organisation (#1252): the person's own phones and a code for
+ * one that nobody has used yet, its installed devices, its place on every venue's alert list, and the
+ * browsers it shares (locked already), whatever roles the person had (D212). Called once the person's
+ * row says they left, or that the account isn't theirs.
  */
 async function endAccountHere(
   stx: ServiceTx,
+  staffMemberId: string,
   account: StaffAccount | null,
   venueIds: readonly string[],
   devices: readonly string[],
+  reason: 'person_left' | 'account_unlinked',
 ): Promise<AccountEnded> {
+  const ownPhonesEnded = await endOwnPhonesAndCodes(stx, staffMemberId, reason)
   if (account === null) {
-    return { signIn: 'none', phonesEnded: 0, alertListsLeft: 0, devicesStopped: 0 }
+    return { signIn: 'none', phonesEnded: 0, ownPhonesEnded, alertListsLeft: 0, devicesStopped: 0 }
   }
   return {
     signIn: (await membershipIsEnded(stx, account)) ? 'ended' : 'kept',
+    ownPhonesEnded,
     phonesEnded: await endPhonesOf(stx, account.userId),
     alertListsLeft: await leaveAlertLists(stx, venueIds, account.userId),
     devicesStopped: await stopDevices(stx, devices),
@@ -921,7 +938,7 @@ export async function archiveStaff(
       after: [],
     })
   }
-  const ended = await endAccountHere(stx, account, venueIds, devices)
+  const ended = await endAccountHere(stx, member.id, account, venueIds, devices, 'person_left')
   await stx.log({
     kind: 'staff.changed',
     toState: 'archived',
@@ -972,6 +989,9 @@ export async function linkStaffAccount(
     // whether the device is live, removed or gone with a purged venue (its email marks it), so a
     // device's account can't come back as a person.
     if (isDeviceAccountEmail(membership.email)) return refused(null, 'account_unknown')
+    // So is the account made for somebody's own phones (#1280), also for that somebody: once it is
+    // unlinked it has ended, and the next phone gets a new one.
+    if (isPhoneAccountEmail(membership.email)) return refused(null, 'account_unknown')
     const [device] = await stx.tx
       .select({ id: sharedDevices.id })
       .from(sharedDevices)
@@ -1001,7 +1021,9 @@ export async function linkStaffAccount(
       retainUntil: recordRetainUntil(stx.now),
     })
   }
-  const ended = replaced ? await endAccountHere(stx, account, venueIds, devices) : null
+  const ended = replaced
+    ? await endAccountHere(stx, member.id, account, venueIds, devices, 'account_unlinked')
+    : null
   await stx.log({
     kind: 'staff.changed',
     toState: command.userId === null ? 'account_unlinked' : 'account_linked',

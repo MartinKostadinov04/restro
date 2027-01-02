@@ -22,6 +22,8 @@
     "@restro/editorial-market": "workspace:*",
     "@restro/shell": "workspace:*",
     "@restro/youtube": "workspace:*",
+    "@simplewebauthn/browser": "14.2.0",
+    "@simplewebauthn/server": "14.2.1",
     "@stripe/stripe-js": "10.2.0",
     "better-auth": "1.7.32",
     "class-variance-authority": "0.7.1",

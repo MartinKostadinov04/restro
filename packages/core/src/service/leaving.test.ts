@@ -200,6 +200,7 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
       staffMemberId: staffId,
       signIn: 'ended',
       phonesEnded: 1,
+      ownPhonesEnded: 0,
       alertListsLeft: 2,
       devicesStopped: 2,
     })

@@ -1,0 +1,285 @@
+// What ends a person's own phone (D212; the permissions plan, §5 and §6; #1280): the one place that
+// writes the end. A phone is ended together with its passkey, and every request asks whether the
+// passkey still counts, so its sessions are over from the commit on. The rows stay as history.
+//
+// **What was set up from a phone goes with it:** the phones its person added for themselves from it,
+// those added from these, and every code still waiting that was made with one of them or for that
+// person. Otherwise whoever holds a phone that is taken away could keep another. A phone given from it
+// to somebody else stays: it is listed under that person, and is ended there.
+//
+// "Phones" alone means the devices that get alerts (`endPhonesOf` in leaving.ts). They end with it: an
+// alert device's row doesn't say which phone it is on, so a person who keeps another phone switches
+// its alerts on again, and an ended phone is never told of a table any more.
+
+import { authPasskey, authUser, personPhoneCodes, personPhones } from '@restro/db'
+import { and, asc, eq, gt, inArray, isNull, like, or, type SQL, sql } from 'drizzle-orm'
+
+import type { ServiceTx } from './definition'
+import type { ReadOnly } from './grants'
+import { endPhonesOf } from './leaving'
+import type { LogEntryInput } from './log'
+import type { OrganizationTx } from './organization/definition'
+import { PHONE_ACCOUNT_EMAIL_DOMAIN } from './phone-account'
+import { holdsMore } from './pin-marks'
+import { roleLogsOf } from './role-use'
+import { type HeldAssignment, rolesHeldBy } from './roles-held'
+
+/** Why a phone ended, as its Log entry says it. */
+export type PhoneEndReason = 'removed' | 'person_left' | 'account_unlinked' | 'giver_holds_less'
+
+/** A person's live phone. */
+export interface OwnPhone {
+  readonly id: string
+  readonly staffMemberId: string
+  readonly passkeyId: string
+  /** The account it signs in to. */
+  readonly userId: string
+  readonly givenBy: string
+  /** The passkey the code for it was made with; null for a sign-in by password. */
+  readonly givenFrom: string | null
+  readonly device: string | null
+}
+
+/** Somebody of Restro's team gave it: `operator:` and their account. */
+const BY_RESTRO = 'operator:'
+
+/** The account of whoever of Restro's team gave it, or null for a person of the organisation. */
+export const restroGiver = (givenBy: string): string | null =>
+  givenBy.startsWith(BY_RESTRO) ? givenBy.slice(BY_RESTRO.length) : null
+
+/** What is kept of a giver on Restro's team. */
+export const asRestroGiver = (userId: string): string => `${BY_RESTRO}${userId}`
+
+/** Who gave it, as a Log entry names them: a person of the organisation, or only "Restro". */
+export const giverInLog = (givenBy: string): string =>
+  restroGiver(givenBy) === null ? givenBy : 'restro'
+
+async function livePhones(
+  tx: ReadOnly,
+  tenantId: string,
+  which?: SQL | undefined,
+): Promise<OwnPhone[]> {
+  return tx
+    .select({
+      id: personPhones.id,
+      staffMemberId: personPhones.staffMemberId,
+      passkeyId: personPhones.passkeyId,
+      userId: authPasskey.userId,
+      givenBy: personPhones.givenBy,
+      givenFrom: personPhones.givenFrom,
+      device: authPasskey.device,
+    })
+    .from(personPhones)
+    .innerJoin(authPasskey, eq(authPasskey.id, personPhones.passkeyId))
+    .where(and(eq(personPhones.tenantId, tenantId), isNull(personPhones.revokedAt), which))
+    .orderBy(asc(personPhones.id))
+}
+
+type Ending = Pick<ServiceTx, 'tx' | 'tenantId' | 'provenance'>
+/** Writes a Log entry about somebody. */
+type LogOf = (staffMemberId: string, entry: LogEntryInput) => Promise<unknown>
+
+/** A Log entry about a code: whose, and who gave it. Never the code. */
+export const codeEntry = (
+  { staffMemberId, givenBy }: { readonly staffMemberId: string; readonly givenBy: string },
+  toState: 'phone_code_issued' | 'phone_code_cancelled' | 'phone_code_locked',
+  more: Readonly<Record<string, boolean>> = {},
+): LogEntryInput => ({
+  kind: 'staff.changed',
+  toState,
+  details: { staffMemberId, givenBy: giverInLog(givenBy), ...more },
+})
+
+/** Takes back every code still waiting for one of these people, or made with one of these passkeys. */
+async function cancelWaitingCodes(
+  { tx, tenantId, provenance }: Ending,
+  staffMemberIds: readonly string[],
+  passkeyIds: readonly string[],
+  log: LogOf,
+): Promise<void> {
+  const cancelled = await tx
+    .update(personPhoneCodes)
+    .set({ endedAt: sql`now()`, endReason: 'cancelled', ...provenance, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(personPhoneCodes.tenantId, tenantId),
+        isNull(personPhoneCodes.endedAt),
+        gt(personPhoneCodes.expiresAt, sql`now()`),
+        or(
+          inArray(personPhoneCodes.staffMemberId, [...staffMemberIds]),
+          inArray(personPhoneCodes.givenFrom, [...passkeyIds]),
+        ),
+      ),
+    )
+    .returning({
+      staffMemberId: personPhoneCodes.staffMemberId,
+      givenBy: personPhoneCodes.givenBy,
+    })
+  for (const code of cancelled) {
+    await log(code.staffMemberId, codeEntry(code, 'phone_code_cancelled'))
+  }
+}
+
+/** These phones, and all that their people added for themselves from them, down the line. */
+async function withThoseAddedFrom(
+  { tx, tenantId }: Ending,
+  phones: readonly OwnPhone[],
+): Promise<OwnPhone[]> {
+  const people = [...new Set(phones.map(({ staffMemberId }) => staffMemberId))]
+  const theirs = await livePhones(tx, tenantId, inArray(personPhones.staffMemberId, people))
+  const all = new Map(phones.map((phone) => [phone.id, phone]))
+  // A Map's walk reaches what is added on the way, so each found phone is asked about too.
+  for (const from of all.values()) {
+    for (const phone of theirs) {
+      const added = phone.givenFrom === from.passkeyId
+      if (added && phone.staffMemberId === from.staffMemberId) all.set(phone.id, phone)
+    }
+  }
+  return [...all.values()]
+}
+
+/** Ends these phones with their passkeys and what was set up from them, and logs each; how many. */
+async function endThem(
+  at: Ending,
+  asked: readonly OwnPhone[],
+  reason: PhoneEndReason,
+  log: LogOf,
+): Promise<number> {
+  if (asked.length === 0) return 0
+  const phones = await withThoseAddedFrom(at, asked)
+  const { tx, provenance } = at
+  const ended = { revokedAt: sql`now()`, updatedAt: sql`now()` }
+  await tx
+    .update(personPhones)
+    .set({ ...ended, ...provenance })
+    .where(
+      inArray(
+        personPhones.id,
+        phones.map(({ id }) => id),
+      ),
+    )
+  await tx
+    .update(authPasskey)
+    .set(ended)
+    .where(
+      inArray(
+        authPasskey.id,
+        phones.map(({ passkeyId }) => passkeyId),
+      ),
+    )
+  // Whoever left or was unlinked loses them all in the same step, counted there (`endAccountHere`).
+  if (reason === 'removed' || reason === 'giver_holds_less') {
+    for (const userId of new Set(phones.map((phone) => phone.userId))) await endPhonesOf(at, userId)
+  }
+  for (const phone of phones) {
+    await log(phone.staffMemberId, {
+      kind: 'staff.changed',
+      toState: 'own_phone_ended',
+      reason,
+      details: {
+        staffMemberId: phone.staffMemberId,
+        phoneId: phone.id,
+        device: phone.device,
+        givenBy: giverInLog(phone.givenBy),
+      },
+    })
+  }
+  await cancelWaitingCodes(
+    at,
+    phones.map(({ staffMemberId }) => staffMemberId),
+    phones.map(({ passkeyId }) => passkeyId),
+    log,
+  )
+  return phones.length
+}
+
+/** Ends one phone, or every phone of a person, with what was set up from it; how many phones. */
+export async function endOwnPhones(
+  stx: ServiceTx,
+  which: { readonly phoneId: string } | { readonly staffMemberId: string },
+  reason: PhoneEndReason,
+): Promise<number> {
+  const phones = await livePhones(
+    stx.tx,
+    stx.tenantId,
+    'phoneId' in which
+      ? eq(personPhones.id, which.phoneId)
+      : eq(personPhones.staffMemberId, which.staffMemberId),
+  )
+  return endThem(stx, phones, reason, (_, entry) => stx.log(entry))
+}
+
+/** Ends everything a person's phones have here: the phones, and a code nobody has used yet. */
+export async function endOwnPhonesAndCodes(
+  stx: ServiceTx,
+  staffMemberId: string,
+  reason: PhoneEndReason,
+): Promise<number> {
+  const ended = await endOwnPhones(stx, { staffMemberId }, reason)
+  await cancelWaitingCodes(stx, [staffMemberId], [], (_, entry) => stx.log(entry))
+  return ended
+}
+
+const worksAt = (held: readonly HeldAssignment[], venueId: string): boolean =>
+  held.some((role) => role.venueId === null || role.venueId === venueId)
+
+/**
+ * Whether a phone goes because of what whoever gave it now holds. **The one place for that rule:**
+ * somebody who has left holds nothing, so every phone they gave goes with them. To keep those, answer
+ * no here for a giver who has left.
+ */
+const outgrew = (
+  tenantId: string,
+  giver: readonly HeldAssignment[],
+  person: readonly HeldAssignment[],
+): boolean => holdsMore(tenantId, giver, person)
+
+/**
+ * After a change of who holds what: ends every phone added with the code of somebody who now holds
+ * less than its person, whichever of the two the change was about (`outgrew`). Both forms of a
+ * command ask it, once their writes are done and while the organisation is still locked.
+ */
+export async function endOutgrownPhones(
+  at: Pick<OrganizationTx, 'tx' | 'tenantId' | 'provenance' | 'venues' | 'log' | 'logAt'>,
+): Promise<number> {
+  const { tx, tenantId } = at
+  const phones = (await livePhones(tx, tenantId)).filter(
+    ({ givenBy }) => restroGiver(givenBy) === null,
+  )
+  if (phones.length === 0) return 0
+  const held = await rolesHeldBy(tx, [
+    ...new Set(phones.flatMap(({ staffMemberId, givenBy }) => [staffMemberId, givenBy])),
+  ])
+  const of = (staffMemberId: string) => held.get(staffMemberId) ?? []
+  const outgrown = phones.filter(({ staffMemberId, givenBy }) =>
+    outgrew(tenantId, of(givenBy), of(staffMemberId)),
+  )
+  return endThem(at, outgrown, 'giver_holds_less', async (staffMemberId, entry) => {
+    await at.log(entry)
+    for (const venue of at.venues) {
+      if (worksAt(of(staffMemberId), venue.id)) await at.logAt(venue, entry)
+    }
+  })
+}
+
+/** The same, from a venue's command. */
+export const endOutgrownPhonesAfter = (stx: ServiceTx): Promise<number> =>
+  endOutgrownPhones({
+    tx: stx.tx,
+    tenantId: stx.tenantId,
+    provenance: stx.provenance,
+    ...roleLogsOf(stx),
+  })
+
+/** Keeps the name of the account made for somebody's phones the person's own. */
+export async function renamePhoneAccount(
+  stx: ServiceTx,
+  userId: string | null,
+  name: string,
+): Promise<void> {
+  if (userId === null) return
+  await stx.tx
+    .update(authUser)
+    .set({ name, updatedAt: sql`now()` })
+    .where(and(eq(authUser.id, userId), like(authUser.email, `%@${PHONE_ACCOUNT_EMAIL_DOMAIN}`)))
+}

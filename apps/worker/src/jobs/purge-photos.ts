@@ -80,6 +80,7 @@ export const TABLES_WITHOUT_PHOTOS: Readonly<Record<string, string>> = {
   music_searches: 'counts of searches per day',
   auth_session: 'sign-in sessions',
   auth_account: 'sign-in methods',
+  auth_passkey: 'sign-in keys of phones',
   auth_verification: 'sign-in codes',
   auth_member: 'which user belongs to which organisation',
   auth_invitation: 'invitations to an organisation',
