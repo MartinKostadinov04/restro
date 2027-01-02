@@ -6,6 +6,7 @@ import { fireEvent, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { TableRowView, TablesView } from '@/server/tables/view'
+import { renderWithIntl } from '@/test-utils'
 
 import { openFolds, renderOpen } from './open-folds'
 import { TablesPanel } from './tables-panel'
@@ -63,6 +64,17 @@ describe('the flag on Tables', () => {
 })
 
 describe('the mark on a table', () => {
+  it.each([
+    ['by hand', false],
+    ['from a POS', true],
+  ])('is beside the heading of its folded list, once, at a venue %s', (_, fromTill) => {
+    renderWithIntl(<TablesPanel view={view({ fromTill, sourceLabel: 'Till', halls: halls() })} />, {
+      tillLabel: 'Till',
+    })
+    expect(screen.queryByTestId('payment-look-line')).toBeNull()
+    expect(screen.getAllByRole('img', { name: 'Card payment needs a look' })).toHaveLength(1)
+  })
+
   it.each([
     ['by hand', false, {}],
     ['from a POS', true, {}],

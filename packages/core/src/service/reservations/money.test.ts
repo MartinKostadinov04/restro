@@ -868,6 +868,47 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
         })
       })
 
+      // The provider's answer after the ending: the card was charged, so nobody may ask again.
+      it('asks for no second payment once the provider says the card was charged', async () => {
+        const chargedLate = (paymentId: string) =>
+          accept(
+            {
+              type: 'payment.step',
+              paymentId,
+              step: 'capture',
+              outcome: 'done',
+              answer: null,
+              idempotencyKey: `restro:${paymentId}:capture`,
+            } as ServiceCommand,
+            {
+              tenantId: world.tenantId,
+              venueId: world.venueId,
+              origin: 'worker',
+              actor: { kind: 'system' },
+              jobId: `late-${randomUUID()}`,
+              now: NOW,
+            },
+          )
+        const first = await ended('not_charged')
+        await chargedLate(first.paymentId)
+        expect(await actorOf(first.id, 'payment.late_answer', 'charged')).toHaveLength(1)
+        const second = await ended('not_charged')
+        const sent = link(second.id) as ServiceCommand & { readonly tokenHash: string }
+        await accept(sent)
+        await chargedLate(second.paymentId)
+        expect({
+          'link, never sent': (await run(link(first.id))).status,
+          'cash, no link sent': (await run(cash(first.id))).status,
+          'pay step of a link sent before': (await guestPay(sent.tokenHash)).status,
+          'cash after a link sent before': (await run(cash(second.id))).status,
+        }).toEqual({
+          'link, never sent': 'refused',
+          'cash, no link sent': 'refused',
+          'pay step of a link sent before': 'refused',
+          'cash after a link sent before': 'refused',
+        })
+      })
+
       it('takes what a person found in the old account by hand, the sheet still naming the ending', async () => {
         const { id } = await ended('outcome_unknown')
         await accept(record(id, { method: 'card' }))

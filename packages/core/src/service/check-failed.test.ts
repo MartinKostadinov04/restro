@@ -348,6 +348,18 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       expect(await caseOf(id)).toBe('charged')
     })
 
+    it('never says the guests can pay again while the venue takes no card payments', async () => {
+      const charged = { cards: [2000, null], alert: { reason: 'paying_paused' } }
+      const [none, one] = [await addStopped(), await addStopped(charged)]
+      expect(await caseOf(none)).toBe('not_charged')
+      expect(await caseOf(one)).toBe('charged')
+      await run('update restro.payment_accounts set paying_paused_at = now() where venue_id = $1', [
+        world.venueId,
+      ])
+      // Each has a case whose words send the guests to the POS.
+      expect([await caseOf(none), await caseOf(one)]).toEqual(['access_removed', 'charged_pos'])
+    })
+
     it('reads the accounts once, however many such alerts there are', async () => {
       await addStopped({ cards: [2000, null] })
       await removes(PAID_AT)
@@ -652,8 +664,34 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       expect(await alertIds(id)).toEqual([])
     })
 
-    // No words are settled for one card of several, so a shared payment keeps what it said.
-    it('a card of a shared payment changes no words, raises nothing and asks nobody more', async () => {
+    it.each(['done', 'refused'] as const)(
+      'a closed bill nobody knew the end of says what the provider answered: %s',
+      async (outcome) => {
+        const id = await addStopped({ state: 'outcome_unknown' })
+        await run('delete from restro.alerts where subject_id = $1', [id])
+        await addAlert('payment_capture_failed', id, {
+          outcome: 'unknown',
+          providerKind: 'sim-pay',
+        })
+        const row = async () => (await alertsOnTonight()).find((one) => one.subjectId === id)
+        const before = await row()
+        expect(before?.kind).toBe('payment_capture_failed')
+        if (outcome === 'done') await chargedLate(id)
+        else
+          await send({
+            type: 'payment.step',
+            paymentId: id,
+            step: 'capture',
+            outcome,
+            answer: 'card_declined',
+            idempotencyKey: `restro:${id}:capture`,
+          })
+        expect(await lateEntries(id)).toBe(1)
+        expect(await row()).not.toEqual(before)
+      },
+    )
+
+    it('a card of a shared payment says so too, and is raised again once answered', async () => {
       const waiter = await staffWith()
       const id = await addStopped({ state: 'not_charged', cards: [null, null], alert: removed })
       const [card] = (
@@ -661,8 +699,11 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       ).rows
       await chargedLate(id, card.id)
       expect(await lateEntries(id)).toBe(1)
-      expect(await caseOf(id)).toBe('access_removed')
-      expect(await markDone(await openId(id), waiter)).toMatchObject({ status: 'accepted' })
+      expect(await caseOf(id)).toBe('late_shared')
+      expect(await markDone(await openId(id), waiter)).toMatchObject({
+        status: 'refused',
+        code: 'permission_denied',
+      })
 
       const done = await addStopped({ state: 'not_charged', cards: [null, null], alert: removed })
       const [other] = (
@@ -671,7 +712,7 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       await markDone(await openId(done), waiter)
       await chargedLate(done, other.id)
       expect(await lateEntries(done)).toBe(1)
-      expect((await alertIds(done)).map((row) => row.open)).toEqual([false])
+      expect((await alertIds(done)).map((row) => row.open)).toEqual([false, true])
     })
 
     describe('and its provider’s reading shows refunds', () => {

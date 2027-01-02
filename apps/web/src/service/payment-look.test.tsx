@@ -94,11 +94,15 @@ describe('the mark and its line', () => {
     expect(lines([{ look: 'unknown', provider: 'Stripe' }], 'bg').said).toEqual([
       'Не е ясно дали картата е таксувана. Проверете в сметката в Stripe, използвана тогава, преди някой да приеме парите отново.',
     ])
-    // With no name for the provider the approved line does not fit: the label stands alone.
-    expect(lines([{ look: 'unknown', provider: null }])).toEqual({
-      marks: ['Card payment needs a look'],
-      said: [],
-    })
+  })
+
+  it('says where to check it when the provider has no name', () => {
+    expect(lines([{ look: 'unknown', provider: null }]).said).toEqual([
+      "It isn't known if the card was charged. Check it in the payment account used then, before anyone takes the money again.",
+    ])
+    expect(lines([{ look: 'unknown', provider: null }], 'bg').said).toEqual([
+      'Не е ясно дали картата е таксувана. Проверете в платежната сметка, използвана тогава, преди някой да приеме парите отново.',
+    ])
   })
 
   it('sends a payment that ended not charged, its items still set aside, to the POS', () => {
@@ -110,25 +114,29 @@ describe('the mark and its line', () => {
     ])
   })
 
-  it('shows the label alone where items are still set aside though a card was charged', () => {
-    expect(lines([{ look: 'locked_charged', provider: 'Stripe' }])).toEqual({
-      marks: ['Card payment needs a look'],
-      said: [],
-    })
+  it('asks for both checks where items are still set aside though a card was charged', () => {
+    expect(lines([{ look: 'locked_charged', provider: 'Stripe' }]).said).toEqual([
+      'A card was charged, and the items are still set aside for this payment. Check at Stripe which cards were charged and in Till what is still to be paid, before anyone takes more money.',
+    ])
+    expect(lines([{ look: 'locked_charged', provider: 'Stripe' }], 'bg', 'Касата').said).toEqual([
+      'Има таксувана карта, а артикулите още са отделени за това плащане. Проверете в Stripe кои карти са таксувани и в Касата какво остава за плащане, преди някой да приеме още пари.',
+    ])
   })
 
-  it('shows the label alone once the provider answered for a payment not known', () => {
-    expect(lines([{ look: 'unknown_answered', provider: 'Stripe' }])).toEqual({
-      marks: ['Card payment needs a look'],
-      said: [],
-    })
+  it('has words once the provider answered for a payment not known', () => {
+    const { marks, said } = lines([{ look: 'unknown_answered', provider: 'Stripe' }])
+    expect(marks).toEqual(['Card payment needs a look'])
+    expect(said).toHaveLength(1)
+    expect(said[0]).toMatch(/^Stripe said later that /)
   })
 
-  it('shows the label alone for an order paid first that may be at the POS', () => {
-    expect(lines([{ look: 'locked_order', provider: 'Stripe' }])).toEqual({
-      marks: ['Card payment needs a look'],
-      said: [],
-    })
+  it('sends an order paid first, its card not charged, to the POS', () => {
+    expect(lines([{ look: 'locked_order', provider: 'Stripe' }]).said).toEqual([
+      'The card was not charged. Check in Till if the order is there. If it is, take the payment there. If not, ask the guest to order again.',
+    ])
+    expect(lines([{ look: 'locked_order', provider: 'Stripe' }], 'bg', 'Касата').said).toEqual([
+      'Картата не е таксувана. Проверете в Касата дали поръчката е там. Ако е там, приемете плащането там. Ако не е, помолете госта да поръча отново.',
+    ])
   })
 
   it('is one mark for several payments, each true line once', () => {

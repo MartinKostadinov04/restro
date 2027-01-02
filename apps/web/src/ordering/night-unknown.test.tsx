@@ -47,8 +47,8 @@ const entry = (fields: Partial<Unknown>): Unknown => ({
   ...fields,
 })
 
-const lineOf = (fields: Partial<Unknown>, locale: 'en' | 'bg' = 'en') => {
-  const payments = {
+const paymentsOf = (fields: Partial<Unknown>) =>
+  ({
     fix: [],
     noReceipt: [],
     notBrought: [],
@@ -56,11 +56,16 @@ const lineOf = (fields: Partial<Unknown>, locale: 'en' | 'bg' = 'en') => {
     cardRefunds: [],
     paying: null,
     unknown: [entry(fields)],
-  } as unknown as PaymentsView
+  }) as unknown as PaymentsView
+
+/** The line of a person who may not answer payments. */
+const lineOf = (fields: Partial<Unknown>, locale: 'en' | 'bg' = 'en') => {
+  const may = shippedRole('manager').permissions.filter((one) => one !== 'payments.answer')
+  const payments = paymentsOf(fields)
   const drawn = renderWithIntl(
     <RunProvider>
       <ul>
-        <NightPayFixRows payments={payments} frame={frame as never} today />
+        <NightPayFixRows payments={payments} frame={{ ...frame, can: canOf(may) } as never} today />
       </ul>
     </RunProvider>,
     { locale },
@@ -73,6 +78,21 @@ const lineOf = (fields: Partial<Unknown>, locale: 'en' | 'bg' = 'en') => {
 }
 
 describe('a payment nobody knows the end of, at the end of the night', () => {
+  it('has the button of a person who may answer payments', () => {
+    renderWithIntl(
+      <RunProvider>
+        <ul>
+          <NightPayFixRows payments={paymentsOf({})} frame={frame as never} today />
+        </ul>
+      </RunProvider>,
+    )
+    expect(
+      within(screen.getByTestId('night-fix-unknown')).getByRole('button', {
+        name: 'Checked at Stripe',
+      }),
+    ).toBeTruthy()
+  })
+
   it('says to check it in the account used then, with its number and no button', () => {
     expect(lineOf({})).toBe(
       'Payment, Table 12: not known if charged · check it in the payment account used then · Payment number 4',

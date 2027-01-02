@@ -675,6 +675,15 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
       expect(await lateInLog(id)).toEqual([])
     })
 
+    // A stop leaves a bill like this where one card was charged (`endPartlyCharged`).
+    it('moves for a bill left not confirmed too', async () => {
+      const id = await addPayment({ state: 'unconfirmed', ended: true, shared: true })
+      await addCard(id, true)
+      const card = await addCard(id, false)
+      await moves(says(id, card, 'capture', 'refused', 'card_declined'))
+      expect(await lateInLog(id)).toEqual([])
+    })
+
     it.each([
       ['capture', 'refused', 'card_declined', 'moves'],
       ['capture', 'unknown', 'gone', 'moves'],
