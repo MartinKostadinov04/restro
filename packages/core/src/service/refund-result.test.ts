@@ -6,6 +6,7 @@ import {
   refundHeld,
   refundMadeInFull,
   refundMadeMinor,
+  refundNotKnown,
   refundUnderWay,
   standingAnswer,
 } from './refund-result'
@@ -41,6 +42,7 @@ describe('what was made of a refunded total (#1398)', () => {
 
 describe('a refund the provider holds (#1398)', () => {
   const at = new Date('2026-10-29T21:00:00Z')
+  const later = new Date('2026-10-29T22:00:00Z')
   const row = (over: Partial<RefundResultRow>): RefundResultRow => ({
     providerRefundRef: 're_1',
     failedAt: null,
@@ -57,6 +59,10 @@ describe('a refund the provider holds (#1398)', () => {
     ['held, with a confirmation beside it', { pendingAt: at, confirmedAt: at }, true],
     ['made', { confirmedAt: at }, false],
     ['held, then failed', { pendingAt: at, failedAt: at }, false],
+    // Nobody knows how it ended (#1412): `recordNotKnown` writes both in one go, or keeps the first.
+    ['held, then not known', { pendingAt: at, unknownAt: later }, false],
+    ['not known from its first record on', { pendingAt: at, unknownAt: at }, false],
+    ['not known, then shown as held again', { pendingAt: later, unknownAt: at }, true],
   ])('%s', (_, over, held) => {
     expect(refundHeld(row(over))).toBe(held)
     expect(refundUnderWay(row(over))).toBe(held)
@@ -65,6 +71,13 @@ describe('a refund the provider holds (#1398)', () => {
   it('leaves no person’s answer standing: the provider says how it ends', () => {
     const answered = { unknownAt: at, answer: 'refunded' }
     expect(standingAnswer(row(answered))).toBe('refunded')
-    expect(standingAnswer(row({ ...answered, pendingAt: at }))).toBeNull()
+    expect(standingAnswer(row({ ...answered, pendingAt: later }))).toBeNull()
+  })
+
+  it('lets a person’s answer stand while nobody knows how it ended (#1412)', () => {
+    const notKnown = { pendingAt: at, unknownAt: later }
+    expect(refundNotKnown(row(notKnown))).toBe(true)
+    expect(standingAnswer(row({ ...notKnown, answer: 'refunded' }))).toBe('refunded')
+    expect(refundNotKnown(row({ ...notKnown, answer: 'refunded' }))).toBe(false)
   })
 })
