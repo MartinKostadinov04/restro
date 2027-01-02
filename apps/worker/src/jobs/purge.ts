@@ -36,10 +36,14 @@
 // can answer nothing, and the question would otherwise hold the venue's purge for ever.
 //
 // Every purge is one transaction on the purge role, scoped to the tenant (row-level security
-// applies to that role as to the app's), and ends with a content-free `purge_log` row. The files
-// go after the transaction committed: a file that outlives a failed purge is harmless (nothing
-// in the database names it any more after the next successful run), a row that outlives a
-// removed file would not be. The job runs are recorded on the app pool like every other job's.
+// applies to that role as to the app's), and ends with a content-free `purge_log` row that also
+// names the files to remove. They go after the transaction committed, so a store that refuses never
+// holds the rows back; a run that stops in between is finished by the next one (#1546:
+// ./purge-files.ts). The job runs are recorded on the app pool like every other job's.
+//
+// What fails in the tick stays and is tried again the next night, and everything else of the night
+// is done all the same (#1546): every venue, menu, instance and step is caught on its own. The job
+// then still ends as failed, and Restro's team is told once, with the ids of what failed.
 //
 // The purge pool is opened for the run and closed after it: a purge is rare, and the worker
 // holds no idle connection as the role that may delete.
@@ -73,7 +77,7 @@ import {
   type VersionRow,
   versionsToPurge,
 } from '@restro/core'
-import { codeFileNames, venueServesTill } from '@restro/core/apply'
+import { venueServesTill } from '@restro/core/apply'
 import {
   ALERT_RULES,
   monthsBefore,
@@ -100,7 +104,6 @@ import {
   placements,
   places,
   publishPointers,
-  purgeLog,
   snapshots,
   songs,
   sourceLinks,
@@ -133,11 +136,17 @@ import type { z } from 'zod'
 
 import { tillVenueLinks } from '../connectors'
 import { summarizeError } from '../errors'
-import { writeOrganizationIndex } from '../publish/organization-index'
 import { type RunReport, trackedRun } from '../sync/run'
 // `withoutSecrets` is the backup job's, and exported for this: the two jobs that belong to no
 // venue tell the same team chat, and neither may put a connection string in a message.
 import { withoutSecrets } from './db-backup'
+import {
+  FilesLeftError,
+  finishFiles,
+  logPurge,
+  type PurgeFilesDeps,
+  removeFiles,
+} from './purge-files'
 import { clearArchivedMakers } from './purge-makers'
 import { purgeUnusedPhotos } from './purge-photos'
 // The refresh job's own read of what still refers to a song: one definition, used by the job that
@@ -642,18 +651,22 @@ export async function purgeOrphanDeviceAccounts(
   })
 }
 
-async function logPurge(
-  tx: PurgeTx,
-  tenantId: string,
-  kind: 'venue' | 'menu' | 'instance' | 'versions' | 'tables' | 'service',
-  subjectId: string,
-  counts: Counts,
+/**
+ * Removes the files named by codes still stored in plain (#70), before their rows go: the purge log
+ * must not hold such a code, and nothing else would know the file afterwards.
+ */
+async function deletePlainCodeFiles(
+  store: PublishStore,
+  codes: readonly { readonly qrToken: string | null }[],
 ): Promise<void> {
-  await tx.insert(purgeLog).values({ tenantId, kind, subjectId, counts })
+  for (const { qrToken } of codes) {
+    if (qrToken !== null) await store.delete(tableTokenPath(qrToken))
+  }
 }
 
 export type PurgeVenueResult =
-  | { readonly status: 'missing' }
+  /** No such venue. `filesRemoved`: files an earlier run had left of it (#1546). */
+  | { readonly status: 'missing'; readonly filesRemoved?: number }
   /** The venue is not in the bin: nothing is erased (a purge needs a deletion first, D83). */
   | { readonly status: 'not_deleted' }
   /** The venue still serves a till venue: the link is released by a deletion; nothing is erased. */
@@ -670,9 +683,12 @@ export type PurgeVenueResult =
       readonly filesRemoved: number
     }
 
-/** Erases one deleted venue (see the header). The files go once the rows are gone. */
+/**
+ * Erases one deleted venue (see the header). The files go once the rows are gone; asked again for a
+ * venue whose files were left, it removes them.
+ */
 export async function purgeVenue(
-  deps: { readonly purgePool: DbPool; readonly pool: DbPool; readonly store: PublishStore },
+  deps: PurgeFilesDeps,
   input: { readonly tenantId: string; readonly venueId: string },
 ): Promise<PurgeVenueResult> {
   const { tenantId, venueId } = input
@@ -697,6 +713,7 @@ export async function purgeVenue(
       await tx.select({ id: snapshots.id }).from(snapshots).where(eq(snapshots.venueId, venueId))
     ).map((row) => row.id)
 
+    await deletePlainCodeFiles(deps.store, codes)
     // Before the service step: a tablet names the role it holds, which may be the venue's own.
     await eraseVenueDevices(tx, tenantId, venueId, counts)
     await deleteVenueService(tx, venueId, counts)
@@ -786,46 +803,34 @@ export async function purgeVenue(
     )
     await tombstone(tx, tenantId, 'public_code', [venue.publicId])
     await tombstone(tx, tenantId, 'table_token', tokens)
-    await logPurge(tx, tenantId, 'venue', venueId, counts)
-    return {
-      status: 'purged',
-      counts,
-      tokens,
-      codeFiles: codes.flatMap(codeFileNames),
-      publicId: venue.publicId,
-      menuIds: menuRows.map((menu) => menu.id),
-      snapshotIds,
-    } as const
+    const files = await logPurge(tx, tenantId, 'venue', venueId, counts, [
+      venueIndexPath(venue.publicId),
+      ...tokens.map(tableTokenPath),
+      ...menuRows.flatMap((menu) => [
+        currentPath(menu.id as NodeId, venueId as VenueId),
+        livePath(menu.id as NodeId, venueId as VenueId),
+      ]),
+      ...snapshotIds.map((id) => snapshotPath(id as SnapshotId)),
+      // The booking file (the venue's name and hours) and the song queue file (the names its guests
+      // chose to show) are the venue's data too (#1101).
+      bookingPath(venueId as VenueId),
+      songQueuePath(venueId as VenueId),
+    ])
+    return { status: 'purged', counts, tokens, publicId: venue.publicId, files } as const
   })
-  if (erased.status !== 'purged') return erased
-
-  const files = [
-    venueIndexPath(erased.publicId),
-    ...erased.codeFiles.map(tableTokenPath),
-    ...erased.menuIds.flatMap((menuId) => [
-      currentPath(menuId as NodeId, venueId as VenueId),
-      livePath(menuId as NodeId, venueId as VenueId),
-    ]),
-    ...erased.snapshotIds.map((id) => snapshotPath(id as SnapshotId)),
-    // The booking file (the venue's name and hours) and the song queue file (the names its guests
-    // chose to show) are the venue's data too (#1101).
-    bookingPath(venueId as VenueId),
-    songQueuePath(venueId as VenueId),
-  ]
-  for (const file of files) await deps.store.delete(file)
-  await writeOrganizationIndex({ pool: deps.pool, store: deps.store }, tenantId)
-  return {
-    status: 'purged',
-    counts: erased.counts,
-    tokens: erased.tokens,
-    publicId: erased.publicId,
-    filesRemoved: files.length,
+  if (erased.status === 'missing') {
+    const { removed, failures } = await finishFiles(deps, tenantId, venueId)
+    if (failures[0] !== undefined) throw failures[0]
+    return removed === 0 ? erased : { ...erased, filesRemoved: removed }
   }
+  if (erased.status !== 'purged') return erased
+  const { files, ...result } = erased
+  return { ...result, filesRemoved: await removeFiles(deps, tenantId, files) }
 }
 
 /** Erases one binned menu of a venue (D91), with its versions and files; refuses a live or unbinned one. */
 export async function purgeMenu(
-  deps: { readonly purgePool: DbPool; readonly store: PublishStore },
+  deps: PurgeFilesDeps,
   input: { readonly tenantId: string; readonly venueId: string; readonly menuId: string },
 ): Promise<{ status: 'missing' | 'not_binned' | 'purged'; counts?: Counts }> {
   const { tenantId, venueId, menuId } = input
@@ -864,17 +869,15 @@ export async function purgeMenu(
     )
     await deleteSnapshots(tx, snapshotIds, counts)
     await deleteMenus(tx, [menu], counts)
-    await logPurge(tx, tenantId, 'menu', menuId, counts)
-    return { status: 'purged', counts, snapshotIds } as const
+    const files = await logPurge(tx, tenantId, 'menu', menuId, counts, [
+      currentPath(menuId as NodeId, venueId as VenueId),
+      livePath(menuId as NodeId, venueId as VenueId),
+      ...snapshotIds.map((id) => snapshotPath(id as SnapshotId)),
+    ])
+    return { status: 'purged', counts, files } as const
   })
   if (erased.status !== 'purged') return erased
-  for (const file of [
-    currentPath(menuId as NodeId, venueId as VenueId),
-    livePath(menuId as NodeId, venueId as VenueId),
-    ...erased.snapshotIds.map((id) => snapshotPath(id as SnapshotId)),
-  ]) {
-    await deps.store.delete(file)
-  }
+  await removeFiles(deps, tenantId, erased.files)
   return { status: 'purged', counts: erased.counts }
 }
 
@@ -1095,7 +1098,7 @@ export async function purgeInstance(
 
 /** Applies the versions rule (D96) to one menu + venue: the rows go, then their files. */
 export async function purgeVersions(
-  deps: { readonly purgePool: DbPool; readonly store: PublishStore },
+  deps: PurgeFilesDeps,
   input: {
     readonly tenantId: string
     readonly venueId: string
@@ -1126,14 +1129,13 @@ export async function purgeVersions(
       currentSnapshotId: pointer?.current ?? null,
       rows: rows as unknown as VersionRow[],
     })
-    if (decision.purge.length === 0) return []
+    if (decision.purge.length === 0) return null
     const counts: Counts = {}
     await deleteSnapshots(tx, decision.purge, counts)
-    await logPurge(tx, tenantId, 'versions', menuId, counts)
-    return decision.purge
+    const paths = decision.purge.map((id) => snapshotPath(id as SnapshotId))
+    return logPurge(tx, tenantId, 'versions', menuId, counts, paths)
   })
-  for (const id of gone) await deps.store.delete(snapshotPath(id as SnapshotId))
-  return { purged: gone.length }
+  return { purged: gone === null ? 0 : await removeFiles(deps, tenantId, gone) }
 }
 
 /**
@@ -1149,7 +1151,7 @@ export async function purgeVersions(
  * with it rather than a day later.
  */
 export async function purgeTables(
-  deps: { readonly purgePool: DbPool; readonly store: PublishStore },
+  deps: PurgeFilesDeps,
   input: { readonly tenantId: string; readonly venueId: string; readonly now: Date },
 ): Promise<{ tables: number; areas: number }> {
   const { tenantId, venueId, now } = input
@@ -1234,7 +1236,7 @@ export async function purgeTables(
     const areaIds = areaRows.map((row) => row.id)
     // Nothing was due: no tombstone and no purge log row, as a run that erases nothing writes
     // nothing.
-    if (tableIds.length === 0 && areaIds.length === 0) return { tables: 0, areas: 0, files: [] }
+    if (tableIds.length === 0 && areaIds.length === 0) return null
     if (areaIds.length > 0) {
       count(
         counts,
@@ -1251,15 +1253,14 @@ export async function purgeTables(
       )
     }
     const hashes = tableRows.flatMap((row) => (row.qrCodeHash === null ? [] : [row.qrCodeHash]))
+    await deletePlainCodeFiles(deps.store, tableRows)
     await tombstone(tx, tenantId, 'table_token', hashes)
-    await logPurge(tx, tenantId, 'tables', venueId, counts)
-    return {
-      tables: tableIds.length,
-      areas: areaIds.length,
-      files: tableRows.flatMap(codeFileNames),
-    }
+    const paths = hashes.map(tableTokenPath)
+    const files = await logPurge(tx, tenantId, 'tables', venueId, counts, paths)
+    return { tables: tableIds.length, areas: areaIds.length, files }
   })
-  for (const name of gone.files) await deps.store.delete(tableTokenPath(name))
+  if (gone === null) return { tables: 0, areas: 0 }
+  await removeFiles(deps, tenantId, gone.files)
   return { tables: gone.tables, areas: gone.areas }
 }
 
@@ -1779,6 +1780,28 @@ function parsePayload<S extends z.ZodType>(schema: S, job: Job<object>, name: st
   return parsed.data
 }
 
+/** One part of the tick that failed: what it was, by our ids, and why. */
+interface FailedStep {
+  readonly what: string
+  readonly error: unknown
+}
+
+/** How many failed parts the message to the team names. */
+const FAILURES_NAMED = 10
+
+/** The tick did what it could and these parts failed (#1546); the job fails so that it is seen. */
+class PurgeNightError extends Error {
+  override name = 'PurgeNightError'
+  constructor(failed: readonly FailedStep[]) {
+    const named = failed.slice(0, FAILURES_NAMED).map(({ what }) => what)
+    const more = failed.length - named.length
+    super(
+      `${failed.length} failed: ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}. ` +
+        `The first: ${summarizeError(failed[0]?.error)}`,
+    )
+  }
+}
+
 export const purgeVenueQueue = defineQueue({
   name: JOB_NAMES.purgeVenue,
   options: {
@@ -1854,7 +1877,9 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
                 payload,
               )
               if (result.status !== 'purged') {
+                const left = result.status === 'missing' ? (result.filesRemoved ?? 0) : 0
                 return {
+                  ...(left === 0 ? {} : { counters: { files_removed: left } }),
                   notes: [`nothing erased: the venue is ${result.status.replace('_', ' ')}`],
                 }
               }
@@ -1868,7 +1893,14 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
           )
         }
       } catch (error) {
-        await tellTheTeam(context.log, 'a venue', error)
+        await tellTheTeam(
+          context.log,
+          'a venue',
+          error,
+          error instanceof FilesLeftError
+            ? 'Its rows are erased; the next run removes what is still stored.'
+            : undefined,
+        )
         throw error
       } finally {
         await purgePool.end()
@@ -1921,111 +1953,166 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
         }
         // One allowance for the whole night, so that no wrong night can empty the storage (#830).
         let photosLeft = PHOTOS_PER_NIGHT
+        const failed: FailedStep[] = []
         for (const { id: tenantId } of organizations) {
-          await trackedRun(
-            { pool: context.pool, log: context.log, now: context.now },
-            { tenantId, kind: 'purge_tick', reason: 'purge' },
-            async (run): Promise<RunReport> => {
-              const due = await dueIn(context.pool, tenantId, now)
-              const counters: Record<string, number> = {
-                venues: 0,
-                menus: 0,
-                instances: 0,
-                versions: 0,
-                tables: 0,
-                areas: 0,
-                events: 0,
-                photos: 0,
-                service: 0,
-                makers: 0,
-                device_accounts: 0,
-              }
-              const scoped = { purgePool, pool: context.pool, store: deps.publishStore }
-              for (const venue of due.binnedVenues) {
-                const result = await purgeVenue(scoped, { tenantId, venueId: venue.id })
-                if (result.status === 'purged') counters.venues = (counters.venues ?? 0) + 1
-              }
-              for (const menu of due.binnedMenus) {
-                const result = await purgeMenu(scoped, {
-                  tenantId,
-                  venueId: menu.venueId,
-                  menuId: menu.id,
-                })
-                if (result.status === 'purged') counters.menus = (counters.menus ?? 0) + 1
-              }
-              // After the venues and menus: what they placed is free by now.
-              for (const instance of due.removedInstances) {
-                const result = await purgeInstance(scoped, {
-                  tenantId,
-                  integrationId: instance.id,
-                })
-                if (result.status === 'purged' && result.instanceErased) {
-                  counters.instances = (counters.instances ?? 0) + 1
+          try {
+            await trackedRun(
+              { pool: context.pool, log: context.log, now: context.now },
+              { tenantId, kind: 'purge_tick', reason: 'purge' },
+              async (run): Promise<RunReport> => {
+                const due = await dueIn(context.pool, tenantId, now)
+                const counters: Record<string, number> = {
+                  venues: 0,
+                  menus: 0,
+                  instances: 0,
+                  versions: 0,
+                  tables: 0,
+                  areas: 0,
+                  events: 0,
+                  photos: 0,
+                  service: 0,
+                  makers: 0,
+                  device_accounts: 0,
                 }
-              }
-              for (const scope of due.scopes) {
-                const result = await purgeVersions(scoped, { tenantId, ...scope, now })
-                counters.versions = (counters.versions ?? 0) + result.purged
-              }
-              for (const venueId of due.venueIds) {
-                const result = await purgeTables(scoped, { tenantId, venueId, now })
-                counters.tables = (counters.tables ?? 0) + result.tables
-                counters.areas = (counters.areas ?? 0) + result.areas
-              }
-              counters.events = (await purgeChangeLog(scoped, { tenantId, now })).events
-              // #830: the photos nothing uses. Its own step: whatever goes wrong here keeps the
-              // photos and is told to the team, and the retention steps below still run.
-              try {
-                const photos = await purgeUnusedPhotos(
-                  {
-                    ...scoped,
-                    publishStore: deps.publishStore,
-                    assetStore: deps.assetStore,
-                    log: context.log,
-                  },
-                  // A venue's photos go in a run after the one that erased the venue.
-                  { tenantId, now, limit: counters.venues === 0 ? photosLeft : 0 },
-                )
-                counters.photos = photos.removed
-                photosLeft -= photos.removed
-                const [first] = photos.failures
-                if (first !== undefined) {
-                  // A store that refuses today gets no more work tonight.
-                  photosLeft = 0
+                const scoped = { purgePool, pool: context.pool, store: deps.publishStore }
+                const failedHere: FailedStep[] = []
+                /** One part of the night: what goes wrong in it is kept, and the rest goes on. */
+                const step = async (what: string, work: () => Promise<void>) => {
+                  try {
+                    await work()
+                  } catch (error) {
+                    context.log.error({ err: error, tenantId, what }, 'purge: a step failed')
+                    failedHere.push({ what, error })
+                  }
+                }
+                // First what an earlier run left (#1546).
+                await step('files left behind', async () => {
+                  const { failures } = await finishFiles(scoped, tenantId)
+                  if (failures[0] !== undefined) throw failures[0]
+                })
+                for (const venue of due.binnedVenues) {
+                  await step(`venue ${venue.id}`, async () => {
+                    const result = await purgeVenue(scoped, { tenantId, venueId: venue.id })
+                    if (result.status === 'purged') counters.venues = (counters.venues ?? 0) + 1
+                  })
+                }
+                for (const menu of due.binnedMenus) {
+                  await step(`menu ${menu.id}`, async () => {
+                    const result = await purgeMenu(scoped, {
+                      tenantId,
+                      venueId: menu.venueId,
+                      menuId: menu.id,
+                    })
+                    if (result.status === 'purged') counters.menus = (counters.menus ?? 0) + 1
+                  })
+                }
+                // After the venues and menus: what they placed is free by now.
+                for (const instance of due.removedInstances) {
+                  await step(`instance ${instance.id}`, async () => {
+                    const result = await purgeInstance(scoped, {
+                      tenantId,
+                      integrationId: instance.id,
+                    })
+                    if (result.status === 'purged' && result.instanceErased) {
+                      counters.instances = (counters.instances ?? 0) + 1
+                    }
+                  })
+                }
+                for (const scope of due.scopes) {
+                  await step(`versions of menu ${scope.menuId}`, async () => {
+                    const result = await purgeVersions(scoped, { tenantId, ...scope, now })
+                    counters.versions = (counters.versions ?? 0) + result.purged
+                  })
+                }
+                for (const venueId of due.venueIds) {
+                  await step(`tables of venue ${venueId}`, async () => {
+                    const result = await purgeTables(scoped, { tenantId, venueId, now })
+                    counters.tables = (counters.tables ?? 0) + result.tables
+                    counters.areas = (counters.areas ?? 0) + result.areas
+                  })
+                }
+                await step(`change log of ${tenantId}`, async () => {
+                  counters.events = (await purgeChangeLog(scoped, { tenantId, now })).events
+                })
+                // #830: the photos nothing uses. Its own step: whatever goes wrong here keeps the
+                // photos and is told to the team, and the retention steps below still run.
+                try {
+                  const photos = await purgeUnusedPhotos(
+                    {
+                      ...scoped,
+                      publishStore: deps.publishStore,
+                      assetStore: deps.assetStore,
+                      log: context.log,
+                    },
+                    // A venue's photos go in a run after the one that erased the venue.
+                    { tenantId, now, limit: counters.venues === 0 ? photosLeft : 0 },
+                  )
+                  counters.photos = photos.removed
+                  photosLeft -= photos.removed
+                  const [first] = photos.failures
+                  if (first !== undefined) {
+                    // A store that refuses today gets no more work tonight.
+                    photosLeft = 0
+                    await tellTheTeam(
+                      context.log,
+                      'the files of unused photos',
+                      first.error,
+                      `The files of ${photos.failures.length} unused photos are still stored; the next night tries them again.`,
+                    )
+                  }
+                } catch (error) {
                   await tellTheTeam(
                     context.log,
-                    'the files of unused photos',
-                    first.error,
-                    `The files of ${photos.failures.length} unused photos are still stored; the next night tries them again.`,
+                    'unused photos',
+                    error,
+                    'The photos not removed by then are kept; the rest of the purge went on.',
                   )
                 }
-              } catch (error) {
-                await tellTheTeam(
-                  context.log,
-                  'unused photos',
-                  error,
-                  'The photos not removed by then are kept; the rest of the purge went on.',
-                )
-              }
-              // D186: the archived makers' names off their bookings first, through the service
-              // write path as the app role, so `purgeService` can then erase those members.
-              counters.makers = await clearArchivedMakers(
-                context.pool,
-                { tenantId, now, jobId: run.id },
-                context.log,
-              )
-              const service = await purgeService(scoped, { tenantId, now })
-              counters.service = Object.values(service.counts).reduce((sum, rows) => sum + rows, 0)
-              // #935: the tablet accounts a refused pairing left behind, a day on.
-              counters.device_accounts = (
-                await purgeOrphanDeviceAccounts(scoped, { tenantId })
-              ).accounts
-              return { counters, notes: ['the daily purge ran'] }
-            },
-          )
+                // D186: the archived makers' names off their bookings first, through the service
+                // write path as the app role, so `purgeService` can then erase those members.
+                await step(`service rows of ${tenantId}`, async () => {
+                  counters.makers = await clearArchivedMakers(
+                    context.pool,
+                    { tenantId, now, jobId: run.id },
+                    context.log,
+                  )
+                  const service = await purgeService(scoped, { tenantId, now })
+                  counters.service = Object.values(service.counts).reduce((a, rows) => a + rows, 0)
+                })
+                // #935: the tablet accounts a refused pairing left behind, a day on.
+                await step(`tablet accounts of ${tenantId}`, async () => {
+                  counters.device_accounts = (
+                    await purgeOrphanDeviceAccounts(scoped, { tenantId })
+                  ).accounts
+                })
+                failed.push(...failedHere)
+                return {
+                  counters,
+                  status: failedHere.length === 0 ? 'completed' : 'failed',
+                  notes: [
+                    'the daily purge ran',
+                    ...failedHere.map(
+                      ({ what, error }) => `${what} failed: ${summarizeError(error)}`,
+                    ),
+                  ],
+                }
+              },
+            )
+          } catch (error) {
+            // Not even its run could be opened or its due rows read; the next one is its own.
+            failed.push({ what: `organisation ${tenantId}`, error })
+          }
         }
+        if (failed.length > 0) throw new PurgeNightError(failed)
       } catch (error) {
-        await tellTheTeam(context.log, 'the daily tick', error)
+        await tellTheTeam(
+          context.log,
+          'the daily tick',
+          error,
+          error instanceof PurgeNightError
+            ? 'The rest of the night was done. What failed is tried again, at the latest the next night.'
+            : undefined,
+        )
         throw error
       } finally {
         await purgePool.end()

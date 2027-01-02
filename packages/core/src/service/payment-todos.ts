@@ -466,7 +466,7 @@ export const FAILED_REFUND_SEEN_KINDS = [
  * of `FAILED_REFUND_SEEN_KINDS` says `seen` (an Undo writes `open`). The Log is the whole record.
  */
 export const failedRefundSeen = sql<boolean>`coalesce((select l.to_state from ${logEntries} l
-  where l.venue_id = ${paymentRefunds.venueId}
+  where l.payment_id = ${paymentRefunds.paymentId} and l.venue_id = ${paymentRefunds.venueId}
     and ${inArray(sql`l.kind`, [...FAILED_REFUND_SEEN_KINDS])}
     and l.details ->> 'refundId' = ${paymentRefunds.id}
   order by l.seq desc limit 1), '') = 'seen'`

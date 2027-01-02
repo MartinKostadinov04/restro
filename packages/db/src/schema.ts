@@ -274,7 +274,11 @@ export const purgeLog = restro.table(
     kind: text('kind').notNull(),
     /** The purged thing's id (`vn_…`, `nd_…`, `in_…`), or the venue whose versions were purged. */
     subjectId: text('subject_id').notNull(),
-    /** Rows deleted per table, e.g. `{"nodes": 120, "snapshots": 4}`. Never content. */
+    /**
+     * Rows deleted per table, e.g. `{"nodes": 120, "snapshots": 4}`, and the paths of the files to
+     * remove, each with 1; a later row with `files_of` = this `seq` says they are gone (#1546).
+     * Never content.
+     */
     counts: jsonb('counts').$type<Record<string, number>>().notNull().default({}),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
   },
