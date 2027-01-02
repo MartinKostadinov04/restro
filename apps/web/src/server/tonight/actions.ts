@@ -952,7 +952,8 @@ const OnPayment = z.strictObject({
  * Marks an alert done: the acknowledgement of a card payment's items that may not be back on the
  * guests' table, of a payment stopped before closing and of the owners' money alerts (#115). The service path refuses a payment
  * question (`alert_needs_answer`), so a hidden button is not the only guard, and whoever doesn't hold
- * the permission the alert itself is for.
+ * the permission the alert itself is for, or `payments.answer` while a stopped payment's alert says
+ * that the card was charged after all (#1529).
  */
 export const doneAlertAction = action(
   {

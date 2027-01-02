@@ -29,8 +29,10 @@ import {
   alertMessage,
   alertPermission,
   applyService,
+  type ChargedCard,
   CLEARED_AT_DAY_CLOSE,
   CONNECTIONS_PAUSED_TOGETHER_KIND,
+  chargedAfterNotCharged,
   clearedLine,
   closedByItself,
   type DeliveryStep,
@@ -430,8 +432,10 @@ async function deliverForVenue(
 interface Words {
   readonly source: string
   readonly tableLabels: ReadonlyMap<string, string>
-  /** The payments stopped before their close that had a card charged (#1516). */
-  readonly withChargedCard: ReadonlySet<string>
+  /** The payments stopped before their close that had a card charged, each with its account now (#1516, #1529). */
+  readonly withChargedCard: ReadonlyMap<string, ChargedCard>
+  /** Those whose provider said later that the card was charged, with its kind (#1529). */
+  readonly chargedLate: ReadonlyMap<string, string>
 }
 
 /** The table labels, the POS's name and the charged cards the texts of this venue's alerts need. */
@@ -494,14 +498,12 @@ async function wordsFor(
       if (instance !== undefined && isIntegrationKind(instance.kind))
         source = connectorLabel(instance.kind)
     }
-    const withChargedCard = await paymentsWithChargedCard(
-      tx,
-      venue.id,
-      loaded.flatMap((alert) =>
-        alert.planned.kind === PAYMENT_CHECK_FAILED_KIND ? [alert.subjectId] : [],
-      ),
+    const stoppedIds = loaded.flatMap((alert) =>
+      alert.planned.kind === PAYMENT_CHECK_FAILED_KIND ? [alert.subjectId] : [],
     )
-    return { source, tableLabels, withChargedCard }
+    const withChargedCard = await paymentsWithChargedCard(tx, venue.id, stoppedIds)
+    const chargedLate = await chargedAfterNotCharged(tx, venue.id, stoppedIds)
+    return { source, tableLabels, withChargedCard, chargedLate }
   })
 }
 
@@ -532,22 +534,24 @@ function messageOf(input: StepInput, alert: LoadedAlert): AlertMessage {
       : alert.subjectId.startsWith('tb_')
         ? alert.subjectId
         : null
+  // The alert of a stopped payment keeps no provider where its first words named none.
+  const lateProvider = words.chargedLate.get(alert.subjectId)
+  const providerKind = lateProvider ?? alert.details.providerKind
   const context: MessageContext = {
     locale: staffLocale(venue),
     venueName: venue.name,
     tableLabel: tableId === null ? null : (words.tableLabels.get(tableId) ?? null),
     // A grouped alert names the POS kind of its group, not the anchor venue's own (#920).
     source: groupSourceOf(alert) ?? words.source,
-    provider: providerDisplayName(
-      typeof alert.details.providerKind === 'string' ? alert.details.providerKind : null,
-    ),
+    provider: providerDisplayName(typeof providerKind === 'string' ? providerKind : null),
     timeZone: venue.timezone,
   }
   const base = alertMessage(
     {
       kind: alert.planned.kind,
       details: alert.details,
-      cardCharged: words.withChargedCard.has(alert.subjectId),
+      cardCharged: words.withChargedCard.get(alert.subjectId),
+      chargedLate: lateProvider !== undefined,
     },
     context,
     input.step.step,
