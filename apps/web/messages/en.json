@@ -3209,6 +3209,8 @@
     "rf_fail_t": "A refund of {amt} didn't go through at {provider}. The storno was already made: check with your accountant.",
     "rf_none_t": "A refund of {amt} didn't go through at {provider}.",
     "rf_card_t": "A refund of {amt} didn't go through at {provider}. Refund it by hand in {provider}'s dashboard.",
+    "rf_two_t": "{amt} went back to the guest once, but two stornos are recorded. Check them in {source} with your accountant.",
+    "rf_owed": "The guest still has to get the money back.",
     "rf_ok": "Got it",
     "rf_toast": "Noted",
     "d_due": "Answer in {provider} by {date}",

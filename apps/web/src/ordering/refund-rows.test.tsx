@@ -123,6 +123,8 @@ const failed: ActionRow = {
     amountMinor: 700,
     wholeCard: false,
     stornoMade: true,
+    twoStornosMinor: null,
+    stillOwed: false,
     booking: null,
     serviceDate: '2026-10-28',
     provider: 'Stripe',
@@ -141,13 +143,14 @@ const recordedByMira = {
 const refundRecorded =
   /^Not refunded · recorded by Mira, 13:05\. The guest still has to get the money back\.$/
 
-function draw(row: ActionRow, view: ActionRowView) {
+function draw(row: ActionRow, view: ActionRowView, locale: 'en' | 'bg' = 'en') {
   renderWithIntl(
     <RunProvider>
       <ul>
         <ActionRowItem row={row} view={view} primary={false} ago="5 min ago" />
       </ul>
     </RunProvider>,
+    { locale },
   )
 }
 
@@ -599,6 +602,45 @@ describe('the refund that did not go through', () => {
     expect(screen.getByText(refundRecorded)).toBeTruthy()
     expect(screen.queryByText(/storno/i)).toBeNull()
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Got it'])
+  })
+
+  // The provider listed it and then said it failed, and nobody recorded an answer (#1412).
+  const owed = failedAs({ stornoMade: false, stillOwed: true })
+  it.each([
+    ['en' as const, notMadeTitle, 'The guest still has to get the money back.'],
+    [
+      'bg' as const,
+      /^Връщане на .* не е минало в Stripe\.$/,
+      'Парите още трябва да се върнат на госта.',
+    ],
+  ])(
+    'says under the payment that the guest still has to get the money back, in %s',
+    (locale, title, line) => {
+      draw(owed, manager, locale)
+      expect(screen.getByText(title)).toBeTruthy()
+      expect(screen.getByText(line)).toBeTruthy()
+    },
+  )
+
+  it('says so only where the row names no other way and nobody recorded an answer (#1412)', () => {
+    draw(failedAs({ stornoMade: false }), manager)
+    draw(failedAs({ stornoMade: false, stillOwed: true, wholeCard: true }), manager)
+    draw(failedAs({ stornoMade: false, stillOwed: true, recorded: recordedByMira }), manager)
+    expect(screen.queryByText('The guest still has to get the money back.')).toBeNull()
+  })
+
+  it.each([
+    [
+      'en' as const,
+      '€10.00 went back to the guest once, but two stornos are recorded. Check them in Mistral with your accountant.',
+    ],
+    [
+      'bg' as const,
+      'Сумата от 10,00 € е върната на госта веднъж, но са записани две сторна. Проверете ги в Mistral със счетоводителя.',
+    ],
+  ])('names what went back once where two stornos are recorded, in %s (#1412)', (locale, title) => {
+    draw(failedAs({ twoStornosMinor: 1_000 }), manager, locale)
+    expect(screen.getByRole('listitem').textContent?.replaceAll('\u00a0', ' ')).toContain(title)
   })
 
   it('puts the title and the record in the PIN sheet on the tablet (#1290)', async () => {

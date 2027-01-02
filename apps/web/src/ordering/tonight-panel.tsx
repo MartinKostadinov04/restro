@@ -43,7 +43,7 @@ import { callKindsText } from '@/service/call-kinds'
 import { useMoney } from '@/service/money'
 import { CLOSE_44, TabHeading } from '@/service/tab-parts'
 import { offered, pinFor } from '@/service/tonight-asks'
-import { ActionRowItem, OutOfStockNotice, refundFailedTitleKey, useAgo } from './action-rows'
+import { ActionRowItem, OutOfStockNotice, refundFailedTitle, useAgo } from './action-rows'
 import { moneyTitleKey } from './money-rows'
 import { NightEndDialog, NightEndedBanner } from './night-end'
 import { OfflineLine } from './offline-line'
@@ -215,10 +215,12 @@ function Content({
                     : row.kind === 'dispute'
                       ? t('d_t')
                       : row.kind === 'refund_failed' && row.refundFailed !== undefined
-                        ? t(refundFailedTitleKey(row.refundFailed), {
-                            amt: money(row.refundFailed.amountMinor, view.currency),
-                            provider: row.refundFailed.provider ?? t('pb_provider_none'),
-                          })
+                        ? refundFailedTitle(
+                            row.refundFailed,
+                            { currency: view.currency, source: view.source },
+                            t,
+                            money,
+                          )
                         : row.kind === 'prepay_receipt' && row.prepayReceipt !== undefined
                           ? prepayReceiptTitle(row.prepayReceipt, view.source)
                           : row.kind === 'night_end'
