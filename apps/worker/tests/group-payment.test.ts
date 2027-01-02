@@ -755,6 +755,31 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     expect(await seen()).toMatchObject({ state: 'released', reason })
   }
 
+  it('a shared payment whose move the POS answers "busy" once: moved and charged once (#1521)', async () => {
+    const id = await shared()
+    await holding(id, 4_000)
+    await holding(id, 'rest')
+    await query('update restro.payments set queue_ends_at = $2 where id = $1', [
+      id,
+      new Date(clock.getTime() + 60_000),
+    ])
+    sim.host.engine.faults.add({ on: 'moveRows', fault: { kind: 'refuse', code: 'busy' } })
+    await drive(id, 1)
+    expect(await stored(id)).toMatchObject({ state: 'queued', captured_minor: null })
+    expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '10000' })
+    expect((await steps(id)).filter((step) => step.startsWith('isolateLines'))).toEqual([
+      'isolateLines:attempting',
+      'isolateLines:refused',
+      'isolateLines:attempting',
+      'isolateLines:done',
+    ])
+    expect(calls('closeBill')).toBe(1)
+    expect((await holdsOf(id)).map((h) => [h.state, h.captured_minor])).toEqual([
+      ['captured', '4000'],
+      ['captured', '6000'],
+    ])
+  })
+
   it('closes €100 once with holds of 40, 30, 15 and the rest: four card payments, one receipt', async () => {
     const id = await shared()
     expect(await stored(id)).toMatchObject({ state: 'awaiting_guest', shared_minor: '10000' })

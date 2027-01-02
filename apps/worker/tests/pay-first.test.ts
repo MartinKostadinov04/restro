@@ -889,6 +889,77 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     })
   })
 
+  describe('the POS answers "busy" before the charge (#1521)', () => {
+    const BUSY = { kind: 'refuse', code: 'busy' } as const
+    const { stop } = captureStops({
+      pool: () => pool,
+      venue: () => ({ tenantId, venueId: demo.venueId }),
+      ownerUrl: () => db.ownerUrl,
+    })
+    const waits = (id: string, ms: number) =>
+      query('update restro.payments set queue_ends_at = $2 where id = $1', [
+        id,
+        new Date(clock.getTime() + ms),
+      ])
+    const entries = async (id: string) =>
+      (await steps(id)).filter((step) => step.startsWith('addLines'))
+    /** The entry answered "busy" once; the order waits, sent nowhere. */
+    async function busyOnce() {
+      const id = await held()
+      await waits(id, 60_000)
+      fault({ on: 'addRows', fault: BUSY })
+      await drive(id, 1)
+      expect(await stored(id)).toMatchObject({ state: 'queued', captured_minor: null })
+      expect(await entries(id)).toEqual(['addLines:attempting', 'addLines:refused'])
+      expect(paymentBills()).toEqual([])
+      return id
+    }
+    async function notSent(id: string, reason: string) {
+      expect(await stored(id)).toMatchObject({
+        state: 'released',
+        reason,
+        captured_minor: null,
+        payment_table_id: null,
+      })
+      expect(calls('addRows')).toBe(1)
+      expect(paymentBills()).toEqual([])
+      expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'released' })])
+      expect(await sentOrderOf(id)).toMatchObject({ state: 'not_sent', pos_bill_ref: null })
+      expect(await alertsOf(id)).toEqual([])
+    }
+
+    it('then yes: the order is entered once, and paid', async () => {
+      const id = await busyOnce()
+      expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+      expect(await entries(id)).toEqual([
+        'addLines:attempting',
+        'addLines:refused',
+        'addLines:attempting',
+        'addLines:done',
+      ])
+      expect(calls('addRows')).toBe(2)
+      expect(paymentBills()).toHaveLength(1)
+      expect(await sentOrderOf(id)).toMatchObject({ state: 'added' })
+      expect(holdOf(id)).toEqual([
+        expect.objectContaining({ status: 'captured', capturedMinor: 2_200 }),
+      ])
+    })
+
+    it('until the wait is used up: not sent, no charge, no further ask', async () => {
+      const id = await busyOnce()
+      await waits(id, -1)
+      await drive(id)
+      await notSent(id, 'busy')
+    })
+
+    it('its capture stopped between two tries: not sent, and let go at once', async () => {
+      const id = await busyOnce()
+      expect(await stop(id)).toMatchObject({ status: 'accepted' })
+      await drive(id)
+      await notSent(id, 'paying_paused')
+    })
+  })
+
   describe('a pay-first order Restro will never charge: its capture stopped (#1290)', () => {
     const { stop, records, pausePaying, liftPaying } = captureStops({
       pool: () => pool,

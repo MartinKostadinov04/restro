@@ -752,6 +752,105 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
     }
   })
 
+  describe('the POS answers "busy" before the charge, over two tables (#1521)', () => {
+    afterEach(() => sim.host.engine.faults.clear())
+    const BUSY = { kind: 'refuse', code: 'busy' } as const
+    /** What is left of the payment's wait, on the clock its runs read. */
+    const waits = (id: string, ms: number) =>
+      query('update restro.payments set queue_ends_at = $2 where id = $1', [
+        id,
+        new Date(clock.getTime() + ms),
+      ])
+    const moves = async (id: string) =>
+      (await steps(id)).filter((step) => step.startsWith('isolateLines'))
+    /** One line of table 3 and one of table 4; the move numbered `from` is answered "busy". */
+    async function busyAt(from: number, times: number) {
+      const id = await held('3', [(await linesOf('3'))[0] as Line, (await linesOf('4'))[0] as Line])
+      await waits(id, 60_000)
+      fault({ on: 'moveRows', from, times, fault: BUSY })
+      return id
+    }
+    /** One run that leaves the payment waiting. */
+    async function waiting(id: string) {
+      await pass(id, 2_000)
+      await preparePayment(env(), target(id), deps())
+      expect(await stored(id)).toMatchObject({ state: 'queued', captured_minor: null })
+    }
+
+    it('on the second of two moves, then yes: the first table’s lines are not moved again', async () => {
+      const id = await busyAt(2, 1)
+      await waiting(id)
+      expect(await moves(id)).toEqual([
+        'isolateLines:attempting',
+        'isolateLines:done',
+        'isolateLines:attempting',
+        'isolateLines:refused',
+      ])
+      expect(await drive(id)).toMatchObject({ state: 'captured' })
+      expect(await moves(id)).toHaveLength(6)
+      expect((await moves(id)).filter((step) => step === 'isolateLines:done')).toHaveLength(2)
+      expect(calls('moveRows')).toBe(3)
+      expect(paymentTablesEmpty()).toBe(true)
+    })
+
+    it('on the second of two moves until the wait is used up: the first goes back, no charge', async () => {
+      const before = everyTableRows()
+      const id = await busyAt(2, Number.POSITIVE_INFINITY)
+      await waiting(id)
+      await waiting(id)
+      expect(calls('moveRows')).toBe(3)
+      sim.host.engine.faults.clear()
+      await waits(id, -1)
+      expect(await drive(id)).toMatchObject({ state: 'released', captured_minor: null })
+      expect(everyTableRows()).toEqual(before)
+      expect(paymentTablesEmpty()).toBe(true)
+      // Table 3's move and its undo: table 4's was not asked for again.
+      expect((await steps(id)).filter((step) => step === 'isolateLines:attempting')).toHaveLength(3)
+      expect(await steps(id)).not.toContain('capture:attempting')
+    })
+
+    it('on the second of two moves, the account then removed: nothing more is asked', async () => {
+      const before = everyTableRows()
+      const access = removedAccess({
+        pool: () => pool,
+        query,
+        engine,
+        providerKind: SIM_PAY_KIND,
+        venue: () => ({ tenantId, venueId: demo.venueId }),
+      })
+      const id = await busyAt(2, 1)
+      await waiting(id)
+      await access.remove(accountRef)
+      try {
+        await drive(id)
+        expect((await steps(id)).filter((one) => one === 'isolateLines:attempting')).toHaveLength(2)
+        expect(await stored(id)).toMatchObject({ state: 'not_charged', captured_minor: null })
+        expect(everyTableRows()).toEqual(before)
+      } finally {
+        accountRef = await access.reconnect()
+      }
+    })
+
+    it('on a move sent again after no answer, then yes: each table’s lines moved once', async () => {
+      const id = await held('3', [(await linesOf('3'))[0] as Line, (await linesOf('4'))[0] as Line])
+      await waits(id, 60_000)
+      fault({ on: 'moveRows', fault: { kind: 'hang' } })
+      fault({ on: 'moveRows', from: 2, fault: BUSY })
+      await waiting(id)
+      expect(await moves(id)).toEqual(['isolateLines:attempting', 'isolateLines:unknown'])
+      await pass(id, 61_000)
+      await waiting(id)
+      expect((await moves(id)).slice(2)).toEqual([
+        'isolateLines:attempting',
+        'isolateLines:refused',
+      ])
+      expect(await drive(id)).toMatchObject({ state: 'captured' })
+      expect((await moves(id)).filter((step) => step === 'isolateLines:done')).toHaveLength(2)
+      expect(calls('moveRows')).toBe(4)
+      expect(paymentTablesEmpty()).toBe(true)
+    })
+  })
+
   describe('a cancel over two tables frees only what it saw back (#1429)', () => {
     const access = removedAccess({
       pool: () => pool,

@@ -6790,4 +6790,362 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       }
     }
   })
+
+  // Before the charge a "busy" answer means "ask again shortly": nothing was written, and the
+  // payment's own wait (`queueEndsAt`) bounds the asking.
+  describe('the POS answers "busy" before the charge (#1521)', () => {
+    const BUSY = { kind: 'refuse', code: 'busy' } as const
+    const MINUTE = 60_000
+    const { stop, pausePaying, liftPaying } = captureStops({
+      pool: () => pool,
+      venue: () => ({ tenantId, venueId: demo.venueId }),
+      ownerUrl: () => db.ownerUrl,
+    })
+    const access = removedAccess({
+      pool: () => pool,
+      query,
+      engine,
+      providerKind: SIM_PAY_KIND,
+      venue: () => ({ tenantId, venueId: demo.venueId }),
+    })
+    afterEach(async () => {
+      engine.clearFaults()
+      await query(
+        `update restro.pauses set lifted_at = now() where venue_id = $1 and lifted_at is null`,
+        [demo.venueId],
+      )
+    })
+    /** What is left of the payment's wait, on the clock its runs read. */
+    const waits = (id: string, ms: number) =>
+      query('update restro.payments set queue_ends_at = $2 where id = $1', [
+        id,
+        new Date(clock.getTime() + ms),
+      ])
+    /** One run of the payment's job. */
+    const run = async (id: string) => {
+      await pass(id, 2_000)
+      await preparePayment(env(), target(id), deps()).catch((error) => {
+        if (!(error instanceof PaymentStepRetry)) throw error
+      })
+    }
+    const moves = async (id: string) =>
+      (await steps(id)).filter((step) => step.startsWith('isolateLines'))
+    const ONE_NO = ['isolateLines:attempting', 'isolateLines:refused:busy']
+    /** A Pay whose move the POS answered "busy" `times` times so far, its wait still running. */
+    async function busyOnce(times = 1) {
+      const id = await held(1)
+      await waits(id, MINUTE)
+      fault({ on: 'moveRows', times, fault: BUSY })
+      sent.length = 0
+      await run(id)
+      expect(await moves(id)).toEqual(ONE_NO)
+      expect(await stored(id)).toMatchObject({ state: 'queued', captured_minor: null })
+      return id
+    }
+    /** Nothing was charged and nothing stays moved: the hold let go, every table free. */
+    async function letGo(id: string, reason: string) {
+      expect(await stored(id)).toMatchObject({
+        state: 'released',
+        reason,
+        captured_minor: null,
+        payment_table_id: null,
+        settled: true,
+      })
+      expect((await steps(id)).filter((step) => step.startsWith('capture:'))).toEqual([])
+      expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
+        expect.objectContaining({ status: 'released' }),
+      ])
+      expect(calls('closeBill')).toBe(0)
+      expect(paymentTablesEmpty()).toBe(true)
+      expect(await heldLocks()).toEqual([])
+    }
+    /** Paid once: one move that landed, one charge, and the items off the guests' table. */
+    async function paidOnce(id: string) {
+      expect((await drive(id)).row).toMatchObject({ state: 'captured', captured_minor: '2200' })
+      expect((await moves(id)).filter((step) => step === 'isolateLines:done')).toHaveLength(1)
+      expect(rowsOn(POS_TABLE)).toEqual(['2001'])
+      expect(paymentTablesEmpty()).toBe(true)
+      expect(await heldLocks()).toEqual([])
+      expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
+        expect.objectContaining({ status: 'captured', capturedMinor: 2_200 }),
+      ])
+      expect(await alertsOf(id)).toEqual([])
+    }
+
+    it('asks again in two seconds, and the items move once', async () => {
+      const id = await busyOnce()
+      expect(sent).toContainEqual(
+        expect.objectContaining({
+          name: JOB_NAMES.paymentPrepare,
+          options: expect.objectContaining({ singletonKey: id, startAfter: 2 }),
+        }),
+      )
+      await paidOnce(id)
+      expect(await moves(id)).toEqual([...ONE_NO, 'isolateLines:attempting', 'isolateLines:done'])
+    })
+
+    it('keeps its payment table between two tries, and nobody else’s turn at the table', async () => {
+      const id = await busyOnce()
+      expect(await heldLocks()).toEqual([id])
+      // The rest of the bill is still theirs to read and to pay.
+      expect((await lines()).map((line) => line.beingPaid)).toEqual([false, true])
+      await paidOnce(id)
+    })
+
+    it('ends as busy once its wait is used up, with no further ask', async () => {
+      const id = await busyOnce(Number.POSITIVE_INFINITY)
+      await run(id)
+      expect(await moves(id)).toEqual([...ONE_NO, ...ONE_NO])
+      await waits(id, -1)
+      await drive(id)
+      await letGo(id, 'busy')
+      expect(calls('moveRows')).toBe(2)
+      expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+      expect(await alertsOf(id)).toEqual([])
+    })
+
+    it('a first "busy" after its wait is over ends it in the same run', async () => {
+      const id = await held(1)
+      await waits(id, -1)
+      fault({ on: 'moveRows', fault: BUSY })
+      await run(id)
+      await letGo(id, 'busy')
+      expect(calls('moveRows')).toBe(1)
+    })
+
+    it('any other no ends it at once', async () => {
+      const id = await held(1)
+      await waits(id, MINUTE)
+      fault({ on: 'moveRows', fault: { kind: 'refuse', code: 'bill_locked' } })
+      await drive(id)
+      await letGo(id, 'isolate_refused')
+      expect(calls('moveRows')).toBe(1)
+    })
+
+    it('its capture stopped between two tries: let go at once', async () => {
+      const id = await busyOnce()
+      expect(await stop(id)).toMatchObject({ status: 'accepted', details: { changed: true } })
+      await run(id)
+      await drive(id)
+      await letGo(id, 'paying_paused')
+      expect(calls('moveRows')).toBe(1)
+    })
+
+    it('paying paused for the venue between two tries: let go at once', async () => {
+      const id = await busyOnce()
+      await pausePaying()
+      try {
+        await drive(id)
+        await letGo(id, 'paying_paused')
+        expect(calls('moveRows')).toBe(1)
+      } finally {
+        await liftPaying()
+      }
+    })
+
+    it('the venue’s provider account removed between two tries: nothing more is asked', async () => {
+      const id = await busyOnce()
+      await access.remove(accountRef)
+      try {
+        await drive(id, 6)
+        expect(calls('moveRows')).toBe(1)
+        expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+        expect(await stored(id)).toMatchObject({ state: 'not_charged', captured_minor: null })
+        expect(
+          await query(
+            'select lines_back_at is not null as back from restro.payments where id = $1',
+            [id],
+          ),
+        ).toEqual([{ back: true }])
+        // Nothing of it was on the way to its payment table, so the Log says no such thing.
+        expect(await notEnded(id)).toEqual([])
+      } finally {
+        await access.noticeOfRemoval(accountRef)
+        accountRef = await access.reconnect()
+      }
+    })
+
+    /** An ordering pause as a send left without an answer starts it. */
+    const pause = (scope: 'table' | 'connection') =>
+      query(
+        `insert into restro.pauses
+           (id, tenant_id, venue_id, service_date, scope, target_id, cause, restro_started, details,
+            source, actor, job_id)
+         values ($1, $2, $3, current_date, $4, $5, 'order_unconfirmed', true, $6::jsonb, 'restro',
+                 'system', 'test-seed')`,
+        [
+          newId('pa'),
+          tenantId,
+          demo.venueId,
+          scope,
+          scope === 'table' ? tableId : demo.integrationId,
+          JSON.stringify(scope === 'table' ? {} : { venueIds: [demo.venueId] }),
+        ],
+      )
+
+    it.each(['table', 'connection'] as const)(
+      'ordering paused between two tries (the %s): no ask until it is lifted',
+      async (scope) => {
+        const id = await busyOnce()
+        await pause(scope)
+        await run(id)
+        await run(id)
+        expect(calls('moveRows')).toBe(1)
+        expect(await stored(id)).toMatchObject({ state: 'queued' })
+        await query(
+          'update restro.pauses set lifted_at = now() where venue_id = $1 and lifted_at is null',
+          [demo.venueId],
+        )
+        await paidOnce(id)
+      },
+    )
+
+    it.each(['table', 'connection'] as const)(
+      'still paused when its wait is used up (the %s): let go, with no ask',
+      async (scope) => {
+        const id = await busyOnce()
+        await pause(scope)
+        await waits(id, -1)
+        await drive(id)
+        expect(await stored(id)).toMatchObject({ state: 'released', settled: true })
+        // A paused connection reads nothing: the payment table is looked at once it is lifted.
+        await query(
+          'update restro.pauses set lifted_at = now() where venue_id = $1 and lifted_at is null',
+          [demo.venueId],
+        )
+        await drive(id)
+        await letGo(id, 'busy')
+        expect(calls('moveRows')).toBe(1)
+      },
+    )
+
+    it('the item taken off the bill between two tries: the bill changed, nothing moves', async () => {
+      const id = await busyOnce()
+      const till = sim.host.engine
+      for (const bill of till.state.bills.filter(
+        (one) => one.table === POS_TABLE && one.state === 'open',
+      )) {
+        const row = bill.rows.find((one) => one.article === '2002')
+        if (row !== undefined) till.waiter.moveLines(bill.id, [{ row: row.id }], '30002')
+      }
+      await drive(id)
+      await letGo(id, 'bill_changed')
+      expect(calls('moveRows')).toBe(1)
+    })
+
+    it('a guest who cancels between two tries is answered as before the first one', async () => {
+      const cancel = async (id: string) =>
+        guestAct(pool, {
+          code,
+          command: { type: 'pay.cancel', actionId: randomUUID() },
+          ageMs: 10,
+          view: 'bill',
+          phone: randomUUID(),
+          limiter: LOOSE,
+          check: { humanToken: 'XXXX.DUMMY.TOKEN.XXXX' },
+          humanCheck: async () => 'passed',
+          handle: handles.get(id) ?? '',
+        })
+      const id = await held(1)
+      const first = await cancel(id)
+      expect(first).toMatchObject({ result: { status: 'rejected', code: 'too_late' } })
+      await waits(id, MINUTE)
+      fault({ on: 'moveRows', fault: BUSY })
+      await run(id)
+      expect(await cancel(id)).toMatchObject({ result: { status: 'rejected', code: 'too_late' } })
+      await paidOnce(id)
+    })
+
+    it('a hold gone at the provider between two tries: nothing charged, the items back', async () => {
+      const id = await busyOnce()
+      engine.release({
+        accountRef: providerRef(accountRef),
+        paymentRef: providerRef((await stored(id))?.provider_payment_ref ?? ''),
+        idempotencyKey: `${id}:outside`,
+      })
+      await drive(id)
+      await letGo(id, 'check_failed')
+      expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+    })
+
+    it('a worker that dies after the "busy" answer: the next one asks again, and it is paid', async () => {
+      const id = await held(1)
+      fault({ on: 'moveRows', fault: BUSY })
+      await killAfter(id, 'isolateLines', 'refused')
+      expect(await stored(id)).toMatchObject({ state: 'queued' })
+      await recoverAfterDowntime(id)
+      await waits(id, MINUTE)
+      await paidOnce(id)
+      expect(calls('moveRows')).toBe(2)
+    })
+
+    it('a worker back only after the wait: let go, with no further ask', async () => {
+      const id = await held(1)
+      fault({ on: 'moveRows', fault: BUSY })
+      await killAfter(id, 'isolateLines', 'refused')
+      await recoverAfterDowntime(id)
+      await waits(id, -1)
+      await drive(id)
+      await letGo(id, 'busy')
+      expect(calls('moveRows')).toBe(1)
+    })
+
+    describe('after a move with no answer', () => {
+      /** The first move got no answer and never landed; the one sent after its window is "busy". */
+      async function unansweredThenBusy() {
+        const id = await held(1)
+        await waits(id, MINUTE)
+        fault({ on: 'moveRows', fault: { kind: 'hang' } })
+        fault({ on: 'moveRows', from: 2, fault: BUSY })
+        await run(id)
+        expect(await moves(id)).toEqual(['isolateLines:attempting', 'isolateLines:unknown:late'])
+        // Inside its read-back window nothing is sent.
+        await run(id)
+        expect(calls('moveRows')).toBe(1)
+        await pass(id, 61_000)
+        await run(id)
+        expect((await moves(id)).slice(-2)).toEqual(ONE_NO)
+        expect(await stored(id)).toMatchObject({ state: 'queued' })
+        return id
+      }
+
+      it('the items still on the guests’ table: asked again, and moved once', async () => {
+        const id = await unansweredThenBusy()
+        await paidOnce(id)
+        expect(calls('moveRows')).toBe(3)
+      })
+
+      it('the wait used up, the items seen on the guests’ table: free', async () => {
+        const id = await unansweredThenBusy()
+        await waits(id, -1)
+        await drive(id)
+        await letGo(id, 'busy')
+        expect(calls('moveRows')).toBe(2)
+      })
+
+      it('the wait used up, the items not seen there: never counted as not moved', async () => {
+        const id = await unansweredThenBusy()
+        const till = sim.host.engine
+        for (const bill of till.state.bills.filter(
+          (one) => one.table === POS_TABLE && one.state === 'open',
+        )) {
+          const row = bill.rows.find((one) => one.article === '2002')
+          if (row !== undefined) till.waiter.moveLines(bill.id, [{ row: row.id }], '30002')
+        }
+        await waits(id, -1)
+        const { row } = await drive(id)
+        expect(row).toMatchObject({ state: 'stranded', captured_minor: null })
+        expect(calls('moveRows')).toBe(2)
+      })
+
+      it('its capture stopped: what may have moved is looked for before the hold is let go', async () => {
+        const id = await unansweredThenBusy()
+        await stop(id)
+        await drive(id)
+        expect(calls('moveRows')).toBe(2)
+        expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+        expect(await stored(id)).toMatchObject({ state: 'released', captured_minor: null })
+      })
+    })
+  })
 })
