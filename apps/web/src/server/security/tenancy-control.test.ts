@@ -21,6 +21,7 @@ import {
   seedOrg,
   useAttackEnvironment,
 } from './tests/attack-world'
+import { WRITES_NOTHING } from './tests/writes-nothing'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
 vi.mock('next/cache', async () => (await import('./attack-session')).cacheModule)
@@ -48,12 +49,32 @@ const INVALID_ON_OWN_IDS = new Set<string>([
  */
 const MAY_LOG = /the worker answered 500$|^composer_change_rejected rejected: invalid_parent$/
 
+const TABLES = [
+  ['all', ATTACKS],
+  ['mixed', MIXED],
+] as const
+
+const labelOf = (table: string, entry: { readonly action: string; readonly how?: string }) =>
+  `${table}: ${entry.action}${entry.how === undefined ? '' : ` (${entry.how})`}`
+
+/** What each call of the list answers when it writes nothing. */
+const ANSWERS = new Map(
+  Object.entries(WRITES_NOTHING).flatMap(([answer, labels]) =>
+    labels.map((label) => [label, answer] as const),
+  ),
+)
+
+/** An answer, in the words of the list. */
+function inShort(answer: unknown): string {
+  const { ok, error, refusal } = (answer ?? {}) as Record<string, unknown>
+  return ok === false ? String(error ?? refusal ?? 'refused') : 'answered'
+}
+
 describe.skipIf(!hasDatabase)("the attack calls, on the caller's own ids", () => {
   let owner: pg.Pool
   let app: DbPool
   const orgs: SeededOrg[] = []
   let org: SeededOrg
-  let writes = 0
 
   beforeAll(async () => {
     useAttackEnvironment()
@@ -70,12 +91,9 @@ describe.skipIf(!hasDatabase)("the attack calls, on the caller's own ids", () =>
     await owner?.end()
   }, 120_000)
 
-  for (const [table, entries] of [
-    ['all', ATTACKS],
-    ['mixed', MIXED],
-  ] as const) {
+  for (const [table, entries] of TABLES) {
     for (const entry of entries) {
-      const label = `${table}: ${entry.action}${entry.how === undefined ? '' : ` (${entry.how})`}`
+      const label = labelOf(table, entry)
       it(label, async () => {
         asked.person = {
           userId: org.ownerId,
@@ -100,7 +118,6 @@ describe.skipIf(!hasDatabase)("the attack calls, on the caller's own ids", () =>
           )
         }
         if (moved.length > 0) {
-          writes += 1
           org = await seedOrg(app, owner, 'CONTROL')
           orgs.push(org)
         }
@@ -114,13 +131,13 @@ describe.skipIf(!hasDatabase)("the attack calls, on the caller's own ids", () =>
         const broke = thrown ?? (error === 'failed' ? error : undefined)
         expect(broke, 'it broke, so it writes nothing for anybody').toBeUndefined()
         expect(seen.errors.filter((logged) => !MAY_LOG.test(logged))).toEqual([])
+        expect(moved.length > 0 ? 'wrote' : inShort(answer)).toBe(ANSWERS.get(label) ?? 'wrote')
       }, 30_000)
     }
   }
 
-  // 230 of the calls wrote when this was set. Many that stop at once means the seed or the
-  // environment lacks something they need.
-  it('saw them write, so an attack that changes nothing was refused', () => {
-    expect(writes).toBeGreaterThan(215)
+  it('has every call of the list that writes nothing in the attack table', () => {
+    const calls = new Set(TABLES.flatMap(([table, all]) => all.map((at) => labelOf(table, at))))
+    expect([...ANSWERS.keys()].filter((label) => !calls.has(label))).toEqual([])
   })
 })
