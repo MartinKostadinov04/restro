@@ -670,7 +670,7 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     }
     const unconfirmed = async (id: string) =>
       (
-        await sql<Record<string, unknown>>(
+        await sql<{ id: string; done_at: string | null }>(
           `select id, done_at, done_by, via, next_repeat_at, raised_at, details
              from restro.alerts where subject_id = $1 and kind = 'payment_unconfirmed'`,
           [id],
