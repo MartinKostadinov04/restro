@@ -290,7 +290,7 @@ one old permission | settings.roles | ok, but VenueSettingsScreen.context.viewer
 one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
-every module off | owner | ok, but VenueSettingsScreen.context.venue.settings.modules.{ordering, reservations, song_requests}, VenueSettingsScreen.context.viewer.modules.{ordering, reservations, song_requests}, VenueSettingsScreen.settings.rights.alerts, VenueSettingsScreen.settings.rights.modules.{ordering, reservations, song_requests} false; no VenueSettingsScreen.settings.shown.account.{legal, minimum, pay_first}, VenueSettingsScreen.settings.shown.venue.{alerts, telegram}
+every module off | owner | ok, but VenueSettingsScreen.context.venue.settings.modules.{ordering, reservations, song_requests}, VenueSettingsScreen.context.viewer.modules.{ordering, reservations, song_requests}, VenueSettingsScreen.settings.rights.alerts, VenueSettingsScreen.settings.rights.modules.{ordering, reservations, song_requests} false; no VenueSettingsScreen.settings.shown.account.{legal, minimum, pay_first}, VenueSettingsScreen.settings.shown.booking_settings.see, VenueSettingsScreen.settings.shown.venue.{alerts, telegram}
 every module off | DJ, staff, marked | sent to /venues/…/songs/off
 ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 

@@ -32,6 +32,7 @@ import {
   type SettingsVenueScreen,
   settingsModuleOfScreen,
   settingsSectionAt,
+  settingsSectionsOf,
   unreadableSections,
   type VenueQuery,
 } from './workspace-tab-defs'
@@ -113,9 +114,12 @@ export async function openSettingsScreen(
     hoursOpened: hoursConfigured(readOrderingSettings(venue.settings).serviceHours),
     unreadable: unreadableSections((key) => shown.has(key), hasTill),
   }
-  // The address of a section they may not read is a 404, not a move to another one.
-  const asked = typeof query.section === 'string' ? query.section : undefined
-  if ((rights.unreadable as ReadonlySet<string> | undefined)?.has(asked ?? '') === true) notFound()
+  // The address of a section they may not read is a 404, not a move to another one. One the
+  // venue doesn't offer anyway, its module off, moves as any other does.
+  const unread = settingsSectionsOf(hasTill, { ...rights, unreadable: new Set() }).filter((one) =>
+    rights.unreadable?.has(one),
+  )
+  if (unread.some((one) => one === query.section)) notFound()
   // One address per screen (C9): an unoffered section lands on its module's first, an unknown one
   // on this screen's first, with the address saying so (lane 5 S26).
   keepScreenAddress(context, screen, query, { hasTill, rights })

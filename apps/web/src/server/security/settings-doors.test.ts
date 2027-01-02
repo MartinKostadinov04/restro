@@ -317,6 +317,20 @@ describe.skipIf(!hasDatabase)('a venue’s Settings, for one "see" permission at
     60_000,
   )
 
+  // A module that is off is not a permission somebody lacks.
+  it('moves an address of a section whose module is off, as it always did', async () => {
+    const modules = (on: boolean) =>
+      owner.query(
+        `update restro.venues set settings = jsonb_set(settings, '{modules,reservations}', $2)
+          where id = $1`,
+        [org.venues[0].id, JSON.stringify(on)],
+      )
+    await modules(false)
+    await signedInWith(['venue.see', 'booking_settings.see'])
+    expect(await open(VenueSettingsPage, { section: 'reservations' })).toMatch(/^\/venues\//)
+    await modules(true)
+  })
+
   // Last: it links a till to the venue.
   it('opens the menu source, and nothing else of General, to venue_pos.see', async () => {
     const { rows } = await owner.query<{ id: string }>(
