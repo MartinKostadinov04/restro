@@ -293,7 +293,7 @@ describe.skipIf(!hasPurge)(
       ).not.toEqual([])
 
       const [logged] = await query<{ counts: Record<string, number> }>(
-        `select counts from restro.purge_log where kind = 'venue' and subject_id = $1`,
+        `select counts from restro.purge_log where kind = 'venue' and subject_id = $1 order by seq`,
         [venueId],
       )
       expect(logged?.counts).toMatchObject({
