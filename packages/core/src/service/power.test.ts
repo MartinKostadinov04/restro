@@ -96,7 +96,7 @@ const madeFor = (world: TeamWorld, type: Type) =>
 
 /** Named here because they only look like it, each with why the comparison isn't theirs. */
 const NOT_ON_A_PERSON: readonly Type[] = [
-  // The worker's, for a link the web app made after asking `refusalToLinkTelegram`.
+  // The worker's, which has no person to compare: it compares whoever made the link (`mayStillLink`).
   'telegram.link',
 ]
 

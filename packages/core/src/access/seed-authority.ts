@@ -20,16 +20,26 @@ export function seedAuthority<P extends JobPurpose>(tenantId: string, purpose: P
 export function seedAuthority<P extends Purpose>(
   tenantId: string,
   purpose: P,
-  venues: { readonly venueId: string; readonly fromVenueId?: string },
+  venues: {
+    readonly venueId: string
+    readonly fromVenueId?: string
+    /** Who a decision under it is recorded as; `system` when left out. */
+    readonly author?: string
+  },
 ): Authority<P>
 export function seedAuthority(
   tenantId: string,
   purpose: Purpose = 'edit',
-  venues: { readonly venueId: string | null; readonly fromVenueId?: string } = { venueId: null },
+  venues: {
+    readonly venueId: string | null
+    readonly fromVenueId?: string
+    readonly author?: string
+  } = { venueId: null },
 ): Authority {
   return makeAuthority({
     purpose,
     tenantId,
+    author: 'system',
     ...venues,
     signs: () => true,
     asks: { reason: 'seed' },

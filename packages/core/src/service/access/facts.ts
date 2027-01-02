@@ -26,7 +26,9 @@ import type { WriteTx } from '@restro/db/write'
 import { and, eq, isNull, or, type SQL, sql } from 'drizzle-orm'
 
 import type { HeldRole } from '../../access/closed'
+import { countedKeys } from '../../access/closure'
 import type { ServiceActor } from '../context'
+import { PIN_STILL_THEIRS } from '../shared-device'
 
 export type { HeldRole } from '../../access/closed'
 
@@ -92,7 +94,8 @@ interface RoleRow {
   readonly keys: readonly string[]
 }
 
-export function heldRole({ kind, venueId, keys }: RoleRow): HeldRole[] {
+export function heldRole({ kind, venueId, keys: stored }: RoleRow): HeldRole[] {
+  const keys = countedKeys(stored)
   switch (kind) {
     case 'owner':
       return venueId === null ? [{ kind, venueId }] : []
@@ -185,7 +188,7 @@ function tabletFacts(row: TabletRow | null): TabletFacts | null {
     personId === null || personName === null || personAt === null
       ? null
       : { staffMemberId: personId, name: personName, at: new Date(personAt) }
-  return { id, venueId, name, keys: row.keys ?? [], person }
+  return { id, venueId, name, keys: countedKeys(row.keys ?? []), person }
 }
 
 /**
@@ -237,7 +240,7 @@ export async function readFacts(
           and ${roles.id} = ${sharedDevices.roleId} and ${roles.archivedAt} is null
         left join ${staffMembers} on ${staffMembers.tenantId} = ${sharedDevices.tenantId}
           and ${staffMembers.id} = ${sharedDevices.personStaffMemberId}
-          and ${staffMembers.archivedAt} is null
+          and ${staffMembers.archivedAt} is null and ${PIN_STILL_THEIRS}
         where ${ownSession} and ${sharedDevices.revokedAt} is null
         limit 1)`),
       wasTablet: asked<boolean>(sql`exists (select 1 from ${sharedDevices} where ${ownSession})`),

@@ -66,6 +66,8 @@ export async function identifyStaffByPin(
           isNull(sharedDevices.revokedAt),
         ),
       )
+      // Before the person's row, as every command locks the two.
+      .for('update')
     if (device === undefined) return { ok: false, code: 'not_shared_device' }
     const allowed = input.guard.check(device.id, now)
     if (!allowed.ok) {
@@ -82,6 +84,8 @@ export async function identifyStaffByPin(
             isNull(staffMembers.archivedAt),
           ),
         )
+        // A PIN that is being replaced is read once its new one is there.
+        .for('share')
       if (member !== undefined) {
         // D141 12.11: the PIN starts this person's own short session on the device, so the next
         // write of theirs is taken from the device and asks nothing.

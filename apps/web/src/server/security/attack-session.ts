@@ -95,6 +95,13 @@ export const jobsModule = {
     seen.jobs.push({ name, data })
     return 'job-attack'
   },
+  /** The steps a booking's or a song's command owes: without it every such write would fail, refused or not. */
+  enqueuePaymentStepsIn: async (
+    _db: unknown,
+    owed: { readonly paymentSteps: readonly unknown[] },
+  ) => {
+    for (const step of owed.paymentSteps) seen.jobs.push({ name: 'payment-prepare', data: step })
+  },
   JOB_NAMES: {},
 }
 

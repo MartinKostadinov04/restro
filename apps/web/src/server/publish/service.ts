@@ -17,7 +17,6 @@
 // otherwise the next sync would publish the document again and undo it. `rollbackTo` saves the two
 // together or not at all. A manual publish clears the pause (the worker does that).
 import {
-  type Actor,
   type AfterSyncMode,
   idSchema,
   JOB_NAMES,
@@ -58,8 +57,6 @@ export interface PublishScope {
   readonly pool: DbPool
   readonly tenantId: string
   readonly venueId: VenueId
-  /** The person (`personRecord`): recorded as the actor of the publish. */
-  readonly actor: Actor
   /** Records in the Log what a change stores no actor for, for Restro's team only (`personRecord`). */
   readonly trace?: ChangeTrace | undefined
   readonly canPublish: boolean
@@ -157,14 +154,14 @@ async function queuePublish(
       scope.pool,
       scope.authority,
       { ...about, venueId: scope.venueId },
-      async (queue) => {
+      async (queue, actor) => {
         // null: a manual publish of this menu is already waiting; it publishes the same document.
         await services.enqueueIn(queue, JOB_NAMES.publishMenu, {
           ...about,
           tenantId: scope.tenantId as TenantId,
           venueId: scope.venueId,
           reason: 'manual',
-          actor: scope.actor,
+          actor,
         })
       },
     )
@@ -238,7 +235,6 @@ export async function rejectHeldPublish(
           menuId,
           venueId: scope.venueId,
           snapshotId: row.id as SnapshotId,
-          actor: scope.actor,
         })
       } catch (error) {
         // Someone decided this one meanwhile; the others still need turning down.
@@ -276,7 +272,6 @@ export async function rollback(
       menuId,
       venueId: scope.venueId,
       snapshotId: snapshot.data,
-      actor: scope.actor,
     })
   } catch (error) {
     if (refusedPermission(error)) return fail('not_allowed')

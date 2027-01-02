@@ -9,13 +9,14 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
 import { withTenant } from '@restro/db'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { hasDatabase } from '../../apply/test-database'
 import type { Id } from '../../ids'
 import { PinGuard } from '../../pin-guard'
 import { addDaysToDay, serviceDate } from '../../service-day'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { loadFacts } from '../access/facts'
 import { applyService } from '../apply-service'
 import type { ServiceActor, ServiceContext } from '../context'
 import { identifyStaffByPin } from '../identify'
@@ -436,11 +437,81 @@ describe.skipIf(!hasDatabase)('reservations: the permissions and the shared devi
       staffMemberId: barmanStaffId,
     })
     expect(await personOn()).toMatchObject({ staffMemberId: barmanStaffId })
+    // A write of somebody who is not on it any more leaves it with whoever is.
+    await accept(
+      { type: 'reservation.edit', reservationId: party, partySize: 5 },
+      person(hostessStaffId),
+    )
+    expect(await personOn()).toMatchObject({ staffMemberId: barmanStaffId })
     // Someone who has left has no session, even inside the window.
     await accept({
       type: 'staff.archive',
       staffMemberId: barmanStaffId as Id<'sm'>,
     })
     expect(await personOn()).toBeNull()
+  })
+
+  it('keeps nobody on any device whose PIN has changed since', async () => {
+    const other = `sess-${randomUUID()}`
+    await world.addSharedDevice(other)
+    const guard = new PinGuard()
+    const identify = (sessionId: string, pin: string) =>
+      identifyStaffByPin(world.app, {
+        ...{ tenantId: world.tenantId, venueId: world.venueId, userId: tabletId, sessionId, pin },
+        ...{ pepper: PEPPER, guard, jobId: `req-${randomUUID()}` },
+      })
+    /** Who each device has on it, as a write reads it and as a page does. */
+    const on = async (sessionId: string) => {
+      const where = { venueId: world.venueId, sessionId, now: new Date() }
+      const writes = await withTenant(world.app, world.tenantId, (tx) => devicePersonOf(tx, where))
+      const { tablet } = await loadFacts(world.app, world.tenantId, { userId: tabletId, sessionId })
+      return [writes?.staffMemberId ?? null, tablet?.person?.staffMemberId ?? null]
+    }
+    for (const device of [tabletSession, other]) {
+      expect(await identify(device, hostessPin)).toMatchObject({ ok: true })
+      expect(await on(device)).toEqual([hostessStaffId, hostessStaffId])
+    }
+    const party = await book(22)
+    hostessPin = await givePin(hostessStaffId)
+    for (const device of [tabletSession, other]) expect(await on(device)).toEqual([null, null])
+    // A write that was under way when it changed doesn't bring them back.
+    await accept(
+      { type: 'reservation.edit', reservationId: party, partySize: 6 },
+      person(hostessStaffId),
+    )
+    expect(await on(tabletSession)).toEqual([null, null])
+    // The new PIN does.
+    expect(await identify(other, hostessPin)).toMatchObject({ ok: true })
+    expect(await on(other)).toEqual([hostessStaffId, hostessStaffId])
+    expect(await on(tabletSession)).toEqual([null, null])
+
+    // Nor does the old one, typed while the new one is being written.
+    const holder = await world.owner.connect()
+    try {
+      await holder.query('begin')
+      await holder.query('select 1 from restro.staff_members where id = $1 for share', [
+        hostessStaffId,
+      ])
+      const old = hostessPin
+      const replaced = givePin(hostessStaffId)
+      await vi.waitFor(
+        async () => {
+          const { rowCount } = await world.owner.query(
+            `select 1 from pg_stat_activity
+              where datname = current_database() and wait_event_type = 'Lock'`,
+          )
+          expect(rowCount).toBeGreaterThan(0)
+        },
+        { timeout: 2_500, interval: 20 },
+      )
+      const typed = identify(tabletSession, old)
+      await Promise.race([typed, new Promise((resolve) => setTimeout(resolve, 300))])
+      await holder.query('commit')
+      hostessPin = await replaced
+      await typed
+    } finally {
+      holder.release()
+    }
+    expect(await on(tabletSession)).toEqual([null, null])
   })
 })

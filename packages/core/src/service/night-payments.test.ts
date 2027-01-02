@@ -598,7 +598,7 @@ describe.skipIf(!hasDatabase)('the payment reads of Tonight (as the restro_app r
 
     it.each([
       ['payments.see', ['tonight.see', 'payments.see', 'records.night']],
-      ['records.money', ['records.night', 'records.money']],
+      ['records.money', ['records.night', 'records.tips', 'records.money']],
     ])('is sent with %s', async (_, keys) => {
       const payments = await holder(keys)
       expect(payments.unlisted).toBeUndefined()

@@ -483,6 +483,8 @@ export interface AuthorityInput<P extends Purpose> {
   readonly fromVenueId?: string | null
   /** True for the source and author this authority may write under. */
   readonly signs: (source: string, actor: string) => boolean
+  /** Who a write under it is recorded as; left out where nothing is recorded under it. */
+  readonly author?: string | undefined
   /**
    * Reads what the person may do, inside the writer's own transaction (`unknown` here: this folder
    * knows no database). A system reason has nobody to ask.
@@ -503,6 +505,11 @@ export class Authority<P extends Purpose = Purpose> {
   readonly purpose: P
   readonly venueId: string | null
   readonly fromVenueId: string | null
+  /**
+   * Who a write under it is recorded as, for a writer that stores who made a decision and has no
+   * change set to sign: it takes the name from here, never from its caller. Null: it records nobody.
+   */
+  readonly author: string | null
 
   constructor(token: symbol, input: AuthorityInput<P>) {
     onlyFromHere(token)
@@ -511,6 +518,7 @@ export class Authority<P extends Purpose = Purpose> {
     this.purpose = input.purpose
     this.venueId = input.venueId
     this.fromVenueId = input.fromVenueId ?? null
+    this.author = input.author ?? null
     Object.freeze(this)
   }
 

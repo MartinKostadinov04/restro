@@ -1,19 +1,20 @@
 // Linking Telegram from the owner's Alerts settings (#87) on Postgres, with the bot replaced by a
 // fake: the signed link opens in the venue's group (the group's chat id is written, once) or in a
 // person's private chat (their Telegram id, for one person only); a link that ran out, was used,
-// or is opened in the wrong kind of chat changes nothing; the bot removed from the group makes the
-// venue forget it; and the web app's request for a link needs `settings.alerts` and a sign-in of
+// or is opened in the wrong kind of chat, or whose maker may no longer make it, changes nothing; the
+// bot removed from the group makes the venue forget it; and the web app's request for a link needs `settings.alerts` and a sign-in of
 // the last 15 minutes. Every change is a `record` Log entry.
 
 import { newId } from '@restro/core'
 import { changeVenueLanguages } from '@restro/core/apply'
 import { prepareTenant, prepareVenue } from '@restro/core/prepare-venue'
 import { seedAuthority } from '@restro/core/seed-authority'
+import { applyService, asRestroGiver } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import type { StartMessage, TelegramClient } from '../src/alerts/telegram'
-import { makeLinkCode, openLinkCode } from '../src/alerts/telegram-link'
+import { linkTag, makeLinkCode, openLinkCode } from '../src/alerts/telegram-link'
 import { createTelegramApi } from '../src/alerts/telegram-link-api'
 import { handleMembership, handleStart, type LinkingDeps } from '../src/alerts/telegram-linking'
 import { venueOfChat } from '../src/alerts/telegram-poller'
@@ -39,6 +40,7 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
   const tenantId = newId('tn')
   let venueId: `vn_${string}`
   let ownerId: string
+  let ownerStaffId: string
   let memberId: string
   let mariaStaffId: `sm_${string}`
   let pavelStaffId: `sm_${string}`
@@ -138,9 +140,10 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
     code,
     ...over,
   })
-  const groupCode = (at = now()) => makeLinkCode(SECRET, { purpose: 'group', venueId, now: at })
-  const personCode = (staffMemberId: `sm_${string}`) =>
-    makeLinkCode(SECRET, { purpose: 'person', venueId, staffMemberId, now: now() })
+  const groupCode = (at = now(), madeBy = ownerStaffId) =>
+    makeLinkCode(SECRET, { purpose: 'group', venueId, madeBy, now: at })
+  const personCode = (staffMemberId: `sm_${string}`, madeBy = ownerStaffId) =>
+    makeLinkCode(SECRET, { purpose: 'person', venueId, staffMemberId, madeBy, now: now() })
 
   beforeAll(async () => {
     db = await createTestDatabase()
@@ -157,6 +160,7 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
     venueId = venue.id as `vn_${string}`
     await query(`update restro.venues set default_locale = 'en_US' where id = $1`, [venueId])
     ownerId = await addUser('owner')
+    ownerStaffId = await roleRowsBy(query, tenantId).personOf(ownerId)
     memberId = await addUser('member')
     mariaStaffId = await addStaff('Maria', ['alerts.answer'], { userId: memberId })
     pavelStaffId = await addStaff('Pavel', ['alerts.answer'])
@@ -327,6 +331,113 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
     })
   })
 
+  describe('a link works only while its maker may still make one', () => {
+    const privately = { chatType: 'private', chatId: '4242', title: '' } as const
+    const ranOut = 'This link ran out. Ask for a new one in Restro.'
+    /** Somebody with an account who may make links at the venue. */
+    async function maker(name: string, more: string[] = []) {
+      const userId = await addUser('member')
+      const staffMemberId = await addStaff(name, ['settings.alerts', ...more], { userId })
+      return { userId, staffMemberId }
+    }
+    /** Both kinds of link, made for `userId` by the web app’s request. */
+    async function linksOf(userId: string) {
+      const api = createTelegramApi({ pool, telegram, secret: SECRET, now })
+      const ask = async (action: object) => {
+        const made = await api({
+          tenantId,
+          venueId,
+          actor: { kind: 'user', userId, sessionId: `sess-${userId}` },
+          signedInAt: new Date().toISOString(),
+          ...action,
+        } as never)
+        expect(made).toMatchObject({ status: 'accepted' })
+        const asked = new URL((made as { url: string }).url).searchParams
+        return asked.get('startgroup') ?? asked.get('start') ?? ''
+      }
+      return {
+        group: await ask({ action: 'link_group' }),
+        person: await ask({ action: 'link_person', staffMemberId: pavelStaffId }),
+      }
+    }
+    async function expectSpent({ group, person }: { group: string; person: string }) {
+      said.length = 0
+      await handleStart(deps(), start(group))
+      expect(await chatIdOfVenue()).toBeNull()
+      await handleStart(deps(), start(person, privately))
+      expect(await telegramIdOf(pavelStaffId)).toBeNull()
+      expect(said.map(({ text }) => text)).toEqual([ranOut, ranOut])
+    }
+
+    it('both kinds work while they may', async () => {
+      const links = await linksOf((await maker('Maker who stays', ['alerts.answer'])).userId)
+      await handleStart(deps(), start(links.group))
+      expect(await chatIdOfVenue()).toBe(GROUP)
+      await handleStart(deps(), start(links.person, privately))
+      expect(await telegramIdOf(pavelStaffId)).toBe('4242')
+    })
+
+    it('not once they have left', async () => {
+      const { userId, staffMemberId } = await maker('Maker who leaves', ['alerts.answer'])
+      const links = await linksOf(userId)
+      const { result } = await applyService(
+        pool,
+        { type: 'staff.archive', staffMemberId },
+        {
+          tenantId,
+          venueId,
+          origin: 'staff',
+          actor: { kind: 'user', userId: ownerId, sessionId: `sess-${ownerId}` },
+          signedInAt: new Date(),
+          jobId: 'link-maker-leaves',
+        },
+      )
+      expect(result.status).toBe('accepted')
+      await expectSpent(links)
+    })
+
+    it('not once their role lacks the permission', async () => {
+      const { userId, staffMemberId } = await maker('Maker who may less', ['alerts.answer'])
+      const links = await linksOf(userId)
+      await query(
+        `update restro.roles set permissions = array_remove(permissions, 'venue.telegram')
+          where id in (select role_id from restro.role_assignments where staff_member_id = $1)`,
+        [staffMemberId],
+      )
+      await expectSpent(links)
+    })
+
+    it('a person’s link not once that person holds more than they do', async () => {
+      const { userId } = await maker('Maker who holds less', ['alerts.answer'])
+      const personId = await addStaff('Person who rises', ['alerts.answer'])
+      const code = personCode(personId, await roleRowsBy(query, tenantId).personOf(userId))
+      await query(
+        `update restro.roles set permissions = array_append(permissions, 'records.tips')
+          where id in (select role_id from restro.role_assignments where staff_member_id = $1)`,
+        [personId],
+      )
+      await handleStart(deps(), start(code, privately))
+      expect(await telegramIdOf(personId)).toBeNull()
+      expect(said[0]?.text).toBe(ranOut)
+    })
+
+    it('a link of Restro’s team while they are on it', async () => {
+      const userId = await addUser('none')
+      const madeBy = asRestroGiver(userId)
+      await query(
+        "insert into restro.operators (user_id, granted_by) values ($1, 'a test') on conflict do nothing",
+        [userId],
+      )
+      await handleStart(deps(), start(groupCode(now(), madeBy)))
+      expect(await chatIdOfVenue()).toBe(GROUP)
+      await query('update restro.operators set revoked_at = now() where user_id = $1', [userId])
+      said.length = 0
+      await handleStart(deps(), start(groupCode(now(), madeBy), { chatId: '-100888' }))
+      expect(await chatIdOfVenue()).toBe(GROUP)
+      expect(said[0]?.text).toBe(ranOut)
+    })
+  })
+
   describe('the web app’s request', () => {
     const api = () => createTelegramApi({ pool, telegram, secret: SECRET, now })
     const owner = () =>
@@ -343,13 +454,18 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
       const url = new URL((group as { url: string }).url)
       expect(url.origin + url.pathname).toBe('https://t.me/restro_bot')
       const code = url.searchParams.get('startgroup') ?? ''
-      expect(openLinkCode(SECRET, code, now())).toMatchObject({ purpose: 'group', venueId })
+      expect(openLinkCode(SECRET, code, now())).toMatchObject({
+        purpose: 'group',
+        venueId,
+        maker: linkTag(ownerStaffId),
+      })
 
       const person = await api()({ ...owner(), action: 'link_person', staffMemberId: mariaStaffId })
       const personUrl = new URL((person as { url: string }).url)
       expect(openLinkCode(SECRET, personUrl.searchParams.get('start') ?? '', now())).toMatchObject({
         purpose: 'person',
-        staffMemberId: mariaStaffId,
+        person: linkTag(mariaStaffId),
+        maker: linkTag(ownerStaffId),
       })
     })
 
