@@ -407,8 +407,9 @@ const VENUE_SERVICE_TABLES = [
   // venue.
   'role_assignments',
   'roles',
-  // `shared_devices` is not here: `eraseVenueDevices` erases the venue's devices after this list,
-  // through the routine that takes their own accounts with them (#863).
+  // `shared_devices` is not here: `eraseVenueDevices` erases the venue's devices before this list
+  // (one may hold a role above, #1528), through the routine that takes their own accounts with
+  // them (#863).
   // A bar tablet's pairing codes (D153, #311): they name the venue alone.
   'device_pairing_codes',
   // The codes for a person's own phone that were made here (D212, #1280). The phones are the
@@ -450,7 +451,7 @@ const VENUE_TABLES_ELSEWHERE: Readonly<Record<string, string>> = {
   menu_routes: 'purgeVenue, by venue',
   tables: 'purgeVenue, after the service step (a spot and a place name a table)',
   shared_devices:
-    "eraseVenueDevices, after the service step: the routine purge_device_accounts erases the venue's devices, their own accounts and those accounts' push subscriptions (#863, #935)",
+    "eraseVenueDevices, before the service step: the routine purge_device_accounts erases the venue's devices, their own accounts and those accounts' push subscriptions (#863, #935)",
   bars: 'purgeVenue, after the tables that name their bar',
   areas: 'purgeVenue, after its tables',
   venue_slug_history: 'purgeVenue, by venue',
@@ -696,8 +697,9 @@ export async function purgeVenue(
       await tx.select({ id: snapshots.id }).from(snapshots).where(eq(snapshots.venueId, venueId))
     ).map((row) => row.id)
 
-    await deleteVenueService(tx, venueId, counts)
+    // Before the service step: a tablet names the role it holds, which may be the venue's own.
     await eraseVenueDevices(tx, tenantId, venueId, counts)
+    await deleteVenueService(tx, venueId, counts)
     count(
       counts,
       'menu_routes',
