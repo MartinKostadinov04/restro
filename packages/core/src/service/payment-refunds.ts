@@ -212,6 +212,25 @@ export function refundsCoverCharge(
   )
 }
 
+/**
+ * Whether one reading shows a refund of a charge that failed while nothing speaks for its money: the
+ * refunds made or held do not come to the whole charge, and none that the provider lists after it is of
+ * as much. The provider lists the oldest first.
+ */
+export function refundFailedForGood(
+  refunds: readonly ObservedRefund[],
+  capturedMinor: number,
+): boolean {
+  if (refundTotalMinor(refunds) >= capturedMinor) return false
+  return refunds.some(
+    (refund, index) =>
+      refund.failed &&
+      !refunds
+        .slice(index + 1)
+        .some((later) => !later.failed && later.amountMinor >= refund.amountMinor),
+  )
+}
+
 /** `a - b`, stopping at nothing: a total from before the ids may be less than its rows. */
 function lessMinor(a: number, b: number): number {
   return b > a ? 0 : subtractMinor(a, b)

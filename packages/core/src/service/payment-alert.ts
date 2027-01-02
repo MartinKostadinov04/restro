@@ -5,7 +5,7 @@ import { alerts, type payments, sentOrders } from '@restro/db'
 import { eq, sql } from 'drizzle-orm'
 
 import { newId } from '../ids'
-import { alertPermission } from './alert-rules'
+import { alertPermission, type REFUND_ALERT_KINDS } from './alert-rules'
 import type { ServiceTx } from './definition'
 import { ALERT_SAID } from './log'
 
@@ -51,6 +51,41 @@ export async function insertPaymentAlert(
     ...(payment.sittingId === null ? {} : { sittingId: payment.sittingId }),
     reason: kind,
     details: saidOf(more),
+  })
+}
+
+/** The alerts that a provider's reading raises about one refund of a payment (`refund-alerts.ts`). */
+export type RefundAlertKind = (typeof REFUND_ALERT_KINDS)[number]
+
+/**
+ * Raises an alert about one refund of a payment: the place, and no amount. `of`: what tells the refund
+ * from the payment's others, its row's id where Restro has one.
+ */
+export async function raiseRefundAlert(
+  stx: ServiceTx,
+  kind: RefundAlertKind,
+  payment: typeof payments.$inferSelect,
+  of: Readonly<Record<string, string | number>>,
+): Promise<void> {
+  await stx.tx.insert(alerts).values({
+    id: newId('al'),
+    tenantId: stx.tenantId,
+    venueId: stx.venueId,
+    serviceDate: stx.serviceDate,
+    kind,
+    audience: 'venue',
+    subjectId: payment.id,
+    permission: alertPermission(kind, 'venue'),
+    details: {
+      paymentId: payment.id,
+      ...of,
+      tableId: payment.tableId,
+      ...(payment.reservationId === null ? {} : { reservationId: payment.reservationId }),
+      ...(payment.songRequestId === null ? {} : { songRequestId: payment.songRequestId }),
+      providerKind: payment.providerKind,
+    },
+    ...stx.provenance,
+    updatedAt: sql`now()`,
   })
 }
 

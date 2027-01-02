@@ -60,6 +60,7 @@ import {
   type ReconciledRefunds,
   type RefundLocked,
   reconcileRefunds,
+  refundFailedForGood,
   refundPlaceOf,
   refundsCoverCharge,
   refundTotalMinor,
@@ -268,7 +269,8 @@ async function followPaidTwice(
 /**
  * Refused: Restro has no record of the money, so the notice waits. Where the payment had already
  * ended, the provider's word that it was charged is kept in the Log all the same (#1290), and staff
- * are told of it unless the same reading shows all of it given back (#1529).
+ * are told of it unless the same reading shows all of it given back (#1529), and of a refund of it that
+ * failed (#1412).
  * `holdId`: the card of a group payment it is about; null for any other payment.
  */
 function notCaptured(
@@ -278,8 +280,16 @@ function notCaptured(
   command: Pick<ObserveCommand, 'capturedMinor' | 'refunds'>,
 ) {
   if (command.capturedMinor > 0) {
-    const givenBack = refundsCoverCharge(command.refunds, command.capturedMinor)
-    stx.keepOnRefusal(() => logLateAnswer(stx, id, holdId, 'charged', givenBack))
+    const { refunds, capturedMinor } = command
+    const shown =
+      refunds === null
+        ? null
+        : {
+            givenBack: refundsCoverCharge(refunds, capturedMinor),
+            failed: refunds.filter((refund) => refund.failed).length,
+            stillOwed: refundFailedForGood(refunds, capturedMinor),
+          }
+    stx.keepOnRefusal(() => logLateAnswer(stx, id, holdId, 'charged', shown))
   }
   return refused(null, 'payment_not_captured')
 }

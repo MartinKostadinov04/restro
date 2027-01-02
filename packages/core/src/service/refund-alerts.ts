@@ -3,54 +3,15 @@
 // a refund that failed among their to-dos are told by push (`alert-rules.ts`). The caller holds the
 // locks of the payment and of its alerts of both kinds (`lockRoute`, `lockRefundRoute`).
 
-import { alerts, paymentRefunds } from '@restro/db'
+import { alerts, paymentRefunds, type payments } from '@restro/db'
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
-import { newId } from '../ids'
 import { closeAlertRows } from './alert-rows'
-import {
-  alertPermission,
-  PAYMENT_REFUND_FAILED_KIND,
-  type PAYMENT_REFUND_HELD_KIND,
-  PAYMENT_REFUND_TWICE_KIND,
-} from './alert-rules'
+import { PAYMENT_REFUND_FAILED_KIND, PAYMENT_REFUND_TWICE_KIND } from './alert-rules'
 import type { ServiceTx } from './definition'
-import type { RefundPayment } from './payment-refunds'
+import { type RefundAlertKind, raiseRefundAlert } from './payment-alert'
 import { refundStillOwed } from './payment-todos'
 
-/** The alerts about one refund of a payment that the venue's own people are told of by push. */
-type RefundAlertKind =
-  | typeof PAYMENT_REFUND_HELD_KIND
-  | typeof PAYMENT_REFUND_FAILED_KIND
-  | typeof PAYMENT_REFUND_TWICE_KIND
-
-/** Raises an alert about one refund of a payment: the place, and no amount. */
-export async function raiseRefundAlert(
-  stx: ServiceTx,
-  kind: RefundAlertKind,
-  payment: RefundPayment,
-  refundId: string,
-): Promise<void> {
-  await stx.tx.insert(alerts).values({
-    id: newId('al'),
-    tenantId: stx.tenantId,
-    venueId: stx.venueId,
-    serviceDate: stx.serviceDate,
-    kind,
-    audience: 'venue',
-    subjectId: payment.id,
-    permission: alertPermission(kind, 'venue'),
-    details: {
-      paymentId: payment.id,
-      refundId,
-      tableId: payment.tableId,
-      ...(payment.reservationId === null ? {} : { reservationId: payment.reservationId }),
-      ...(payment.songRequestId === null ? {} : { songRequestId: payment.songRequestId }),
-      providerKind: payment.providerKind,
-    },
-    ...stx.provenance,
-    updatedAt: sql`now()`,
-  })
-}
+type RefundPayment = typeof payments.$inferSelect
 
 /** The alerts of a kind about a payment's refunds, open and closed. */
 async function toldOf(
@@ -115,7 +76,7 @@ export async function settleFailedAlerts(
         other.amountMinor <= row.amountMinor,
     )
   if (refund === undefined || told.some((alert) => alert.refundId === refund.id)) return
-  await raiseRefundAlert(stx, PAYMENT_REFUND_FAILED_KIND, failed.payment, refund.id)
+  await raiseRefundAlert(stx, PAYMENT_REFUND_FAILED_KIND, failed.payment, { refundId: refund.id })
 }
 
 /**
@@ -163,6 +124,6 @@ export async function settleTwiceAlerts(
   )
   for (const { id } of twice) {
     if (told.some((alert) => alert.refundId === id)) continue
-    await raiseRefundAlert(stx, PAYMENT_REFUND_TWICE_KIND, payment, id)
+    await raiseRefundAlert(stx, PAYMENT_REFUND_TWICE_KIND, payment, { refundId: id })
   }
 }
