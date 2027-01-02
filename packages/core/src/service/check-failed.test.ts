@@ -313,7 +313,7 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       expect(await caseOf(id)).toBe('charged_pos')
     })
 
-    it('guests can pay again at another account: the line says so, whatever the alert keeps', async () => {
+    it('guests can pay again at another account: still the POS, as Restro cannot refund at the removed one', async () => {
       const ids = [
         await addStopped({ cards: [2000, null] }),
         await addStopped({ cards: [2000, null], alert: { reason: 'access_removed' } }),
@@ -323,12 +323,20 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
       await accepted({ type: 'payment_account.connect', providerKind: 'sim-pay' }, true)
       for (const id of ids) expect(await caseOf(id)).toBe('charged_pos')
       await connects('simacct_after')
-      for (const id of ids) expect(await caseOf(id)).toBe('charged')
-      // Paying paused at the new account: nobody can pay again in the app.
+      for (const id of ids) expect(await caseOf(id)).toBe('charged_pos')
+    })
+
+    it('the same account connected again: today’s line, while guests can pay with it', async () => {
+      const id = await addStopped({ cards: [2000, null], alert: { reason: 'access_removed' } })
+      await removes(PAID_AT)
+      expect(await caseOf(id)).toBe('charged_pos')
+      await connects(PAID_AT)
+      expect(await caseOf(id)).toBe('charged')
+      // Paying paused: nobody can pay again in the app.
       await run('update restro.payment_accounts set paying_paused_at = now() where venue_id = $1', [
         world.venueId,
       ])
-      for (const id of ids) expect(await caseOf(id)).toBe('charged_pos')
+      expect(await caseOf(id)).toBe('charged_pos')
     })
 
     it('a refused access while paying is still on: today’s line only once an account is connected since', async () => {

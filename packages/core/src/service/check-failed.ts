@@ -6,8 +6,8 @@ import { ACCESS_REFUSED_REASON } from './capture-stop-rule'
 
 /**
  * - `charged`: a card of the payment was charged, and Restro gives it back in full.
- * - `charged_pos`: the same, but Restro lost its access to the account the card was charged at, and
- *   the venue has connected none since with which guests can pay in the app.
+ * - `charged_pos`: the same, but the account the card was charged at is over for Restro, so it can
+ *   only try; or Restro lost its access otherwise and guests cannot pay in the app again yet.
  * - `late`: the payment ended with its card not charged, and the provider said later that it was.
  * - `access_refused`: no card was charged, the provider refused Restro's access.
  * - `access_removed`: no card was charged, the venue removed Restro at its account.
@@ -25,16 +25,19 @@ export type CheckFailedCase =
 export interface ChargedCard {
   /** The account a card of it was charged at is over for Restro (`accessRemovedAt`, D213). */
   readonly accountRemoved: boolean
-  /** The venue connected an account after the payment started, and guests can pay with it (`payingOffer`). */
+  /**
+   * The venue connected an account after the payment started, and guests can pay with it
+   * (`payingOffer`). It may be another account than the card's.
+   */
   readonly guestsCanPayAgain: boolean
 }
 
 /**
  * The case of one alert. A charged card wins over the reason the alert keeps, and it is the charge
- * that counts, never the state of its refund. An alert raised for another reason before the venue
- * removed Restro says the same as one raised for the removal, and neither sends staff to the POS
- * once guests can pay in the app again. `chargedLate`: the payment is one of
- * `chargedAfterNotCharged`.
+ * that counts, never the state of its refund. While the card's own account is over for Restro, the
+ * words never promise its refund, whatever reason the alert keeps and wherever guests can pay now.
+ * After any other loss of access they do again once guests can pay in the app. `chargedLate`: the
+ * payment is one of `chargedAfterNotCharged`.
  */
 export function checkFailedCase(
   details: Readonly<Record<string, unknown>>,
@@ -44,8 +47,10 @@ export function checkFailedCase(
   const refused = details.reason === ACCESS_REFUSED_REASON
   const removed = details.reason === ACCESS_REMOVED_REASON
   if (cardCharged !== undefined) {
-    const lost = refused || removed || cardCharged.accountRemoved
-    return lost && !cardCharged.guestsCanPayAgain ? 'charged_pos' : 'charged'
+    const { accountRemoved, guestsCanPayAgain } = cardCharged
+    return accountRemoved || ((refused || removed) && !guestsCanPayAgain)
+      ? 'charged_pos'
+      : 'charged'
   }
   if (chargedLate) return 'late'
   if (refused) return 'access_refused'

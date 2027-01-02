@@ -5951,7 +5951,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       },
     )
 
-    it('the venue removes Restro after such a stop: staff are sent to the POS, until guests can pay again', async () => {
+    it('the venue removes Restro after such a stop: staff are sent to the POS, also once it connects another account', async () => {
       const id = await shared()
       await holding(id, 6_000)
       await chargedAfterWithdrawal(id, 2_000)
@@ -5962,7 +5962,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       await access.remove(accountRef)
       expect(await told(id)).toEqual(toldEverywhere('charged_pos'))
       accountRef = await access.reconnect()
-      expect(await told(id)).toEqual(toldEverywhere('charged'))
+      expect(await told(id)).toEqual(toldEverywhere('charged_pos'))
     })
 
     it('a card charged by hand after the alert: refunded as the others, and the alert says charged', async () => {

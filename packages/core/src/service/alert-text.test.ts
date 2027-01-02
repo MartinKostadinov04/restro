@@ -637,8 +637,11 @@ describe('a payment Restro stopped after a card was charged (#1516)', () => {
     // The venue removed Restro after the alert was raised for another reason.
     const removedLater = { ...alert, details: { reason: 'paying_paused' }, cardCharged: over }
     expect(alertMessage(removedLater, withProvider(locale), 'new')).toEqual(pos)
-    // Guests can pay in the app again, at another account.
-    const again = { ...alert, cardCharged: { accountRemoved: true, guestsCanPayAgain: true } }
+    // Guests can pay in the app again, but at another account: Restro can refund nothing at this one.
+    const elsewhere = { ...alert, cardCharged: { accountRemoved: true, guestsCanPayAgain: true } }
+    expect(alertMessage(elsewhere, withProvider(locale), 'new')).toEqual(pos)
+    // Guests can pay in the app again, and Restro has the card's own account.
+    const again = { ...alert, cardCharged: working }
     expect(alertMessage(again, withProvider(locale), 'new')).toEqual(words[locale])
   })
 
