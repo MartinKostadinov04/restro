@@ -61,8 +61,11 @@ const deviceId = idSchema('dv')
 const roleRef = z.union([roleId, z.enum(DEFAULT_ROLE_KINDS)])
 const name = z.string().trim().min(1).max(60)
 
-/** How many phones the person agreed to end with a change (`phones_would_end`). */
-const endsPhones = z.int().nonnegative().max(10_000).optional()
+/** The phones the person agreed to end with a change: the `which` they were asked about (`phones_would_end`). */
+const endsPhones = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/)
+  .optional()
 
 const OnPerson = z.strictObject({ venueId, staffMemberId })
 const LeavingPerson = z.strictObject({ venueId, staffMemberId, endsPhones })

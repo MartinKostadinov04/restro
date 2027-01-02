@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { lockHere, passkeysHere, setUpPhone } from '@/lib/own-phone'
+import { keepOnlyMyAlertsHere } from '@/service/push-device'
 import { renderWithIntl } from '@/test-utils'
 
 import { PhoneForm } from './phone-form'
@@ -18,10 +19,13 @@ vi.mock('@/lib/own-phone', () => ({
   setUpPhone: vi.fn(),
 }))
 
+vi.mock('@/service/push-device', () => ({ keepOnlyMyAlertsHere: vi.fn() }))
+
 const TABLET = 'use your PIN on the shared tablet'
 beforeEach(() => {
   replace.mockReset()
   vi.mocked(setUpPhone).mockReset()
+  vi.mocked(keepOnlyMyAlertsHere).mockReset().mockResolvedValue()
   vi.mocked(passkeysHere).mockReturnValue(true)
   vi.mocked(lockHere).mockResolvedValue(true)
 })
@@ -41,6 +45,21 @@ describe('PhoneForm', () => {
     await type()
     expect(setUpPhone).toHaveBeenCalledWith('abc def ghj')
     await waitFor(() => expect(replace).toHaveBeenCalledWith(where))
+  })
+
+  it('ends the alerts of whoever had the phone before, and only then goes in', async () => {
+    vi.mocked(setUpPhone).mockResolvedValue({ ok: true, signedIn: true })
+    let ended = () => {}
+    vi.mocked(keepOnlyMyAlertsHere).mockReturnValue(
+      new Promise((resolve) => {
+        ended = resolve
+      }),
+    )
+    await type()
+    await waitFor(() => expect(keepOnlyMyAlertsHere).toHaveBeenCalledOnce())
+    expect(replace).not.toHaveBeenCalled()
+    ended()
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/'))
   })
 
   it.each([
@@ -63,14 +82,19 @@ describe('PhoneForm', () => {
   })
 
   it.each([
-    ['the browser has no passkeys', true, false],
-    ['the address can’t have them', false, true],
-  ])('sends to the shared tablet, with nothing to type, where %s', async (_why, site, browser) => {
-    vi.mocked(passkeysHere).mockReturnValue(browser)
-    renderWithIntl(<PhoneForm available={site} />)
-    expect((await screen.findByTestId('phone-error')).textContent).toContain('shared tablet')
-    expect(screen.queryByLabelText('Code')).toBeNull()
-  })
+    ['the browser has no passkeys', true, false, ' Or open this page in Safari or Chrome.'],
+    ['the address can’t have them', false, true, ''],
+  ])(
+    'sends to the shared tablet, with nothing to type, where %s',
+    async (_why, site, browser, or) => {
+      vi.mocked(passkeysHere).mockReturnValue(browser)
+      renderWithIntl(<PhoneForm available={site} />)
+      expect((await screen.findByTestId('phone-error')).textContent).toBe(
+        `This phone can't sign in this way. Use your PIN on the shared tablet.${or}`,
+      )
+      expect(screen.queryByLabelText('Code')).toBeNull()
+    },
+  )
 
   it('warns a phone that says it has no lock, and lets it try', async () => {
     vi.mocked(lockHere).mockResolvedValue(false)

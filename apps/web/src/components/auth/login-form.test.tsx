@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { authClient } from '@/lib/auth-client'
 import { passkeysHere, signInByPasskey } from '@/lib/own-phone'
+import { keepOnlyMyAlertsHere } from '@/service/push-device'
 import { renderWithIntl } from '@/test-utils'
 
 import { LoginForm } from './login-form'
@@ -20,12 +21,14 @@ vi.mock('@/lib/own-phone', async (original) => ({
   passkeysHere: vi.fn(() => true),
   signInByPasskey: vi.fn(),
 }))
+vi.mock('@/service/push-device', () => ({ alertsHere: vi.fn(), keepOnlyMyAlertsHere: vi.fn() }))
 vi.mock('@/lib/auth-client', () => ({ authClient: { signIn: { email: vi.fn() } } }))
 
 beforeEach(() => {
   replace.mockReset()
   vi.mocked(passkeysHere).mockReturnValue(true)
   vi.mocked(signInByPasskey).mockReset()
+  vi.mocked(keepOnlyMyAlertsHere).mockReset().mockResolvedValue()
 })
 
 describe('LoginForm', () => {
@@ -38,6 +41,21 @@ describe('LoginForm', () => {
     await user.click(await byPhone())
     expect(signInByPasskey).toHaveBeenCalledWith('sign_in')
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/venues'))
+    expect(keepOnlyMyAlertsHere).toHaveBeenCalledOnce()
+  })
+
+  it('ends what alerts are somebody else’s after an email too', async () => {
+    vi.mocked(authClient.signIn.email).mockResolvedValue({ data: {}, error: null } as never)
+    const user = userEvent.setup()
+    renderWithIntl(<LoginForm next="/venues" passkeys={false} />)
+    await user.type(screen.getByLabelText('Email'), 'someone@example.test')
+    await user.type(screen.getByLabelText('Password'), 'a-password')
+    await waitFor(() =>
+      expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(false),
+    )
+    await user.click(screen.getByRole('button'))
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/venues'))
+    expect(keepOnlyMyAlertsHere).toHaveBeenCalledOnce()
   })
 
   it.each([

@@ -56,6 +56,8 @@ const PLACES: Record<string, readonly string[]> = {
   'apps/web/src/server/songs/catalogue.ts': ['guest'],
   'apps/web/src/server/songs/write.ts': ['tablet_pin'],
   'apps/web/src/server/staff/acting.ts': ['restro', SESSION],
+  // An account's own alerts end on a browser it is no longer signed in on (#1280): nobody's act.
+  'apps/web/src/server/staff/alerts-here.ts': ['system'],
   'apps/worker/src/alerts/deliver.ts': ['system'],
   'apps/worker/src/alerts/telegram-linking.ts': ['system', 'system'],
   'apps/worker/src/alerts/telegram-poller.ts': ['telegram', 'system'],

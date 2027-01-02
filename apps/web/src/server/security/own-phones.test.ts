@@ -4,6 +4,7 @@
 // there); here is what a browser may send, in what order, from where, and what a sign-in made with a
 // passkey is worth afterwards.
 import { roleRows } from '@restro/core/role-rows-testing'
+import { endpointHashOf } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -53,9 +54,10 @@ vi.mock('@/server/log', async () => (await import('./attack-session')).logModule
 const PASSWORD = 'a-test-password-1'
 const SITE = 'http://localhost:3000'
 const PATHS = ['/phone/code', '/phone/save', '/passkey/options', '/passkey/verify'] as const
-type Path = (typeof PATHS)[number]
+type Path = (typeof PATHS)[number] | '/alerts/mine'
 /** The body each address takes, with nothing true in it. */
 const ANY_BODY: Readonly<Record<Path, object>> = {
+  '/alerts/mine': { alerts: 'https://push.example.test/nobody' },
   '/phone/code': { code: 'ABC-DEF-GHJ' },
   '/phone/save': { passkey: new SoftwarePhone().create({ challenge: 'x' }) },
   '/passkey/options': { for: 'sign_in' },
@@ -74,6 +76,7 @@ interface Answer {
   readonly name?: string
   readonly club?: string
   readonly signedIn?: boolean
+  readonly mine?: boolean
   // biome-ignore lint/suspicious/noExplicitAny: what the browser gets, read by the software phone.
   readonly options?: any
 }
@@ -796,6 +799,115 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
     })
   })
 
+  describe('alerts on the phone', () => {
+    /** Switches somebody's alerts on in a browser, as Tonight does; its push address. */
+    async function alertsOn(userId: string, org: SeededOrg = a): Promise<string> {
+      const alerts = `https://fcm.googleapis.com/fcm/send/${crypto.randomUUID()}`
+      secrets.push(alerts, endpointHashOf(alerts))
+      await owner.query(
+        `insert into restro.push_subscriptions
+           (tenant_id, user_id, endpoint_hash, endpoint, p256dh, auth, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, $6, 'restro', 'system', 'test-seed')`,
+        [
+          org.tenantId,
+          userId,
+          endpointHashOf(alerts),
+          alerts,
+          `B${'p'.repeat(86)}`,
+          'a'.repeat(22),
+        ],
+      )
+      return alerts
+    }
+    const sentTo = async (alerts: string) =>
+      (
+        await owner.query<{ user_id: string }>(
+          `select user_id from restro.push_subscriptions
+            where endpoint_hash = $1 and revoked_at is null`,
+          [endpointHashOf(alerts)],
+        )
+      ).rows.map(({ user_id }) => user_id)
+    const mine = async (browser: Browser, alerts: string) =>
+      (await browser.ask('/alerts/mine', { alerts })).mine
+
+    it('end for whoever was signed in when somebody else sets the phone up', async () => {
+      const before = giverOf(a)
+      const browser = await signedInWithPassword(before.userId)
+      const here = await alertsOn(before.userId)
+      const elsewhere = await alertsOn(before.userId)
+      expect(await mine(browser, here)).toBe(true)
+      const phone = new SoftwarePhone()
+      const { code } = await codeFor(await waiter())
+      const lies = await readyToSave(browser, phone, code, { lockUsed: false })
+      await browser.ask('/phone/save', { passkey: lies.passkey, alerts: here })
+      expect(await sentTo(here)).toEqual([before.userId])
+      const { passkey } = await readyToSave(browser, phone, code)
+      expect(await browser.ask('/phone/save', { passkey, alerts: here })).toMatchObject({
+        ok: true,
+      })
+      expect(await sentTo(here)).toEqual([])
+      expect(await sentTo(elsewhere)).toEqual([before.userId])
+      expect(await mine(browser, here)).toBe(false)
+    })
+
+    it('end when another person’s passkey signs in, and stay for the same person', async () => {
+      const ana = await withPhone()
+      const boris = await withPhone()
+      const alerts = await alertsOn(ana.userId)
+      const use = async (phone: SoftwarePhone, what: 'sign_in' | 'confirm') => {
+        const asked = await ana.browser.ask('/passkey/options', { for: what })
+        const passkey = phone.use(asked.options)
+        return ana.browser.ask('/passkey/verify', { passkey, alerts })
+      }
+      for (const what of ['confirm', 'sign_in'] as const) {
+        expect(await use(ana.phone, what)).toEqual({ ok: true })
+        expect(await sentTo(alerts), what).toEqual([ana.userId])
+      }
+      expect(await use(boris.phone, 'confirm')).toMatchObject({ ok: false })
+      expect(await sentTo(alerts)).toEqual([ana.userId])
+      expect(await use(boris.phone, 'sign_in')).toEqual({ ok: true })
+      expect(await sentTo(alerts)).toEqual([])
+    })
+
+    it('end at both clubs of an account as it signs out, and only its own', async () => {
+      const ana = await withPhone()
+      const boris = await withPhone()
+      const ofBoris = await alertsOn(boris.userId)
+      const ofAna = await alertsOn(ana.userId)
+      expect(await mine(ana.browser, ofBoris)).toBe(false)
+      expect((await ana.browser.send('/sign-out', { alerts: ofBoris })).status).toBe(200)
+      expect(await sentTo(ofBoris)).toEqual([boris.userId])
+      expect(await signIn(ana.browser, ana.phone)).toEqual({ ok: true })
+      expect((await ana.browser.send('/sign-out', { alerts: ofAna })).status).toBe(200)
+      expect(await sentTo(ofAna)).toEqual([])
+      expect(await ana.browser.opens(a)).toBe('/login')
+
+      const both = giverOf(a)
+      await owner.query(
+        `insert into restro.auth_member (id, organization_id, user_id, role)
+         values ($1, $2, $3, 'member')`,
+        [`mb-${crypto.randomUUID()}`, b.tenantId, both.userId],
+      )
+      const browser = await signedInWithPassword(both.userId)
+      const there = await alertsOn(both.userId, b)
+      expect((await browser.send('/sign-out', { alerts: there })).status).toBe(200)
+      expect(await sentTo(there)).toEqual([])
+    })
+
+    it('keep nobody in or out: a sign-out with a wrong address, or none, is one', async () => {
+      for (const body of [{}, { alerts: 7 }, { alerts: 'nowhere' }]) {
+        const { browser } = await withPhone()
+        expect((await browser.send('/sign-out', body)).status).toBe(200)
+        expect(await browser.opens(a), JSON.stringify(body)).toBe('/login')
+      }
+    })
+
+    it('are nobody’s to whoever is not signed in', async () => {
+      const ana = await withPhone()
+      expect(await mine(new Browser(), await alertsOn(ana.userId))).toBe(false)
+    })
+  })
+
   describe('an ended phone', () => {
     it('is out at its next request, wherever its passkey was used, and the other phone is not', async () => {
       const first = await withPhone()
@@ -920,24 +1032,27 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
   })
 
   describe('who may ask at all', () => {
-    it.each(PATHS)('%s: not another site, and not a plain form', async (path) => {
-      const body = ANY_BODY[path]
-      const others: Record<string, string>[] = [
-        { 'sec-fetch-site': 'cross-site' },
-        { 'sec-fetch-site': 'same-site' },
-        { origin: 'https://evil.example', 'sec-fetch-site': 'same-origin' },
-        { origin: 'null', 'sec-fetch-site': 'same-origin' },
-      ]
-      for (const over of others) {
-        const response = await new Browser().send(path, body, over)
-        expect(response.status, JSON.stringify(over)).toBe(403)
-        expect(response.headers.getSetCookie()).toEqual([])
-      }
-      const form = await new Browser().send(path, 'code=ABC', {
-        'content-type': 'application/x-www-form-urlencoded',
-      })
-      expect(form.status).toBe(415)
-    })
+    it.each([...PATHS, '/alerts/mine'] as const)(
+      '%s: not another site, and not a plain form',
+      async (path) => {
+        const body = ANY_BODY[path]
+        const others: Record<string, string>[] = [
+          { 'sec-fetch-site': 'cross-site' },
+          { 'sec-fetch-site': 'same-site' },
+          { origin: 'https://evil.example', 'sec-fetch-site': 'same-origin' },
+          { origin: 'null', 'sec-fetch-site': 'same-origin' },
+        ]
+        for (const over of others) {
+          const response = await new Browser().send(path, body, over)
+          expect(response.status, JSON.stringify(over)).toBe(403)
+          expect(response.headers.getSetCookie()).toEqual([])
+        }
+        const form = await new Browser().send(path, 'code=ABC', {
+          'content-type': 'application/x-www-form-urlencoded',
+        })
+        expect(form.status).toBe(415)
+      },
+    )
 
     it.each(PATHS)('%s: a stranger with nothing gets nothing', async (path) => {
       const browser = new Browser()
@@ -952,11 +1067,14 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       expect(await browser.opens(a)).toBe('/login')
     })
 
-    it.each(PATHS)('%s: refuses a body that is not what it takes', async (path) => {
-      for (const body of ['{not json', {}, { passkey: 'x', code: 7, for: 'everything' }]) {
-        expect((await new Browser().send(path, body)).status).toBe(400)
-      }
-    })
+    it.each([...PATHS, '/alerts/mine'] as const)(
+      '%s: refuses a body that is not what it takes',
+      async (path) => {
+        for (const body of ['{not json', {}, { passkey: 'x', code: 7, for: 'everything' }]) {
+          expect((await new Browser().send(path, body)).status).toBe(400)
+        }
+      },
+    )
 
     it('not a shared tablet: a code typed there is still good on the phone', async () => {
       const person = await waiter()

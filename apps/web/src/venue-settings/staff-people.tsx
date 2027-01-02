@@ -164,7 +164,7 @@ export function StaffPeople({
   }
 
   /** Gives the role here, and shows the PIN they have from now on where that drew another one. */
-  async function assign({ id, name }: Who, ref: string, endsPhones?: number) {
+  async function assign({ id, name }: Who, ref: string, endsPhones?: string) {
     const answer = await giveRoleAction({
       venueId: view.venueId,
       staffMemberId: id,

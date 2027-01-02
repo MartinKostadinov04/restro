@@ -8,6 +8,8 @@ import {
   WebAuthnError,
 } from '@simplewebauthn/browser'
 
+import { alertsHere } from '@/service/push-device'
+
 const REASONS = [
   'code_wrong',
   'code_expired',
@@ -64,6 +66,12 @@ function troubleOf(error: unknown): PhoneTrouble {
   return name === 'NotSupportedError' ? 'no_lock_or_unsupported' : 'failed'
 }
 
+/** What the server ends the alerts of whoever was signed in here before by, if they were on. */
+async function alertsOfBefore(): Promise<{ readonly alerts?: string }> {
+  const alerts = await alertsHere()
+  return alerts === null ? {} : { alerts }
+}
+
 /** Sets this phone up with a code. `signedIn` is false where the phone is in and its sign-in failed. */
 export async function setUpPhone(code: string): Promise<Answered<{ readonly signedIn: boolean }>> {
   try {
@@ -78,7 +86,7 @@ export async function setUpPhone(code: string): Promise<Answered<{ readonly sign
     } catch (error) {
       return { ok: false, error: troubleOf(error) }
     }
-    return await ask('/phone/save', { passkey })
+    return await ask('/phone/save', { passkey, ...(await alertsOfBefore()) })
   } catch {
     return { ok: false, error: 'failed' }
   }
@@ -98,7 +106,7 @@ export async function signInByPasskey(purpose: 'sign_in' | 'confirm'): Promise<A
     } catch (error) {
       return { ok: false, error: troubleOf(error) }
     }
-    return await ask('/passkey/verify', { passkey })
+    return await ask('/passkey/verify', { passkey, ...(await alertsOfBefore()) })
   } catch {
     return { ok: false, error: 'failed' }
   }
