@@ -40,11 +40,14 @@ import { randomBytes } from 'node:crypto'
 
 import { newId } from '@restro/core'
 import {
+  applyMyPasskey,
   applyOrganization,
   applyService,
   deviceCodeSelector,
+  endpointHashOf,
   isFreshSignIn,
   isPhoneAccountEmail,
+  type MyPasskeyChange,
   normalizeDeviceCode,
   PASSKEY_CHALLENGE_PREFIX,
   type ServiceResult,
@@ -75,7 +78,7 @@ import { clientNetwork } from './guard/bad-codes'
 import { authModelId } from './ids'
 import { logError, logInfo, logWarn } from './log'
 import { actorOfSignIn } from './staff/acting'
-import { Alerts, alertsAreTheirs, endAlertsElsewhere, endAlertsHere } from './staff/alerts-here'
+import { Alerts, alertsAreTheirs, endAlertsHere } from './staff/alerts-here'
 import type { CodePlace } from './staff/code-pointers'
 import { accountOf } from './staff/leaving'
 import {
@@ -431,39 +434,39 @@ async function signIn(
 }
 
 /**
- * Writes the line about one of somebody's own passkeys in the Log of each organisation they work in.
- * Asked inside the transaction that adds or ends it, and last there: when a line can't be written it
- * throws, and the passkey stays as it was.
+ * Adds or ends one of somebody's own passkeys, with its line in the Log of each organisation they work
+ * in, all or nothing (`applyMyPasskey`). Core does it on a connection of its own: where a club is busy
+ * it waits for it, and nobody's sign-in may wait with it.
  */
-async function logPasskey(
+async function changeMyPasskey(
   here: SignedInHere,
-  step: 'passkey_added' | 'passkey_removed',
-  device: ReturnType<typeof deviceNamed>,
-): Promise<void> {
-  for (const tenantId of here.organizations) {
-    const logged = await applyOrganization(
-      getPool(),
-      { type: 'passkey.log_mine', step, device },
-      {
-        tenantId,
-        origin: 'staff',
-        // Their own, whatever else the account is: nothing of the team's place opens it.
-        actor: actorOfSignIn(here, false),
-        signedInAt: here.signedInAt,
-        jobId: newId('jb'),
-      },
-    )
-    if (logged.status === 'refused') throw new Error(`no line in the Log: ${logged.code}`)
-  }
+  change: MyPasskeyChange,
+): Promise<ServiceResult> {
+  const changed = await applyMyPasskey(getPool(), change, {
+    // Their own, whatever else the account is: nothing of the team's place opens it.
+    actor: actorOfSignIn(here, false),
+    organizations: here.organizations,
+    signedInAt: here.signedInAt,
+    jobId: newId('jb'),
+  })
+  if (changed.status === 'refused') logWarn('my_passkey_not_changed', { code: changed.code })
+  return changed
+}
+
+/** Why one of somebody's own didn't end, as their screen says it. */
+const whyNotEnded = (code: string): PhoneError => {
+  if (code === 'phone_missing') return 'phone_gone'
+  return code === 'sign_in_again' ? code : 'failed'
 }
 
 /** The team's own line, once the passkey is added or ended: which account, and on what. */
 function logTeamPasskey(
   here: SignedInHere,
   step: 'passkey_added' | 'passkey_removed',
-  device: string | null,
+  { device }: ServiceResult['details'],
 ): void {
-  if (here.team) logInfo(`team_${step}`, { account: here.userId, device: device ?? 'unknown' })
+  if (here.team)
+    logInfo(`team_${step}`, { account: here.userId, device: String(device ?? 'unknown') })
 }
 
 /**
@@ -482,32 +485,13 @@ async function endMyPasskey(
   alerts: string | undefined,
 ): Promise<PhoneError | null> {
   if (!isPhoneAccountEmail(here.email)) {
-    const ended = await getAuthDb().transaction(async (tx) => {
-      const [key] = await tx
-        .update(authPasskey)
-        .set({ revokedAt: sql`now()`, updatedAt: sql`now()` })
-        .where(
-          and(
-            eq(authPasskey.id, id),
-            eq(authPasskey.userId, here.userId),
-            isNull(authPasskey.revokedAt),
-          ),
-        )
-        .returning({ device: authPasskey.device, lastUsedAt: authPasskey.lastUsedAt })
-      if (key === undefined) return null
-      if (key.lastUsedAt !== null) {
-        const ofThisSignIn = await tx
-          .select({ id: authSession.id })
-          .from(authSession)
-          .where(and(eq(authSession.id, here.sessionId), eq(authSession.passkeyId, id)))
-        const keep = ofThisSignIn.length === 0 ? (alerts ?? null) : null
-        if (!(await endAlertsElsewhere(here, keep))) throw new Error('its alerts may still come')
-      }
-      await logPasskey(here, 'passkey_removed', key.device as ReturnType<typeof deviceNamed>)
-      return key
+    const ended = await changeMyPasskey(here, {
+      type: 'remove',
+      passkeyId: id,
+      alertsHere: alerts === undefined ? null : endpointHashOf(alerts),
     })
-    if (ended === null) return 'phone_gone'
-    logTeamPasskey(here, 'passkey_removed', ended.device)
+    if (ended.status === 'refused') return whyNotEnded(ended.code)
+    logTeamPasskey(here, 'passkey_removed', ended.details)
     return null
   }
   // Such an account belongs to one person at one organisation.
@@ -525,9 +509,7 @@ async function endMyPasskey(
       jobId: newId('jb'),
     },
   )
-  if (result.status === 'accepted') return null
-  if (result.code === 'phone_missing') return 'phone_gone'
-  return result.code === 'sign_in_again' ? 'sign_in_again' : 'failed'
+  return result.status === 'accepted' ? null : whyNotEnded(result.code)
 }
 
 export function ownPhones() {
@@ -786,17 +768,12 @@ export function ownPhones() {
             const proven = await provenPasskey(ctx.body.passkey, question.challenge, site)
             if (proven === null) return no('no_lock_or_unsupported')
             const kept = keptOf(ctx, proven, ctx.body.passkey, site)
-            const added = await getAuthDb().transaction(async (tx) => {
-              const rows = await tx
-                .insert(authPasskey)
-                .values({ id: authModelId('passkey'), userId: here.userId, ...kept })
-                .onConflictDoNothing({ target: authPasskey.credentialId })
-                .returning({ id: authPasskey.id })
-              if (rows.length === 1) await logPasskey(here, 'passkey_added', kept.device)
-              return rows.length === 1
-            })
-            if (!added) return no('already_here')
-            logTeamPasskey(here, 'passkey_added', kept.device)
+            const added = await changeMyPasskey(here, { type: 'add', passkey: kept })
+            if (added.status === 'refused') {
+              const { code } = added
+              return no(code === 'already_here' || code === 'sign_in_again' ? code : 'failed')
+            }
+            logTeamPasskey(here, 'passkey_added', added.details)
             return ctx.json({ ok: true as const })
           } catch (error) {
             logError('passkey_add_failed', error)
