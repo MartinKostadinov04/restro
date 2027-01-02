@@ -3995,8 +3995,9 @@ export const paymentRefunds = restro.table(
      * When a reading first found that the provider holds the refund: asked for, not made yet
      * (#1398). Empty again once the provider says it is made or that it failed. The refund still
      * counts in `payments.refunded_minor`, which decides money; what people are told was refunded
-     * leaves it out (`refundsHeldSql`). Null on a row from before migration 0108 too, which says
-     * only that no reading found it held.
+     * leaves it out (`refundsHeldSql`). One that ended as not known keeps it, or is given it with
+     * `unknown_at`: its amount is in that total (#1412). Null on a row from before migration 0108
+     * too, which says only that no reading found it held.
      */
     pendingAt: timestamp('pending_at', { withTimezone: true }),
     /** When staff said the storno was made at the till, and the account that said so. */
@@ -4026,10 +4027,12 @@ export const paymentRefunds = restro.table(
      */
     holdId: text('hold_id'),
     /**
-     * When Restro recorded that nobody knows whether this refund of its own went through (#1290): a
-     * call of it had no answer, no list of the provider's was read after that call, and the
-     * provider then removed Restro's access to the account. Kept once set: what is known since is
-     * the person's answer below, or the provider's own word (`confirmed_at`, `failed_at`).
+     * When Restro recorded that nobody knows whether this refund went through: a call of it had no
+     * answer and the venue then removed Restro at the account (#1290); or the provider has it, and
+     * Restro can't follow it any more, because the venue removed Restro there or the provider's
+     * complete list doesn't hold it (#1412). One the provider named keeps its `pending_at`; where a
+     * reading shows it held again, that is the later of the two. What is known since is the
+     * person's answer below, or the provider's own word (`confirmed_at`, `failed_at`).
      */
     unknownAt: timestamp('unknown_at', { withTimezone: true }),
     /**
@@ -4112,10 +4115,11 @@ export const paymentRefunds = restro.table(
       'payment_refunds_storno',
       sql`(${t.stornoAt} is null) = (${t.stornoBy} is null) and (${t.stornoBy} is null or ${t.stornoBy} ~ ${SERVICE_ACTOR_PATTERN})`,
     ),
-    // Only a refund of Restro's own can be not known: the venue's own are the provider's word.
+    // A refund made outside Restro is on record only as the provider's list showed it, so one that is
+    // not known has the provider's id (#1412).
     check(
       'payment_refunds_unknown',
-      sql`${t.unknownAt} is null or ${t.origin} in ('line', 'share_ended')`,
+      sql`${t.unknownAt} is null or ${t.origin} in ('line', 'share_ended') or ${t.providerRefundRef} is not null`,
     ),
     // An answer only to a refund whose result isn't known, whole or not at all; "not refunded"
     // stands as failed until the provider itself names the refund: then its word decides.

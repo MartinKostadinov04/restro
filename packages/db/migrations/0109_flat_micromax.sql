@@ -1,0 +1,2 @@
+ALTER TABLE "restro"."payment_refunds" DROP CONSTRAINT "payment_refunds_unknown";--> statement-breakpoint
+ALTER TABLE "restro"."payment_refunds" ADD CONSTRAINT "payment_refunds_unknown" CHECK ("restro"."payment_refunds"."unknown_at" is null or "restro"."payment_refunds"."origin" in ('line', 'share_ended') or "restro"."payment_refunds"."provider_refund_ref" is not null);
