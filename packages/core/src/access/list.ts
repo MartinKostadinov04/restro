@@ -1341,7 +1341,10 @@ export const PERMISSION_LIST = {
     needs: ['songs.see'],
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
-    label: { en: 'Refuse a song', bg: 'Отказва песен' },
+    label: {
+      en: "Refuse a song and answer guests' reports",
+      bg: 'Отказва песен и отговаря на сигнали от гости',
+    },
   },
   'songs.greeting': {
     place: 'venue',
