@@ -12,6 +12,12 @@ import { and, eq, inArray, isNull, or, type SQL, sql } from 'drizzle-orm'
 
 import type { ServiceTx } from './definition'
 
+/** What reading a table's pauses takes: a command's transaction, or a worker's read of the venue. */
+type PauseReads = {
+  readonly tx: Pick<ServiceTx['tx'], 'select'>
+  readonly venueId: string
+}
+
 /** The details key that lists the venues a connection pause covers. */
 export const COVERED_VENUES_KEY = 'venueIds'
 
@@ -49,7 +55,7 @@ export function activePausesOfTable(table: {
  * POS connection the venue orders through (#79).
  */
 export async function orderingPaused(
-  stx: ServiceTx,
+  stx: PauseReads,
   tableId: string,
   barId: string | null,
 ): Promise<boolean> {
@@ -58,7 +64,7 @@ export async function orderingPaused(
 
 /** The first pause that stands in the way of ordering at this table, or null where none does. */
 export async function orderingPauseId(
-  stx: ServiceTx,
+  stx: PauseReads,
   tableId: string,
   barId: string | null,
 ): Promise<string | null> {

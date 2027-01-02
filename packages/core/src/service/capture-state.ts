@@ -73,12 +73,13 @@ export function billClosedUntaken(
 }
 
 /** The outcomes of the payment's steps called `name`, oldest first, by card (null: its own). */
-export async function stepsNamed(stx: StepReads, id: string, name: string): Promise<StepAnswer[]> {
+export async function stepsNamed(stx: StepReads, id: string, name: string): Promise<StepRow[]> {
   return await stx.tx
     .select({
       holdId: paymentSteps.holdId,
       outcome: paymentSteps.outcome,
       answer: paymentSteps.answer,
+      at: paymentSteps.at,
     })
     .from(paymentSteps)
     .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, name)))
@@ -117,6 +118,11 @@ export interface StepAnswer {
   readonly holdId: string | null
   readonly outcome: string
   readonly answer: string | null
+}
+
+/** `StepAnswer` with when the step was recorded, on the database's clock. */
+export interface StepRow extends StepAnswer {
+  readonly at: Date
 }
 
 /** `captureAnswers` of rows already read: one payment's captures, releases and shared cards. */

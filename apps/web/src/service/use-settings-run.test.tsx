@@ -26,8 +26,14 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 const BY_EMAIL = 'owner@example.test'
 const BY_PHONE = 'abc@people.restro.invalid'
 const OK = { ok: true } as const
-const ends = (phones: number) => ({ ok: false, error: 'phones_would_end', details: { phones } })
-const action = vi.fn<(endsPhones?: number) => Promise<Answer>>()
+/** The word for which phones, as the server would answer it: another one for other phones. */
+const which = (phones: number) => `these-${phones}`
+const ends = (phones: number) => ({
+  ok: false,
+  error: 'phones_would_end',
+  details: { phones, which: which(phones) },
+})
+const action = vi.fn<(endsPhones?: string) => Promise<Answer>>()
 
 function Screen({ email, options }: { email: string; options: RunOptions<Answer> }) {
   const { run, dialog } = useSettingsRun(email)
@@ -69,7 +75,7 @@ beforeEach(() => {
 })
 
 describe('a change that would end phones', () => {
-  it('says how many, and is made with that number once agreed to, without Undo', async () => {
+  it('says how many, and is made with the word for those once agreed to, without Undo', async () => {
     action.mockResolvedValueOnce(ends(2)).mockResolvedValueOnce(OK)
     const user = await change({ done: 'Done', undo: action })
     const dialog = await screen.findByRole('dialog', { name: 'Remove 2 phones too?' })
@@ -78,7 +84,7 @@ describe('a change that would end phones', () => {
     expect(action).toHaveBeenLastCalledWith(undefined)
     await user.click(screen.getByRole('button', { name: 'Change and remove phones' }))
     await waitFor(() => expect(toast.success).toHaveBeenCalled())
-    expect(action).toHaveBeenLastCalledWith(2)
+    expect(action).toHaveBeenLastCalledWith(which(2))
     expect(undoOf()).toBeUndefined()
     expect(toast.error).not.toHaveBeenCalled()
   })
@@ -121,7 +127,7 @@ describe('a change that would end phones', () => {
     expect(onCancel).toHaveBeenCalledTimes(1)
   })
 
-  it('asks again when more phones would end by then', async () => {
+  it('asks again when other phones would end by then', async () => {
     action.mockResolvedValueOnce(ends(1)).mockResolvedValueOnce(ends(3)).mockResolvedValueOnce(OK)
     const user = await change({ done: 'Done' })
     await screen.findByRole('dialog', { name: 'Remove 1 phone too?' })
@@ -129,7 +135,7 @@ describe('a change that would end phones', () => {
     await screen.findByRole('dialog', { name: 'Remove 3 phones too?' })
     await user.click(screen.getByRole('button', { name: 'Change and remove phones' }))
     await waitFor(() => expect(toast.success).toHaveBeenCalled())
-    expect(action.mock.calls).toEqual([[undefined], [1], [3]])
+    expect(action.mock.calls).toEqual([[undefined], [which(1)], [which(3)]])
   })
 
   it('has Undo as before when it ended none', async () => {

@@ -445,7 +445,7 @@ describe('saving a role', () => {
     vi.mocked(saveRoleAction).mockResolvedValue({
       ok: false,
       error: 'phones_would_end',
-      details: { phones: 1 },
+      details: { phones: 1, which: 'a'.repeat(64) },
     })
     const { user } = await open()
     await openGroup(user)
@@ -867,7 +867,7 @@ describe('one person', () => {
     vi.mocked(giveRoleAction).mockResolvedValue({
       ok: false,
       error: 'phones_would_end',
-      details: { phones: 1 },
+      details: { phones: 1, which: 'a'.repeat(64) },
     } as never)
     const user = await openAna()
     await user.click(await screen.findByRole('button', { name: 'Give a role' }))

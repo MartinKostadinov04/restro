@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { authClient } from '@/lib/auth-client'
 import { passkeysHere, signInByPasskey, signInTrouble } from '@/lib/own-phone'
+import { keepOnlyMyAlertsHere } from '@/service/push-device'
 
 const LoginSchema = z.object({
   email: z.email(),
@@ -48,6 +49,13 @@ export function LoginForm({ next, passkeys }: { next: string; passkeys: boolean 
     defaultValues: { email: '', password: '' },
   })
 
+  async function goIn() {
+    // The last one here may have left alerts on, and may be somebody else.
+    await keepOnlyMyAlertsHere()
+    router.replace(next)
+    router.refresh()
+  }
+
   async function onSubmit(values: LoginValues) {
     setError(null)
     const { error: failure } = await authClient.signIn.email({
@@ -58,8 +66,7 @@ export function LoginForm({ next, passkeys }: { next: string; passkeys: boolean 
       setError(failure.status === 429 ? 'tooMany' : failure.status === 401 ? 'invalid' : 'unknown')
       return
     }
-    router.replace(next)
-    router.refresh()
+    await goIn()
   }
 
   async function signInHere() {
@@ -71,8 +78,7 @@ export function LoginForm({ next, passkeys }: { next: string; passkeys: boolean 
       setAsking(false)
       return
     }
-    router.replace(next)
-    router.refresh()
+    await goIn()
   }
 
   return (

@@ -67,6 +67,22 @@ describe('the code', () => {
     }
   })
 
+  it('is asked about by every change of roles and staff but these, which change nobody’s permissions', () => {
+    const asks = ({ schema }: { readonly schema: unknown }) =>
+      'endsPhones' in (schema as { shape: object }).shape
+    const silent = Object.entries(SERVICE_COMMANDS)
+      .filter(([type, command]) => /^(role|staff)\./.test(type) && !asks(command))
+      .map(([type]) => type)
+    expect(silent.sort()).toEqual([
+      'role.copy',
+      'role.duplicate',
+      'staff.add',
+      'staff.link_account',
+      'staff.link_telegram',
+      'staff.rename',
+    ])
+  })
+
   it('knows the account made for a phone by its address', () => {
     expect(isPhoneAccountEmail(`abc@${PHONE_ACCOUNT_EMAIL_DOMAIN}`)).toBe(true)
     expect(isPhoneAccountEmail(`ABC@${PHONE_ACCOUNT_EMAIL_DOMAIN.toUpperCase()}`)).toBe(true)
@@ -194,18 +210,21 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
     )
     return { kind: 'user', userId: phone.userId, sessionId } as const
   }
-  /** A change that ends phones: it asks first, with their number, and is made once that is agreed. */
+  /** Which phones a change asks about, in the word a yes to it sends back. */
+  const askedAbout = async (command: ServiceCommand, phones: number) => {
+    const asked = await world.run(command, owner.as)
+    expect(asked).toMatchObject({ ...refused('phones_would_end'), details: { phones } })
+    return String(asked.status === 'refused' ? asked.details.which : '')
+  }
+  /** A change that ends phones: it asks first, about which, and is made once that is agreed. */
   const agreeing = async (
     command: ServiceCommand,
     phones: number,
     ends: readonly { readonly phoneId: string }[],
   ) => {
-    expect(await world.run(command, owner.as)).toMatchObject({
-      ...refused('phones_would_end'),
-      details: { phones },
-    })
+    const endsPhones = await askedAbout(command, phones)
     for (const phone of ends) expect(await live(phone)).toBe(true)
-    await world.accepted({ ...command, endsPhones: phones } as ServiceCommand, owner.as)
+    await world.accepted({ ...command, endsPhones } as unknown as ServiceCommand, owner.as)
     for (const phone of ends) expect(await live(phone)).toBe(false)
   }
   const one = async <Row extends object>(text: string, ...values: unknown[]) =>
@@ -1032,10 +1051,10 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       await agreeing({ type: 'staff.archive', staffMemberId: giver.id }, 2, [phone, next])
     })
 
-    it('a change is not made, and nothing of it stays, until as many phones are agreed to', async () => {
+    it('a change is not made, and nothing of it stays, until those very phones are agreed to', async () => {
       const role = await world.role([...MANAGING])
       const giver = await world.person([role, null])
-      await phoneOf(await somebody(), giver.as)
+      const swapped = await phoneOf(await somebody(), giver.as)
       const code = await codeFor(await somebody(), giver.as)
       await phoneOf(await somebody(), giver.as)
       const save = {
@@ -1050,20 +1069,55 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
           'select version, permissions from restro.roles where id = $1',
           role,
         )
-      for (const endsPhones of [undefined, 0, 1]) {
-        const command = endsPhones === undefined ? save : { ...save, endsPhones }
-        expect(await world.run(command, owner.as)).toMatchObject({
-          ...refused('phones_would_end'),
-          details: { phones: 2 },
-        })
-      }
+      const agreed = await askedAbout(save, 2)
+      // One is removed and another added meanwhile: still two, and not the two agreed to.
+      await world.accepted({ type: 'phone.end', phoneId: swapped.phoneId }, owner.as)
+      const added = await phoneOf(await somebody(), giver.as)
+      const now = await askedAbout({ ...save, endsPhones: agreed }, 2)
+      expect(now).not.toBe(agreed)
+      expect(await live(added)).toBe(true)
       expect(await held()).toMatchObject({ version: 1 })
       expect((await held())?.permissions).toContain('tonight.see')
       expect(await codeRow(code.codeId)).toMatchObject({ end_reason: null })
-      const saved = await world.run({ ...save, endsPhones: 2 }, owner.as)
+      const saved = await world.run({ ...save, endsPhones: now }, owner.as)
       expect(saved).toMatchObject({ status: 'accepted', details: { ownPhonesEnded: 2 } })
       expect((await held())?.permissions).not.toContain('tonight.see')
     })
+  })
+
+  it('a change of nobody’s permissions ends no phone that had outgrown its giver before, and never asks', async () => {
+    const role = await world.role([...MANAGING])
+    const giver = await world.person([role, null])
+    const phone = await phoneOf(await somebody(), giver.as)
+    const other = await somebody()
+    await phoneOf(other)
+    // Behind every command's back, so that none has asked about it yet.
+    await world.owner.query(
+      "update restro.roles set permissions = array_remove(permissions, 'tonight.see') where id = $1",
+      [role],
+    )
+    const staffMemberId = other.id as `sm_${string}`
+    const commands: ServiceCommand[] = [
+      { type: 'staff.rename', staffMemberId, displayName: 'New name' },
+      { type: 'pin.reset', staffMemberId },
+      { type: 'pin.reset_many', staffMemberIds: [staffMemberId] },
+      { type: 'pin.reveal', staffMemberIds: [staffMemberId] },
+      { type: 'staff.link_telegram', staffMemberId, telegramUserId: null },
+      { type: 'staff.link_account', staffMemberId, userId: null },
+      { type: 'staff.add', displayName: 'Somebody new', roleId: small },
+      { type: 'role.copy', fromRoleId: small, name: 'A copy' },
+      { type: 'role.duplicate', fromRoleId: small, name: 'Another copy' },
+    ]
+    for (const command of commands) {
+      await world.accepted(command, owner.as)
+      expect(await live(phone), command.type).toBe(true)
+    }
+    // The next one that does change them asks.
+    await agreeing(
+      { type: 'staff.give_role', staffMemberId, roleId: managing, where: 'organization' },
+      1,
+      [phone],
+    )
   })
 
   describe('what the settings read', () => {

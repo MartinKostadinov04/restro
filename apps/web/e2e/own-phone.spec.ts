@@ -1,5 +1,6 @@
 import { type Browser, type CDPSession, expect, type Page, test } from '@playwright/test'
 
+import { endpointFor, rowOf, stubPush } from './push-stub'
 import { signInAs } from './sign-in'
 import { ADMIN_EMAIL, expectHydrated, PASSKEY_ORIGIN, VENUE_NAME } from './support'
 
@@ -10,6 +11,7 @@ import { ADMIN_EMAIL, expectHydrated, PASSKEY_ORIGIN, VENUE_NAME } from './suppo
 //   The phone signs out and in again with its lock, and no email
 //   The code works once; a phone whose lock isn't used gets nothing, and the code stays good
 //   The owner removes the phone: it is out at its next page and can't sign in again
+//   Alerts stay with their person: whoever takes the phone over, or signs in on it next, gets none
 //   Where a phone can't be set up, the page names the shared tablet
 //
 // A passkey belongs to a name, never to an IP address, so these pages are served on `localhost`
@@ -32,14 +34,17 @@ interface Phone {
   readonly close: () => Promise<void>
 }
 
-/** A phone: a browser of its own at a phone's size, with a screen lock. */
-async function phone(browser: Browser): Promise<Phone> {
+/** A phone: a browser of its own at a phone's size, with a screen lock; `alertsAt` is its push address. */
+async function phone(browser: Browser, alertsAt?: string): Promise<Phone> {
   const context = await browser.newContext({
     baseURL: PASSKEY_ORIGIN,
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
   })
+  if (alertsAt !== undefined) {
+    await stubPush(context, { permission: 'granted', endpoint: alertsAt })
+  }
   const page = await context.newPage()
   const devtools: CDPSession = await context.newCDPSession(page)
   await devtools.send('WebAuthn.enable')
@@ -78,6 +83,7 @@ const noSidewaysScroll = async (page: Page) =>
 let owner: Page
 let theirs: Phone
 let inside = ''
+let venue = ''
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(180_000)
@@ -94,7 +100,8 @@ test.beforeAll(async ({ browser }) => {
     .click()
   await expect(owner).toHaveURL(/\/venues\/vn_[^/?]+/)
   const venueId = new URL(owner.url()).pathname.split('/')[2] ?? ''
-  await owner.goto(`/venues/${venueId}/settings?section=staff`)
+  venue = `/venues/${venueId}`
+  await owner.goto(`${venue}/settings?section=staff`)
   await owner.getByRole('button', { name: 'Добави човек' }).first().click()
   await owner.getByLabel('Име').fill(PERSON)
   await owner.getByRole('button', { name: 'Добави', exact: true }).click()
@@ -169,6 +176,53 @@ test('ends at once when the owner removes the phone', async () => {
     'Това устройство вече не може да влиза. Поискайте нов код или влезте с имейл.',
   )
   await expect(page).toHaveURL(/\/login/)
+})
+
+test('alerts stay with their person, whoever has the phone next', async ({ browser }) => {
+  const alertsAt = endpointFor('taken-over')
+  const taken = await phone(browser, alertsAt)
+  const { page } = taken
+  const held = () => page.evaluate(() => sessionStorage.getItem('push.held'))
+  const live = async () => (await rowOf(alertsAt)).filter((row) => row.revoked_at === null)
+  const turnOn = async () => {
+    await page.goto(`${venue}/tonight`)
+    await page.getByTestId('push-control').getByRole('button', { name: 'Включи' }).click()
+    await expect(page.getByTestId('push-control')).toHaveAttribute('data-state', 'on')
+    await expect.poll(held).toBe('1')
+  }
+
+  // The owner's alerts are on, and then the phone is somebody else's.
+  await signInAs(page, ADMIN_EMAIL, { lands: /\/venues$/, fresh: true })
+  await turnOn()
+  expect(await live()).toMatchObject([{ email: ADMIN_EMAIL }])
+  await owner.getByRole('button', { name: 'Добави телефон' }).click()
+  await typeCode(page, (await dialog().getByTestId('person-phone-code').textContent()) ?? '')
+  await expect(page).toHaveURL(INSIDE, { timeout: 30_000 })
+  expect(await held()).toBe('0')
+  expect(await live()).toEqual([])
+
+  // Theirs are on. Their sign-in runs out: signing in again keeps them, and somebody else ends them.
+  await turnOn()
+  await page.context().clearCookies()
+  await page.goto('/login')
+  await page.getByRole('button', { name: 'Влез без парола' }).click()
+  await expect(page).toHaveURL(INSIDE, { timeout: 30_000 })
+  expect(await held()).toBe('1')
+  expect(await live()).toHaveLength(1)
+  await page.context().clearCookies()
+  await signInAs(page, ADMIN_EMAIL, { lands: /\/venues$/, fresh: true })
+  expect(await held()).toBe('0')
+
+  // Signing out ends them on both sides.
+  await turnOn()
+  expect(await live()).toMatchObject([{ email: ADMIN_EMAIL }])
+  await page.getByRole('button', { name: 'Отвори менюто' }).click()
+  await page.getByTestId('user-menu').click()
+  await page.getByTestId('sign-out').click()
+  await expect(page).toHaveURL(/\/login/)
+  expect(await held()).toBe('0')
+  expect(await live()).toEqual([])
+  await taken.close()
 })
 
 test('names the shared tablet where a phone can’t be set up', async ({ page }) => {

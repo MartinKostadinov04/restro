@@ -162,7 +162,13 @@ describe('the phones', () => {
 describe('the code', () => {
   /** Opens the dialog with the clock in the test's hand. */
   const open = async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-12-01T20:05:00.000Z') })
+    vi.mocked(addPhoneAction).mockResolvedValue({
+      ok: true,
+      codeId: CODE,
+      code: 'ABC-DEF-GHJ',
+      expiresAt: '2026-12-01T20:15:00.000Z',
+    })
     draw()
     fireEvent.click(screen.getByRole('button', { name: 'Add a phone' }))
     return screen.findByRole('dialog', { name: 'Code for Ana' })
@@ -177,7 +183,11 @@ describe('the code', () => {
     expect(addPhoneAction).toHaveBeenCalledWith({ venueId: VENUE, staffMemberId: ANA })
     expect(screen.getByTestId('person-phone-code').textContent).toBe('ABC-DEF-GHJ')
     expect(dialog.textContent).toContain(`open ${window.location.origin}/phone and type the code`)
-    expect(within(dialog).getByRole('status').textContent).toContain('Waiting for the phone.')
+    // Until when, as the venue's clocks say it, wherever whoever looks is.
+    expect(dialog.textContent?.match(/9:15 AM/g)).toHaveLength(2)
+    expect(within(dialog).getByRole('status').textContent).toMatch(
+      /^Waiting for the phone\..*9:15 AM/,
+    )
   })
 
   it('says the phone is in, reads the list again and asks no more', async () => {

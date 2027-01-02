@@ -46,7 +46,7 @@ export interface RunOptions<R extends Answer> {
   /** A line of its own under the success toast. */
   readonly note?: string | ((answer: R) => string)
   /** Puts the change back; the toast then carries "Undo", unless the change ended phones for good. */
-  readonly undo?: (endsPhones?: number) => Promise<R>
+  readonly undo?: (endsPhones?: string) => Promise<R>
   /**
    * The name of the person the change, or its "Undo", gives more: the phones it would end are then
    * theirs, and not those of somebody who got a code from a person losing something.
@@ -76,10 +76,10 @@ export interface RunOptions<R extends Answer> {
 type Words = (error: string, details?: unknown) => string | undefined
 
 /**
- * A change as `run` makes it. `endsPhones` is how many phones somebody agreed to end with it, for an
+ * A change as `run` makes it. `endsPhones` says which phones somebody agreed to end with it, for an
  * action that can (`phones_would_end`).
  */
-type Action<R extends Answer> = (endsPhones?: number) => Promise<R>
+type Action<R extends Answer> = (endsPhones?: string) => Promise<R>
 
 /** Refusal codes with a sentence of their own under `ownerSettings.err`. */
 const KNOWN = new Set([
@@ -162,7 +162,7 @@ export function useSettingsRun(email: string) {
   )
 
   const run = useCallback(
-    <R extends Answer>(action: Action<R>, options: RunOptions<R> = {}, endsPhones?: number) => {
+    <R extends Answer>(action: Action<R>, options: RunOptions<R> = {}, endsPhones?: string) => {
       const start = options.background
         ? (work: () => Promise<void>) => void work()
         : startTransition
@@ -191,9 +191,9 @@ export function useSettingsRun(email: string) {
           }
           const phones = phonesIn(answer.details)
           if (error === 'phones_would_end' && phones !== null) {
-            const go = () => run(action, options, phones)
+            const go = () => run(action, options, phones.which)
             const { gives, editsRole, onCancel: cancel } = options
-            setEnding((all) => [...all, { phones, gives, editsRole, go, cancel }])
+            setEnding((all) => [...all, { phones: phones.count, gives, editsRole, go, cancel }])
             options.onFail?.(error)
             return
           }
@@ -267,11 +267,10 @@ export function useSettingsRun(email: string) {
   return { pending, run, dialog, sentence }
 }
 
-/** How many phones a refused change would end, from what it answered. */
-function phonesIn(details: unknown): number | null {
-  const phones =
-    typeof details === 'object' && details !== null && 'phones' in details ? details.phones : null
-  return typeof phones === 'number' ? phones : null
+/** The phones a refused change would end, from what it answered: how many, and which. */
+function phonesIn(details: unknown): { readonly count: number; readonly which: string } | null {
+  const { phones, which } = (details ?? {}) as { phones?: unknown; which?: unknown }
+  return typeof phones === 'number' && typeof which === 'string' ? { count: phones, which } : null
 }
 
 /**

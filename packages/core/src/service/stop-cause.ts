@@ -220,8 +220,9 @@ function pausedOf(details: unknown): Details | null {
 /**
  * What the entry of a table payment's move says of why it ended: the cause it points at, or, where a
  * pause has no entry to point at, who paused (`PAUSED_BY`). Only the writer that saw the pause names
- * it (`payment.claim_table`), and the entries after it repeat what the first one said: a pause that
- * began since ended nothing. Where neither is known it says nothing.
+ * it (`queueWait`, where a payment's wait is used up), and the entries after it repeat what the first
+ * one said, from the line that sends its items back on: a pause that began since ended nothing. Where
+ * neither is known it says nothing.
  */
 export async function whyEnded(
   stx: ServiceTx,
@@ -229,7 +230,7 @@ export async function whyEnded(
   details: Details | undefined,
 ): Promise<{ readonly causeSeq?: number; readonly details?: Details }> {
   const { paymentId, from, to, reason } = ending
-  if (from !== null && ENDING_STATES.includes(from) && from !== to) {
+  if (from !== null && [...ENDING_STATES, 'isolated'].includes(from) && from !== to) {
     const began =
       ENDED_STATES.includes(to) && PAUSED_REASONS.includes(reason ?? '')
         ? pausedOf((await beganBy(stx, paymentId, from, null))?.details)
@@ -237,7 +238,7 @@ export async function whyEnded(
     if (began !== null) return { details: { ...details, ...began } }
   }
   // Under ordering's pause too: a stop of paying may have ended its charge for good before that. At
-  // the venue's current account no other stop stands there, since `payment.claim_table` names
+  // the venue's current account no other stop stands there, since `queueWait` is asked for
   // ordering's only where none does; it does not look at an earlier account the payment is kept at,
   // which `causeAt` does.
   const cause = await causeOfEnding(stx, ending)

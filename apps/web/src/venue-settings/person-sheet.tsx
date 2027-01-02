@@ -179,7 +179,7 @@ function Person({
       ...(returns
         ? {
             undoGives: person.name,
-            undo: async (endsPhones?: number) => {
+            undo: async (endsPhones?: string) => {
               const answer = await giveRoleAction({ ...input, endsPhones })
               if (answer.ok && 'pin' in answer && answer.pin !== undefined) {
                 onNewPin({
@@ -455,7 +455,7 @@ function GiveDialog({
         }
       },
       ...(undoable
-        ? { undo: (endsPhones?: number) => endRoleAction({ ...input, endsPhones }) }
+        ? { undo: (endsPhones?: string) => endRoleAction({ ...input, endsPhones }) }
         : {}),
     })
   }

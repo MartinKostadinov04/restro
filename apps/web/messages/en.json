@@ -468,6 +468,7 @@
       "failed": "Setting up failed. Try again.",
       "unsupported": "This phone can't sign in this way. Use your PIN on the shared tablet.",
       "no_lock_or_unsupported": "This phone can't be set up. Check that it has a screen lock and try again, or use your PIN on the shared tablet.",
+      "other_browser": "Or open this page in Safari or Chrome.",
       "in_app": "If you opened this page inside another app, open it in Safari or Chrome.",
       "already_here": "This phone can already sign in. Go to the sign-in page."
     }

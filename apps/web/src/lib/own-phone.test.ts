@@ -2,6 +2,8 @@
 import { startAuthentication, startRegistration, WebAuthnError } from '@simplewebauthn/browser'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { alertsHere } from '@/service/push-device'
+
 import { setUpPhone, signInByPasskey } from './own-phone'
 
 vi.mock('@simplewebauthn/browser', async (original) => ({
@@ -9,6 +11,8 @@ vi.mock('@simplewebauthn/browser', async (original) => ({
   startAuthentication: vi.fn(),
   startRegistration: vi.fn(),
 }))
+
+vi.mock('@/service/push-device', () => ({ alertsHere: vi.fn(async () => null) }))
 
 const fetched = vi.fn<typeof fetch>()
 vi.stubGlobal('fetch', fetched)
@@ -72,6 +76,22 @@ describe('setUpPhone', () => {
   it('says it failed when the connection is down', async () => {
     fetched.mockRejectedValue(new TypeError('offline'))
     expect(await setUpPhone('ABC')).toEqual({ ok: false, error: 'failed' })
+  })
+})
+
+describe('a browser where somebody’s alerts are on', () => {
+  it('sends their address along, for the server to end them by', async () => {
+    const alerts = 'https://push.example.test/this-phone'
+    vi.mocked(alertsHere).mockResolvedValueOnce(alerts).mockResolvedValueOnce(alerts)
+    fetched.mockImplementation(async () => json({ ok: true, options: {} }))
+    await setUpPhone('ABC-DEF-GHJ')
+    await signInByPasskey('sign_in')
+    expect(sent().map(([, body]) => body)).toEqual([
+      { code: 'ABC-DEF-GHJ' },
+      { passkey: { id: 'made' }, alerts },
+      { for: 'sign_in' },
+      { passkey: { id: 'used' }, alerts },
+    ])
   })
 })
 

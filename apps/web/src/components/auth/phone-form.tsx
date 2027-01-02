@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { lockHere, type PhoneTrouble, passkeysHere, setUpPhone } from '@/lib/own-phone'
+import { keepOnlyMyAlertsHere } from '@/service/push-device'
 
 /** A trouble with a sentence here; `phone_gone` is a sign-in's, and can't be an answer to a code. */
 const worded = (error: PhoneTrouble) => (error === 'phone_gone' ? 'failed' : error)
@@ -22,9 +23,13 @@ export function PhoneForm({ available }: { available: boolean }) {
   const [error, setError] = useState<PhoneTrouble | null>(null)
   const [busy, setBusy] = useState(false)
   // Until the page is interactive nothing is known of the phone and the button stays disabled.
-  const [phone, setPhone] = useState<'asking' | 'ready' | 'doubtful' | 'unsupported'>('asking')
+  const [phone, setPhone] = useState<
+    'asking' | 'ready' | 'doubtful' | 'unsupported' | 'other_browser'
+  >('asking')
   useEffect(() => {
-    if (!available || !passkeysHere()) return setPhone('unsupported')
+    if (!available) return setPhone('unsupported')
+    // The phone may have them where this browser has none, such as one inside another app.
+    if (!passkeysHere()) return setPhone('other_browser')
     setPhone('ready')
     // A phone that says it has no lock is warned and may still try: some say so and have one.
     void lockHere().then((has) => setPhone(has ? 'ready' : 'doubtful'))
@@ -39,6 +44,8 @@ export function PhoneForm({ available }: { available: boolean }) {
       setBusy(false)
       return
     }
+    // Whoever had alerts on in this browser before gets none on a phone that isn't theirs.
+    if (answer.signedIn) await keepOnlyMyAlertsHere()
     router.replace(answer.signedIn ? '/' : '/login')
     router.refresh()
   }
@@ -48,10 +55,11 @@ export function PhoneForm({ available }: { available: boolean }) {
       {t('error.no_lock_or_unsupported')} {t('error.in_app')}
     </>
   )
-  if (phone === 'unsupported') {
+  if (phone === 'unsupported' || phone === 'other_browser') {
     return (
       <p className="text-sm" role="alert" data-testid="phone-error">
         {t('error.unsupported')}
+        {phone === 'other_browser' ? ` ${t('error.other_browser')}` : null}
       </p>
     )
   }
