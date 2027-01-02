@@ -32,6 +32,8 @@ export interface ShareRefundTry {
   readonly holdId: string | null
   readonly failedAt: Date | null
   readonly providerRefundRef: string | null
+  /** When the provider said that it holds the refund (#1398): sent, and not made yet. */
+  readonly pendingAt: Date | null
   readonly confirmedAt: Date | null
   /** When Restro said that nobody knows whether it went through (#1290); null for any other. */
   readonly unknownAt: Date | null

@@ -65,7 +65,18 @@ import {
   withTenantAtOneMoment,
 } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+} from 'drizzle-orm'
 
 import { itemsOfVenue } from '../apply/unplaced'
 import { type GuestEventInput, recordEvents } from '../events'
@@ -129,7 +140,14 @@ import {
   type TableStateRead,
   type TableStateUnchanged,
 } from './read'
-import { refundedInFull, refundResultColumns, standingAnswer } from './refund-result'
+import {
+  cardRefundsHeldSql,
+  refundHeld,
+  refundMadeInFull,
+  refundResultColumns,
+  refundsHeldSql,
+  standingAnswer,
+} from './refund-result'
 import type { PriceChange, Refused, ServiceResult } from './results'
 import { loadSendMenu } from './send-menu'
 import { cardRefundFailed, cardRefundNotKnown } from './share-refund-state'
@@ -2213,7 +2231,7 @@ export async function guestPayment(
 
   const found = await withTenantAtOneMoment(pool, target.tenantId, async (tx) => {
     const [payment] = await tx
-      .select()
+      .select({ ...getTableColumns(payments), heldMinor: refundsHeldSql })
       .from(payments)
       .where(
         and(
@@ -2342,8 +2360,10 @@ export async function guestPayment(
           }
         : null,
     ...(found.stop === undefined ? {} : { stopped: found.stop }),
-    ...(moneyTaken(payment) && refundedInFull(payment) ? { refundedInFull: true as const } : {}),
-    ...(paidTwice(payment) && !refundedInFull(payment) ? { paidTwice: true as const } : {}),
+    // A refund that the provider still holds isn't made: the guest keeps reading what they read
+    // before it (#1398).
+    ...(moneyTaken(payment) && refundMadeInFull(payment) ? { refundedInFull: true as const } : {}),
+    ...(paidTwice(payment) && !refundMadeInFull(payment) ? { paidTwice: true as const } : {}),
     ...(found.newPrices === null ? {} : { priceChanged: found.newPrices }),
     next: found.stop === undefined || found.stop === 'checking' ? PAYMENT_POLL_MS : LET_GO_POLL_MS,
   }
@@ -2541,7 +2561,7 @@ async function readShare(
     if (payment === undefined) return null
     const readHolds = () =>
       tx
-        .select()
+        .select({ ...getTableColumns(paymentHolds), heldMinor: cardRefundsHeldSql })
         .from(paymentHolds)
         .where(eq(paymentHolds.paymentId, payment.id))
         .orderBy(asc(paymentHolds.createdAt), asc(paymentHolds.id))
@@ -2590,9 +2610,10 @@ async function readShare(
       (refunds.some(
         (row) =>
           row.failedAt === null &&
+          !refundHeld(row) &&
           (row.providerRefundRef !== null || standingAnswer(row) === 'refunded'),
       ) ||
-        refundedInFull(mine))
+        refundMadeInFull(mine))
     const refundFailed = mine !== null && cardRefundFailed(mine, refunds)
     const refundUnknown = mine !== null && cardRefundNotKnown(mine, refunds)
     const stop = await shareStop({ tx, venueId: target.venueId }, payment, holds, mine)
@@ -2669,9 +2690,8 @@ async function readShare(
       mine === null
         ? null
         : {
-            // Charged after it was let go: it is being given back until its refund is sent, or the
-            // venue has refunded it itself. A
-            // share whose end says nothing was charged is not this guest's: their own phone says
+            // Charged after it was let go: it is being given back until its refund is sent and the
+            // provider doesn't hold it (#1398), or the venue has refunded it itself. A share whose end says nothing was charged is not this guest's: their own phone says
             // the venue is checking (`outcome_unknown`), as for any card that was charged (#1290).
             // One charged and refunded in full while paying is stopped reads the same.
             state: !chargedAfterLetGo(mine)
@@ -2710,10 +2730,10 @@ async function readShare(
             !chargedAfterLetGo(mine) &&
             found.stop.mineRefunded !== true &&
             payment.reason !== SHARE_REFUNDED &&
-            refundedInFull(mine)
+            refundMadeInFull(mine)
               ? { refundedInFull: true as const }
               : {}),
-            ...(paidTwice(payment) && mine.state === 'captured' && !refundedInFull(mine)
+            ...(paidTwice(payment) && mine.state === 'captured' && !refundMadeInFull(mine)
               ? { paidTwice: true as const }
               : {}),
           },

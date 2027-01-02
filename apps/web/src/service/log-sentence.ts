@@ -475,13 +475,17 @@ export const SENTENCES = {
       ? `${c.say('sq_bk', { song: songText(l, c) })} · ${answer}`
       : c.say('lg_pay_answer', { table: c.table(l), answer })
   },
-  // A refund the venue made at its provider (#222). A refund that did not go through says so, in
-  // the sheet's words; the storno taken back by Undo has the lead's words, awaiting Martin.
+  // A refund the venue made at its provider (#222). One its provider still held says that it isn't
+  // made yet, and a line of its own follows once it is (#1398). A refund that did not go through says
+  // so, in the sheet's words; the storno taken back by Undo has the lead's words, awaiting Martin.
   'payment.refund_seen': (l, c) => {
     const provider = l.provider ?? c.say('pb_provider_none')
     return l.refundFailed
       ? c.say('py_refund_failed', { provider })
-      : c.say('lg_pay_refund', { amt: c.money(l.amountMinor ?? 0), provider })
+      : c.say(l.refundHeld === true ? 'lg_pay_refund_held' : 'lg_pay_refund', {
+          amt: c.money(l.amountMinor ?? 0),
+          provider,
+        })
   },
   // A refund Restro sends for a line staff marked "Not served" (148): who asked, then each step.
   'payment.refund_requested': (l, c) =>

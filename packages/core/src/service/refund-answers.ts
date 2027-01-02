@@ -33,8 +33,15 @@ import {
   type RefundRow,
   refundPlaceOf,
 } from './payment-refunds'
+import { ownRefund } from './refund-origins'
 import { receiptNotKnown } from './refund-receipt'
-import { REFUND_ANSWERS, type RefundAnswer, refundNotKnown, standingAnswer } from './refund-result'
+import {
+  REFUND_ANSWERS,
+  type RefundAnswer,
+  refundHeld,
+  refundNotKnown,
+  standingAnswer,
+} from './refund-result'
 import { accepted, refused, type ServiceResult } from './results'
 import { changedSince, tokenEntry, UndoTokenSchema } from './undo'
 
@@ -211,7 +218,8 @@ function paymentRefundAnswerUndo() {
 /**
  * `payment.no_receipt`: no receipt was printed for the payment, so its refund needs no storno. Only
  * while nobody knows of one (`receiptNotKnown`), else `receipt_known`; `storno_answered` where the
- * storno was recorded first.
+ * storno was recorded first; `refund_held` for one made outside Restro that the provider still holds,
+ * as for its storno (`markStorno`).
  */
 function paymentNoReceipt() {
   return defineCommand({
@@ -225,6 +233,7 @@ function paymentNoReceipt() {
       if (isRefused(got)) return got
       const { payment, refund } = got
       if (refund.failedAt !== null) return refused(null, 'refund_failed')
+      if (!ownRefund(refund) && refundHeld(refund)) return refused(null, 'refund_held')
       // Nobody asks about a receipt before anyone knows that money went back, nor where none is due.
       if (refundNotKnown(refund) || (await noReceiptOf(stx, payment, refund.holdId))) {
         return refused(null, 'invalid_command')

@@ -558,6 +558,8 @@ export interface LogLineView {
   /** A dispute line's state (`payment.dispute`), a refund line's `failed` (#222). */
   readonly disputeState: 'open' | 'won' | 'lost' | 'none' | null
   readonly refundFailed: boolean
+  /** A refund made outside Restro that its provider still held at this line (#1398). */
+  readonly refundHeld?: boolean
   /** A storno line taken back by Undo (#222). */
   readonly stornoUndone: boolean
   /** A "Got it" line taken back by Undo (#234). */
@@ -977,6 +979,7 @@ export function logLineView(
           : 'none'
         : null,
     refundFailed: line.kind === 'payment.refund_seen' && line.toState === 'failed',
+    ...(line.kind === 'payment.refund_seen' && line.toState === 'held' ? { refundHeld: true } : {}),
     stornoUndone: line.kind === 'payment.storno' && line.toState === 'open',
     refundSeenUndone: line.kind === 'payment.refund_failed_seen' && line.toState === 'open',
     ...(line.kind === 'payment.refund_requested' || line.kind === 'payment.refund_sent'

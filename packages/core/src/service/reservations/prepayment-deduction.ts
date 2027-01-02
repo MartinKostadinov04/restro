@@ -23,7 +23,7 @@
 // (`advanceHeld`).
 
 import { alerts, payments, type ReadTx, reservationSettings, reservations } from '@restro/db'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, lte, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { newId } from '../../ids'
@@ -134,12 +134,14 @@ export type WhileDeductedKind =
  * bank (#656), both read by `payment.observe`, while a card payment holds its credit to take off a
  * bill (D181): the party may get the money back twice. The owners are told once per such payment
  * and kind, with its table; nothing is blocked or undone. Plain reads and one alert row; called
- * under the prepayment's own lock.
+ * under the prepayment's own lock. `before` leaves out a payment started after it: the refund was on
+ * record by then, held by the provider, and that payment took off only what was left (#1398).
  */
 export async function alertWhileDeducted(
   stx: ServiceTx,
   reservationId: string,
   kind: WhileDeductedKind,
+  before: Date | null = null,
 ): Promise<void> {
   const [holder] = await stx.tx
     .select({ id: payments.id, tableId: payments.tableId, sittingId: payments.sittingId })
@@ -149,6 +151,7 @@ export async function alertWhileDeducted(
         eq(payments.venueId, stx.venueId),
         eq(payments.advanceReservationId, reservationId),
         advanceHeld(payments),
+        ...(before === null ? [] : [lte(payments.createdAt, before)]),
       ),
     )
   if (holder === undefined) return

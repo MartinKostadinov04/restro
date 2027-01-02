@@ -25,7 +25,9 @@
 // starts clean. Not cleared: an alert that ends by itself (a pause, `closesItself`), one only an
 // answer closes (the payment questions a card hold waits on, `closesByAnswer`), a money alert, which
 // repeats until a person closes it (`untilDone`, D122 §7), an empty bill left to staff
-// (`keptPastDay`, #1465), and Restro's own (`audience = 'restro'`).
+// or a refund held for a day (`keptPastDay`, #1465, #1398), a refund made outside Restro that the
+// provider still holds (#1398: it closes when the refund is made or failed), and Restro's own
+// (`audience = 'restro'`).
 // A close that is refused clears nothing.
 //
 // Locks, in the fixed order: the day's sittings (by table), its sent orders, the alerts to clear,
@@ -312,12 +314,13 @@ export async function funnelTotals(
 
 /**
  * Locks the day's open venue alerts the close clears: not a pause (it ends by itself), not a
- * question only an answer closes, not Restro's own. The rows are read first, then locked in id
- * order and read again, so a Done pressed in between is not cleared a second time.
+ * question only an answer closes, not a refund the provider still holds, not Restro's own. The rows
+ * are read first, then locked in id order and read again, so a Done pressed in between is not
+ * cleared a second time.
  */
 async function lockAlertsToClear(stx: ServiceTx, day: string) {
   const open = await stx.tx
-    .select({ id: alerts.id, kind: alerts.kind })
+    .select({ id: alerts.id, kind: alerts.kind, details: alerts.details })
     .from(alerts)
     .where(
       and(
@@ -336,7 +339,8 @@ async function lockAlertsToClear(stx: ServiceTx, day: string) {
           !rule.closesItself &&
           !rule.closesByAnswer &&
           rule.untilDone !== true &&
-          rule.keptPastDay !== true
+          rule.keptPastDay !== true &&
+          row.details.held !== true
         )
       })
       .map((row) => row.id),

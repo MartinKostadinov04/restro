@@ -20,6 +20,8 @@
 //     2. named: read the payment and its refunds back from the provider and record them
 //        (`payment.observe`), which is the only thing that makes the refund "refunded" (D72: no
 //        local success).
+//   One the provider holds (#1398), ours or made outside Restro, is read again once an hour at most,
+//   after these (`held-refunds.ts`).
 //
 // It never blocks a refund staff confirmed. The nightly alarm (`refund-tripwire.ts`) blocks
 // nothing at all. What stops new taps is the route being switched off, and only a stray refund (one
@@ -58,6 +60,7 @@ import { describeError } from '../errors'
 import type { Logger } from '../logger'
 import { RefundKeyAnswers, settleRefundKeys } from '../payments/refund-key'
 import { refusalFields } from '../payments/refusal-log'
+import { type HeldRefundTimes, readHeldRefunds } from './held-refunds'
 import { callIdOf } from './payment-account'
 import { defineJob, type JobDefinition } from './types'
 
@@ -77,6 +80,8 @@ export interface RefundProgress {
   after: RefundPlace | null
   /** How many refunds the log last named for each reason nothing can be asked about them. */
   warned?: ReadonlyMap<CantAsk, number>
+  /** When each card with a refund the provider holds is read next. */
+  heldTimes?: HeldRefundTimes
 }
 
 /**
@@ -212,6 +217,7 @@ async function readBack(
         ref: refund.ref.provider,
         amountMinor: refund.amountMinor,
         failed: refund.failed,
+        pending: refund.pending,
         ...(refund.restroRefundId === undefined ? {} : { restroRefundId: refund.restroRefundId }),
       })),
       dispute: payment.value.dispute,
@@ -481,6 +487,19 @@ export async function runPaymentRefunds(
     warned.set(reason, stopped ? Math.max(said.count, before) : said.count)
   }
   progress.warned = warned
+  progress.heldTimes ??= new Map()
+  try {
+    const held = await readHeldRefunds(
+      env,
+      deps,
+      progress.heldTimes,
+      () => performance.now() - startedAt < budgetMs,
+    )
+    did.readBack += held.read
+    did.waiting += held.unread
+  } catch (error) {
+    env.log.error({ err: describeError(error) }, 'the refunds a provider holds could not be read')
+  }
   try {
     await settleRefundKeys(env, deps.providers, keyAnswers)
   } catch (error) {

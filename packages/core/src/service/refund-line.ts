@@ -108,7 +108,7 @@ import {
 } from './payment-refunds'
 import { advanceBill, advanceBillOn, advancePrepaymentOf, refundBillIdSql } from './refund-advance'
 import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
-import { refundGivenUpSql, standingAnswer } from './refund-result'
+import { refundGivenUpSql, refundHeld, standingAnswer } from './refund-result'
 import {
   earlierUnknownSql,
   refundAccessRefusalsSql,
@@ -567,7 +567,8 @@ function cardBounds(
 
 /**
  * What a card's own rows still owe it, not yet in what the provider lists as refunded: Restro's
- * refunds of it that did not fail and are not read back yet.
+ * refunds of it that did not fail and are not read back yet. One that the provider holds was read
+ * back: it is in that total already.
  */
 function pendingOnCard(rows: readonly RefundRow[], holdId: string): number {
   return rows
@@ -576,7 +577,8 @@ function pendingOnCard(rows: readonly RefundRow[], holdId: string): number {
         row.holdId === holdId &&
         row.origin === 'line' &&
         row.failedAt === null &&
-        row.confirmedAt === null,
+        row.confirmedAt === null &&
+        row.pendingAt === null,
     )
     .reduce((total, row) => addMinor(total, row.amountMinor), 0)
 }
@@ -708,6 +710,7 @@ function failedParts(lineRows: readonly RefundRow[]): RefundRow[] {
       holdId: row.holdId,
       amountMinor: row.amountMinor,
       failedAt: row.failedAt,
+      pendingAt: row.pendingAt,
       confirmedAt: row.confirmedAt,
       unknownAt: row.unknownAt,
       answer: row.answer,
@@ -718,7 +721,8 @@ function failedParts(lineRows: readonly RefundRow[]): RefundRow[] {
   if (
     standing.some(
       ({ row }) =>
-        row.failedAt === null && row.confirmedAt === null && standingAnswer(row) !== 'refunded',
+        refundHeld(row) ||
+        (row.failedAt === null && row.confirmedAt === null && standingAnswer(row) !== 'refunded'),
     )
   ) {
     return []
@@ -862,7 +866,10 @@ function lessMinor(a: number, b: number): number {
   return b > a ? 0 : subtractMinor(a, b)
 }
 
-/** What Restro's own refunds of a payment's lines owe it, not yet read back (one card, `holdId`). */
+/**
+ * What Restro's own refunds of a payment's lines owe it, not yet read back, so not in its refunded
+ * total (one card, `holdId`).
+ */
 function pendingOn(rows: readonly RefundRow[], holdId: string | null): number {
   return rows
     .filter(
@@ -870,7 +877,8 @@ function pendingOn(rows: readonly RefundRow[], holdId: string | null): number {
         row.holdId === holdId &&
         row.origin === 'line' &&
         row.failedAt === null &&
-        row.confirmedAt === null,
+        row.confirmedAt === null &&
+        row.pendingAt === null,
     )
     .reduce((total, row) => addMinor(total, row.amountMinor), 0)
 }
@@ -1466,7 +1474,8 @@ const REFUND_PAGE = 100
 
 /**
  * The refunds Restro sent that are not final: not yet asked of the provider (`providerRefundRef`
- * null) or asked and not yet read back. A failed row, and one read back, are done; one that rests
+ * null) or asked and not yet read back. A failed row, and one read back, are done (one the provider
+ * holds is read again by `heldRefundReads`); one that rests
  * between two refusals of access (`refundRestsSql`) is left out until its next try. One that can't be
  * asked about at all is named as such, never left out in silence.
  *
@@ -1599,7 +1608,7 @@ async function pendingRefundPage(
             else coalesce((select sum(r.amount_minor) from ${paymentRefunds} r
               where r.payment_id = ${paymentRefunds.paymentId} and r.hold_id = ${paymentRefunds.holdId}
                 and r.origin in ('line', 'share_ended') and r.failed_at is null
-                and r.confirmed_at is null), 0) end`,
+                and r.confirmed_at is null and r.pending_at is null), 0) end`,
         accessRefusals: refundAccessRefusalsSql,
         attempted: refundAttemptedSql,
         earlierUnknown: earlierUnknownSql,
@@ -1630,6 +1639,7 @@ async function pendingRefundPage(
           inArray(paymentRefunds.origin, [...OWN_REFUND_ORIGINS]),
           isNull(paymentRefunds.failedAt),
           isNull(paymentRefunds.confirmedAt),
+          isNull(paymentRefunds.pendingAt),
           sql`not ${refundGivenUpSql}`,
           sql`${paymentRefunds.seenAt} <= ${bounds.until}::timestamptz`,
           sql`not ${refundRestsSql}`,

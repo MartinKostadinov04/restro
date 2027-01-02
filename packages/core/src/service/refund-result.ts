@@ -2,11 +2,18 @@
 // provider's (`confirmed_at`, and `failed_at` it said itself), Restro's own "it isn't known"
 // (`unknown_at`), and a person's answer to it (`answer`). The provider's word always wins; a person's
 // answer never becomes it. One place, for the lists, the sheet, the bill, the guest and the job.
-// Pure, with the SQL twins the lists need.
+//
+// The provider also says "not made yet" (`pending_at`, #1398): it has the refund and holds it, most
+// often because the account's balance doesn't cover it. So a payment has two amounts. What was asked
+// for or made (`refunded_minor`) decides money: what can still be given back, and every sum. What was
+// made (`refundMadeMinor`) is what people are told was refunded. Pure, with the SQL twins the lists
+// need.
 
-import { paymentRefunds } from '@restro/db'
-import { type SQL, sql } from 'drizzle-orm'
+import { paymentHolds, paymentRefunds, payments, type ReadTx } from '@restro/db'
+import { eq, type SQL, sql } from 'drizzle-orm'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
+
+import { subtractMinor } from '../money'
 
 /** What a person can record about a refund whose result isn't known. */
 export const REFUND_ANSWERS = ['refunded', 'not_refunded'] as const
@@ -16,6 +23,8 @@ export type RefundAnswer = (typeof REFUND_ANSWERS)[number]
 export interface RefundResultRow {
   readonly providerRefundRef?: string | null
   readonly failedAt: Date | null
+  /** When a reading found the provider holding it; null once it is made or has failed. */
+  readonly pendingAt: Date | null
   readonly confirmedAt: Date | null
   readonly unknownAt: Date | null
   readonly answer: string | null
@@ -25,6 +34,7 @@ export interface RefundResultRow {
 export const refundResultColumns = {
   providerRefundRef: paymentRefunds.providerRefundRef,
   failedAt: paymentRefunds.failedAt,
+  pendingAt: paymentRefunds.pendingAt,
   confirmedAt: paymentRefunds.confirmedAt,
   unknownAt: paymentRefunds.unknownAt,
   answer: paymentRefunds.answer,
@@ -36,6 +46,26 @@ export const refundAnswerColumns = {
   answeredAt: paymentRefunds.answeredAt,
   answeredBy: paymentRefunds.answeredBy,
 } as const
+
+/**
+ * True while the provider holds the refund: asked for, and neither made nor failed by the last
+ * reading (#1398). `confirmed_at` beside it is not read: the app before migration 0108 writes one for
+ * a refund that is held.
+ */
+export function refundHeld(row: Pick<RefundResultRow, 'pendingAt' | 'failedAt'>): boolean {
+  return row.pendingAt !== null && row.failedAt === null
+}
+
+/** `refundHeld` in SQL. */
+export const refundHeldSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.pendingAt} is not null
+  and ${paymentRefunds.failedAt} is null)`
+
+/**
+ * A refund made outside Restro that the provider still holds: no money moved yet, so no storno is asked
+ * for. One of Restro's own isn't: its storno is asked for with the line, held or not.
+ */
+export const heldOutsideSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.origin} = 'provider'
+  and ${refundHeldSql})`
 
 /**
  * True while nobody knows whether the refund went through: Restro recorded that, no person answered,
@@ -54,14 +84,18 @@ export function refundNotKnown(row: RefundResultRow): boolean {
 
 /** The person's answer that stands, or null: none given, or the provider's word came since. */
 export function standingAnswer(row: RefundResultRow): RefundAnswer | null {
-  if (row.confirmedAt !== null) return null
+  if (row.confirmedAt !== null || refundHeld(row)) return null
   if (row.answer === 'refunded' && row.failedAt === null) return 'refunded'
   if (row.answer === 'not_refunded' && row.failedAt !== null) return 'not_refunded'
   return null
 }
 
-/** True while the refund is still Restro's to send or to read back: no end of any kind is recorded. */
+/**
+ * True while the refund is still Restro's to send or to read back: no end of any kind is recorded. One
+ * the provider holds is under way until it says how it ended.
+ */
 export function refundUnderWay(row: RefundResultRow): boolean {
+  if (refundHeld(row)) return true
   return (
     row.failedAt === null &&
     row.confirmedAt === null &&
@@ -92,9 +126,61 @@ export const refundGivenUpSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.unk
   and ${paymentRefunds.providerRefundRef} is null)`
 
 /**
- * Everything the card was charged is refunded, by what the provider's reads recorded (#1388). One
- * rule for the night's list and for every line a guest reads. A refund asked for, under way, failed
- * or in part is not in `refunded_minor`, or does not reach what was captured.
+ * What the provider holds of a payment's `refunded_minor`, for a select from `payments` (the table
+ * under its own name). A card whose money is no part of what the payment took (`observeCard`) is left
+ * out there, so its held refund is left out here.
+ */
+export const refundsHeldSql: SQL<number> = sql<number>`coalesce((select sum(r.amount_minor)
+  from ${paymentRefunds} r left join ${paymentHolds} h on h.id = r.hold_id
+  where r.payment_id = "payments"."id" and r.pending_at is not null and r.failed_at is null
+    and (h.id is null or h.state <> 'captured' or h.reason is null)), 0)::int`
+
+/** What the provider holds of one card's `refunded_minor`, for a select from `payment_holds`. */
+export const cardRefundsHeldSql: SQL<number> = sql<number>`coalesce((select sum(r.amount_minor)
+  from ${paymentRefunds} r where r.hold_id = "payment_holds"."id" and r.pending_at is not null
+    and r.failed_at is null), 0)::int`
+
+/** `refundsHeldSql` of one payment. */
+export async function refundsHeldOf(
+  tx: Pick<ReadTx, 'select'>,
+  paymentId: string,
+): Promise<number> {
+  const [row] = await tx
+    .select({ heldMinor: refundsHeldSql })
+    .from(payments)
+    .where(eq(payments.id, paymentId))
+  return row?.heldMinor ?? 0
+}
+
+/** A payment's or a card's refunded total, with what the provider holds of it. */
+export interface RefundedRow {
+  readonly refundedMinor: number
+  /** `refundsHeldSql`, or `cardRefundsHeldSql` for a card. */
+  readonly heldMinor: number
+}
+
+/**
+ * What was made of the refunds of a payment or card: what people are told was refunded (#1398). Never
+ * used to decide money. A refund recorded before the rows had the provider's id counts as made.
+ */
+export function refundMadeMinor(row: RefundedRow): number {
+  return row.refundedMinor > row.heldMinor ? subtractMinor(row.refundedMinor, row.heldMinor) : 0
+}
+
+/**
+ * Everything the card was charged was given back, and nothing of it is held (#1388, #1398): one rule
+ * for the night's list and for every line a guest reads.
+ */
+export function refundMadeInFull(
+  row: RefundedRow & { readonly capturedMinor: number | null },
+): boolean {
+  return refundedInFull({ ...row, refundedMinor: refundMadeMinor(row) })
+}
+
+/**
+ * Everything the card was charged is refunded or asked to be, by what the provider's reads recorded
+ * (#1388): it decides money. What people are told is `refundMadeInFull`. A refund the
+ * provider holds is in `refunded_minor`; one it never had, or that failed, is not.
  */
 export function refundedInFull(row: {
   readonly capturedMinor?: number | null

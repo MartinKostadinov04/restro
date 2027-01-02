@@ -58,6 +58,7 @@ import { floorTablesGone, floorTablesNew } from './floor-alerts'
 import { tableReturned, tableVanished } from './floor-pause'
 import { archiveGoneTables, linkPosTable, removeGoneTables } from './gone-tables'
 import { SHARE_COMMANDS } from './group-payment'
+import { HELD_REFUND_COMMANDS } from './held-refund'
 import { menuChangedALot } from './menu-change'
 import { markNightReportSent } from './night-report-sent'
 import { editOrder, type OrderEditCommand, tidyTableOrder } from './order'
@@ -917,6 +918,8 @@ export const SERVICE_COMMANDS = {
   ...CAPTURE_STOPPED_COMMANDS,
   // #1290: what waits for the provider's access, and whom Restro tells after 30 minutes.
   ...ACCESS_WAIT_COMMANDS,
+  // #1398: a refund the provider holds, when its reading ends and whom Restro tells after a day.
+  ...HELD_REFUND_COMMANDS,
   // #1290: what a person records about a refund nobody knew the end of, and that no receipt was
   // printed for money that went back (each with its Undo within the window).
   ...REFUND_ANSWER_COMMANDS,

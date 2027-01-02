@@ -6,7 +6,8 @@
 // route was switched off still gets the refund staff already confirmed; a provider with no line
 // refund fails it with a word. While the provider refuses Restro's access a refund waits instead; one
 // whose call may have landed is looked for in the provider's list before it is sent again; and
-// Restro's team is told after 30 minutes (#1290). Skipped without a database.
+// Restro's team is told after 30 minutes (#1290). A refund the provider holds is read again once an
+// hour until it is made or fails (#1398). Skipped without a database.
 
 import { randomUUID } from 'node:crypto'
 import {
@@ -27,6 +28,7 @@ import { applyService } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
+import { type HeldRefundTimes, readHeldRefunds } from '../src/jobs/held-refunds'
 import { type RefundProgress, runPaymentRefunds } from '../src/jobs/payment-refunds'
 import { createLogger } from '../src/logger'
 import {
@@ -294,6 +296,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       ref: providerRef(ref),
       amountMinor,
       failed: false,
+      pending: false,
       restroRefundId: refundId as RefundLineRequest['refundId'],
     },
   })
@@ -454,6 +457,222 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
     expect((await rowOf(target.refundId))?.failed_at).not.toBeNull()
   })
 
+  describe('a refund the provider holds (#1398)', () => {
+    const HOUR = 60 * 60_000
+    /** The provider's answer to a refund it took and holds: the balance doesn't cover it. */
+    const held = (
+      refundId: string,
+      ref = `re_${refundId}`,
+    ): PaymentWriteOutcome<ProviderRefund> => {
+      const answer = made(refundId, ref)
+      if (answer.kind !== 'done') throw new Error('not made')
+      return { ...answer, result: { ...answer.result, pending: true } }
+    }
+    /** The provider lists the payment's refunds so from now on. */
+    const lists = (ref: string, change: Partial<ProviderRefund>) =>
+      listed.set(
+        ref,
+        (listed.get(ref) ?? []).map((refund) => ({ ...refund, ...change })),
+      )
+    const stateOf = async (paymentId: string) =>
+      (
+        await query<{ held: boolean; made: boolean; failed: boolean }>(
+          `select pending_at is not null as held, confirmed_at is not null as made,
+                  failed_at is not null as failed
+             from restro.payment_refunds where payment_id = $1 order by seen_at, id`,
+          [paymentId],
+        )
+      ).map(({ held, made, failed }) =>
+        [held && 'held', made && 'made', failed && 'failed'].filter(Boolean).join(' '),
+      )
+    const heldAlerts = async (paymentId: string) =>
+      (
+        await query<{ open: boolean }>(
+          `select done_at is null as open from restro.alerts
+            where subject_id = $1 and kind = 'payment_refund_held'`,
+          [paymentId],
+        )
+      ).map(({ open }) => open)
+    /** The refunds of every payment here were found held this much earlier. */
+    const heldEarlier = (hours: number) =>
+      query(
+        'update restro.payment_refunds set pending_at = pending_at - make_interval(hours => $1)',
+        [hours],
+      )
+    /** One pass of the hourly reading at this time. */
+    const pass = (times: HeldRefundTimes, at: number, mayGoOn = () => true) =>
+      readHeldRefunds(
+        { pool, log, jobId: `held-test-${randomUUID()}` },
+        { providers: new Map([[KIND, provider()]]) },
+        times,
+        mayGoOn,
+        () => at,
+      )
+    /** A refund Restro asked for that the provider's answer to the call already says is held. */
+    async function askedAndHeld() {
+      const target = await asked()
+      answers = [held(target.refundId)]
+      requests.length = 0
+      expect(await run()).toMatchObject({ sent: 1, readBack: 1, failed: 0 })
+      calls.length = 0
+      return target
+    }
+    /** A refund made on the provider's own page, which a notice's reading found held. */
+    async function outsideAndHeld() {
+      const target = await asked()
+      await query('delete from restro.payment_refunds where id = $1', [target.refundId])
+      const refund: ProviderRefund = {
+        ref: providerRef(`re_outside_${target.paymentId}`),
+        amountMinor: 1_200,
+        failed: false,
+        pending: true,
+      }
+      listed.set(target.ref, [refund])
+      const { result } = await applyService(
+        pool,
+        {
+          type: 'payment.observe',
+          paymentId: target.paymentId,
+          providerKind: KIND,
+          providerPaymentRef: target.ref,
+          capturedMinor: 2_200,
+          refunds: [{ ...refund, ref: refund.ref.provider }],
+          dispute: null,
+          disputeDueAt: null,
+        },
+        {
+          tenantId,
+          venueId,
+          origin: 'worker',
+          actor: { kind: 'system' },
+          jobId: `held-test-${randomUUID()}`,
+        },
+      )
+      expect(result).toMatchObject({ status: 'accepted' })
+      return target
+    }
+
+    beforeEach(() =>
+      // A held refund of another test is no work of this one.
+      query('update restro.payment_refunds set failed_at = now() where failed_at is null'),
+    )
+
+    it.each([
+      ['asked for by Restro', askedAndHeld, 'made'],
+      // Nobody asked Restro for it, so there is no answer to record: held no more says it is made.
+      ['made outside Restro', outsideAndHeld, ''],
+    ] as const)('is read again once an hour until it is made, %s', async (_, start, settled) => {
+      const target = await start()
+      expect(await stateOf(target.paymentId)).toEqual(['held'])
+      const times: HeldRefundTimes = new Map()
+      const begun = Date.now()
+      expect(await pass(times, begun)).toEqual({ read: 0, unread: 0 })
+      expect(await pass(times, begun + HOUR - 60_000)).toEqual({ read: 0, unread: 0 })
+      expect(await pass(times, begun + HOUR)).toEqual({ read: 1, unread: 0 })
+      expect(await stateOf(target.paymentId)).toEqual(['held'])
+      expect(await pass(times, begun + 2 * HOUR - 60_000)).toEqual({ read: 0, unread: 0 })
+      // A reading that told nothing waits its hour too.
+      unread = true
+      expect(await pass(times, begun + 2 * HOUR)).toEqual({ read: 0, unread: 1 })
+      unread = false
+      expect(await pass(times, begun + 2 * HOUR + 60_000)).toEqual({ read: 0, unread: 0 })
+      lists(target.ref, { pending: false })
+      expect(await pass(times, begun + 3 * HOUR)).toEqual({ read: 1, unread: 0 })
+      expect(await stateOf(target.paymentId)).toEqual([settled])
+      expect(await pass(times, begun + 30 * HOUR)).toEqual({ read: 0, unread: 0 })
+      expect(calls).toEqual(['read', 'read'])
+    })
+
+    it('fails as the provider says, and is not read again', async () => {
+      const target = await askedAndHeld()
+      lists(target.ref, { pending: false, failed: true })
+      const times: HeldRefundTimes = new Map()
+      await pass(times, Date.now())
+      expect(await pass(times, Date.now() + HOUR)).toEqual({ read: 1, unread: 0 })
+      expect(await stateOf(target.paymentId)).toEqual(['failed'])
+      expect(await pass(times, Date.now() + 30 * HOUR)).toEqual({ read: 0, unread: 0 })
+    })
+
+    it('is never sent again while it is held, and a refund that waits goes first', async () => {
+      const target = await askedAndHeld()
+      const next = await asked()
+      lists(target.ref, { pending: false })
+      answers = [held(target.refundId), made(next.refundId, `re_${next.refundId}`)]
+      const progress: RefundProgress = {
+        after: null,
+        heldTimes: new Map([[`${target.paymentId}|`, 0]]),
+      }
+      // No time at all is left after the refund that waits: one held card is read all the same.
+      expect(
+        await runPaymentRefunds(
+          { pool, log, jobId: `held-test-${randomUUID()}` },
+          { providers: new Map([[KIND, provider()]]) },
+          progress,
+          0,
+        ),
+      ).toMatchObject({ failed: 0 })
+      expect(requests.filter(({ refundId }) => refundId === target.refundId)).toHaveLength(1)
+      expect(calls).toEqual(['send', 'read', 'read'])
+      expect(await stateOf(next.paymentId)).toEqual(['made'])
+      expect(await stateOf(target.paymentId)).toEqual(['made'])
+    })
+
+    it('reads one card whose hour has come whatever the time left, the longest waiting first', async () => {
+      const first = await askedAndHeld()
+      await heldEarlier(5)
+      const second = await askedAndHeld()
+      const times: HeldRefundTimes = new Map()
+      await pass(times, Date.now())
+      const later = Date.now() + HOUR
+      lists(first.ref, { pending: false })
+      lists(second.ref, { pending: false })
+      expect(await pass(times, later, () => false)).toEqual({ read: 1, unread: 0 })
+      expect(await stateOf(first.paymentId)).toEqual(['made'])
+      expect(await stateOf(second.paymentId)).toEqual(['held'])
+      expect(await pass(times, later, () => false)).toEqual({ read: 1, unread: 0 })
+      expect(await stateOf(second.paymentId)).toEqual(['made'])
+    })
+
+    it('tells the venue once after a day, and ends that when it is made', async () => {
+      const target = await askedAndHeld()
+      await heldEarlier(25)
+      const times: HeldRefundTimes = new Map()
+      await pass(times, Date.now())
+      await pass(times, Date.now() + HOUR)
+      await pass(times, Date.now() + 2 * HOUR)
+      expect(await heldAlerts(target.paymentId)).toEqual([true])
+      lists(target.ref, { pending: false })
+      await pass(times, Date.now() + 3 * HOUR)
+      expect(await heldAlerts(target.paymentId)).toEqual([false])
+      expect(await stateOf(target.paymentId)).toEqual(['made'])
+    })
+
+    it('says nothing after a day of one that the same reading shows made', async () => {
+      const target = await askedAndHeld()
+      await heldEarlier(25)
+      lists(target.ref, { pending: false })
+      const times: HeldRefundTimes = new Map()
+      await pass(times, Date.now())
+      await pass(times, Date.now() + HOUR)
+      expect(await heldAlerts(target.paymentId)).toEqual([])
+    })
+
+    it('stops reading once a complete list no longer holds it, and records neither made nor failed', async () => {
+      const target = await askedAndHeld()
+      listed.set(target.ref, [])
+      const times: HeldRefundTimes = new Map()
+      await pass(times, Date.now())
+      // A reading that told nothing concludes nothing.
+      unread = true
+      await pass(times, Date.now() + HOUR)
+      unread = false
+      expect(await pass(times, Date.now() + 2 * HOUR)).toEqual({ read: 1, unread: 0 })
+      expect(await pass(times, Date.now() + 4 * HOUR)).toEqual({ read: 0, unread: 0 })
+      expect(await stateOf(target.paymentId)).toEqual(['held'])
+      expect(await heldAlerts(target.paymentId)).toEqual([])
+    })
+  })
+
   // #1290: a refusal of Restro's access says nothing about the refund, so it is no try of it; nor
   // does a call that got no answer, which may have landed.
   describe('while a refund waits', () => {
@@ -564,7 +783,12 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       const givenBack = (amount: number) => {
         payments.set(ref, reading(amount))
         listed.set(ref, [
-          { ref: providerRef(`re_page_${ref}`), amountMinor: amount, failed: false },
+          {
+            ref: providerRef(`re_page_${ref}`),
+            amountMinor: amount,
+            failed: false,
+            pending: false,
+          },
         ])
       }
       return { paymentId, holdId, refundId, ref, givenBack }
@@ -670,7 +894,12 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       listed.set(target.ref, [answer.result, ...more])
     }
     /** An entry of the provider's list that core refuses, and with it the whole reading. */
-    const unreadable: ProviderRefund = { ref: providerRef('re_0'), amountMinor: 0, failed: false }
+    const unreadable: ProviderRefund = {
+      ref: providerRef('re_0'),
+      amountMinor: 0,
+      failed: false,
+      pending: false,
+    }
     /** The recorded calls of a refund, oldest first. */
     const callsOf = (refundId: string) =>
       query<{ outcome: string; key: string }>(
@@ -1724,6 +1953,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
             ref: providerRef('re_first'),
             amountMinor,
             failed: false,
+            pending: false,
             restroRefundId: target.refundId as RefundLineRequest['refundId'],
           }
           answers = [made(again, 're_again', amountMinor)]

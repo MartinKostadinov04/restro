@@ -1,0 +1,2 @@
+ALTER TABLE "restro"."payment_refunds" ADD COLUMN "pending_at" timestamp with time zone;--> statement-breakpoint
+CREATE INDEX "payment_refunds_held_idx" ON "restro"."payment_refunds" USING btree ("tenant_id","pending_at","id") WHERE "restro"."payment_refunds"."pending_at" is not null;

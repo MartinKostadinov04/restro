@@ -402,7 +402,12 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
   async function refundsRead(
     paymentId: string,
     of: { readonly id: string; readonly amountMinor: number },
-    refunds: readonly { amountMinor: number; failed?: boolean; restroRefundId?: string }[],
+    refunds: readonly {
+      amountMinor: number
+      failed?: boolean
+      pending?: boolean
+      restroRefundId?: string
+    }[],
   ) {
     const read = await worker({
       type: 'payment.observe',
@@ -413,6 +418,7 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
       refunds: refunds.map((refund, n) => ({
         ref: `simre_${n}_${of.id}`,
         failed: false,
+        pending: false,
         ...refund,
       })),
       dispute: null,

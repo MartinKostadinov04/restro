@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
-import { applyService, readLog, readNightPayments, readPaymentDetail } from './index'
+import { applyService, readLog, readNightPayments, readPaymentDetail, readTonight } from './index'
 import { openVenuePayment } from './open-payments'
 import { serviceDayTotals } from './service-day-close'
 
@@ -535,16 +535,25 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
         },
       ).then(({ result }) => result)
     const refund = (of: { id: string; ref: string }, ...amounts: number[]) =>
+      reading(
+        of,
+        amounts.map((amountMinor) => ({ amountMinor })),
+      )
+    const reading = (
+      of: { id: string; ref: string },
+      refunds: readonly { amountMinor: number; pending?: boolean; failed?: boolean }[],
+    ) =>
       ask({
         type: 'payment.observe',
         paymentId: of.id,
         providerKind: 'sim-pay',
         providerPaymentRef: of.ref,
         capturedMinor: AMOUNT,
-        refunds: amounts.map((amountMinor, n) => ({
+        refunds: refunds.map((one, n) => ({
           ref: `simre_${n}_${of.id}`,
-          amountMinor,
           failed: false,
+          pending: false,
+          ...one,
         })),
         dispute: null,
         disputeDueAt: null,
@@ -647,6 +656,72 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
       expect([await listed(of.id), await stornos(of.id)]).toEqual([null, 0])
     })
 
+    /** Whether staff read its "Refund the whole" row on Tonight. */
+    const onTonight = async (id: string) => {
+      const read = await readTonight(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actor: { kind: 'user', userId: ownerId, sessionId: `ses_${ownerId}` },
+      })
+      if (!read.ok) throw new Error(read.code)
+      return read.tonight.alerts.some(
+        (alert) => alert.kind === 'payment_unconfirmed' && alert.subjectId === id,
+      )
+    }
+    const unconfirmed = async (id: string) =>
+      (
+        await sql<{ id: string; done_at: string | null }>(
+          `select id, done_at, done_by, via, next_repeat_at, raised_at, details
+             from restro.alerts where subject_id = $1 and kind = 'payment_unconfirmed'`,
+          [id],
+        )
+      ).map((row) => ({ ...row, done_at: row.done_at !== null }))
+
+    it.each([
+      ['held, then failed', { pending: true }],
+      ['read as made, then failed', {}],
+    ] as const)(
+      'comes back once where the refund did not go through: %s (#1398)',
+      async (_, first) => {
+        const of = await question()
+        await answer(of.id)
+        const [asked] = await unconfirmed(of.id)
+        await reading(of, [{ amountMinor: AMOUNT, ...first }])
+        // Asked for already: nobody is asked to refund it a second time.
+        expect(await unconfirmed(of.id)).toMatchObject([{ id: asked?.id, done_at: true }])
+        expect(await blocksDisconnect()).toBe(false)
+
+        await reading(of, [{ amountMinor: AMOUNT, failed: true }])
+        // The same row, with the words and the silence it had, and not a second one.
+        expect(await unconfirmed(of.id)).toEqual([asked])
+        expect(await onTonight(of.id)).toBe(true)
+        expect(await listed(of.id)).toMatchObject({ paidTwice: true })
+        expect(await blocksDisconnect()).toBe(true)
+        await reading(of, [{ amountMinor: AMOUNT, failed: true }])
+        expect(await unconfirmed(of.id)).toEqual([asked])
+
+        // Refunded again, it ends as it does the first time.
+        await reading(of, [{ amountMinor: AMOUNT, failed: true }, { amountMinor: AMOUNT }])
+        expect(await unconfirmed(of.id)).toMatchObject([{ id: asked?.id, done_at: true }])
+        expect([await listed(of.id), await blocksDisconnect()]).toEqual([null, false])
+      },
+    )
+
+    it('comes back where one of two refunds did not go through, and where it ended with the answer (#1398)', async () => {
+      const of = await question()
+      await reading(of, [{ amountMinor: 400 }, { amountMinor: 600, pending: true }])
+      await answer(of.id)
+      expect(await unconfirmed(of.id)).toMatchObject([{ done_at: true }])
+      // A refund fails days later, mostly: tonight's list takes an earlier night's payment by its open row.
+      await sql(`update restro.payments set service_date = service_date - 3 where id = $1`, [of.id])
+      expect(await listed(of.id)).toBeNull()
+      await reading(of, [{ amountMinor: 400 }, { amountMinor: 600, failed: true }])
+      expect(await unconfirmed(of.id)).toMatchObject([
+        { done_at: false, details: { paidTwice: true } },
+      ])
+      expect(await listed(of.id)).toMatchObject({ paidTwice: true, earlier: expect.any(String) })
+    })
+
     it('cannot be changed afterwards, and brings no receipt', async () => {
       const of = await question()
       await answer(of.id)
@@ -710,6 +785,14 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
         ...waiting,
         paymentsUnconfirmed: waiting.paymentsUnconfirmed - 1,
       })
+    })
+
+    it('a failed refund of a payment answered otherwise brings nothing back (#1398)', async () => {
+      const of = await question()
+      await answer(of.id, 'receipt_printed')
+      await reading(of, [{ amountMinor: AMOUNT, pending: true }])
+      await reading(of, [{ amountMinor: AMOUNT, failed: true }])
+      expect(await unconfirmed(of.id)).toMatchObject([{ done_at: true }])
     })
   })
 })
