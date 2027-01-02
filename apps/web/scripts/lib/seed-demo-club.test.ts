@@ -15,7 +15,7 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { getPool } from '../../src/server/db'
-import { removeOrgs, type SeededOrg } from '../../src/server/security/tests/attack-world'
+import { removeOrgs } from '../../src/server/security/tests/attack-world'
 import { runSettingsCommand } from '../../src/server/settings/command'
 import {
   hasDatabase,
@@ -99,7 +99,7 @@ describe.skipIf(!hasDatabase)('the demo club set up whole (as restro_app)', () =
   afterAll(async () => {
     if (owner) {
       await removeOrgs(owner, [
-        { tenantId: tenant, ownerId: userId, adminId: userId, memberId: userId } as SeededOrg,
+        { tenantId: tenant, ownerId: userId, adminId: userId, memberId: userId, venues: [] },
       ])
       await owner.end()
     }
