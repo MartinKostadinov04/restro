@@ -178,6 +178,7 @@ function Person({
       words,
       ...(returns
         ? {
+            undoGives: person.name,
             undo: async (endsPhones?: number) => {
               const answer = await giveRoleAction({ ...input, endsPhones })
               if (answer.ok && 'pin' in answer && answer.pin !== undefined) {
@@ -250,7 +251,13 @@ function Person({
                 </div>
               ) : null}
             </section>
-            <PersonPhones known={known} venueId={view.venueId} runner={runner} words={words} />
+            <PersonPhones
+              known={known}
+              venueId={view.venueId}
+              timeZone={view.timeZone}
+              runner={runner}
+              words={words}
+            />
             <CanDo person={person} known={known} view={view} team={team} />
           </>
         )}
@@ -432,6 +439,7 @@ function GiveDialog({
     // A default role the venue lacks yet has no id to end it by.
     const undoable = offer.ref.startsWith('rl_')
     run((endsPhones) => giveRoleAction({ ...input, endsPhones }), {
+      gives: person.name,
       done: t('sf_given', { name: person.name, role: offer.name }),
       words: (error) =>
         error === 'permission_denied' ? t('sf_e_denied', { name: person.name }) : undefined,

@@ -95,6 +95,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
   return {
     venueId: VENUE,
     venueName: 'Club Nova',
+    timeZone: 'Pacific/Auckland',
     roles: [
       { ref: 'staff', name: 'Staff', defaultKind: 'staff', people: 1, givable: true },
       { ref: 'manager', name: 'Manager', defaultKind: 'manager', people: 0, givable: true },
@@ -751,6 +752,9 @@ describe('Settings › Staff and roles', () => {
       within(screen.getByTestId('staff-devices')).getByRole('button', { name: 'Remove' }),
     ).toBeTruthy()
     expect(screen.getByTestId('staff-device-pending').textContent).toContain('Door tablet')
+    // 20:05 UTC by the venue's clock, whatever the server's or the reader's is.
+    expect(screen.getByTestId('staff-device-pending').textContent).toContain('9:05 AM')
+    expect(screen.getByTestId('staff-devices').textContent).toContain('Dec 2, 2026')
     expect(screen.getByRole('button', { name: 'Cancel the code' })).toBeTruthy()
   })
 

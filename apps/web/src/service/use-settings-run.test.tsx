@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // What the settings runner asks before a change goes through (#1280): the phones it would end, and
 // the phone's own lock from somebody who signs in with it.
-import { screen, waitFor } from '@testing-library/react'
+import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -81,6 +81,23 @@ describe('a change that would end phones', () => {
     expect(action).toHaveBeenLastCalledWith(2)
     expect(undoOf()).toBeUndefined()
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('says whose phones they are when somebody is given more, also by "Undo"', async () => {
+    action.mockResolvedValueOnce(ends(1))
+    const user = await change({ gives: 'Ana' })
+    const dialog = await screen.findByRole('dialog', { name: 'Remove 1 phone too?' })
+    expect(dialog.textContent).toContain('someone with fewer permissions than Ana will have')
+    await user.click(screen.getByRole('button', { name: 'Keep as it is' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    cleanup()
+    // Taking something away says the giver loses; putting it back gives it to the person again.
+    action.mockResolvedValueOnce(OK).mockResolvedValueOnce(ends(2))
+    await change({ done: 'Done', undo: action, undoGives: 'Ana' })
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    act(() => undoOf()?.onClick())
+    const again = await screen.findByRole('dialog', { name: 'Remove 2 phones too?' })
+    expect(again.textContent).toContain('someone with fewer permissions than Ana will have')
   })
 
   it('is not made when they keep it as it is', async () => {

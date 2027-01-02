@@ -65,7 +65,13 @@ function Section({ known }: { known: PersonRead }) {
   const runner = useSettingsRun('owner@example.test')
   return (
     <>
-      <PersonPhones known={known} venueId={VENUE} runner={runner} words={() => undefined} />
+      <PersonPhones
+        known={known}
+        venueId={VENUE}
+        timeZone="Pacific/Auckland"
+        runner={runner}
+        words={() => undefined}
+      />
       {runner.dialog}
     </>
   )
@@ -100,13 +106,19 @@ describe('the phones', () => {
       phones: [
         phone({ device: null, givenBy: 'restro' }),
         phone({ id: 'pn_2' }),
-        phone({ id: 'pn_3', device: 'Android', givenBy: null }),
+        // The evening of the 1st in London is the 2nd at the venue.
+        phone({
+          id: 'pn_3',
+          device: 'Android',
+          givenBy: null,
+          addedAt: '2026-12-01T20:00:00.000Z' as never,
+        }),
       ],
     })
     const rows = screen.getAllByRole('listitem').map((row) => row.textContent)
     expect(rows[0]).toMatch(/^PhoneAdded Dec 1, 2026 by Restro's team/)
     expect(rows[1]).toMatch(/^iPhoneAdded Dec 1, 2026 by Boris/)
-    expect(rows[2]).toMatch(/^AndroidSince Dec 1, 2026/)
+    expect(rows[2]).toMatch(/^AndroidSince Dec 2, 2026/)
   })
 
   it('offer nothing to somebody who may only look', () => {

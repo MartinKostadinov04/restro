@@ -186,6 +186,7 @@ export function StaffPeople({
   /** Gives somebody with no role anywhere a role here again. */
   function giveRole(person: StaffLeavingView, ref: string) {
     run((endsPhones) => assign(person, ref, endsPhones), {
+      gives: person.name,
       done: t('st_saved'),
       words: (error) => deniedWords(error, person.name),
     })
@@ -226,6 +227,7 @@ export function StaffPeople({
           ? t('st_saved')
           : t('sf_removed_here', { name, venue: view.venueName }),
       ...(view.telegramGroup && !everywhere ? { note: t('sf_remove_telegram', { name }) } : {}),
+      undoGives: name,
       undo: async (endsPhones) => {
         let answer = await assign(person, person.roleRefs[0] ?? '', endsPhones)
         for (const ref of person.roleRefs.slice(1)) {

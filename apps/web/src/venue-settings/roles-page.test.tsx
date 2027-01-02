@@ -109,6 +109,7 @@ const view = (
   ({
     venueId: HERE,
     venueName: 'Club Nova',
+    timeZone: 'Pacific/Auckland',
     roles: [{ ref: BAR, name: 'Bar lead', defaultKind: null, people: 1, givable: true }],
     people: [
       {
@@ -842,6 +843,24 @@ describe('one person', () => {
     }
     options.action.onClick()
     await waitFor(() => expect(endRoleAction).toHaveBeenCalledWith(input))
+  })
+
+  it('says why their phones would go when the role gives them more than whoever added those', async () => {
+    answers({ roles: [] })
+    vi.mocked(giveRoleAction).mockResolvedValue({
+      ok: false,
+      error: 'phones_would_end',
+      details: { phones: 1 },
+    } as never)
+    const user = await openAna()
+    await user.click(await screen.findByRole('button', { name: 'Give a role' }))
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Give a role' })).getByRole('button', {
+        name: 'Give',
+      }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Remove 1 phone too?' })
+    expect(dialog.textContent).toContain('with fewer permissions than Ana will have')
   })
 
   it('takes a role from them at its own place', async () => {

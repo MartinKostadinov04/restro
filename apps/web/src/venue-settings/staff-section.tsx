@@ -35,6 +35,7 @@ export async function StaffSection({
     tenantId,
     venueId: venue.id,
     venueName: venue.name,
+    timeZone: venue.timezone,
     userId,
     sessionId,
     email,

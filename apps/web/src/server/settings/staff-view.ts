@@ -75,6 +75,8 @@ export interface StaffDeviceView {
 export interface StaffView {
   readonly venueId: string
   readonly venueName: string
+  /** The venue's: every time and date in the section is its own clock's. */
+  readonly timeZone: string
   readonly roles: readonly StaffRoleView[]
   readonly people: readonly StaffPersonView[]
   /** People with no role at any venue, to give one here or remove for good. */
@@ -105,6 +107,7 @@ export interface StaffView {
 export function buildStaffView(input: {
   readonly venueId: string
   readonly venueName: string
+  readonly timeZone: string
   readonly settings: StaffSettings
   readonly operator: boolean
   readonly email: string
@@ -154,6 +157,7 @@ export function buildStaffView(input: {
   return {
     venueId: input.venueId,
     venueName: input.venueName,
+    timeZone: input.timeZone,
     roles,
     people,
     withoutRole: settings.withoutRole.map((person) => ({
@@ -186,6 +190,7 @@ export async function loadStaffView(input: {
   readonly tenantId: string
   readonly venueId: string
   readonly venueName: string
+  readonly timeZone: string
   readonly userId: string
   readonly sessionId: string
   readonly email: string
@@ -207,6 +212,7 @@ export async function loadStaffView(input: {
   return buildStaffView({
     venueId: input.venueId,
     venueName: input.venueName,
+    timeZone: input.timeZone,
     settings: read.settings,
     operator,
     pinFall,

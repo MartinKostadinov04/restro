@@ -47,6 +47,12 @@ export interface RunOptions<R extends Answer> {
   readonly note?: string | ((answer: R) => string)
   /** Puts the change back; the toast then carries "Undo", unless the change ended phones for good. */
   readonly undo?: (endsPhones?: number) => Promise<R>
+  /**
+   * The name of the person the change, or its "Undo", gives more: the phones it would end are then
+   * theirs, and not those of somebody who got a code from a person losing something.
+   */
+  readonly gives?: string
+  readonly undoGives?: string
   /** Called with the accepted answer. */
   readonly onOk?: (answer: R) => void
   /** Called when the change did not happen (the control returns to its saved value). */
@@ -125,7 +131,12 @@ export function useSettingsRun(email: string) {
   const taken = () => waiting.current.splice(0)
   // Changes that would end phones, asked about one after the other.
   const [ending, setEnding] = useState<
-    readonly { phones: number; go: () => void; cancel: (() => void) | undefined }[]
+    readonly {
+      phones: number
+      gives: string | undefined
+      go: () => void
+      cancel: (() => void) | undefined
+    }[]
   >([])
   const first = ending[0]
   const asked = useRef<typeof first>(undefined)
@@ -178,7 +189,8 @@ export function useSettingsRun(email: string) {
           const phones = phonesIn(answer.details)
           if (error === 'phones_would_end' && phones !== null) {
             const go = () => run(action, options, phones)
-            setEnding((all) => [...all, { phones, go, cancel: options.onCancel }])
+            const { gives, onCancel: cancel } = options
+            setEnding((all) => [...all, { phones, gives, go, cancel }])
             options.onFail?.(error)
             return
           }
@@ -198,7 +210,7 @@ export function useSettingsRun(email: string) {
             : {
                 action: {
                   label: t('st_undo'),
-                  onClick: () => run(undo, { words: options.words }),
+                  onClick: () => run(undo, { words: options.words, gives: options.undoGives }),
                 },
               }),
         })
@@ -228,7 +240,9 @@ export function useSettingsRun(email: string) {
               <DialogHeader>
                 <DialogTitle>{t('sf_phones_end_q', { n: first.phones })}</DialogTitle>
                 <DialogDescription>
-                  {t('sf_phones_end_body', { n: first.phones })}
+                  {first.gives === undefined
+                    ? t('sf_phones_end_body', { n: first.phones })
+                    : t('sf_phones_end_given', { n: first.phones, name: first.gives })}
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>

@@ -41,11 +41,14 @@ interface Code {
 export function PersonPhones({
   known,
   venueId,
+  timeZone,
   runner,
   words,
 }: {
   known: PersonRead
   venueId: string
+  /** The venue's. */
+  timeZone: string
   runner: Runner
   words: (error: string) => string | undefined
 }) {
@@ -63,8 +66,6 @@ export function PersonPhones({
   const [address, setAddress] = useState('/phone')
   useEffect(() => setAddress(`${window.location.origin}/phone`), [])
 
-  // The clock of whoever reads the code out, not the server's.
-  const { timeZone } = Intl.DateTimeFormat().resolvedOptions()
   const time = (at: string) => format.dateTime(new Date(at), { timeStyle: 'short', timeZone })
   const device = (phone: Phone) => phone.device ?? t('sf_ph_kind_other')
   const date = (phone: Phone) =>
