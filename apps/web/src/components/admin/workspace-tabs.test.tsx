@@ -395,6 +395,16 @@ describe('screenAddressRedirect: one address per screen (C1, C9)', () => {
     }
   })
 
+  it('keeps the role opened on Staff and roles in the address, and drops it elsewhere', () => {
+    const staff = canonicalScreenAddress('settings', parse('section=staff&role=rl_1'), everything)
+    expect(staff.query.role).toBe('rl_1')
+    expect(
+      screenAddressRedirect('vn_1', 'settings', parse('section=staff&role=rl_1'), everything),
+    ).toBeNull()
+    const other = canonicalScreenAddress('settings', parse('role=rl_1'), everything)
+    expect(other.query.role).toBeUndefined()
+  })
+
   it('treats a repeated parameter as not the one address', () => {
     expect(screenAddressRedirect('vn_1', 'tonight', { view: ['log', 'orders'] }, everything)).toBe(
       '/venues/vn_1/tonight',

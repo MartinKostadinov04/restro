@@ -213,7 +213,7 @@ export const PERMISSION_LIST = {
     needs: ['menu.see'],
     roles: ['owner', 'admin'],
     since: 1,
-    label: { en: 'Add sections', bg: 'Добавя раздели' },
+    label: { en: 'Add sections', bg: 'Добавя секции' },
     today: 'owner_or_admin',
   },
   'menu.section_name': {
@@ -225,7 +225,7 @@ export const PERMISSION_LIST = {
     needs: ['menu.see'],
     roles: ['owner', 'admin'],
     since: 1,
-    label: { en: 'Rename sections', bg: 'Преименува раздели' },
+    label: { en: 'Rename sections', bg: 'Преименува секции' },
     today: 'owner_or_admin',
   },
   'menu.section_move': {
@@ -237,7 +237,7 @@ export const PERMISSION_LIST = {
     needs: ['menu.see'],
     roles: ['owner', 'admin'],
     since: 1,
-    label: { en: 'Reorder sections', bg: 'Подрежда раздели' },
+    label: { en: 'Reorder sections', bg: 'Подрежда секции' },
     today: 'owner_or_admin',
   },
   'menu.section_hide': {
@@ -249,7 +249,7 @@ export const PERMISSION_LIST = {
     needs: ['menu.see'],
     roles: ['owner', 'admin'],
     since: 1,
-    label: { en: 'Hide and show sections', bg: 'Скрива и показва раздели' },
+    label: { en: 'Hide and show sections', bg: 'Скрива и показва секции' },
     today: 'owner_or_admin',
   },
   'menu.section_layout': {
@@ -261,7 +261,7 @@ export const PERMISSION_LIST = {
     needs: ['menu.see'],
     roles: ['owner', 'admin'],
     since: 1,
-    label: { en: 'How a section is laid out', bg: 'Как изглежда разделът' },
+    label: { en: 'How a section is laid out', bg: 'Как изглежда секцията' },
     today: 'owner_or_admin',
   },
   'menu.section_delete': {
@@ -273,7 +273,7 @@ export const PERMISSION_LIST = {
     needs: ['menu.see'],
     roles: ['owner', 'admin'],
     since: 1,
-    label: { en: 'Delete and restore sections', bg: 'Изтрива и връща раздели' },
+    label: { en: 'Delete and restore sections', bg: 'Изтрива и връща секции' },
     today: 'owner_or_admin',
   },
 
@@ -383,7 +383,7 @@ export const PERMISSION_LIST = {
     group: 'design',
     module: null,
     signIn: 'own',
-    needs: [],
+    needs: ['menu.see'],
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
     label: { en: 'See the design', bg: 'Вижда дизайна' },
@@ -555,7 +555,7 @@ export const PERMISSION_LIST = {
     since: 1,
     label: {
       en: 'Link POS tables and remove missing ones',
-      bg: 'Свързва маси от касата и маха изчезнали',
+      bg: 'Свързва маси от POS системата и маха изчезнали',
     },
     today: { anyOf: ['settings.payment_tables'] },
   },
@@ -1845,7 +1845,7 @@ export const PERMISSION_LIST = {
     needs: [],
     roles: ['owner', 'admin', 'venue_owner', 'manager'],
     since: 1,
-    label: { en: 'See the POS and its syncing', bg: 'Вижда касата и синхронизирането' },
+    label: { en: 'See the POS and its syncing', bg: 'Вижда POS системата и синхронизирането' },
     today: 'beyond_staff',
   },
   'venue_pos.rules': {
@@ -1953,7 +1953,10 @@ export const PERMISSION_LIST = {
     needs: [],
     roles: ['owner', 'admin'],
     since: 1,
-    label: { en: 'Connect a POS and change its access', bg: 'Свързва каса и променя достъпа' },
+    label: {
+      en: 'Connect a POS and change its access',
+      bg: 'Свързва POS система и променя достъпа',
+    },
     today: 'owner_or_admin',
   },
   'pos.remove': {

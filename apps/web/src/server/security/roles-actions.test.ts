@@ -89,7 +89,7 @@ function refused(answer: unknown): boolean {
 /** What a person with a role only at venue 1 may do at venue 1 with venue 2's child ids. */
 const CROSSES_VENUES: ReadonlySet<string> = new Set([
   // The organisation's people are the organisation's, at any of its venues (D122 §7).
-  'assignRoleAction',
+  'giveRoleAction',
   'linkAccountAction',
   'setRecipientsAction',
   // Copying one venue's menu into another is what import is for (D88).

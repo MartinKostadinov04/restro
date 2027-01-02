@@ -20,7 +20,6 @@ connections.paused_together | from worker | no permission
 device.code_cancel | from staff | devices.add; a fresh sign-in
 device.code_issue | from staff | devices.add; a fresh sign-in
 device.code_try | from guest | no permission
-device.mark_shared | from staff | night.view; a fresh sign-in
 device.pair | from guest | no permission
 device.revoke | from staff | devices.remove; a fresh sign-in
 device.set_role | from staff | devices.add; a fresh sign-in

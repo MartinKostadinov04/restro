@@ -9,6 +9,7 @@ vi.mock('@/server/composer/access', () => ({
 vi.mock('@/server/settings/staff-view', () => ({
   loadStaffView: async () => ({ roles: [], devices: [], tabletRoles: chosen.tabletRoles }),
 }))
+vi.mock('@/server/settings/team-view', () => ({ loadTeamView: async () => ({}) }))
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => `said:${key}` }))
 
 const { StaffSection } = await import('./staff-section')
@@ -21,7 +22,6 @@ async function tabletRoleNames(...roles: object[]) {
     userId: 'u',
     sessionId: 's',
     email: 'a@example.com',
-    held: [],
   })
   const { view } = drawn.props as { view: { tabletRoles: { name: string }[] } }
   return view.tabletRoles.map((role) => role.name)

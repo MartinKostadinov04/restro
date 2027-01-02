@@ -86,6 +86,8 @@ export interface StaffView {
 export interface WithoutRoleView extends Omit<StaffView, 'roleId' | 'roleIds'> {
   /** Their role for the whole organisation (Owner, Admin), or null when they have no role at all. */
   readonly organizationRole: string | null
+  /** The same roles one by one, for a screen to word. */
+  readonly organizationRoles: readonly { readonly name: string; readonly kind: string | null }[]
   /** Whether the actor may remove them for good; `staff.archive` checks it again. */
   readonly removable: boolean
 }
@@ -156,10 +158,12 @@ export interface StaffSettings {
    */
   readonly everywhere: ReadonlySet<string>
   /**
-   * Who already signs in with which account, by account: everybody in the organisation, also who
-   * is on no list here, because an account belongs to one person.
+   * Who already signs in with which account, by account: the people listed here, and for somebody
+   * who sees people and links their phones in the whole organisation, everybody.
    */
   readonly accountHolders: ReadonlyMap<string, string>
+  /** The accounts of people the reader isn't shown: offered in no list and named nowhere. */
+  readonly hiddenAccounts: ReadonlySet<string>
   /** True when the venue has a Telegram group linked for its alerts. */
   readonly telegramGroup: boolean
   readonly devices: readonly DeviceView[]
@@ -349,6 +353,7 @@ export async function readStaffSettings(
         withoutRole.push({
           ...shown,
           organizationRole: wide.map(({ name }) => name).join(', '),
+          organizationRoles: wide.map(({ name, kind }) => ({ name, kind })),
           removable:
             ends &&
             mayChangePerson(standing, has) &&
@@ -368,7 +373,12 @@ export async function readStaffSettings(
       // A role at a deleted venue counts for the removal as for everything else.
       const changes = mayChangePerson(standing, has) && (everywhere || has.length === 0)
       if (answer === 'yes' && changes)
-        withoutRole.push({ ...shown, organizationRole: null, removable: true })
+        withoutRole.push({
+          ...shown,
+          organizationRole: null,
+          organizationRoles: [],
+          removable: true,
+        })
     }
 
     const sessionId = 'sessionId' in input.actor ? input.actor.sessionId : null
@@ -407,6 +417,19 @@ export async function readStaffSettings(
         .map((role) => role.id ?? role.defaultKind ?? ''),
     )
     const seesPeople = sees.has('people.see')
+    const seesEverybody = standing.holdsAllOf([
+      { venueId: null, keys: ['people.see', 'people.phone'] },
+    ])
+    const listedHere = new Set(
+      seesPeople ? [...staff, ...withoutRole].map(({ id }) => id) : ([] as string[]),
+    )
+    const accountHolders = new Map<string, string>()
+    const hiddenAccounts = new Set<string>()
+    for (const { id, userId, displayName } of people) {
+      if (userId === null) continue
+      if (seesEverybody || listedHere.has(id)) accountHolders.set(userId, displayName)
+      else hiddenAccounts.add(userId)
+    }
     const tabletRoles = sees.has('devices.add') ? await rolesForTablet(tx, venue.id, covers) : []
 
     return {
@@ -426,11 +449,8 @@ export async function readStaffSettings(
         owners: [...holders.values()].filter((has) => has.some(({ kind }) => kind === 'owner'))
           .length,
         everywhere: new Set(holders.keys()),
-        accountHolders: new Map(
-          people.flatMap(({ userId, displayName }) =>
-            userId === null ? [] : [[userId, displayName]],
-          ),
-        ),
+        accountHolders,
+        hiddenAccounts,
         telegramGroup: groups.includes(venue.id),
         devices: (sees.has('devices.see') ? devices : []).map((device) => ({
           id: device.id,

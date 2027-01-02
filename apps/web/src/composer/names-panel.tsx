@@ -48,6 +48,7 @@ export function NamesPanel({
   saved = { own: values, pos: posNames },
   hints,
   focusLocale,
+  mayWrite = () => true,
   maxLength = 120,
   onSave,
   onClose,
@@ -68,6 +69,8 @@ export function NamesPanel({
   hints?: NameHints
   /** The language whose field has the focus as the panel opens. */
   focusLocale?: Locale
+  /** The languages whose field they may type in; the rest are shown. */
+  mayWrite?: (locale: Locale) => boolean
   /** Most characters a name may have. */
   maxLength?: number
   /**
@@ -188,7 +191,7 @@ export function NamesPanel({
               type="button"
               variant={choice === 'take' ? 'default' : 'outline'}
               className="h-auto min-h-11 justify-self-start whitespace-normal"
-              disabled={busy}
+              disabled={busy || !mayWrite(locale)}
               aria-pressed={choice === 'take'}
               onClick={() => pick('take')}
             >
@@ -203,7 +206,7 @@ export function NamesPanel({
           theirs={theirs}
           canKeep
           chosen={choice}
-          readOnly={false}
+          readOnly={!mayWrite(locale)}
           busy={busy}
           onChoose={pick}
         />
@@ -221,7 +224,7 @@ export function NamesPanel({
       <HintLine
         hint={hint}
         locale={locale}
-        readOnly={false}
+        readOnly={!mayWrite(locale)}
         busy={busy}
         onUseTill={() => {
           setTouched((before) => new Set(before).add(locale))
@@ -271,6 +274,7 @@ export function NamesPanel({
                   lastField.current = event.target.id
                 }}
                 lang={locale.split('_')[0]}
+                disabled={!mayWrite(locale)}
                 autoComplete="off"
                 maxLength={maxLength}
                 required={holdsMain && locale === main}

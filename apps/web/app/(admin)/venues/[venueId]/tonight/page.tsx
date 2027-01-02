@@ -25,7 +25,6 @@ export default async function TonightPage({
           tenantId={organization.id}
           venue={venue}
           userId={user.id}
-          email={user.email}
           sessionId={sessionId}
           viewer={viewer}
           view={typeof query.view === 'string' ? query.view : undefined}

@@ -46,7 +46,7 @@ export const PERMISSION_AREAS = {
   team: { place: 'venue', label: { en: 'Team', bg: 'Екип' } },
   venue: { place: 'venue', label: { en: 'Venue settings', bg: 'Настройки на заведението' } },
   organisation: { place: 'org', label: { en: 'Organisation', bg: 'Организация' } },
-  owner: { place: 'org', label: { en: 'Owner only', bg: 'Само за собственика' } },
+  owner: { place: 'org', label: { en: 'Ownership', bg: 'Собственост' } },
   restro: { place: 'restro', label: { en: 'Restro', bg: 'Restro' } },
 } as const satisfies Record<string, { place: PermissionPlace; label: PermissionLabel }>
 
@@ -55,7 +55,7 @@ export type PermissionArea = keyof typeof PERMISSION_AREAS
 /** The groups inside the areas, in the editor's order. */
 export const PERMISSION_GROUPS = {
   items: { area: 'menu', label: { en: 'Items', bg: 'Артикули' } },
-  sections: { area: 'menu', label: { en: 'Sections', bg: 'Раздели' } },
+  sections: { area: 'menu', label: { en: 'Sections', bg: 'Секции' } },
   menus: { area: 'menu', label: { en: 'Menus and tags', bg: 'Менюта и тагове' } },
   design: { area: 'menu', label: { en: 'Design', bg: 'Дизайн' } },
   publishing: { area: 'menu', label: { en: 'Publishing', bg: 'Публикуване' } },
@@ -81,15 +81,15 @@ export const PERMISSION_GROUPS = {
   devices: { area: 'team', label: { en: 'Tablets', bg: 'Таблети' } },
   venue: { area: 'venue', label: { en: 'Venue', bg: 'Заведение' } },
   account: { area: 'venue', label: { en: 'Payment account', bg: 'Разплащателен акаунт' } },
-  venue_pos: { area: 'venue', label: { en: 'The venue’s POS', bg: 'Каса на заведението' } },
+  venue_pos: { area: 'venue', label: { en: 'The venue’s POS', bg: 'POS система на заведението' } },
   org_people: {
     area: 'organisation',
     label: { en: 'People across all venues', bg: 'Хора в цялата организация' },
   },
   styles: { area: 'organisation', label: { en: 'Styles', bg: 'Стилове' } },
-  pos: { area: 'organisation', label: { en: 'POS connections', bg: 'Връзки с каса' } },
+  pos: { area: 'organisation', label: { en: 'POS connections', bg: 'Връзки с POS системи' } },
   venues: { area: 'organisation', label: { en: 'Venues', bg: 'Заведения' } },
-  owner: { area: 'owner', label: { en: 'Owner only', bg: 'Само за собственика' } },
+  owner: { area: 'owner', label: { en: 'Ownership', bg: 'Собственост' } },
   restro: { area: 'restro', label: { en: 'Restro only', bg: 'Само Restro' } },
 } as const satisfies Record<string, { area: PermissionArea; label: PermissionLabel }>
 

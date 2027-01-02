@@ -478,12 +478,15 @@ function settingsQueryOf(
   section: SettingsSectionValue,
   connection: string | undefined,
   rights: SettingsRights = NO_SETTINGS_RIGHTS,
+  role?: string,
 ): VenuePathQuery {
   const home = moduleOfSection(section, rights) ?? 'venue'
   return {
     section: section === firstSectionOf(home, rights) ? undefined : section,
     // The payment provider's return and refresh addresses (#116) are Paying's alone.
     connection: section === 'paying' ? connection : undefined,
+    // The role opened on Staff and roles (#1279): a save, a reload and "back" keep it open.
+    role: section === 'staff' ? role : undefined,
   }
 }
 
@@ -509,7 +512,7 @@ export function canonicalScreenAddress(
   const section = settingsSectionAt(module, oneOf(query, 'section'), offer)
   return {
     screen: SETTINGS_SCREEN_OF[moduleOfSection(section, offer.rights) ?? 'venue'],
-    query: settingsQueryOf(section, oneOf(query, 'connection'), offer.rights),
+    query: settingsQueryOf(section, oneOf(query, 'connection'), offer.rights, oneOf(query, 'role')),
   }
 }
 
@@ -567,6 +570,6 @@ export function legacyVenueAddress(
   const section = moduleOfSection(known, rights) === null ? FIRST_SECTION_OF.venue : known
   return {
     screen: SETTINGS_SCREEN_OF[moduleOfSection(section, rights) ?? 'venue'],
-    query: settingsQueryOf(section, oneOf(query, 'connection'), rights),
+    query: settingsQueryOf(section, oneOf(query, 'connection'), rights, oneOf(query, 'role')),
   }
 }

@@ -40,13 +40,20 @@ export interface RunOptions<R extends Answer> {
   /** The success toast, or how to word it from the answer; none for a change that needs none. */
   readonly done?: string | ((answer: R) => string)
   /** A line of its own under the success toast. */
-  readonly note?: string
+  readonly note?: string | ((answer: R) => string)
   /** Puts the change back; the toast then carries "Undo". */
   readonly undo?: () => Promise<R>
   /** Called with the accepted answer. */
   readonly onOk?: (answer: R) => void
   /** Called when the change did not happen (the control returns to its saved value). */
   readonly onFail?: (error: string) => void
+  /** The password was asked for and not given: the change will not be made. */
+  readonly onCancel?: () => void
+  /**
+   * Runs outside a transition, and `pending` stays false: a transition that lasts as long as the
+   * action holds back every other one, the router's move to another screen with it.
+   */
+  readonly background?: boolean
   /** A sentence for a refusal this screen words itself (it names a person or a role). */
   readonly words?: Words
 }
@@ -74,6 +81,7 @@ const KNOWN = new Set([
   'account_taken',
   'already_shared',
   'role_in_use',
+  'role_changed',
   'permission_not_held',
   'pins_exhausted',
   'telegram_taken',
@@ -82,7 +90,6 @@ const KNOWN = new Set([
   'telegram_failed',
   'no_group',
   'privacy_missing',
-  'staff_account_required',
   'settings_missing',
   'closed_dates_full',
   'websites_full',
@@ -102,7 +109,9 @@ export function useSettingsRun(email: string) {
   const t = useTranslations('ownerSettings')
   const [pending, startTransition] = useTransition()
   const [asking, setAsking] = useState(false)
-  const again = useRef<(() => void) | null>(null)
+  // Every change the password is asked for, not only the latest: two can be on their way at once.
+  const waiting = useRef<{ retry: () => void; cancel: (() => void) | undefined }[]>([])
+  const taken = () => waiting.current.splice(0)
 
   const sentence = useCallback(
     (error: string, words?: Words, details?: unknown): string => {
@@ -115,7 +124,10 @@ export function useSettingsRun(email: string) {
 
   const run = useCallback(
     <R extends Answer>(action: () => Promise<R>, options: RunOptions<R> = {}) => {
-      startTransition(async () => {
+      const start = options.background
+        ? (work: () => Promise<void>) => void work()
+        : startTransition
+      start(async () => {
         let answer: R
         try {
           answer = await action()
@@ -130,7 +142,7 @@ export function useSettingsRun(email: string) {
         if (!answer.ok) {
           const error = answer.error ?? 'failed'
           if (error === 'sign_in_again') {
-            again.current = () => run(action, options)
+            waiting.current.push({ retry: () => run(action, options), cancel: options.onCancel })
             setAsking(true)
             options.onFail?.(error)
             return
@@ -141,7 +153,9 @@ export function useSettingsRun(email: string) {
         }
         options.onOk?.(answer)
         if (options.done === undefined) return
-        const { undo, note } = options
+        const { undo } = options
+        const note =
+          typeof options.note === 'function' ? options.note(answer) || undefined : options.note
         toast.success(typeof options.done === 'string' ? options.done : options.done(answer), {
           ...(note === undefined ? {} : { description: note }),
           ...(undo === undefined
@@ -162,12 +176,13 @@ export function useSettingsRun(email: string) {
     <PasswordAgain
       open={asking}
       email={email}
-      onOpenChange={setAsking}
+      onOpenChange={(open) => {
+        setAsking(open)
+        if (!open) for (const one of taken()) one.cancel?.()
+      }}
       onSignedIn={() => {
         setAsking(false)
-        const retry = again.current
-        again.current = null
-        retry?.()
+        for (const one of taken()) one.retry()
       }}
     />
   )

@@ -15,7 +15,7 @@ import {
   VersioningSection,
 } from '@/publish/settings-sections'
 import { ReservationsSection } from '@/reservations/settings/reservations-section'
-import { loadSettingsAccess, type SettingsAccess } from '@/server/settings/access'
+import { loadSettingsAccess } from '@/server/settings/access'
 import { payingOffered } from '@/server/settings/paying-offer'
 import { organizationKeysShown, venueKeysShown } from '@/server/settings/rights'
 import { keepScreenAddress, type VenuePageContext } from '@/server/venue-page-guard'
@@ -63,7 +63,6 @@ export interface SettingsScreen {
   readonly module: SettingsModule
   readonly section: SettingsSectionValue
   readonly hasTill: boolean
-  readonly held: SettingsAccess['held']
   readonly rights: SettingsRights
   /** The keys whose controls are drawn for this person (`server/settings/rights`). */
   readonly shown: ReadonlySet<PermissionKey>
@@ -97,7 +96,6 @@ export async function openSettingsScreen(
     organizationKeysShown(['owner.venue_delete']),
   ])
   const shown = new Set<PermissionKey>([...here, ...whole])
-  const held = access.held
   const rights: SettingsRights = {
     roles: shown.has('people.see') || shown.has('roles.see') || shown.has('devices.see'),
     alerts: shown.has('venue.alerts') || shown.has('venue.telegram'),
@@ -115,7 +113,6 @@ export async function openSettingsScreen(
     module,
     section: settingsSectionAt(module, query.section, { hasTill, rights }),
     hasTill,
-    held,
     rights,
     shown,
   }
@@ -133,7 +130,7 @@ export function VenueSettingsScreen({
   query: VenueQuery
 }) {
   const { organization, venue, user, sessionId, restroTeam } = context
-  const { module, section, hasTill, held, rights, shown } = settings
+  const { module, section, hasTill, rights, shown } = settings
   const open = (one: SettingsSectionValue) => section === one
   const skeleton = <SettingsSectionSkeleton />
 
@@ -262,7 +259,6 @@ export function VenueSettingsScreen({
                       userId={user.id}
                       sessionId={sessionId}
                       email={user.email}
-                      held={held}
                     />
                   </Suspense>
                 ) : (

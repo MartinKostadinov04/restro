@@ -5,6 +5,7 @@
 // to sign in again while the person on it stays signed in elsewhere; and when the sign-out itself
 // fails they are out all the same, and the next request or the same removal finishes it.
 import { generateKeyPairSync } from 'node:crypto'
+import { newId } from '@restro/core'
 import { roleRows } from '@restro/core/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import pg from 'pg'
@@ -16,7 +17,6 @@ import { getAccess } from '../session'
 import {
   addPersonAction,
   linkAccountAction,
-  markSharedDeviceAction,
   removeForGoodAction,
   removeFromVenueAction,
   revokeSharedDeviceAction,
@@ -155,6 +155,27 @@ describe.skipIf(!hasDatabase)(
         .map((line) => line.split(';')[0])
         .join('; ')
     }
+    /**
+     * A browser of a person's own made into a shared device, as the ones marked before marking was
+     * taken away (#1281) still are: their rows stay until somebody stops them.
+     */
+    async function markedBrowser(cookie: string, venueId: string, name: string): Promise<string> {
+      const token = decodeURIComponent(cookie.split('session_token=')[1] ?? '').split('.')[0]
+      const { rows } = await owner.query<{ id: string }>(
+        'select id from restro.auth_session where token = $1',
+        [token],
+      )
+      const role = await roleRows(owner, a.tenantId).organizationRole('shared_tablet')
+      const deviceId = newId('dv')
+      await owner.query(
+        `insert into restro.shared_devices
+           (id, tenant_id, venue_id, name, session_id, role_id, role_holder, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, $6, 'tablet', 'restro', 'system', 'test-seed')`,
+        [deviceId, a.tenantId, venueId, name, rows[0]?.id, role],
+      )
+      return deviceId
+    }
+
     const sessionsOf = async (userId: string) =>
       (
         await owner.query<{ id: string; active_organization_id: string | null }>(
@@ -418,9 +439,7 @@ describe.skipIf(!hasDatabase)(
       const tablet = await signIn(userId)
       const phone = await signIn(userId)
       const venueId = a.venues[0].id
-      const marked = await as(tablet, () => markSharedDeviceAction({ venueId, name: 'Bar' }))
-      if (!marked.ok) throw new Error(marked.error)
-      const deviceId = String(marked.details.deviceId)
+      const deviceId = await markedBrowser(tablet, venueId, 'Bar')
       expect(await as(tablet, () => page(a))).toBe(venueId)
 
       // The sign-out fails first: the tablet is refused all the same.
@@ -448,7 +467,7 @@ describe.skipIf(!hasDatabase)(
       const tablet = await signIn(userId)
       const phone = await signIn(userId)
       const venueId = a.venues[0].id
-      await as(tablet, () => markSharedDeviceAction({ venueId, name: 'Door' }))
+      await markedBrowser(tablet, venueId, 'Door')
 
       expect(
         await asOwner(a, () => removeFromVenueAction({ venueId, staffMemberId })),
@@ -619,9 +638,7 @@ describe.skipIf(!hasDatabase)(
       const tablet = await signIn(userId)
       const phone = await signIn(userId)
       const venueId = a.venues[0].id
-      expect(
-        await as(tablet, () => markSharedDeviceAction({ venueId, name: 'Bar' })),
-      ).toMatchObject({ ok: true })
+      await markedBrowser(tablet, venueId, 'Bar')
       during.signOutFails = true
       expect(await remove(a, staffMemberId)).toMatchObject({ ok: false })
       during.signOutFails = false
@@ -645,21 +662,68 @@ describe.skipIf(!hasDatabase)(
             userId: a.ownerId,
             sessionId: 'the-owner',
             email: 'owner@example.test',
-            held: [],
           })
         )?.withoutRole.find((person) => person.id === staffMemberId)
       expect(await listed()).toEqual({
         id: staffMemberId,
         name: 'Waiter',
-        accountId: userId,
+        hasAccount: true,
         telegramGroup: false,
-        organizationRole: null,
+        organizationRoles: [],
         manageable: true,
         removable: true,
       })
       expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })
       expect(await sessionsOf(userId)).toEqual([])
       expect(await as(phone, () => page(a))).toBe('/login')
+    }, 60_000)
+
+    it('serves a reader the accounts and names of only the people they are shown', async () => {
+      const [first, second] = a.venues
+      const rows = roleRows(owner, a.tenantId)
+      const works = async (name: string, venueId: string, roleId: string) => {
+        const userId = await account(a)
+        await rows.holdAtVenue(await rows.personOf(userId, name), venueId, roleId)
+        return userId
+      }
+      const boss = await rows.venueRole({ venueId: first.id, name: 'Boss', kind: 'venue_owner' })
+      const runs = await rows.venueRole({
+        venueId: first.id,
+        name: 'Runs the floor',
+        permissions: ['settings.roles'],
+      })
+      const oneOwner = await works('One Owner', first.id, boss)
+      const manager = await works('The Manager', first.id, runs)
+      const here = await works('Works Here', first.id, first.role)
+      const there = await works('Works Elsewhere', second.id, second.role)
+      const admin = await account(a, 'admin')
+      const read = (userId: string) =>
+        loadStaffView({
+          tenantId: a.tenantId,
+          venueId: first.id,
+          venueName: 'Club',
+          userId,
+          sessionId: 'a-reader',
+          email: 'reader@example.test',
+        })
+      for (const reader of [oneOwner, manager]) {
+        const served = JSON.stringify(await read(reader))
+        expect(served).toContain('Works Here')
+        for (const secret of [there, 'Works Elsewhere']) expect(served).not.toContain(secret)
+      }
+      const theirs = await read(oneOwner)
+      expect(theirs?.accounts.find(({ userId }) => userId === here)?.linkedTo).toBe('Works Here')
+      const whole = await read(admin)
+      expect(whole?.accounts.find(({ userId }) => userId === there)?.linkedTo).toBe(
+        'Works Elsewhere',
+      )
+      // Taking an account somebody unseen has: refused, and nobody is named.
+      const staffMemberId = await rows.personOf(here)
+      const refused = await as(await signIn(oneOwner), () =>
+        linkAccountAction({ venueId: first.id, staffMemberId, userId: there }),
+      )
+      expect(refused).toMatchObject({ ok: false, error: 'account_taken' })
+      expect(JSON.stringify(refused)).not.toContain('Works Elsewhere')
     }, 60_000)
 
     it('asks the database as often however many organisations an account has', async () => {

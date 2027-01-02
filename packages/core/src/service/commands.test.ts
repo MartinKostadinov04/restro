@@ -282,14 +282,6 @@ describe('the service commands', () => {
     ).toBe(false)
   })
 
-  it('builds device.mark_shared for a staff-only account (RR-O35): what Tonight needs, a fresh sign-in', () => {
-    const definition = SERVICE_COMMANDS['device.mark_shared']
-    expect(definition.permission).toBe('night.view')
-    expect(definition.origins).toEqual(['staff'])
-    expect(definition.freshSignIn).toBe(true)
-    expect(definition.quickOnSharedDevice).toBeUndefined()
-  })
-
   it('builds pay_first.set (#216): one change, each shape on its own right, a fresh sign-in', () => {
     const command = SERVICE_COMMANDS['pay_first.set']
     expect(command.origins).toEqual(['staff'])
