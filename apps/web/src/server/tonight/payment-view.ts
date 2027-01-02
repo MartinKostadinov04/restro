@@ -230,6 +230,10 @@ export interface RefundRowView extends RefundRecordView {
   readonly storno: { readonly by: WhoView; readonly time: string } | null
   /** Who saw a refund that did not go through ("Got it", #234), and when. */
   readonly seen: { readonly by: WhoView; readonly time: string } | null
+  /** The provider has it and hasn't made it yet (#1398). */
+  readonly held?: boolean
+  /** The name of the provider that took the payment; the venue's own may be another by now. */
+  readonly provider?: string | null
   /** For a refund Restro sent for a line marked "Not served" (148): who asked. */
   readonly requestedBy?: WhoView | null
   /** Restro sent it and the provider's list does not show it yet. */
@@ -473,6 +477,8 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
                 serviceDate: refund.serviceDate,
                 earlier: refund.earlier,
                 failed: refund.failed,
+                held: refund.held,
+                provider: providerDisplayName(refund.providerKind),
                 requestedBy: refund.requestedBy === null ? null : whoView(refund.requestedBy, null),
                 sending: refund.sending,
                 waitsForAccess: refund.waitsForAccess,
@@ -576,6 +582,8 @@ export interface PaymentDetailView {
     readonly amountMinor: number
     readonly time: string
     readonly failed: boolean
+    /** The provider has it and hasn't made it yet (#1398). */
+    readonly held?: boolean
     /** Restro sent it for a line marked "Not served" (148), and who asked. */
     readonly requestedBy?: WhoView | null
     /** Restro sent it and the provider's list does not show it yet. */
@@ -640,6 +648,7 @@ export function paymentDetailView(detail: PaymentDetail, timezone: string): Paym
       amountMinor: refund.amountMinor,
       time: clock(refund.seenAt) ?? '',
       failed: refund.failed,
+      held: refund.held,
       requestedBy: refund.requestedBy === null ? null : whoView(refund.requestedBy, null),
       sending:
         refund.origin !== 'provider' &&

@@ -338,6 +338,7 @@ describe('the sheet, on a booking with money (#584)', () => {
     method: 'cash',
     returned: 'none',
     refundedMinor: 0,
+    refundHeldMinor: 0,
     taking: false,
     dispute: null,
   } as const satisfies NonNullable<RvDetailView['money']>
@@ -353,6 +354,7 @@ describe('the sheet, on a booking with money (#584)', () => {
       detail?: (base: RvDetailView) => RvDetailView
       /** What shows once the sheet is read; Edit where the booking is still ahead. */
       ready?: string
+      locale?: 'en' | 'bg'
     } = {},
   ) {
     const roleFrame = {
@@ -387,6 +389,7 @@ describe('the sheet, on a booking with money (#584)', () => {
         onRecordMoney={vi.fn()}
         onClose={vi.fn()}
       />,
+      { locale: over.locale ?? 'en' },
     )
     await waitFor(() => expect(screen.getByTestId(over.ready ?? 'rv-edit')).toBeTruthy())
   }
@@ -452,6 +455,49 @@ describe('the sheet, on a booking with money (#584)', () => {
     await openPaid({ ...PAID, returned: 'given_back' })
     expect(screen.getByTestId('rv-money-line').textContent).toMatch(/30.*Cash.*Given back/)
     expect(screen.getByTestId('rv-money-record').textContent).toBe('Record money…')
+  })
+
+  // A refund the provider holds (#1398): the money is on its way back, not back.
+  describe('with a refund the provider holds', () => {
+    const online = { ...PAID, method: 'online', amountMinor: 5000 } as const
+    const lineOf = () => screen.getByTestId('rv-money-line').textContent ?? ''
+
+    it.each([
+      ['en', 'Being given back', 'Given back'],
+      ['bg', 'Връща се', 'Върнато'],
+    ] as const)(
+      'says all of it is being given back, whatever was recorded (%s)',
+      async (locale, said, never) => {
+        for (const returned of ['none', 'to_give_back', 'given_back', 'kept'] as const) {
+          await openPaid(
+            { ...online, returned, refundedMinor: 5000, refundHeldMinor: 5000 },
+            { locale },
+          )
+          expect(lineOf(), returned).toContain(said)
+          expect(lineOf(), returned).not.toContain(never)
+          cleanup()
+        }
+      },
+    )
+
+    it.each([
+      ['en', '€20.00 of €50.00 being given back'],
+      ['bg', 'връщат се 20,00\u00a0€ от 50,00\u00a0€'],
+    ] as const)('says a part is being given back (%s)', async (locale, said) => {
+      await openPaid({ ...online, refundedMinor: 2000, refundHeldMinor: 2000 }, { locale })
+      expect(lineOf()).toContain(said)
+    })
+
+    it('says only what went back, with one refund made and another held', async () => {
+      await openPaid({
+        ...online,
+        returned: 'given_back',
+        refundedMinor: 5000,
+        refundHeldMinor: 3000,
+      })
+      expect(lineOf()).toContain('€20.00 of €50.00 given back')
+      expect(lineOf()).not.toMatch(/Given back|Being given back/)
+    })
   })
 
   it('shows a role that may not change it the line only', async () => {

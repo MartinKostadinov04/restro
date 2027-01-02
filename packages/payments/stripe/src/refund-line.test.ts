@@ -154,6 +154,7 @@ describe('refundLine', () => {
         ref: providerRef('re_line1'),
         amountMinor: 600,
         failed: false,
+        pending: false,
         restroRefundId: refundId,
       },
     })
@@ -331,20 +332,22 @@ describe('refundLine', () => {
     expect(refundRequests(asked)).toEqual([])
   })
 
-  it('answers a refund that is still pending as made, and one Stripe failed as failed', async () => {
-    const pending = fakeStripe({
-      refund: { id: 're_p', object: 'refund', amount: 600, status: 'pending', metadata: {} },
-    })
-    expect(await pending.stripe.refundLine(request())).toMatchObject({
-      kind: 'done',
-      result: { failed: false },
-    })
+  it('answers a refund Stripe holds as held, and one it failed as failed (#1398)', async () => {
+    for (const status of ['pending', 'requires_action']) {
+      const held = fakeStripe({
+        refund: { id: 're_p', object: 'refund', amount: 600, status, metadata: {} },
+      })
+      expect(await held.stripe.refundLine(request()), status).toMatchObject({
+        kind: 'done',
+        result: { failed: false, pending: true },
+      })
+    }
     const failed = fakeStripe({
       refund: { id: 're_f', object: 'refund', amount: 600, status: 'failed', metadata: {} },
     })
     expect(await failed.stripe.refundLine(request())).toMatchObject({
       kind: 'done',
-      result: { failed: true },
+      result: { failed: true, pending: false },
     })
   })
 

@@ -82,6 +82,7 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
     ref: providerRef(ref),
     amountMinor,
     failed,
+    pending: false,
   })
   const providers: NoticeProviders = new Map([[KIND, provider]])
 

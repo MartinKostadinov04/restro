@@ -8,6 +8,8 @@ type Say = (key: string, values?: Record<string, string | number>) => string
 /** What the words need of a refund. */
 export interface RefundStateRow extends RefundRecordView {
   readonly failed: boolean
+  /** The provider has the refund and hasn't made it yet (#1398). */
+  readonly held?: boolean
   readonly sending?: boolean
   readonly waitsForAccess?: boolean
   readonly noReceipt?: boolean
@@ -46,6 +48,15 @@ function stornoText(refund: RefundStateRow, words: RefundStateWords): string {
     : say('nr_said', { who: who(refund.noReceiptSaid.by), time: refund.noReceiptSaid.time })
 }
 
+/**
+ * True where the money went back: made by the provider, or recorded so by a person. What the sheet's
+ * "Refunded" counts: a refund on its way, held or failed isn't in it.
+ */
+export function refundIsMade(refund: RefundStateRow): boolean {
+  if (refund.failed || refund.unknown === true) return false
+  return refund.answer?.value === 'refunded' || (refund.held !== true && refund.sending !== true)
+}
+
 /** How a refund stands. Never "failed" or "being sent" while nobody knows (#1290). */
 export function refundStateText(refund: RefundStateRow, words: RefundStateWords): string {
   const { say, who, provider, amt } = words
@@ -69,6 +80,8 @@ export function refundStateText(refund: RefundStateRow, words: RefundStateWords)
     const said = say('ru_said_yes', { amt, ...recorded })
     return storno === '' ? said : `${said} · ${storno}`
   }
+  // No storno is named while the provider holds it: one is asked for when the money goes back (#1398).
+  if (refund.held === true) return say('py_refund_held', { provider })
   if (refund.waitsForAccess === true) return say('py_refund_waiting', { provider })
   if (refund.sending === true) return say('py_refund_sending')
   return stornoText(refund, words)

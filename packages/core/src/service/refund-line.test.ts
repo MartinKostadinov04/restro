@@ -417,7 +417,15 @@ describe.skipIf(!hasDatabase)('"Not served" (as the restro_app role)', () => {
       providerKind: 'sim-pay',
       providerPaymentRef: target.ref,
       capturedMinor: 2_200,
-      refunds: [{ ref: 're_line_1', amountMinor: 1_200, failed: false, restroRefundId: refundId }],
+      refunds: [
+        {
+          ref: 're_line_1',
+          amountMinor: 1_200,
+          failed: false,
+          pending: false,
+          restroRefundId: refundId,
+        },
+      ],
       dispute: null,
       disputeDueAt: null,
     })
@@ -449,7 +457,13 @@ describe.skipIf(!hasDatabase)('"Not served" (as the restro_app role)', () => {
         providerPaymentRef: target.ref,
         capturedMinor: 2_200,
         refunds: [
-          { ref: 're_lost_1', amountMinor: 1_200, failed: false, restroRefundId: refundId },
+          {
+            ref: 're_lost_1',
+            amountMinor: 1_200,
+            failed: false,
+            pending: false,
+            restroRefundId: refundId,
+          },
         ],
         dispute: null,
         disputeDueAt: null,
@@ -548,7 +562,13 @@ describe.skipIf(!hasDatabase)('"Not served" (as the restro_app role)', () => {
         providerPaymentRef: target.ref,
         capturedMinor: 2_200,
         refunds: [
-          { ref: 're_stray', amountMinor: 700, failed: false, restroRefundId: newId('rf') },
+          {
+            ref: 're_stray',
+            amountMinor: 700,
+            failed: false,
+            pending: false,
+            restroRefundId: newId('rf'),
+          },
         ],
         dispute: null,
         disputeDueAt: null,
@@ -596,7 +616,13 @@ describe.skipIf(!hasDatabase)('"Not served" (as the restro_app role)', () => {
         providerPaymentRef: target.ref,
         capturedMinor: 2_200,
         refunds: [
-          { ref: 're_stray2', amountMinor: 300, failed: false, restroRefundId: newId('rf') },
+          {
+            ref: 're_stray2',
+            amountMinor: 300,
+            failed: false,
+            pending: false,
+            restroRefundId: newId('rf'),
+          },
         ],
         dispute: null,
         disputeDueAt: null,

@@ -30,7 +30,7 @@ import {
 } from './index'
 import { disputeRetainUntil } from './payment-observe'
 
-type Listed = { ref: string; amountMinor: number; failed: boolean }
+type Listed = { ref: string; amountMinor: number; failed: boolean; pending: boolean }
 
 describe('how long a closed dispute keeps its payment', () => {
   it('is six months, to the day (D122 §8)', () => {
@@ -127,11 +127,13 @@ describe.skipIf(!hasDatabase)('refunds and disputes (as the restro_app role)', (
     ref,
     amountMinor,
     failed: false,
+    pending: false,
   })
   const failedAtProvider = (amountMinor: number, ref = `re_${amountMinor}`): Listed => ({
     ref,
     amountMinor,
     failed: true,
+    pending: false,
   })
   const observe = (
     target: { id: string; ref: string },

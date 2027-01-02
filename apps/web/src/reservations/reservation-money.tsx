@@ -82,32 +82,59 @@ export function useRecordMoney({
 }
 
 /**
+ * What the line says of money going back. "Given back" only once the provider made the refund: while
+ * it holds one (#1398), all of the money or part of it is "being given back". With one refund made
+ * and another held, what went back is said.
+ */
+function backWords(money: MoneyRead): {
+  readonly part: { readonly key: 'mn_part' | 'mn_part_held'; readonly givenMinor: number } | null
+  /** All of it is on its way back: nothing of what was recorded about it is left to say. */
+  readonly underWay: boolean
+} {
+  const madeMinor = money.refundedMinor - money.refundHeldMinor
+  if (money.refundHeldMinor === 0) {
+    const part = madeMinor > 0 && heldMinor(money) > 0
+    return { part: part ? { key: 'mn_part', givenMinor: madeMinor } : null, underWay: false }
+  }
+  if (madeMinor > 0) {
+    return { part: { key: 'mn_part', givenMinor: madeMinor }, underWay: heldMinor(money) === 0 }
+  }
+  return heldMinor(money) > 0
+    ? { part: { key: 'mn_part_held', givenMinor: money.refundHeldMinor }, underWay: false }
+    : { part: null, underWay: true }
+}
+
+/**
  * The line itself: "€30.00 · Cash · Given back", "€50.00 · Online · €20.00 of €50.00 given back"
- * for a part refund, "Being taken" before a due capture lands, and a sentence while it is to be
- * given back.
+ * for a part refund, "Being given back" while the provider holds the refund, "Being taken" before a
+ * due capture lands, and a sentence while it is to be given back.
  */
 function MoneyLine({ money }: { money: MoneyRead }) {
   const t = useTranslations('reservations')
   const format = useMoney()
   const parts = [format(money.amountMinor, money.currency), t(METHOD_WORDS[money.method])]
   if (money.taking) parts.push(t('mn_taking'))
-  const part = money.refundedMinor > 0 && heldMinor(money) > 0
-  if (part) {
+  const { part, underWay } = backWords(money)
+  if (part !== null) {
     parts.push(
-      t('mn_part', {
-        given: format(money.refundedMinor, money.currency),
+      t(part.key, {
+        given: format(part.givenMinor, money.currency),
         amount: format(money.amountMinor, money.currency),
       }),
     )
   }
-  if (money.returned === 'kept') parts.push(t('mn_kept'))
-  if (money.returned === 'given_back') parts.push(t('mn_given_back'))
+  if (underWay) {
+    if (part === null) parts.push(t('mn_being_given_back'))
+  } else {
+    if (money.returned === 'kept') parts.push(t('mn_kept'))
+    if (money.returned === 'given_back') parts.push(t('mn_given_back'))
+  }
   return (
     <>
       <p className="[overflow-wrap:anywhere]" data-testid="rv-money-line">
         {parts.join(' · ')}
       </p>
-      {money.returned === 'to_give_back' ? (
+      {money.returned === 'to_give_back' && !underWay ? (
         <p className="text-muted-foreground" data-testid="rv-money-to-give-back">
           {t('mn_to_give_back')}
         </p>

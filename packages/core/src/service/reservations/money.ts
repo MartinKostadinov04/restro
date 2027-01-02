@@ -52,6 +52,7 @@ import { z } from 'zod'
 import { idSchema } from '../../ids'
 import { addMinor, subtractMinor } from '../../money'
 import type { ServiceTx } from '../definition'
+import { refundsHeldSql } from '../refund-result'
 import { accepted, refused, type ServiceResult } from '../results'
 import { PREPAYMENT_MAX_MINOR } from './online-settings'
 import { prepaymentCaptureDue, prepaymentNotTaken } from './prepayment'
@@ -122,8 +123,16 @@ export interface ReservationMoneyRead {
   readonly currency: string
   readonly method: 'cash' | 'card' | 'bank_transfer' | 'online'
   readonly returned: 'none' | MoneyAnswer
-  /** What the provider gave back of online money so far (a part refund shows); 0 otherwise. */
+  /**
+   * What is refunded of online money so far, made or still held by the provider: it is out of what
+   * can be spent, so this is what money is decided by; 0 otherwise.
+   */
   readonly refundedMinor: number
+  /**
+   * What of `refundedMinor` the provider still holds (#1398): the guest doesn't have it back yet. Only
+   * for what people are told; 0 otherwise.
+   */
+  readonly refundHeldMinor: number
   /**
    * Confirm made the held prepayment due to be taken and its capture has not landed yet: it is the
    * club's money already (D136: once due, it is taken whatever the booking becomes).
@@ -170,6 +179,7 @@ export async function readMoney(
               state: payments.state,
               reason: payments.reason,
               refundedMinor: payments.refundedMinor,
+              heldMinor: refundsHeldSql,
               dispute: payments.dispute,
               disputeDueAt: payments.disputeDueAt,
               providerKind: payments.providerKind,
@@ -188,6 +198,7 @@ export async function readMoney(
       ...base,
       method: row.prepayMethod as ReservationMoneyRead['method'],
       refundedMinor: online ? (payment?.refundedMinor ?? 0) : 0,
+      refundHeldMinor: online ? (payment?.heldMinor ?? 0) : 0,
       taking: false,
       dispute: online && payment !== undefined ? disputeOf(payment) : null,
     }
@@ -203,7 +214,14 @@ export async function readMoney(
   ) {
     return null
   }
-  return { ...base, method: 'online', refundedMinor: 0, taking: true, dispute: null }
+  return {
+    ...base,
+    method: 'online',
+    refundedMinor: 0,
+    refundHeldMinor: 0,
+    taking: true,
+    dispute: null,
+  }
 }
 
 /** The dispute a prepayment's row records, or null where the guest's bank opened none. */
@@ -218,7 +236,7 @@ function disputeOf(payment: {
     : { state, dueAt: payment.disputeDueAt, providerKind: payment.providerKind }
 }
 
-/** What of the money is still with the club: the amount less what the provider gave back. */
+/** What of the money can still be spent: the amount less what is refunded, made or held (#1398). */
 export function moneyHeldMinor(
   money: Pick<ReservationMoneyRead, 'amountMinor' | 'refundedMinor'>,
 ): number {
@@ -253,11 +271,11 @@ export function advanceHeld(bill: {
  * "Deducted in the POS"
  * on Tonight only writes the Log (D180) and lifts nothing, so it is not read here.
  *
- * Less what Restro gave back to the prepayment for that bill's not-served lines (#683), once the
- * provider's reading confirmed it: that money is in the prepayment's refunded amount from the same
- * reading, so it leaves what was deducted exactly when it enters what was refunded, and the credit
- * (`prepaidCreditMinor`: held less deducted) never subtracts it twice. A part still being sent is in
- * neither. Never below nothing.
+ * Less what Restro gave back to the prepayment for that bill's not-served lines (#683), once a
+ * reading of the provider's found it, made or still held (#1398): that money is in the prepayment's
+ * refunded amount from the same reading, so it leaves what was deducted exactly when it enters what
+ * was refunded, and the credit (`prepaidCreditMinor`: held less deducted) never subtracts it twice. A
+ * part still being sent is in neither. Never below nothing.
  */
 export async function deductedMinorOf(
   tx: Pick<ReadTx, 'select'>,
@@ -281,7 +299,7 @@ export async function deductedMinorOf(
         eq(payments.kind, 'prepayment'),
         eq(payments.reservationId, reservationId),
         eq(paymentRefunds.origin, 'line'),
-        isNotNull(paymentRefunds.confirmedAt),
+        or(isNotNull(paymentRefunds.confirmedAt), isNotNull(paymentRefunds.pendingAt)),
         isNull(paymentRefunds.failedAt),
       ),
     )
@@ -308,7 +326,8 @@ export function prepaidCreditMinor(
 /**
  * The refusal a cancel or a delete gives when the booking has money nobody answered for and the
  * caller sent no answer (`money_unanswered`, naming the amount still held so the dialog can ask
- * about it), or null to go on. `money` is the booking's, from {@link readMoney}.
+ * about it), or null to go on. Nothing is asked about money that is all on its way back, held by the
+ * provider: none of it can be kept (#1398). `money` is the booking's, from {@link readMoney}.
  */
 export function moneyQuestion(
   reservation: Pick<MoneyFields, 'id'>,
@@ -316,6 +335,7 @@ export function moneyQuestion(
   answer: MoneyAnswer | undefined,
 ): ServiceResult | null {
   if (answer !== undefined || money === null || money.returned !== 'none') return null
+  if (moneyHeldMinor(money) === 0) return null
   return refused(null, 'money_unanswered', {
     reservationId: reservation.id,
     amountMinor: moneyHeldMinor(money),
@@ -552,7 +572,10 @@ export async function deductedAtPos(
  * A refund of a booking's prepayment the venue made in its provider's dashboard, read back by
  * `payment.observe` (story 25): the money record reads given back once the refunds reach what was
  * taken, and the Log says what was refunded either way. Called under the prepayment's lock, which
- * ranks before the reservation's. Emails nothing: the provider tells the guest.
+ * ranks before the reservation's. Emails nothing: the provider tells the guest. Both amounts are of
+ * refunds that were made: one the provider still holds gave nothing back yet (#1398). Where one it
+ * held fails, nothing that was made changed; the Log then says so only of a record that reads given
+ * back, which a refund read as made before it was held left behind (`failedFromMinor`).
  *
  * Restro's own refund of a not-served line's part on a bill that took this prepayment off (D181,
  * #683; `line_refund`) is read the same way: what went back to the guest is the record's refunded
@@ -569,15 +592,24 @@ export async function recordPrepaymentRefund(
     readonly capturedMinor: number
     readonly currency: string
   },
-  refundedMinor: number,
-  beforeMinor: number,
+  refunds: {
+    /** What was made, after this reading and before it. */
+    readonly madeMinor: number
+    readonly beforeMinor: number
+    /** What was asked for or made before a refund failed in this reading; null where none did. */
+    readonly failedFromMinor: number | null
+  },
   reason: 'provider_refund' | 'line_refund' = 'provider_refund',
 ): Promise<void> {
-  if (refundedMinor === beforeMinor) return
+  const { madeMinor: refundedMinor, failedFromMinor } = refunds
+  const onlyHeldFailed = refundedMinor === refunds.beforeMinor
+  if (onlyHeldFailed && failedFromMinor === null) return
   const reservation = await lockReservation(stx, payment.reservationId)
   if (reservation === null) return
   const whole = refundedMinor > 0 && refundedMinor >= payment.capturedMinor
   const ours = reservation.prepayPaymentId === payment.id && reservation.prepayMethod === 'online'
+  if (onlyHeldFailed && !(ours && reservation.prepayReturn === 'given_back')) return
+  const beforeMinor = onlyHeldFailed ? (failedFromMinor ?? refundedMinor) : refunds.beforeMinor
   const marks = whole && ours && reservation.prepayReturn !== 'given_back'
   if (marks) {
     // counts-unaffected: only `prepay_return` moves, which no night's counts read (D144).
@@ -631,8 +663,9 @@ const MAX_TO_ANSWER = 500
 
 /**
  * The cancelled or deleted bookings of a venue with money on them and no answer yet, oldest first,
- * whatever their night: the money outlives it until a person says what became of it. Read from the
- * bookings themselves, no table of its own; checks no right (the caller decides who reads it).
+ * whatever their night: the money outlives it until a person says what became of it. Money that is
+ * all refunded and held by the provider asks nothing (`moneyQuestion`). Read from the bookings
+ * themselves, no table of its own; checks no right (the caller decides who reads it).
  */
 export async function moneyToAnswer(
   tx: Pick<ReadTx, 'select'>,
@@ -667,6 +700,7 @@ export async function moneyToAnswer(
         isNotNull(reservations.prepayMethod),
         eq(reservations.prepayReturn, 'none'),
         or(isNotNull(reservations.deletedAt), eq(reservations.status, 'cancelled')),
+        sql`coalesce(${payments.refundedMinor}, 0) < ${reservations.prepayMinor}`,
       ),
     )
     .orderBy(asc(reservations.updatedAt), asc(reservations.id))

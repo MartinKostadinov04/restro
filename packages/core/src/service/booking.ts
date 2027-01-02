@@ -60,7 +60,7 @@ import { isFinalPaymentState } from './capture-state'
 import type { ServiceOptions } from './engine'
 import { type HumanCheck, hashPaymentHandle, type QueuePayment } from './guest'
 import { type GuestPrepaymentStop, prepaymentStop, type StoppablePrepayment } from './guest-stopped'
-import { refundedInFull } from './refund-result'
+import { type RefundedRow, refundMadeInFull, refundsHeldSql } from './refund-result'
 import {
   type BookingSpotState,
   bookingPlanOf,
@@ -516,6 +516,7 @@ export async function readGuestBooking(
           captureBefore: payments.captureBefore,
           capturedMinor: payments.capturedMinor,
           refundedMinor: payments.refundedMinor,
+          heldMinor: refundsHeldSql,
           currency: payments.currency,
           // Read for the stop alone (#1290): neither leaves this function.
           providerKind: payments.providerKind,
@@ -615,18 +616,22 @@ async function guestLinkStopOf(
     : { state, amountMinor: found.prepayMinor, currency: found.prepayCurrency }
 }
 
-/** What a prepayment took, where all of it is refunded since (#1388); null for any other. */
+/**
+ * What a prepayment took, where all of it is refunded since (#1388); null for any other, one whose
+ * refund the provider still holds among them (#1398).
+ */
 function guestLinkRefundedOf(
-  payment: {
-    readonly state: string
-    readonly capturedMinor: number | null
-    readonly refundedMinor: number
-    readonly currency: string
-  } | null,
+  payment:
+    | (RefundedRow & {
+        readonly state: string
+        readonly capturedMinor: number | null
+        readonly currency: string
+      })
+    | null,
 ): GuestLinkBooking['prepaymentRefunded'] | null {
   if (payment === null || payment.state !== 'captured' || payment.capturedMinor === null)
     return null
-  if (!refundedInFull(payment)) return null
+  if (!refundMadeInFull(payment)) return null
   return { amountMinor: payment.capturedMinor, currency: payment.currency }
 }
 
@@ -909,6 +914,7 @@ export async function readBookingPrepayment(
         amountMinor: payments.amountMinor,
         capturedMinor: payments.capturedMinor,
         refundedMinor: payments.refundedMinor,
+        heldMinor: refundsHeldSql,
         currency: payments.currency,
       })
       .from(payments)
@@ -967,6 +973,6 @@ export async function readBookingPrepayment(
           },
     form: atForm ? { provider: row.providerKind, values } : null,
     ...(found.stopped === undefined ? {} : { stopped: found.stopped }),
-    ...(row.state === 'captured' && refundedInFull(row) ? { refundedInFull: true as const } : {}),
+    ...(row.state === 'captured' && refundMadeInFull(row) ? { refundedInFull: true as const } : {}),
   }
 }

@@ -723,6 +723,16 @@ describe('the sentences of refunds, stornos and disputes (#222)', () => {
     )
   })
 
+  it('words a refund its provider holds as started, not made (#1398)', () => {
+    const held = line('payment.refund_seen', {
+      amountMinor: 500,
+      provider: 'Stripe',
+      refundHeld: true,
+    })
+    expect(en(held)).toBe('Refund of €5.00 started in Stripe, not made yet')
+    expect(bgText(held)).toBe('Връщане на €5.00: започнато в Stripe, още не е направено')
+  })
+
   it('words the refund Restro sends for a line marked Not served, step by step, with who asked', () => {
     const base = {
       amountMinor: 1200,

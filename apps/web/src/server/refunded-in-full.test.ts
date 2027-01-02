@@ -76,6 +76,7 @@ interface Charged {
 interface Refund {
   readonly amountMinor: number
   readonly failed?: boolean
+  readonly pending?: boolean
   readonly restroRefundId?: string
 }
 
@@ -205,6 +206,7 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
         refunds: refunds.map((refund, n) => ({
           ref: `simre_${n}_${id}`,
           failed: false,
+          pending: false,
           ...refund,
         })),
         dispute: null,
@@ -640,6 +642,42 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
       expect(await card.read()).toEqual(refunded)
     })
 
+    it('one the provider still holds reads as paid until it is made (#1398)', async () => {
+      const card = await charge()
+      const whole = { amountMinor: card.capturedMinor }
+      await refundsRead(card, [{ ...whole, pending: true }])
+      expect(await card.read()).toEqual(paid)
+      expect(await card.raw(THIS_PAGE)).not.toMatch(/refundedInFull|prepaymentRefunded/)
+      await refundsRead(card, [whole])
+      expect(await card.read()).toEqual(refunded)
+    })
+
+    it('one held that then fails was never told (#1398)', async () => {
+      const card = await charge()
+      const whole = { amountMinor: card.capturedMinor }
+      await refundsRead(card, [{ ...whole, pending: true }])
+      await refundsRead(card, [{ ...whole, failed: true }])
+      expect(await card.read()).toEqual(paid)
+    })
+
+    it('one Restro asked for reads as paid while the provider holds it (#1398)', async () => {
+      const card = await charge()
+      const whole = { amountMinor: card.capturedMinor, restroRefundId: await askedByRestro(card) }
+      await refundsRead(card, [{ ...whole, pending: true }])
+      expect(await card.read()).toEqual(paid)
+      await refundsRead(card, [whole])
+      expect(await card.read()).toEqual(refunded)
+    })
+
+    it('a part made and the rest held reads as paid until the rest is made (#1398)', async () => {
+      const card = await charge()
+      const rest = { amountMinor: card.capturedMinor - 100 }
+      await refundsRead(card, [{ amountMinor: 100 }, { ...rest, pending: true }])
+      expect(await card.read()).toEqual(paid)
+      await refundsRead(card, [{ amountMinor: 100 }, rest])
+      expect(await card.read()).toEqual(refunded)
+    })
+
     it('one nobody knows the end of reads as paid', async () => {
       const card = await charge()
       const refund = await askedByRestro(card)
@@ -720,6 +758,17 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
     await refundsRead(mine, [{ amountMinor: 3000 }])
     // The others paid the bill, so this phone's card was never part of it.
     expect(await mine.read()).toEqual({ kind: 'settled' })
+  })
+
+  it('a card let go and charged all the same is released only once its refund is made (#1398)', async () => {
+    const { mine } = await sharedBill()
+    await owner.query(`update restro.payment_holds set reason = 'expired' where id = $1`, [
+      mine.holdId,
+    ])
+    await refundsRead(mine, [{ amountMinor: 3000, pending: true }])
+    expect(await mine.read()).toEqual({ kind: 'releasing' })
+    await refundsRead(mine, [{ amountMinor: 3000 }])
+    expect(await mine.read()).toEqual({ kind: 'settled' })
     expect(await mine.raw(THIS_PAGE)).not.toMatch(/refundedInFull/)
   })
 
@@ -747,6 +796,9 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
       expect(await card.read()).toEqual({ kind: 'paid' })
       expect(await card.raw(THIS_PAGE)).toMatch(/"paidTwice":true/)
       await refundsRead(card, [{ amountMinor: card.capturedMinor - 1 }])
+      expect(await card.raw(THIS_PAGE)).toMatch(/"paidTwice":true/)
+      // Held by the provider, it isn't refunded yet (#1398).
+      await refundsRead(card, [{ amountMinor: card.capturedMinor, pending: true }])
       expect(await card.raw(THIS_PAGE)).toMatch(/"paidTwice":true/)
       await refundsRead(card, [{ amountMinor: card.capturedMinor }])
       expect(await card.read()).toEqual({ kind: 'refunded' })

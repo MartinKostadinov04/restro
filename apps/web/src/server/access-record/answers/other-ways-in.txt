@@ -84,6 +84,7 @@ payment.refund_answer | from staff | payments.answer
 payment.refund_answer_undo | from staff | payments.answer
 payment.refund_failed_seen | from staff | payments.storno
 payment.refund_failed_seen_undo | from staff | payments.storno
+payment.refund_held | from worker | no permission
 payment.refund_line | from staff | payments.refund_line
 payment.refund_sent | from worker | no permission
 payment.refund_unread | from worker | no permission

@@ -43,30 +43,30 @@ export const REFUND_METADATA_KEY = 'restro_refund'
 /** A mapping that worked, or why it did not. */
 export type Mapped<T> = { ok: true; value: T } | { ok: false; reason: string }
 
-const REFUND_FAILED_BY_STATUS = new Map<string, boolean>([
-  ['pending', false],
-  ['requires_action', false],
-  ['succeeded', false],
-  ['failed', true],
-  ['canceled', true],
+const REFUND_BY_STATUS = new Map<string, Pick<ProviderRefund, 'failed' | 'pending'>>([
+  ['pending', { failed: false, pending: true }],
+  ['requires_action', { failed: false, pending: true }],
+  ['succeeded', { failed: false, pending: false }],
+  ['failed', { failed: true, pending: false }],
+  ['canceled', { failed: true, pending: false }],
 ])
 
 /**
  * One refund as the seam has it (https://docs.stripe.com/api/refunds/object.md). `failed` and
  * `canceled` did not go through (https://docs.stripe.com/refunds.md: a cancellation is a type of
- * refund failure); `pending`, `requires_action` and `succeeded` count as refunded. Any other
- * status, or none, is not understood: the reading stops and concludes nothing.
+ * refund failure); `pending` and `requires_action` are held: not made yet (#1398); `succeeded` is
+ * made. Any other status, or none, is not understood: the reading stops and concludes nothing.
  */
 export function providerRefund(refund: StripeRefund): Mapped<ProviderRefund> {
-  const failed = REFUND_FAILED_BY_STATUS.get(refund.status ?? '')
-  if (failed === undefined) {
+  const standing = REFUND_BY_STATUS.get(refund.status ?? '')
+  if (standing === undefined) {
     return { ok: false, reason: `unknown refund status ${refund.status ?? 'none'}` }
   }
   const stamp = refund.metadata?.[REFUND_METADATA_KEY]
   const parsed = ProviderRefundSchema.safeParse({
     ref: providerRef(refund.id),
     amountMinor: refund.amount,
-    failed,
+    ...standing,
     ...(stamp === undefined ? {} : { restroRefundId: stamp }),
   })
   if (!parsed.success) return { ok: false, reason: 'the refund does not fit the seam' }

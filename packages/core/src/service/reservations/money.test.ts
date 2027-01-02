@@ -200,6 +200,7 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
       method: 'bank_transfer',
       returned: 'none',
       refundedMinor: 0,
+      refundHeldMinor: 0,
       taking: false,
       dispute: null,
     })

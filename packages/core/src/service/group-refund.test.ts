@@ -18,8 +18,10 @@ import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import { applyService, readPaymentDetail, type ServiceCommand } from './index'
+import { stoppedCardsOf } from './payment-because'
 import { REFUND_CARD_TRIES } from './payment-refunds'
 import { refundsFailed, refundsToDo } from './payment-todos'
+import { type PendingRefund, pendingRefunds } from './refund-line'
 import { refundKey } from './refund-steps'
 
 describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_app role)', () => {
@@ -208,7 +210,13 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
   const observe = (
     paymentId: string,
     card: Card,
-    refunds: readonly { ref: string; amountMinor: number; failed?: boolean; rf?: string }[],
+    refunds: readonly {
+      ref: string
+      amountMinor: number
+      failed?: boolean
+      pending?: boolean
+      rf?: string
+    }[],
   ) =>
     run(
       {
@@ -221,6 +229,7 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
           ref: refund.ref,
           amountMinor: refund.amountMinor,
           failed: refund.failed ?? false,
+          pending: refund.pending ?? false,
           ...(refund.rf === undefined ? {} : { restroRefundId: refund.rf }),
         })),
         dispute: null,
@@ -403,6 +412,123 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
         { ref: 're_card_0', amountMinor: 480, rf: rows[0]?.id },
       ]),
     ).toMatchObject({ details: { changed: false } })
+  })
+
+  it('held by the provider, a line counts once against each card: the other line can still go back (#1398)', async () => {
+    const bill = await sharedBill([4_000, 3_000, 1_500, 1_500])
+    await tap(bill.id)
+    const rows = await rowsOf(bill.id)
+    const reading = (index: number, pending: boolean) =>
+      observe(bill.id, bill.cards[index] as Card, [
+        {
+          ref: `re_held_${index}`,
+          amountMinor: Number(rows[index]?.amount_minor),
+          rf: rows[index]?.id ?? '',
+          pending,
+        },
+      ])
+    for (const [index, row] of rows.entries()) {
+      await run(
+        {
+          type: 'payment.refund_sent',
+          refundId: row.id,
+          outcome: 'sent',
+          providerRefundRef: `re_held_${index}`,
+        },
+        worker(),
+      )
+      await reading(index, true)
+    }
+    expect((await refundedOf(bill.id)).payment).toBe(1_200)
+    expect((await lineState(bill.id))?.state).toBe('sending')
+    // Three cards made, one still held: the line isn't back yet.
+    for (const index of [0, 1, 2]) await reading(index, false)
+    expect((await lineState(bill.id))?.state).toBe('sending')
+    expect(await tap(bill.id, 2)).toMatchObject({ status: 'accepted' })
+    const second = (await rowsOf(bill.id)).filter((row) => !rows.some((one) => one.id === row.id))
+    expect(second.reduce((sum, row) => sum + Number(row.amount_minor), 0)).toBe(8_800)
+    await reading(3, false)
+    expect(await lineState(bill.id)).toMatchObject({ state: 'refunded', amountMinor: 1_200 })
+  })
+
+  it('held by the provider, one line’s refund is not taken off the card twice for the next line’s (#1398)', async () => {
+    const bill = await sharedBill([4_000, 3_000, 1_500, 1_500])
+    await tap(bill.id)
+    const card = bill.cards[3] as Card
+    const ofCard = async () => (await rowsOf(bill.id)).filter((row) => row.hold_id === card.id)
+    const [held] = await ofCard()
+    await run(
+      {
+        type: 'payment.refund_sent',
+        refundId: held?.id ?? '',
+        outcome: 'sent',
+        providerRefundRef: 're_first_line',
+      },
+      worker(),
+    )
+    await observe(bill.id, card, [
+      { ref: 're_first_line', amountMinor: 180, rf: held?.id ?? '', pending: true },
+    ])
+    await tap(bill.id, 2)
+    const second = (await ofCard()).find((row) => row.id !== held?.id)
+    expect(second?.amount_minor).toBe('1320')
+
+    // What the worker checks before it sends: the card's listed total holds the first one already.
+    const waiting: PendingRefund[] = []
+    for await (const entry of pendingRefunds(world.app)) {
+      if ('refund' in entry && entry.refund.refundId === second?.id) waiting.push(entry.refund)
+    }
+    expect(waiting).toMatchObject([{ refundedMinor: 180, unsentMinor: 1_320 }])
+
+    // And its next try asks for as much again, not for less.
+    await run(
+      {
+        type: 'payment.refund_sent',
+        refundId: second?.id ?? '',
+        outcome: 'failed',
+        code: 'declined',
+      },
+      worker(),
+    )
+    expect((await ofCard()).map((row) => [row.amount_minor, row.failed_at !== null])).toEqual([
+      ['180', false],
+      ['1320', true],
+      ['1320', false],
+    ])
+  })
+
+  it('"Paid twice" on a group payment closes with the last card’s refund, and comes back where one fails (#1398)', async () => {
+    const bill = await sharedBill([6_000, 4_000])
+    await world.owner.query(
+      "update restro.payments set state = 'unconfirmed', reason = 'paid_twice' where id = $1",
+      [bill.id],
+    )
+    await world.owner.query(
+      `insert into restro.alerts
+         (id, tenant_id, venue_id, service_date, kind, audience, subject_id, details, source, actor,
+          job_id)
+       select $2, tenant_id, venue_id, service_date, 'payment_unconfirmed', 'venue', id,
+              '{"ownTable":true,"paidTwice":true}'::jsonb, 'restro', 'system', 'test-seed'
+         from restro.payments where id = $1`,
+      [bill.id, newId('al')],
+    )
+    const open = async () =>
+      (
+        await world.owner.query<{ open: boolean }>(
+          `select done_at is null as open from restro.alerts
+            where subject_id = $1 and kind = 'payment_unconfirmed'`,
+          [bill.id],
+        )
+      ).rows.map((row) => row.open)
+    const [first, second] = bill.cards as [Card, Card]
+    await observe(bill.id, first, [{ ref: 're_twice_1', amountMinor: 6_000 }])
+    expect(await open()).toEqual([true])
+    await observe(bill.id, second, [{ ref: 're_twice_2', amountMinor: 4_000, pending: true }])
+    expect(await open()).toEqual([false])
+    for (const _again of [1, 2]) {
+      await observe(bill.id, second, [{ ref: 're_twice_2', amountMinor: 4_000, failed: true }])
+      expect(await open()).toEqual([true])
+    }
   })
 
   it('a card’s refund that runs out of tries while the others went back ends the line, and only that part is sent again', async () => {
@@ -593,9 +719,25 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       bill.cards.map((card) => [card.id, 600]),
     )
     // Money it got back is no refund of the bill.
+    const charged = async () =>
+      (
+        await withTenant(world.app, world.tenantId, (tx) =>
+          stoppedCardsOf(tx, world.venueId, [bill.id], true),
+        )
+      )
+        .get(bill.id)
+        ?.map((card) => card.state) ?? []
+    expect(await charged()).toEqual(['captured'])
+    // The provider holds its refund (#1398): the card still reads as charged.
+    expect(
+      await observe(bill.id, letGo, [{ ref: 're_let_go', amountMinor: 2_000, pending: true }]),
+    ).toMatchObject({ status: 'accepted' })
+    expect((await refundedOf(bill.id)).cards.get(letGo.id)).toBe(2_000)
+    expect(await charged()).toEqual(['captured'])
     expect(await observe(bill.id, letGo, [{ ref: 're_let_go', amountMinor: 2_000 }])).toMatchObject(
       { status: 'accepted' },
     )
+    expect(await charged()).toEqual([])
     const refunded = await refundedOf(bill.id)
     expect(refunded.cards.get(letGo.id)).toBe(2_000)
     expect(refunded.payment).toBe(0)

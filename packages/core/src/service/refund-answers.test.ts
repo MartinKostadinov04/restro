@@ -136,7 +136,13 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
   }
   const observe = (
     paid: Paid,
-    refunds: readonly { ref: string; amountMinor: number; rf?: string; failed?: boolean }[],
+    refunds: readonly {
+      ref: string
+      amountMinor: number
+      rf?: string
+      failed?: boolean
+      pending?: boolean
+    }[],
   ) =>
     run(
       {
@@ -149,6 +155,7 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
           ref: refund.ref,
           amountMinor: refund.amountMinor,
           failed: refund.failed ?? false,
+          pending: refund.pending ?? false,
           ...(refund.rf === undefined ? {} : { restroRefundId: refund.rf }),
         })),
         dispute: null,

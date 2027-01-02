@@ -15,10 +15,14 @@ const REFUND_ANSWER_WORDS: Readonly<Record<string, string | undefined>> = {
   not_refunded: 'ru_no',
 }
 
-/** The question left the screen before the answer (#1290): the provider's word or a receipt came. */
+/**
+ * The question left the screen before the answer (#1290): the provider's word or a receipt came. That
+ * word can be that it still holds the refund (`refund_held`, #1398).
+ */
 const REFUND_MOVED: ReadonlySet<string> = new Set([
   'receipt_known',
   'refund_failed',
+  'refund_held',
   'refund_not_asked',
   'refund_settled',
 ])

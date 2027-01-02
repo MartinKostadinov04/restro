@@ -340,6 +340,7 @@ describe('a payment taken before a close not proven', () => {
     receiptNumber: null,
     capturedMinor: 2_200,
     refundedMinor: 0,
+    heldMinor: 0,
   }
   it('is listed until answered', () => {
     expect(problemOf(row)).toBe('unconfirmed')
@@ -351,5 +352,9 @@ describe('a payment taken before a close not proven', () => {
   })
   it('leaves the list once refunded in full', () => {
     expect(problemOf({ ...row, refundedMinor: 2_200 })).toBeNull()
+  })
+  it('stays while the provider holds any of the refund (#1398)', () => {
+    expect(problemOf({ ...row, refundedMinor: 2_200, heldMinor: 2_200 })).toBe('unconfirmed')
+    expect(problemOf({ ...row, refundedMinor: 2_200, heldMinor: 200 })).toBe('unconfirmed')
   })
 })

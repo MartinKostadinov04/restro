@@ -10,6 +10,7 @@ const row = (over: Partial<LineRefundRow>): LineRefundRow => ({
   holdId: null,
   amountMinor: 1_200,
   failedAt: null,
+  pendingAt: null,
   confirmedAt: null,
   unknownAt: null,
   answer: null,
