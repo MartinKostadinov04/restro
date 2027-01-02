@@ -16,7 +16,7 @@ import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-da
 import { type Outcome, outcomeOf, outcomeOfError, sectionOf } from './answer'
 import { browser, openPrepayments, useRecordEnvironment } from './fakes'
 import { keepOutside, OneTransaction } from './one-transaction'
-import { type Area, commandLines, type Question, questions } from './questions'
+import { type Area, commandLines, PHONE_CODE_POINTER, type Question, questions } from './questions'
 import { recordFetch } from './worker'
 import { type Person, type RecordWorld, removeRecordWorld, seedRecordWorld } from './world'
 
@@ -53,6 +53,12 @@ async function ask(
   Reflect.deleteProperty(globalThis, '__restroPinGuard')
   try {
     return await one.takeBack(async () => {
+      // No code may be found for the one the record types: the other test files share the
+      // database, and one of theirs with the same first three characters, or the pointer it left
+      // behind for a venue that is gone, would change the answer.
+      await new pg.Pool().query('delete from restro.auth_verification where identifier = $1', [
+        PHONE_CODE_POINTER,
+      ])
       // Taken back with the rest: the next question finds the payment open again. A pool made here
       // is the one transaction's, like the app's own, and opens no connection.
       if (question.needsNoOpenPayment === true) {
