@@ -337,7 +337,7 @@ describe('POST /api/guest/actions', () => {
     expect(core.guestAct).not.toHaveBeenCalled()
   })
 
-  it('refuses the tablet-pairing commands from a phone: they are guest commands no phone may send (#311)', async () => {
+  it('refuses the commands of a one-time code: they are guest commands no phone may send here (#311, #1280)', async () => {
     // `device.code_try` and `device.pair` are guest commands of the service (D153), run only by
     // the pairing endpoint; the shell's allowlist of guest actions is what keeps them off this route.
     const hash = 'a'.repeat(64)
@@ -353,6 +353,11 @@ describe('POST /api/guest/actions', () => {
       },
       { kind: 'device.pair', actionId: crypto.randomUUID() },
       { type: 'device.pair', deviceId: newId('dv'), codeHash: hash, credentialHash: hash },
+      // A person's own phone (#1280): run only by its own endpoints, which check the passkey first.
+      { kind: 'phone.code_try', selector: 'ABC', codeHash: hash },
+      { type: 'phone.code_try', selector: 'ABC', codeHash: hash },
+      { kind: 'phone.save', actionId: crypto.randomUUID() },
+      { type: 'phone.save', codeId: newId('pc'), codeHash: hash, accountUserId: 'us_x' },
     ]) {
       const response = await handleGuestAction(post({ command, ageMs: 120 }), deps)
       expect(response.status, JSON.stringify(command)).toBe(400)

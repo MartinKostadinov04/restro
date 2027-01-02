@@ -7,7 +7,13 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { bookingFrameAncestors, defaultQrBaseUrl, ServerEnvSchema, webPushPublicKey } from './env'
+import {
+  bookingFrameAncestors,
+  defaultQrBaseUrl,
+  passkeySite,
+  ServerEnvSchema,
+  webPushPublicKey,
+} from './env'
 
 // Built from two halves so that this file does not match its own search.
 const PRIVATE_KEY_VARIABLE = ['SEAL', 'PRIVATE', 'KEY'].join('_')
@@ -54,6 +60,46 @@ describe('the web app and the Web Push keys (RR-86)', () => {
       readFileSync(file, 'utf8').includes(PRIVATE_PUSH_KEY),
     )
     expect(named).toEqual([])
+  })
+})
+
+describe('what people’s passkeys belong to (#1280)', () => {
+  const at = (BETTER_AUTH_URL: string | undefined, PASSKEY_RP_ID?: string, PAYMENTS_ENV?: string) =>
+    passkeySite({ BETTER_AUTH_URL, PASSKEY_RP_ID, PAYMENTS_ENV })
+  const SITE = 'https://app.club.example/'
+
+  it('is this site’s host until one is chosen', () => {
+    expect(at(SITE)).toEqual({ rpId: 'app.club.example', origin: 'https://app.club.example' })
+    expect(at('http://localhost:3000', ' ')).toEqual({
+      rpId: 'localhost',
+      origin: 'http://localhost:3000',
+    })
+  })
+
+  it('may be a domain above it, and nothing else', () => {
+    expect(at(SITE, ' Club.Example ')).toMatchObject({ rpId: 'club.example' })
+    expect(at(SITE, 'app.club.example')).toMatchObject({ rpId: 'app.club.example' })
+    for (const other of [
+      'other.example',
+      'b.example',
+      'my.app.club.example',
+      'example',
+      'https://club.example',
+      'club.example/',
+      '.club.example',
+    ]) {
+      expect(() => at(SITE, other), other).toThrow('PASSKEY_RP_ID')
+      expect(() => at(SITE, other), other).not.toThrow(other)
+    }
+    expect(() => at(undefined, 'club.example')).toThrow('PASSKEY_RP_ID')
+  })
+
+  it('is none without an address, on an IP address, and where money is real until it is chosen', () => {
+    expect(at(undefined)).toBeNull()
+    expect(at('http://192.168.1.20:3000')).toBeNull()
+    expect(at('http://[::1]:3000')).toBeNull()
+    expect(at(SITE, '', ' Production ')).toBeNull()
+    expect(at(SITE, 'club.example', 'production')).toMatchObject({ rpId: 'club.example' })
   })
 })
 

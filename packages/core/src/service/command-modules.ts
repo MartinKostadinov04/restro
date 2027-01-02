@@ -225,6 +225,11 @@ export const COMMAND_MODULES = {
   'device.set_role': null,
   'device.code_try': null,
   'device.pair': null,
+  'phone.code_issue': null,
+  'phone.code_cancel': null,
+  'phone.end': null,
+  'phone.code_try': null,
+  'phone.save': null,
   'service_day.close': null,
   'service_day.report_sent': null,
 } as const satisfies Record<ServiceCommandType, Classified>

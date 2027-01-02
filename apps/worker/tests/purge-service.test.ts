@@ -1041,6 +1041,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
       'venue_roles',
       'shared_devices',
       'device_pairing_codes',
+      'person_phone_codes',
       'bill_readings',
       'locks',
       'song_awaiting',
@@ -1224,6 +1225,143 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     // Nothing more is due: no second log row.
     expect(await purgeOrphanDeviceAccounts({ purgePool }, { tenantId })).toEqual({ accounts: 0 })
     expect(await logged()).toHaveLength(1)
+  })
+
+  /** Somebody's own phone as `phone.save` leaves it, live or ended, signed in and with an alert device. */
+  async function ownPhone(staffMemberId: string, ended: boolean) {
+    const key = randomUUID()
+    const [had] = await query<{ user_id: string | null }>(
+      'select user_id from restro.staff_members where id = $1',
+      [staffMemberId],
+    )
+    const userId = had?.user_id ?? newId('us')
+    if (!had?.user_id) {
+      await query(`insert into restro.auth_user (id, name, email) values ($1, 'Somebody', $2)`, [
+        userId,
+        `${userId.toLowerCase()}@people.restro.invalid`,
+      ])
+      await query(
+        `insert into restro.auth_member (id, organization_id, user_id, role)
+         values ($1, $2, $3, 'member')`,
+        [`mb-${key}`, tenantId, userId],
+      )
+      await query('update restro.staff_members set user_id = $2 where id = $1', [
+        staffMemberId,
+        userId,
+      ])
+    }
+    await query(
+      `insert into restro.auth_passkey
+         (id, user_id, credential_id, public_key, rp_id, copyable, copied, revoked_at)
+       values ($1, $2, $1, 'a-key', 'localhost', true, true, case when $3 then now() end)`,
+      [key, userId, ended],
+    )
+    await query(
+      `insert into restro.auth_session (id, expires_at, token, user_id, made_by, passkey_id)
+       values ($1, now() + interval '30 days', $1, $2, 'passkey', $3)`,
+      [`se-${key}`, userId, key],
+    )
+    const phoneId = newId('pn')
+    await query(
+      `insert into restro.person_phones
+         (id, tenant_id, staff_member_id, passkey_id, given_by, revoked_at, source, actor, job_id)
+       values ($1, $2, $3, $4, 'operator:us_team', case when $5 then now() end, $6, $7, $8)`,
+      [phoneId, tenantId, staffMemberId, key, ended, ...SEED],
+    )
+    return { phoneId, userId, passkeyId: key, sessionId: `se-${key}` }
+  }
+  async function phoneCode(staffMemberId: string, venue: string, ended: boolean) {
+    const id = newId('pc')
+    const selector = `${references % 10}${Math.floor(references / 10) % 10}${ended ? 'X' : 'A'}`
+    references += 1
+    await query(
+      `insert into restro.person_phone_codes
+         (id, tenant_id, staff_member_id, venue_id, given_by, selector, code_hash, expires_at,
+          ended_at, end_reason, source, actor, job_id)
+       values ($1, $2, $3, $4, 'operator:us_team', $5, $6, now() + interval '10 minutes',
+               case when $7 then now() end, case when $7 then 'used' end, $8, $9, $10)`,
+      [id, tenantId, staffMemberId, venue, selector, 'c'.repeat(64), ended, ...SEED],
+    )
+    return id
+  }
+  const accountsLogged = () =>
+    query<{ counts: Record<string, number> }>(
+      `select counts from restro.purge_log
+        where tenant_id = $1 and kind = 'service' and counts ? 'phone_accounts'`,
+      [tenantId],
+    )
+
+  it('erases a venue with live and ended phones and codes; the phones stay their people’s (#1280)', async () => {
+    const { venueId: gone } = await venueWithTable('Phone Bar')
+    const { venueId: stays } = await venueWithTable('Other Phone Bar')
+    const person = await archivedStaff(gone, UNTIL_KEPT)
+    const live = await ownPhone(person, false)
+    const ended = await ownPhone(person, true)
+    const used = await phoneCode(person, gone, true)
+    const waiting = await phoneCode(person, gone, false)
+    const other = await phoneCode(person, stays, true)
+    await query(`update restro.venues set archived_at = now() - interval '31 days' where id = $1`, [
+      gone,
+    ])
+    const root = await mkdtemp(path.join(tmpdir(), 'restro-phone-purge-'))
+    try {
+      const store = new LocalPublishStore({ rootDir: root })
+      expect(
+        await purgeVenue({ purgePool, pool, store }, { tenantId, venueId: gone }),
+      ).toMatchObject({ status: 'purged', counts: { person_phone_codes: 2, venues: 1 } })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+    for (const id of [used, waiting]) expect(await exists('person_phone_codes', id)).toBe(false)
+    expect(await exists('person_phone_codes', other)).toBe(true)
+    for (const phone of [live, ended]) {
+      expect(await exists('person_phones', phone.phoneId)).toBe(true)
+      expect(await exists('auth_session', phone.sessionId)).toBe(true)
+    }
+  })
+
+  it('erases a person’s phones, codes, passkeys and the account they signed in to with the person (#1280)', async () => {
+    const { venueId: venue } = await venueWithTable('Phone Club')
+    const due = await archivedStaff(venue, UNTIL_DUE)
+    const kept = await archivedStaff(venue, UNTIL_KEPT)
+    const theirs = [await ownPhone(due, false), await ownPhone(due, true)]
+    const codes = [await phoneCode(due, venue, true), await phoneCode(due, venue, false)]
+    const push = await pushSubscription(theirs[0]?.userId ?? '', null)
+    const other = [await ownPhone(kept, false), await ownPhone(kept, true)]
+    const otherCode = await phoneCode(kept, venue, false)
+    // An account unlinked from its person stays as long as an ended phone of theirs names its key.
+    const unlinked = await archivedStaff(venue, UNTIL_KEPT)
+    const before = await ownPhone(unlinked, true)
+    await query('update restro.staff_members set user_id = null where id = $1', [unlinked])
+
+    const { counts } = await purgeService({ purgePool }, { tenantId, now: NOW })
+    expect(counts).toMatchObject({
+      person_phones: 2,
+      person_phone_codes: 2,
+      staff_members: 1,
+      phone_accounts: 1,
+    })
+    expect(await exists('staff_members', due)).toBe(false)
+    for (const id of codes) expect(await exists('person_phone_codes', id)).toBe(false)
+    for (const phone of theirs) {
+      expect(await exists('person_phones', phone.phoneId)).toBe(false)
+      expect(await exists('auth_passkey', phone.passkeyId)).toBe(false)
+      expect(await exists('auth_session', phone.sessionId)).toBe(false)
+      expect(await exists('auth_user', phone.userId)).toBe(false)
+      expect(await exists('auth_member', phone.userId, 'user_id')).toBe(false)
+    }
+    expect(await exists('push_subscriptions', push, 'endpoint_hash')).toBe(false)
+    expect(await exists('person_phone_codes', otherCode)).toBe(true)
+    for (const phone of [...other, before]) {
+      expect(await exists('person_phones', phone.phoneId)).toBe(true)
+      expect(await exists('auth_user', phone.userId)).toBe(true)
+    }
+    expect(await accountsLogged()).toMatchObject([{ counts: { phone_accounts: 1 } }])
+    // Nothing more is due, and nothing more is logged.
+    expect((await purgeService({ purgePool }, { tenantId, now: NOW })).counts).not.toHaveProperty(
+      'phone_accounts',
+    )
+    expect(await accountsLogged()).toHaveLength(1)
   })
 
   it('keeps what Restro’s team changed for 18 months (D211)', async () => {

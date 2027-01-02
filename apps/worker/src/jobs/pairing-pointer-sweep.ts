@@ -1,4 +1,5 @@
-// `pairing-pointer-sweep` (#873; D153, D83): the expired pointers of bar tablet codes go.
+// `pairing-pointer-sweep` (#873; D153, D83): the expired pointers of bar tablet codes go, and so do
+// those of the codes for a person's own phone and the challenges of passkeys (D212, #1280).
 //
 // "Add a device" leaves a pointer from the code's selector to its organisation and venue: a Better
 // Auth `verification` row named `device-pairing:<selector>` (apps/web's `staff/device-pairing.ts`).
@@ -7,8 +8,10 @@
 // pointer is read by nothing (the tablet's lookup takes live ones only), so deleting it changes no
 // answer: it is housekeeping, rows that hold only ids.
 //
-// Only those rows, by their identifier's prefix (`DEVICE_PAIRING_POINTER_PREFIX`, core's one
-// spelling of it): Better Auth's own verification rows are its own business. The app role may
+// A phone code's pointer and a passkey's challenge are the same kind of row: dropped once used, read
+// by nobody past their expiry, left behind by whoever gave up half-way.
+//
+// Only those rows, by their identifier's prefix (core's one spelling of each): Better Auth's own verification rows are its own business. The app role may
 // delete verification rows (D83's list; `APP_DELETE_TABLES` in packages/db), and the table is a
 // system one with no tenant, so this runs as the worker's app role through `withSystem`.
 //
@@ -16,16 +19,27 @@
 // singleton key per slot, so several workers never double it, and a second run would find nothing
 // anyway. The log carries the count only.
 import { JOB_NAMES } from '@restro/core'
-import { DEVICE_PAIRING_POINTER_PREFIX } from '@restro/core/service'
+import {
+  DEVICE_PAIRING_POINTER_PREFIX,
+  PASSKEY_CHALLENGE_PREFIX,
+  PHONE_CODE_POINTER_PREFIX,
+} from '@restro/core/service'
 import { authVerification, type DbPool, withSystem } from '@restro/db'
-import { and, like, lte, sql } from 'drizzle-orm'
+import { and, like, lte, or, sql } from 'drizzle-orm'
 
 import { defineJob } from './types'
 
+/** What the identifiers of the rows it sweeps start with. */
+export const SWEPT_PREFIXES = [
+  DEVICE_PAIRING_POINTER_PREFIX,
+  PHONE_CODE_POINTER_PREFIX,
+  PASSKEY_CHALLENGE_PREFIX,
+] as const
+
 /**
- * Deletes the pairing pointers whose expiry has passed, by the database's clock, and answers how
- * many. Every other verification row, and every live pointer, is left as it is. The prefix is
- * matched with LIKE, so it holds no LIKE wildcard (the job's test pins that).
+ * Deletes the pointers and challenges whose expiry has passed, by the database's clock, and answers
+ * how many. Every other verification row, and every live one, is left as it is. The prefixes are
+ * matched with LIKE, so they hold no LIKE wildcard (the job's test pins that).
  */
 export async function sweepExpiredPairingPointers(pool: DbPool): Promise<number> {
   const gone = await withSystem(pool, (tx) =>
@@ -33,7 +47,7 @@ export async function sweepExpiredPairingPointers(pool: DbPool): Promise<number>
       .delete(authVerification)
       .where(
         and(
-          like(authVerification.identifier, `${DEVICE_PAIRING_POINTER_PREFIX}%`),
+          or(...SWEPT_PREFIXES.map((prefix) => like(authVerification.identifier, `${prefix}%`))),
           lte(authVerification.expiresAt, sql`now()`),
         ),
       )

@@ -27,9 +27,15 @@ export interface AccountSignIn {
   readonly sessionId: string
 }
 
-/** Whether the browser is, or was, a shared device of an organisation the account belongs to. */
-async function everSharedDevice(account: Account, sessionId: string): Promise<boolean> {
-  for (const { id } of account.memberships) {
+/** What the team's sign-in is read from. */
+type TeamAccount = Pick<Account, 'memberships' | 'email' | 'teamSince'>
+
+/** Whether the browser is, or was, a shared device of one of these organisations. */
+export async function everSharedDevice(
+  organizationIds: readonly string[],
+  sessionId: string,
+): Promise<boolean> {
+  for (const id of organizationIds) {
     const rows = await withTenant(getPool(), id, (tx) =>
       tx
         .select({ id: sharedDevices.id })
@@ -42,11 +48,13 @@ async function everSharedDevice(account: Account, sessionId: string): Promise<bo
   return false
 }
 
+const organizationsOf = ({ memberships }: TeamAccount) => memberships.map(({ id }) => id)
+
 /** When the account's live grant was given, if this sign-in may use it; null for everybody else. */
-async function grantFor(account: Account, sessionId: string): Promise<Date | null> {
+async function grantFor(account: TeamAccount, sessionId: string): Promise<Date | null> {
   if (account.teamSince === null) return null
   if (account.email === null || isDeviceAccountEmail(account.email)) return null
-  return (await everSharedDevice(account, sessionId)) ? null : account.teamSince
+  return (await everSharedDevice(organizationsOf(account), sessionId)) ? null : account.teamSince
 }
 
 /**
@@ -60,7 +68,7 @@ export const isTeamSignIn = cache(
 
 /** `none`: not the team's sign-in. `over`: the team's, but it has to be made again. */
 export async function teamSignInOf(
-  account: Account,
+  account: TeamAccount,
   signIn: { readonly sessionId: string; readonly signedInAt: Date },
   now: Date = new Date(),
 ): Promise<'none' | 'over' | 'live'> {

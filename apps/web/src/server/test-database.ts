@@ -115,7 +115,15 @@ export async function cleanUp(
     organizationIds,
   ])
   await owner.query('delete from restro.auth_organization where id = any($1)', [organizationIds])
-  for (const table of ['role_assignments', 'staff_members', 'roles', 'log_entries', 'venues']) {
+  for (const table of [
+    'role_assignments',
+    'person_phone_codes',
+    'person_phones',
+    'staff_members',
+    'roles',
+    'log_entries',
+    'venues',
+  ]) {
     await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [organizationIds])
   }
   await owner.query('delete from restro.auth_user where id = any($1)', [userIds])

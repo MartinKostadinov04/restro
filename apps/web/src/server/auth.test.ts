@@ -184,6 +184,10 @@ describe.skipIf(!hasDatabase)('organisation = tenant (Better Auth over the app r
       'GET /get-session', // scripts and tests that sign in over HTTP
       'POST /get-session', // the same address; the library itself refuses this method
       'POST /device/pair', // the tablet's pairing page
+      'POST /phone/code', // a person's own phone: the code they were given (#1280)
+      'POST /phone/save', // and the passkey the phone made
+      'POST /passkey/options', // signing in with that phone
+      'POST /passkey/verify',
     ]
     type Endpoint = {
       path?: string

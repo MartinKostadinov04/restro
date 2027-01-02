@@ -138,7 +138,7 @@ empty one usually means the disk was lost. For a brand-new staging with nothing 
 `DATABASE_START_EMPTY` to `1`, **Deploy**, and save the setting empty again.
 
 Optional, and left blank on staging unless the lead says otherwise: `VAPID_PUBLIC_KEY` and `BOOKING_FRAME_ANCESTORS` (the sites that may frame the booking page, #581;
-`docs/runbooks/staging-deploy.md` §6) and `SUPPORT_EMAIL` (the one shared company support address the "No organisation yet" page names for asking an invite, #474; the line stays hidden while it is blank; Martin sets the value) (web); `STRIPE_REFUND_KEY`, `BARSY_PRODUCTION_HOSTS`, the Telegram,
+`docs/runbooks/staging-deploy.md` §6) and `SUPPORT_EMAIL` (the one shared company support address the "No organisation yet" page names for asking an invite, #474; the line stays hidden while it is blank; Martin sets the value) and `PASSKEY_RP_ID` (what people's passkeys belong to, #1280; blank means the host of `BETTER_AUTH_URL`, and a new value makes every phone set up before useless) (web); `STRIPE_REFUND_KEY`, `BARSY_PRODUCTION_HOSTS`, the Telegram,
 Healthchecks, Web Push and receipt-email settings (worker); `SIM_POS_SCENARIO` (the simulator's
 starting scenario, `club-biad` when blank: the demo club's, §11).
 

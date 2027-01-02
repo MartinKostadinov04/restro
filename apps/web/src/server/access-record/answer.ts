@@ -45,7 +45,8 @@ export async function outcomeOf(value: unknown): Promise<Outcome> {
     if (value.status >= 300) {
       return { said: typeof error === 'string' ? `${value.status} ${error}` : `${value.status}` }
     }
-    return body === null ? { said: 'nothing' } : { said: 'ok', data: body }
+    // A route may say no with a 200 and `{ ok: false }`, as an action does.
+    return body === undefined ? { said: 'ok' } : outcomeOf(body)
   }
   if (value === null || value === undefined) return { said: 'nothing' }
   if (typeof value === 'object' && (value as { ok?: unknown }).ok === false) {

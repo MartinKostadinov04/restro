@@ -29,6 +29,14 @@ describe('the start-up check', () => {
     expect(message).not.toContain('staging-host')
   })
 
+  it('stops the app when PASSKEY_RP_ID is not this site’s (#1280)', () => {
+    vi.stubEnv('BETTER_AUTH_URL', 'https://app.club.example')
+    vi.stubEnv('PASSKEY_RP_ID', 'club.example')
+    expect(() => register()).not.toThrow()
+    vi.stubEnv('PASSKEY_RP_ID', 'other.example')
+    expect(() => register()).toThrow('PASSKEY_RP_ID')
+  })
+
   describe('a Turnstile test secret where money is real (#1029)', () => {
     // Cloudflare's three published test secrets: always passes, always fails, token already spent.
     const testSecrets = [

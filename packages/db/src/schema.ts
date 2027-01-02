@@ -335,9 +335,21 @@ export const authSession = restro.table(
      * from before this was kept (migration 0093).
      */
     madeBy: text('made_by'),
+    /**
+     * The passkey it was made with (D212, #1280), and no other session has one. Every request asks
+     * whether that passkey still counts, so a session never outlives it.
+     */
+    passkeyId: text('passkey_id').references((): AnyPgColumn => authPasskey.id, {
+      onDelete: 'cascade',
+    }),
   },
   (t) => [
     index('auth_session_user_id_idx').on(t.userId),
+    index('auth_session_passkey_id_idx').on(t.passkeyId).where(sql`${t.passkeyId} is not null`),
+    check(
+      'auth_session_passkey',
+      sql`(${t.madeBy} is not distinct from 'passkey') = (${t.passkeyId} is not null)`,
+    ),
     check(
       'auth_session_made_by',
       sql`${t.madeBy} is null or ${t.madeBy} in ('password', 'passkey', 'tablet')`,
@@ -368,7 +380,63 @@ export const authAccount = restro.table(
   (t) => [index('auth_account_user_id_idx').on(t.userId)],
 )
 
-/** Single-use tokens (email verification, password reset). Nothing writes here yet. */
+/** The devices a passkey is made on that a list can name (#1280); any other has no kind. */
+export const PASSKEY_DEVICES = ['iPhone', 'iPad', 'Android', 'Mac', 'Windows'] as const
+
+/**
+ * A passkey: the public half of a key that a phone or computer keeps behind its own lock (D212,
+ * #1280). It belongs to the account, as a password does, because a sign-in finds it before any
+ * organisation is known; whose phone it is, and who let it in, is in `person_phones`. It ends by
+ * `revoked_at` and is never deleted by the app, and an ended one signs nobody in. A phone maker may
+ * copy it to the same person's other devices, so ending it ends every copy.
+ */
+export const authPasskey = restro.table(
+  'auth_passkey',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => authUser.id, { onDelete: 'cascade' }),
+    /** The phone's name for the key (base64url), which a sign-in sends. */
+    credentialId: text('credential_id').notNull().unique('auth_passkey_credential_id_unique'),
+    /** The public key in COSE form, base64url. */
+    publicKey: text('public_key').notNull(),
+    /** How often the key has signed, where the phone counts; most passkeys always say 0. */
+    counter: bigint('counter', { mode: 'number' }).notNull().default(0),
+    /** How the browser may reach it, as the browser said. */
+    transports: text('transports').array().notNull().default(sql`'{}'::text[]`),
+    /** The address name (RP ID) it was made for: it works nowhere else. */
+    rpId: text('rp_id').notNull(),
+    /** What it was made on, for the list; null when the browser didn't say. */
+    device: text('device'),
+    /** Whether the maker may copy it to other devices, and whether it has. */
+    copyable: boolean('copyable').notNull(),
+    copied: boolean('copied').notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('auth_passkey_user_id_idx').on(t.userId),
+    check(
+      'auth_passkey_credential_id',
+      sql`${t.credentialId} ~ '^[A-Za-z0-9_-]+$' and length(${t.credentialId}) <= 1400`,
+    ),
+    check(
+      'auth_passkey_public_key',
+      sql`${t.publicKey} ~ '^[A-Za-z0-9_-]+$' and length(${t.publicKey}) <= 2000`,
+    ),
+    check('auth_passkey_counter', sql`${t.counter} between 0 and 4294967295`),
+    check('auth_passkey_rp_id', sql`length(${t.rpId}) between 1 and 253`),
+    check(
+      'auth_passkey_device',
+      sql`${t.device} is null or ${t.device} in ('iPhone', 'iPad', 'Android', 'Mac', 'Windows')`,
+    ),
+  ],
+)
+
+/** Single-use tokens: a code's pointer (#311, #1280) and a passkey's challenge (#1280). */
 export const authVerification = restro.table(
   'auth_verification',
   {
@@ -3177,6 +3245,133 @@ export const devicePairingCodes = restro.table(
       sql`(${t.endedAt} is null) = (${t.endReason} is null) and (${t.endReason} is null or ${t.endReason} in ('used', 'expired', 'locked', 'cancelled'))`,
     ),
     ...provenanceChecks('device_pairing_codes', t),
+  ],
+)
+
+/** What ended the code for a person's own phone (#1280): it is marked, never deleted. */
+export const PHONE_CODE_ENDS = ['used', 'expired', 'locked', 'cancelled'] as const
+
+/** Wrong tries that lock the code for a person's own phone (#1280). */
+export const PHONE_CODE_MAX_WRONG_TRIES = 5
+
+/**
+ * A one-time code for one named person's own phone (`pc_`; D212, #1280). The code itself is never
+ * stored: `selector` (its first three characters, which find the row) and `code_hash` (a keyed hash
+ * of the whole code). Ten minutes long, single use; five wrong tries lock it. A person has one live
+ * code at a time.
+ */
+export const personPhoneCodes = restro.table(
+  'person_phone_codes',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    staffMemberId: text('staff_member_id').notNull(),
+    /** Where it was made: whoever made it still has to hold `people.phone` here when it is used. */
+    venueId: text('venue_id').notNull(),
+    /**
+     * Who made it: their `sm_`, or `operator:` and the account of somebody on Restro's team. No
+     * foreign key: somebody erased long after they left holds nothing, which is what it is read for.
+     */
+    givenBy: text('given_by').notNull(),
+    /**
+     * The passkey whoever made it was signed in with; null for a sign-in by password. When that passkey
+     * ends, the code ends. No foreign key, for the same reason.
+     */
+    givenFrom: text('given_from'),
+    selector: text('selector').notNull(),
+    codeHash: text('code_hash').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    wrongTries: integer('wrong_tries').notNull().default(0),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+    endReason: text('end_reason'),
+    ...serviceProvenance(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'person_phone_codes_person_fk',
+      columns: [t.tenantId, t.staffMemberId],
+      foreignColumns: [staffMembers.tenantId, staffMembers.id],
+    }),
+    venueFk('person_phone_codes', t),
+    uniqueIndex('person_phone_codes_live_person')
+      .on(t.tenantId, t.staffMemberId)
+      .where(sql`${t.endedAt} is null`),
+    uniqueIndex('person_phone_codes_live_selector')
+      .on(t.tenantId, t.selector)
+      .where(sql`${t.endedAt} is null`),
+    index('person_phone_codes_person_idx').on(t.tenantId, t.staffMemberId),
+    index('person_phone_codes_venue_id_idx').on(t.venueId),
+    check('person_phone_codes_id_format', sql`${t.id} ~ '^pc_[0-9A-Za-z]+$'`),
+    check(
+      'person_phone_codes_given_by',
+      sql`${t.givenBy} ~ '^(sm_[0-9A-Za-z]+|operator:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'`,
+    ),
+    check('person_phone_codes_given_from', sql`length(${t.givenFrom}) between 1 and 128`),
+    check('person_phone_codes_selector', sql`${t.selector} ~ '^[0-9A-HJKMNP-TV-Z]{3}$'`),
+    check('person_phone_codes_code_hash', sql`${t.codeHash} ~ ${SHA256_PATTERN}`),
+    check(
+      'person_phone_codes_wrong_tries',
+      sql`${t.wrongTries} between 0 and ${sql.raw(String(PHONE_CODE_MAX_WRONG_TRIES))}`,
+    ),
+    check(
+      'person_phone_codes_end',
+      sql`(${t.endedAt} is null) = (${t.endReason} is null) and (${t.endReason} is null or ${t.endReason} in ('used', 'expired', 'locked', 'cancelled'))`,
+    ),
+    ...provenanceChecks('person_phone_codes', t),
+  ],
+)
+
+/**
+ * A person's own phone (`pn_`; D212, #1280): which person, with which passkey, and who gave the code
+ * it was set up with. Ended by `revoked_at`, together with its passkey. A person's phones all sign
+ * in to the one account made for them here (`staff_members.user_id`), which has no password and is a
+ * member of this organisation alone.
+ */
+export const personPhones = restro.table(
+  'person_phones',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    staffMemberId: text('staff_member_id').notNull(),
+    passkeyId: text('passkey_id')
+      .notNull()
+      .unique('person_phones_passkey_id_unique')
+      .references(() => authPasskey.id, { onDelete: 'restrict' }),
+    /**
+     * Who gave the code, as on the code. Once they hold less than the person, the phone ends; Restro's
+     * team holds everything a club can, so nobody ever holds more than they do.
+     */
+    givenBy: text('given_by').notNull(),
+    /**
+     * The passkey the code was made with, as on the code: a phone somebody added for themselves ends
+     * with the one they added it from. No foreign key: the other passkey may be erased long before.
+     */
+    givenFrom: text('given_from'),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    ...serviceProvenance(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'person_phones_person_fk',
+      columns: [t.tenantId, t.staffMemberId],
+      foreignColumns: [staffMembers.tenantId, staffMembers.id],
+    }),
+    index('person_phones_person_idx').on(t.tenantId, t.staffMemberId),
+    check('person_phones_id_format', sql`${t.id} ~ '^pn_[0-9A-Za-z]+$'`),
+    check(
+      'person_phones_given_by',
+      sql`${t.givenBy} ~ '^(sm_[0-9A-Za-z]+|operator:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'`,
+    ),
+    check('person_phones_given_from', sql`length(${t.givenFrom}) between 1 and 128`),
+    ...provenanceChecks('person_phones', t),
   ],
 )
 
