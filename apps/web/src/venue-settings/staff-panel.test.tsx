@@ -114,6 +114,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         name: 'Ana',
         roleRefs: ['staff'],
         hasPin: true,
+        hasPhone: false,
         hasAccount: false,
         ownAccount: false,
         everywhere: false,
@@ -125,6 +126,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         name: 'Boris',
         roleRefs: ['owner'],
         hasPin: true,
+        hasPhone: false,
         hasAccount: true,
         ownAccount: true,
         everywhere: true,
@@ -430,6 +432,22 @@ describe('Settings › Staff and roles', () => {
       expect(unlinkAccountAction).toHaveBeenCalledWith({ venueId: VENUE, staffMemberId: ANA })
       await waitFor(() => expect(toast.success).toHaveBeenCalled())
       expect(said()?.[0]).toBe(words)
+    })
+
+    it('says "Own phone" of somebody who has one, and not of an account alone', () => {
+      renderWithIntl(
+        <StaffPanel
+          team={NO_TEAM}
+          view={view({
+            people: [
+              ana({ hasAccount: true, ownAccount: true }),
+              ana({ id: 'sm_0000000000000000000077', name: 'Vera', hasPhone: true }),
+            ],
+          })}
+        />,
+      )
+      const rows = within(screen.getByTestId('staff-people')).getAllByRole('listitem')
+      expect(rows.map((row) => row.textContent?.includes('Own phone'))).toEqual([false, true])
     })
 
     it('offers no account to link, and nothing to unlink without one of their own', async () => {

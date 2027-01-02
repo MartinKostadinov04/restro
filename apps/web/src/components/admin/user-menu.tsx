@@ -3,10 +3,16 @@
 // The user menu in the sidebar footer. Ported from the Platform's SidebarLayout.jsx (279-332),
 // which offered "Profile" and "API Tokens" only; Restro's has the interface language, the colour
 // theme and sign-out. Every string goes through next-intl.
-import { ChevronsUpDownIcon, LanguagesIcon, LogOutIcon, SunMoonIcon } from 'lucide-react'
+import {
+  ChevronsUpDownIcon,
+  KeyRoundIcon,
+  LanguagesIcon,
+  LogOutIcon,
+  SunMoonIcon,
+} from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
-import { useSyncExternalStore, useTransition } from 'react'
+import { type ReactNode, useRef, useState, useSyncExternalStore, useTransition } from 'react'
 import { toast } from 'sonner'
 
 import { endSession } from '@/components/auth/sign-out'
@@ -39,6 +45,8 @@ import {
 } from '@/lib/theme'
 import { stopPushOnThisBrowser } from '@/service/push-device'
 
+import { PasskeysDialog } from './passkeys-dialog'
+
 interface UserMenuProps {
   name: string
   /** Null for somebody who signs in with their phone and has none. */
@@ -51,9 +59,10 @@ function initialOf(name: string): string {
 
 /**
  * The language, the colour theme and sign-out: the user menu's items, shared by the sidebar's
- * footer and a shared device's top bar (D161), which has no sidebar.
+ * footer and a shared device's top bar (D161), which has no sidebar. `own` is what belongs to the
+ * person and never to a shared device.
  */
-export function UserMenuItems() {
+export function UserMenuItems({ own }: { own?: ReactNode }) {
   const t = useTranslations('user')
   const tLanguage = useTranslations('language')
   const locale = useLocale()
@@ -110,6 +119,7 @@ export function UserMenuItems() {
         </DropdownMenuRadioGroup>
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
+      {own}
       <DropdownMenuItem onSelect={signOut} data-testid="sign-out">
         <LogOutIcon aria-hidden />
         {t('signOut')}
@@ -119,7 +129,10 @@ export function UserMenuItems() {
 }
 
 export function UserMenu({ name, email }: UserMenuProps) {
+  const t = useTranslations('user')
   const { isMobile } = useSidebar()
+  const [passkeys, setPasskeys] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
 
   return (
     <SidebarMenu>
@@ -127,6 +140,7 @@ export function UserMenu({ name, email }: UserMenuProps) {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
+              ref={trigger}
               size="lg"
               tooltip={name}
               data-testid="user-menu"
@@ -164,9 +178,21 @@ export function UserMenu({ name, email }: UserMenuProps) {
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <UserMenuItems />
+            <UserMenuItems
+              own={
+                <DropdownMenuItem onSelect={() => setPasskeys(true)} data-testid="passkeys">
+                  <KeyRoundIcon aria-hidden />
+                  {t('passkeys')}
+                </DropdownMenuItem>
+              }
+            />
           </DropdownMenuContent>
         </DropdownMenu>
+        <PasskeysDialog
+          open={passkeys}
+          onOpenChange={setPasskeys}
+          onClosed={() => trigger.current?.focus()}
+        />
       </SidebarMenuItem>
     </SidebarMenu>
   )

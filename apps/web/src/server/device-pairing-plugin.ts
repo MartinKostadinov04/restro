@@ -54,6 +54,7 @@ import { clientAddressFrom } from './env'
 import { clientNetwork } from './guard/bad-codes'
 import { authModelId } from './ids'
 import { logError, logWarn } from './log'
+import { Alerts, endAlertsHere } from './staff/alerts-here'
 import type { CodePlace } from './staff/code-pointers'
 import {
   DEVICE_ACCOUNT_NAME,
@@ -70,6 +71,7 @@ import {
   signOutDeviceAccount,
   tabletCodes,
 } from './staff/device-pairing'
+import { signedInHere } from './staff/signed-in-here'
 
 /** What the tablet is told. */
 export type PairAnswer =
@@ -82,7 +84,8 @@ export type PairAnswer =
 /** The path of the endpoint under Better Auth's base path. */
 export const DEVICE_PAIR_PATH = '/device/pair'
 
-const PairBody = z.object({ code: z.string().max(40) })
+/** The code, and this browser's alerts: they end for whoever was signed in on it until now. */
+const PairBody = z.object({ code: z.string().max(40), alerts: Alerts.optional() })
 
 /** Better Auth's paths a device's account may call without its key: pairing, and signing out. */
 const KEYLESS_PATHS: ReadonlySet<string> = new Set([DEVICE_PAIR_PATH, '/sign-out'])
@@ -177,6 +180,8 @@ export function devicePairing() {
             attempt = null
           }
           try {
+            const { alerts } = ctx.body
+            const before = alerts === undefined ? null : await signedInHere(ctx)
             const user = await ctx.context.internalAdapter.createUser(
               { name: DEVICE_ACCOUNT_NAME, email: deviceAccountEmail(), emailVerified: false },
               { method: 'device-pairing' },
@@ -238,6 +243,7 @@ export function devicePairing() {
               secure,
               maxAge: DEVICE_COOKIE_MAX_AGE_SECONDS,
             })
+            if (before !== null && alerts !== undefined) await endAlertsHere(before, alerts)
             return answer({ ok: true })
           } catch (error) {
             logError('device_pairing_failed', error)

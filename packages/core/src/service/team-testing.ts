@@ -37,13 +37,17 @@ export function withCommands<
       )
     ).result
 
-  const runWide = (command: OrganizationCommand, actor: Account): Promise<ServiceResult> =>
+  const runWide = (
+    command: OrganizationCommand,
+    actor: Account,
+    { signedInAt = new Date() }: { signedInAt?: Date } = {},
+  ): Promise<ServiceResult> =>
     applyOrganization(app, command, {
       tenantId,
       origin: 'staff',
       actor,
       jobId: `req-${randomUUID()}`,
-      signedInAt: new Date(),
+      signedInAt,
     })
 
   const accepted = async (...args: Parameters<typeof run>) => {

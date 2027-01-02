@@ -136,8 +136,45 @@ everybody | 404
 ## POST /api/auth/organization/update-member-role
 everybody | 404
 
+## POST /api/auth/passkey/add
+own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team, Restro's team as member, Restro's team before entering, another organisation, nobody | failed
+tablet, nobody named | marked, paired | unsupported
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | unsupported
+every module off | owner, DJ, staff | failed
+every module off | marked | unsupported
+ordering off | staff without reservations.tonight | failed
+
+## POST /api/auth/passkey/mine
+own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team, Restro's team as member, Restro's team before entering, another organisation | ok
+own sign-in | nobody | failed
+tablet, nobody named | marked, paired | unsupported
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | unsupported
+every module off | owner, DJ, staff | ok
+every module off | marked | unsupported
+ordering off | staff without reservations.tonight | ok
+
+## POST /api/auth/passkey/new
+own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team, Restro's team as member, Restro's team before entering, another organisation | ok
+own sign-in | nobody | failed
+signed in earlier | owner, admin, venue owner, manager | sign_in_again
+tablet, nobody named | marked, paired | unsupported
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | unsupported
+every module off | owner, DJ, staff | ok
+every module off | marked | unsupported
+ordering off | staff without reservations.tonight | ok
+
 ## POST /api/auth/passkey/options
 own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team, Restro's team as member, Restro's team before entering, another organisation, nobody | phone_gone
+tablet, nobody named | marked, paired | unsupported
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | unsupported
+every module off | owner, DJ, staff | phone_gone
+every module off | marked | unsupported
+ordering off | staff without reservations.tonight | phone_gone
+
+## POST /api/auth/passkey/remove
+own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team, Restro's team as member, Restro's team before entering, another organisation | phone_gone
+own sign-in | nobody | failed
+signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | unsupported
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | unsupported
 every module off | owner, DJ, staff | phone_gone

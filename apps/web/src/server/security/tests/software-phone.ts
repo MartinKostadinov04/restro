@@ -19,7 +19,7 @@ export interface Lies {
   readonly copied?: boolean
   /** The account the phone names; null leaves it out. */
   readonly userHandle?: string | null
-  /** The passkey whose name is sent, in place of the one that signs. */
+  /** The passkey whose name is sent, in place of the one that signs or the new one's own. */
   readonly id?: string
   readonly spoilSignature?: boolean
   readonly algorithm?: number
@@ -98,7 +98,7 @@ export class SoftwarePhone {
   create(asked: Asked, lies: Lies = {}) {
     const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
     const { x = '', y = '' } = publicKey.export({ format: 'jwk' })
-    const id = randomBytes(32)
+    const id = lies.id === undefined ? randomBytes(32) : Buffer.from(lies.id, 'base64url')
     const key: Key = {
       id: b64(id),
       privateKey,

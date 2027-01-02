@@ -115,8 +115,10 @@ describe('the staff worker and manifest stay off guest pages', () => {
         .filter((file) => word.test(readFileSync(file, 'utf8')))
         .map(webFile)
     expect(users(/from '\.\/push-device'|service\/push-device/)).toEqual([
+      'src/components/admin/passkeys-dialog.tsx',
       'src/components/admin/user-menu.tsx',
       'src/components/auth/login-form.tsx',
+      'src/components/auth/pair-form.tsx',
       'src/components/auth/phone-form.tsx',
       'src/components/auth/sign-out-button.tsx',
       'src/components/auth/sign-out.ts',

@@ -337,7 +337,7 @@ export function StaffPeople({
                       <p className="text-xs text-muted-foreground">{t('sf_pin_seen')}</p>
                     ) : null}
                     {person.manageable || !changes ? (
-                      !person.hasAccount ? null : (
+                      !person.hasPhone ? null : (
                         <p className="text-xs text-muted-foreground">{t('sf_own_phone')}</p>
                       )
                     ) : (

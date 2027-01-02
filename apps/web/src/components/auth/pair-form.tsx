@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { alertsHere, keepOnlyMyAlertsHere } from '@/service/push-device'
 
 type PairError = 'code_wrong' | 'code_expired' | 'code_locked' | 'too_many' | 'failed'
 
@@ -36,10 +37,12 @@ export function PairForm() {
     setError(null)
     setBusy(true)
     try {
+      // Whoever was signed in here until now gets no more alerts on what becomes the venue's tablet.
+      const alerts = await alertsHere()
       const response = await fetch('/api/auth/device/pair', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code }),
+        body: JSON.stringify({ code, ...(alerts === null ? {} : { alerts }) }),
       })
       if (response.status === 429) {
         setError('too_many')
@@ -50,6 +53,7 @@ export function PairForm() {
         error?: string
       } | null
       if (answer?.ok === true) {
+        await keepOnlyMyAlertsHere()
         router.replace('/')
         router.refresh()
         return

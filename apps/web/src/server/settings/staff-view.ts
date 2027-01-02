@@ -55,6 +55,8 @@ export interface StaffPersonView extends StaffLeavingView {
   /** They hold a role for the whole organisation too: off this venue, their account keeps it all. */
   readonly everywhere: boolean
   readonly hasPin: boolean
+  /** They have a phone of their own set up with a code (#1280). */
+  readonly hasPhone: boolean
   /** False when the person holds rights the actor doesn't: the row shows no controls. */
   readonly manageable: boolean
 }
@@ -151,6 +153,7 @@ export function buildStaffView(input: {
       everywhere: settings.everywhere.has(person.id),
       // Only the row's PIN and eye read it, and only these have them.
       hasPin: manageable && settings.may.includes('people.pin') && person.hasPin,
+      hasPhone: person.hasPhone,
       manageable,
     }
   })

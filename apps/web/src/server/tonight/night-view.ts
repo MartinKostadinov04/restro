@@ -23,6 +23,7 @@ import {
   type LogKind,
   type LogLine,
   type LogPage,
+  type LogSetUp,
   type NightAccess,
   type NightFixRow,
   type NightRead,
@@ -527,6 +528,8 @@ export interface LogLineView {
   /** What a `restro.changed` line changed (D211); absent on every other line. */
   readonly changed?: ChangedPart | null
   readonly subject: string | null
+  /** A step of setting up a person's phone or a shared tablet (#1280), on the lines about one. */
+  readonly setUp?: Omit<LogSetUp, 'giver'> & { readonly giver: WhoView | null }
   /** What a role holds now, as a count (#366): the Log line says it in words. */
   readonly heldCount: number | null
   /** A table opened for phones outside opening hours, which staff confirmed (#1338). */
@@ -945,6 +948,14 @@ export function logLineView(
     setting: line.kind === 'settings.changed' ? settingWordsOf(line.reason, line.settingKeys) : [],
     ...(line.kind === 'restro.changed' ? { changed: changedPartOf(line.reason) } : {}),
     subject: line.subject,
+    ...(line.setUp === undefined
+      ? {}
+      : {
+          setUp: {
+            ...line.setUp,
+            giver: line.setUp.giver === null ? null : whoView(line.setUp.giver, null),
+          },
+        }),
     heldCount: line.heldCount,
     outsideHours: line.outsideHours,
     codeCount: line.codeCount,
