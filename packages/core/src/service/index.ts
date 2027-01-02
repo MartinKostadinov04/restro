@@ -171,7 +171,8 @@ export {
   probeDue,
   stepBreaker,
 } from './breaker'
-export { type CheckFailedCase, paymentsWithChargedCard } from './check-failed'
+export { paymentsWithChargedCard } from './charged-cards'
+export type { ChargedCard, CheckFailedCase } from './check-failed'
 export { BILL_CLOSE_OUTCOMES } from './close-empty-bill'
 export {
   SERVICE_COMMANDS,
@@ -348,6 +349,7 @@ export {
   nextIdleCheckAt,
 } from './idle-check'
 export { languageTrace } from './language-trace'
+export { chargedAfterNotCharged } from './late-answer'
 export {
   holdsLease,
   LEASE_SCOPES,

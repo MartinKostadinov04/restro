@@ -1210,6 +1210,12 @@ describe('the money rows of "Needs you" (#115)', () => {
           of('al_refused', 'access_refused', refused),
           of('al_unnamed', 'access_refused', { reason: 'access_refused' }),
           of('al_removed', 'access_removed', { reason: 'access_removed' }),
+          of('al_pos', 'charged_pos', refused),
+          // Its provider is the payment's own, read with the charge (#1529).
+          {
+            ...of('al_late', 'late', { reason: 'access_removed' }),
+            lateProviderKind: 'stripe',
+          },
         ],
       }),
     )
@@ -1225,6 +1231,8 @@ describe('the money rows of "Needs you" (#115)', () => {
       al_refused: ['access_refused', 'Stripe'],
       al_unnamed: ['access_refused', undefined],
       al_removed: ['access_removed', undefined],
+      al_pos: ['charged_pos', undefined],
+      al_late: ['late', 'Stripe'],
     })
   })
 

@@ -5939,7 +5939,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
 
     it.each(causes)(
       '%s, and a card its guest took back was charged: that card is refunded, and told of first',
-      async (_name, _expected, happens) => {
+      async (_name, expected, happens) => {
         const id = await shared()
         await holding(id, 6_000)
         await chargedAfterWithdrawal(id, 2_000)
@@ -5950,9 +5950,26 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         expect(charged).toHaveLength(1)
         // Every charged card, in full, and the provider took the refund.
         expect(await refundRows(id)).toMatchObject([{ hold_id: charged[0]?.id, sent: true }])
-        expect(await told(id)).toEqual(toldEverywhere('charged'))
+        // Where paying in the app no longer works, the guests pay at the till.
+        expect(await told(id)).toEqual(
+          toldEverywhere(expected === 'not_charged' ? 'charged' : 'charged_pos'),
+        )
       },
     )
+
+    it('the venue removes Restro after such a stop: staff are sent to the POS, also once it connects another account', async () => {
+      const id = await shared()
+      await holding(id, 6_000)
+      await chargedAfterWithdrawal(id, 2_000)
+      await holding(id, 'rest')
+      await runActing(id, 'isolateLines:done', itemAdded)
+      await drive(id)
+      expect(await told(id)).toEqual(toldEverywhere('charged'))
+      await access.remove(accountRef)
+      expect(await told(id)).toEqual(toldEverywhere('charged_pos'))
+      accountRef = await access.reconnect()
+      expect(await told(id)).toEqual(toldEverywhere('charged_pos'))
+    })
 
     it('a card charged by hand after the alert: refunded as the others, and the alert says charged', async () => {
       const id = await shared()

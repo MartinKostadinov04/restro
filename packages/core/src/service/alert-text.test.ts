@@ -596,6 +596,8 @@ describe('a payment Restro stopped because the provider refused its access (#129
 })
 
 describe('a payment Restro stopped after a card was charged (#1516)', () => {
+  const working = { accountRemoved: false, guestsCanPayAgain: true }
+  const over = { accountRemoved: true, guestsCanPayAgain: false }
   const words = {
     en: {
       title: 'Table 7: a card payment was stopped before closing',
@@ -610,13 +612,37 @@ describe('a payment Restro stopped after a card was charged (#1516)', () => {
   it.each([
     ['en', {}],
     ['bg', {}],
-    ['en', { reason: 'access_refused' }],
-    ['bg', { reason: 'access_refused' }],
-    ['en', { reason: 'access_removed' }],
-    ['bg', { reason: 'access_removed' }],
-  ] as const)('says so, whatever stopped it (%s, %o)', (locale, details) => {
-    const alert = { kind: 'payment_check_failed', details, cardCharged: true }
+    ['en', { reason: 'paying_paused' }],
+    ['bg', { reason: 'paying_paused' }],
+  ] as const)('says so where the app still takes payments (%s, %o)', (locale, details) => {
+    const alert = { kind: 'payment_check_failed', details, cardCharged: working }
     expect(alertMessage(alert, withProvider(locale), 'new')).toEqual(words[locale])
+  })
+
+  // Nobody can pay again in the app, so the payment is taken in the POS (#1529).
+  it.each([
+    ['en', 'access_refused'],
+    ['bg', 'access_refused'],
+    ['en', 'access_removed'],
+    ['bg', 'access_removed'],
+  ] as const)('sends staff to the POS where Restro lost its access (%s, %s)', (locale, reason) => {
+    const body = {
+      en: 'At least one card was already charged. Restro will try to refund each charged card in full. Take the payment in barsy.',
+      bg: 'Поне една карта вече е таксувана. За всяка таксувана карта Restro ще опита да върне цялата сума. Приемете плащането в barsy.',
+    }
+    const pos = { title: words[locale].title, body: body[locale] }
+    const alert = { kind: 'payment_check_failed', details: { reason } }
+    const unpayable = { ...alert, cardCharged: { accountRemoved: false, guestsCanPayAgain: false } }
+    expect(alertMessage(unpayable, withProvider(locale), 'new')).toEqual(pos)
+    // The venue removed Restro after the alert was raised for another reason.
+    const removedLater = { ...alert, details: { reason: 'paying_paused' }, cardCharged: over }
+    expect(alertMessage(removedLater, withProvider(locale), 'new')).toEqual(pos)
+    // Guests can pay in the app again, but at another account: Restro can refund nothing at this one.
+    const elsewhere = { ...alert, cardCharged: { accountRemoved: true, guestsCanPayAgain: true } }
+    expect(alertMessage(elsewhere, withProvider(locale), 'new')).toEqual(pos)
+    // Guests can pay in the app again, and Restro has the card's own account.
+    const again = { ...alert, cardCharged: working }
+    expect(alertMessage(again, withProvider(locale), 'new')).toEqual(words[locale])
   })
 
   it('keeps the words of a removed account where no card was charged', () => {
@@ -624,6 +650,29 @@ describe('a payment Restro stopped after a card was charged (#1516)', () => {
     expect(alertMessage(removed, withProvider('en'), 'new')).toEqual(
       alertMessage({ kind: 'payment_check_failed', details: {} }, withProvider('en'), 'new'),
     )
+  })
+})
+
+describe('a payment whose provider said only after its end that the card was charged (#1529)', () => {
+  const late = {
+    kind: 'payment_check_failed',
+    details: { reason: 'access_removed' },
+    chargedLate: true,
+  }
+
+  it.each([
+    [
+      'en',
+      'Table 7: a card payment was stopped before closing',
+      'Stripe said later that the card was charged. Restro won’t refund it. Someone who may follow up payments needs to refund the whole card payment through Stripe.',
+    ],
+    [
+      'bg',
+      'Маса 7: плащане с карта е спряно преди приключване',
+      'По-късно дойде отговор от Stripe, че картата е таксувана. Restro няма да върне сумата. Човек, който може да проследява плащанията, трябва да върне цялото плащане с карта през Stripe.',
+    ],
+  ] as const)('says who said it, and who gives the money back (%s)', (locale, title, body) => {
+    expect(alertMessage(late, withProvider(locale), 'new')).toEqual({ title, body })
   })
 })
 

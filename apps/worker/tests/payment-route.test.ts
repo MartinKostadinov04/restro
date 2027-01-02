@@ -6110,7 +6110,137 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(await told(id)).toEqual(toldEverywhere('access_removed'))
     })
 
+    describe('the provider says later that the card was charged (#1529)', () => {
+      /** The payment ended with the card not charged, as access was gone. Restro is let in again. */
+      async function endedNotCharged(): Promise<string> {
+        const id = await held(1)
+        await killAfter(id, 'isolateLines', 'done')
+        engine.refuseAccess(own())
+        await access.noticeOfRemoval(accountRef)
+        await drive(id)
+        expect(await stored(id)).toMatchObject({ state: 'not_charged', captured_minor: null })
+        expect(await told(id)).toEqual(toldEverywhere('access_removed'))
+        engine.allowAccess(own())
+        return id
+      }
+      /** The provider's notice, stored and handled by the worker's notice job. */
+      async function noticed(
+        event: { readonly id: string; readonly object: string },
+        kind: string,
+      ) {
+        await recordProviderNotice(pool, {
+          providerKind: SIM_PAY_KIND,
+          live: false,
+          notice: {
+            id: event.id,
+            type: kind,
+            kind: kind as 'refund' | 'dispute',
+            accountRef: own(),
+            objectRef: providerRef(event.object),
+            providerAt: null,
+          },
+          jobId: 'late-notice',
+        })
+        await handleProviderNotices(
+          { pool, log, now: () => clock, jobId: `notices-${randomUUID()}`, queue },
+          { providers: new Map([[SIM_PAY_KIND, provider]]) },
+        )
+      }
+      const done = async (id: string) => {
+        const [alert] = await query(
+          `select id from restro.alerts
+            where subject_id = $1 and kind = 'payment_check_failed' and done_at is null`,
+          [id],
+        )
+        const { result } = await applyService(
+          pool,
+          { type: 'alert.done', alertId: alert?.id as string },
+          {
+            tenantId,
+            venueId: demo.venueId,
+            origin: 'staff',
+            actor: { kind: 'user', userId: managerId, sessionId: 'session-manager' },
+            jobId: `req-${randomUUID()}`,
+          },
+        )
+        expect(result).toMatchObject({ status: 'accepted' })
+      }
+
+      it('the alert is open: its words change, and nothing is raised twice', async () => {
+        const id = await endedNotCharged()
+        await chargedByHand(id)
+        await noticed(engine.bank.opensDispute(own(), await paymentRef(id)), 'dispute')
+        expect(await told(id)).toEqual(toldEverywhere('late'))
+        expect(await alertRows(id)).toMatchObject([{ kind: 'payment_check_failed', open: true }])
+        // Restro moves no money for it.
+        expect(await stored(id)).toMatchObject({ state: 'not_charged', captured_minor: null })
+        expect(
+          await query('select * from restro.payment_refunds where payment_id = $1', [id]),
+        ).toEqual([])
+      })
+
+      it('the alert was done: it is raised once more, however often the charge is read', async () => {
+        const id = await endedNotCharged()
+        await done(id)
+        await chargedByHand(id)
+        await noticed(engine.bank.opensDispute(own(), await paymentRef(id)), 'dispute')
+        const rows = [
+          { kind: 'payment_check_failed', open: false },
+          { kind: 'payment_check_failed', open: true },
+        ]
+        const open = async () =>
+          (await alertRows(id)).sort((a, b) => Number(a.open) - Number(b.open))
+        expect(await open()).toMatchObject(rows)
+        expect(await told(id)).toEqual(toldEverywhere('late'))
+        await noticed(engine.venue.refundsInDashboard(own(), await paymentRef(id), 100), 'refund')
+        expect(await open()).toMatchObject(rows)
+        // Cleared again by somebody who may follow up payments: another reading raises nothing.
+        await done(id)
+        await noticed(engine.venue.refundsInDashboard(own(), await paymentRef(id), 200), 'refund')
+        expect((await alertRows(id)).map((row) => row.open)).toEqual([false, false])
+      })
+    })
+
     describe('the hold is refused its release after the alert', () => {
+      it('Done was tapped, then the card turns out charged by hand: staff are told so', async () => {
+        const id = await held(1)
+        slipSentOrderOntoPaymentTable()
+        engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+        await drive(id)
+        const [refused] = await query(
+          `select id from restro.alerts where subject_id = $1 and kind = 'payment_release_refused'`,
+          [id],
+        )
+        const { result } = await applyService(
+          pool,
+          { type: 'alert.done', alertId: refused?.id as string },
+          {
+            tenantId,
+            venueId: demo.venueId,
+            origin: 'staff',
+            actor: { kind: 'user', userId: managerId, sessionId: 'session-manager' },
+            jobId: `req-${randomUUID()}`,
+          },
+        )
+        expect(result).toMatchObject({ status: 'accepted' })
+        await chargedByHand(id)
+        await drive(id, 1)
+        const rows = await alertRows(id)
+        expect(rows).toEqual([
+          { kind: 'payment_check_failed', open: false, code: null, doneBy: 'system' },
+          {
+            kind: 'payment_release_refused',
+            open: false,
+            code: 'not_supported',
+            doneBy: `user:${managerId}`,
+          },
+          { kind: 'payment_release_refused', open: true, code: 'already_captured', doneBy: null },
+        ])
+        // The release is tried again: nothing is raised twice.
+        await drive(id, 3)
+        expect(await alertRows(id)).toEqual(rows)
+      })
+
       it('the card was charged by hand: the alert closes, and the refused release is told instead', async () => {
         const id = await held(1)
         slipSentOrderOntoPaymentTable()

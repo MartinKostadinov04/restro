@@ -21,7 +21,7 @@ import { type PauseCause, pauseCauseOf } from '../pause-causes'
 import { wallClock } from '../service-day'
 import type { Receiver, Step } from './alert-delivery'
 import { RECOVERY_PHASES, type RecoveryPhase, somethingToCollect } from './alert-rules'
-import { checkFailedCase } from './check-failed'
+import { type ChargedCard, checkFailedCase } from './check-failed'
 import { type GroupReason, groupReasonOf } from './pause-group'
 
 /** The two pilot languages. */
@@ -60,7 +60,9 @@ export interface AlertWords {
   readonly kind: string
   readonly details: Readonly<Record<string, unknown>>
   /** `payment_check_failed` only: a card of its payment was charged (`paymentsWithChargedCard`). */
-  readonly cardCharged?: boolean
+  readonly cardCharged?: ChargedCard | undefined
+  /** `payment_check_failed` only: the provider said so later (`chargedAfterNotCharged`, #1529). */
+  readonly chargedLate?: boolean
 }
 
 /** What the group's message ends with when the day's close cleared the alert (#162). */
@@ -147,6 +149,10 @@ interface Strings {
   readonly paymentCheckFailedBody: string
   /** The same, where a card of the payment was charged (#1516). */
   readonly paymentCheckFailedChargedBody: string
+  /** The same, where paying in the app no longer works (#1529). */
+  readonly paymentCheckFailedChargedPosBody: (source: string) => string
+  /** The provider said only after the payment ended that its card was charged (#1529). */
+  readonly paymentCheckFailedLateBody: (provider: string) => string
   readonly paymentStranded: (table: string) => string
   readonly paymentStrandedBody: (source: string) => string
   /** The same, where nobody knows if the card was charged (D213). */
@@ -436,6 +442,10 @@ const EN: Strings = {
     'The bill changed, its payment table was busy or the card was refused, so it stopped before it closed. The card was not charged.',
   paymentCheckFailedChargedBody:
     'The bill changed, its payment table was busy or a card was refused, so it stopped before it closed. At least one card was already charged. Restro sends a full refund to each charged card.',
+  paymentCheckFailedChargedPosBody: (source) =>
+    `At least one card was already charged. Restro will try to refund each charged card in full. Take the payment in ${source}.`,
+  paymentCheckFailedLateBody: (provider) =>
+    `${provider} said later that the card was charged. Restro won’t refund it. Someone who may follow up payments needs to refund the whole card payment through ${provider}.`,
   paymentStranded: (table) => `${table}: check where a card payment’s items are`,
   paymentStrandedBody: (source) =>
     `If they aren’t on the guests’ table in ${source}, move them back.`,
@@ -746,6 +756,10 @@ const BG: Strings = {
     'Сметката се промени, масата ѝ за плащане беше заета или картата беше отказана, затова плащането спря преди приключване. Картата не е таксувана.',
   paymentCheckFailedChargedBody:
     'Сметката се промени, масата ѝ за плащане беше заета или някоя карта беше отказана, затова плащането спря преди приключване. Поне една карта вече е таксувана. За всяка таксувана карта Restro изпраща връщане на цялата сума.',
+  paymentCheckFailedChargedPosBody: (source) =>
+    `Поне една карта вече е таксувана. За всяка таксувана карта Restro ще опита да върне цялата сума. Приемете плащането в ${source}.`,
+  paymentCheckFailedLateBody: (provider) =>
+    `По-късно дойде отговор от ${provider}, че картата е таксувана. Restro няма да върне сумата. Човек, който може да проследява плащанията, трябва да върне цялото плащане с карта през ${provider}.`,
   paymentStranded: (table) => `${table}: проверете къде са артикулите от плащане с карта`,
   paymentStrandedBody: (source) => `Ако не са на масата на гостите в ${source}, върнете ги там.`,
   paymentStrandedUnknownBody: (source) =>
@@ -1267,13 +1281,16 @@ export function alertMessage(
         body: words.paymentLinesNotBackBody(source),
       }
     case 'payment_check_failed': {
-      const why = checkFailedCase(alert.details, alert.cardCharged === true)
+      const why = checkFailedCase(alert.details, alert.cardCharged, alert.chargedLate === true)
       if (why === 'access_refused') return refusedAccess(words, venueName, table, provider, source)
-      return {
-        title: words.paymentCheckFailed(table),
-        body:
-          why === 'charged' ? words.paymentCheckFailedChargedBody : words.paymentCheckFailedBody,
-      }
+      const body = {
+        charged: words.paymentCheckFailedChargedBody,
+        charged_pos: words.paymentCheckFailedChargedPosBody(source),
+        late: words.paymentCheckFailedLateBody(provider),
+        access_removed: words.paymentCheckFailedBody,
+        not_charged: words.paymentCheckFailedBody,
+      }[why]
+      return { title: words.paymentCheckFailed(table), body }
     }
     case 'payment_stranded':
       if (accessRefused(alert)) return refusedAccess(words, venueName, table, provider, source)
