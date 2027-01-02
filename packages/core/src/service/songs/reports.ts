@@ -117,7 +117,7 @@ export async function reportSongRequest(
     kind: SONG_REPORT_KIND,
     audience: 'venue',
     subjectId: request.id,
-    // The managers and owners who work the request queue answer it (`songs.queue`).
+    // The managers and owners who work the request queue answer it (`songs.refuse`).
     permission: alertPermission(SONG_REPORT_KIND, 'venue'),
     details: {
       songRequestId: request.id,

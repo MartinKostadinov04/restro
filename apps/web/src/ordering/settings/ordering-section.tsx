@@ -28,7 +28,7 @@ export async function OrderingSection({
   part: 'hours' | 'ordering'
   hasPos: boolean
   canChange: boolean
-  /** Holds `settings.connect_payments`: may save the venue's legal details on Ordering (#288). */
+  /** Holds `account.legal`: may save the venue's legal details on Ordering (#288). */
   canEditLegal: boolean
   /** An owner or admin (`canManageIntegration`): may switch the guest services (#462). */
   canEditGuests: boolean

@@ -1362,8 +1362,8 @@ export const PrepaymentCloseUnresolvedSchema = z.strictObject({
 })
 
 /**
- * "Close as unresolved" (#661): a person with the permission to connect payments
- * (`settings.connect_payments`) ends a prepayment that never settled, 7 days past its capture
+ * "Close as unresolved" (#661): a person with the permission to close it
+ * (`booking_money.close`) ends a prepayment that never settled, 7 days past its capture
  * deadline, in Restro only. Nothing is sent to the provider: that person checks the payment in the
  * provider's dashboard (the sheet and its confirmation say so). The prepayment settles
  * `unconfirmed`, reason `closed_unresolved`, so it no longer holds the venue's archive or delete

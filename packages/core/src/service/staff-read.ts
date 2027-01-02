@@ -1,5 +1,5 @@
 // The read side of the people settings (#72; screens #87): a venue's roles, its staff and its
-// shared devices, for someone holding `settings.roles` there. Read-only on `withTenant`. A default
+// shared devices, for someone holding `people.see` there. Read-only on `withTenant`. A default
 // role the venue hasn't created yet is listed from the code, with no id: a command names it by
 // its kind. No PIN or HMAC is ever read here; whether a person has a PIN is all that shows.
 //
@@ -44,7 +44,7 @@ export interface RoleView {
   readonly defaultKind: DefaultRoleKind | null
   /**
    * The owner role only: it holds every permission and nothing takes one off it, because an owner
-   * who could take `settings.roles` off their own role would lock the venue out (#366). Staff and
+   * who could take `roles.edit` off their own role would lock the venue out (#366). Staff and
    * Manager are ticked and unticked in place; a venue's own role always was.
    */
   readonly readOnly: boolean
@@ -509,7 +509,7 @@ export async function readVenueAccess(
  * Why no Telegram link may be made at this venue for this person, or null. They must have a role
  * here, and whoever makes the link must hold everything the person does, at every venue and for the
  * whole organisation, as unlinking asks (`mayChangePerson`); anybody makes their own. Whether they may
- * change the alert settings at all is `settings.alerts`, which the caller has asked already.
+ * change the alert settings at all is an alert permission, which the caller has asked already.
  */
 export async function refusalToLinkTelegram(
   pool: DbPool,

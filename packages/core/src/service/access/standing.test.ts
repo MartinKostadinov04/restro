@@ -17,12 +17,12 @@ import {
 } from '../../access'
 import { hasDatabase, testSlug } from '../../apply/test-database'
 import { newId } from '../../ids'
+import { newPermissionsOfRole } from '../../testing/old-permissions/convert'
 import { prepareVenue } from '../../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import type { ServiceActor } from '../context'
 import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '../permissions'
 import { readVenueAccess } from '../staff-read'
-import { newPermissionsOfRole } from '../../testing/old-permissions/convert'
 import { readStanding, type Standing } from './standing'
 
 const shippedFor = (key: PermissionKey): readonly ShippedRole[] => PERMISSION_LIST[key].roles

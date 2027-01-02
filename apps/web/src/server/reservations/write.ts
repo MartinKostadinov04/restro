@@ -195,7 +195,7 @@ export type RvCommand =
       /**
        * The pay rule this party carries, for this sitting (#334, D135): on the bill, pay first, or
        * null — the club's own rule, which is the absence of a rule. Its own permission
-       * (`reservations.pay_rule`), checked inside the transaction like every other.
+       * (`booking_money.rule`), checked inside the transaction like every other.
        */
       readonly type: 'reservation.set_pay_rule'
       readonly reservationId: string

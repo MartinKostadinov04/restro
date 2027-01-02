@@ -4,7 +4,7 @@
 // link, reading the account back, registering the guest domain) are the worker's, outside any
 // transaction; the commands here decide who may ask and record what the provider answered.
 //
-// - `payment_account.connect` / `.disconnect` / `.tick`: staff, with `settings.connect_payments` and
+// - `payment_account.connect` / `.disconnect` / `.tick`: staff, with `account.connect` and
 //   a sign-in of the last 15 minutes (D125 2.2). Connecting makes the row `connecting`; the worker
 //   then asks the provider for the hosted link and records the account (`.started`).
 // - `payment_account.return`: staff with the permission, no fresh sign-in (the hosted form can take

@@ -296,7 +296,7 @@ function staffOnVenue<T extends string>(
 }
 
 /**
- * A change to the venue's roles, staff, PINs or shared devices (#72): `settings.roles`, with the
+ * A change to the venue's roles, staff, PINs or shared devices (#72): its own permission of the list, with the
  * password entered within the last 15 minutes (D122 §7). A repeat makes the change again, or finds
  * it made and changes nothing. The organisation is locked with it, so who holds what stands still
  * while `power.ts` compares.

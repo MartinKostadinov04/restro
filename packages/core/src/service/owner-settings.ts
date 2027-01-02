@@ -1,5 +1,5 @@
 // The owner's ordering settings on the service write path (#87; D118, D122 §4, §7): hours and the
-// ordering rules need `settings.guards`, alert recipients and the Telegram group `settings.alerts`,
+// ordering rules need the venue permissions of what changes, alert recipients and the Telegram group the alert and Telegram ones,
 // each with a sign-in of the last 15 minutes. A change merges into `venues.settings.ordering` under
 // the venue's row lock (core/apply's `patchOrderingSettingsIn`) and is one `settings.changed`
 // `record` Log entry naming the keys that changed. The worker's Telegram poller writes the group

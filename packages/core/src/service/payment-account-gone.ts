@@ -9,7 +9,7 @@
 //
 // A bill closed on the till before its money was taken (D127's earlier order, "Receipt printed"
 // included) owes that money, so it is never `not_charged`: it ends here only where an ask had no
-// definite answer, and a holder of `money.follow_up` is told. Otherwise its own capture ends it.
+// definite answer, and a holder of the money alerts’ permission is told. Otherwise its own capture ends it.
 
 import { paymentSteps } from '@restro/db'
 import { eq } from 'drizzle-orm'

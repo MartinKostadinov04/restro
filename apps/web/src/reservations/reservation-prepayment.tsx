@@ -6,16 +6,16 @@
 // answer on it never changes). The amount is typed in
 // place and saved on Enter or when the field is left, with Undo on the toast; it is at most what the
 // card holds (a hold is never raised) and at least the smallest amount the venue's payment account
-// takes. A role without `reservations.pay_rule` reads the line as text and one line saying who may;
+// takes. A role without `booking_money.rule` reads the line as text and one line saying who may;
 // on a shared device the field is there and the PIN sheet names the person (D141).
 //
 // A booking whose money is still wanted (#583) reads "Prepayment pending", or, once the card's hold
 // ran out at its deadline, that the card is no longer held. Its two buttons sit here: **Send
 // payment link**, the primary one ("Choose then act": the guest's email, then Send), which emails
 // the guest his own booking link to pay on, and **Paid in cash**, a confirmation naming the amount.
-// Both need `reservations.manage` (Martin 11-30 on #322), each logged under the person's name; a
-// role without it sees no buttons and one line. The amount stays `reservations.pay_rule`'s, so a
-// role with manage and not the pay rule sees the two buttons and reads the amount as text.
+// Both need `booking_money.link` and `booking_money.cash` (Martin 11-30 on #322), each logged under the person's name; a
+// role without it sees no buttons and one line. The amount stays `booking_money.rule`'s, so a
+// role with those and not that one sees the two buttons and reads the amount as text.
 //
 // A prepayment whose payment never settled, 7 days past its capture deadline (#661), offers an
 // owner **Close as unresolved**: it closes the prepayment in Restro only, nothing is sent to the

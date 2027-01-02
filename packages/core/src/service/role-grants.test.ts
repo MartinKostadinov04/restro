@@ -28,11 +28,11 @@ import {
 } from '../access'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
+import { newPermissionsOfRole, oldPermissionsOfRoles } from '../testing/old-permissions/convert'
 import { prepareVenue } from '../testing/prepare-venue'
 import { roleRows } from '../testing/role-rows'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { readStanding, rolesHold, rolesOfEverybodyAt } from './access'
-import { newPermissionsOfRole, oldPermissionsOfRoles } from '../testing/old-permissions/convert'
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type Permission } from './permissions'
 import { addedSince } from './staff-read'
 

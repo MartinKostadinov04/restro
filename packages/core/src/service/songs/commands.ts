@@ -311,8 +311,8 @@ export const SONG_COMMANDS = {
   }),
 
   // --- The door to new requests (D168, D171) -------------------------------------------------
-  // `ordering.pause`, because D171 says the door is not a setting of its own: it reuses the roles
-  // that already hold the pause; and `songs.queue`, which opens the screen it is on. Opening a night writes its record; a guest's ask never does.
+  // A permission of its own (`songs.door`): D171 says the door is not a setting. Opening a night
+  // writes its record; a guest's ask never does.
   'songs.open_door': defineCommand({
     schema: z.strictObject({ type: z.literal('songs.open_door') }),
     origins: ['staff'],

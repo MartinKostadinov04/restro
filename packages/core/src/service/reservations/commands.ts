@@ -4,24 +4,17 @@
 // idempotency and Log entry (rule 1). Nothing else writes them; the write-target guard
 // (`write-targets.test.ts`) fails the build if anything tries.
 //
-// The permissions are D141's eight, no more:
-// - `reservations.tonight` — the hostess's taps: arrivals, the waiting list, the plan's spots,
-//   **taking** a booking (create, copy), **working** any booking whoever took it (edit, cancel:
-//   D135 13.18, S20 of the 11-18 screen review), **answering** an online request (confirm,
-//   decline: #578) and taking out one she made herself (#328);
-// - `reservations.manage` — the manager's acts on the booking book (D135: "stays the manager's"):
-//   take out another's, restore, and put back what the night's end closed; being the wider key,
-//   it also edits and cancels (`alsoPermittedBy`); and a pending prepayment's payment link and
-//   "Paid in cash" (#583; Martin 11-30 on #322);
-// - `reservations.block` — blocking and unblocking spots;
-// - `reservations.end_night` — ending the night (D138);
-// - `reservations.edit_past` — not a command's own key: the handler reads it when the night it is
+// Each command asks its own permission of the list (`src/access`, D212), never a job title:
+// - the `bookings` permissions — the hostess's taps (arrivals, the waiting list, the plan's spots),
+//   **taking** and **working** a booking whoever took it, and the manager's acts on the booking
+//   book: taking out another's (D135), restoring, putting back what the night's end closed,
+//   blocking a spot and ending the night (D138);
+// - `bookings.past_night` — not a command's own key: the handler reads it when the night it is
 //   asked to write has already passed (`nightWritable`), so the same command serves both cases;
-// - `reservations.pay_rule` — the pay rule a party carries (#334) and the money on a booking (the
-//   prepayment's amount, "Record money…"): a key of its own, so a venue may give a hostess the rule
-//   without giving her the booking book;
-// - `settings.reservations`, `settings.guests` — the plan, the spots, the settings and the guest
-//   records; settings-class, so a PIN on a shared device never reaches them (`isSettingsPermission`).
+// - the `booking_money` permissions — the pay rule a party carries (#334) and the money on a
+//   booking, each act its own key;
+// - the `booking_settings` and `guests` permissions — the plan, the spots, the settings and the
+//   guest records; a PIN on a shared device never reaches a settings change or an erasure.
 //
 // **Where the PIN falls is D141's own rule:** "if the tap only says where people are sitting
 // tonight, it is a tap; if it writes the booking book, touches money, touches a guest's details or
@@ -420,7 +413,7 @@ export const RESERVATION_COMMANDS = {
     origins: ['staff'],
     // The venue's list is everyone's who works the door (D140, #333): read, added to and edited
     // with "working tonight's reservations". It touches a guest's details, so it is not quick on a
-    // shared device: the PIN names who changed the list (D141). Erasing stays `settings.guests`.
+    // shared device: the PIN names who changed the list (D141). Erasing is `guests.erase`.
     asks: 'guests.edit',
     idempotency: 'by_nature',
     handle: saveGuest,
@@ -439,7 +432,7 @@ export const RESERVATION_COMMANDS = {
     handle: setGuestPrivateNote,
   }),
   // Erasing somebody cannot be taken back, so it asks for the password again on top of the
-  // person's own sign-in (D122 §7's `freshSignIn`, which `settings.guests` already implies for the
+  // person's own sign-in (D122 §7's `freshSignIn`, which the list's sign-in level of `guests.erase` already implies for the
   // sign-in itself).
   'guest.erase': defineCommand({
     schema: z.strictObject({ type: z.literal('guest.erase'), guestId }),
@@ -497,8 +490,8 @@ export const RESERVATION_COMMANDS = {
       spotIds: spotIds.optional(),
     }),
     origins: ['staff'],
-    // Whoever works tonight edits a booking, whoever took it (D135 13.18), and the booking book's
-    // wider key does too; four digits on a shared device (D141, `pin-fall.ts`).
+    // A booking is edited whoever took it (D135 13.18); four digits on a shared device (D141,
+    // `pin-fall.ts`).
     asks: 'bookings.edit',
     idempotency: 'by_nature',
     handle: editReservation,
@@ -512,8 +505,7 @@ export const RESERVATION_COMMANDS = {
       money: MoneyAnswerSchema.optional(),
     }),
     origins: ['staff'],
-    // The hostess on duty cancels a colleague's booking (D135 13.18), and so does whoever holds the
-    // booking book's key; four digits on a shared device.
+    // A colleague's booking is cancelled too (D135 13.18); four digits on a shared device.
     asks: 'bookings.cancel',
     idempotency: 'by_nature',
     handle: cancelReservation,
@@ -529,8 +521,7 @@ export const RESERVATION_COMMANDS = {
       spotIds: spotIds.optional(),
     }),
     origins: ['staff'],
-    // Answering a request is whoever works tonight's reservations (#578); four digits on a shared
-    // device (D141). The booking book's key alone does not widen it (S20 pins the widened list).
+    // Answering an online request (#578) has its own key; four digits on a shared device (D141).
     asks: 'bookings.online',
     idempotency: 'by_nature',
     handle: confirmReservation,
@@ -541,8 +532,7 @@ export const RESERVATION_COMMANDS = {
       reservationId,
     }),
     origins: ['staff'],
-    // Answering a request is whoever works tonight's reservations (#578); four digits on a shared
-    // device (D141). The booking book's key alone does not widen it (S20 pins the widened list).
+    // Answering an online request (#578) has its own key; four digits on a shared device (D141).
     asks: 'bookings.online',
     idempotency: 'by_nature',
     handle: declineReservation,
@@ -617,10 +607,9 @@ export const RESERVATION_COMMANDS = {
       money: MoneyAnswerSchema.optional(),
     }),
     origins: ['staff'],
-    // The engine lets in whoever works tonight's reservations; the handler then asks for
-    // `reservations.manage` unless the line is the actor's own (D135: deleting another's stays the
+    // The engine lets in whoever takes bookings or deletes any; the handler then asks for
+    // `bookings.delete_any` unless the line is the actor's own (D135: deleting another's stays the
     // manager's). The check needs the row, so it is made inside the transaction.
-    // Their own line or, asked inside with the row in hand, anybody's.
     asks: { any: ['bookings.take', 'bookings.delete_any'] },
     idempotency: 'by_nature',
     handle: deleteReservation,
@@ -768,9 +757,8 @@ export const RESERVATION_COMMANDS = {
     handle: prepaymentStuck,
   }),
   // "Close as unresolved" (#661, Martin 11-30): a prepayment that never settled, 7 days past its
-  // capture deadline, closed in Restro only. An owner's: the provider's own right
-  // (`settings.connect_payments`, which disconnecting the provider asks too, and only Owner holds
-  // of the default roles), on the person's own sign-in, never a PIN on a shared device.
+  // capture deadline, closed in Restro only. A permission of its own (`booking_money.close`), on the
+  // person's own sign-in, never a PIN on a shared device.
   'reservation.prepayment_close_unresolved': defineCommand({
     schema: PrepaymentCloseUnresolvedSchema,
     origins: ['staff'],
@@ -780,9 +768,9 @@ export const RESERVATION_COMMANDS = {
     handle: closePrepaymentUnresolved,
   }),
   // --- A prepayment still waiting for the guest's money (#583; D136) -------------------------
-  // Sending the payment link and recording cash are for whoever manages the booking book
-  // (`reservations.manage`; Martin 11-30 on #322), each under that person's name in the Log; four
-  // digits on a shared device. Changing the amount stays the pay rule's own key.
+  // Sending the payment link and recording cash ask `booking_money.link` and `.cash` (Martin 11-30
+  // on #322), each under that person's name in the Log; four digits on a shared device. Changing
+  // the amount stays `booking_money.rule`'s.
   'reservation.send_payment_link': defineCommand({
     schema: SendPaymentLinkSchema,
     origins: ['staff'],

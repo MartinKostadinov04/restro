@@ -9,6 +9,7 @@ import {
   withNeeds,
 } from '../../access'
 import type { HeldRole } from '../../access/closed'
+import { newPermissionsOfRole } from '../../testing/old-permissions/convert'
 import {
   DEFAULT_ROLE_PERMISSIONS,
   holdsSongRightsOnly,
@@ -16,7 +17,6 @@ import {
   PERMISSIONS,
   type Permission,
 } from '../permissions'
-import { newPermissionsOfRole } from '../../testing/old-permissions/convert'
 import type { ActorFacts } from './facts'
 import { holdsAtVenue, organizationRoleIn, venueRoleIn } from './place'
 

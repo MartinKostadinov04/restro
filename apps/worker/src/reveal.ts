@@ -10,7 +10,7 @@
 //   - it carries the service token from REVEAL_SERVICE_TOKEN as a bearer, compared in constant
 //     time; without the setting the endpoint does not exist (404);
 //   - the web app names the signed-in account and its session (or a member of Restro's admin
-//     team), and the session must exist and be that account's (RR-10); `applyService` checks that it holds `settings.codes` (codes) or `settings.roles`
+//     team), and the session must exist and be that account's (RR-10); `applyService` checks that it holds `codes.see` (codes) or `people.pin`
 //     (PINs, with a sign-in of the last 15 minutes) at the venue and writes one `record` Log entry
 //     per reveal, and only then are the sealed copies opened.
 // Nothing here stores or logs a code or a PIN; the answer is `no-store`.

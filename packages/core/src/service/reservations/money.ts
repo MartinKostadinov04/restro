@@ -5,7 +5,7 @@
 // write (rule 1) and leaves a `reservation.money` Log entry.
 //
 // - **By hand:** "Record money…" (`reservation.record_money`), the pay rule's own key
-//   (`reservations.pay_rule`, Manager-class, which a venue may give a hostess): an amount and how it
+//   (`booking_money.record`, Manager-class, which a venue may give a hostess): an amount and how it
 //   came, and later whether it was given back. Money that came online is the provider's to state:
 //   its amount and method are not typed over (`money_online`), only what became of it. On a closed
 //   booking whose prepayment is still pending (#669), the money recorded ends the pending

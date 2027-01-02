@@ -1,6 +1,6 @@
 // The floor plan, its spots and the venue's own spot kinds (ticket #323; D134, D141). Settings
-// work: `settings.reservations`, so it needs the person's own sign-in and a PIN on a shared device
-// never reaches it (D141, `isSettingsPermission`).
+// work: `booking_settings.plan`, so it needs the person's own sign-in and a PIN on a shared device
+// never reaches it (D141).
 //
 // Nothing here is deleted (CLAUDE.md's never-list): a plan, a spot or a kind taken off the floor
 // gets its `removed_at`, so the plans of the last month still read as they were (D141) and a

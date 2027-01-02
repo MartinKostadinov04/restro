@@ -3,8 +3,8 @@
 // own choice (the Table manager). One command, patch-shaped: it changes exactly one thing and merges it
 // into the saved settings under the venue's row lock (core/apply's `patchPayFirstSettingsIn`), so two
 // saves of different tables both stay and a deleted table never blocks one. A settings change: the
-// person's own sign-in of the last 15 minutes. The venue's choices need `settings.connect_payments`
-// (Paying), an area's or a table's `settings.payment_tables` (the Table manager). One `settings.changed`
+// person's own sign-in of the last 15 minutes. The venue's choices need `account.pay_first`
+// (Paying), an area's or a table's `tables.pay_first` (the Table manager). One `settings.changed`
 // `record` Log entry per change. Undo calls the same command with the previous value.
 
 import { areas, type DbPool, integrations, places, venueTables, withTenant } from '@restro/db'

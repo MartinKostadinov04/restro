@@ -2,7 +2,7 @@
 // `POST /internal/payments/connection` on the same private HTTP server as the reveal and Telegram
 // endpoints, for the web app's server only (same Host rule and bearer token). The web app names the
 // signed-in account and its session; the service path checks the person holds
-// `settings.connect_payments` (and, to start, signed in within the last 15 minutes) before the
+// `account.connect` (and, to start, signed in within the last 15 minutes) before the
 // worker asks the provider anything. Only the provider's hosted onboarding address comes back:
 // the provider's keys and account stay here (rule 3). Nothing here stores or logs a link.
 //

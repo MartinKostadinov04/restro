@@ -45,7 +45,7 @@ export interface WorkspaceTabDef {
 /**
  * The venue page's tabs (D97, #85): Studio, Table manager, Tonight, Reservations, Settings. Structure
  * and Design are the Studio's subtabs (D129); Reservations is its own tab (D141, #326), offered
- * only to a role that holds `reservations.tonight`. The Publishing tab is gone: the Publish button
+ * only to a role that holds `bookings.see`. The Publishing tab is gone: the Publish button
  * is in the header on every tab, and its settings are Settings › Publish and › Versioning.
  */
 export const WORKSPACE_TAB_DEFS = [
@@ -68,14 +68,14 @@ export function isWorkspaceTab(value: unknown): value is WorkspaceTabValue {
 
 /**
  * Which permission-gated tabs the signed-in person's role holds the key for. Reservations is
- * `reservations.tonight` (D141, #326): a role without it is not shown a tab it cannot open, on a
+ * `bookings.see` (D141, #326): a role without it is not shown a tab it cannot open, on a
  * shared device either.
  */
 export interface WorkspaceRights {
   readonly reservations: boolean
   /** False where the role doesn't hold `tonight.see`: a shared device then has no Tonight. */
   readonly tonight?: boolean
-  /** `songs.queue` (D171, #526): the song requests are a shared device's third screen (#717). */
+  /** `songs.see` (D171, #526): the song requests are a shared device's third screen (#717). */
   readonly songs?: boolean
 }
 
@@ -130,7 +130,7 @@ export function screenOfDeviceTab(tab: DeviceTabValue): VenueScreen {
  * The tabs a shared device offers (D122 §7, RR-83, RR-84, RR-85): Tonight, where it opens,
  * Reservations where the device's own account works them (D141, #326) — a tablet on the door is
  * what the night's list is for — and the song requests after them where the venue has the module
- * on and the account holds `songs.queue` (#717), so the DJ's screen has a way back. The Studio,
+ * on and the account holds `songs.see` (#717), so the DJ's screen has a way back. The Studio,
  * Table manager and Settings need the person's own sign-in, so they are not there at all.
  */
 export function sharedDeviceTabsOf(
@@ -156,8 +156,8 @@ export function sharedDeviceTabsOf(
  * own (General, Staff and roles, Publish only for a venue with a till, Versioning), Ordering's
  * (Hours, Ordering, Paying only where the venue's POS can take card payments, #116, and Alerts,
  * whose every alert is the night's), and Reservations' one section (#325, for every venue:
- * reservations are Restro's own, never a POS's; read-only without `settings.reservations`), and
- * Song requests' one section (#529, read-only without `settings.songs`, drawn only where the venue
+ * reservations are Restro's own, never a POS's; read-only without a `booking_settings` permission), and
+ * Song requests' one section (#529, read-only without `songs.settings`, drawn only where the venue
  * has the module on). Hours and Ordering are read-only without `venue.hours` and
  * `venue.order_rules`; Staff and roles, Alerts, Publish and Versioning are left out for somebody
  * without their permissions (`SettingsRights`).
@@ -297,7 +297,7 @@ export interface SettingsRights {
   readonly versions?: boolean
   /**
    * The venue's POS can take card payments (D122 §3, #116): Paying is listed for every role then,
-   * read-only without `settings.connect_payments`. Never at a venue no POS serves.
+   * read-only without an `account` permission. Never at a venue no POS serves.
    */
   readonly paying?: boolean
   /**

@@ -1,5 +1,5 @@
-// The venue's guest records and the erasure (ticket #323; D140, D83). `settings.guests`, a
-// settings-class key on purpose: a PIN on a shared device never reaches a guest's phone number,
+// The venue's guest records and the erasure (ticket #323; D140, D83). Erasing is `guests.erase`, a
+// a key no PIN reaches on purpose: a PIN on a shared device never reaches a guest's phone number,
 // and erasing somebody always has a person's own sign-in behind it (D141).
 //
 // A record is keyed by the phone number normalised to its digits, so one person is one row however

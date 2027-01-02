@@ -562,7 +562,7 @@ export const resetRoleAction = action(
 )
 
 /**
- * Moves one reservation action to one tap or behind a PIN (D141, #324). `settings.reservations`,
+ * Moves one reservation action to one tap or behind a PIN (D141, #324). `booking_settings.pin`,
  * so it needs the person's own sign-in; a venue with no reservation settings yet is refused
  * `settings_missing`, which the screen says in words rather than writing a turn time nobody chose.
  */
