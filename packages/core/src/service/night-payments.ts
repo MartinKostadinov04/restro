@@ -441,7 +441,8 @@ export interface NightPayments {
   /** What to fix, from the payments' states. */
   readonly fix: readonly NightPayFix[]
   /**
-   * The payments nobody knows the end of (D213), from their state alone, with no alert to answer.
+   * The payments nobody knows the end of (D213), from their state alone, with no alert to answer,
+   * and the day's that ended not charged and still mark their table (`locked`).
    * For those who see a card not charged after close (`payments.todo_see`); empty
    * for the rest.
    */

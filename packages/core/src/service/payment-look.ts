@@ -24,7 +24,7 @@ import { isAccountRefusal } from '../account-refusals'
 import { placeOf } from '../apply/place-check'
 import { CAPTURE_STOPPED_STEP, isFinalPaymentState } from './capture-state'
 import type { AccountRow } from './capture-stop-rule'
-import { endedMoneyOf } from './ended-money'
+import { type EndedAnswer, endedAnswersOf } from './ended-money'
 import { accountStopOf, BEFORE_THE_CARD, billClosed } from './guest-stopped'
 import { lateChargesOf } from './late-answer'
 import { type CardsStopped, readPayingNow } from './paying-problem'
@@ -41,7 +41,8 @@ import type { KeptAt } from './stop-cause'
  * - `locked_charged`: the same items, but a card was charged: one of a shared bill's, or any that
  *   the provider said later it charged;
  * - `locked_order`: the card was not charged, and the order it paid for may be at the POS. Its
- *   items were never on the guests' bill, so what `locked` says of them is not true.
+ *   items were never on the guests' bill, so what `locked` says of them is not true;
+ * - `locked_order_charged`: the same order, but the provider said later that the card was charged.
  */
 export type PaymentLookKind =
   | 'open'
@@ -50,12 +51,18 @@ export type PaymentLookKind =
   | 'locked'
   | 'locked_charged'
   | 'locked_order'
+  | 'locked_order_charged'
 
 /** One thing a person has to look at: the same truth at the same provider is said once. */
 export interface PaymentLook {
   readonly look: PaymentLookKind
   /** The kind of the provider the payment was made at, for its name. Never an account. */
   readonly providerKind: string
+  /**
+   * Of an `unknown_answered` table payment only: what the provider answered, for its words. A song
+   * request's is left out, as they may not be true of it.
+   */
+  readonly answer?: EndedAnswer
 }
 
 /** The order the lines are said in, where a table has more than one. */
@@ -66,6 +73,7 @@ const LOOK_ORDER: readonly PaymentLookKind[] = [
   'locked',
   'locked_charged',
   'locked_order',
+  'locked_order_charged',
 ]
 
 /** What the rule reads of a table's or a song request's payment. */
@@ -100,6 +108,28 @@ interface PrepaymentLookFacts {
   readonly answeredLate: boolean
 }
 
+/** A look of a payment that ended with its items still set aside, or its order maybe at the POS. */
+export type LockedLook = Extract<PaymentLookKind, `locked${string}`>
+
+/** The look of a table's payment that ended `not_charged`; null once its items are back. */
+export function lockedLook(
+  payment: Pick<CardPaymentFacts, 'linesBackAt' | 'cardCharged'> & {
+    readonly kind: 'table' | 'order'
+  },
+): LockedLook | null {
+  if (payment.linesBackAt !== null) return null
+  if (payment.kind === 'order') {
+    return payment.cardCharged ? 'locked_order_charged' : 'locked_order'
+  }
+  return payment.cardCharged ? 'locked_charged' : 'locked'
+}
+
+/** Whether a card of the payment was charged, by its own record or by what the provider said later. */
+export const cardChargedSql = sql<boolean>`(exists (select 1 from ${paymentHolds}
+    where ${paymentHolds.tenantId} = ${payments.tenantId}
+      and ${paymentHolds.paymentId} = ${payments.id} and ${paymentHolds.state} = 'captured')
+  or exists (select 1 from ${logEntries} where ${lateChargesOf(payments)}))`
+
 /** Whether a person has to look at the payment, and what is true of it; null where nobody has to. */
 export function paymentLook(
   payment: CardPaymentFacts | PrepaymentLookFacts,
@@ -114,9 +144,7 @@ export function paymentLook(
     return payment.answeredLate ? 'unknown_answered' : 'unknown'
   }
   if (payment.state === 'not_charged') {
-    if (payment.kind === 'song' || payment.linesBackAt !== null) return null
-    if (payment.kind === 'order') return 'locked_order'
-    return payment.cardCharged ? 'locked_charged' : 'locked'
+    return payment.kind === 'song' ? null : lockedLook({ ...payment, kind: payment.kind })
   }
   if (isFinalPaymentState(payment.state)) return null
   const recorded = payment.stopRecorded && !billClosed(payment)
@@ -158,9 +186,7 @@ async function looksWhere(tx: Pick<ReadTx, 'select'>, venueId: string, which: SQ
         where ${step} and ${paymentSteps.step} = 'capture'
           and ${paymentSteps.outcome} in ('done', 'refused')
         order by ${paymentSteps.seq} desc limit 1)`,
-      cardCharged: sql<boolean>`(exists (select 1 from ${paymentHolds}
-          where ${hold} and ${paymentHolds.state} = 'captured')
-        or exists (select 1 from ${logEntries} where ${lateChargesOf(payments)}))`,
+      cardCharged: cardChargedSql,
       openCards: sql<readonly KeptAt[] | null>`(select json_agg(distinct jsonb_build_object(
           'providerKind', ${paymentHolds.providerKind},
           'providerAccountRef', ${paymentHolds.providerAccountRef})) from ${paymentHolds}
@@ -169,24 +195,35 @@ async function looksWhere(tx: Pick<ReadTx, 'select'>, venueId: string, which: SQ
     .from(payments)
     .leftJoin(paymentAccounts, eq(paymentAccounts.venueId, payments.venueId))
     .where(and(eq(payments.venueId, venueId), which))
-  const money = await endedMoneyOf(
+  const answers = await endedAnswersOf(
     tx,
     venueId,
-    rows
-      .filter((row) => row.state === 'outcome_unknown')
-      .map((row) => ({ id: row.id, state: row.state, shared: row.sharedMinor !== null })),
+    rows.filter((row) => row.state === 'outcome_unknown'),
   )
   return rows.flatMap((row) => {
     const account: AccountRow | null = row.account
     const kept: readonly KeptAt[] = [row, ...(row.openCards ?? [])]
+    const kind = row.songRequestId !== null ? 'song' : row.kind === 'pay_first' ? 'order' : 'table'
+    const answer = answers.get(row.id)
     const look = paymentLook({
       ...row,
-      kind: row.songRequestId !== null ? 'song' : row.kind === 'pay_first' ? 'order' : 'table',
+      kind,
       accountStopped: kept.some((at) => accountStopOf(account, at) !== 'works'),
       accessRefused: row.refusedWith !== null && isAccountRefusal(row.refusedWith),
-      answeredLate: (money.get(row.id) ?? 'unknown') !== 'unknown',
+      answeredLate: answer !== undefined,
     })
-    return look === null ? [] : [{ row, look: { look, providerKind: row.providerKind } }]
+    if (look === null) return []
+    const said = look === 'unknown_answered' && kind !== 'song' ? answer : undefined
+    return [
+      {
+        row,
+        look: {
+          look,
+          providerKind: row.providerKind,
+          ...(said === undefined ? {} : { answer: said }),
+        },
+      },
+    ]
   })
 }
 
@@ -199,7 +236,10 @@ function byThing(
     if (id === null) continue
     const looks = things.get(id) ?? []
     const said = looks.some(
-      (other) => other.look === look.look && other.providerKind === look.providerKind,
+      (other) =>
+        other.look === look.look &&
+        other.providerKind === look.providerKind &&
+        other.answer === look.answer,
     )
     if (!said) things.set(id, [...looks, look])
   }

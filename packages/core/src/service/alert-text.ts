@@ -21,7 +21,7 @@ import { type PauseCause, pauseCauseOf } from '../pause-causes'
 import { wallClock } from '../service-day'
 import type { Receiver, Step } from './alert-delivery'
 import { RECOVERY_PHASES, type RecoveryPhase, somethingToCollect } from './alert-rules'
-import { type ChargedCard, checkFailedCase } from './check-failed'
+import { type ChargedCard, checkFailedCase, type LateCase } from './check-failed'
 import { type GroupReason, groupReasonOf } from './pause-group'
 
 /** The two pilot languages. */
@@ -62,7 +62,7 @@ export interface AlertWords {
   /** `payment_check_failed` only: a card of its payment was charged (`paymentsWithChargedCard`). */
   readonly cardCharged?: ChargedCard | undefined
   /** `payment_check_failed` only: the provider said so later (`chargedAfterNotCharged`, #1529). */
-  readonly chargedLate?: boolean
+  readonly chargedLate?: LateCase | undefined
 }
 
 /** What the group's message ends with when the day's close cleared the alert (#162). */
@@ -153,6 +153,9 @@ interface Strings {
   readonly paymentCheckFailedChargedPosBody: (source: string) => string
   /** The provider said only after the payment ended that its card was charged (#1529). */
   readonly paymentCheckFailedLateBody: (provider: string) => string
+  /** The same of a shared payment (#1290), with a title of its own. */
+  readonly paymentChargedLateShared: (table: string) => string
+  readonly paymentChargedLateSharedBody: (provider: string | null, source: string) => string
   readonly paymentStranded: (table: string) => string
   readonly paymentStrandedBody: (source: string) => string
   /** The same, where nobody knows if the card was charged (D213). */
@@ -321,6 +324,15 @@ interface Strings {
    * booking's night, where to answer, and that the booking shows by when.
    */
   readonly prepaymentDisputed: (date: string, provider: string) => string
+  /**
+   * A booking's prepayment the provider reported charged after it had ended (#1290): the booking's
+   * night; then what to do with the money, which is refunded only where it was paid twice or the
+   * booking is deleted.
+   */
+  readonly prepaymentChargedLate: (venue: string, date: string) => string
+  readonly prepaymentChargedLateBody: (provider: string) => string
+  readonly prepaymentChargedLateTwiceBody: (provider: string) => string
+  readonly prepaymentChargedLateDeletedBody: (provider: string) => string
   /** The same about a song request's payment (#796): no table, no evidence page; answer there. */
   readonly songPaymentDisputed: (date: string, provider: string) => string
   /** `{provider}` where the provider's name is not known. */
@@ -440,6 +452,9 @@ const EN: Strings = {
     `At least one card was already charged. Restro will try to refund each charged card in full. Take the payment in ${source}.`,
   paymentCheckFailedLateBody: (provider) =>
     `${provider} said later that the card was charged. Restro won’t refund it. Someone who may follow up payments needs to refund the whole card payment through ${provider}.`,
+  paymentChargedLateShared: (table) => `${table}: a card was charged after a stopped payment`,
+  paymentChargedLateSharedBody: (provider, source) =>
+    `${provider ?? 'The payment provider'} said later that at least one card in this shared payment was charged. Restro won’t refund it. Someone who may follow up payments needs to check at ${provider ?? 'the payment provider'} which cards, and refund each of them in full there. The bill is paid in ${source}, if it hasn’t been already.`,
   paymentStranded: (table) => `${table}: check where a card payment’s items are`,
   paymentStrandedBody: (source) =>
     `If they aren’t on the guests’ table in ${source}, move them back.`,
@@ -636,6 +651,14 @@ const EN: Strings = {
     `${table}: card dispute on a payment of ${date}. The evidence is in Restro.`,
   prepaymentDisputed: (date, provider) =>
     `Card dispute on a booking’s prepayment for ${date}. Answer it in ${provider}; the booking in Restro shows by when.`,
+  prepaymentChargedLate: (venue, date) =>
+    `${venue}: a booking’s prepayment was charged after all (${date})`,
+  prepaymentChargedLateBody: (provider) =>
+    `${capitalised(provider)} said later that the card was charged. Don’t take the prepayment again. Check the amount in the payment account used then, and record it on the booking with “Record money…”.`,
+  prepaymentChargedLateTwiceBody: (provider) =>
+    `${capitalised(provider)} said later that the first card was charged too, so the prepayment was paid twice. Someone who may follow up payments needs to refund the first card in full, in the payment account used then. Leave the second payment as it is.`,
+  prepaymentChargedLateDeletedBody: (provider) =>
+    `${capitalised(provider)} said later that the card was charged, but the booking is deleted. Someone who may follow up payments needs to refund the card in full, in the payment account used then.`,
   songPaymentDisputed: (date, provider) =>
     `Card dispute on a song request’s payment of ${date}. Answer it in ${provider}.`,
   providerNone: 'the payment provider',
@@ -748,6 +771,9 @@ const BG: Strings = {
     `Поне една карта вече е таксувана. За всяка таксувана карта Restro ще опита да върне цялата сума. Приемете плащането в ${source}.`,
   paymentCheckFailedLateBody: (provider) =>
     `По-късно дойде отговор от ${provider}, че картата е таксувана. Restro няма да върне сумата. Човек, който може да проследява плащанията, трябва да върне цялото плащане с карта през ${provider}.`,
+  paymentChargedLateShared: (table) => `${table}: карта е таксувана след спряно плащане`,
+  paymentChargedLateSharedBody: (provider, source) =>
+    `По-късно дойде отговор от ${provider ?? 'доставчика на плащания'}, че поне една карта от това общо плащане е таксувана. Restro няма да върне сумата. Човек, който може да проследява плащанията, трябва да провери ${provider === null ? 'при доставчика на плащания' : `в ${provider}`} кои карти са таксувани и да върне там цялата сума по всяка от тях. Сметката се плаща в ${source}, ако още не е платена.`,
   paymentStranded: (table) => `${table}: проверете къде са артикулите от плащане с карта`,
   paymentStrandedBody: (source) => `Ако не са на масата на гостите в ${source}, върнете ги там.`,
   paymentStrandedUnknownBody: (source) =>
@@ -945,6 +971,14 @@ const BG: Strings = {
     `${table}: спор по картово плащане от ${date}. Доказателствата са в Restro.`,
   prepaymentDisputed: (date, provider) =>
     `Спор по картово плащане на предплащане по резервация за ${date}. Отговорете в ${provider}; резервацията в Restro показва до кога.`,
+  prepaymentChargedLate: (venue, date) =>
+    `${venue}: предплащане по резервация все пак е таксувано (${date})`,
+  prepaymentChargedLateBody: (provider) =>
+    `По-късно дойде отговор от ${provider}, че картата е таксувана. Не вземайте предплащането отново. Проверете сумата в платежната сметка, използвана тогава, и я запишете в резервацията със „Запиши сума…“.`,
+  prepaymentChargedLateTwiceBody: (provider) =>
+    `По-късно дойде отговор от ${provider}, че и първата карта е таксувана, така че предплащането е платено два пъти. Човек, който може да проследява плащанията, трябва да върне цялата сума по първата карта през платежната сметка, използвана тогава. Второто плащане остава, както е.`,
+  prepaymentChargedLateDeletedBody: (provider) =>
+    `По-късно дойде отговор от ${provider}, че картата е таксувана, но резервацията е изтрита. Човек, който може да проследява плащанията, трябва да върне цялата сума по картата през платежната сметка, използвана тогава.`,
   songPaymentDisputed: (date, provider) =>
     `Спор по картово плащане за музикална заявка от ${date}. Отговорете в ${provider}.`,
   providerNone: 'доставчика на плащания',
@@ -1141,6 +1175,11 @@ function aboutSong(alert: AlertWords, context: MessageContext): boolean {
  * True where the alert is about a booking's prepayment, which has no table (#584, #657): its
  * details name the reservation, or the Log, which keeps no details, says so (`booking`).
  */
+/** A text that begins with a provider's name, which may be words of ours (`providerNone`). */
+function capitalised(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
 function aboutBooking(alert: AlertWords, context: MessageContext): boolean {
   if (context.tableLabel !== null) return false
   return typeof alert.details.reservationId === 'string' || alert.details.booking === true
@@ -1263,8 +1302,26 @@ export function alertMessage(
         body: words.paymentLinesNotBackBody(source),
       }
     case 'payment_check_failed': {
-      const why = checkFailedCase(alert.details, alert.cardCharged, alert.chargedLate === true)
+      // None of these words says that the guests can pay again, so whether they can is not asked.
+      const why = checkFailedCase(alert.details, alert.cardCharged, alert.chargedLate, true)
       if (why === 'access_refused') return refusedAccess(words, venueName, table, provider, source)
+      if (why === 'late_shared') {
+        return {
+          title: words.paymentChargedLateShared(table),
+          body: words.paymentChargedLateSharedBody(context.provider ?? null, source),
+        }
+      }
+      if (why === 'booking' || why === 'booking_twice' || why === 'booking_deleted') {
+        const day = words.day(asText(alert.details.paymentDate) ?? '')
+        return {
+          title: words.prepaymentChargedLate(venueName, day),
+          body: {
+            booking: words.prepaymentChargedLateBody,
+            booking_twice: words.prepaymentChargedLateTwiceBody,
+            booking_deleted: words.prepaymentChargedLateDeletedBody,
+          }[why](provider),
+        }
+      }
       const body = {
         charged: words.paymentCheckFailedChargedBody,
         charged_pos: words.paymentCheckFailedChargedPosBody(source),

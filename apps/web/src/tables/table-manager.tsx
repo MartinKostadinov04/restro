@@ -34,7 +34,7 @@ import { PaymentLooks } from '@/service/payment-look'
 
 import { AreaSection } from './area-section'
 import { ConfirmDialog } from './confirm-dialog'
-import { FoldedList } from './folded-list'
+import { FoldedList, FoldedLook } from './folded-list'
 import { compareTableNames, posNameOf } from './natural-sort'
 import { TableCard } from './table-card'
 import { TagControl } from './tag-control'
@@ -289,6 +289,7 @@ function BarSection({
               ) : null}
               <FoldedList
                 count={entries.length}
+                needsLook={entries.some(marked)}
                 open={openAreas.has(hall.id)}
                 onOpenChange={(open) =>
                   setOpenAreas((current) => {
@@ -328,6 +329,7 @@ function BarSection({
             <GroupTrigger
               label={t('manager.groupNotAssigned', { count: unassigned.length })}
               showNew={!unassignedOpen && unassigned.some((entry) => entry.row.isNew)}
+              showLook={!unassignedOpen && unassigned.some(marked)}
             />
             {canTag ? (
               <div className="flex items-center gap-2">
@@ -420,6 +422,7 @@ function BarSection({
           <GroupTrigger
             label={t('manager.groupPayment', { count: payments.length })}
             showNew={!paymentsOpen && payments.some((entry) => entry.row.isNew)}
+            showLook={!paymentsOpen && payments.some(marked)}
           />
           <CollapsibleContent>
             <ul className="divide-y rounded-lg border" data-testid="payment-list">
@@ -442,7 +445,18 @@ function BarSection({
   )
 }
 
-function GroupTrigger({ label, showNew }: { label: string; showNew: boolean }) {
+/** Whether a card payment of the table needs a look. */
+const marked = ({ row }: { readonly row: TableRowView }) => (row.looks?.length ?? 0) > 0
+
+function GroupTrigger({
+  label,
+  showNew,
+  showLook,
+}: {
+  label: string
+  showNew: boolean
+  showLook: boolean
+}) {
   const t = useTranslations('tables')
   return (
     <CollapsibleTrigger asChild>
@@ -461,6 +475,7 @@ function GroupTrigger({ label, showNew }: { label: string; showNew: boolean }) {
             {t('manager.new')}
           </Badge>
         ) : null}
+        {showLook ? <FoldedLook /> : null}
       </button>
     </CollapsibleTrigger>
   )

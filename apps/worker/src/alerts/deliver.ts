@@ -435,7 +435,7 @@ interface Words {
   /** The payments stopped before their close that had a card charged, each with its account now (#1516, #1529). */
   readonly withChargedCard: ReadonlyMap<string, ChargedCard>
   /** Those whose provider said later that the card was charged, with its kind (#1529). */
-  readonly chargedLate: ReadonlyMap<string, string>
+  readonly chargedLate: Awaited<ReturnType<typeof chargedAfterNotCharged>>
 }
 
 /** The table labels, the POS's name and the charged cards the texts of this venue's alerts need. */
@@ -535,8 +535,8 @@ function messageOf(input: StepInput, alert: LoadedAlert): AlertMessage {
         ? alert.subjectId
         : null
   // The alert of a stopped payment keeps no provider where its first words named none.
-  const lateProvider = words.chargedLate.get(alert.subjectId)
-  const providerKind = lateProvider ?? alert.details.providerKind
+  const late = words.chargedLate.get(alert.subjectId)
+  const providerKind = late?.providerKind ?? alert.details.providerKind
   const context: MessageContext = {
     locale: staffLocale(venue),
     venueName: venue.name,
@@ -551,7 +551,7 @@ function messageOf(input: StepInput, alert: LoadedAlert): AlertMessage {
       kind: alert.planned.kind,
       details: alert.details,
       cardCharged: words.withChargedCard.get(alert.subjectId),
-      chargedLate: lateProvider !== undefined,
+      chargedLate: late?.late,
     },
     context,
     input.step.step,

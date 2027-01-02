@@ -16,6 +16,7 @@ import {
 } from '@restro/core'
 import {
   type CheckFailedCase,
+  type EndedAnswer,
   type PayingProblem,
   type PaymentSong,
   PREPAYMENT_WARN_BEFORE_MS,
@@ -290,6 +291,8 @@ export interface MoneyRow {
    * (#1290). Its own words, which never say "not charged".
    */
   readonly outcomeUnknown?: true
+  /** What the provider answered of it since, where its bill closed first (#1290): it picks the words. */
+  readonly lateAnswer?: EndedAnswer
   /** Why a payment was stopped before its close, which picks the row's words (#1516). */
   readonly checkFailed?: CheckFailedCase
   /** An empty bill staff close (#1465): the one a stopped payment left on its payment table. */
@@ -593,8 +596,8 @@ function moneyRowOf(
   const amount = details.amountMinor
   // Only its own words name a provider; an alert from before the kind was kept names none.
   const provider =
-    alert.checkFailed === 'late'
-      ? providerDisplayName(alert.lateProviderKind ?? null)
+    alert.lateProviderKind !== undefined
+      ? providerDisplayName(alert.lateProviderKind)
       : (variant === 'capture_failed' && details.outcome === 'unknown') ||
           alert.checkFailed === 'access_refused'
         ? providerDisplayName(text(details.providerKind) || null)
@@ -625,6 +628,7 @@ function moneyRowOf(
       ? { outcomeUnknown: true }
       : {}),
     ...(alert.checkFailed === undefined ? {} : { checkFailed: alert.checkFailed }),
+    ...(alert.lateAnswer === undefined ? {} : { lateAnswer: alert.lateAnswer }),
     ...(variant === 'empty_bill' && details.stopped === true ? { stoppedPayment: true } : {}),
     ...(provider === null ? {} : { provider }),
     ...(variant === 'capture_failed' && details.billClosed === false ? { billOpen: true } : {}),

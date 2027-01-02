@@ -12,15 +12,18 @@ import {
   payments,
   type ReadTx,
 } from '@restro/db'
-import { and, type Column, eq, exists, gt, inArray, isNull, type SQL, sql } from 'drizzle-orm'
+import { and, type Column, eq, exists, gt, inArray, isNull, ne, type SQL, sql } from 'drizzle-orm'
 import { closeAlertRows, openAlertsOf } from './alert-rows'
 import { PAYMENT_CHECK_FAILED_KIND } from './alert-rules'
 import { billClosedUntaken, captureAnswers, isFinalPaymentState } from './capture-state'
+import type { LateCase } from './check-failed'
 import type { ServiceTx } from './definition'
 import { insertPaymentAlert } from './payment-alert'
 
 export const LATE_ANSWER_KIND = 'payment.late_answer'
-/** *Backend*: on that entry, the card of a group payment that was charged. */
+/** *Backend*: the provider has given a late charge back in full, which the payment's row can't keep. */
+export const LATE_CHARGE_RETURNED_KIND = 'payment.late_charge_returned'
+/** *Backend*: on those entries, the card of a group payment that was charged. */
 export const LATE_HOLD_DETAIL = 'holdId'
 
 /** A payment by its ids, or `payments` itself in a query that reads it. */
@@ -40,30 +43,44 @@ export function lateChargesOf(payment: PaymentRef): SQL | undefined {
 }
 
 /**
- * Of these payments, the one-card ones that ended not charged and whose provider said later that the
- * card was charged, each with its provider's kind (#1529): what the `payment_check_failed` alert then
- * says, who may clear it and when it is raised once more all ask here. Never a group payment: its late
- * charge is of one of its cards, and the alert has no words for that.
+ * Of these payments, those that ended not charged and whose provider said later that a card was
+ * charged (#1529): what the `payment_check_failed` alert then says, who may clear it and when it is
+ * raised once more all ask here. Never a booking's prepayment, whose words are its own.
  */
 export async function chargedAfterNotCharged(
   tx: Pick<ReadTx, 'select'>,
   venueId: string,
   ids: readonly string[],
-): Promise<ReadonlyMap<string, string>> {
+): Promise<ReadonlyMap<string, LateCharge>> {
   if (ids.length === 0) return new Map()
   const rows = await tx
-    .select({ id: payments.id, providerKind: payments.providerKind })
+    .select({
+      id: payments.id,
+      providerKind: payments.providerKind,
+      sharedMinor: payments.sharedMinor,
+    })
     .from(payments)
     .where(
       and(
         eq(payments.venueId, venueId),
         inArray(payments.id, [...ids]),
         eq(payments.state, 'not_charged'),
-        isNull(payments.sharedMinor),
+        ne(payments.kind, 'prepayment'),
         exists(tx.select({ seq: logEntries.seq }).from(logEntries).where(lateChargesOf(payments))),
       ),
     )
-  return new Map(rows.map((row) => [row.id, row.providerKind]))
+  return new Map(
+    rows.map(({ id, providerKind, sharedMinor }) => [
+      id,
+      { providerKind, late: sharedMinor === null ? 'late' : 'late_shared' },
+    ]),
+  )
+}
+
+/** A charge the provider told of after the payment had ended: whose it is, and how staff read it. */
+export interface LateCharge {
+  readonly providerKind: string
+  readonly late: LateCase
 }
 
 export interface LateAnswer {
@@ -144,16 +161,19 @@ export async function logLateStep(stx: ServiceTx, id: string, step: StepOutcome)
  * is answered and none was charged. One card's payment whose bill was closed first
  * (`billClosedUntaken`) still waits for its money: that charge is no late answer, and
  * `payment.captured` records it. A charge staff were told would not come is told them too
- * (`tellLateCharge`). `givenBack`: the provider has refunded the whole charge (`refundsCoverCharge`),
- * so nobody is told, and an alert that says so is closed (`endLateCharge`).
+ * (`tellLateCharge`). `givenBackMinor`: the provider has refunded the whole charge
+ * (`refundsCoverCharge`), this much, so nobody is told, and an alert that says so is closed
+ * (`endLateCharge`); null where a reading of the refunds says that it has not, and nothing where
+ * the answer says nothing of refunds.
  */
 export async function logLateAnswer(
   stx: ServiceTx,
   id: string,
   holdId: string | null,
   answer: 'charged' | 'not_charged',
-  givenBack = false,
+  givenBackMinor?: number | null,
 ): Promise<void> {
+  const givenBack = typeof givenBackMinor === 'number'
   // An alert is locked before its payment, as Done does it (`alertDone`).
   if (givenBack) await lockStoppedAlerts(stx, id)
   // Locked, so two readings at once write one entry.
@@ -182,8 +202,73 @@ export async function logLateAnswer(
   )
   if (!already) await writeLateAnswer(stx, payment, holdId, answer)
   if (answer !== 'charged') return
+  if (givenBackMinor !== undefined) await writeGivenBack(stx, payment, holdId, givenBackMinor)
   if (givenBack) await endLateCharge(stx, payment)
   else if (!already) await tellLateCharge(stx, payment)
+}
+
+/**
+ * Which cards' late charges still stand, from a payment's entries oldest first: each card charged
+ * late, but those the provider gave back in full. Where such a refund fails later, the charge stands
+ * again.
+ */
+export function standingCharges(
+  entries: readonly {
+    readonly kind: string
+    readonly toState: string | null
+    readonly holdId: string | null
+  }[],
+): ReadonlySet<string | null> {
+  const standing = new Set<string | null>()
+  for (const { kind, toState, holdId } of entries) {
+    if (kind === LATE_CHARGE_RETURNED_KIND && toState === 'returned') standing.delete(holdId)
+    else if (toState === 'charged') standing.add(holdId)
+  }
+  return standing
+}
+
+/** The late charges of one payment that still stand (`standingCharges`). */
+async function standingOf(stx: ServiceTx, id: string): Promise<ReadonlySet<string | null>> {
+  return standingCharges(
+    await stx.tx
+      .select({
+        kind: logEntries.kind,
+        toState: logEntries.toState,
+        holdId: sql<string | null>`${logEntries.details} ->> ${LATE_HOLD_DETAIL}`,
+      })
+      .from(logEntries)
+      .where(
+        and(
+          eq(logEntries.venueId, stx.venueId),
+          eq(logEntries.paymentId, id),
+          inArray(logEntries.kind, [LATE_ANSWER_KIND, LATE_CHARGE_RETURNED_KIND]),
+        ),
+      )
+      .orderBy(logEntries.seq),
+  )
+}
+
+/** Keeps in the Log that a late charge was given back in full, or that it no longer is. */
+async function writeGivenBack(
+  stx: ServiceTx,
+  payment: typeof payments.$inferSelect,
+  holdId: string | null,
+  givenBackMinor: number | null,
+): Promise<void> {
+  const stands = (await standingOf(stx, payment.id)).has(holdId)
+  if (stands === (givenBackMinor === null)) return
+  await stx.log({
+    kind: LATE_CHARGE_RETURNED_KIND,
+    paymentId: payment.id,
+    ...(payment.reservationId === null ? {} : { reservationId: payment.reservationId }),
+    toState: stands ? 'returned' : 'charged',
+    details: {
+      ...(holdId === null ? {} : { [LATE_HOLD_DETAIL]: holdId }),
+      ...(givenBackMinor === null
+        ? {}
+        : { refundedMinor: givenBackMinor, currency: payment.currency }),
+    },
+  })
 }
 
 /** The Log's entry of a late answer. */
@@ -227,11 +312,13 @@ async function lockStoppedAlerts(stx: ServiceTx, paymentId: string): Promise<voi
 
 /**
  * The provider gave the whole late charge back, so nobody has to follow it up: Restro closes the open
- * alert that says so (#1529). No permission is asked, as no person does it. A refund that fails
- * afterwards raises nothing: the charge is in the Log already.
+ * alert that says so (#1529), once every card of a shared payment charged late is given back. No
+ * permission is asked, as no person does it. A refund that fails afterwards raises nothing: the charge
+ * is in the Log already.
  */
 async function endLateCharge(stx: ServiceTx, payment: typeof payments.$inferSelect): Promise<void> {
   if (!(await chargedAfterNotCharged(stx.tx, stx.venueId, [payment.id])).has(payment.id)) return
+  if ((await standingOf(stx, payment.id)).size > 0) return
   await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_CHECK_FAILED_KIND))
 }
 

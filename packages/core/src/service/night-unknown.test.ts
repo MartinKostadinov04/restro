@@ -47,7 +47,12 @@ describe.skipIf(!hasDatabase)(
     /** A payment at the first table, or of a song request, on `day`. */
     async function addPayment(
       day: string,
-      fields: { state?: string; group?: boolean; songRequestId?: string } = {},
+      fields: {
+        state?: string
+        group?: boolean
+        songRequestId?: string
+        itemsBack?: boolean
+      } = {},
     ): Promise<string> {
       const id = newId('py')
       const song = fields.songRequestId !== undefined
@@ -57,9 +62,9 @@ describe.skipIf(!hasDatabase)(
         `insert into restro.payments
          (id, tenant_id, venue_id, table_id, sitting_id, song_request_id, service_date, kind, state,
           reason, handle_hash, amount_minor, tip_minor, shared_minor, currency, provider_kind,
-          settled_at, source, actor, job_id)
+          settled_at, source, actor, job_id, lines_back_at)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'access_removed', $10, 3800, 0, $11, 'EUR',
-               'sim-pay', now(), $12, $13, $14)`,
+               'sim-pay', now(), $12, $13, $14, case when $15 then now() end)`,
         [
           id,
           world.tenantId,
@@ -73,6 +78,7 @@ describe.skipIf(!hasDatabase)(
           hash(),
           fields.group ? 3800 : null,
           ...seed,
+          fields.itemsBack === true,
         ],
       )
       return id
@@ -240,11 +246,22 @@ describe.skipIf(!hasDatabase)(
       })
     })
 
-    it('leaves out every payment whose end is known', async () => {
+    it('leaves out every payment whose end is known, once its items are back', async () => {
       const before = (await read(managerUser)).unknown.length
-      await addPayment(today, { state: 'not_charged' })
+      await addPayment(today, { state: 'not_charged', itemsBack: true })
       await addPayment(today, { state: 'released' })
+      // An earlier night's own page has it.
+      await addPayment(yesterday, { state: 'not_charged' })
       expect((await read(managerUser)).unknown).toHaveLength(before)
+    })
+
+    it('has a payment not charged whose items are still set aside, and says so', async () => {
+      const id = await addPayment(today, { state: 'not_charged' })
+      const lines = (await read(managerUser)).unknown.filter((entry) => entry.paymentId === id)
+      expect(lines).toMatchObject([{ locked: 'locked', cards: null, earlier: null }])
+      const earlier = await addPayment(yesterday, { state: 'not_charged' })
+      const its = (await read(managerUser, yesterday)).unknown
+      expect(its.find((entry) => entry.paymentId === earlier)).toMatchObject({ locked: 'locked' })
     })
   },
 )

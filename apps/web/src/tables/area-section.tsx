@@ -382,7 +382,10 @@ export function AreaSection({
           ) : null}
         </Empty>
       ) : (
-        <FoldedList count={hall.tables.length}>
+        <FoldedList
+          count={hall.tables.length}
+          needsLook={hall.tables.some((row) => (row.looks?.length ?? 0) > 0)}
+        >
           <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {hall.tables.map((row, position) => (
               <TableCard

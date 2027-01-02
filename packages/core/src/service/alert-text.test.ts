@@ -657,8 +657,8 @@ describe('a payment whose provider said only after its end that the card was cha
   const late = {
     kind: 'payment_check_failed',
     details: { reason: 'access_removed' },
-    chargedLate: true,
-  }
+    chargedLate: 'late',
+  } as const
 
   it.each([
     [
@@ -674,6 +674,33 @@ describe('a payment whose provider said only after its end that the card was cha
   ] as const)('says who said it, and who gives the money back (%s)', (locale, title, body) => {
     expect(alertMessage(late, withProvider(locale), 'new')).toEqual({ title, body })
   })
+
+  it.each([
+    [
+      'en',
+      'Table 7: a card was charged after a stopped payment',
+      'Stripe said later that at least one card in this shared payment was charged.',
+      'The payment provider said later that at least one card in this shared payment was charged.',
+    ],
+    [
+      'bg',
+      'Маса 7: карта е таксувана след спряно плащане',
+      'По-късно дойде отговор от Stripe, че поне една карта от това общо плащане е таксувана.',
+      'По-късно дойде отговор от доставчика на плащания, че поне една карта от това общо плащане е таксувана.',
+    ],
+  ] as const)(
+    'says so of a shared payment, with or without a name (%s)',
+    (locale, title, named, nameless) => {
+      const shared = { ...late, chargedLate: 'late_shared' } as const
+      const told = alertMessage(shared, withProvider(locale), 'new')
+      expect(told.title).toBe(title)
+      expect(told.body.startsWith(named)).toBe(true)
+      const none = alertMessage(shared, { ...withProvider(locale), provider: null }, 'new')
+      expect(none.body.startsWith(nameless)).toBe(true)
+      // Never that the rest alone could be taken: it asks for each charged card in full.
+      expect(none.body).not.toMatch(/Stripe|null|only the rest/)
+    },
+  )
 })
 
 describe('a card payment that failed where "a closed bill" or "not charged" is not true (#1290)', () => {

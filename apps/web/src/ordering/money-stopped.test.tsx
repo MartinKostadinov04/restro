@@ -130,6 +130,133 @@ describe('the row of a card payment stopped before its close', () => {
   })
 })
 
+const textOf = (money: Record<string, unknown>, locale: 'en' | 'bg' = 'en') => {
+  const drawn = renderWithIntl(
+    <RunProvider>
+      <ul>
+        <ActionRowItem row={row(money)} view={view} primary={false} ago="5 min ago" />
+      </ul>
+    </RunProvider>,
+    { locale },
+  )
+  const text = screen.getByRole('listitem').textContent
+  drawn.unmount()
+  return text
+}
+
+describe('a charge told after the payment ended (#1290)', () => {
+  it('of a shared payment asks for a refund of each charged card, never of a rest', () => {
+    const shared = { checkFailed: 'late_shared', provider: 'Stripe' }
+    expect(textOf(shared)).toContain('Card charged after a stopped payment')
+    expect(textOf(shared)).toContain(
+      "Table 12: Stripe said later that at least one card in this shared payment was charged. Restro won't refund it. Someone who may follow up payments needs to check at Stripe which cards, and refund each of them in full there. The bill is paid in the POS, if it hasn't been already.",
+    )
+    expect(textOf(shared, 'bg')).toContain(
+      'трябва да провери в Stripe кои карти са таксувани и да върне там цялата сума по всяка от тях.',
+    )
+  })
+
+  it('never names another provider for one with no name', () => {
+    const shared = { checkFailed: 'late_shared' }
+    expect(textOf(shared)).toContain('needs to check at the payment provider which cards')
+    expect(textOf(shared, 'bg')).toContain('трябва да провери при доставчика на плащания кои карти')
+    for (const checkFailed of ['late', 'late_shared', 'booking', 'booking_twice']) {
+      expect(textOf({ checkFailed })).not.toContain('Another provider')
+    }
+  })
+
+  const booking = {
+    reservationId: 'rs_0123456789ABCDEFGHIJKL',
+    name: 'Ivanova',
+    serviceDate: '2027-01-09',
+  }
+  it.each([
+    [
+      'booking',
+      "the card was charged. Don't take the prepayment again. Check the amount in the payment account used then, and record it on the booking with “Record money…”.",
+      'картата е таксувана. Не вземайте предплащането отново. Проверете сумата в платежната сметка, използвана тогава, и я запишете в резервацията със „Запиши сума…“.',
+    ],
+    [
+      'booking_twice',
+      'the first card was charged too, so the prepayment was paid twice. Someone who may follow up payments needs to refund the first card in full, in the payment account used then. Leave the second payment as it is.',
+      'и първата карта е таксувана, така че предплащането е платено два пъти. Човек, който може да проследява плащанията, трябва да върне цялата сума по първата карта през платежната сметка, използвана тогава. Второто плащане остава, както е.',
+    ],
+  ] as const)("of a booking's prepayment: %s", (checkFailed, en, bg) => {
+    const of = { checkFailed, booking }
+    const said = textOf({ ...of, provider: 'Stripe' })
+    expect(said).toContain("A booking's prepayment was charged after all")
+    expect(said).toMatch(/Ivanova, night of [^:]*9 January[^:]*: Stripe said later that /)
+    expect(said).toContain(en)
+    expect(said).not.toMatch(/21[.,]50/)
+    expect(textOf(of)).toContain(': the payment provider said later that ')
+    expect(textOf({ ...of, provider: 'Stripe' }, 'bg')).toContain(
+      `: по-късно дойде отговор от Stripe, че ${bg}`,
+    )
+    expect(textOf(of, 'bg')).toContain(': по-късно дойде отговор от доставчика на плащания, че ')
+  })
+})
+
+describe('a bill closed before its card was known, once the provider answered (#1290)', () => {
+  const GONE = 'If the guest has left'
+  const closed = (lateAnswer: string, provider: string | undefined = 'Stripe') => ({
+    variant: 'capture_failed',
+    outcomeUnknown: true,
+    lateAnswer,
+    provider,
+  })
+  it.each([
+    [
+      'charged',
+      'Bill closed, and the card was charged',
+      "the card was charged. Don't take the money again.",
+      false,
+    ],
+    [
+      'not_charged',
+      'Card not charged after the bill closed',
+      'the card was not charged. If nobody has taken the money another way, the guest still has to pay.',
+      true,
+    ],
+    [
+      'all',
+      'Bill closed, and all the cards were charged',
+      "all the cards were charged. Don't take the money again.",
+      false,
+    ],
+    [
+      'some',
+      'Bill closed, but not every card was charged',
+      'only some of the cards were charged. Check at Stripe which ones.',
+      true,
+    ],
+    [
+      'none',
+      'No card charged after the bill closed',
+      'none of the cards were charged. If nobody has taken the money another way, the guest still has to pay.',
+      true,
+    ],
+  ] as const)('%s', (answer, title, text, gone) => {
+    const said = textOf(closed(answer))
+    expect(said).toContain(title)
+    expect(said).toContain(`Table 12: Stripe said later that ${text}`)
+    expect(said?.includes(GONE)).toBe(gone)
+    expect(said).not.toContain("isn't known")
+    expect(said).not.toMatch(/21[.,]50/)
+  })
+
+  it('has its own words where the provider has no name', () => {
+    expect(textOf({ ...closed('some'), provider: undefined })).toContain(
+      'Check at the payment provider which ones.',
+    )
+    expect(textOf({ ...closed('some'), provider: undefined }, 'bg')).toContain(
+      'Проверете при доставчика на плащания кои са.',
+    )
+    expect(textOf({ ...closed('charged'), provider: undefined }, 'bg')).toContain(
+      'Маса 12: по-късно дойде отговор от доставчика на плащания, че картата е таксувана.',
+    )
+  })
+})
+
 describe('who says on the screen that it is seen (#1529)', () => {
   const staff = shippedRole('staff').permissions
   const draw = (checkFailed: string, over: Partial<ActionRowView>) =>
@@ -150,6 +277,10 @@ describe('who says on the screen that it is seen (#1529)', () => {
   it.each([
     ['late', staff, false],
     ['late', [...staff, 'payments.answer'], true],
+    ['late_shared', staff, false],
+    ['booking', staff, false],
+    ['booking_twice', staff, false],
+    ['booking', [...staff, 'payments.answer'], true],
     ['access_removed', staff, true],
     ['not_charged', staff, true],
     ['charged_pos', staff, true],

@@ -95,6 +95,8 @@ export const LOG_KIND_GROUP = {
   'payment.hold': null,
   // What a reading said of the items a stopped payment left on its payment table (#1290): no words.
   'payment.lines_checked': null,
+  // That a late charge was given back in full (#1290): kept for the booking it is of, no words.
+  'payment.late_charge_returned': null,
   // Why Restro could not end a payment, and that its team was told (#1290): the payment's own story.
   'payment.not_ended': 'money',
   'payment.team_told': 'money',

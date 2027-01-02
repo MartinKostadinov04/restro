@@ -7,6 +7,7 @@
 // no button without it, only the line `m_who` for a payment question (never a disabled button). The PIN sheet names the
 // consequence and is the confirmation: no Undo for an answer that moves money.
 import { venuePath } from '@restro/core'
+import type { LateCase } from '@restro/core/service'
 import { CreditCardIcon, PackageSearchIcon, TriangleAlertIcon, WalletCardsIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -56,7 +57,7 @@ export function moneyTitleKey(money: MoneyRow): string {
 export function variantTitleKey(
   variant: MoneyRow['variant'],
   linesNotBack: boolean,
-  facts: Pick<MoneyRow, 'outcomeUnknown' | 'billOpen'> = {},
+  facts: Pick<MoneyRow, 'outcomeUnknown' | 'billOpen' | 'checkFailed' | 'lateAnswer'> = {},
 ): string {
   switch (variant) {
     case 'question':
@@ -64,10 +65,13 @@ export function variantTitleKey(
     case 'stuck':
       return 'ms_t'
     case 'stopped':
-      return 'mc_t'
+      return facts.checkFailed !== undefined && isLateCase(facts.checkFailed)
+        ? LATE_WORDS[facts.checkFailed].title
+        : 'mc_t'
     case 'empty_bill':
       return 'mb_t'
     case 'capture_failed':
+      if (facts.lateAnswer !== undefined) return CLOSED_LATE[facts.lateAnswer].title
       // Neither "not charged" nor "closed" where it is not so (#1290).
       return facts.outcomeUnknown ? 'mf_unk_t' : facts.billOpen ? 'mf_open_t' : 'mf_t'
     case 'hold_expired':
@@ -76,6 +80,18 @@ export function variantTitleKey(
       return 'mr_t'
   }
 }
+
+/**
+ * A bill that closed before anybody knew its card's end, once the provider answered (#1290).
+ * `owed`: something may still be to be paid, so the row says what to do if the guest has left.
+ */
+const CLOSED_LATE = {
+  charged: { title: 'mf_late_charged_t', text: 'mf_late_charged_d', owed: false },
+  not_charged: { title: 'mf_t', text: 'mf_late_not_charged_d', owed: true },
+  all: { title: 'mf_late_all_t', text: 'mf_late_all_d', owed: false },
+  some: { title: 'mf_late_some_t', text: 'mf_late_some_d', owed: true },
+  none: { title: 'mf_late_none_t', text: 'mf_late_none_d', owed: true },
+} as const satisfies Record<NonNullable<MoneyRow['lateAnswer']>, unknown>
 
 const BUTTON = WRAPS_WIDE
 
@@ -162,11 +178,41 @@ const PAID_TWICE = {
 const STOPPED_WORDS = {
   charged: 'mc_d_charged',
   charged_pos: 'mc_d_charged_pos',
-  late: 'mc_d_late',
   access_refused: 'mc_d_access',
   access_removed: 'mc_d_removed',
   not_charged: 'mc_d',
-} as const satisfies Record<NonNullable<MoneyRow['checkFailed']>, string>
+} as const satisfies Record<Exclude<NonNullable<MoneyRow['checkFailed']>, LateCase>, string>
+
+/** A charge the provider told of after the payment had ended: its title and its text. */
+const LATE_WORDS = {
+  late: { title: 'mc_t', text: 'mc_d_late' },
+  late_shared: { title: 'mc_t_late_shared', text: 'mc_d_late_shared' },
+  booking: { title: 'mc_t_booking', text: 'mc_d_booking' },
+  booking_twice: { title: 'mc_t_booking', text: 'mc_d_booking_twice' },
+  booking_deleted: { title: 'mc_t_booking', text: 'mc_d_booking_deleted' },
+} as const satisfies Record<LateCase, unknown>
+
+const isLateCase = (why: NonNullable<MoneyRow['checkFailed']>): why is LateCase => why in LATE_WORDS
+
+/** A stopped payment's text. Of a charge told late it names the payment's own provider, never another. */
+function stoppedText(
+  t: ReturnType<typeof useTranslations<'tonight'>>,
+  m: MoneyRow,
+  names: {
+    readonly table: string
+    readonly source: string
+    readonly provider: string
+    readonly party: string
+    readonly date: string
+  },
+): string {
+  const why = m.checkFailed ?? 'not_charged'
+  if (!isLateCase(why)) return t(STOPPED_WORDS[why], names)
+  return t(
+    why === 'late_shared' && m.provider === undefined ? 'mc_d_late_shared_n' : LATE_WORDS[why].text,
+    { ...names, provider: m.provider ?? t('pb_provider_none') },
+  )
+}
 
 /**
  * The acknowledgement each single-button money row has. `money`: the alert behind it is for whoever
@@ -364,26 +410,34 @@ export function useMoneyRowParts(
 
   const ack = ACK[m.variant === 'stuck' && m.outcomeUnknown ? 'stuck_unknown' : m.variant]
   const booking = m.booking
+  // The payment's own where it is known: the venue may have moved on since.
+  const itsProvider = m.provider ?? provider
   const description =
     booking !== undefined && m.variant === 'capture_failed'
       ? t('mf_pp_d', { amt, name: booking.name ?? t('pw_no_name') })
       : m.variant === 'stuck'
         ? t(m.outcomeUnknown ? 'ms_unk_d' : 'ms_d', { table: name, source: view.source })
         : m.variant === 'stopped'
-          ? t(STOPPED_WORDS[m.checkFailed ?? 'not_charged'], {
+          ? stoppedText(t, m, {
               table: name,
               source: view.source,
-              provider: m.provider ?? view.provider ?? t('pb_provider_none'),
+              provider: itsProvider,
+              party: booking?.name ?? t('pw_no_name'),
+              date: booking === undefined ? '' : dateText(booking.serviceDate),
             })
           : m.variant === 'empty_bill'
             ? t(m.stoppedPayment ? 'mb_stop_d' : 'mb_d', { table: name })
             : m.variant === 'capture_failed'
-              ? m.outcomeUnknown
-                ? t('mf_unk_d', {
-                    table: name,
-                    provider: m.provider ?? view.provider ?? t('pb_provider_none'),
-                  })
-                : t(m.billOpen ? 'mf_open_d' : 'mf_d', { table: name, amt, source: view.source })
+              ? m.lateAnswer !== undefined
+                ? t(
+                    m.lateAnswer === 'some' && m.provider === undefined
+                      ? 'mf_late_some_d_n'
+                      : CLOSED_LATE[m.lateAnswer].text,
+                    { table: name, provider: m.provider ?? t('pb_provider_none') },
+                  )
+                : m.outcomeUnknown
+                  ? t('mf_unk_d', { table: name, provider: itsProvider })
+                  : t(m.billOpen ? 'mf_open_d' : 'mf_d', { table: name, amt, source: view.source })
               : m.variant === 'hold_expired'
                 ? t('mh_d', { table: name, amt, source: view.source })
                 : m.charged
@@ -396,8 +450,12 @@ export function useMoneyRowParts(
   const body = (
     <div className="space-y-1 text-sm">
       <p className="text-muted-foreground [overflow-wrap:anywhere]">{description}</p>
-      {booking !== undefined ? (
+      {booking !== undefined && m.variant !== 'stopped' ? (
         <p className="text-muted-foreground">{dateText(booking.serviceDate)}</p>
+      ) : m.lateAnswer !== undefined ? (
+        CLOSED_LATE[m.lateAnswer].owed ? (
+          <p className="text-muted-foreground [overflow-wrap:anywhere]">{t('mf_gone')}</p>
+        ) : null
       ) : // What to do with the receipt of a closed bill whose card is known to be not charged.
       m.variant === 'capture_failed' && !m.outcomeUnknown && !m.billOpen ? (
         <>
@@ -410,7 +468,7 @@ export function useMoneyRowParts(
   )
   // A charge the provider told of too late leaves its refund to a person: only who may answer a
   // payment says it is seen (#1529), and core lets nobody else.
-  const late = m.checkFailed === 'late'
+  const late = m.checkFailed !== undefined && isLateCase(m.checkFailed)
   const mayAck =
     m.alertId !== '' &&
     offered(view, 'alertDone') &&

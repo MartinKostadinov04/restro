@@ -276,7 +276,9 @@ function notCaptured(
   command: Pick<ObserveCommand, 'capturedMinor' | 'refunds'>,
 ) {
   if (command.capturedMinor > 0) {
-    const givenBack = refundsCoverCharge(command.refunds, command.capturedMinor)
+    const covered = refundsCoverCharge(command.refunds, command.capturedMinor)
+    const notCovered = command.refunds === null ? undefined : null
+    const givenBack = covered ? command.capturedMinor : notCovered
     stx.keepOnRefusal(() => logLateAnswer(stx, id, holdId, 'charged', givenBack))
   }
   return refused(null, 'payment_not_captured')

@@ -103,6 +103,34 @@ describe('a payment nobody knows the end of, at the end of the night', () => {
   })
 })
 
+describe('a payment not charged that still marks its table, at the end of the night', () => {
+  it.each([
+    [
+      'locked',
+      'not charged, but the items are still set aside: check them in Till',
+      'не е таксувано, но артикулите още са отделени: проверете ги в Till',
+    ],
+    [
+      'locked_charged',
+      'a card was charged, but the items are still set aside: check in Till what is still to be paid',
+      'има таксувана карта, но артикулите още са отделени: проверете в Till какво остава за плащане',
+    ],
+    [
+      'locked_order',
+      'not charged: check in Till if the order is there',
+      'не е таксувано: проверете в Till дали поръчката е там',
+    ],
+    [
+      'locked_order_charged',
+      'charged: check in Till if the order is there',
+      'таксувано: проверете в Till дали поръчката е там',
+    ],
+  ] as const)('%s', (locked, en, bg) => {
+    expect(lineOf({ locked })).toBe(`Payment, Table 12: ${en} · Payment number 4`)
+    expect(lineOf({ locked }, 'bg')).toBe(`Плащане, Маса 12: ${bg} · Номер на плащане 4`)
+  })
+})
+
 describe('items left on a payment table, on Tonight', () => {
   const row = (outcomeUnknown: boolean): ActionRow =>
     ({

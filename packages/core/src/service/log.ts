@@ -86,6 +86,11 @@ export const LOG_KINDS = {
    * `not_charged`. The payment stays as it ended. One entry per payment and answer.
    */
   'payment.late_answer': 'record',
+  /**
+   * Whether the provider has given such a late charge back in full (#1290): `returned`, or `charged`
+   * again where that refund failed. The payment's own row has no place for it.
+   */
+  'payment.late_charge_returned': 'record',
   // A hold the last check could not read (RR-18): the count that bounds its tries.
   'payment.hold_unread': 'record',
   // One guest's hold of a group payment (#543): asked, held, let go, captured or not. The money

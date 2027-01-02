@@ -171,7 +171,7 @@ export {
   stepBreaker,
 } from './breaker'
 export { paymentsWithChargedCard } from './charged-cards'
-export type { ChargedCard, CheckFailedCase } from './check-failed'
+export type { ChargedCard, CheckFailedCase, LateCase } from './check-failed'
 export { BILL_CLOSE_OUTCOMES } from './close-empty-bill'
 export {
   SERVICE_COMMANDS,
@@ -272,6 +272,7 @@ export {
   PROVIDER_REFUSAL_REASONS,
   type PrepaymentEndReason,
 } from './end-reasons'
+export type { EndedAnswer } from './ended-money'
 export {
   type OwedJobs,
   postgresCode,

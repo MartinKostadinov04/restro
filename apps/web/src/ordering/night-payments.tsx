@@ -85,12 +85,17 @@ export function NightPayFixRows({
   const money = useMoney()
   // Not known if charged (D213): a table's payment in the frame of the other lines, a song request's
   // by its song, since it has no table. A group payment is one line, with how many of its cards.
+  // A payment not charged that still marks its table says what its mark says (#1290).
   const unknownLine = (entry: NonNullable<PaymentsView['unknown']>[number]) => {
     const what = [
-      entry.cards === null
-        ? t('ps_outcome_unknown')
-        : t('nt_fix_unk_n', { n: entry.cards.unknown, total: entry.cards.total }),
-      t('nt_fix_unk'),
+      ...(entry.locked !== undefined
+        ? [t(`nt_fix_${entry.locked}`, { source: frame.source })]
+        : [
+            entry.cards === null
+              ? t('ps_outcome_unknown')
+              : t('nt_fix_unk_n', { n: entry.cards.unknown, total: entry.cards.total }),
+            t('nt_fix_unk'),
+          ]),
       t('py_number', { ref: entry.paymentNumber }),
     ].join(' · ')
     return entry.song === null

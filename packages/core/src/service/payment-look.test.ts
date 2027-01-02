@@ -14,7 +14,7 @@ import { prepareModules, prepareOpenedModules, prepareVenue } from '../testing/p
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceActor } from './context'
-import { endedMoneyOf } from './ended-money'
+import { endedAnswersOf, endedMoneyOf } from './ended-money'
 import {
   readFloorPlan,
   readGuestList,
@@ -496,6 +496,27 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
           expect(await looksOf(1)).toEqual(['unknown_answered'])
         },
       )
+
+      it('says whether all its cards were charged, some of them or none', async () => {
+        const answerOf = async (id: string) => {
+          const ended = [{ id, state: 'outcome_unknown', sharedMinor: 4000 }]
+          const answer = await withTenant(world.app, world.tenantId, (tx) =>
+            endedAnswersOf(tx, world.venueId, ended),
+          )
+          return answer.get(id)
+        }
+        const all = await endedBill(['charged', 'unanswered'])
+        expect(await answerOf(all.id)).toBeUndefined()
+        await answers(all.id, 'charged', all.cards[1])
+        expect(await answerOf(all.id)).toBe('all')
+        const some = await endedBill(['charged', 'unanswered'])
+        await asks(some.id, 'not_charged', some.cards[1])
+        expect(await answerOf(some.id)).toBe('some')
+        const none = await endedBill(['unanswered', 'unanswered'])
+        await asks(none.id, 'not_charged', none.cards[0])
+        await asks(none.id, 'not_charged', none.cards[1])
+        expect(await answerOf(none.id)).toBe('none')
+      })
 
       it('says "not known" while no card has answered, and while only one has', async () => {
         const { id, cards } = await endedBill(['unanswered', 'unanswered'])

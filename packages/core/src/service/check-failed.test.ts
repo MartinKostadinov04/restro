@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { ReadTx } from '@restro/db'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { startedBehind } from '../testing/lock-waits'
@@ -145,8 +145,63 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
   const caseOf = async (paymentId: string) =>
     (await alertsOnTonight()).find((one) => one.subjectId === paymentId)?.checkFailed
 
+  const PAID_AT = 'simacct_check'
+  const accepted = async (command: Record<string, unknown>, staff = false) => {
+    const { result } = await applyService(world.app, command as unknown as ServiceCommand, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      origin: staff ? 'staff' : 'worker',
+      actor: staff ? owner : { kind: 'system' },
+      jobId: `job-${randomUUID()}`,
+      ...(staff ? { signedInAt: new Date() } : {}),
+    })
+    expect(result, String(command.type)).toMatchObject({ status: 'accepted' })
+  }
+  /** The venue connects this account, and guests can pay with it. */
+  const connects = async (accountRef: string) => {
+    await accepted({ type: 'payment_account.connect', providerKind: 'sim-pay' }, true)
+    await accepted({ type: 'payment_account.started', accountRef, guestHost: null })
+    await accepted({
+      type: 'payment_account.observed',
+      accountRef,
+      canTakePayments: true,
+      missing: [],
+      afterReturn: true,
+      guestHost: null,
+      displayName: null,
+    })
+    for (const check of ['cardTypeInTill', 'receiptEmailsOff']) {
+      await accepted({ type: 'payment_account.tick', check, done: true }, true)
+    }
+  }
+  const removes = (accountRef: string) =>
+    accepted({ type: 'payment_account.lost', accountRef, reason: 'access_removed' })
+
+  /** Guests can pay with cards at the venue, until the accounts are gone again (`noAccount`). */
+  const takesCards = async () => {
+    await run('delete from restro.payment_accounts where venue_id = $1', [world.venueId])
+    await run("update restro.tables set tag = 'payment' where id = $1", [world.tables[3]])
+    await run('update restro.venues set settings = settings || $2::jsonb where id = $1', [
+      world.venueId,
+      JSON.stringify({
+        legalDetails: {
+          name: 'Club EOOD',
+          eik: '123456789',
+          address: 'Sofia, 1 Vitosha Blvd',
+          privacyUrl: 'https://club.example/privacy',
+        },
+      }),
+    ])
+    await connects(PAID_AT)
+  }
+  const noAccount = () =>
+    run('delete from restro.payment_accounts where venue_id = $1', [world.venueId])
+
   describe('what Tonight reads', () => {
+    afterEach(noAccount)
+
     it('says "charged" before any reason the alert keeps, and only for the payment it is of', async () => {
+      await takesCards()
       const refused = { reason: 'access_refused', providerKind: 'sim-pay' }
       const expected = [
         [await addStopped({ cards: [null, 2000] }), 'charged'],
@@ -172,6 +227,7 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
     })
 
     it('takes the same number of statements, however many such alerts there are', async () => {
+      await takesCards()
       await addStopped({ cards: [2000, null] })
       const one = await counted()
       for (const cards of [[2000], [null], [], [2000, 2000]]) await addStopped({ cards })
@@ -221,57 +277,8 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
 
   // The alert keeps the reason it was raised for; what staff read follows the account as it is now.
   describe('the venue removes Restro after a card of a shared payment was charged (#1529)', () => {
-    const PAID_AT = 'simacct_check'
-    const accepted = async (command: Record<string, unknown>, staff = false) => {
-      const { result } = await applyService(world.app, command as unknown as ServiceCommand, {
-        tenantId: world.tenantId,
-        venueId: world.venueId,
-        origin: staff ? 'staff' : 'worker',
-        actor: staff ? owner : { kind: 'system' },
-        jobId: `job-${randomUUID()}`,
-        ...(staff ? { signedInAt: new Date() } : {}),
-      })
-      expect(result, String(command.type)).toMatchObject({ status: 'accepted' })
-    }
-    /** The venue connects this account, and guests can pay with it. */
-    const connects = async (accountRef: string) => {
-      await accepted({ type: 'payment_account.connect', providerKind: 'sim-pay' }, true)
-      await accepted({ type: 'payment_account.started', accountRef, guestHost: null })
-      await accepted({
-        type: 'payment_account.observed',
-        accountRef,
-        canTakePayments: true,
-        missing: [],
-        afterReturn: true,
-        guestHost: null,
-        displayName: null,
-      })
-      for (const check of ['cardTypeInTill', 'receiptEmailsOff']) {
-        await accepted({ type: 'payment_account.tick', check, done: true }, true)
-      }
-    }
-    const removes = (accountRef: string) =>
-      accepted({ type: 'payment_account.lost', accountRef, reason: 'access_removed' })
-
-    beforeEach(async () => {
-      await run('delete from restro.payment_accounts where venue_id = $1', [world.venueId])
-      await run("update restro.tables set tag = 'payment' where id = $1", [world.tables[3]])
-      await run('update restro.venues set settings = settings || $2::jsonb where id = $1', [
-        world.venueId,
-        JSON.stringify({
-          legalDetails: {
-            name: 'Club EOOD',
-            eik: '123456789',
-            address: 'Sofia, 1 Vitosha Blvd',
-            privacyUrl: 'https://club.example/privacy',
-          },
-        }),
-      ])
-      await connects(PAID_AT)
-    })
-    afterAll(async () => {
-      await run('delete from restro.payment_accounts where venue_id = $1', [world.venueId])
-    })
+    beforeEach(takesCards)
+    afterAll(noAccount)
 
     it('while the payment is still open: staff take the payment in the POS', async () => {
       const id = await addStopped({ state: 'cancelling', cards: [2000, null] })
@@ -837,6 +844,42 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
         expect(await lateEntries(id)).toBe(1)
       })
 
+      it('both cards of a shared payment: closed only once each of them is given back', async () => {
+        const id = await addStopped({ state: 'not_charged', cards: [null, null], alert: removed })
+        const { rows } = await run(
+          `update restro.payment_holds set provider_payment_ref = 'simpay_' || id
+            where payment_id = $1 returning id, provider_payment_ref as ref`,
+          [id],
+        )
+        const [first, second] = rows as [{ ref: string }, { ref: string }]
+        const readCard = async (card: { ref: string }, failed = false, refunded = true) =>
+          expect(
+            await send({
+              type: 'payment.observe',
+              paymentId: id,
+              providerKind: 'sim-pay',
+              providerPaymentRef: card.ref,
+              capturedMinor: 2000,
+              refunds: refunded
+                ? [{ ref: `re_${card.ref}`, amountMinor: 2000, failed, pending: false }]
+                : [],
+              dispute: null,
+            }),
+          ).toMatchObject({ status: 'refused', code: 'payment_not_captured' })
+        await readCard(first, false, false)
+        await readCard(second, false, false)
+        expect(await lateEntries(id)).toBe(2)
+        await readCard(first)
+        expect(await opens(id)).toEqual([true])
+        expect(await caseOf(id)).toBe('late_shared')
+        // The first card's refund failed after all, so the second's closes nothing.
+        await readCard(first, true)
+        await readCard(second)
+        expect(await opens(id)).toEqual([true])
+        await readCard(first)
+        expect(await opens(id)).toEqual([false])
+      })
+
       it('of a payment that ended another way: its alert stays as it is', async () => {
         const id = await addStopped({ state: 'released', alert: removed })
         await reads(id, full)
@@ -857,8 +900,8 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
         chargedAfterNotCharged(drizzle(world.owner), venueId, [first, second])
       expect(await read(world.venueId)).toEqual(
         new Map([
-          [first, 'sim-pay'],
-          [second, 'sim-pay'],
+          [first, { providerKind: 'sim-pay', late: 'late' }],
+          [second, { providerKind: 'sim-pay', late: 'late' }],
         ]),
       )
       expect(await read(newId('vn'))).toEqual(new Map())

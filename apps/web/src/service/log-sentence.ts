@@ -678,6 +678,8 @@ export const SENTENCES = {
   'payment.hold': null,
   // What a reading said of the items a stopped payment left on its payment table (#1290): no words.
   'payment.lines_checked': null,
+  // That a late charge was given back in full (#1290): kept for the booking it is of, no words.
+  'payment.late_charge_returned': null,
   // Why Restro could not end a payment by itself, and that Restro's team was told of one (#1290).
   'payment.not_ended': stuckText,
   'payment.team_told': stuckText,

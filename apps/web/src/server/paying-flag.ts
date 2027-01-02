@@ -1,6 +1,6 @@
 // The "card payments are stopped" flag and the "Card payment needs a look" mark (#1290), as every
 // staff panel is told them: core's answers with the provider's name in place of its kind.
-import type { CardsStopped, PaymentLook, PaymentLookKind } from '@restro/core/service'
+import type { CardsStopped, EndedAnswer, PaymentLook, PaymentLookKind } from '@restro/core/service'
 
 import { providerDisplayName } from '@/connectors/notices'
 
@@ -35,7 +35,13 @@ export function payingFlagOf(
 export interface LookView {
   readonly look: PaymentLookKind
   readonly provider: string | null
+  /** What the provider answered of a table's payment after it had ended, which picks the line. */
+  readonly answer?: EndedAnswer
 }
 
 export const looksView = (looks: readonly PaymentLook[]): readonly LookView[] =>
-  looks.map(({ look, providerKind }) => ({ look, provider: providerDisplayName(providerKind) }))
+  looks.map(({ look, providerKind, answer }) => ({
+    look,
+    provider: providerDisplayName(providerKind),
+    ...(answer === undefined ? {} : { answer }),
+  }))

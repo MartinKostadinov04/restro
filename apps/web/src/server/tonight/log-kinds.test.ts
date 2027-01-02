@@ -24,6 +24,7 @@ describe('every kind of the Log has its place on the screen', () => {
       'payment.hold_unread',
       'payment.hold',
       'payment.lines_checked',
+      'payment.late_charge_returned',
     ])
     expect(hidden).toEqual(noSentence)
   })

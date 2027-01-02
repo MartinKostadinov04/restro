@@ -72,6 +72,7 @@ import type { CallWaiterKind } from '../theme'
 import type { ActorFacts } from './access/facts'
 import {
   alertPermission,
+  PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_CHECK_FAILED_KIND,
   PAYMENT_LINES_NOT_BACK_KIND,
   PAYMENT_UNCONFIRMED_KIND,
@@ -86,6 +87,7 @@ import {
 import { paymentsWithChargedCard } from './charged-cards'
 import { type CheckFailedCase, checkFailedCase } from './check-failed'
 import type { ServiceActor } from './context'
+import { type EndedAnswer, endedAnswersOf } from './ended-money'
 import { groupPaysAcross } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
 import { chargedAfterNotCharged } from './late-answer'
@@ -1321,8 +1323,10 @@ export interface Tonight {
     readonly booking?: AlertBooking
     /** Why a payment stopped before its close (`payment_check_failed`, #1516). */
     readonly checkFailed?: CheckFailedCase
-    /** The kind of the provider that said later that the card was charged (`late`, #1529). */
+    /** The kind of the provider that said later that a card was charged (`LateCase`, #1529). */
     readonly lateProviderKind?: string
+    /** What the provider said later of a closed bill nobody knew the card's end of (#1290). */
+    readonly lateAnswer?: EndedAnswer
   }[]
   /**
    * Why card payments in the app are stopped at the venue, or null while they flow (or were never
@@ -1614,6 +1618,30 @@ export async function readTonight(
     )
     const withChargedCard = await paymentsWithChargedCard(tx, venue.id, stoppedIds)
     const chargedLate = await chargedAfterNotCharged(tx, venue.id, stoppedIds)
+    // Whether a guest can pay by card at the venue now: a pause of its table is read per alert.
+    const takesCards =
+      stoppedIds.length > 0 &&
+      (await payingOffer(tx, { venueId: venue.id, paused: false })).state === 'on'
+    const unknownAtClose = openAlerts.flatMap((alert) =>
+      alert.kind === PAYMENT_CAPTURE_FAILED_KIND && alert.details.outcome === 'unknown'
+        ? [alert.subjectId]
+        : [],
+    )
+    const answeredLate =
+      unknownAtClose.length === 0
+        ? new Map<string, EndedAnswer>()
+        : await endedAnswersOf(
+            tx,
+            venue.id,
+            await tx
+              .select({
+                id: payments.id,
+                state: payments.state,
+                sharedMinor: payments.sharedMinor,
+              })
+              .from(payments)
+              .where(and(eq(payments.venueId, venue.id), inArray(payments.id, unknownAtClose))),
+          )
 
     // The shares still gathering their holds: every role reads them, they name nobody (D160 2.16).
     const shares = await gatheringShares(tx, venue.id)
@@ -1710,6 +1738,17 @@ export async function readTonight(
       .from(pauses)
       .where(and(pausesOfVenue(venue.id), isNull(pauses.liftedAt)))
       .orderBy(pauses.startedAt)
+    /** Whether ordering, and with it paying, is paused at a table now (`activePausesOfTable`). */
+    const pausedAt = (tableId: unknown): boolean => {
+      const barId = tables.find((table) => table.id === tableId)?.barId
+      return active.some(
+        (pause) =>
+          pause.scope === 'connection' ||
+          pause.targetId === venue.id ||
+          pause.targetId === tableId ||
+          (typeof barId === 'string' && pause.targetId === barId),
+      )
+    }
 
     // The cap a guard pause tripped on (S10). `tripGuard` writes the pause and its trip's Log entry
     // in one transaction, so both carry that transaction's time: the entry of this pause is the
@@ -1892,16 +1931,21 @@ export async function readTonight(
           return booking === undefined ? alert : { ...alert, booking }
         })
         .map((alert) => {
+          if (alert.kind === PAYMENT_CAPTURE_FAILED_KIND) {
+            const lateAnswer = answeredLate.get(alert.subjectId)
+            return lateAnswer === undefined ? alert : { ...alert, lateAnswer }
+          }
           if (alert.kind !== PAYMENT_CHECK_FAILED_KIND) return alert
-          const lateProviderKind = chargedLate.get(alert.subjectId)
+          const late = chargedLate.get(alert.subjectId)
           return {
             ...alert,
             checkFailed: checkFailedCase(
               alert.details,
               withChargedCard.get(alert.subjectId),
-              lateProviderKind !== undefined,
+              late?.late,
+              takesCards && !pausedAt(alert.details.tableId),
             ),
-            ...(lateProviderKind === undefined ? {} : { lateProviderKind }),
+            ...(late === undefined ? {} : { lateProviderKind: late.providerKind }),
           }
         }),
       landedLate: landed.flatMap((row) =>
