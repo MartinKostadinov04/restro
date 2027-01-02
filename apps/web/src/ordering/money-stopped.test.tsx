@@ -160,7 +160,13 @@ describe('a charge told after the payment ended (#1290)', () => {
     const shared = { checkFailed: 'late_shared' }
     expect(textOf(shared)).toContain('needs to check at the payment provider which cards')
     expect(textOf(shared, 'bg')).toContain('трябва да провери при доставчика на плащания кои карти')
-    for (const checkFailed of ['late', 'late_shared', 'booking', 'booking_twice']) {
+    for (const checkFailed of [
+      'late',
+      'late_shared',
+      'booking',
+      'booking_twice',
+      'booking_deleted',
+    ]) {
       expect(textOf({ checkFailed })).not.toContain('Another provider')
     }
   })
@@ -180,6 +186,11 @@ describe('a charge told after the payment ended (#1290)', () => {
       'booking_twice',
       'the first card was charged too, so the prepayment was paid twice. Someone who may follow up payments needs to refund the first card in full, in the payment account used then. Leave the second payment as it is.',
       'и първата карта е таксувана, така че предплащането е платено два пъти. Човек, който може да проследява плащанията, трябва да върне цялата сума по първата карта през платежната сметка, използвана тогава. Второто плащане остава, както е.',
+    ],
+    [
+      'booking_deleted',
+      'the card was charged, but the booking is deleted. Someone who may follow up payments needs to refund the card in full, in the payment account used then.',
+      'картата е таксувана, но резервацията е изтрита. Човек, който може да проследява плащанията, трябва да върне цялата сума по картата през платежната сметка, използвана тогава.',
     ],
   ] as const)("of a booking's prepayment: %s", (checkFailed, en, bg) => {
     const of = { checkFailed, booking }
@@ -280,6 +291,7 @@ describe('who says on the screen that it is seen (#1529)', () => {
     ['late_shared', staff, false],
     ['booking', staff, false],
     ['booking_twice', staff, false],
+    ['booking_deleted', staff, false],
     ['booking', [...staff, 'payments.answer'], true],
     ['access_removed', staff, true],
     ['not_charged', staff, true],

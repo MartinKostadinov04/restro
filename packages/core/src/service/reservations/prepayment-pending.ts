@@ -272,7 +272,8 @@ export type GuestPayCommand = z.output<typeof GuestPaySchema>
  * asked, which the worker makes a hold for; a card form already open is this page's now. Only a
  * booking that reads "Prepayment pending" (`prepayment_not_asked` otherwise; a held card or money
  * on the record is `prepayment_settled`, one nobody knows the outcome of `prepayment_unknown`,
- * D213, one charged after it had ended `prepayment_charged_late`, #1290), with the venue's account able to take it (`paying_not_set_up`). Answers the prepayment's id.
+ * D213, one charged after it had ended `prepayment_charged_late`, #1290), with the venue's account
+ * able to take it (`paying_not_set_up`). Answers the prepayment's id.
  */
 export async function payReservationByGuest(
   stx: ServiceTx,

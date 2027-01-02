@@ -7,7 +7,6 @@
 // no button without it, only the line `m_who` for a payment question (never a disabled button). The PIN sheet names the
 // consequence and is the confirmation: no Undo for an answer that moves money.
 import { venuePath } from '@restro/core'
-import type { LateCase } from '@restro/core/service'
 import { CreditCardIcon, PackageSearchIcon, TriangleAlertIcon, WalletCardsIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -174,6 +173,8 @@ const PAID_TWICE = {
   toast: 'm_paid_twice_toast',
 } as const
 
+type CheckFailed = NonNullable<MoneyRow['checkFailed']>
+
 /** Why a payment was stopped before its close (#1516): only the first three say a card was charged. */
 const STOPPED_WORDS = {
   charged: 'mc_d_charged',
@@ -181,7 +182,7 @@ const STOPPED_WORDS = {
   access_refused: 'mc_d_access',
   access_removed: 'mc_d_removed',
   not_charged: 'mc_d',
-} as const satisfies Record<Exclude<NonNullable<MoneyRow['checkFailed']>, LateCase>, string>
+} as const satisfies Record<Exclude<CheckFailed, LateCase>, string>
 
 /** A charge the provider told of after the payment had ended: its title and its text. */
 const LATE_WORDS = {
@@ -190,9 +191,12 @@ const LATE_WORDS = {
   booking: { title: 'mc_t_booking', text: 'mc_d_booking' },
   booking_twice: { title: 'mc_t_booking', text: 'mc_d_booking_twice' },
   booking_deleted: { title: 'mc_t_booking', text: 'mc_d_booking_deleted' },
-} as const satisfies Record<LateCase, unknown>
+} as const satisfies Partial<Record<CheckFailed, unknown>>
 
-const isLateCase = (why: NonNullable<MoneyRow['checkFailed']>): why is LateCase => why in LATE_WORDS
+/** The cases of a card charged after its payment had ended: those with words of their own. */
+type LateCase = keyof typeof LATE_WORDS
+
+const isLateCase = (why: CheckFailed): why is LateCase => why in LATE_WORDS
 
 /** A stopped payment's text. Of a charge told late it names the payment's own provider, never another. */
 function stoppedText(

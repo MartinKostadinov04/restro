@@ -443,8 +443,9 @@ async function prepaymentLifeNow(
  * guest's card holds it or its hold is still being checked (its amount is the provider's to settle),
  * `prepayment_busy` on a closed booking whose pending prepayment the worker has not let go yet (a
  * card form still open, a release under way), and on any booking whose card was charged after its
- * prepayment had ended while a newer one is not let go yet (#1290), `money_online` for an amount or method typed
- * over money that came online, `money_missing` for an answer about money nobody recorded, and
+ * prepayment had ended while a newer one is not let go yet (#1290), `money_online` for an amount or
+ * method typed over money that came online, `money_missing` for an answer about money nobody
+ * recorded, and
  * `money_refunded` for an answer other than given back on online money the provider gave back
  * whole. On a booking taken out of the book only the answer may change (a sum to be given back is
  * still given back later): an amount typed there is refused `reservation_missing`.
