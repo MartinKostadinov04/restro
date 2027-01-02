@@ -45,43 +45,22 @@ export const alertsAreTheirs = async (owner: AlertsOwner, alerts: string): Promi
   (await onFor(owner)).some(({ endpointHash }) => endpointHash === endpointHashOf(alerts))
 
 /**
- * Ends the account's alerts on this browser; false when some may still come. Never throws: they end as
- * the person goes, and nobody is kept in or out over them; the browser ends its own half by itself
- * (`push-device.ts`).
+ * Ends the account's alerts on this browser. Never throws: they end as the person goes, and nobody is
+ * kept in or out over them; the browser ends its own half by itself (`push-device.ts`).
  */
-export const endAlertsHere = (owner: AlertsOwner, alerts: string): Promise<boolean> =>
-  endWhere(owner, (endpointHash) => endpointHash === endpointHashOf(alerts))
-
-/**
- * Ends the account's alerts on every browser but this one, and on this one too when `here` is null;
- * false when some may still come. For a passkey that may have been used on another browser: an alert
- * device's row doesn't say whose browser it is, so none is left that could be that one's. Where the person is still signed in, Tonight switches it
- * on again as it opens (`push-control.tsx`).
- */
-export const endAlertsElsewhere = (owner: AlertsOwner, here: string | null): Promise<boolean> =>
-  endWhere(owner, (endpointHash) => here === null || endpointHash !== endpointHashOf(here))
-
-async function endWhere(
-  owner: AlertsOwner,
-  ends: (endpointHash: string) => boolean,
-): Promise<boolean> {
+export async function endAlertsHere(owner: AlertsOwner, alerts: string): Promise<void> {
+  const here = endpointHashOf(alerts)
   try {
-    let all = true
     for (const { tenantId, endpointHash } of await onFor(owner)) {
-      if (!ends(endpointHash)) continue
+      if (endpointHash !== here) continue
       const ended = await applyOrganization(
         getPool(),
         { type: 'push.end', userId: owner.userId, endpointHash },
         { tenantId, origin: 'worker', actor: { kind: 'system' }, jobId: newId('jb') },
       )
-      if (ended.status === 'refused') {
-        logWarn('alerts_here_not_ended', { code: ended.code })
-        all = false
-      }
+      if (ended.status === 'refused') logWarn('alerts_here_not_ended', { code: ended.code })
     }
-    return all
   } catch (error) {
     logError('alerts_here_not_ended', error)
-    return false
   }
 }
