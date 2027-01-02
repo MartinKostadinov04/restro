@@ -682,6 +682,78 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
     })
   })
 
+  describe('a refund made on the provider’s own page that nobody knows the end of (#1412)', () => {
+    /** One of this amount, held, that the provider's complete list no longer holds. */
+    async function lost(amountMinor = 500) {
+      const payment = await paid()
+      const ref = `re_${randomUUID()}`
+      const read = (more: { failed?: boolean; pending?: boolean } = {}) =>
+        observe(payment, [{ ref, amountMinor, ...more }])
+      await read({ pending: true })
+      const refundId = (await rowsOf(payment.id))[0]?.id ?? ''
+      await observe(payment, [])
+      expect(await said(refundId, false)).toMatchObject({ details: { changed: true } })
+      return { payment, refundId, ref, read }
+    }
+    const answer = (refundId: string, value: 'refunded' | 'not_refunded') =>
+      run({ type: 'payment.refund_answer', refundId, answer: value }, by(milaId))
+
+    it('stays on the list of a later night until somebody answers', async () => {
+      const { payment, refundId } = await lost()
+      for (const table of ['payments', 'payment_refunds']) {
+        await world.owner.query(
+          `update restro.${table} set service_date = service_date - 1
+            where ${table === 'payments' ? 'id' : 'payment_id'} = $1`,
+          [payment.id],
+        )
+      }
+      expect((await seen(payment.id, refundId)).night).toMatchObject({ held: false, failed: false })
+      await answer(refundId, 'not_refunded')
+      expect((await seen(payment.id, refundId)).night).toBeUndefined()
+    })
+
+    it('takes no storno before somebody says that it was refunded', async () => {
+      const { payment, refundId } = await lost()
+      expect((await seen(payment.id, refundId)).storno).toBe(false)
+      expect(await storno(refundId)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect((await rowOf(payment.id, refundId)).storno_at).toBeNull()
+      await answer(refundId, 'refunded')
+      expect((await seen(payment.id, refundId)).storno).toBe(true)
+      expect(await storno(refundId)).toMatchObject({ status: 'accepted' })
+    })
+
+    it('nobody reads the money as given back before somebody says so', async () => {
+      const { payment, refundId } = await lost(2_200)
+      expect(await seen(payment.id, refundId)).toMatchObject({
+        sheet: { confirmed: false },
+        total: 0,
+      })
+      await answer(refundId, 'refunded')
+      expect(await seen(payment.id, refundId)).toMatchObject({ total: 2_200 })
+      // A person's word is never shown as the provider's.
+      expect((await rowOf(payment.id, refundId)).confirmed_at).toBeNull()
+    })
+
+    it('holds its money back from every other refund until somebody says that it wasn’t refunded', async () => {
+      const { payment, refundId, ref } = await lost(1_500)
+      expect(await refundedMinor(payment.id)).toBe(1_500)
+      const tooMuch = { status: 'refused', code: 'refund_above_payment' }
+      expect(await tap(payment.id, 1)).toMatchObject(tooMuch)
+      expect(await tap(payment.id, 2)).toMatchObject(tooMuch)
+      await answer(refundId, 'not_refunded')
+      expect(await refundedMinor(payment.id)).toBe(0)
+      expect(await tap(payment.id, 1)).toMatchObject({ status: 'accepted' })
+      // The provider lists the first one after all: it counts again, and nothing more can be asked for.
+      await observe(payment, [{ ref, amountMinor: 1_500 }])
+      expect(await refundedMinor(payment.id)).toBe(1_500)
+      expect(await tap(payment.id, 2)).toMatchObject(tooMuch)
+      expect((await seen(payment.id, refundId)).sheet).toMatchObject({
+        confirmed: true,
+        failed: false,
+      })
+    })
+  })
+
   describe('reading held refunds again', () => {
     it('takes a card with two of them once, longest held first', async () => {
       const payment = await paid()

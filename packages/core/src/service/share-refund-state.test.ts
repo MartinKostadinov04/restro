@@ -114,6 +114,18 @@ describe('a card’s refund nobody knows the end of (#1290)', () => {
     expect(told('not_refunded')).toEqual([false, true])
   })
 
+  it('is told too where the provider had the refund, whose amount the card still counts (#1412)', () => {
+    const had = {
+      ...unknown('h1'),
+      providerRefundRef: 're_1',
+      pendingAt: new Date('2026-12-01T20:00:00Z'),
+      unknownAt: new Date('2026-12-02T20:00:00Z'),
+    }
+    const counted = card('h1', 4_000, 'captured', 4_000)
+    expect(cardRefundNotKnown(counted, [had])).toBe(true)
+    expect(cardRefundNotKnown(counted, [{ ...had, answer: 'refunded' }])).toBe(false)
+  })
+
   it('is over once the provider named it, or the venue gave the whole charge back', () => {
     const named = { ...unknown('h1'), providerRefundRef: 're_1' }
     expect(cardRefundNotKnown(card('h1'), [named])).toBe(false)

@@ -807,6 +807,14 @@ describe.skipIf(!hasDatabase)('a card payment stopped before its close', () => {
             )
           ).rows.map((row) => row.open as boolean)
 
+        it('held, then no longer listed: the charge is not taken for given back', async () => {
+          const id = await addStopped({ state: 'not_charged', alert: removed })
+          await reads(id, [{ amountMinor: 4000, pending: true }])
+          expect(await opens(id)).toEqual([true])
+          await reads(id, [])
+          expect(await opens(id)).toEqual([true])
+        })
+
         it('held, its alert marked Seen, then failed: somebody is told once', async () => {
           const id = await addStopped({ state: 'not_charged', alert: removed })
           await reads(id, [{ amountMinor: 4000, pending: true }])

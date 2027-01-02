@@ -1323,6 +1323,16 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       },
     )
 
+    it('the night’s own list says "It wasn’t refunded" only while nothing gives that money back (#1412)', async () => {
+      const { payment, refundId } = await notMade()
+      const said = async () => (await seen(payment.id, refundId)).record?.answer?.[0]
+      expect(await said()).toBe('not_refunded')
+      const next = await askAgain(payment.id)
+      expect(await said()).toBeUndefined()
+      await goesThrough(payment, next)
+      expect(await said()).toBeUndefined()
+    })
+
     it('money asked back again with no storno made yet needs its storno', async () => {
       const { payment } = await notMade()
       const next = await askAgain(payment.id)

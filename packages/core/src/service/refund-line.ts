@@ -170,7 +170,8 @@ export function refundBoundsProblem(input: RefundBoundsInput): string | null {
   if (payment.serviceDate !== input.serviceDate) return 'refund_not_tonight'
   if (line.closedMinor === null || line.closedQuantity === null) return 'line_not_paid'
   if (input.amountMinor < 1 || input.amountMinor > line.closedMinor) return 'refund_above_line'
-  const left = subtractMinor(
+  // A refund the provider listed since may leave less than what waits to be sent (#1412).
+  const left = lessMinor(
     payment.capturedMinor ?? 0,
     addMinor(payment.refundedMinor, input.unsentMinor),
   )
