@@ -86,6 +86,8 @@ export interface StaffView {
   readonly hasAccount: boolean
   /** True when that is an account of theirs, with an email, and not one made for their phones. */
   readonly ownAccount: boolean
+  /** True when they have a phone of their own set up with a code. */
+  readonly hasPhone: boolean
   /** The account (Better Auth user id) the person signs in with, or null. */
   readonly accountUserId: string | null
   /** True when a venue they have or had a role at has a Telegram group linked. */
@@ -354,6 +356,7 @@ export async function readStaffSettings(
         // The account made for somebody's phones stays when the last of them ends, and opens nothing.
         hasAccount: ownAccount || withPhone.has(person.id),
         ownAccount,
+        hasPhone: withPhone.has(person.id),
         accountUserId: person.userId,
         telegramGroup: inGroups.has(person.id),
       }

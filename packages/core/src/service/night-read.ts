@@ -650,6 +650,35 @@ export async function readSentOrderDetail(
 
 // ───────────────────────────────── the Log ─────────────────────────────────
 
+/**
+ * The steps of setting up a person's own phone and a shared tablet (#1280), as their entries carry
+ * them: the code, what became of it, and the device.
+ */
+export const SET_UP_STEPS = [
+  'phone_code_issued',
+  'phone_code_cancelled',
+  'phone_code_locked',
+  'own_phone_added',
+  'own_phone_ended',
+  'code_issued',
+  'code_cancelled',
+  'code_locked',
+  'paired',
+] as const
+
+/** One of those steps, on the line of the Log about it. Never the code. */
+export interface LogSetUp {
+  readonly step: (typeof SET_UP_STEPS)[number]
+  /** What the phone is, where its browser said. */
+  readonly device: string | null
+  /** Who gave a phone's code; null for a tablet, and where nobody is named any more. */
+  readonly giver: Who | null
+  /** Why a phone ended, in `PhoneEndReason`'s words. */
+  readonly why: string | null
+  /** The code took the place of one still waiting. */
+  readonly replaced: boolean
+}
+
 /** One line of the Log, with everything its sentence needs; the screen words it. */
 export interface LogLine {
   readonly seq: number
@@ -735,6 +764,8 @@ export interface LogLine {
    * written before it was kept.
    */
   readonly failure: FailureView | null
+  /** The step of setting up a phone or a tablet it is about (#1280); absent for every other entry. */
+  readonly setUp?: LogSetUp
   /** What stopped paying, for an entry that says so (#1290); absent for every other entry. */
   readonly stop?: LogStop
   /** The entry that says why this payment ended (#1290); absent where none does, or it was erased. */
@@ -863,15 +894,42 @@ const detailText = (details: Record<string, unknown>, key: string): string | nul
 }
 
 /**
- * Who an entry about a person's own phone is by, where the phone wrote it before anybody was signed
- * in on it (#1280): the person whose phone it is now, or Restro, which ended a code after too many
- * wrong tries. Null for every other entry: its actor says it.
+ * Who an entry about a person's own phone or a shared tablet is by, where the device wrote it before
+ * anybody was signed in on it (#1280): the person whose phone it is now, or Restro, which ended a code
+ * after too many wrong tries, or paired the tablet. Null for every other entry: its actor says it.
  */
-function whoOfPhone(row: LogRow, subjectName: ReadonlyMap<string, string>): Who | null {
-  if (row.kind !== 'staff.changed' || row.actor !== 'guest') return null
+function whoOfSetUp(row: LogRow, subjectName: ReadonlyMap<string, string>): Who | null {
+  if (row.actor !== 'guest') return null
+  if (row.kind !== 'staff.changed' && row.kind !== 'device.changed') return null
   if (row.toState !== 'own_phone_added') return RESTRO
   const name = subjectName.get(detailText(row.details, 'staffMemberId') ?? '')
   return name === undefined ? RESTRO : { kind: 'person', name }
+}
+
+/** The step an entry about a phone or a tablet is, with who gave the phone's code. */
+function setUpOf(
+  row: LogRow,
+  subjectName: ReadonlyMap<string, string>,
+): { readonly setUp?: LogSetUp } {
+  if (row.kind !== 'staff.changed' && row.kind !== 'device.changed') return {}
+  const step = SET_UP_STEPS.find((one) => one === row.toState)
+  if (step === undefined) return {}
+  const givenBy = detailText(row.details, 'givenBy')
+  const name = subjectName.get(givenBy ?? '')
+  return {
+    setUp: {
+      step,
+      device: detailText(row.details, 'device'),
+      giver:
+        givenBy === 'restro'
+          ? { kind: 'restro_team' }
+          : name === undefined
+            ? null
+            : { kind: 'person', name },
+      why: step === 'own_phone_ended' ? row.reason : null,
+      replaced: row.details.replaced === true,
+    },
+  }
 }
 
 /**
@@ -1057,7 +1115,13 @@ async function logLinesOf(
     }
   }
   const subjectIds = {
-    staff: [...new Set(page.flatMap((r) => peopleOf(r.details)))],
+    staff: [
+      ...new Set(
+        page
+          .flatMap((r) => [...peopleOf(r.details), detailText(r.details, 'givenBy') ?? []])
+          .flat(),
+      ),
+    ],
     role: [...new Set(page.flatMap((r) => detailText(r.details, 'roleId') ?? []))],
     device: [...new Set(page.flatMap((r) => detailText(r.details, 'deviceId') ?? []))],
   }
@@ -1169,7 +1233,7 @@ async function logLinesOf(
           ? shownPaymentStep(row.toState, row.details, moved.has(row.paymentId ?? ''))
           : row.toState,
       reason: row.reason,
-      who: whoOfPhone(row, subjectName) ?? names.get(row.actor) ?? RESTRO,
+      who: whoOfSetUp(row, subjectName) ?? names.get(row.actor) ?? RESTRO,
       via: row.via,
       scope: !isPause
         ? null
@@ -1234,6 +1298,7 @@ async function logLinesOf(
         row.kind === 'pause.started' && scopeText === 'connection'
           ? failureView(failureOfLogDetails(row.details), reader.operator)
           : null,
+      ...setUpOf(row, subjectName),
       ...stopOf(row),
       ...whyOf(row),
       ...(because === undefined ? {} : { because }),

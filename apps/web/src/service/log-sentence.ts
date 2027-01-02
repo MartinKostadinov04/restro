@@ -284,6 +284,50 @@ const GUEST_SENTENCES: Readonly<Record<string, string>> = {
   note_cleared: 'lg_guest_note_cleared',
 }
 
+/** What each step of setting up a phone or a tablet reads as (#1280). */
+const SET_UP_SENTENCES = {
+  phone_code_issued: 'lg_ph_code',
+  phone_code_cancelled: 'lg_ph_code_cancelled',
+  phone_code_locked: 'lg_ph_code_locked',
+  own_phone_added: 'lg_ph_added',
+  own_phone_ended: 'lg_ph_ended',
+  code_issued: 'lg_tab_code',
+  code_cancelled: 'lg_tab_code_cancelled',
+  code_locked: 'lg_tab_code_locked',
+  paired: 'lg_tab_added',
+} as const
+
+/** Why a phone ended, where nobody removed it: in place of who gave its code. */
+const PHONE_ENDED_WHY: Readonly<Record<string, string>> = {
+  person_left: 'lg_ph_left',
+  account_unlinked: 'lg_ph_unlinked',
+  giver_holds_less: 'lg_ph_giver_less',
+}
+
+/** A step of setting up a phone or a tablet: whose or which, and who gave the code or why it ended. */
+function setUpText(
+  line: LogLineView,
+  { step, device, giver, why, replaced }: NonNullable<LogLineView['setUp']>,
+  c: SentenceContext,
+): string {
+  const name = line.subject ?? c.say('lg_someone')
+  const who = device === null ? name : `${name} (${device})`
+  const said = c.say(SET_UP_SENTENCES[step], { who, device: name })
+  const ended = PHONE_ENDED_WHY[why ?? '']
+  const from = giver === null ? null : c.who(giver)
+  const more =
+    step === 'phone_code_issued'
+      ? replaced
+        ? c.say('lg_ph_earlier_code')
+        : null
+      : ended === 'lg_ph_giver_less' || ended === undefined
+        ? from === null
+          ? null
+          : c.say(ended ?? 'lg_ph_from', { giver: from })
+        : c.say(ended)
+  return more === null ? said : `${said} · ${more}`
+}
+
 /** The sentence of each shown kind; `null` is a kind that never shows. */
 export const SENTENCES = {
   'sitting.opened': (l, c) =>
@@ -372,10 +416,16 @@ export const SENTENCES = {
   },
   // A person getting or losing a role is a change of staff (no sentence of its own in the plan).
   'assignment.changed': (l, c) => c.say('lg_staff', { who: l.subject ?? c.say('lg_someone') }),
-  'staff.changed': (l, c) => c.say('lg_staff', { who: l.subject ?? c.say('lg_someone') }),
+  'staff.changed': (l, c) =>
+    l.setUp === undefined
+      ? c.say('lg_staff', { who: l.subject ?? c.say('lg_someone') })
+      : setUpText(l, l.setUp, c),
   'pin.changed': (l, c) => c.say('lg_pin', { who: l.subject ?? c.say('lg_someone') }),
   'pin.revealed': (l, c) => c.say('lg_pin_seen', { who: l.subject ?? c.say('lg_someone') }),
-  'device.changed': (l, c) => c.say('lg_device', { device: l.subject ?? c.say('lg_someone') }),
+  'device.changed': (l, c) =>
+    l.setUp === undefined
+      ? c.say('lg_device', { device: l.subject ?? c.say('lg_someone') })
+      : setUpText(l, l.setUp, c),
   'table_code.reissued': (l, c) => c.say('lg_code_new', { table: c.table(l) }),
   'table_code.revealed': (l, c) =>
     l.codeCount !== null && l.codeCount > 1

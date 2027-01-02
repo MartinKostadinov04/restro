@@ -126,15 +126,21 @@ export function PersonPhones({
     })
   }
 
-  // Somebody with an account of their own adds phones themselves: nothing to say here without one.
-  if (known.ownAccount && known.phones.length === 0) return null
+  // Somebody with an account of their own adds phones themselves, which only helps whoever manages them.
+  const addsOwn = known.ownAccount && known.mayEndPhone
+  if (known.ownAccount && known.phones.length === 0 && !addsOwn) return null
   return (
     <section className="grid grid-cols-1 gap-2" data-testid="person-phones">
       <h4 ref={title} tabIndex={-1} className="font-medium outline-none">
         {t('sf_ph_title')}
       </h4>
+      {addsOwn ? (
+        <p className="text-sm text-muted-foreground">{t('sf_ph_own_account', { name })}</p>
+      ) : null}
       {known.phones.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t('sf_ph_none')}</p>
+        known.ownAccount ? null : (
+          <p className="text-sm text-muted-foreground">{t('sf_ph_none')}</p>
+        )
       ) : (
         <ul className="divide-y rounded-lg border bg-card">
           {known.phones.map((phone) => (

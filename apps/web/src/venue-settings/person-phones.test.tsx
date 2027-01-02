@@ -127,8 +127,16 @@ describe('the phones', () => {
     expect(screen.queryAllByRole('button')).toEqual([])
   })
 
-  it('are not spoken of for somebody with an account of their own and no phone', () => {
+  it('are for somebody with an email to add themselves, and it says where', () => {
     draw({ ownAccount: true, mayAddPhone: false })
+    const section = screen.getByTestId('person-phones')
+    expect(section.textContent).toContain('signs in with email. They add a phone themselves')
+    expect(section.textContent).not.toContain('No phones yet')
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('are not spoken of to somebody who does not manage that person', () => {
+    draw({ ownAccount: true, mayAddPhone: false, mayEndPhone: false })
     expect(screen.queryByTestId('person-phones')).toBeNull()
   })
 

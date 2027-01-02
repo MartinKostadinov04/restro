@@ -32,6 +32,7 @@ import {
 } from './device-pairing'
 import { resolveGrants } from './grants'
 import { applyService, SERVICE_COMMANDS, type ServiceCommand } from './index'
+import { readLog } from './night-read'
 
 const KEY = 'a-test-device-code-key-of-32-characters-or-more'
 
@@ -580,6 +581,26 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
     }
     // And the code can't pair it again.
     expect(await pair(await tablet(), deviceId, code)).toMatchObject({ status: 'refused' })
+  })
+
+  it('the Log says each step with the tablet’s name, and nobody’s as a guest’s', async () => {
+    const name = 'Tablet of the Log'
+    const cancelled = await issue(name)
+    await run({ type: 'device.code_cancel', deviceId: cancelled.deviceId }, 'staff', owner())
+    const { code, deviceId } = await issue(name)
+    expect(await tryCode(code)).toMatchObject({ status: 'accepted' })
+    expect(await pair(await tablet(), deviceId, code)).toMatchObject({ status: 'accepted' })
+    const read = await readLog(world.app, { ...here(), actor: owner(), limit: 100 })
+    if (!read.ok) throw new Error(read.code)
+    const steps = read.page.rows.filter(({ subject }) => subject === name).toReversed()
+    const by = { kind: 'person', name: expect.any(String) }
+    expect(steps.map(({ setUp, who }) => [setUp?.step, setUp?.giver, who])).toEqual([
+      ['code_issued', null, by],
+      ['code_cancelled', null, by],
+      ['code_issued', null, by],
+      ['paired', null, { kind: 'restro' }],
+    ])
+    expect(read.page.rows.some(({ who }) => who.kind === 'guest')).toBe(false)
   })
 
   it('logs issuing, locking, pairing and removing with the device id and never a code or key', async () => {
