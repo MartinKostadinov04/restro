@@ -100,6 +100,7 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { moneyTold, ONE_CHARGED, ONE_NOT_CHARGED, ONE_UNKNOWN } from './money-told'
 import { namingCalls, notEndedOf, requestIdsOf } from './payment-trace'
 import { removedAccess } from './removed-access'
 import { simBudgets, TEST_WRITE_TIMEOUT_MS } from './sim-pace'
@@ -176,6 +177,12 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     values: unknown[] = [],
   ) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows as Row[])
+  const moneyOf = moneyTold({
+    pool: () => pool,
+    query,
+    venue: () => ({ tenantId, venueId: demo.venueId }),
+    manager: () => staff().actor,
+  })
   const causesOf = stopCauses(query)
   const notEnded = notEndedOf(query)
   const requestIds = requestIdsOf(query)
@@ -5300,6 +5307,243 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       expect(await ownCard(back.handle)).toBe('outcome_unknown')
       expect(await ownCard(kept.handle)).toBe('not_charged')
       expect(await seen()).toMatchObject({ state: 'not_charged', mine: null })
+    })
+
+    /** The provider lets the card's hold go by itself: a later reading shows it gone. */
+    const goneAtProvider = async (holdId: string) => {
+      const [hold] = await query<{ ref: string }>(
+        'select provider_payment_ref as ref from restro.payment_holds where id = $1',
+        [holdId],
+      )
+      await engine.release({
+        accountRef: providerRef(accountRef),
+        paymentRef: providerRef(hold?.ref ?? ''),
+        idempotencyKey: `gone-${holdId}`,
+      })
+    }
+    /** One run in which `onStep` hears every step; it ends as `end` says. */
+    async function runHearing(
+      id: string,
+      hear: (said: string) => void,
+      end: 'killed' | typeof PaymentStepRetry,
+    ) {
+      const hearing = {
+        ...env(),
+        onStep: async ({ step, outcome }: { step: string; outcome: string }) => {
+          hear(`${step}:${outcome}`)
+        },
+      }
+      await expect(preparePayment(hearing, target(id), deps())).rejects.toThrow(end)
+    }
+    const refuseNext = () => engine.fault('capture', { kind: 'refuse' })
+    /** The captures and releases of a card with a reading or an answer of its own, in order. */
+    const answersOf = async (holdId: string) =>
+      (
+        await query<{ said: string }>(
+          `select step || ':' || outcome || coalesce(':' || answer, '') as said
+             from restro.payment_steps where hold_id = $1 and step in ('capture', 'release')
+            order by seq`,
+          [holdId],
+        )
+      ).map((row) => row.said)
+
+    it('one card unanswered, then read as gone: neither card charged, the items back (#1523)', async () => {
+      const before = rowsOn(POS_TABLE)
+      const { id, first, second } = await oneUnanswered()
+      await goneAtProvider(first.holdId)
+      // Both cards are refused once, and the first one's hold is read after its refusal.
+      refuseNext()
+      await runHearing(id, (said) => said === 'capture:refused' && refuseNext(), PaymentStepRetry)
+      engine.clearFaults()
+      expect(await answersOf(first.holdId)).toContain('capture:unknown:gone')
+      expect(await answersOf(second.holdId)).not.toContain('capture:unknown:gone')
+      expect(await cardStates(id)).toEqual(['held', 'held'])
+
+      await removed()
+      await drive(id, 3)
+      expect(await stored(id)).toMatchObject({
+        state: 'not_charged',
+        reason: 'access_removed',
+        captured_minor: null,
+        settled: true,
+      })
+      expect(await cardStates(id)).toEqual(['not_charged', 'not_charged'])
+      expect(await moneyOf(id)).toEqual({
+        counted: ONE_NOT_CHARGED,
+        listedUnknown: false,
+        looks: [],
+      })
+      expect(await alertsOf(id)).toEqual(['payment_check_failed'])
+      expect(await ended(id)).toMatchObject({ back: true })
+      expect(await claimed(id)).toEqual([false])
+      expect(rowsOn(POS_TABLE)).toEqual(before)
+      expect(calls('closeBill')).toBe(0)
+    })
+
+    it.each([
+      ['let go', 'release:done', 'release:done'],
+      ['read as let go', 'release:unknown', 'release:unknown:landed'],
+    ])(
+      'one card unanswered, then %s after its refusals: neither card charged, the items back (#1523)',
+      async (_, last, recorded) => {
+        const before = rowsOn(POS_TABLE)
+        const { id, first } = await oneUnanswered()
+        const hear = (said: string) => {
+          if (said === 'capture:refused') refuseNext()
+          if (said === last) throw new Error('killed')
+        }
+        for (let run = 1; run < 3; run += 1) {
+          refuseNext()
+          await runHearing(id, hear, PaymentStepRetry)
+        }
+        refuseNext()
+        if (last === 'release:unknown') engine.fault('release', { kind: 'land_then_timeout' })
+        await runHearing(id, hear, 'killed')
+        engine.clearFaults()
+        expect((await answersOf(first.holdId)).at(-1)).toBe(recorded)
+        expect(await cardStates(id)).toEqual(['held', 'held'])
+
+        await removed()
+        await drive(id, 3)
+        expect(await stored(id)).toMatchObject({ state: 'not_charged', settled: true })
+        expect(await cardStates(id)).toEqual(['not_charged', 'not_charged'])
+        expect(await moneyOf(id)).toEqual({
+          counted: ONE_NOT_CHARGED,
+          listedUnknown: false,
+          looks: [],
+        })
+        expect(await ended(id)).toMatchObject({ back: true })
+        expect(rowsOn(POS_TABLE)).toEqual(before)
+      },
+    )
+
+    it('two cards unanswered, one then read as gone: it is not charged, the other and the payment stay unknown (#1523)', async () => {
+      const { id, first, second } = await oneUnanswered()
+      await goneAtProvider(first.holdId)
+      refuseNext()
+      // The first card's hold is read as gone; the second one's capture then gets no answer.
+      const hear = (said: string) => {
+        if (said !== 'capture:unknown') return
+        engine.failReads()
+        engine.fault('capture', { kind: 'timeout_before' })
+      }
+      await runHearing(id, hear, PaymentStepRetry)
+      engine.clearFaults()
+      expect((await answersOf(first.holdId)).at(-1)).toBe('capture:unknown:gone')
+      expect((await answersOf(second.holdId)).at(-1)).toBe('capture:unknown:unknown')
+
+      await removed()
+      await drive(id, 3)
+      expect(await stored(id)).toMatchObject({
+        state: 'outcome_unknown',
+        reason: 'access_removed',
+        settled: true,
+      })
+      expect(await cardStates(id)).toEqual(['not_charged', 'outcome_unknown'])
+      expect(await moneyOf(id)).toEqual({
+        counted: ONE_UNKNOWN,
+        listedUnknown: true,
+        looks: ['unknown'],
+      })
+      expect(await alertsOf(id)).toEqual(['payment_outcome_unknown', 'payment_stranded'])
+      expect(await ended(id)).toMatchObject({ back: false })
+      expect(await claimed(id)).toEqual([true])
+    })
+
+    it('one card charged, the other unanswered and then read as gone: not charged, the charged card’s refund asked, the items kept (#1523)', async () => {
+      const { id, first, second } = await oneUnanswered()
+      await goneAtProvider(first.holdId)
+      refuseNext()
+      await runHearing(id, () => {}, PaymentStepRetry)
+      engine.clearFaults()
+      expect((await answersOf(first.holdId)).at(-1)).toBe('capture:unknown:gone')
+      expect(await cardStates(id)).toEqual(['held', 'captured'])
+
+      await removed()
+      await drive(id, 3)
+      expect(await stored(id)).toMatchObject({
+        state: 'not_charged',
+        reason: 'access_removed',
+        settled: true,
+      })
+      expect(await cardStates(id)).toEqual(['not_charged', 'captured'])
+      expect(await moneyOf(id)).toEqual({
+        counted: ONE_CHARGED,
+        listedUnknown: false,
+        looks: ['locked_charged'],
+      })
+      expect(await refundRows(id)).toMatchObject([
+        { origin: 'share_ended', hold_id: second.holdId },
+      ])
+      expect(await ended(id)).toMatchObject({ back: false })
+      expect(await claimed(id)).toEqual([true])
+      expect(await alertsOf(id)).not.toContain('payment_outcome_unknown')
+      expect(calls('closeBill')).toBe(0)
+    })
+
+    it.each([
+      ['while the share waits for another card', false],
+      ['while its charged card is refunded and the items go back', true],
+    ])(
+      'one card charged, the other unanswered and then let go, removed %s: not charged, one refund, the items kept (#1523)',
+      async (_, refunding) => {
+        const { id, first, second } = await oneUnanswered()
+        for (let run = 0; run < 3; run += 1) {
+          refuseNext()
+          await drive(id, 1)
+        }
+        engine.clearFaults()
+        expect((await answersOf(first.holdId)).at(-1)).toBe('release:done')
+        expect(await cardStates(id)).toEqual(['released', 'captured'])
+        expect(await stored(id)).toMatchObject({ state: 'checked', reason: 'share_short' })
+        if (refunding) {
+          await overdue(id)
+          expect(await drive(id, 3)).toMatchObject({ state: 'isolated', reason: 'share_refunded' })
+        }
+
+        await removed()
+        await drive(id, 3)
+        expect(await stored(id)).toMatchObject({
+          state: 'not_charged',
+          reason: 'access_removed',
+          settled: true,
+        })
+        expect(await cardStates(id)).toEqual(['released', 'captured'])
+        expect(await moneyOf(id)).toMatchObject({ counted: ONE_CHARGED, listedUnknown: false })
+        expect(await refundRows(id)).toMatchObject([
+          { origin: 'share_ended', hold_id: second.holdId },
+        ])
+        expect(await ended(id)).toMatchObject({ back: false })
+        expect(await claimed(id)).toEqual([true])
+      },
+    )
+
+    it('the bill closed already, a card’s attempt unanswered and its hold let go just before the removal: it ends, and is not asked for ever (#1523)', async () => {
+      const id = await closedOnTheTill()
+      const [first] = await holdsOf(id)
+      engine.failReads()
+      engine.fault('capture', { kind: 'timeout_before' })
+      await drive(id, 1)
+      engine.clearFaults()
+      const hear = (said: string) => {
+        if (said === 'release:done') throw new Error('killed')
+      }
+      for (let run = 1; run < 3; run += 1) {
+        refuseNext()
+        await runHearing(id, hear, PaymentStepRetry)
+      }
+      refuseNext()
+      await runHearing(id, hear, 'killed')
+      engine.clearFaults()
+      expect((await answersOf(first?.id ?? '')).at(-1)).toBe('release:done')
+      expect(await cardStates(id)).toEqual(['held', 'captured'])
+
+      await removed()
+      const before = await steps(id)
+      expect(await drive(id, 6)).toMatchObject({ state: 'outcome_unknown', captured_minor: '4000' })
+      expect(await steps(id)).toEqual(before)
+      expect(await cardStates(id)).toEqual(['outcome_unknown', 'captured'])
+      expect(await refundRows(id)).toEqual([])
     })
 
     it('one card unanswered: that card and the payment unknown, the other not charged, all items claimed', async () => {

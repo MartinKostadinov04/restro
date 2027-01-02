@@ -128,6 +128,7 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { moneyTold, ONE_NOT_CHARGED } from './money-told'
 import { namingCalls, notEndedOf, requestIdsOf } from './payment-trace'
 import { removedAccess } from './removed-access'
 import { simBudgets, TEST_WRITE_TIMEOUT_MS } from './sim-pace'
@@ -232,6 +233,12 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     values: unknown[] = [],
   ) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows as Row[])
+  const moneyOf = moneyTold({
+    pool: () => pool,
+    query,
+    venue: () => ({ tenantId, venueId: demo.venueId }),
+    manager: () => ({ kind: 'user', userId: managerId, sessionId: 'session-manager' }),
+  })
   const causesOf = stopCauses(query)
   const notEnded = notEndedOf(query)
   const requestIds = requestIdsOf(query)
@@ -4722,6 +4729,96 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(await refusedAs('all')).toMatchObject({ code: 'being_paid' })
     })
 
+    /** The provider lets the payment's hold go by itself: a later reading shows it gone. */
+    const goneAtProvider = async (id: string) =>
+      engine.release({
+        accountRef: own(),
+        paymentRef: providerRef((await stored(id))?.provider_payment_ref ?? ''),
+        idempotencyKey: `gone-${id}`,
+      })
+    /**
+     * A capture with no answer, then a refused one after which Restro learned that the card can't be
+     * charged any more: the worker dies right after it recorded `last`.
+     */
+    async function answeredAfter(last: 'capture:unknown' | 'release:done' | 'release:unknown') {
+      const id = await unanswered('timeout_before')
+      if (last === 'capture:unknown') await goneAtProvider(id)
+      if (last === 'release:unknown') engine.fault('release', { kind: 'land_then_timeout' })
+      engine.fault('capture', { kind: 'refuse' })
+      const [step = '', outcome = ''] = last.split(':')
+      await killAfter(id, step, outcome)
+      engine.clearFaults()
+      expect(await stored(id)).toMatchObject({ state: 'checked', captured_minor: null })
+      return id
+    }
+
+    it.each([
+      ['its hold read as gone', 'capture:unknown', 'unknown', 'gone'],
+      ['its hold let go', 'release:done', 'done', null],
+      ['its release read as landed', 'release:unknown', 'unknown', 'landed'],
+    ] as const)(
+      'a capture with no answer, then %s: not charged, the items back and free (#1523)',
+      async (_, last, outcome, answer) => {
+        const before = rowsOn(POS_TABLE)
+        const id = await answeredAfter(last)
+        const [step] = last.split(':')
+        const recorded = await query<{ outcome: string; answer: string | null }>(
+          `select outcome, answer from restro.payment_steps
+            where payment_id = $1 and step = $2 order by seq desc limit 1`,
+          [id, step],
+        )
+        expect(recorded).toEqual([{ outcome, answer }])
+        await removed()
+        await drive(id, 3)
+        expect(await stored(id)).toMatchObject({
+          state: 'not_charged',
+          reason: 'access_removed',
+          captured_minor: null,
+          settled: true,
+        })
+        expect(await moneyOf(id)).toEqual({
+          counted: ONE_NOT_CHARGED,
+          listedUnknown: false,
+          looks: [],
+        })
+        expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+        expect(await ended(id)).toMatchObject({ back: true, form: false })
+        expect(rowsOn(POS_TABLE)).toEqual(before)
+        expect(await claims(id)).toEqual([false])
+        expect(calls('closeBill')).toBe(0)
+      },
+    )
+
+    it('a capture with no answer, its hold gone, and the removal while the items go back: it ends once they are (#1523)', async () => {
+      const before = rowsOn(POS_TABLE)
+      const id = await answeredAfter('capture:unknown')
+      await killAfter(id, 'undoIsolate', 'attempting')
+      expect(await stored(id)).toMatchObject({ state: 'isolated' })
+      expect(rowsOn(POS_TABLE)).not.toEqual(before)
+      await removed()
+      const moving: string[] = []
+      const seeing = {
+        ...env(),
+        onStep: async ({ step, outcome }: { readonly step: string; readonly outcome: string }) => {
+          moving.push(`${step}:${outcome} ${(await stored(id))?.state}`)
+        },
+      }
+      for (let run = 0; run < 3; run += 1) {
+        // The move the worker died in may still land until the read-back window is over.
+        await pass(id, TIMINGS.readBackWindowMs)
+        await preparePayment(seeing, target(id), deps()).catch((error) => {
+          if (!(error instanceof PaymentStepRetry)) throw error
+        })
+      }
+      // The move back is recorded while the payment is open, never on one that had ended.
+      expect(moving).toContain('undoIsolate:done isolated')
+      expect(moving.filter((said) => !said.endsWith(' isolated'))).toEqual([])
+      expect(await stored(id)).toMatchObject({ state: 'not_charged', settled: true })
+      expect(await ended(id)).toMatchObject({ back: true })
+      expect(rowsOn(POS_TABLE)).toEqual(before)
+      expect(await alertsOf(id)).not.toContain('payment_outcome_unknown:null')
+    })
+
     it('a capture with no answer: outcome unknown, the team and staff told, the items never free', async () => {
       const id = await unanswered()
       await removed()
@@ -5814,6 +5911,48 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           )
           // Never told as "the card was not charged".
           expect(owners?.outcome).toBe('unknown')
+        },
+      )
+
+      // The worker died between recording what became of the hold and ending the payment. The bill is
+      // closed and its money owed, and no later run may ask the account again, so this ends it.
+      it.each(
+        bills.flatMap(([name, bill]) =>
+          (
+            [
+              ['let go', 'done'],
+              ['read as let go', 'unknown'],
+            ] as const
+          ).map(([how, outcome]) => [name, how, outcome, bill] as const),
+        ),
+      )(
+        '%s, an earlier attempt unanswered, the hold %s just before the removal: it ends, and is not asked for ever (#1523)',
+        async (_, __, outcome, bill) => {
+          const id = await bill()
+          engine.failReads()
+          engine.fault('capture', { kind: 'timeout_before' })
+          await drive(id, 1)
+          engine.clearFaults()
+          engine.fault('capture', { kind: 'refuse' })
+          if (outcome === 'unknown') engine.fault('release', { kind: 'land_then_timeout' })
+          await pass(id, BETWEEN_RUNS_MS)
+          await killAfter(id, 'release', outcome)
+          engine.clearFaults()
+          expect(['closed', 'unconfirmed']).toContain((await stored(id))?.state)
+
+          await access.remove(accountRef)
+          const { overrides, captured } = watching()
+          const { row, retries } = await drive(id, 4, overrides)
+          expect(row).toMatchObject({
+            state: 'outcome_unknown',
+            captured_minor: null,
+            settled: true,
+          })
+          expect(captured).toEqual([])
+          expect(retries).toEqual([])
+          const added = await alertsOf(id)
+          expect(added).toContain('payment_outcome_unknown:null')
+          expect(added).toContain('payment_capture_failed:money.follow_up')
         },
       )
 
