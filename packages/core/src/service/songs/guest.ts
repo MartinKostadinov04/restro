@@ -56,7 +56,7 @@ import { isFinalPaymentState } from '../capture-state'
 import type { ServiceOptions } from '../engine'
 import { hashPaymentHandle, type QueuePayment } from '../guest'
 import { type GuestStop, paymentStop } from '../guest-stopped'
-import { refundedInFull } from '../refund-result'
+import { refundMadeInFull, refundsHeldSql } from '../refund-result'
 import type { ServiceResult } from '../results'
 import { queueOrder, requestStands, songPaymentAccountOf } from './rows'
 
@@ -579,6 +579,7 @@ export async function readGuestSongs(
                 providerAccountRef: payments.providerAccountRef,
                 capturedMinor: payments.capturedMinor,
                 refundedMinor: payments.refundedMinor,
+                heldMinor: refundsHeldSql,
                 sharedMinor: payments.sharedMinor,
               },
               // The Log is the only record that the hold ever stood (#770): the same transaction that
@@ -760,7 +761,7 @@ export async function readGuestSongs(
           // refused (`request_missing`, `report_open`), so the screen offers nothing it cannot do.
           canReport: row.ownAsk && report === null,
           ...(stopped === undefined ? {} : { stopped }),
-          ...(row.moneyState === 'captured' && row.payment !== null && refundedInFull(row.payment)
+          ...(row.moneyState === 'captured' && row.payment !== null && refundMadeInFull(row.payment)
             ? { refundedInFull: true as const }
             : {}),
         }

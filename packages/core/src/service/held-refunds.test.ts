@@ -1,0 +1,550 @@
+// A refund the provider took and still holds (#1398), on a real Postgres as the restro_app role:
+// while it is held nobody is told it was made, and no money can be given back twice; then it is made,
+// or it fails. Restro's own refund and one made on the provider's own page, the order readings come
+// in, rows the app before this change wrote, the alert after a day and the hourly reading. Every
+// state is written by the real commands, from the provider's reading, except where a test says whose
+// row it starts from. Skipped without a database.
+import { createHash, randomUUID } from 'node:crypto'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { hasDatabase } from '../apply/test-database'
+import { newId } from '../ids'
+import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { quietReceivers } from './alert-rules'
+import type { ServiceActor, ServiceContext } from './context'
+import {
+  applyService,
+  pendingRefunds,
+  readNightPayments,
+  readPaymentDetail,
+  readTonight,
+  type ServiceCommand,
+} from './index'
+import { refundKey } from './refund-steps'
+
+describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_app role)', () => {
+  let world: ServiceWorld
+  let annId: string
+  let milaId: string
+
+  /** A staff member with these rights and a name of their own (every seeded one is "Waiter"). */
+  async function person(name: string, permissions: readonly string[]): Promise<string> {
+    const userId = await world.addUser('member')
+    const memberId = await world.addStaff(permissions, userId)
+    await world.owner.query('update restro.staff_members set display_name = $2 where id = $1', [
+      memberId,
+      name,
+    ])
+    return userId
+  }
+
+  beforeAll(async () => {
+    world = await openServiceWorld('held-refunds')
+    annId = await person('Ann', ['alerts.answer'])
+    milaId = await person('Mila', ['night.view_full', 'log.view', 'money.follow_up'])
+    await world.owner.query(
+      `insert into restro.payment_accounts
+         (tenant_id, venue_id, provider_kind, account_ref, state, connected_at, source, actor, job_id)
+       values ($1, $2, 'sim-pay', $3, 'connected', now(), 'restro', 'system', 'test-seed')`,
+      [world.tenantId, world.venueId, `simacct_${randomUUID().replaceAll('-', '')}`],
+    )
+  })
+  afterAll(async () => {
+    await world?.close()
+  })
+  beforeEach(() => connected())
+
+  /** Restro has its access to the venue's payment account. */
+  const connected = () =>
+    world.owner.query(
+      `update restro.payment_accounts set state = 'connected', checks = '{}' where venue_id = $1`,
+      [world.venueId],
+    )
+  /** Restro was removed from the account, and that is recorded (D214). */
+  const removed = (reason = 'access_removed') =>
+    world.owner.query(
+      `update restro.payment_accounts set state = 'lost_access', checks = $2::jsonb where venue_id = $1`,
+      [world.venueId, JSON.stringify({ lostReason: reason })],
+    )
+
+  const user = (userId: string): ServiceActor => ({ kind: 'user', userId, sessionId: 'session-1' })
+  const context = (actor: ServiceActor, origin: ServiceContext['origin'] = 'staff') =>
+    ({
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      origin,
+      actor,
+      jobId: `held-refunds-${randomUUID()}`,
+      via: origin === 'staff' ? 'tonight' : 'worker',
+    }) as ServiceContext
+  const run = async (command: unknown, ctx: ServiceContext) =>
+    (await applyService(world.app, command as ServiceCommand, ctx)).result
+  const by = (userId: string) => context(user(userId))
+  const worker = () => context({ kind: 'system' }, 'worker')
+
+  const tap = (paymentId: string, position = 1) =>
+    run({ type: 'payment.refund_line', paymentId, position }, by(annId))
+  const storno = (refundId: string) => run({ type: 'payment.storno_done', refundId }, by(milaId))
+  const noReceipt = (refundId: string) => run({ type: 'payment.no_receipt', refundId }, by(milaId))
+  const refundIdOf = (result: unknown) =>
+    (result as { details: { refundId: string } }).details.refundId
+
+  // The refund job's own steps, as `runPaymentRefunds` records them.
+  const step = (refundId: string, outcome: string, more: Record<string, unknown> = {}) =>
+    run(
+      {
+        type: 'payment.refund_sent',
+        refundId,
+        outcome,
+        idempotencyKey: refundId,
+        ...more,
+      },
+      worker(),
+    )
+  const begun = (refundId: string, call = 0) =>
+    step(refundId, 'attempting', { idempotencyKey: refundKey(refundId, call) })
+  const sent = (refundId: string, ref: string) => step(refundId, 'sent', { providerRefundRef: ref })
+
+  interface Paid {
+    readonly id: string
+    readonly ref: string
+    readonly capturedMinor: number
+  }
+  const observe = (
+    paid: Paid,
+    refunds: readonly {
+      ref: string
+      amountMinor: number
+      rf?: string
+      failed?: boolean
+      pending?: boolean
+    }[],
+  ) =>
+    run(
+      {
+        type: 'payment.observe',
+        paymentId: paid.id,
+        providerKind: 'sim-pay',
+        providerPaymentRef: paid.ref,
+        capturedMinor: paid.capturedMinor,
+        refunds: refunds.map((refund) => ({
+          ref: refund.ref,
+          amountMinor: refund.amountMinor,
+          failed: refund.failed ?? false,
+          pending: refund.pending ?? false,
+          ...(refund.rf === undefined ? {} : { restroRefundId: refund.rf }),
+        })),
+        dispute: null,
+        disputeDueAt: null,
+      },
+      worker(),
+    )
+
+  async function sittingOf(table: string) {
+    const open = await world.owner.query<{ id: string; day: string }>(
+      'select id, service_date::text as day from restro.sittings where table_id = $1 and ended_at is null',
+      [table],
+    )
+    const found =
+      open.rows[0] ??
+      (
+        await world.owner.query<{ id: string; day: string }>(
+          'select id, service_date::text as day from restro.sittings where id = $1',
+          [await world.openSitting(table)],
+        )
+      ).rows[0]
+    if (found === undefined) throw new Error('no sitting')
+    return { ...found, table }
+  }
+  let nextTable = 0
+  const someTable = () => world.tables[nextTable++ % world.tables.length] as string
+
+  /**
+   * A payment of 22.00 at a table: line 1 for 12.00, line 2 for 10.00. Captured with its receipt, or
+   * charged while the till never answered the close (`unconfirmed`), with no receipt known.
+   */
+  async function paid(state: 'captured' | 'unconfirmed' = 'captured'): Promise<Paid> {
+    const s = await sittingOf(someTable())
+    const id = newId('py')
+    const ref = `simpay_${randomUUID().replaceAll('-', '')}`
+    const done = state === 'captured'
+    await world.owner.query(
+      `insert into restro.payments
+         (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, reason,
+          handle_hash, amount_minor, tip_minor, captured_minor, refunded_minor, currency,
+          provider_kind, provider_payment_ref, receipt_number, fiscal_memory_number, settled_at,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6::date, 'on_bill', $9, $10, $7, 2200, 0, $11, 0, 'EUR',
+               'sim-pay', $8, $12, $13, now(), 'restro', 'system', 'test-seed')`,
+      [
+        id,
+        world.tenantId,
+        world.venueId,
+        s.table,
+        s.id,
+        s.day,
+        createHash('sha256').update(id).digest('hex'),
+        ref,
+        state,
+        done ? null : 'close_unknown',
+        2_200,
+        done ? 'R-001290' : null,
+        done ? 'FM-12345' : null,
+      ],
+    )
+    for (const [index, closed] of [1_200, 1_000].entries()) {
+      await world.owner.query(
+        `insert into restro.payment_lines
+           (tenant_id, venue_id, payment_id, table_id, position, quantity, pos_amount_minor,
+            display_name, closed_minor, closed_quantity, open, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, '1', $6, $7, $8, $9, $10, 'restro', 'system', 'test-seed')`,
+        [
+          world.tenantId,
+          world.venueId,
+          id,
+          s.table,
+          index + 1,
+          closed,
+          `Line ${index + 1}`,
+          done ? closed : null,
+          done ? '1' : null,
+          !done,
+        ],
+      )
+    }
+    return { id, ref, capturedMinor: 2_200 }
+  }
+
+  interface Row {
+    id: string
+    failed_at: Date | null
+    confirmed_at: Date | null
+    pending_at: Date | null
+    unknown_at: Date | null
+    provider_refund_ref: string | null
+    answer: string | null
+    answered_by: string | null
+    storno_at: Date | null
+    no_receipt_at: Date | null
+    amount_minor: string
+  }
+  const rowsOf = async (paymentId: string) =>
+    (
+      await world.owner.query<Row>(
+        `select id, failed_at, confirmed_at, pending_at, unknown_at, provider_refund_ref, answer, answered_by,
+                storno_at, no_receipt_at, amount_minor
+           from restro.payment_refunds where payment_id = $1 order by seen_at, created_at, id`,
+        [paymentId],
+      )
+    ).rows
+  const rowOf = async (paymentId: string, refundId: string) => {
+    const row = (await rowsOf(paymentId)).find((one) => one.id === refundId)
+    if (row === undefined) throw new Error('no such refund')
+    return row
+  }
+  const refundedMinor = async (paymentId: string) =>
+    Number(
+      (
+        await world.owner.query<{ refunded_minor: string }>(
+          'select refunded_minor from restro.payments where id = $1',
+          [paymentId],
+        )
+      ).rows[0]?.refunded_minor,
+    )
+  const logOf = async (paymentId: string, kind: string) =>
+    (
+      await world.owner.query<{ to_state: string | null; actor: string; details: unknown }>(
+        `select to_state, actor, details from restro.log_entries
+          where payment_id = $1 and kind = $2 order by seq`,
+        [paymentId, kind],
+      )
+    ).rows
+
+  const reader = () => ({
+    tenantId: world.tenantId,
+    venueId: world.venueId,
+    actor: user(milaId),
+  })
+
+  const alertsOf = async (paymentId: string, kind = 'payment_refunded') =>
+    (
+      await world.owner.query<{
+        id: string
+        kind: string
+        done_at: Date | null
+        details: Record<string, unknown>
+      }>(
+        `select id, kind, done_at, details from restro.alerts
+          where subject_id = $1 and kind = $2 order by raised_at, id`,
+        [paymentId, kind],
+      )
+    ).rows
+  const openAlerts = async (paymentId: string, kind?: string) =>
+    (await alertsOf(paymentId, kind)).filter((alert) => alert.done_at === null)
+
+  /** What staff read of one refund: Tonight, the night's payments and the payment's sheet. */
+  async function seen(paymentId: string, refundId: string) {
+    const tonight = await readTonight(world.app, reader())
+    if (!tonight.ok) throw new Error(tonight.code)
+    const night = await readNightPayments(world.app, reader())
+    if (!night.ok) throw new Error(night.code)
+    const sheet = await readPaymentDetail(world.app, { ...reader(), paymentId })
+    if (!sheet.ok) throw new Error(sheet.code)
+    const mine = <T extends { readonly refundId: string }>(rows: readonly T[] | undefined) =>
+      (rows ?? []).find((row) => row.refundId === refundId)
+    const record = mine(night.payments.money?.refunds)
+    const line = mine(sheet.detail?.refunds)
+    return {
+      storno: mine(tonight.tonight.refunds?.storno) !== undefined,
+      night: record && { held: record.held, sending: record.sending, failed: record.failed },
+      sheet: line && { held: line.held, confirmed: line.confirmed, failed: line.failed },
+      line: sheet.detail?.lines.find((one) => one.position === 1)?.refund?.state ?? null,
+      total: sheet.detail?.payment.refundedMinor,
+    }
+  }
+  const states = async (paymentId: string, kind = 'payment.refund_seen') =>
+    (await logOf(paymentId, kind)).map((entry) => entry.to_state)
+
+  /** A refund of line 1 asked for and sent: the provider took it and named it. */
+  async function asked() {
+    const payment = await paid()
+    const refundId = refundIdOf(await tap(payment.id))
+    await begun(refundId)
+    const ref = `re_${randomUUID()}`
+    expect(await sent(refundId, ref)).toMatchObject({ status: 'accepted' })
+    const read = (more: { failed?: boolean; pending?: boolean } = {}) =>
+      observe(payment, [{ ref, amountMinor: 1_200, rf: refundId, ...more }])
+    return { payment, refundId, ref, read }
+  }
+  /** A refund of 5.00 made on the provider's own page, first read held unless said otherwise. */
+  async function outside(first: { failed?: boolean; pending?: boolean } = { pending: true }) {
+    const payment = await paid()
+    const ref = `re_${randomUUID()}`
+    const read = (more: { failed?: boolean; pending?: boolean } = {}) =>
+      observe(payment, [{ ref, amountMinor: 500, ...more }])
+    expect(await read(first)).toMatchObject({ status: 'accepted' })
+    const refundId = (await rowsOf(payment.id))[0]?.id ?? ''
+    return { payment, refundId, ref, read }
+  }
+
+  describe('a refund Restro sent', () => {
+    it('is not confirmed while the provider holds it, then is once made', async () => {
+      const { payment, refundId, read } = await asked()
+      expect(await read({ pending: true })).toMatchObject({ details: { changed: true } })
+      const held = await rowOf(payment.id, refundId)
+      expect(held.confirmed_at).toBeNull()
+      expect(held.pending_at).not.toBeNull()
+      // The money is gone from what can be given back, and nobody is told it was given back.
+      expect(await refundedMinor(payment.id)).toBe(1_200)
+      expect(await seen(payment.id, refundId)).toMatchObject({
+        night: { held: true, sending: true, failed: false },
+        sheet: { held: true, confirmed: false, failed: false },
+        line: 'sending',
+        total: 0,
+      })
+
+      expect(await read()).toMatchObject({ details: { changed: true } })
+      const made = await rowOf(payment.id, refundId)
+      expect(made.confirmed_at).not.toBeNull()
+      expect(made.pending_at).toBeNull()
+      expect(await refundedMinor(payment.id)).toBe(1_200)
+      expect(await seen(payment.id, refundId)).toMatchObject({
+        night: { held: false, sending: false },
+        sheet: { held: false, confirmed: true },
+        total: 1_200,
+      })
+    })
+
+    it('that fails after it was held goes the way of any failed refund', async () => {
+      const { payment, refundId, read } = await asked()
+      await read({ pending: true })
+      await read({ failed: true })
+      const row = await rowOf(payment.id, refundId)
+      expect(row.failed_at).not.toBeNull()
+      expect(row.confirmed_at).toBeNull()
+      expect(row.pending_at).toBeNull()
+      expect(await refundedMinor(payment.id)).toBe(0)
+      // The same line can be given back again, as after any failed refund.
+      expect(await tap(payment.id)).toMatchObject({ status: 'accepted' })
+    })
+
+    it('counts once against what is left: the other line can still be given back', async () => {
+      const { payment, read } = await asked()
+      await read({ pending: true })
+      expect((await tap(payment.id)).status).not.toBe('accepted')
+      const second = await tap(payment.id, 2)
+      expect(second).toMatchObject({ status: 'accepted' })
+      expect(Number((await rowOf(payment.id, refundIdOf(second))).amount_minor)).toBe(1_000)
+    })
+
+    it('is not in the list of refunds still to send or to find', async () => {
+      const { payment, refundId, read } = await asked()
+      await read({ pending: true })
+      const ids: string[] = []
+      for await (const entry of pendingRefunds(world.app)) {
+        if ('refund' in entry) ids.push(entry.refund.refundId)
+      }
+      expect(ids).not.toContain(refundId)
+      expect(await rowsOf(payment.id)).toHaveLength(1)
+    })
+  })
+
+  describe('a refund made on the provider’s own page', () => {
+    it('reads as held, with no storno asked for, until it is made', async () => {
+      const { payment, refundId, read } = await outside()
+      expect(await refundedMinor(payment.id)).toBe(500)
+      expect(await seen(payment.id, refundId)).toMatchObject({
+        storno: false,
+        night: { held: true, failed: false },
+        sheet: { held: true, confirmed: false },
+        total: 0,
+      })
+      expect(await states(payment.id)).toEqual(['held'])
+      expect(await storno(refundId)).toMatchObject({ status: 'refused' })
+      expect(await noReceipt(refundId)).toMatchObject({ status: 'refused' })
+      const [alert, ...others] = await alertsOf(payment.id)
+      expect(others).toEqual([])
+      expect(alert?.details).toMatchObject({ held: true, outsideRestro: true })
+      expect(
+        quietReceivers('payment_refunded', alert?.details ?? {}, { ordering: true }),
+      ).toContain('venueTelegram')
+
+      await read()
+      expect(await refundedMinor(payment.id)).toBe(500)
+      expect(await seen(payment.id, refundId)).toMatchObject({
+        storno: true,
+        night: { held: false },
+        sheet: { held: false, confirmed: true },
+        total: 500,
+      })
+      expect(await states(payment.id)).toEqual(['held', 'seen'])
+      const open = await openAlerts(payment.id)
+      expect(open).toHaveLength(1)
+      expect(open[0]?.details.held).toBeUndefined()
+      expect(
+        quietReceivers('payment_refunded', open[0]?.details ?? {}, { ordering: true }),
+      ).not.toContain('venueTelegram')
+      expect(await storno(refundId)).toMatchObject({ status: 'accepted' })
+    })
+
+    it('that fails after it was held asks for nothing', async () => {
+      const { payment, refundId, read } = await outside()
+      await read({ failed: true })
+      expect(await refundedMinor(payment.id)).toBe(0)
+      expect(await seen(payment.id, refundId)).toMatchObject({
+        storno: false,
+        night: { held: false, failed: true },
+        sheet: { held: false, failed: true },
+        total: 0,
+      })
+      expect(await openAlerts(payment.id)).toEqual([])
+      expect(await states(payment.id)).toEqual(['held', 'failed'])
+    })
+
+    it('made at its first reading is as it always was', async () => {
+      const { payment, refundId } = await outside({})
+      expect((await rowOf(payment.id, refundId)).pending_at).toBeNull()
+      expect(await seen(payment.id, refundId)).toMatchObject({
+        storno: true,
+        night: { held: false },
+        total: 500,
+      })
+      expect(await states(payment.id)).toEqual(['seen'])
+    })
+
+    it('held since an earlier service day is asked for once made', async () => {
+      const { payment, refundId, read } = await outside()
+      await world.owner.query(
+        `update restro.payment_refunds set service_date = service_date - 1, seen_at = seen_at - interval '1 day'
+          where id = $1`,
+        [refundId],
+      )
+      await read()
+      expect((await seen(payment.id, refundId)).storno).toBe(true)
+      expect((await seen(payment.id, refundId)).night).toMatchObject({ held: false })
+    })
+  })
+
+  describe('the order readings come in', () => {
+    it('held at every reading is recorded and told once', async () => {
+      const { payment, refundId, read } = await outside()
+      const first = await rowOf(payment.id, refundId)
+      for (let n = 0; n < 3; n += 1) {
+        expect(await read({ pending: true })).toMatchObject({ details: { changed: false } })
+      }
+      expect((await rowOf(payment.id, refundId)).pending_at).toEqual(first.pending_at)
+      expect(await states(payment.id)).toEqual(['held'])
+      expect(await alertsOf(payment.id)).toHaveLength(1)
+    })
+
+    it('an older "held" written after "made" is put right by the next reading, telling nobody twice', async () => {
+      const { payment, refundId, read } = await outside()
+      await read()
+      expect(await storno(refundId)).toMatchObject({ status: 'accepted' })
+      const told = (await alertsOf(payment.id)).length
+      await read({ pending: true })
+      // Said as it was last read, and the storno a person made stays made.
+      expect((await rowOf(payment.id, refundId)).storno_at).not.toBeNull()
+      await read()
+      expect((await rowOf(payment.id, refundId)).pending_at).toBeNull()
+      expect(await alertsOf(payment.id)).toHaveLength(told)
+      expect(await refundedMinor(payment.id)).toBe(500)
+      expect((await seen(payment.id, refundId)).total).toBe(500)
+    })
+
+    it('an older "held" written after Restro’s own was made does the same', async () => {
+      const { payment, refundId, read } = await asked()
+      await read()
+      await read({ pending: true })
+      expect(await refundedMinor(payment.id)).toBe(1_200)
+      await read()
+      const row = await rowOf(payment.id, refundId)
+      expect(row.confirmed_at).not.toBeNull()
+      expect(row.pending_at).toBeNull()
+    })
+  })
+
+  // The app before this change says a held refund was made, and never writes `pending_at`.
+  describe('a row the older app wrote', () => {
+    it('confirmed while held: reads as made until the next reading says it is held', async () => {
+      const { payment, refundId, read } = await asked()
+      await read() // the older app's reading of a held refund
+      expect((await seen(payment.id, refundId)).total).toBe(1_200)
+      await read({ pending: true })
+      const row = await rowOf(payment.id, refundId)
+      expect(row.confirmed_at).toBeNull()
+      expect(row.pending_at).not.toBeNull()
+      expect(await seen(payment.id, refundId)).toMatchObject({ line: 'sending', total: 0 })
+      await read()
+      expect(await seen(payment.id, refundId)).toMatchObject({ total: 1_200 })
+    })
+
+    it('added as made while held: its storno is not asked for while held, nor told twice', async () => {
+      const { payment, refundId, read } = await outside({})
+      expect(await alertsOf(payment.id)).toHaveLength(1)
+      await read({ pending: true })
+      expect(await seen(payment.id, refundId)).toMatchObject({ storno: false, total: 0 })
+      await read()
+      expect(await seen(payment.id, refundId)).toMatchObject({ storno: true, total: 500 })
+      expect(await alertsOf(payment.id)).toHaveLength(1)
+      expect(await openAlerts(payment.id)).toHaveLength(1)
+    })
+
+    it('held, then confirmed by the older app: still reads as held until it is made', async () => {
+      const { payment, refundId, read } = await asked()
+      await read({ pending: true })
+      await world.owner.query(
+        'update restro.payment_refunds set confirmed_at = now() where id = $1',
+        [refundId],
+      )
+      expect(await seen(payment.id, refundId)).toMatchObject({
+        sheet: { held: true, confirmed: false },
+        total: 0,
+      })
+      await read()
+      expect(await seen(payment.id, refundId)).toMatchObject({
+        sheet: { held: false, confirmed: true },
+        total: 1_200,
+      })
+    })
+  })
+})

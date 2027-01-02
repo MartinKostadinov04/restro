@@ -170,7 +170,12 @@ describe.skipIf(!hasDatabase)("a party's prepayment off the bill (as the restro_
   const observePrepayment = (
     party: string,
     reading: {
-      readonly refunds?: readonly { ref: string; amountMinor: number }[]
+      readonly refunds?: readonly {
+        ref: string
+        amountMinor: number
+        pending?: boolean
+        failed?: boolean
+      }[]
       readonly dispute?: 'open' | 'won' | 'lost' | null
     },
   ) => {
@@ -664,6 +669,36 @@ describe.skipIf(!hasDatabase)("a party's prepayment off the bill (as the restro_
         details: { paymentId: claim?.id, tableId: tableOf('C1'), reservationId: party },
       }),
     ])
+  })
+
+  it.each(['made', 'failed'] as const)(
+    'a refund the provider holds is told of once it is made, not before nor where it fails: %s (#1398)',
+    async (ends) => {
+      const party = await prepaidOnline(['C1'])
+      await record('C1', [30_000, 24_000])
+      const code = await codeOn('C1')
+      expect(await pay(code, 'whole')).toMatchObject({ status: 'accepted' })
+      const claim = await lastPayment('C1')
+      const observe = (more: { pending?: boolean; failed?: boolean }) =>
+        observePrepayment(party, { refunds: [{ ref: 're_held', amountMinor: 5_000, ...more }] })
+      await observe({ pending: true })
+      const told = () => alertsOf('prepayment_refunded_while_deducted', claim?.id ?? '')
+      expect(await told(), ends).toEqual([])
+      await observe(ends === 'made' ? {} : { failed: true })
+      expect(await told(), ends).toHaveLength(ends === 'made' ? 1 : 0)
+    },
+  )
+
+  it('a bill that took the credit off after the refund was held is not told of it (#1398)', async () => {
+    // What is held had already left the credit, so that bill took none of it.
+    const party = await prepaidOnline(['C1'])
+    await record('C1', [30_000, 24_000])
+    const refund = { ref: 're_before', amountMinor: 5_000 }
+    await observePrepayment(party, { refunds: [{ ...refund, pending: true }] })
+    expect(await pay(await codeOn('C1'), 'whole')).toMatchObject({ status: 'accepted' })
+    const claim = await lastPayment('C1')
+    await observePrepayment(party, { refunds: [refund] })
+    expect(await alertsOf('prepayment_refunded_while_deducted', claim?.id ?? '')).toEqual([])
   })
 
   it('takes nothing off a prepayment whose card dispute is open or lost; a won one is taken off', async () => {

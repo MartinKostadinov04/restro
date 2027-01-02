@@ -498,6 +498,73 @@ describe.skipIf(!hasDatabase)(
       expect(await rowsOf(ivan.prepayment.id)).toHaveLength(1)
     })
 
+    it("held by the provider, the booking's part is gone from the credit, and given back once made (#1398)", async () => {
+      const ivan = await advanced({ table: 1 })
+      await tap(ivan.bill.id)
+      const [booking] = await rowsOf(ivan.prepayment.id)
+      if (booking === undefined) throw new Error('no row')
+      await sent(booking.id, 're_booking_held')
+      const reading = { ref: 're_booking_held', amountMinor: 2_000, rf: booking.id }
+      await observe(ivan.prepayment, [{ ...reading, pending: true }])
+      // Gone from what can be spent: the same money is never given back and taken off a bill too.
+      const held = await moneyOf(ivan.reservationId)
+      expect(held.money).toMatchObject({ refundedMinor: 2_000, returned: 'none' })
+      expect(held.deducted).toBe(18_000)
+      expect(held.credit).toBe(0)
+      // Nobody reads that it was given back.
+      expect(await moneyLog(ivan.reservationId)).toEqual([])
+      expect(await alertsOf('prepayment_refunded_while_deducted', ivan.bill.id)).toHaveLength(0)
+
+      await observe(ivan.prepayment, [reading])
+      expect(await moneyOf(ivan.reservationId)).toMatchObject({ deducted: 18_000, credit: 0 })
+      expect(await moneyLog(ivan.reservationId)).toMatchObject([
+        { to_state: 'refunded', reason: 'line_refund' },
+      ])
+    })
+
+    it('held by the provider, a part counts once against the prepayment and once in the credit (#1398)', async () => {
+      const ivan = await advanced({ table: 2, advance: 12_000, lines: [3_000, 10_000] })
+      await tap(ivan.bill.id, 1)
+      const [booking] = await rowsOf(ivan.prepayment.id)
+      if (booking === undefined) throw new Error('no row')
+      await sent(booking.id, 're_booking_once')
+      const before = await moneyOf(ivan.reservationId)
+      await observe(ivan.prepayment, [
+        { ref: 're_booking_once', amountMinor: 2_000, rf: booking.id, pending: true },
+      ])
+      // €120 of the €200 was taken off and €20 of that is on its way back: €80 is left to spend.
+      expect(before.credit).toBe(8_000)
+      expect((await moneyOf(ivan.reservationId)).credit).toBe(8_000)
+    })
+
+    it('held by the provider, a line counts once against what the prepayment can give back (#1398)', async () => {
+      const ivan = await advanced({ table: 5, lines: [11_000, 10_000] })
+      await tap(ivan.bill.id, 1)
+      const [booking] = await rowsOf(ivan.prepayment.id)
+      if (booking === undefined) throw new Error('no row')
+      await sent(booking.id, 're_booking_room')
+      await observe(ivan.prepayment, [
+        { ref: 're_booking_room', amountMinor: 10_000, rf: booking.id, pending: true },
+      ])
+      expect(await tap(ivan.bill.id, 2)).toMatchObject({
+        status: 'accepted',
+        details: { amountMinor: 10_000, prepaymentMinor: 10_000 },
+      })
+    })
+
+    it('held and then failed, the part is back in what was taken off, and nothing says it was given back (#1398)', async () => {
+      const ivan = await advanced({ table: 1 })
+      await tap(ivan.bill.id)
+      const [booking] = await rowsOf(ivan.prepayment.id)
+      if (booking === undefined) throw new Error('no row')
+      await sent(booking.id, 're_booking_failed')
+      const reading = { ref: 're_booking_failed', amountMinor: 2_000, rf: booking.id }
+      await observe(ivan.prepayment, [{ ...reading, pending: true }])
+      await observe(ivan.prepayment, [{ ...reading, failed: true }])
+      expect(await moneyOf(ivan.reservationId)).toMatchObject({ deducted: 20_000, credit: 0 })
+      expect(await moneyLog(ivan.reservationId)).toEqual([])
+    })
+
     it('still tells the owners of a refund outside Restro, and stops the route for a stamped one with no row', async () => {
       const outside = await advanced({ table: 2 })
       expect(

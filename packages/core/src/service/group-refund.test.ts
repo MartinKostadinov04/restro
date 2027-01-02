@@ -412,6 +412,43 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
     ).toMatchObject({ details: { changed: false } })
   })
 
+  it('held by the provider, a line counts once against each card: the other line can still go back (#1398)', async () => {
+    const bill = await sharedBill([4_000, 3_000, 1_500, 1_500])
+    await tap(bill.id)
+    const rows = await rowsOf(bill.id)
+    const reading = (index: number, pending: boolean) =>
+      observe(bill.id, bill.cards[index] as Card, [
+        {
+          ref: `re_held_${index}`,
+          amountMinor: Number(rows[index]?.amount_minor),
+          rf: rows[index]?.id ?? '',
+          pending,
+        },
+      ])
+    for (const [index, row] of rows.entries()) {
+      await run(
+        {
+          type: 'payment.refund_sent',
+          refundId: row.id,
+          outcome: 'sent',
+          providerRefundRef: `re_held_${index}`,
+        },
+        worker(),
+      )
+      await reading(index, true)
+    }
+    expect((await refundedOf(bill.id)).payment).toBe(1_200)
+    expect((await lineState(bill.id))?.state).toBe('sending')
+    // Three cards made, one still held: the line isn't back yet.
+    for (const index of [0, 1, 2]) await reading(index, false)
+    expect((await lineState(bill.id))?.state).toBe('sending')
+    expect(await tap(bill.id, 2)).toMatchObject({ status: 'accepted' })
+    const second = (await rowsOf(bill.id)).filter((row) => !rows.some((one) => one.id === row.id))
+    expect(second.reduce((sum, row) => sum + Number(row.amount_minor), 0)).toBe(8_800)
+    await reading(3, false)
+    expect(await lineState(bill.id)).toMatchObject({ state: 'refunded', amountMinor: 1_200 })
+  })
+
   it('a card’s refund that runs out of tries while the others went back ends the line, and only that part is sent again', async () => {
     // Replaces the test that pinned the line "being sent" for good once a card ran out of tries
     // (#987 item 2).

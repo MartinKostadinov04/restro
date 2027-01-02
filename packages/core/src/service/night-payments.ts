@@ -104,8 +104,12 @@ import {
   type RefundAnswer,
   type RefundResultRow,
   refundAnswerColumns,
-  refundedInFull,
+  heldOutsideSql,
+  refundHeld,
+  refundMadeInFull,
+  refundMadeMinor,
   refundNotKnown,
+  refundsHeldSql,
   refundUnderWay,
   standingAnswer,
 } from './refund-result'
@@ -250,7 +254,10 @@ export interface NightPaymentRow {
   readonly tipMinor: number | null
   /** Without the tip for a role that never sees tips. */
   readonly capturedMinor: number | null
-  /** Refunds are read for `records.tips` only (a refund may hold the tip): 0 for the rest. */
+  /**
+   * What was made of its refunds (`refundMadeMinor`). Read for `records.tips` only (a refund may hold
+   * the tip): 0 for the rest.
+   */
   readonly refundedMinor: number
   readonly dispute: string | null
   readonly receiptNumber: string | null
@@ -370,6 +377,9 @@ export interface NightRefund extends RefundRecord {
   readonly earlier: boolean
   /** The refund did not go through at the provider. */
   readonly failed: boolean
+  /** The provider has the refund and hasn't made it yet (#1398): held by `providerKind`. */
+  readonly held: boolean
+  readonly providerKind: string
   /**
    * For a refund Restro sent for a line staff marked "Not served" (148): who asked for it, read from
    * its request in the Log (`refundAskers`), not from the row's actor, which is whoever wrote the row
@@ -507,6 +517,7 @@ type PaymentSelect = {
   tipMinor: number
   capturedMinor: number | null
   refundedMinor: number
+  heldMinor: number
   dispute: string | null
   disputeOpenedAt: Date | null
   disputeDueAt: Date | null
@@ -534,6 +545,7 @@ const columns = {
   tipMinor: payments.tipMinor,
   capturedMinor: payments.capturedMinor,
   refundedMinor: payments.refundedMinor,
+  heldMinor: refundsHeldSql,
   dispute: payments.dispute,
   disputeOpenedAt: payments.disputeOpenedAt,
   disputeDueAt: payments.disputeDueAt,
@@ -588,7 +600,7 @@ function rowOf(
     amountMinor: full ? row.amountMinor : withoutTipMinor(row.amountMinor, row.tipMinor),
     tipMinor: full ? row.tipMinor : null,
     capturedMinor: full ? row.capturedMinor : withoutTipMinor(row.capturedMinor, row.tipMinor),
-    refundedMinor: full ? row.refundedMinor : 0,
+    refundedMinor: full ? refundMadeMinor(row) : 0,
     dispute: row.dispute,
     receiptNumber: row.receiptNumber,
     currency: row.currency,
@@ -651,14 +663,15 @@ export function problemOf(row: {
   readonly state: string
   readonly reason: string | null
   readonly receiptNumber: string | null
-  readonly capturedMinor?: number | null
-  readonly refundedMinor?: number
+  readonly capturedMinor: number | null
+  readonly refundedMinor: number
+  readonly heldMinor: number
 }): NightPayProblem | null {
   // Answered ("Receipt printed", "No receipt") it waits for the worker, no longer for a person.
   if (row.state === 'unconfirmed') {
     // Paid by card and not closed on the till (D202): it stays until a manager answers, or
-    // refunds it in full (Martin 12-11).
-    if (refundedInFull(row)) return null
+    // refunds it in full (Martin 12-11) and the provider made the refund (#1398).
+    if (refundMadeInFull(row)) return null
     // Answered "Paid twice" (D221), it stays for the refund alone.
     return UNCONFIRMED_LISTED.includes(row.reason) ? 'unconfirmed' : null
   }
@@ -689,7 +702,9 @@ export const FIX_CONDITION = or(
     eq(payments.state, 'unconfirmed'),
     inArray(payments.reason, [...PAYMENT_UNCONFIRMED_REASONS, PAID_TWICE]),
     // Paid by card, not closed on the till, then refunded in full by a manager (D202): dealt with.
-    sql`not (coalesce(${payments.capturedMinor}, 0) > 0 and ${payments.refundedMinor} >= ${payments.capturedMinor})`,
+    // One the provider still holds isn't made (#1398): `refundMadeInFull`.
+    sql`not (coalesce(${payments.capturedMinor}, 0) > 0
+      and ${payments.refundedMinor} - ${refundsHeldSql} >= ${payments.capturedMinor})`,
   ),
   and(eq(payments.state, 'capture_failed'), sql`not ${doneByPerson(PAYMENT_CAPTURE_FAILED_KIND)}`),
   and(eq(payments.state, 'stranded'), sql`not ${doneByPerson(PAYMENT_STRANDED_KIND)}`),
@@ -962,6 +977,7 @@ async function readPrepayments(
       id: payments.id,
       amountMinor: payments.amountMinor,
       refundedMinor: payments.refundedMinor,
+      heldMinor: refundsHeldSql,
       currency: payments.currency,
       dispute: payments.dispute,
       at: payments.createdAt,
@@ -990,7 +1006,7 @@ async function readPrepayments(
             paymentNumber: paymentNumberOf(row.id),
             booking,
             amountMinor: row.amountMinor,
-            refundedMinor: row.refundedMinor,
+            refundedMinor: refundMadeMinor(row),
             currency: row.currency,
             dispute: row.dispute,
             at: row.at,
@@ -1010,6 +1026,7 @@ async function readSongPayments(
       id: payments.id,
       amountMinor: payments.amountMinor,
       refundedMinor: payments.refundedMinor,
+      heldMinor: refundsHeldSql,
       currency: payments.currency,
       dispute: payments.dispute,
       at: payments.createdAt,
@@ -1038,7 +1055,7 @@ async function readSongPayments(
             paymentNumber: paymentNumberOf(row.id),
             song,
             amountMinor: row.amountMinor,
-            refundedMinor: row.refundedMinor,
+            refundedMinor: refundMadeMinor(row),
             currency: row.currency,
             dispute: row.dispute,
             at: row.at,
@@ -1189,6 +1206,7 @@ async function moneySections(
       stornoAt: paymentRefunds.stornoAt,
       stornoBy: paymentRefunds.stornoBy,
       origin: paymentRefunds.origin,
+      providerKind: payments.providerKind,
       waitsForAccess: refundWaitsForAccessSql,
       noReceipt: refundHasNoReceipt(tx),
       stornoVia: sql<string | null>`(select l.via from ${logEntries} l
@@ -1215,6 +1233,8 @@ async function moneySections(
               and(
                 lt(paymentRefunds.serviceDate, day),
                 sql`${paymentRefunds.stornoAt} is null and ${paymentRefunds.failedAt} is null`,
+                // One made outside Restro that the provider holds owes none yet (#1398).
+                not(heldOutsideSql),
                 // Of one whose end nobody knows (#1290): until a person answered, and then until its
                 // storno, unless a person recorded that no receipt was printed.
                 or(
@@ -1354,6 +1374,8 @@ async function moneySections(
         earlier:
           row.reservationId === null && row.songRequestId === null && row.serviceDate !== day,
         failed: row.failedAt !== null,
+        held: refundHeld(row),
+        providerKind: row.providerKind,
         ...refundRecordOf(row, stornoNames),
         requestedBy:
           row.origin === 'line'
@@ -1488,6 +1510,8 @@ export interface PaymentRefundLine extends RefundRecord {
   readonly amountMinor: number
   readonly seenAt: Date
   readonly failed: boolean
+  /** The provider has the refund and hasn't made it yet (#1398). */
+  readonly held: boolean
   /**
    * Restro sent it for a line staff marked "Not served" (148), or gave a card's whole capture back
    * when its group payment ended before the bill was paid (`share_ended`, D202, #1068); or the venue
@@ -1685,6 +1709,7 @@ export async function readPaymentDetail(
         amountMinor: refund.amountMinor,
         seenAt: refund.seenAt,
         failed: refund.failedAt !== null,
+        held: refundHeld(refund),
         ...refundRecordOf(refund, names),
         origin:
           refund.origin === 'line' || refund.origin === 'share_ended' ? refund.origin : 'provider',
@@ -1692,7 +1717,7 @@ export async function readPaymentDetail(
           refund.origin === 'line'
             ? (names.get(askers.get(refund.refundId) ?? UNKNOWN_ASKER) ?? RESTRO)
             : null,
-        confirmed: !ownRefund(refund) || refund.confirmedAt !== null,
+        confirmed: !refundHeld(refund) && (!ownRefund(refund) || refund.confirmedAt !== null),
         waitsForAccess: refund.waitsForAccess,
         noReceipt: refund.noReceipt,
         storno:
@@ -1775,26 +1800,29 @@ export async function readPaymentDetail(
                   dueAt: dispute.dueAt,
                   closedAt: dispute.closedAt,
                 },
-          refunds: refunds.map((refund) => ({
-            amountMinor: refund.amountMinor,
-            seenAt: refund.seenAt,
-            failed: refund.failed,
-            noReceipt: refund.noReceipt,
-            unknown: refund.unknown,
-            recorded:
-              refund.answer?.value === 'refunded'
-                ? { who: evidenceWho(refund.answer.who), at: refund.answer.at }
-                : null,
-            receiptUnknown: refund.receiptUnknown,
-            noReceiptSaid:
-              refund.noReceiptSaid === null
-                ? null
-                : { who: evidenceWho(refund.noReceiptSaid.who), at: refund.noReceiptSaid.at },
-            storno:
-              refund.storno === null
-                ? null
-                : { who: evidenceWho(refund.storno.who), at: refund.storno.at },
-          })),
+          // One the provider still holds is no refund to tell the bank of (#1398).
+          refunds: refunds
+            .filter((refund) => !refund.held)
+            .map((refund) => ({
+              amountMinor: refund.amountMinor,
+              seenAt: refund.seenAt,
+              failed: refund.failed,
+              noReceipt: refund.noReceipt,
+              unknown: refund.unknown,
+              recorded:
+                refund.answer?.value === 'refunded'
+                  ? { who: evidenceWho(refund.answer.who), at: refund.answer.at }
+                  : null,
+              receiptUnknown: refund.receiptUnknown,
+              noReceiptSaid:
+                refund.noReceiptSaid === null
+                  ? null
+                  : { who: evidenceWho(refund.noReceiptSaid.who), at: refund.noReceiptSaid.at },
+              storno:
+                refund.storno === null
+                  ? null
+                  : { who: evidenceWho(refund.storno.who), at: refund.storno.at },
+            })),
         }
       : null
     return {

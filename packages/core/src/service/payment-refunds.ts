@@ -33,6 +33,7 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor } from '../money'
+import { readDelivery } from './alert-delivery'
 import { closeAlertRows, openAlertsOf } from './alert-rows'
 import { alertPermission, PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
@@ -43,7 +44,7 @@ import { failedRefundSeen, failedRefundStanding } from './payment-todos'
 import { advancePrepaymentOf } from './refund-advance'
 import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
 import { noReceiptFor, receiptNotKnown } from './refund-receipt'
-import { refundNotKnown, refundNotKnownSql, standingAnswer } from './refund-result'
+import { refundHeld, refundNotKnown, refundNotKnownSql, standingAnswer } from './refund-result'
 import { refundCallOpenSql } from './refund-steps'
 import { advanceHeld } from './reservations/money'
 import { accepted, refused, type ServiceResult } from './results'
@@ -190,6 +191,28 @@ function lessMinor(a: number, b: number): number {
   return b > a ? 0 : subtractMinor(a, b)
 }
 
+/** What one reading of a payment's refunds changed on record. */
+export interface ReconciledRefunds {
+  readonly added: number
+  readonly failed: number
+  readonly named: number
+  readonly unmatched: number
+  /** Restro's own refunds the provider's list now shows as made (a line refund read back). */
+  readonly confirmed: number
+  /** Refunds on record this reading first found held by the provider (#1398). */
+  readonly held: number
+  /** Refunds on record as held that this reading found made, Restro's own and the venue's. */
+  readonly released: number
+  /** Refunds made outside Restro that are told as made by this reading: new ones and released ones. */
+  readonly madeOutside: number
+  /** When the last of `madeOutside` was first found held; null where one was made at first sight. */
+  readonly outsideSince: Date | null
+  /** Refunds that carry our stamp and have no row of ours: made with Restro's key, not by Restro. */
+  readonly stray: number
+  /** The new rows of those refunds, oldest first: the stop that follows names the first (#503). */
+  readonly strayRows: readonly { readonly refundId: string; readonly amountMinor: number }[]
+}
+
 /**
  * Brings the payment's refund rows in line with the provider's list (`refunds`, oldest first), by
  * the provider's id, never by an amount:
@@ -197,6 +220,8 @@ function lessMinor(a: number, b: number): number {
  *   group. A refund that failed before Restro ever saw it makes no row: it has no storno to do.
  * - A refund the list says failed marks its row, and its alert closes. A row already answered is
  *   left for the accountant (Tonight reads it from the row).
+ * - A refund the list says is held (`pending`, #1398) is on record as held, and told as held: nothing
+ *   asks for its storno and no line says it was made. The reading that finds it made tells that.
  * - A row the list contradicts (back after failing, or more on the rows than the list adds up to:
  *   neither documented) is left as it is and counted `unmatched`, and the worker logs it.
  *
@@ -222,18 +247,7 @@ export async function reconcileRefunds(
   card?: { readonly holdId: string; readonly refundedMinor: number },
   /** `nightly`: the worker's backup read of the night's refunds found them (#503), not a notice. */
   found?: 'nightly',
-): Promise<{
-  readonly added: number
-  readonly failed: number
-  readonly named: number
-  readonly unmatched: number
-  /** Restro's own refunds the provider's list now shows (a line refund read back). */
-  readonly confirmed: number
-  /** Refunds that carry our stamp and have no row of ours: made with Restro's key, not by Restro. */
-  readonly stray: number
-  /** The new rows of those refunds, oldest first: the stop that follows names the first (#503). */
-  readonly strayRows: readonly { readonly refundId: string; readonly amountMinor: number }[]
-}> {
+): Promise<ReconciledRefunds> {
   const { payment } = locked
   const rows = await stx.tx
     .select()
@@ -305,6 +319,11 @@ export async function reconcileRefunds(
   let failed = 0
   let unmatched = 0
   let confirmed = 0
+  let held = 0
+  let released = 0
+  let madeOutside = 0
+  let madeAtOnce = false
+  let outsideSince: Date | null = null
   let stray = 0
   const strayRows: { refundId: string; amountMinor: number }[] = []
   const notThrough: RefundRow[] = []
@@ -323,10 +342,29 @@ export async function reconcileRefunds(
       }
       rowsMinor = addMinor(rowsMinor, refund.amountMinor)
       added += 1
+      if (!refund.pending) {
+        madeOutside += 1
+        madeAtOnce = true
+      }
     } else if (refund.failed && row.failedAt === null) {
       notThrough.push(row)
       rowsMinor = subtractMinor(rowsMinor, row.amountMinor)
       failed += 1
+    } else if (refund.pending && !refund.failed && row.failedAt === null) {
+      if (row.pendingAt !== null) continue
+      await holdRefund(stx, locked, row)
+      held += 1
+    } else if (!refund.failed && row.failedAt === null && row.pendingAt !== null) {
+      // Held until now, and made.
+      if (ownRefund(row)) {
+        await confirmRefund(stx, locked, row)
+        confirmed += 1
+      } else {
+        await releaseOutside(stx, locked, row, found)
+        madeOutside += 1
+        if (outsideSince === null || row.pendingAt > outsideSince) outsideSince = row.pendingAt
+      }
+      released += 1
     } else if (
       !refund.failed &&
       row.failedAt === null &&
@@ -342,9 +380,14 @@ export async function reconcileRefunds(
       recorded = lessMinor(recorded, refund.amountMinor)
       // Except where nobody knew how it ended (#1290): the provider does.
       if (await reviveNotRefunded(stx, payment, row, refund.ref)) {
-        await confirmRefund(stx, locked, row)
+        if (refund.pending) {
+          await holdRefund(stx, locked, row)
+          held += 1
+        } else {
+          await confirmRefund(stx, locked, row)
+          confirmed += 1
+        }
         rowsMinor = addMinor(rowsMinor, row.amountMinor)
-        confirmed += 1
       } else {
         unmatched += 1
       }
@@ -354,7 +397,110 @@ export async function reconcileRefunds(
   // what this reading leaves of the card (`nextTryMinor`).
   for (const row of notThrough) await markRefundFailed(stx, locked, row, totalMinor)
   if (rowsMinor > totalMinor) unmatched += 1
-  return { added, failed, named, unmatched, confirmed, stray, strayRows }
+  return {
+    added,
+    failed,
+    named,
+    unmatched,
+    confirmed,
+    held,
+    released,
+    madeOutside,
+    outsideSince: madeAtOnce ? null : outsideSince,
+    stray,
+    strayRows,
+  }
+}
+
+/**
+ * The provider holds a refund on record (#1398): it is not made, whatever was written before. The app
+ * before migration 0107 confirmed such a refund at its first reading, and an older reading can be
+ * written after a newer one: the next reading, at most an hour later, puts both right. A refund made
+ * outside Restro gets its Log line; Restro's own has "refund being sent" already.
+ */
+async function holdRefund(stx: ServiceTx, locked: RefundLocked, row: RefundRow): Promise<void> {
+  await stx.tx
+    .update(paymentRefunds)
+    .set({
+      pendingAt: sql`now()`,
+      confirmedAt: null,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(paymentRefunds.id, row.id))
+  if (!ownRefund(row)) await logSeen(stx, locked, row, 'held')
+}
+
+/**
+ * A refund made outside Restro that the provider held is made (#1398): from now on it reads as one
+ * that was made at its first reading, its storno is asked for in the service day it was first seen
+ * on, and the venue's group is told. The owners were told that it was started, where that push went
+ * out; then they get no second one. Where the refund was told as made before (by the app before
+ * migration 0107, or by a newer reading written first), nobody is told again.
+ */
+async function releaseOutside(
+  stx: ServiceTx,
+  locked: RefundLocked,
+  row: RefundRow,
+  found: 'nightly' | undefined,
+): Promise<void> {
+  const { payment } = locked
+  await stx.tx
+    .update(paymentRefunds)
+    .set({ pendingAt: null, ...stx.provenance, updatedAt: sql`now()` })
+    .where(eq(paymentRefunds.id, row.id))
+  await logSeen(stx, locked, row, 'seen')
+  const told = await stx.tx
+    .select({ id: alerts.id, details: alerts.details, doneAt: alerts.doneAt })
+    .from(alerts)
+    .where(
+      and(
+        eq(alerts.venueId, stx.venueId),
+        eq(alerts.kind, PAYMENT_REFUNDED_KIND),
+        eq(alerts.subjectId, payment.id),
+        sql`${alerts.details} ->> 'refundId' = ${row.id}`,
+      ),
+    )
+  const heldOnes = told.filter((alert) => alert.details.held === true)
+  await closeAlertRows(
+    stx,
+    heldOnes.filter((alert) => alert.doneAt === null),
+  )
+  if (heldOnes.length < told.length) return
+  const ownersTold = heldOnes.find(
+    (alert) =>
+      alert.details.ownersToldBy !== undefined || readDelivery(alert.details).push !== undefined,
+  )
+  await insertRefundAlert(stx, payment, row.id, {
+    amountMinor: row.amountMinor,
+    seenAt: await stx.dbNow(),
+    noReceipt: await noReceiptOf(stx, payment, row.holdId),
+    held: false,
+    ...(found === undefined ? {} : { found }),
+    ...(ownersTold === undefined ? {} : { ownersToldBy: ownersTold.id }),
+  })
+}
+
+/** The Log's line about a refund made outside Restro: held by the provider, made, or failed. */
+async function logSeen(
+  stx: ServiceTx,
+  locked: RefundLocked,
+  row: Pick<RefundRow, 'id' | 'amountMinor' | 'holdId'>,
+  toState: 'held' | 'seen' | 'failed',
+): Promise<void> {
+  const { payment } = locked
+  await stx.log({
+    kind: 'payment.refund_seen',
+    paymentId: payment.id,
+    ...refundPlaceOf(payment),
+    toState,
+    details: {
+      refundId: row.id,
+      amountMinor: row.amountMinor,
+      providerKind: payment.providerKind,
+      ...cardOf(row),
+    },
+  })
 }
 
 /**
@@ -471,7 +617,7 @@ async function confirmRefund(stx: ServiceTx, locked: RefundLocked, row: RefundRo
   const { payment } = locked
   await stx.tx
     .update(paymentRefunds)
-    .set({ confirmedAt: sql`now()`, ...stx.provenance, updatedAt: sql`now()` })
+    .set({ confirmedAt: sql`now()`, pendingAt: null, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(paymentRefunds.id, row.id))
   await stx.log({
     kind: 'payment.refund_sent',
@@ -497,23 +643,11 @@ async function markRefundFailed(
   row: RefundRow,
   refundedMinor: number,
 ): Promise<void> {
-  const { payment } = locked
   await stx.tx
     .update(paymentRefunds)
-    .set({ failedAt: sql`now()`, ...stx.provenance, updatedAt: sql`now()` })
+    .set({ failedAt: sql`now()`, pendingAt: null, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(paymentRefunds.id, row.id))
-  await stx.log({
-    kind: 'payment.refund_seen',
-    paymentId: payment.id,
-    ...refundPlaceOf(payment),
-    toState: 'failed',
-    details: {
-      refundId: row.id,
-      amountMinor: row.amountMinor,
-      providerKind: payment.providerKind,
-      ...cardOf(row),
-    },
-  })
+  await logSeen(stx, locked, row, 'failed')
   await afterRefundFailed(stx, locked, row, refundedMinor)
 }
 
@@ -584,6 +718,7 @@ async function nextTryMinor(
         inArray(paymentRefunds.origin, [...OWN_REFUND_ORIGINS]),
         isNull(paymentRefunds.failedAt),
         isNull(paymentRefunds.confirmedAt),
+        isNull(paymentRefunds.pendingAt),
         ne(paymentRefunds.id, row.id),
       ),
     )
@@ -760,7 +895,9 @@ export async function closeRefundAlert(
 /**
  * A new refund, one with no row of ours: made in the provider's dashboard or anywhere outside Restro
  * (Restro's software knows only its own refunds, by its mark; the three limits of #503). Its row, its
- * Log entry and one alert, which tells the venue's group and pushes its amount to the owners.
+ * Log entry and one alert, which tells the venue's group and pushes its amount to the owners. One the
+ * provider holds (#1398) is told to the owners alone: the group's words ask for the storno, and that
+ * waits until the refund is made (`releaseOutside`).
  */
 async function addRefundRow(
   stx: ServiceTx,
@@ -782,24 +919,20 @@ async function addRefundRow(
     amountMinor: refund.amountMinor,
     seenAt,
     serviceDate: stx.serviceDate,
+    pendingAt: refund.pending ? seenAt : null,
     ...stx.provenance,
   })
-  await stx.log({
-    kind: 'payment.refund_seen',
-    paymentId: payment.id,
-    ...refundPlaceOf(payment),
-    toState: 'seen',
-    details: {
-      refundId: id,
-      amountMinor: refund.amountMinor,
-      providerKind: payment.providerKind,
-      ...(holdId === null ? {} : { holdId }),
-    },
-  })
+  await logSeen(
+    stx,
+    locked,
+    { id, amountMinor: refund.amountMinor, holdId },
+    refund.pending ? 'held' : 'seen',
+  )
   await insertRefundAlert(stx, payment, id, {
     amountMinor: refund.amountMinor,
     seenAt,
     noReceipt: await noReceiptOf(stx, payment, holdId),
+    held: refund.pending,
     ...(found === undefined ? {} : { found }),
   })
   return id
@@ -826,12 +959,16 @@ export async function noReceiptOf(
 /** What the alert about a refund outside Restro says beyond Restro's own (#503). */
 export interface OutsideRefund {
   readonly amountMinor: number
-  /** When Restro saw it: the time the push names. */
+  /** When Restro saw it, or saw that it was made after it was held: the time the push names. */
   readonly seenAt: Date
   /** Found by the nightly backup read rather than by a notice. */
   readonly found?: 'nightly'
   /** No receipt covers the card's money (#1290): the venue's group is asked for no storno. */
   readonly noReceipt: boolean
+  /** The provider holds it (#1398): the push says it was started, and the group is not told yet. */
+  readonly held: boolean
+  /** The alert that told the owners of this refund already: this one is kept from their push. */
+  readonly ownersToldBy?: string
 }
 
 /**
@@ -883,6 +1020,8 @@ export async function insertRefundAlert(
             seenAt: outside.seenAt.toISOString(),
             ...(outside.found === undefined ? {} : { found: outside.found }),
             ...(outside.noReceipt ? { noReceipt: true } : {}),
+            ...(outside.held ? { held: true } : {}),
+            ...(outside.ownersToldBy === undefined ? {} : { ownersToldBy: outside.ownersToldBy }),
           }),
     },
     ...stx.provenance,
@@ -921,6 +1060,9 @@ async function markStorno(
   if (payment.songRequestId !== null) return refused(null, 'invalid_command')
   if (refund.failedAt !== null) return refused(null, 'refund_failed')
   if (done) {
+    // Held by the provider (#1398): no money moved yet, so its storno is asked for once it is made.
+    // Restro's own refund of a line takes its storno when it is sent, as ever.
+    if (!ownRefund(refund) && refundHeld(refund)) return refused(null, 'refund_held')
     // No receipt covers the card's money (#1290): there is no storno to record.
     if (await noReceiptOf(stx, payment, refund.holdId)) return refused(null, 'invalid_command')
     // A second answer is refused: the first person's is kept (decision log 5.4).

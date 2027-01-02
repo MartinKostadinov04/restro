@@ -48,7 +48,12 @@ import { addMinor } from '../money'
 import { paymentNumberOf } from './payment-number'
 import { type PaymentSong, songColumns, songOf } from './payment-song'
 import { receiptNotKnownSql, refundHasNoReceipt } from './refund-receipt'
-import { refundNotKnownSql, refundSaidNotMadeSql, standingAnswer } from './refund-result'
+import {
+  heldOutsideSql,
+  refundNotKnownSql,
+  refundSaidNotMadeSql,
+  standingAnswer,
+} from './refund-result'
 import { REFUND_CARD_TRIES } from './share-refund-state'
 import { withoutTipMinor } from './staff-amount'
 import { RESTRO, type Who, whoOf } from './staff-names'
@@ -241,7 +246,8 @@ async function receiptTimes(
  * The refunds still waiting for a storno, oldest first, whatever their day: a refund of an earlier
  * night stays until a person answers (decision log 5.3). A refund nobody knows the end of is not one
  * (#1290): its own question comes first (`refundsNotKnown`). Nor is one a person recorded no receipt
- * for, while nobody knows of a receipt; it comes back with the receipt.
+ * for, while nobody knows of a receipt; it comes back with the receipt. Nor one made outside Restro
+ * that the provider still holds: it comes once the refund is made (#1398).
  */
 export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly RefundToDo[]> {
   const rows = await tx
@@ -284,6 +290,8 @@ export async function refundsToDo(tx: ReadTx, venueId: string): Promise<readonly
           isNull(paymentRefunds.failedAt),
           and(eq(paymentRefunds.origin, 'line'), isNotNull(paymentRefunds.holdId)),
         ),
+        // Made outside Restro and still held by the provider: no storno until it is made (#1398).
+        not(heldOutsideSql),
         // A song request's payment has no receipt to storno (#869).
         isNull(payments.songRequestId),
         // No receipt covers the card's money, whoever gave it back (D202, #1068, #1290): there is no
@@ -579,6 +587,7 @@ export async function refundsFailed(
       tipMinor: refundedOf.tipMinor,
       currency: payments.currency,
       failedAt: paymentRefunds.failedAt,
+      pendingAt: paymentRefunds.pendingAt,
       confirmedAt: paymentRefunds.confirmedAt,
       unknownAt: paymentRefunds.unknownAt,
       answer: paymentRefunds.answer,

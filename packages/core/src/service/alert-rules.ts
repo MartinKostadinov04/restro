@@ -774,7 +774,8 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
  * goes to the owners only for a refund outside Restro (`outsideRestro`), and not when another alert
  * already told them of it (`ownersToldBy`: the stray refund's stop, so the owners get one alert, not
  * two). Restro's own refunds stay silent there, as before. The venue's group, whose
- * words ask for a storno, is not told of a refund that owes none (`noReceipt`, #1290). A pause is
+ * words ask for a storno, is not told of a refund that owes none (`noReceipt`, #1290), nor of one the
+ * provider still holds (`held`, #1398): it is told once the refund is made. A pause is
  * kept from the people of a venue whose Ordering is off now (#1339), "back" included, and never from
  * Restro's team. An alert that closed because nothing works again (`closedQuietly`: the account its
  * pause was about is over, or takes no cards; #1290) is kept from everyone, so no "back" goes out.
@@ -798,7 +799,7 @@ export function quietReceivers(
   const pushed = details.outsideRestro === true && details.ownersToldBy === undefined
   return [
     ...(pushed ? [] : (['push'] as const)),
-    ...(details.noReceipt === true ? (['venueTelegram'] as const) : []),
+    ...(details.noReceipt === true || details.held === true ? (['venueTelegram'] as const) : []),
   ]
 }
 
