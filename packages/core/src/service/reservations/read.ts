@@ -390,9 +390,11 @@ async function prepaymentOfRow(
     ? 'cash'
     : life === 'charged_late'
       ? 'charged_late'
-      : // Charged after it had ended and given back in full since.
-        lateCharge === 'returned' && life === 'released'
-        ? 'released'
+      : // Charged after it had ended and given back in full since, or asked for again after that.
+        lateCharge === 'returned' && (life === 'released' || life === 'pending')
+        ? life === 'pending'
+          ? 'asked'
+          : 'released'
         : lost !== null
           ? lost
           : payment !== undefined && prepaymentNotTaken(payment) && !checked

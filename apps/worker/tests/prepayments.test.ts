@@ -22,6 +22,7 @@ import { prepareDeletedVenue, prepareTenant, prepareVenue } from '@restro/core/p
 import {
   applyService,
   cancelGuestBooking,
+  chargedAfterNotCharged,
   guestLinkToken,
   openCardPayment,
   readBookingPrepayment,
@@ -29,7 +30,7 @@ import {
   type ServiceCommand,
   type ServiceContext,
 } from '@restro/core/service'
-import { createPool, type DbPool } from '@restro/db'
+import { createPool, type DbPool, withTenant } from '@restro/db'
 import {
   createSimPayProvider,
   SIM_PAY_KIND,
@@ -1431,6 +1432,221 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
         })
       },
     )
+  })
+
+  describe('an earlier prepayment of the booking is charged after all (#1290)', () => {
+    const { attempt, asWorker, beforeItsWrite } = captureStops({
+      pool: () => pool,
+      venue: () => ({ tenantId, venueId }),
+      ownerUrl: () => db.ownerUrl,
+    })
+
+    /** A prepayment of the booking that ended "not charged", before the guest was asked again. */
+    async function earlierOne(reservationId: string) {
+      const id = newId('py')
+      await query(
+        `insert into restro.payments
+           (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+            currency, amount_minor, provider_kind, settled_at, source, actor, job_id)
+         select $1, $2, $3, $4, service_date, 'prepayment', 'not_charged', $5, currency, $6, $7,
+                now(), 'restro', 'system', 'test-seed'
+           from restro.payments where reservation_id = $4 limit 1`,
+        [
+          id,
+          tenantId,
+          venueId,
+          reservationId,
+          randomUUID().replaceAll('-', '').padEnd(64, '0'),
+          AMOUNT_MINOR,
+          SIM_PAY_KIND,
+        ],
+      )
+      return id
+    }
+    /** The provider answers now that this ended payment was charged. */
+    const chargedAfterAll = async (paymentId: string) => {
+      const result = await asWorker({
+        type: 'payment.step',
+        paymentId,
+        step: 'capture',
+        outcome: 'done',
+        answer: null,
+        idempotencyKey: `${paymentId}:capture`,
+      } as Parameters<typeof asWorker>[0])
+      expect(result).toMatchObject({ status: 'accepted' })
+    }
+    const heldAgain = async () => {
+      const booked = await heldBooking()
+      return { ...booked, earlier: await earlierOne(booked.reservationId) }
+    }
+    const captures = async (id: string) =>
+      (await steps(id)).filter((step) => step.startsWith('capture:'))
+    const alertsOf = (paymentId: string) =>
+      query<{ kind: string; done: boolean }>(
+        `select kind, done_at is not null as done from restro.alerts where subject_id = $1`,
+        [paymentId],
+      )
+    const whyLetGo = async (paymentId: string) =>
+      (
+        await query<{ reason: string | null }>(
+          `select reason from restro.log_entries
+            where payment_id = $1 and kind = 'reservation.prepayment' and to_state = 'released'`,
+          [paymentId],
+        )
+      ).map(({ reason }) => reason)
+    /** The booking's whole row, but for its prepayment and who changed the row last, and when. */
+    const bookingRow = async (id: string) => {
+      const [row] = await query('select * from restro.reservations where id = $1', [id])
+      return Object.fromEntries(
+        Object.entries(row ?? {}).filter(
+          ([name]) =>
+            !name.startsWith('prepay_') &&
+            !['updated_at', 'source', 'actor', 'job_id'].includes(name),
+        ),
+      )
+    }
+    const releasedEmails = () =>
+      sent.filter(({ data }) => (data as { kind?: string }).kind === 'prepayment_released')
+    const letGo = { kind: 'at', state: 'released' }
+
+    it.each(['requested', 'confirmed'])(
+      'lets the card hold go of a %s booking, and leaves the booking as it is',
+      async (status) => {
+        const { reservationId, paymentId, earlier } = await heldAgain()
+        if (status === 'confirmed') await confirm(reservationId)
+        const before = await bookingRow(reservationId)
+        const emails = releasedEmails().length
+        await chargedAfterAll(earlier)
+
+        expect(await run(paymentId)).toEqual(letGo)
+        expect(await captures(paymentId)).toEqual([])
+        expect(atProvider(paymentId)).toMatchObject({ status: 'released', heldMinor: 0 })
+        expect(await stored(paymentId)).toMatchObject({ reason: 'charged_before' })
+        expect(await whyLetGo(paymentId)).toEqual(['charged_before'])
+        expect(await bookingRow(reservationId)).toEqual(before)
+        expect(await reservation(reservationId)).toMatchObject({
+          status: status === 'confirmed' ? 'reserved' : 'requested',
+        })
+        expect(releasedEmails()).toHaveLength(emails)
+        expect(await alertsOf(earlier)).toEqual([{ kind: 'payment_check_failed', done: false }])
+        expect(await alertsOf(paymentId)).toEqual([])
+      },
+    )
+
+    it('asks a refused release again until it lands, and never takes the money meanwhile', async () => {
+      const { reservationId, paymentId, earlier } = await heldAgain()
+      await confirm(reservationId)
+      await chargedAfterAll(earlier)
+      engine.fault('release', { kind: 'refuse', code: 'access_lost' })
+      expect(await run(paymentId)).toEqual({ kind: 'at', state: 'cancelling' })
+      expect(atProvider(paymentId)).toMatchObject({ status: 'held' })
+      expect(await attempt(paymentId)).toMatchObject({ status: 'refused' })
+
+      engine.clearFaults()
+      expect(await run(paymentId)).toEqual(letGo)
+      expect(await captures(paymentId)).toEqual([])
+    })
+
+    it('a charge told of between the look and the capture: nothing is taken, and the retry lets go', async () => {
+      const { reservationId, paymentId, earlier } = await heldAgain()
+      await confirm(reservationId)
+      const { provider: watched, captured } = watchedProvider(provider, {})
+      const watching = { ...deps(), providers: new Map([[SIM_PAY_KIND, watched]]) }
+      await expect(
+        beforeItsWrite(
+          paymentId,
+          () => preparePayment(env(), target(paymentId), watching),
+          () => chargedAfterAll(earlier),
+        ),
+      ).rejects.toThrow(/not to be taken/)
+      expect(captured).toEqual([])
+      expect(await captures(paymentId)).toEqual([])
+      expect(await run(paymentId)).toEqual(letGo)
+    })
+
+    it.each(['under way', 'made'])(
+      'lets nothing go once the capture is %s, and tells staff it was paid twice',
+      async (how) => {
+        const { reservationId, paymentId, earlier } = await heldAgain()
+        await confirm(reservationId)
+        const { provider: watched } = watchedProvider(provider, {
+          before: () => (how === 'under way' ? chargedAfterAll(earlier) : undefined),
+        })
+        expect(
+          await preparePayment(env(), target(paymentId), {
+            ...deps(),
+            providers: new Map([[SIM_PAY_KIND, watched]]),
+          }),
+        ).toEqual({ kind: 'at', state: 'captured' })
+        if (how === 'made') await chargedAfterAll(earlier)
+        expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+        expect(atProvider(paymentId)).toMatchObject({ status: 'captured' })
+        expect(await reservation(reservationId)).toMatchObject({
+          status: 'reserved',
+          prepay_state: 'taken',
+        })
+        expect(await alertsOf(earlier)).toEqual([{ kind: 'payment_check_failed', done: false }])
+        const late = await withTenant(pool, tenantId, (tx) =>
+          chargedAfterNotCharged(tx, venueId, [earlier]),
+        )
+        expect(late.get(earlier)).toMatchObject({ late: 'booking_twice' })
+      },
+    )
+
+    it('reads a capture with no answer back before anything else: the money landed', async () => {
+      const { reservationId, paymentId, earlier } = await heldAgain()
+      await confirm(reservationId)
+      engine.fault('capture', { kind: 'land_then_timeout' })
+      await run(paymentId).catch(() => undefined)
+      await chargedAfterAll(earlier)
+      expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+      expect(atProvider(paymentId)).toMatchObject({ status: 'captured' })
+    })
+
+    it('closes a card form still open, and asks the provider for no hold that was not made', async () => {
+      const open = await ask()
+      if (open.status !== 'accepted') throw new Error('refused')
+      const atTheForm = open.details.prepaymentId as string
+      expect(await run(atTheForm)).toEqual({ kind: 'at', state: 'awaiting_guest' })
+      await chargedAfterAll(await earlierOne(open.details.reservationId as string))
+      expect(await run(atTheForm)).toEqual(letGo)
+      expect(await stored(atTheForm)).toMatchObject({ reason: 'charged_before' })
+
+      const asked = await ask()
+      if (asked.status !== 'accepted') throw new Error('refused')
+      const priced = asked.details.prepaymentId as string
+      await chargedAfterAll(await earlierOne(asked.details.reservationId as string))
+      expect(await run(priced)).toEqual(letGo)
+      expect(await stored(priced)).toMatchObject({ reason: 'charged_before' })
+      expect(atProvider(priced)).toBeUndefined()
+    })
+
+    it('the recovery pass lets the hold go where the charge’s own step was lost', async () => {
+      const { paymentId, earlier } = await heldAgain()
+      await chargedAfterAll(earlier)
+      await withOwnerClient(db.ownerUrl, async (client) => {
+        await client.query('begin')
+        await client.query('set local session_replication_role = replica')
+        await client.query(
+          `update restro.payments set updated_at = updated_at - interval '11 minutes',
+                  capture_before = now() + interval '1 day'
+            where id = $1`,
+          [paymentId],
+        )
+        await client.query(
+          `update restro.payment_steps set at = at - interval '11 minutes' where payment_id = $1`,
+          [paymentId],
+        )
+        await client.query('commit')
+      })
+      const from = sent.length
+      await recoverPayments({ pool, log, now: () => new Date(), queue }, deps())
+      const jobs = sent
+        .slice(from)
+        .filter(({ data }) => (data as { paymentId?: string }).paymentId === paymentId)
+      expect(jobs.map(({ name }) => name)).toEqual(['payment-prepare'])
+      expect(await run(paymentId)).toEqual(letGo)
+    })
   })
 
   // Last: without the refusal it deletes the venue every other case uses.

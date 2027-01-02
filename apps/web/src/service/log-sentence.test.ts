@@ -1184,6 +1184,18 @@ describe('a prepayment that ended when Restro lost access to the payment account
   })
 })
 
+describe('a new card hold let go because the first card was charged after all (#1290)', () => {
+  it('says so in both languages, and never that nothing was taken', () => {
+    const move = line('reservation.prepayment', { reservationStatus: 'charged_before' })
+    expect(logSentence(move, context('en', new Set()))).toBe(
+      'New card hold released: the first card was charged after all',
+    )
+    expect(logSentence(move, context('bg', new Set()))).toBe(
+      'Новото задържане по карта е освободено: първата карта все пак е таксувана',
+    )
+  })
+})
+
 describe("a prepaid party's deduction in the POS (D180)", () => {
   it('names who said the prepayment came off the bill, and the POS, in both languages', () => {
     const deducted = line('reservation.money', { reservationStatus: 'deducted_at_pos' })

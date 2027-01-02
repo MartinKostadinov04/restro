@@ -435,6 +435,43 @@ describe('a prepayment that ended because Restro lost access to the account (#12
   })
 })
 
+describe('a prepayment whose card was charged after all (#1290)', () => {
+  const LINE = {
+    en_US:
+      'Your card was charged for the prepayment. Do not pay again. Call the club if you need to.',
+    bg_BG:
+      'Предплащането е взето от картата ви. Не плащайте отново. Обадете се на клуба, ако е нужно.',
+  } as const
+
+  it.each(
+    (['en_US', 'bg_BG'] as const).flatMap((locale) =>
+      (['sent', 'confirmed'] as const).flatMap((stage) =>
+        [undefined, 'paused' as const].map((prepaymentStopped) => ({
+          locale,
+          stage,
+          prepaymentStopped,
+        })),
+      ),
+    ),
+  )('says only that: $stage in $locale, card payments $prepaymentStopped', (over) => {
+    const { container } = render(
+      <EditorialMarketBooking
+        view={view}
+        booking={{ ...BOOKING, locale: over.locale }}
+        binding={bindingOf({
+          stage: over.stage,
+          prepayment: 'charged',
+          ...(over.prepaymentStopped === undefined
+            ? {}
+            : { prepaymentStopped: over.prepaymentStopped }),
+        })}
+      />,
+    )
+    const lines = container.querySelectorAll('[data-part="booking.prepayment"]')
+    expect([...lines].map((line) => line.textContent)).toEqual([LINE[over.locale]])
+  })
+})
+
 describe('a prepayment while card payments are stopped (#1290, D214 number 11)', () => {
   const PREPAYMENT = {
     amount: '€50.00',

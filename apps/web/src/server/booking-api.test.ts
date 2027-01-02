@@ -5,6 +5,7 @@
 // guest typed reaches the log. The module itself is tested on Postgres in core (`online.test.ts`).
 import { newId } from '@restro/core'
 import type { DbPool } from '@restro/db'
+import { GUEST_STOPS_HEADER, GUEST_STOPS_KNOWN } from '@restro/shell'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from './guard/network-volume'
@@ -392,6 +393,27 @@ describe('GET /api/booking/payment', () => {
     )
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(read)
+  })
+
+  it('tells only a page that can read it that the card was charged after all (#1290)', async () => {
+    core.readBookingPrepayment.mockReset()
+    core.readBookingPrepayment.mockResolvedValue({ state: 'charged', terms: null, form: null })
+    for (const [headers, state] of [
+      [{ [GUEST_STOPS_HEADER]: GUEST_STOPS_KNOWN }, 'charged'],
+      [{}, 'checking'],
+    ] as const) {
+      const response = await handleBookingPayment(
+        new Request(`http://localhost/api/booking/payment?organization=${ORG}&venue=${VENUE}`, {
+          headers: {
+            'X-Forwarded-For': '203.0.113.9',
+            'X-Restro-Payment': 'h'.repeat(22),
+            ...headers,
+          },
+        }),
+        deps(),
+      )
+      expect((await response.json()).state).toBe(state)
+    }
   })
 
   it('makes a network that asks about prepayments too often wait, before core is asked', async () => {

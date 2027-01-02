@@ -12,7 +12,8 @@ import { randomUUID } from 'node:crypto'
 
 import { reservations, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import pg from 'pg'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { hasDatabase } from '../../apply/test-database'
 import { type Id, newId } from '../../ids'
@@ -808,6 +809,28 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
         await makeDue(booking)
         return booking
       }
+      const worker = (): ServiceContext => ({
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        origin: 'worker',
+        actor: { kind: 'system' },
+        jobId: `late-${randomUUID()}`,
+        now: NOW,
+      })
+      /** The provider's answer to the capture of a payment that had already ended. */
+      const step = (paymentId: string, outcome: 'done' | 'refused') =>
+        accept(
+          {
+            type: 'payment.step',
+            paymentId,
+            step: 'capture',
+            outcome,
+            answer: outcome === 'done' ? null : 'card_declined',
+            idempotencyKey: `restro:${paymentId}:capture`,
+          } as ServiceCommand,
+          worker(),
+        )
+      const chargedLate = (paymentId: string) => step(paymentId, 'done')
       /** The payment's whole row: what no act on the booking may touch. */
       const paymentRow = async (paymentId: string) =>
         (await world.owner.query('select * from restro.payments where id = $1', [paymentId]))
@@ -870,25 +893,6 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
 
       // The provider's answer after the ending: the card was charged, so nobody may ask again.
       it('asks for no second payment once the provider says the card was charged', async () => {
-        const chargedLate = (paymentId: string) =>
-          accept(
-            {
-              type: 'payment.step',
-              paymentId,
-              step: 'capture',
-              outcome: 'done',
-              answer: null,
-              idempotencyKey: `restro:${paymentId}:capture`,
-            } as ServiceCommand,
-            {
-              tenantId: world.tenantId,
-              venueId: world.venueId,
-              origin: 'worker',
-              actor: { kind: 'system' },
-              jobId: `late-${randomUUID()}`,
-              now: NOW,
-            },
-          )
         const first = await ended('not_charged')
         await chargedLate(first.paymentId)
         expect(await actorOf(first.id, 'payment.late_answer', 'charged')).toHaveLength(1)
@@ -906,6 +910,211 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
           'cash, no link sent': 'refused',
           'pay step of a link sent before': 'refused',
           'cash after a link sent before': 'refused',
+        })
+      })
+
+      describe('charged after all (#1290)', () => {
+        const LATE = { status: 'refused', code: 'prepayment_charged_late' }
+        const late = async (ending: 'not_charged' | 'outcome_unknown') => {
+          const booking = await ended(ending)
+          await chargedLate(booking.paymentId)
+          return booking
+        }
+        /** The provider's reading of the charge, with one refund of it. */
+        const readsRefund = async (paymentId: string, over: object = {}) => {
+          const ref = `simpay_${paymentId}`
+          await world.owner.query(
+            'update restro.payments set provider_payment_ref = $2 where id = $1',
+            [paymentId, ref],
+          )
+          const refund = { ref: `re_${paymentId}`, amountMinor: AMOUNT, failed: false }
+          await run(
+            {
+              type: 'payment.observe',
+              paymentId,
+              providerKind: 'sim-pay',
+              providerPaymentRef: ref,
+              capturedMinor: AMOUNT,
+              refunds: [{ ...refund, pending: false, ...over }],
+              dispute: null,
+            } as ServiceCommand,
+            worker(),
+          )
+        }
+        /** Every alert of that payment, oldest first, as it was raised. */
+        const alertsOf = async (paymentId: string) =>
+          (
+            await world.owner.query<{ id: string; open: boolean; details: object }>(
+              `select id, done_at is null as open, details from restro.alerts
+                where subject_id = $1 and kind = 'payment_check_failed' order by raised_at, id`,
+              [paymentId],
+            )
+          ).rows
+        /** What Tonight is given to say of that payment's open alert. */
+        const saidOnTonight = async (paymentId: string) => {
+          const tonight = await readTonight(world.app, {
+            tenantId: world.tenantId,
+            venueId: world.venueId,
+            actor: staff(ownerId).actor,
+            now: NOW,
+          })
+          if (!tonight.ok) throw new Error('no Tonight')
+          return tonight.tonight.alerts.find((alert) => alert.subjectId === paymentId)
+        }
+
+        it.each(['not_charged', 'outcome_unknown'] as const)(
+          'ended %s: the sheet says so, and nobody can ask for the prepayment again',
+          async (ending) => {
+            const { id, paymentId } = await late(ending)
+            expect(await read(id)).toMatchObject({ state: 'charged_late', life: 'charged_late' })
+            for (const command of [link(id), cash(id), amount(id)]) {
+              expect(await run(command), command.type).toMatchObject(LATE)
+            }
+            expect(await stateOf(paymentId)).toBe(ending)
+            expect((await prepay(id))?.prepay_method).toBeNull()
+          },
+        )
+
+        it.each(['not_charged', 'outcome_unknown'] as const)(
+          'ended %s: what staff record by hand ends it, as no second payment',
+          async (ending) => {
+            const { id, paymentId } = await late(ending)
+            await accept(record(id, { method: 'card' }))
+            expect(await prepay(id)).toMatchObject({ prepay_method: 'card', prepay_minor: '2000' })
+            expect(await read(id)).toMatchObject({ life: 'taken' })
+            expect((await sheet(id)).prepaymentLate).toBeNull()
+            expect(await saidOnTonight(paymentId)).toMatchObject({ checkFailed: 'booking' })
+          },
+        )
+
+        it('is recorded by hand too where a new link was sent before, which then asks no more', async () => {
+          const { id, paymentId } = await ended('not_charged')
+          const sent = link(id) as ServiceCommand & { readonly tokenHash: string }
+          await accept(sent)
+          await chargedLate(paymentId)
+          expect(await read(id)).toMatchObject({ state: 'charged_late', life: 'charged_late' })
+          expect(await guestPay(sent.tokenHash)).toMatchObject(LATE)
+          await accept(record(id, { method: 'card' }))
+          // As "Paid in cash" ends an asked prepayment: nothing is asked, the money is recorded.
+          expect(await read(id)).toBeNull()
+          expect(await prepay(id)).toMatchObject({ prepay_method: 'card', prepay_state: 'none' })
+          expect((await guestPay(sent.tokenHash)).status).toBe('refused')
+        })
+
+        it('is raised once, naming the provider and the booking’s night, and no money or guest', async () => {
+          const { id, paymentId } = await ended('not_charged')
+          expect(await alertsOf(paymentId)).toEqual([])
+          await chargedLate(paymentId)
+          await chargedLate(paymentId)
+          await readsRefund(paymentId, { failed: true })
+          const raised = await alertsOf(paymentId)
+          expect(raised).toMatchObject([{ open: true }])
+          expect(raised[0]?.details).toMatchObject({
+            reservationId: id,
+            paymentDate: NIGHT,
+            providerKind: 'sim-pay',
+          })
+          expect(JSON.stringify(raised)).not.toMatch(/guest|phone|email/i)
+          expect(await saidOnTonight(paymentId)).toMatchObject({
+            checkFailed: 'booking',
+            lateProviderKind: 'sim-pay',
+          })
+          // Whoever works the floor can't put it away; who may follow up payments can, for good.
+          const alertId = raised[0]?.id
+          const done = { type: 'alert.done', alertId } as ServiceCommand
+          expect(await run(done, staff(hostessId))).toMatchObject({ code: 'permission_denied' })
+          await accept(done)
+          await chargedLate(paymentId)
+          expect(await alertsOf(paymentId)).toMatchObject([{ open: false }])
+        })
+
+        it.each([
+          ['not_charged', 'cash'],
+          ['not_charged', 'card'],
+          ['outcome_unknown', 'cash'],
+        ] as const)(
+          'ended %s and paid by %s before: paid twice, and nothing is undone',
+          async (ending, method) => {
+            const { id, paymentId } = await ended(ending)
+            await accept(record(id, { method }))
+            const before = [await money(id), await paymentRow(paymentId)]
+            await chargedLate(paymentId)
+            expect([await money(id), await paymentRow(paymentId)]).toEqual(before)
+            expect(await alertsOf(paymentId)).toHaveLength(1)
+            expect(await saidOnTonight(paymentId)).toMatchObject({ checkFailed: 'booking_twice' })
+            const detail = await sheet(id)
+            expect(detail.prepayment).toMatchObject({ life: 'taken' })
+            expect(detail.prepaymentLate).toBe('charged_too')
+          },
+        )
+
+        // What staff recorded while the end was not known is this very charge, found at the provider.
+        it('is no second payment where staff had recorded that very charge before', async () => {
+          const { id, paymentId } = await ended('outcome_unknown')
+          await accept(record(id, { method: 'card' }))
+          await chargedLate(paymentId)
+          expect(await saidOnTonight(paymentId)).toMatchObject({ checkFailed: 'booking' })
+          expect((await sheet(id)).prepaymentLate).toBeNull()
+        })
+
+        it('opens the link and cash again only once the whole charge is given back', async () => {
+          const { id, paymentId } = await late('not_charged')
+          for (const over of [{ amountMinor: 1999 }, { pending: true }, { failed: true }]) {
+            await readsRefund(paymentId, over)
+            expect(await run(link(id)), JSON.stringify(over)).toMatchObject(LATE)
+            expect(await alertsOf(paymentId)).toMatchObject([{ open: true }])
+          }
+          await readsRefund(paymentId)
+          expect(await alertsOf(paymentId)).toMatchObject([{ open: false }])
+          expect(await read(id)).toMatchObject({ state: 'released', life: 'released' })
+          // That refund fails after all: refused again, until the next one.
+          await readsRefund(paymentId, { failed: true })
+          expect(await run(cash(id))).toMatchObject(LATE)
+          await readsRefund(paymentId)
+          await accept(link(id))
+          expect(await read(id)).toMatchObject({ state: 'asked', life: 'pending' })
+        })
+
+        it('says what to do where the booking was deleted before', async () => {
+          const { id, paymentId } = await ended('not_charged')
+          await accept({ type: 'reservation.delete', reservationId: id } as ServiceCommand)
+          await chargedLate(paymentId)
+          expect(await alertsOf(paymentId)).toHaveLength(1)
+          expect(await saidOnTonight(paymentId)).toMatchObject({ checkFailed: 'booking_deleted' })
+        })
+
+        it('tells the sheet of one that ended unknown and was not charged, still asking nobody', async () => {
+          const { id, paymentId } = await ended('outcome_unknown')
+          expect((await sheet(id)).prepaymentLate).toBeNull()
+          await step(paymentId, 'refused')
+          const detail = await sheet(id)
+          expect(detail.prepayment).toMatchObject({ state: 'outcome_unknown', life: 'unknown' })
+          expect(detail.prepaymentLate).toBe('not_charged')
+          expect(await alertsOf(paymentId)).toEqual([])
+          expect(await run(link(id))).toMatchObject({ code: 'prepayment_unknown' })
+        })
+
+        it('is read for a whole night in as many statements as one booking needs', async () => {
+          const counted = async () => {
+            const spy = vi.spyOn(pg.Client.prototype, 'query')
+            try {
+              const night = await readReservationNight(world.app, {
+                tenantId: world.tenantId,
+                venueId: world.venueId,
+                actor: staff(ownerId).actor,
+                day: NIGHT,
+                now: NOW,
+              })
+              expect(night.ok).toBe(true)
+              return spy.mock.calls.length
+            } finally {
+              spy.mockRestore()
+            }
+          }
+          await late('not_charged')
+          const before = await counted()
+          for (const ending of ['not_charged', 'outcome_unknown'] as const) await late(ending)
+          expect(await counted()).toBe(before)
         })
       })
 

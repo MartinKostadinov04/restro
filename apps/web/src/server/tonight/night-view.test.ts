@@ -648,6 +648,27 @@ describe('a Log line', () => {
     expect(because('not_charged', 'cancelled')).toBeUndefined()
   })
 
+  // The usual line of one let go says that nothing was taken: the first card was charged.
+  it('words a hold let go because the first card was charged after all, once (#1290)', () => {
+    const of = (toState: string, reason: string | null) => {
+      const view = logLineView(
+        line({
+          kind: 'reservation.prepayment',
+          toState,
+          reason,
+          paymentId: 'py_2',
+          providerKind: 'stripe',
+          because: { reason, pausedBy: null, by: null },
+        } as Partial<LogLine>),
+        input,
+      )
+      return [view.reservationStatus, view.because]
+    }
+    expect(of('released', 'charged_before')).toEqual(['charged_before', undefined])
+    expect(of('not_charged', 'charged_before')).toEqual([null, undefined])
+    expect(of('released', null)).toEqual(['released', undefined])
+  })
+
   it('says nothing untrue of a payment that was charged, or that nobody knows of (#1290)', () => {
     const say = (key: string, values: Record<string, string | number> = {}) =>
       ((en.tonight as unknown as Record<string, string>)[key] ?? key).replace(

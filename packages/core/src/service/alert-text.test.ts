@@ -703,6 +703,66 @@ describe('a payment whose provider said only after its end that the card was cha
   )
 })
 
+describe("a booking's prepayment charged after it had ended (#1290)", () => {
+  const raised = {
+    kind: 'payment_check_failed',
+    details: { reservationId: 'rs_1', paymentDate: '2027-01-09', providerKind: 'stripe' },
+  } as const
+  const BODIES = {
+    booking: {
+      en: 'said later that the card was charged. Don’t take the prepayment again. Check the amount in the payment account used then, and record it on the booking with “Record money…”.',
+      bg: 'че картата е таксувана. Не вземайте предплащането отново.',
+    },
+    booking_twice: {
+      en: 'said later that the first card was charged too, so the prepayment was paid twice. Someone who may follow up payments needs to refund the first card in full, in the payment account used then. Leave the second payment as it is.',
+      bg: 'че и първата карта е таксувана, така че предплащането е платено два пъти.',
+    },
+    booking_deleted: {
+      en: 'said later that the card was charged, but the booking is deleted. Someone who may follow up payments needs to refund the card in full, in the payment account used then.',
+      bg: 'че картата е таксувана, но резервацията е изтрита.',
+    },
+  } as const
+
+  it.each(['booking', 'booking_twice', 'booking_deleted'] as const)(
+    '%s: says what to do, with the provider’s name or without one',
+    (chargedLate) => {
+      const of = (locale: AlertLocale, provider: string | null) =>
+        alertMessage(
+          { ...raised, chargedLate },
+          { ...withProvider(locale), tableLabel: null, provider },
+          'new',
+        )
+      expect(of('en', 'Stripe').title).toMatch(
+        /^Club Nova: a booking’s prepayment was charged after all \(9 Jan 2027\)$/,
+      )
+      expect(of('bg', 'Stripe').title).toMatch(
+        /^Club Nova: предплащане по резервация все пак е таксувано \(.*9.*2027.*\)$/,
+      )
+      expect(of('en', 'Stripe').body).toBe(`Stripe ${BODIES[chargedLate].en}`)
+      expect(of('en', null).body).toBe(`The payment provider ${BODIES[chargedLate].en}`)
+      for (const [provider, name] of [
+        ['Stripe', 'Stripe'],
+        [null, 'доставчика на плащания'],
+      ] as const) {
+        expect(
+          of('bg', provider).body.startsWith(
+            `По-късно дойде отговор от ${name}, ${BODIES[chargedLate].bg}`,
+          ),
+        ).toBe(true)
+      }
+    },
+  )
+
+  // The Log keeps whose alert it was, and no more: still a booking's words, never a table's.
+  it('keeps a booking’s words on the Log, where only whose alert it is is kept', () => {
+    const logged = { kind: 'payment_check_failed', details: { booking: true } }
+    for (const locale of ['en', 'bg'] as const) {
+      const { title } = alertMessage(logged, { ...context(locale), tableLabel: null }, 'new')
+      expect(title).toContain(locale === 'en' ? 'a booking’s prepayment' : 'предплащане по')
+    }
+  })
+})
+
 describe('a card payment that failed where "a closed bill" or "not charged" is not true (#1290)', () => {
   const message = (details: Record<string, unknown>, locale: AlertLocale) =>
     alertMessage({ kind: 'payment_capture_failed', details }, withProvider(locale), 'new')

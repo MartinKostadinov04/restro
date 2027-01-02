@@ -6,6 +6,7 @@
 // itself is tested on Postgres in core (`guest-link.test.ts`).
 import { newId } from '@restro/core'
 import type { DbPool } from '@restro/db'
+import { GUEST_STOPS_HEADER, GUEST_STOPS_KNOWN } from '@restro/shell'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from './guard/network-volume'
@@ -128,6 +129,17 @@ describe('GET /api/booking/link/<token>', () => {
       const response = await handleGuestLinkRead(read(), TOKEN, deps())
       expect(await response.json()).toEqual({ ...WIRE_BOOKING, prepaymentEnded })
     }
+  })
+
+  it('tells only a page that can read it that the card was charged after all (#1290)', async () => {
+    core.readGuestBooking.mockResolvedValue({ ...CORE_BOOKING, prepaymentEnded: 'charged' })
+    const known = read()
+    known.headers.set(GUEST_STOPS_HEADER, GUEST_STOPS_KNOWN)
+    const response = await handleGuestLinkRead(known, TOKEN, deps())
+    expect(await response.json()).toEqual({ ...WIRE_BOOKING, prepaymentEnded: 'charged' })
+    // A page from before reads a value it doesn't know as no booking at all.
+    const older = await handleGuestLinkRead(read(), TOKEN, deps())
+    expect(await older.json()).toEqual(WIRE_BOOKING)
   })
 
   it('gives an unknown, a malformed and an expired token the same 404', async () => {
@@ -355,17 +367,20 @@ describe('POST /api/booking/link/<token>/pay (#583)', () => {
     expect((await settled.json()).ok).toBe(false)
   })
 
-  it('answers a prepayment nobody knows the outcome of with a 409 and no staff word (D213)', async () => {
-    core.payGuestBooking.mockResolvedValueOnce({
-      status: 'refused',
-      actionId: ACTION,
-      code: 'prepayment_unknown',
-      details: {},
-    })
-    const response = await handleGuestLinkPay(post(FORM), TOKEN, deps())
-    expect(response.status).toBe(409)
-    expect(await response.json()).toEqual({ ok: false, refusal: 'unavailable' })
-  })
+  it.each(['prepayment_unknown', 'prepayment_charged_late'])(
+    'answers a prepayment refused as %s with a 409 and no staff word (D213, #1290)',
+    async (code) => {
+      core.payGuestBooking.mockResolvedValueOnce({
+        status: 'refused',
+        actionId: ACTION,
+        code,
+        details: {},
+      })
+      const response = await handleGuestLinkPay(post(FORM), TOKEN, deps())
+      expect(response.status).toBe(409)
+      expect(await response.json()).toEqual({ ok: false, refusal: 'unavailable' })
+    },
+  )
 
   it('refuses a body of the wrong shape before asking the database, and logs no token', async () => {
     for (const body of [{ ...FORM, actionId: 'one' }, '{not json']) {

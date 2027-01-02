@@ -37,6 +37,7 @@ describe('when the page stops asking about a prepayment', () => {
     for (const confirmed of [true, false]) {
       expect(settled('not_charged', confirmed)).toBe(true)
       expect(settled('checking', confirmed)).toBe(true)
+      expect(settled('charged', confirmed)).toBe(true)
       expect(settled('preparing', confirmed)).toBe(false)
     }
     expect(settled('held', true)).toBe(false)
@@ -89,35 +90,35 @@ describe('a prepayment refunded in full (#1388)', () => {
 })
 
 describe('a pay step refused on the guest’s own link (D213)', () => {
-  it('reads the booking again and shows how the prepayment ended, with no failure line', async () => {
-    // CI builds with a Turnstile key; with one, the pay step waits for a script jsdom never loads.
-    vi.stubEnv('NEXT_PUBLIC_TURNSTILE_SITE_KEY', '')
-    const reads = [
-      json(BOOKING),
-      json({ ...BOOKING, prepayment: null, prepaymentEnded: 'checking' }),
-    ]
-    const posts: string[] = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init?: RequestInit) => {
-        if (init?.method !== 'POST') return reads.shift()
-        posts.push(url)
-        return json({ ok: false, refusal: 'unavailable' }, 409)
-      }),
-    )
-    const onPaying = vi.fn()
-    const { result } = renderHook(() => useGuestLinkBinding(LOADED, 'a-token', onPaying))
-    await waitFor(() => expect(result.current?.booking?.prepayment?.canPay).toBe(true))
+  it.each(['checking', 'charged'])(
+    'reads the booking again and shows that the prepayment ended %s, with no failure line',
+    async (ending) => {
+      // CI builds with a Turnstile key; with one, the pay step waits for a script jsdom never loads.
+      vi.stubEnv('NEXT_PUBLIC_TURNSTILE_SITE_KEY', '')
+      const reads = [json(BOOKING), json({ ...BOOKING, prepayment: null, prepaymentEnded: ending })]
+      const posts: string[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init?: RequestInit) => {
+          if (init?.method !== 'POST') return reads.shift()
+          posts.push(url)
+          return json({ ok: false, refusal: 'unavailable' }, 409)
+        }),
+      )
+      const onPaying = vi.fn()
+      const { result } = renderHook(() => useGuestLinkBinding(LOADED, 'a-token', onPaying))
+      await waitFor(() => expect(result.current?.booking?.prepayment?.canPay).toBe(true))
 
-    act(() => result.current?.pay?.(false))
+      act(() => result.current?.pay?.(false))
 
-    await waitFor(() => expect(result.current?.booking?.prepaymentEnded).toBe('checking'))
-    expect(posts).toEqual(['/api/booking/link/a-token/pay'])
-    expect(result.current?.booking?.prepayment).toBeNull()
-    expect(result.current?.refusal).toBeNull()
-    expect(result.current?.payFailed).toBe(false)
-    expect(onPaying).not.toHaveBeenCalled()
-  })
+      await waitFor(() => expect(result.current?.booking?.prepaymentEnded).toBe(ending))
+      expect(posts).toEqual(['/api/booking/link/a-token/pay'])
+      expect(result.current?.booking?.prepayment).toBeNull()
+      expect(result.current?.refusal).toBeNull()
+      expect(result.current?.payFailed).toBe(false)
+      expect(onPaying).not.toHaveBeenCalled()
+    },
+  )
 })
 
 // A prepayment that changed after the page read its file (D222 point 6).

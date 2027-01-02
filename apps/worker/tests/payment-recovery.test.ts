@@ -314,6 +314,15 @@ describe("one pass over a booking's prepayment (#582, #661)", () => {
     ])
   })
 
+  it('prepares a held one again once an earlier one of its booking was charged after all (#1290)', () => {
+    const held = { state: 'held', chargedBefore: true }
+    expect(recoveryActions(prepayment({ ...held, idleMs: PAYMENT_STALE_MS - 1 }))).toEqual([])
+    expect(recoveryActions(prepayment({ ...held, idleMs: PAYMENT_STALE_MS }))).toEqual(['prepare'])
+    expect(
+      recoveryActions(prepayment({ ...held, idleMs: PAYMENT_STALE_MS, captureDue: true })),
+    ).toEqual(['check'])
+  })
+
   it("tells Restro's team about a held one whose capture is overdue past the bound", () => {
     const held = { state: 'held', prepaymentAnswered: true, idleMs: PAYMENT_STALE_MS }
     expect(recoveryActions(prepayment({ ...held, overdueMs: null }))).toEqual(['prepare'])

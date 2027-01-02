@@ -252,6 +252,46 @@ describe("a guest's own link to his booking (#579)", () => {
     }
   })
 
+  // The card was charged after the payment had ended (#1290): any other line, or the Pay button,
+  // would have the guest pay twice or read that nothing was paid.
+  describe('charged after all', () => {
+    const CHARGED = {
+      en_US:
+        'Your card was charged for the prepayment. Do not pay again. Call the club if you need to.',
+      bg_BG:
+        'Предплащането е взето от картата ви. Не плащайте отново. Обадете се на клуба, ако е нужно.',
+    } as const
+    const sum = { amountMinor: 2000, currency: 'EUR' as const }
+
+    it.each([
+      ['a confirmed booking', {}],
+      ['a request still waiting', { state: 'requested' as const }],
+      ['a cancelled booking', { state: 'cancelled' as const }],
+      ['a declined request', { state: 'declined' as const }],
+      [
+        'a booking whose card payments are stopped',
+        { prepaymentStopped: { state: 'paused' as const, ...sum } },
+      ],
+      [
+        'a booking asked for it again',
+        { prepayment: { ...sum, canPay: true, receiptEmail: true } },
+      ],
+      ['a booking with another refunded', { prepaymentRefunded: sum }],
+    ])('is the one line about the prepayment on %s, with nothing to pay', (_what, over) => {
+      for (const locale of ['en_US', 'bg_BG'] as const) {
+        const { container } = draw(
+          linkOf({ booking: { ...CONFIRMED, ...over, prepaymentEnded: 'charged' }, pay: vi.fn() }),
+          { ...BOOKING, locale },
+        )
+        const parts = container.querySelectorAll('[data-part="booking.prepayment"]')
+        expect([...parts].map((part) => part.textContent)).toEqual([CHARGED[locale]])
+        expect(screen.queryByRole('button', { name: /pay|плат/i })).toBeNull()
+        expect(container.textContent).not.toMatch(/not paid yet|не е платена/i)
+        cleanup()
+      }
+    })
+  })
+
   it('asks for the receipt by email on the pay step where the venue can send one (#668)', () => {
     const asked = {
       ...CONFIRMED,

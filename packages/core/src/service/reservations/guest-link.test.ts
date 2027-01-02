@@ -307,6 +307,115 @@ describe.skipIf(!hasDatabase)("a guest's own link to his booking (as the restro_
         expect(await open(token), ending).not.toHaveProperty('prepaymentEnded')
       }
     })
+
+    describe('and the provider said later that the card was charged (#1290)', () => {
+      const worker = async (command: Record<string, unknown>) =>
+        (
+          await applyService(world.app, command as unknown as ServiceCommand, {
+            tenantId: world.tenantId,
+            venueId: world.venueId,
+            origin: 'worker',
+            actor: { kind: 'system' },
+            jobId: `late-${randomUUID()}`,
+            now: NOW,
+          })
+        ).result
+      const paymentOf = async (id: string) =>
+        (
+          await world.owner.query<{ id: string }>(
+            'select prepay_payment_id as id from restro.reservations where id = $1',
+            [id],
+          )
+        ).rows[0]?.id as string
+      const chargedLate = async (ending: string) => {
+        const booking = await ended(ending)
+        const paymentId = await paymentOf(booking.id)
+        expect(
+          await worker({
+            type: 'payment.step',
+            paymentId,
+            step: 'capture',
+            outcome: 'done',
+            answer: null,
+            idempotencyKey: `restro:${paymentId}:capture`,
+          }),
+        ).toMatchObject({ status: 'accepted' })
+        return { ...booking, paymentId }
+      }
+      const setBooking = (id: string, values: string) =>
+        world.owner.query(`update restro.reservations set ${values} where id = $1`, [id])
+      const readsRefund = async (paymentId: string, over: object) => {
+        await world.owner.query(
+          'update restro.payments set provider_payment_ref = $2 where id = $1',
+          [paymentId, `simpay_${paymentId}`],
+        )
+        await worker({
+          type: 'payment.observe',
+          paymentId,
+          providerKind: 'sim-pay',
+          providerPaymentRef: `simpay_${paymentId}`,
+          capturedMinor: 2000,
+          refunds: [
+            { ref: `re_${paymentId}`, amountMinor: 2000, failed: false, pending: false, ...over },
+          ],
+          dispute: null,
+        })
+      }
+
+      it.each([
+        ['not_charged', "prepay_state = 'held'"],
+        // Staff sent a payment link since: the guest is asked for nothing all the same.
+        ['not_charged', "prepay_state = 'asked'"],
+        ['outcome_unknown', "prepay_state = 'held'"],
+        ['not_charged', "status = 'cancelled'"],
+        ['outcome_unknown', "status = 'declined'"],
+      ])(
+        'ended %s, with %s: says only that, on both pages, with nothing to pay',
+        async (ending, now) => {
+          const { id, token, handle } = await chargedLate(ending)
+          await setBooking(id, now)
+          const link = await open(token)
+          expect(link).toMatchObject({ prepayment: null, prepaymentEnded: 'charged' })
+          expect(link).not.toHaveProperty('prepaymentStopped')
+          expect(link).not.toHaveProperty('prepaymentRefunded')
+          const page = await readBookingPrepayment(world.app, { ...scope(), handle })
+          expect(page).toMatchObject({ state: 'charged', form: null })
+          expect(page).not.toHaveProperty('stopped')
+        },
+      )
+
+      it('ends with the money recorded by hand', async () => {
+        const { id, token } = await chargedLate('not_charged')
+        await accept({
+          type: 'reservation.record_money',
+          reservationId: id,
+          amountMinor: 2000,
+          method: 'card',
+        } as ServiceCommand)
+        expect(await open(token)).not.toHaveProperty('prepaymentEnded')
+      })
+
+      it('ends with a refund of the whole charge, not with one that is held, failed or of a part', async () => {
+        const { token, handle, paymentId } = await chargedLate('not_charged')
+        for (const over of [{ amountMinor: 1999 }, { pending: true }, { failed: true }]) {
+          await readsRefund(paymentId, over)
+          expect(await open(token), JSON.stringify(over)).toMatchObject({
+            prepaymentEnded: 'charged',
+          })
+        }
+        await readsRefund(paymentId, {})
+        const link = await open(token)
+        expect(link).toMatchObject({ prepaymentRefunded: { amountMinor: 2000, currency: 'EUR' } })
+        expect(link).not.toHaveProperty('prepaymentEnded')
+        expect(await readBookingPrepayment(world.app, { ...scope(), handle })).toMatchObject({
+          state: 'taken',
+          refundedInFull: true,
+        })
+        // That refund failed after all: the guest has paid again.
+        await readsRefund(paymentId, { failed: true })
+        expect(await open(token)).toMatchObject({ prepaymentEnded: 'charged' })
+      })
+    })
   })
 
   it("opens nothing with another organisation's or another venue's address", async () => {
