@@ -472,6 +472,22 @@ describe.skipIf(!hasDatabase)('refunds the provider still holds (as the restro_a
     })
   })
 
+  it('held outside Restro since an earlier service day, it is on that night’s list and no later one', async () => {
+    const { payment, refundId, read } = await outside()
+    expect((await seen(payment.id, refundId)).night).toMatchObject({ held: true })
+    for (const table of ['payments', 'payment_refunds']) {
+      await world.owner.query(
+        `update restro.${table} set service_date = service_date - 1
+          where ${table === 'payments' ? 'id' : 'payment_id'} = $1`,
+        [payment.id],
+      )
+    }
+    expect((await seen(payment.id, refundId)).night).toBeUndefined()
+    // Once made it asks for its storno, so a later night lists it.
+    await read()
+    expect((await seen(payment.id, refundId)).night).toMatchObject({ held: false })
+  })
+
   describe('the order readings come in', () => {
     it('held at every reading is recorded and told once', async () => {
       const { payment, refundId, read } = await outside()

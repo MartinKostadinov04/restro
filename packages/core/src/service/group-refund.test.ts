@@ -21,6 +21,7 @@ import { applyService, readPaymentDetail, type ServiceCommand } from './index'
 import { stoppedCardsOf } from './payment-because'
 import { REFUND_CARD_TRIES } from './payment-refunds'
 import { refundsFailed, refundsToDo } from './payment-todos'
+import { type PendingRefund, pendingRefunds } from './refund-line'
 import { refundKey } from './refund-steps'
 
 describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_app role)', () => {
@@ -448,6 +449,52 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
     expect(second.reduce((sum, row) => sum + Number(row.amount_minor), 0)).toBe(8_800)
     await reading(3, false)
     expect(await lineState(bill.id)).toMatchObject({ state: 'refunded', amountMinor: 1_200 })
+  })
+
+  it('held by the provider, one line’s refund is not taken off the card twice for the next line’s (#1398)', async () => {
+    const bill = await sharedBill([4_000, 3_000, 1_500, 1_500])
+    await tap(bill.id)
+    const card = bill.cards[3] as Card
+    const ofCard = async () => (await rowsOf(bill.id)).filter((row) => row.hold_id === card.id)
+    const [held] = await ofCard()
+    await run(
+      {
+        type: 'payment.refund_sent',
+        refundId: held?.id ?? '',
+        outcome: 'sent',
+        providerRefundRef: 're_first_line',
+      },
+      worker(),
+    )
+    await observe(bill.id, card, [
+      { ref: 're_first_line', amountMinor: 180, rf: held?.id ?? '', pending: true },
+    ])
+    await tap(bill.id, 2)
+    const second = (await ofCard()).find((row) => row.id !== held?.id)
+    expect(second?.amount_minor).toBe('1320')
+
+    // What the worker checks before it sends: the card's listed total holds the first one already.
+    const waiting: PendingRefund[] = []
+    for await (const entry of pendingRefunds(world.app)) {
+      if ('refund' in entry && entry.refund.refundId === second?.id) waiting.push(entry.refund)
+    }
+    expect(waiting).toMatchObject([{ refundedMinor: 180, unsentMinor: 1_320 }])
+
+    // And its next try asks for as much again, not for less.
+    await run(
+      {
+        type: 'payment.refund_sent',
+        refundId: second?.id ?? '',
+        outcome: 'failed',
+        code: 'declined',
+      },
+      worker(),
+    )
+    expect((await ofCard()).map((row) => [row.amount_minor, row.failed_at !== null])).toEqual([
+      ['180', false],
+      ['1320', true],
+      ['1320', false],
+    ])
   })
 
   it('a card’s refund that runs out of tries while the others went back ends the line, and only that part is sent again', async () => {
