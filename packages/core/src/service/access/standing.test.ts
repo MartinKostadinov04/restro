@@ -22,7 +22,7 @@ import { openServiceWorld, type ServiceWorld } from '../../testing/service-world
 import type { ServiceActor } from '../context'
 import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '../permissions'
 import { readVenueAccess } from '../staff-read'
-import { newPermissionsOfRole } from './convert'
+import { newPermissionsOfRole } from '../../testing/old-permissions/convert'
 import { readStanding, type Standing } from './standing'
 
 const shippedFor = (key: PermissionKey): readonly ShippedRole[] => PERMISSION_LIST[key].roles

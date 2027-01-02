@@ -9,13 +9,11 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 
 import { newId } from '@restro/core'
-import { roleRows } from '@restro/core/role-rows-testing'
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, roleRows } from '@restro/core/role-rows-testing'
 import {
-  DEFAULT_ROLE_PERMISSIONS,
   DEVICE_ACCOUNT_EMAIL_DOMAIN,
   type DefaultRoleKind,
   deviceKeyHash,
-  PERMISSIONS,
   type Permission,
 } from '@restro/core/service'
 import type { DbPool } from '@restro/db'

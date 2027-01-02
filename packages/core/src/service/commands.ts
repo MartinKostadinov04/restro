@@ -93,12 +93,7 @@ import {
   TipSchema,
 } from './pay'
 import { PAY_FIRST_COMMANDS } from './pay-first'
-import {
-  payFirstPermissionOf,
-  payFirstProofOf,
-  SetPayFirstSchema,
-  setPayFirst,
-} from './pay-first-settings'
+import { payFirstProofOf, SetPayFirstSchema, setPayFirst } from './pay-first-settings'
 import { PAY_ROUTE_COMMANDS } from './pay-route'
 import { payingBreaker, payingPermissionMissing } from './paying-pause'
 import { SetPayingSchema, setPayingChoices } from './paying-settings'

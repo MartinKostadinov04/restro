@@ -320,7 +320,7 @@ export function questions(anybody: Person): Question[] {
   ]
 }
 
-/** What a command that names its permission of the new list asks, or null where it names none. */
+/** What a command names of the permission list, or null where it names none. */
 function askedOf(d: Record<string, unknown>): string | null {
   if (typeof d.asksOf === 'function') return 'by what it changes'
   if (typeof d.asks === 'string') return d.asks
@@ -334,25 +334,11 @@ export function commandLines(): string[] {
   return Object.entries(SERVICE_COMMANDS)
     .map(([type, definition]) => {
       const d = definition as unknown as Record<string, unknown> & { origins: readonly string[] }
-      const asked = askedOf(d)
-      const asks =
-        asked !== null
-          ? asked
-          : d.permission === null
-            ? 'no permission'
-            : typeof d.permissionOf === 'function'
-              ? `${String(d.permission)}, or another by its content`
-              : String(d.permission)
       const extra = [
-        asked === null &&
-        (Array.isArray(d.alsoPermittedBy) || typeof d.alsoPermittedBy === 'string')
-          ? `or ${[d.alsoPermittedBy].flat().join(', ')}`
-          : null,
-        asked === null && Array.isArray(d.alsoNeeds) ? `and ${d.alsoNeeds.join(', ')}` : null,
         d.freshSignIn ? 'a fresh sign-in' : null,
         d.quickOnSharedDevice ? 'no PIN on a tablet' : null,
       ].filter((part) => part !== null)
-      return `${type} | from ${d.origins.join(', ')} | ${[asks, ...extra].join('; ')}`
+      return `${type} | from ${d.origins.join(', ')} | ${[askedOf(d) ?? 'no permission', ...extra].join('; ')}`
     })
     .sort()
 }

@@ -24,7 +24,6 @@ import { readServiceCapabilities } from '../service-capabilities-config'
 import { PAYMENT_MODES } from '../templates/venue-menu'
 import type { CommandDefinition, ServiceTx } from './definition'
 import { payFirstPossibleAt } from './pay-first'
-import type { Permission } from './permissions'
 import { accepted, refused, type ServiceResult } from './results'
 
 /** What `pay_first.set` changes: exactly one of these. `value: null` takes the choice away. */
@@ -56,15 +55,7 @@ function describe(change: SetPayFirst['change']): {
   return { level: 'table', value: change.value }
 }
 
-/** The permission a change needs: the venue's choices by paying, an area's or a table's by tables. */
-export function payFirstPermissionOf(command: SetPayFirst): Permission {
-  const { level } = describe(command.change)
-  return level === 'item_mode' || level === 'venue'
-    ? 'settings.connect_payments'
-    : 'settings.payment_tables'
-}
-
-/** What that permission stands for in the new list (D212). */
+/** What a change asks (D212): the venue's choices by paying, an area's or a table's by tables. */
 export function payFirstProofOf(command: SetPayFirst): NonNullable<CommandDefinition['proves']> {
   return { key: payFirstKeyOf(command.change) }
 }

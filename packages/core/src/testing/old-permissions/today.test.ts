@@ -1,15 +1,15 @@
-// The new permission list (`core/src/access`) beside the permissions that decide today: `today` on
-// each entry says who has it now, and the shipped roles and the shared tablet's list have to come
-// out the same from both. It ends when nothing reads the old permissions any more.
+// The new permission list (`core/src/access`) beside the permissions before it: `TODAY` says who had
+// each key, and the shipped roles and the shared tablet's list have to come out the same from both.
+// A key added after list version 1 has no `TODAY` and is not compared.
 import { describe, expect, it } from 'vitest'
 
 import {
-  type OldPermission,
   PERMISSION_LIST,
   type PermissionEntry,
   type PermissionKey,
   TABLET_PERMISSIONS,
 } from '../../access'
+import { newPermissionsOfRole } from './convert'
 import {
   DEFAULT_ROLE_PERMISSIONS,
   type DefaultRoleKind,
@@ -17,10 +17,15 @@ import {
   isSettingsPermission,
   PERMISSIONS,
   type Permission,
-} from '../permissions'
-import { newPermissionsOfRole } from './convert'
+  TODAY,
+} from './list'
 
-const entries = Object.entries(PERMISSION_LIST) as [PermissionKey, PermissionEntry][]
+const entries = (Object.entries(PERMISSION_LIST) as [PermissionKey, PermissionEntry][]).flatMap(
+  ([key, entry]) => {
+    const today = TODAY[key]
+    return today === undefined ? [] : ([[key, { ...entry, today }]] as const)
+  },
+)
 
 const SHIPPED = {
   owner: 'venue_owner',
@@ -29,10 +34,7 @@ const SHIPPED = {
 } as const satisfies Record<DefaultRoleKind, string>
 
 describe('the permission list and today', () => {
-  it('spells the old permissions as the service side does', () => {
-    const same: [OldPermission, Permission] extends [Permission, OldPermission] ? true : false =
-      true
-    expect(same).toBe(true)
+  it('names only old permissions', () => {
     const named = entries.flatMap(([, { today }]) =>
       typeof today !== 'object' ? [] : 'anyOf' in today ? today.anyOf : today.allOf,
     )

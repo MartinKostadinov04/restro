@@ -4,14 +4,12 @@
 // (`role-rows-only-from-tests-and-seeds`). A venue role is given as today's permissions, the way
 // the settings page edits one, and stored as what the conversion makes of them.
 
-import {
-  type OldPermission,
-  PERMISSION_LIST_VERSION,
-  type ShippedRole,
-  shippedRole,
-} from '../access'
-import { newPermissionsOfRole } from '../access/today'
+import { PERMISSION_LIST_VERSION, type ShippedRole, shippedRole } from '../access'
 import { newId } from '../ids'
+import { newPermissionsOfRole } from './old-permissions/convert'
+import type { Permission } from './old-permissions/list'
+
+export { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS } from './old-permissions/list'
 
 /** The database owner's connection: these rows are written past row-level security. */
 export interface OwnerConnection {
@@ -39,7 +37,7 @@ type VenueRoleKind = Extract<ShippedRole, 'venue_owner' | 'manager' | 'staff'>
 export function roleRows(owner: OwnerConnection, tenantId: string, job = 'test-seed') {
   const seed = ['restro', 'system', job]
   const heldBy = (permissions: readonly string[]) =>
-    newPermissionsOfRole(permissions as readonly OldPermission[])
+    newPermissionsOfRole(permissions as readonly Permission[])
 
   /** The account's person in the organisation, made if it has none; without an account, a new one. */
   async function personOf(userId: string | null, name = 'Test person'): Promise<string> {

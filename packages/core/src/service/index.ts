@@ -19,7 +19,6 @@ export {
 } from '../pin-guard'
 export * from './access'
 export * from './access/authority'
-export { oldPermissionsOfRoles } from './access/convert'
 export type { AccessFacts } from './access-facts'
 export { ACCESS_WAIT_ALERT_MS } from './access-wait'
 export { ACTION_RING_SIZE } from './action-ring'
@@ -599,16 +598,9 @@ export {
 } from './payment-trace'
 export {
   DEFAULT_ROLE_KINDS,
-  DEFAULT_ROLE_PERMISSIONS,
+  DEFAULT_ROLE_NAMES,
   type DefaultRoleKind,
-  holdsSongRightsOnly,
-  holdsStaffRightsOnly,
-  isPermission,
-  isSettingsPermission,
-  OPERATOR_PERMISSIONS,
-  PERMISSIONS,
-  type Permission,
-  PermissionSchema,
+  isDefaultRoleKind,
 } from './permissions'
 export { checkPinPepper, MIN_PIN_PEPPER_LENGTH } from './pins'
 export { changedPrices, priceChangesOf, type SeenPriceLine } from './price-check'

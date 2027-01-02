@@ -32,7 +32,7 @@ import { prepareVenue } from '../testing/prepare-venue'
 import { roleRows } from '../testing/role-rows'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { readStanding, rolesHold, rolesOfEverybodyAt } from './access'
-import { newPermissionsOfRole, oldPermissionsOfRoles } from './access/convert'
+import { newPermissionsOfRole, oldPermissionsOfRoles } from '../testing/old-permissions/convert'
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type Permission } from './permissions'
 import { addedSince } from './staff-read'
 

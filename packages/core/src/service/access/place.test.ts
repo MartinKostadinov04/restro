@@ -16,7 +16,7 @@ import {
   PERMISSIONS,
   type Permission,
 } from '../permissions'
-import { newPermissionsOfRole } from './convert'
+import { newPermissionsOfRole } from '../../testing/old-permissions/convert'
 import type { ActorFacts } from './facts'
 import { holdsAtVenue, organizationRoleIn, venueRoleIn } from './place'
 
