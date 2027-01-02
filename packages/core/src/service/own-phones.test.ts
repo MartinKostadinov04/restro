@@ -767,6 +767,60 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       expect(await alertsOf(outgrown.userId)).toEqual([{ live: false }])
     })
 
+    describe('somebody ends one of their own', () => {
+      const mine = ({ passkeyId }: { readonly passkeyId: string }) =>
+        ({ type: 'phone.end_mine', passkeyId }) as const
+
+      it('with what they added from it, and the Log says so where they work', async () => {
+        const who = await world.withoutAccount([managing, first])
+        const phone = await phoneOf(who)
+        const as = await signedInOn(phone)
+        const next = await phoneOf(who, as)
+        const apart = await phoneOf(who)
+        expect(await world.runWide(mine(phone), as)).toMatchObject({
+          status: 'accepted',
+          details: { ended: 2 },
+        })
+        for (const ended of [phone, next]) expect(await live(ended)).toBe(false)
+        expect(await live(apart)).toBe(true)
+        const ends = (await logOf(who)).filter(({ to_state }) => to_state === 'own_phone_ended')
+        expect(ends.map(({ venue_id, details }) => [venue_id, details.phoneId]).toSorted()).toEqual(
+          [phone, next]
+            .flatMap(({ phoneId }) => [
+              [first, phoneId],
+              [null, phoneId],
+            ])
+            .toSorted(),
+        )
+        expect(await world.runWide(mine(phone), as)).toMatchObject(refused('phone_missing'))
+      })
+
+      it('needs no permission, and is nobody else’s to end: not even the giver’s', async () => {
+        const phone = await phoneOf(await somebody())
+        const other = await phoneOf(await somebody())
+        const as = await signedInOn(other)
+        for (const actor of [as, owner.as]) {
+          expect(await world.runWide(mine(phone), actor)).toMatchObject(refused('phone_missing'))
+        }
+        expect(await live(phone)).toBe(true)
+        expect(await world.runWide(mine(other), as)).toMatchObject({ status: 'accepted' })
+      })
+
+      it('only after signing in lately, and never as Restro’s team', async () => {
+        const phone = await phoneOf(await somebody())
+        const as = await signedInOn(phone)
+        const signedInAt = new Date(Date.now() - 20 * 60_000)
+        expect(await world.runWide(mine(phone), as, { signedInAt })).toMatchObject(
+          refused('sign_in_again'),
+        )
+        const team = { ...(await world.operator()), userId: phone.userId }
+        expect(await world.runWide(mine(phone), team)).toMatchObject(
+          refused('own_sign_in_required'),
+        )
+        expect(await live(phone)).toBe(true)
+      })
+    })
+
     describe('what was set up from it goes with it', () => {
       /** Somebody who may add phones, signed in on a phone the owner gave them. */
       const onPhone = async () => {

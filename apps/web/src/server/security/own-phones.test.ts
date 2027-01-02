@@ -53,13 +53,26 @@ vi.mock('@/server/log', async () => (await import('./attack-session')).logModule
 
 const PASSWORD = 'a-test-password-1'
 const SITE = 'http://localhost:3000'
-const PATHS = ['/phone/code', '/phone/save', '/passkey/options', '/passkey/verify'] as const
+const PATHS = [
+  '/phone/code',
+  '/phone/save',
+  '/passkey/options',
+  '/passkey/verify',
+  '/passkey/mine',
+  '/passkey/new',
+  '/passkey/add',
+  '/passkey/remove',
+] as const
 type Path = (typeof PATHS)[number] | '/alerts/mine'
 /** The body each address takes, with nothing true in it. */
 const ANY_BODY: Readonly<Record<Path, object>> = {
   '/alerts/mine': { alerts: 'https://push.example.test/nobody' },
   '/phone/code': { code: 'ABC-DEF-GHJ' },
   '/phone/save': { passkey: new SoftwarePhone().create({ challenge: 'x' }) },
+  '/passkey/mine': {},
+  '/passkey/new': {},
+  '/passkey/add': { passkey: new SoftwarePhone().create({ challenge: 'x' }) },
+  '/passkey/remove': { id: 'nobody-s' },
   '/passkey/options': { for: 'sign_in' },
   '/passkey/verify': {
     passkey: (() => {
@@ -77,6 +90,9 @@ interface Answer {
   readonly club?: string
   readonly signedIn?: boolean
   readonly mine?: boolean
+  readonly passkeys?: readonly { id: string; device: string | null; addedAt: string }[]
+  readonly mayAdd?: boolean
+  readonly signedOut?: boolean
   // biome-ignore lint/suspicious/noExplicitAny: what the browser gets, read by the software phone.
   readonly options?: any
 }
@@ -908,6 +924,218 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
     })
   })
 
+  describe('somebody’s own passkeys', () => {
+    const somebody = async (org: SeededOrg = a) => {
+      const { userId } = await withPassword(org, 'manager')
+      return { userId, browser: await signedInWithPassword(userId) }
+    }
+    const list = async (browser: Browser) => {
+      const answer = await browser.ask('/passkey/mine', {})
+      expect(answer).toMatchObject({ ok: true })
+      return answer.passkeys ?? []
+    }
+    const add = async (browser: Browser, phone: SoftwarePhone, lies: Lies = {}) => {
+      const asked = await browser.ask('/passkey/new', {})
+      if (!asked.ok) return asked
+      const passkey = phone.create(asked.options, lies)
+      secrets.push(passkey.id)
+      return browser.ask('/passkey/add', { passkey })
+    }
+    const grownOld = (userId: string) =>
+      owner.query(
+        "update restro.auth_session set created_at = now() - interval '20 minutes' where user_id = $1",
+        [userId],
+      )
+
+    it('one is added after the password, signs its person in, and is in their list', async () => {
+      const { userId, browser } = await somebody()
+      expect(await browser.ask('/passkey/mine', {})).toEqual({
+        ok: true,
+        passkeys: [],
+        mayAdd: true,
+        byCode: false,
+      })
+      const asked = await browser.ask('/passkey/new', {})
+      expect(asked.options).toMatchObject({
+        user: { name: `${userId}@example.test`, displayName: 'A person' },
+        authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+        excludeCredentials: [],
+      })
+      const phone = new SoftwarePhone()
+      expect(await add(browser, phone)).toEqual({ ok: true })
+      const [only, ...more] = await list(browser)
+      expect(more).toEqual([])
+      expect(Object.keys(only ?? {}).sort()).toEqual(['addedAt', 'device', 'id'])
+      const elsewhere = new Browser()
+      expect(await signIn(elsewhere, phone)).toEqual({ ok: true })
+      expect((await elsewhere.access())?.user.id).toBe(userId)
+      expect(await elsewhere.opens(a)).toBe(a.venues[0].id)
+      // The device is told what it has, so that it makes no second one.
+      const again = await browser.ask('/passkey/new', {})
+      expect(again.options.excludeCredentials).toMatchObject([{ id: phone.keys[0]?.id }])
+    })
+
+    it.each<[string, Lies]>([
+      ['without the device’s own lock', { lockUsed: false }],
+      ['made for another site', { origin: 'https://evil.example' }],
+      ['made under another name', { rpId: 'evil.example' }],
+      ['with an answer to another question', { challenge: 'YW5vdGhlcg' }],
+    ])('one %s is not added', async (_, lies) => {
+      const { browser } = await somebody()
+      expect(await add(browser, new SoftwarePhone(), lies)).toEqual({
+        ok: false,
+        error: 'no_lock_or_unsupported',
+      })
+      expect(await list(browser)).toEqual([])
+    })
+
+    it('a sign-in of twenty minutes ago adds none and removes none', async () => {
+      const { userId, browser } = await somebody()
+      await add(browser, new SoftwarePhone())
+      const [only] = await list(browser)
+      await grownOld(userId)
+      const old = { ok: false, error: 'sign_in_again' }
+      expect(await browser.ask('/passkey/new', {})).toEqual(old)
+      expect(await browser.ask('/passkey/remove', { id: only?.id })).toEqual(old)
+      expect(await list(browser)).toEqual([only])
+    })
+
+    it('what the device made is good once, and only for the sign-in that asked', async () => {
+      const { browser } = await somebody()
+      const other = await somebody()
+      const phone = new SoftwarePhone()
+      const asked = await browser.ask('/passkey/new', {})
+      const passkey = phone.create(asked.options)
+      const no = { ok: false, error: 'failed' }
+      // The question itself carried over to somebody else's sign-in.
+      const question = [...browser.jar].filter(([name]) => name.includes('passkey_question'))
+      expect(question).toHaveLength(1)
+      for (const [name, value] of question) other.browser.jar.set(name, value)
+      expect(await other.browser.ask('/passkey/add', { passkey })).toEqual(no)
+      expect(await list(other.browser)).toEqual([])
+      expect(await browser.ask('/passkey/add', { passkey })).toEqual(no)
+
+      const next = phone.create((await browser.ask('/passkey/new', {})).options)
+      expect(await browser.ask('/passkey/add', { passkey: next })).toEqual({ ok: true })
+      expect(await browser.ask('/passkey/add', { passkey: next })).toEqual(no)
+      expect(await list(browser)).toHaveLength(1)
+    })
+
+    it('a question for adding one saves no phone and signs nobody in, nor the other way', async () => {
+      const { browser } = await somebody()
+      const phone = new SoftwarePhone()
+      expect(await add(browser, phone)).toEqual({ ok: true })
+      const no = { ok: false, error: 'failed' }
+      const made = async () =>
+        new SoftwarePhone().create((await browser.ask('/passkey/new', {})).options)
+      expect(await browser.ask('/phone/save', { passkey: await made() })).toMatchObject({
+        ok: false,
+      })
+      const { options } = await browser.ask('/passkey/new', {})
+      expect(await browser.ask('/passkey/verify', { passkey: phone.use(options) })).toEqual(no)
+      const { options: use } = await browser.ask('/passkey/options', { for: 'confirm' })
+      const passkey = new SoftwarePhone().create({ ...use, user: { id: 'eA' } })
+      expect(await browser.ask('/passkey/add', { passkey })).toEqual(no)
+      expect(await list(browser)).toHaveLength(1)
+    })
+
+    it('a passkey that is there already is not added again, whoever’s it is', async () => {
+      const first = await somebody()
+      const second = await somebody()
+      const phone = new SoftwarePhone()
+      expect(await add(first.browser, phone)).toEqual({ ok: true })
+      const asked = await second.browser.ask('/passkey/new', {})
+      const copy = new SoftwarePhone()
+      const passkey = copy.create(asked.options, { id: phone.keys[0]?.id })
+      expect(await second.browser.ask('/passkey/add', { passkey })).toEqual({
+        ok: false,
+        error: 'already_here',
+      })
+      expect(await list(second.browser)).toEqual([])
+      const as = new Browser()
+      expect(await signIn(as, phone)).toEqual({ ok: true })
+      expect((await as.access())?.user.id).toBe(first.userId)
+      expect(await signIn(new Browser(), copy)).toMatchObject({ ok: false })
+    })
+
+    it('a removed one signs out wherever it was used, and only there', async () => {
+      const { userId, browser } = await somebody()
+      const phone = new SoftwarePhone()
+      await add(browser, phone)
+      await add(browser, new SoftwarePhone())
+      const elsewhere = new Browser()
+      await signIn(elsewhere, phone)
+      const id = (
+        await owner.query<{ id: string }>(
+          'select id from restro.auth_passkey where credential_id = $1',
+          [phone.keys[0]?.id],
+        )
+      ).rows[0]?.id
+      expect(await browser.ask('/passkey/remove', { id })).toEqual({ ok: true, signedOut: false })
+      expect(await elsewhere.opens(a)).toBe('/login')
+      expect(await signIn(new Browser(), phone)).toMatchObject({ ok: false, error: 'phone_gone' })
+      expect(await browser.opens(a)).toBe(a.venues[0].id)
+      expect(await list(browser)).toHaveLength(1)
+      expect((await sessionsOf(userId)).map(({ made_by }) => made_by)).not.toContain('passkey')
+      expect(await browser.ask('/passkey/remove', { id })).toEqual({
+        ok: false,
+        error: 'phone_gone',
+      })
+    })
+
+    it('removing the one this sign-in was made with says so', async () => {
+      const { browser } = await somebody()
+      const phone = new SoftwarePhone()
+      await add(browser, phone)
+      const elsewhere = new Browser()
+      await signIn(elsewhere, phone)
+      const [only] = await list(elsewhere)
+      expect(await elsewhere.ask('/passkey/remove', { id: only?.id })).toEqual({
+        ok: true,
+        signedOut: true,
+      })
+      expect(await elsewhere.opens(a)).toBe('/login')
+      expect(await browser.opens(a)).toBe(a.venues[0].id)
+    })
+
+    it('nobody removes another person’s, and gets the answer for one that is gone', async () => {
+      const theirs = await somebody()
+      await add(theirs.browser, new SoftwarePhone())
+      const [only] = await list(theirs.browser)
+      const ana = await withPhone()
+      const [phone] = await phonesOf(ana.person)
+      const gone = { ok: false, error: 'phone_gone' }
+      const others = [(await somebody()).browser, (await somebody(b)).browser, ana.browser]
+      for (const browser of others) {
+        expect(await browser.ask('/passkey/remove', { id: only?.id })).toEqual(gone)
+      }
+      expect(await theirs.browser.ask('/passkey/remove', { id: phone?.passkey_id })).toEqual(gone)
+      expect(await list(theirs.browser)).toEqual([only])
+      expect(await phonesOf(ana.person)).toMatchObject([{ live: true }])
+    })
+
+    it('somebody on a phone set up with a code adds none, and removes their own', async () => {
+      const ana = await withPhone()
+      const second = await withPhone(a, ana.person)
+      expect(await ana.browser.ask('/passkey/new', {})).toEqual({ ok: false, error: 'unsupported' })
+      const answer = await ana.browser.ask('/passkey/mine', {})
+      expect(answer).toMatchObject({ ok: true, mayAdd: false, byCode: true })
+      expect(answer.passkeys).toHaveLength(2)
+      const passkeyOf = async (phoneId: string) =>
+        (await phonesOf(ana.person)).find(({ id }) => id === phoneId)?.passkey_id
+      expect(
+        await ana.browser.ask('/passkey/remove', { id: await passkeyOf(second.phoneId) }),
+      ).toEqual({ ok: true, signedOut: false })
+      expect(await second.browser.opens(a)).toBe('/login')
+      expect(await ana.browser.opens(a)).toBe(a.venues[0].id)
+      expect(
+        await ana.browser.ask('/passkey/remove', { id: await passkeyOf(ana.phoneId) }),
+      ).toEqual({ ok: true, signedOut: true })
+      expect(await ana.browser.opens(a)).toBe('/login')
+      expect((await phonesOf(ana.person)).map(({ live }) => live)).toEqual([false, false])
+    })
+  })
+
   describe('an ended phone', () => {
     it('is out at its next request, wherever its passkey was used, and the other phone is not', async () => {
       const first = await withPhone()
@@ -1070,7 +1298,13 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
     it.each([...PATHS, '/alerts/mine'] as const)(
       '%s: refuses a body that is not what it takes',
       async (path) => {
-        for (const body of ['{not json', {}, { passkey: 'x', code: 7, for: 'everything' }]) {
+        const nothing = Object.keys(ANY_BODY[path]).length === 0
+        const bad = [
+          '{not json',
+          nothing ? { userId: 'x' } : {},
+          { passkey: 'x', code: 7, for: 'all' },
+        ]
+        for (const body of bad) {
           expect((await new Browser().send(path, body)).status).toBe(400)
         }
       },
@@ -1114,11 +1348,16 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       vi.stubEnv('PASSKEY_RP_ID', '')
       for (const path of PATHS) {
         const body = path === '/phone/code' ? { code } : ANY_BODY[path]
+        // What somebody has can still be seen and ended; a stranger has nothing there.
+        const own = path === '/passkey/mine' || path === '/passkey/remove'
         expect(await new Browser().ask(path, body), path).toEqual({
           ok: false,
-          error: 'unsupported',
+          error: own ? 'failed' : 'unsupported',
         })
       }
+      const { userId } = await withPassword(a, 'manager')
+      const browser = await signedInWithPassword(userId)
+      expect(await browser.ask('/passkey/mine', {})).toMatchObject({ ok: true, mayAdd: false })
     })
   })
 

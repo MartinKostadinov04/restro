@@ -497,7 +497,21 @@
       "dark": "Dark"
     },
     "signOut": "Sign out",
-    "signOutFailed": "Couldn't sign out. Check the connection and try again."
+    "signOutFailed": "Couldn't sign out. Check the connection and try again.",
+    "passkeys": "Passkeys",
+    "passkey_line": "With a passkey, you sign in the way you unlock your phone or computer, without a password.",
+    "passkey_none": "No passkeys yet.",
+    "passkey_add": "Add a passkey",
+    "passkey_added": "Passkey added.",
+    "passkey_remove_q": "Remove this passkey?",
+    "passkey_remove_body": "You are signed out at once wherever you signed in with it.",
+    "passkey_remove_body_no_email": "You are signed out at once wherever you signed in with it. To use it again, you need a new code from someone who can add phones.",
+    "passkey_remove_go": "Remove passkey",
+    "passkey_keep": "Keep passkey",
+    "passkey_removed": "Passkey removed.",
+    "passkey_device_other": "Another device",
+    "passkey_already_here": "This device already has your passkey.",
+    "passkey_no_lock": "This device can't make a passkey. Check that it has a screen lock and try again."
   },
   "nav": {
     "venues": "Venues",
@@ -4171,6 +4185,7 @@
     "sf_e_in_use": "Move its people to another role first.",
     "sf_ph_title": "Phones",
     "sf_ph_none": "No phones yet. On their own phone, a person signs in the way they unlock it, without an email or password.",
+    "sf_ph_own_account": "{name} signs in with email. They add a phone themselves: their name menu, then Passkeys.",
     "sf_ph_add": "Add a phone",
     "sf_ph_kind_other": "Phone",
     "sf_ph_added_by": "Added {date} by {giver}",

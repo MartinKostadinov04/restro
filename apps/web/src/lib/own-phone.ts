@@ -19,6 +19,7 @@ const REASONS = [
   'no_lock_or_unsupported',
   'unsupported',
   'phone_gone',
+  'sign_in_again',
   'cancelled',
   'failed',
 ] as const
@@ -72,21 +73,76 @@ async function alertsOfBefore(): Promise<{ readonly alerts?: string }> {
   return alerts === null ? {} : { alerts }
 }
 
+interface Asked {
+  readonly options: Parameters<typeof startRegistration>[0]['optionsJSON']
+}
+
+/** Has the device make a passkey behind its own lock. */
+async function make(
+  options: Asked['options'],
+): Promise<Answered<{ readonly passkey: Awaited<ReturnType<typeof startRegistration>> }>> {
+  try {
+    return { ok: true, passkey: await startRegistration({ optionsJSON: options }) }
+  } catch (error) {
+    return { ok: false, error: troubleOf(error) }
+  }
+}
+
 /** Sets this phone up with a code. `signedIn` is false where the phone is in and its sign-in failed. */
 export async function setUpPhone(code: string): Promise<Answered<{ readonly signedIn: boolean }>> {
   try {
-    const asked = await ask<{ options: Parameters<typeof startRegistration>[0]['optionsJSON'] }>(
-      '/phone/code',
-      { code },
-    )
+    const asked = await ask<Asked>('/phone/code', { code })
     if (!asked.ok) return asked
-    let passkey: Awaited<ReturnType<typeof startRegistration>>
-    try {
-      passkey = await startRegistration({ optionsJSON: asked.options })
-    } catch (error) {
-      return { ok: false, error: troubleOf(error) }
-    }
-    return await ask('/phone/save', { passkey, ...(await alertsOfBefore()) })
+    const made = await make(asked.options)
+    if (!made.ok) return made
+    return await ask('/phone/save', { passkey: made.passkey, ...(await alertsOfBefore()) })
+  } catch {
+    return { ok: false, error: 'failed' }
+  }
+}
+
+/** One of somebody's own passkeys, as their list shows it. */
+export interface MyPasskey {
+  readonly id: string
+  /** What it was made on; null when the browser didn't say. */
+  readonly device: string | null
+  readonly addedAt: string
+}
+
+/** The passkeys of whoever is signed in, as their own list shows them. */
+export interface MyPasskeys {
+  readonly passkeys: readonly MyPasskey[]
+  readonly mayAdd: boolean
+  /** Theirs come with codes: they have no email to sign in with. */
+  readonly byCode: boolean
+}
+
+export async function myPasskeys(): Promise<Answered<MyPasskeys>> {
+  try {
+    return await ask('/passkey/mine', {})
+  } catch {
+    return { ok: false, error: 'failed' }
+  }
+}
+
+/** Makes one on this device for whoever is signed in. */
+export async function addPasskey(): Promise<Answered<object>> {
+  try {
+    const asked = await ask<Asked>('/passkey/new', {})
+    if (!asked.ok) return asked
+    const made = await make(asked.options)
+    return made.ok ? await ask('/passkey/add', { passkey: made.passkey }) : made
+  } catch {
+    return { ok: false, error: 'failed' }
+  }
+}
+
+/** Ends one. `signedOut` when this browser's own sign-in was made with it. */
+export async function removePasskey(
+  id: string,
+): Promise<Answered<{ readonly signedOut: boolean }>> {
+  try {
+    return await ask('/passkey/remove', { id, ...(await alertsOfBefore()) })
   } catch {
     return { ok: false, error: 'failed' }
   }
