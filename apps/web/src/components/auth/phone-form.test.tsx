@@ -5,7 +5,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { lockHere, passkeysHere, setUpPhone } from '@/lib/own-phone'
+import { lockHere, passkeysHere, setUpPhone } from '@/service/own-phone'
 import { keepOnlyMyAlertsHere } from '@/service/push-device'
 import { renderWithIntl } from '@/test-utils'
 
@@ -13,7 +13,7 @@ import { PhoneForm } from './phone-form'
 
 const replace = vi.fn()
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace, refresh: vi.fn() }) }))
-vi.mock('@/lib/own-phone', () => ({
+vi.mock('@/service/own-phone', () => ({
   lockHere: vi.fn(),
   passkeysHere: vi.fn(),
   setUpPhone: vi.fn(),

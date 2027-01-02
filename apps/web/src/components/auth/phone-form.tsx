@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { lockHere, type PhoneTrouble, passkeysHere, setUpPhone } from '@/lib/own-phone'
+import { lockHere, type PhoneTrouble, passkeysHere, setUpPhone } from '@/service/own-phone'
 import { keepOnlyMyAlertsHere } from '@/service/push-device'
 
 /** A trouble with a sentence here; `phone_gone` is a sign-in's, and can't be an answer to a code. */
