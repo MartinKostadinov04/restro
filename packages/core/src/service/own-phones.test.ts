@@ -997,13 +997,18 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
         what: MyPasskeyChange,
         actor: Parameters<typeof applyMyPasskey>[2]['actor'],
         signedInAt = new Date(),
+        { organizations = [world.tenantId], tellTeam = told } = {},
       ) =>
         applyMyPasskey(world.app, what, {
           actor,
-          organizations: [world.tenantId],
+          organizations,
           signedInAt,
           jobId: `req-${randomUUID()}`,
+          tellTeam,
         })
+      /** What was queued for Restro’s team. */
+      const news: unknown[] = []
+      const told = async (_queue: unknown, one: unknown) => void news.push(one)
       const keysOf = async (userId: string) =>
         (
           await world.owner.query<{ id: string; live: boolean }>(
@@ -1049,6 +1054,58 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
           why: null,
           replaced: false,
         })
+      })
+
+      it('tells Restro’s team of an account of the team, in the same step, and of no other', async () => {
+        const club = await world.person([small, first])
+        const team = await world.person([small, first])
+        const grant = (revoked: string) =>
+          world.owner.query(
+            `insert into restro.operators (user_id, granted_by, revoked_at) values ($1, 'test', ${revoked})`,
+            [team.userId],
+          )
+        const drop = () =>
+          world.owner.query('delete from restro.operators where user_id = $1', [team.userId])
+        const add = () => ({ type: 'add', passkey: passkey('Mac') }) as const
+        news.length = 0
+        expect(await change(add(), club.as)).toMatchObject({ status: 'accepted' })
+        await grant('now()')
+        expect(await change(add(), team.as)).toMatchObject({ status: 'accepted' })
+        expect(news).toEqual([])
+        await drop()
+        await grant('null')
+        try {
+          // Where the message can't be queued the passkey is as it was.
+          const before = await keysOf(team.userId)
+          const broken = async () => {
+            throw new Error('no queue')
+          }
+          await expect(change(add(), team.as, new Date(), { tellTeam: broken })).rejects.toThrow(
+            'no queue',
+          )
+          expect(await keysOf(team.userId)).toEqual(before)
+
+          // The team's accounts work in no organisation, as a rule.
+          const nowhere = { organizations: [] }
+          expect(await change(add(), team.as, new Date(), nowhere)).toMatchObject({
+            status: 'accepted',
+          })
+          const [key] = (await keysOf(team.userId)).filter(({ live }) => live)
+          const remove = { type: 'remove', passkeyId: key?.id ?? '', alertsHere: null } as const
+          expect(await change(remove, team.as, new Date(), nowhere)).toMatchObject({
+            status: 'accepted',
+          })
+          expect(await change(remove, team.as, new Date(), nowhere)).toMatchObject(
+            refused('phone_missing'),
+          )
+          const one = { userId: team.userId, device: 'Mac', at: expect.any(String) }
+          expect(news).toEqual([
+            { ...one, step: 'added' },
+            { ...one, step: 'removed' },
+          ])
+        } finally {
+          await drop()
+        }
       })
 
       it('is nobody’s who doesn’t work here, and asks for a fresh sign-in of their own', async () => {

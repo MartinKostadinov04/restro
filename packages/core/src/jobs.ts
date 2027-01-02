@@ -3,9 +3,10 @@
 // the worker runs them. Both import this one module, so a name or a payload can never differ
 // between the two sides. Pure: no I/O.
 //
-// Every payload carries the tenant id. The database is isolated per tenant (row-level security),
-// so the worker cannot even look an integration up without knowing whose it is; a payload whose
-// tenant does not own the integration finds nothing.
+// Every payload carries the tenant id, but for the one job that is about an account and no venue
+// (`team-passkey`, #1541). The database is isolated per tenant (row-level security), so the worker
+// cannot even look an integration up without knowing whose it is; a payload whose tenant does not
+// own the integration finds nothing.
 
 import { z } from 'zod'
 
@@ -75,6 +76,11 @@ export const JOB_NAMES = {
    * tokens (tombstoned). Only the worker's purge job, through the role `restro_purge`.
    */
   purgeVenue: 'purge-venue',
+  /**
+   * Tell Restro's team that a passkey was added to, or removed from, an account of the team
+   * (#1541). Queued in the same transaction as the change.
+   */
+  teamPasskey: 'team-passkey',
   /**
    * Scheduled, daily (D83, D96): purges what is due in every organisation: venues 30 days in the
    * bin, binned menus, deleted areas and tables, old versions, the change log past two months.
@@ -494,6 +500,16 @@ export const CatalogueUploadJobSchema = z.strictObject({
 })
 export type CatalogueUploadJob = z.output<typeof CatalogueUploadJobSchema>
 
+/** `team-passkey` (#1541): whose account, what happened, on what kind of device and when. */
+export const TeamPasskeyJobSchema = z.strictObject({
+  userId: z.string().min(1).max(200),
+  step: z.enum(['added', 'removed']),
+  /** The kind of device as the passkey list names it; null for one it has no name for. */
+  device: z.string().min(1).max(32).nullable(),
+  at: z.iso.datetime(),
+})
+export type TeamPasskeyJob = z.output<typeof TeamPasskeyJobSchema>
+
 /** The payload schema of each job that carries one. */
 export const JOB_PAYLOADS = {
   [JOB_NAMES.barsyConnect]: BarsyConnectJobSchema,
@@ -516,6 +532,7 @@ export const JOB_PAYLOADS = {
   [JOB_NAMES.publishBooking]: PublishBookingJobSchema,
   [JOB_NAMES.publishSongQueue]: PublishSongQueueJobSchema,
   [JOB_NAMES.purgeVenue]: PurgeVenueJobSchema,
+  [JOB_NAMES.teamPasskey]: TeamPasskeyJobSchema,
   [JOB_NAMES.paymentPrepare]: PaymentJobSchema,
   [JOB_NAMES.paymentCheck]: PaymentJobSchema,
   [JOB_NAMES.guestEmail]: GuestEmailJobSchema,
@@ -589,6 +606,10 @@ export function jobSingletonKey<N extends ProducedJobName>(name: N, data: JobPay
       return (data as PublishSongQueueJob).venueId
     case JOB_NAMES.purgeVenue:
       return (data as PurgeVenueJob).venueId
+    case JOB_NAMES.teamPasskey: {
+      const news = data as TeamPasskeyJob
+      return `${news.userId}:${news.at}`
+    }
     case JOB_NAMES.guestEmail: {
       // One per piece of news: the reservation, the kind and the Log entry that recorded it.
       const email = data as GuestEmailJob
