@@ -110,6 +110,8 @@ export function paymentObserve() {
             ref: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$/),
             amountMinor: z.int().positive(),
             failed: z.boolean(),
+            /** The provider holds it: asked for, not made yet (#1398). */
+            pending: z.boolean(),
             /** Our refund row stamped on a refund Restro made (`refundLine`); none on the venue's own. */
             restroRefundId: idSchema('rf').optional(),
           }),

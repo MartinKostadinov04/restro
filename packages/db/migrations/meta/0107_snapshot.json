@@ -1,6 +1,6 @@
 {
-  "id": "82ca1118-dd5c-4112-86bb-f4b827f1fc16",
-  "prevId": "58376473-bbc7-4ae0-8136-86383a7d466d",
+  "id": "58c112ef-fff4-4813-b775-8b057f6c7c53",
+  "prevId": "a961cbd6-67b0-4dab-9668-1c3ca19648d3",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -549,6 +549,130 @@
       },
       "isRLSEnabled": false
     },
+    "restro.attributes": {
+      "name": "attributes",
+      "schema": "restro",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "label": {
+          "name": "label",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "guests_see": {
+          "name": "guests_see",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sort_key": {
+          "name": "sort_key",
+          "type": "text COLLATE \"C\"",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "attributes_venue_id_idx": {
+          "name": "attributes_venue_id_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sort_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "attributes_tenant_id_tenants_id_fk": {
+          "name": "attributes_tenant_id_tenants_id_fk",
+          "tableFrom": "attributes",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "attributes_venue_fk": {
+          "name": "attributes_venue_fk",
+          "tableFrom": "attributes",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "attributes_pkey": {
+          "name": "attributes_pkey",
+          "columns": ["tenant_id", "key"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "attributes_key_format": {
+          "name": "attributes_key_format",
+          "value": "\"restro\".\"attributes\".\"key\" ~ '^attr_[0-9a-z]{24}$'"
+        },
+        "attributes_label_object": {
+          "name": "attributes_label_object",
+          "value": "jsonb_typeof(\"restro\".\"attributes\".\"label\") = 'object' and \"restro\".\"attributes\".\"label\" <> '{}'::jsonb"
+        },
+        "attributes_sort_key_format": {
+          "name": "attributes_sort_key_format",
+          "value": "\"restro\".\"attributes\".\"sort_key\" ~ '^[A-Za-z][0-9A-Za-z]*$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "restro.auth_account": {
       "name": "auth_account",
       "schema": "restro",
@@ -948,6 +1072,161 @@
       },
       "isRLSEnabled": false
     },
+    "restro.auth_passkey": {
+      "name": "auth_passkey",
+      "schema": "restro",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "credential_id": {
+          "name": "credential_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "public_key": {
+          "name": "public_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "counter": {
+          "name": "counter",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "transports": {
+          "name": "transports",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "rp_id": {
+          "name": "rp_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "device": {
+          "name": "device",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "copyable": {
+          "name": "copyable",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "copied": {
+          "name": "copied",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_used_at": {
+          "name": "last_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "auth_passkey_user_id_idx": {
+          "name": "auth_passkey_user_id_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "auth_passkey_user_id_auth_user_id_fk": {
+          "name": "auth_passkey_user_id_auth_user_id_fk",
+          "tableFrom": "auth_passkey",
+          "tableTo": "auth_user",
+          "schemaTo": "restro",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "auth_passkey_credential_id_unique": {
+          "name": "auth_passkey_credential_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["credential_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "auth_passkey_credential_id": {
+          "name": "auth_passkey_credential_id",
+          "value": "\"restro\".\"auth_passkey\".\"credential_id\" ~ '^[A-Za-z0-9_-]+$' and length(\"restro\".\"auth_passkey\".\"credential_id\") <= 1400"
+        },
+        "auth_passkey_public_key": {
+          "name": "auth_passkey_public_key",
+          "value": "\"restro\".\"auth_passkey\".\"public_key\" ~ '^[A-Za-z0-9_-]+$' and length(\"restro\".\"auth_passkey\".\"public_key\") <= 2000"
+        },
+        "auth_passkey_counter": {
+          "name": "auth_passkey_counter",
+          "value": "\"restro\".\"auth_passkey\".\"counter\" between 0 and 4294967295"
+        },
+        "auth_passkey_rp_id": {
+          "name": "auth_passkey_rp_id",
+          "value": "length(\"restro\".\"auth_passkey\".\"rp_id\") between 1 and 253"
+        },
+        "auth_passkey_device": {
+          "name": "auth_passkey_device",
+          "value": "\"restro\".\"auth_passkey\".\"device\" is null or \"restro\".\"auth_passkey\".\"device\" in ('iPhone', 'iPad', 'Android', 'Mac', 'Windows')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "restro.auth_session": {
       "name": "auth_session",
       "schema": "restro",
@@ -1013,6 +1292,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "passkey_id": {
+          "name": "passkey_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -1030,6 +1315,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "auth_session_passkey_id_idx": {
+          "name": "auth_session_passkey_id_idx",
+          "columns": [
+            {
+              "expression": "passkey_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"auth_session\".\"passkey_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -1039,6 +1340,16 @@
           "tableTo": "auth_user",
           "schemaTo": "restro",
           "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "auth_session_passkey_id_auth_passkey_id_fk": {
+          "name": "auth_session_passkey_id_auth_passkey_id_fk",
+          "tableFrom": "auth_session",
+          "tableTo": "auth_passkey",
+          "schemaTo": "restro",
+          "columnsFrom": ["passkey_id"],
           "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -1054,6 +1365,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "auth_session_passkey": {
+          "name": "auth_session_passkey",
+          "value": "(\"restro\".\"auth_session\".\"made_by\" is not distinct from 'passkey') = (\"restro\".\"auth_session\".\"passkey_id\" is not null)"
+        },
         "auth_session_made_by": {
           "name": "auth_session_made_by",
           "value": "\"restro\".\"auth_session\".\"made_by\" is null or \"restro\".\"auth_session\".\"made_by\" in ('password', 'passkey', 'tablet')"
@@ -5018,6 +5333,92 @@
       },
       "isRLSEnabled": false
     },
+    "restro.option_headings": {
+      "name": "option_headings",
+      "schema": "restro",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "words": {
+          "name": "words",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "label": {
+          "name": "label",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "option_headings_tenant_id_tenants_id_fk": {
+          "name": "option_headings_tenant_id_tenants_id_fk",
+          "tableFrom": "option_headings",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "option_headings_venue_fk": {
+          "name": "option_headings_venue_fk",
+          "tableFrom": "option_headings",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "option_headings_pkey": {
+          "name": "option_headings_pkey",
+          "columns": ["venue_id", "words"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "option_headings_words_length": {
+          "name": "option_headings_words_length",
+          "value": "length(\"restro\".\"option_headings\".\"words\") between 1 and 500"
+        },
+        "option_headings_label_object": {
+          "name": "option_headings_label_object",
+          "value": "jsonb_typeof(\"restro\".\"option_headings\".\"label\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "restro.organization_slug_history": {
       "name": "organization_slug_history",
       "schema": "restro",
@@ -6262,6 +6663,12 @@
         },
         "failed_at": {
           "name": "failed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_at": {
+          "name": "pending_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -7653,6 +8060,448 @@
         "payments_job_id": {
           "name": "payments_job_id",
           "value": "\"restro\".\"payments\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.person_phone_codes": {
+      "name": "person_phone_codes",
+      "schema": "restro",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "staff_member_id": {
+          "name": "staff_member_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "given_by": {
+          "name": "given_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "given_from": {
+          "name": "given_from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "selector": {
+          "name": "selector",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code_hash": {
+          "name": "code_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wrong_tries": {
+          "name": "wrong_tries",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "ended_at": {
+          "name": "ended_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "end_reason": {
+          "name": "end_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "person_phone_codes_live_person": {
+          "name": "person_phone_codes_live_person",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "staff_member_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"person_phone_codes\".\"ended_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "person_phone_codes_live_selector": {
+          "name": "person_phone_codes_live_selector",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "selector",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"person_phone_codes\".\"ended_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "person_phone_codes_person_idx": {
+          "name": "person_phone_codes_person_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "staff_member_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "person_phone_codes_venue_id_idx": {
+          "name": "person_phone_codes_venue_id_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "person_phone_codes_tenant_id_tenants_id_fk": {
+          "name": "person_phone_codes_tenant_id_tenants_id_fk",
+          "tableFrom": "person_phone_codes",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "person_phone_codes_person_fk": {
+          "name": "person_phone_codes_person_fk",
+          "tableFrom": "person_phone_codes",
+          "tableTo": "staff_members",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "staff_member_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "person_phone_codes_venue_fk": {
+          "name": "person_phone_codes_venue_fk",
+          "tableFrom": "person_phone_codes",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "person_phone_codes_id_format": {
+          "name": "person_phone_codes_id_format",
+          "value": "\"restro\".\"person_phone_codes\".\"id\" ~ '^pc_[0-9A-Za-z]+$'"
+        },
+        "person_phone_codes_given_by": {
+          "name": "person_phone_codes_given_by",
+          "value": "\"restro\".\"person_phone_codes\".\"given_by\" ~ '^(sm_[0-9A-Za-z]+|operator:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "person_phone_codes_given_from": {
+          "name": "person_phone_codes_given_from",
+          "value": "length(\"restro\".\"person_phone_codes\".\"given_from\") between 1 and 128"
+        },
+        "person_phone_codes_selector": {
+          "name": "person_phone_codes_selector",
+          "value": "\"restro\".\"person_phone_codes\".\"selector\" ~ '^[0-9A-HJKMNP-TV-Z]{3}$'"
+        },
+        "person_phone_codes_code_hash": {
+          "name": "person_phone_codes_code_hash",
+          "value": "\"restro\".\"person_phone_codes\".\"code_hash\" ~ '^[0-9a-f]{64}$'"
+        },
+        "person_phone_codes_wrong_tries": {
+          "name": "person_phone_codes_wrong_tries",
+          "value": "\"restro\".\"person_phone_codes\".\"wrong_tries\" between 0 and 5"
+        },
+        "person_phone_codes_end": {
+          "name": "person_phone_codes_end",
+          "value": "(\"restro\".\"person_phone_codes\".\"ended_at\" is null) = (\"restro\".\"person_phone_codes\".\"end_reason\" is null) and (\"restro\".\"person_phone_codes\".\"end_reason\" is null or \"restro\".\"person_phone_codes\".\"end_reason\" in ('used', 'expired', 'locked', 'cancelled'))"
+        },
+        "person_phone_codes_source": {
+          "name": "person_phone_codes_source",
+          "value": "\"restro\".\"person_phone_codes\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "person_phone_codes_actor": {
+          "name": "person_phone_codes_actor",
+          "value": "\"restro\".\"person_phone_codes\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "person_phone_codes_job_id": {
+          "name": "person_phone_codes_job_id",
+          "value": "\"restro\".\"person_phone_codes\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.person_phones": {
+      "name": "person_phones",
+      "schema": "restro",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "staff_member_id": {
+          "name": "staff_member_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "passkey_id": {
+          "name": "passkey_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "given_by": {
+          "name": "given_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "given_from": {
+          "name": "given_from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "person_phones_person_idx": {
+          "name": "person_phones_person_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "staff_member_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "person_phones_tenant_id_tenants_id_fk": {
+          "name": "person_phones_tenant_id_tenants_id_fk",
+          "tableFrom": "person_phones",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "person_phones_passkey_id_auth_passkey_id_fk": {
+          "name": "person_phones_passkey_id_auth_passkey_id_fk",
+          "tableFrom": "person_phones",
+          "tableTo": "auth_passkey",
+          "schemaTo": "restro",
+          "columnsFrom": ["passkey_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "person_phones_person_fk": {
+          "name": "person_phones_person_fk",
+          "tableFrom": "person_phones",
+          "tableTo": "staff_members",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "staff_member_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "person_phones_passkey_id_unique": {
+          "name": "person_phones_passkey_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["passkey_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "person_phones_id_format": {
+          "name": "person_phones_id_format",
+          "value": "\"restro\".\"person_phones\".\"id\" ~ '^pn_[0-9A-Za-z]+$'"
+        },
+        "person_phones_given_by": {
+          "name": "person_phones_given_by",
+          "value": "\"restro\".\"person_phones\".\"given_by\" ~ '^(sm_[0-9A-Za-z]+|operator:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "person_phones_given_from": {
+          "name": "person_phones_given_from",
+          "value": "length(\"restro\".\"person_phones\".\"given_from\") between 1 and 128"
+        },
+        "person_phones_source": {
+          "name": "person_phones_source",
+          "value": "\"restro\".\"person_phones\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "person_phones_actor": {
+          "name": "person_phones_actor",
+          "value": "\"restro\".\"person_phones\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "person_phones_job_id": {
+          "name": "person_phones_job_id",
+          "value": "\"restro\".\"person_phones\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
         }
       },
       "isRLSEnabled": false
@@ -10000,6 +10849,28 @@
           ],
           "isUnique": true,
           "where": "\"restro\".\"roles\".\"kind\" in ('venue_owner', 'manager', 'staff') and \"restro\".\"roles\".\"venue_id\" is not null and \"restro\".\"roles\".\"archived_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "roles_organization_shipped_unique": {
+          "name": "roles_organization_shipped_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"roles\".\"kind\" in ('manager', 'staff') and \"restro\".\"roles\".\"venue_id\" is null and \"restro\".\"roles\".\"archived_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -14113,6 +14984,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "pin_seen_by": {
+          "name": "pin_seen_by",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
         "telegram_user_id": {
           "name": "telegram_user_id",
           "type": "text",
@@ -14257,6 +15135,10 @@
         "staff_members_pin_pair": {
           "name": "staff_members_pin_pair",
           "value": "(\"restro\".\"staff_members\".\"pin_hmac\" is null) = (\"restro\".\"staff_members\".\"pin_sealed\" is null) and (\"restro\".\"staff_members\".\"pin_hmac\" is null) = (\"restro\".\"staff_members\".\"pin_set_at\" is null)"
+        },
+        "staff_members_pin_seen_by": {
+          "name": "staff_members_pin_seen_by",
+          "value": "array_position(\"restro\".\"staff_members\".\"pin_seen_by\", null) is null and (cardinality(\"restro\".\"staff_members\".\"pin_seen_by\") = 0 or array_to_string(\"restro\".\"staff_members\".\"pin_seen_by\", ',') ~ '^(sm_[0-9A-Za-z]+|gone)(,(sm_[0-9A-Za-z]+|gone))*$')"
         },
         "staff_members_archived_no_pin": {
           "name": "staff_members_archived_no_pin",

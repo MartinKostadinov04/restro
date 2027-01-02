@@ -3985,6 +3985,14 @@ export const paymentRefunds = restro.table(
     serviceDate: date('service_date', { mode: 'string' }).notNull(),
     /** Set when the provider says the refund did not go through. */
     failedAt: timestamp('failed_at', { withTimezone: true }),
+    /**
+     * When a reading first found that the provider holds the refund: asked for, not made yet
+     * (#1398). Empty again once the provider says it is made or that it failed. The refund still
+     * counts in `payments.refunded_minor`, which decides money; what people are told was refunded
+     * leaves it out (`refundsHeldSql`). Null on a row from before migration 0107 too, which says
+     * only that no reading found it held.
+     */
+    pendingAt: timestamp('pending_at', { withTimezone: true }),
     /** When staff said the storno was made at the till, and the account that said so. */
     stornoAt: timestamp('storno_at', { withTimezone: true }),
     stornoBy: text('storno_by'),
@@ -4001,9 +4009,9 @@ export const paymentRefunds = restro.table(
     /** The payment line (`payment_lines.position`) a `line` refund is for; null otherwise. */
     linePosition: integer('line_position'),
     /**
-     * When Restro read a refund of its own (`line`, `share_ended`) back in the provider's list and it
-     * had not failed: the guest's bill says "refunded" only from then (D72). Null for a `provider`
-     * row, which is read by definition.
+     * When Restro read a refund of its own (`line`, `share_ended`) back in the provider's list as
+     * made, neither failed nor held (`pending_at`): the guest's bill says "refunded" only from then
+     * (D72). Null for a `provider` row, which is read by definition.
      */
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
     /**

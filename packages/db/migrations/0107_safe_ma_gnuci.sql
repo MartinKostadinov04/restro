@@ -1,0 +1,1 @@
+ALTER TABLE "restro"."payment_refunds" ADD COLUMN "pending_at" timestamp with time zone;

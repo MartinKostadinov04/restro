@@ -76,6 +76,7 @@ interface Charged {
 interface Refund {
   readonly amountMinor: number
   readonly failed?: boolean
+  readonly pending?: boolean
   readonly restroRefundId?: string
 }
 
@@ -205,6 +206,7 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
         refunds: refunds.map((refund, n) => ({
           ref: `simre_${n}_${id}`,
           failed: false,
+          pending: false,
           ...refund,
         })),
         dispute: null,

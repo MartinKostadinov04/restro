@@ -154,6 +154,7 @@ describe('refundLine', () => {
         ref: providerRef('re_line1'),
         amountMinor: 600,
         failed: false,
+        pending: false,
         restroRefundId: refundId,
       },
     })

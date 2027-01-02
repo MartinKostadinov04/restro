@@ -172,6 +172,8 @@ export interface ObservedRefund {
   readonly ref: string
   readonly amountMinor: number
   readonly failed: boolean
+  /** The provider holds it: asked for, not made yet (#1398). */
+  readonly pending: boolean
   /** Our refund row stamped on a refund Restro made (`refundLine`); none on the venue's own. */
   readonly restroRefundId?: string | undefined
 }

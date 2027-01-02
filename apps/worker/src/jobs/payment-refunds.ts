@@ -212,6 +212,7 @@ async function readBack(
         ref: refund.ref.provider,
         amountMinor: refund.amountMinor,
         failed: refund.failed,
+        pending: refund.pending,
         ...(refund.restroRefundId === undefined ? {} : { restroRefundId: refund.restroRefundId }),
       })),
       dispute: payment.value.dispute,

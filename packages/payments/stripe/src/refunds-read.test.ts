@@ -59,9 +59,9 @@ describe("reading a payment's refunds", () => {
     expect(await stripe.readRefunds(ACCOUNT, PAYMENT)).toEqual({
       complete: true,
       value: [
-        { ref: providerRef('re_1'), amountMinor: 300, failed: false },
-        { ref: providerRef('re_2'), amountMinor: 500, failed: true },
-        { ref: providerRef('re_3'), amountMinor: 500, failed: false },
+        { ref: providerRef('re_1'), amountMinor: 300, failed: false, pending: false },
+        { ref: providerRef('re_2'), amountMinor: 500, failed: true, pending: false },
+        { ref: providerRef('re_3'), amountMinor: 500, failed: false, pending: false },
       ],
     })
     expect(asked).toHaveLength(1)

@@ -208,7 +208,13 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
   const observe = (
     paymentId: string,
     card: Card,
-    refunds: readonly { ref: string; amountMinor: number; failed?: boolean; rf?: string }[],
+    refunds: readonly {
+      ref: string
+      amountMinor: number
+      failed?: boolean
+      pending?: boolean
+      rf?: string
+    }[],
   ) =>
     run(
       {
@@ -221,6 +227,7 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
           ref: refund.ref,
           amountMinor: refund.amountMinor,
           failed: refund.failed ?? false,
+          pending: refund.pending ?? false,
           ...(refund.rf === undefined ? {} : { restroRefundId: refund.rf }),
         })),
         dispute: null,

@@ -352,7 +352,13 @@ describe.skipIf(!hasDatabase)(
     /** The provider's reading of one payment: its refunds as listed. */
     const observe = (
       paid: Paid,
-      refunds: readonly { ref: string; amountMinor: number; failed?: boolean; rf?: string }[],
+      refunds: readonly {
+        ref: string
+        amountMinor: number
+        failed?: boolean
+        pending?: boolean
+        rf?: string
+      }[],
     ) =>
       run(
         {
@@ -365,6 +371,7 @@ describe.skipIf(!hasDatabase)(
             ref: refund.ref,
             amountMinor: refund.amountMinor,
             failed: refund.failed ?? false,
+            pending: refund.pending ?? false,
             ...(refund.rf === undefined ? {} : { restroRefundId: refund.rf }),
           })),
           dispute: null,

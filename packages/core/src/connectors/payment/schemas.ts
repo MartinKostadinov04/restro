@@ -356,14 +356,17 @@ export const ProviderPaymentSchema = z
 export type ProviderPayment = z.output<typeof ProviderPaymentSchema>
 
 /**
- * One refund the venue made in its own dashboard, as the provider lists it (#261; `readRefunds`).
- * Its ref is what a refund row is matched by: two refunds of one amount stay two. `failed` is the
- * provider saying it did not go through: a refund that was made and came back, or was cancelled.
+ * One refund of a payment, as the provider lists it (#261; `readRefunds`) or answers the call that
+ * makes it. Its ref is what a refund row is matched by: two refunds of one amount stay two. `failed`
+ * is the provider saying it did not go through: a refund that was made and came back, or was
+ * cancelled. `pending` is the provider saying it holds the refund: it was asked for and is not made
+ * yet (#1398). Never both.
  */
 export const ProviderRefundSchema = z.strictObject({
   ref: ProviderRefSchema,
   amountMinor: PositiveMinorSchema,
   failed: z.boolean(),
+  pending: z.boolean(),
   /**
    * Our refund row (`rf_`) that Restro stamped on the refund when it made it (`refundLine`); absent
    * on a refund made in the provider's dashboard. A refund that carries one and has no row of ours

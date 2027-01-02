@@ -167,9 +167,9 @@ describe('reading a notice back', () => {
     expect(reading).toEqual({
       complete: true,
       value: [
-        { ref: first.objectRef, amountMinor: 500, failed: false },
-        { ref: second.objectRef, amountMinor: 500, failed: true },
-        { ref: third.objectRef, amountMinor: 300, failed: false },
+        { ref: first.objectRef, amountMinor: 500, failed: false, pending: false },
+        { ref: second.objectRef, amountMinor: 500, failed: true, pending: false },
+        { ref: third.objectRef, amountMinor: 300, failed: false, pending: false },
       ],
     })
     expect(await provider.readNoticeSubject(account, failed)).toMatchObject({

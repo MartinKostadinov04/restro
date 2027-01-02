@@ -183,7 +183,7 @@ describe.skipIf(!hasDatabase)("a party's prepayment off the bill (as the restro_
         providerKind: 'sim-pay',
         providerPaymentRef: prepayment?.ref,
         capturedMinor: 20_000,
-        refunds: (reading.refunds ?? []).map((one) => ({ ...one, failed: false })),
+        refunds: (reading.refunds ?? []).map((one) => ({ failed: false, pending: false, ...one })),
         dispute: reading.dispute ?? null,
         disputeDueAt: reading.dispute === 'open' ? '2026-12-20T00:00:00.000Z' : null,
       } as never,

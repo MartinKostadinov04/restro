@@ -198,6 +198,7 @@ function toyHarness(bug?: Bug): PaymentHarness {
           ref: providerRef(ref),
           amountMinor: refund.amountMinor,
           failed: false,
+          pending: false,
         }))
       return { complete: true, value: bug === 'refundsNewestFirst' ? listed.reverse() : listed }
     },

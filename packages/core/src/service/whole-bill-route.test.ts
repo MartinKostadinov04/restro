@@ -545,6 +545,7 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
           ref: `simre_${n}_${of.id}`,
           amountMinor,
           failed: false,
+          pending: false,
         })),
         dispute: null,
         disputeDueAt: null,

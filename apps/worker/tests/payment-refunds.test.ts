@@ -294,6 +294,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       ref: providerRef(ref),
       amountMinor,
       failed: false,
+      pending: false,
       restroRefundId: refundId as RefundLineRequest['refundId'],
     },
   })
@@ -564,7 +565,12 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       const givenBack = (amount: number) => {
         payments.set(ref, reading(amount))
         listed.set(ref, [
-          { ref: providerRef(`re_page_${ref}`), amountMinor: amount, failed: false },
+          {
+            ref: providerRef(`re_page_${ref}`),
+            amountMinor: amount,
+            failed: false,
+            pending: false,
+          },
         ])
       }
       return { paymentId, holdId, refundId, ref, givenBack }
@@ -670,7 +676,12 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       listed.set(target.ref, [answer.result, ...more])
     }
     /** An entry of the provider's list that core refuses, and with it the whole reading. */
-    const unreadable: ProviderRefund = { ref: providerRef('re_0'), amountMinor: 0, failed: false }
+    const unreadable: ProviderRefund = {
+      ref: providerRef('re_0'),
+      amountMinor: 0,
+      failed: false,
+      pending: false,
+    }
     /** The recorded calls of a refund, oldest first. */
     const callsOf = (refundId: string) =>
       query<{ outcome: string; key: string }>(
@@ -1724,6 +1735,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
             ref: providerRef('re_first'),
             amountMinor,
             failed: false,
+            pending: false,
             restroRefundId: target.refundId as RefundLineRequest['refundId'],
           }
           answers = [made(again, 're_again', amountMinor)]
