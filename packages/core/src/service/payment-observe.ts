@@ -37,7 +37,7 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { addMinor } from '../money'
-import { closeAlertRows, openAlertsOf } from './alert-rows'
+import { closeAlertRows, openAlertsOf, reopenAlertRows } from './alert-rows'
 import {
   alertPermission,
   PAYMENT_DISPUTED_KIND,
@@ -49,7 +49,7 @@ import {
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { logLateAnswer } from './late-answer'
-import { paidTwiceEnded } from './paid-twice'
+import { PAID_TWICE_DETAIL, paidTwiceEnded } from './paid-twice'
 import { type Locked, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import {
@@ -224,7 +224,7 @@ export function paymentObserve() {
           updatedAt: sql`now()`,
         })
         .where(eq(payments.id, payment.id))
-      await endPaidTwice(stx, { ...payment, refundedMinor })
+      await followPaidTwice(stx, payment, refundedMinor)
       return accepted(null, {
         details: {
           changed: true,
@@ -242,10 +242,24 @@ export function paymentObserve() {
   })
 }
 
-/** The full refund of a payment answered "Paid twice" is recorded: its row leaves Tonight (D221). */
-async function endPaidTwice(stx: ServiceTx, payment: Locked['payment']): Promise<void> {
-  if (!paidTwiceEnded(payment)) return
-  await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_UNCONFIRMED_KIND))
+/**
+ * The row of a payment answered "Paid twice" follows its refunded total (D221). Once all of it is
+ * asked for or made, the row leaves Tonight, so nobody refunds it a second time. Where a refund then
+ * did not go through and less than all of it is left (#1398), the same row comes back as it was, and
+ * told to nobody again. `payment` is as stored before this reading, so the same reading written
+ * twice brings it back once. Only the full refund ever closes this row: it has no Done button, and
+ * the end of the day leaves it.
+ */
+async function followPaidTwice(
+  stx: ServiceTx,
+  payment: Locked['payment'],
+  refundedMinor: number,
+): Promise<void> {
+  if (paidTwiceEnded({ ...payment, refundedMinor })) {
+    await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_UNCONFIRMED_KIND))
+  } else if (paidTwiceEnded(payment)) {
+    await reopenAlertRows(stx, payment.id, PAYMENT_UNCONFIRMED_KIND, PAID_TWICE_DETAIL)
+  }
 }
 
 /**
@@ -349,7 +363,7 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
       .update(payments)
       .set({ refundedMinor: paymentRefundedMinor, ...stx.provenance, updatedAt: sql`now()` })
       .where(eq(payments.id, payment.id))
-    await endPaidTwice(stx, { ...payment, refundedMinor: paymentRefundedMinor })
+    await followPaidTwice(stx, payment, paymentRefundedMinor)
   }
   return accepted(null, {
     details: {
@@ -446,12 +460,20 @@ async function observeOffTable(stx: ServiceTx, locked: RefundLocked, command: Ob
         capturedMinor: payment.capturedMinor,
         currency: payment.currency,
       },
-      // What was made, before and after this reading: a refund the provider holds is in neither
-      // (#1398), and one it was found to hold after it read as made is not undone.
-      refundMadeMinor({ refundedMinor, heldMinor: heldAfter }),
-      refunds.failed === 0 && refunds.held > 0
-        ? Math.min(madeBefore, refundMadeMinor({ refundedMinor, heldMinor: heldAfter }))
-        : madeBefore,
+      {
+        // What was made, before and after this reading: a refund the provider holds is in neither
+        // (#1398), and one it was found to hold after it read as made is not undone.
+        madeMinor: refundMadeMinor({ refundedMinor, heldMinor: heldAfter }),
+        beforeMinor:
+          refunds.failed === 0 && refunds.held > 0
+            ? Math.min(madeBefore, refundMadeMinor({ refundedMinor, heldMinor: heldAfter }))
+            : madeBefore,
+        // One that failed out of being held: the booking may read given back from before.
+        failedFromMinor:
+          refunds.failed > 0 && refundedMinor < payment.refundedMinor
+            ? payment.refundedMinor
+            : null,
+      },
       // Restro's own refund of a not-served line's part (D181, #683): its row, named by its stamp.
       refunds.madeOutside === 0 && refunds.confirmed > 0 ? 'line_refund' : 'provider_refund',
     )

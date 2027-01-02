@@ -573,7 +573,9 @@ export async function deductedAtPos(
  * `payment.observe` (story 25): the money record reads given back once the refunds reach what was
  * taken, and the Log says what was refunded either way. Called under the prepayment's lock, which
  * ranks before the reservation's. Emails nothing: the provider tells the guest. Both amounts are of
- * refunds that were made: one the provider still holds gave nothing back yet (#1398).
+ * refunds that were made: one the provider still holds gave nothing back yet (#1398). Where one it
+ * held fails, nothing that was made changed; the Log then says so only of a record that reads given
+ * back, which a refund read as made before it was held left behind (`failedFromMinor`).
  *
  * Restro's own refund of a not-served line's part on a bill that took this prepayment off (D181,
  * #683; `line_refund`) is read the same way: what went back to the guest is the record's refunded
@@ -590,15 +592,24 @@ export async function recordPrepaymentRefund(
     readonly capturedMinor: number
     readonly currency: string
   },
-  refundedMinor: number,
-  beforeMinor: number,
+  refunds: {
+    /** What was made, after this reading and before it. */
+    readonly madeMinor: number
+    readonly beforeMinor: number
+    /** What was asked for or made before a refund failed in this reading; null where none did. */
+    readonly failedFromMinor: number | null
+  },
   reason: 'provider_refund' | 'line_refund' = 'provider_refund',
 ): Promise<void> {
-  if (refundedMinor === beforeMinor) return
+  const { madeMinor: refundedMinor, failedFromMinor } = refunds
+  const onlyHeldFailed = refundedMinor === refunds.beforeMinor
+  if (onlyHeldFailed && failedFromMinor === null) return
   const reservation = await lockReservation(stx, payment.reservationId)
   if (reservation === null) return
   const whole = refundedMinor > 0 && refundedMinor >= payment.capturedMinor
   const ours = reservation.prepayPaymentId === payment.id && reservation.prepayMethod === 'online'
+  if (onlyHeldFailed && !(ours && reservation.prepayReturn === 'given_back')) return
+  const beforeMinor = onlyHeldFailed ? (failedFromMinor ?? refundedMinor) : refunds.beforeMinor
   const marks = whole && ours && reservation.prepayReturn !== 'given_back'
   if (marks) {
     // counts-unaffected: only `prepay_return` moves, which no night's counts read (D144).

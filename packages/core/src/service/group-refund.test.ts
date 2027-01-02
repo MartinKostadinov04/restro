@@ -497,6 +497,40 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
     ])
   })
 
+  it('"Paid twice" on a group payment closes with the last card’s refund, and comes back where one fails (#1398)', async () => {
+    const bill = await sharedBill([6_000, 4_000])
+    await world.owner.query(
+      "update restro.payments set state = 'unconfirmed', reason = 'paid_twice' where id = $1",
+      [bill.id],
+    )
+    await world.owner.query(
+      `insert into restro.alerts
+         (id, tenant_id, venue_id, service_date, kind, audience, subject_id, details, source, actor,
+          job_id)
+       select $2, tenant_id, venue_id, service_date, 'payment_unconfirmed', 'venue', id,
+              '{"ownTable":true,"paidTwice":true}'::jsonb, 'restro', 'system', 'test-seed'
+         from restro.payments where id = $1`,
+      [bill.id, newId('al')],
+    )
+    const open = async () =>
+      (
+        await world.owner.query<{ open: boolean }>(
+          `select done_at is null as open from restro.alerts
+            where subject_id = $1 and kind = 'payment_unconfirmed'`,
+          [bill.id],
+        )
+      ).rows.map((row) => row.open)
+    const [first, second] = bill.cards as [Card, Card]
+    await observe(bill.id, first, [{ ref: 're_twice_1', amountMinor: 6_000 }])
+    expect(await open()).toEqual([true])
+    await observe(bill.id, second, [{ ref: 're_twice_2', amountMinor: 4_000, pending: true }])
+    expect(await open()).toEqual([false])
+    for (const _again of [1, 2]) {
+      await observe(bill.id, second, [{ ref: 're_twice_2', amountMinor: 4_000, failed: true }])
+      expect(await open()).toEqual([true])
+    }
+  })
+
   it('a card’s refund that runs out of tries while the others went back ends the line, and only that part is sent again', async () => {
     // Replaces the test that pinned the line "being sent" for good once a card ran out of tries
     // (#987 item 2).
