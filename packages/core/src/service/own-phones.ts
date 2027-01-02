@@ -20,6 +20,7 @@ import { endPhonesOf } from './leaving'
 import type { LogEntryInput } from './log'
 import type { OrganizationTx } from './organization/definition'
 import { holdsMore } from './pin-marks'
+import { accepted, refused, type ServiceResult } from './results'
 import { roleLogsOf } from './role-use'
 import { type HeldAssignment, rolesHeldBy } from './roles-held'
 
@@ -253,12 +254,49 @@ export async function endOutgrownPhones(
   const outgrown = phones.filter(({ staffMemberId, givenBy }) =>
     outgrew(tenantId, of(givenBy), of(staffMemberId)),
   )
-  return endThem(at, outgrown, 'giver_holds_less', async (staffMemberId, entry) => {
+  return endThem(at, outgrown, 'giver_holds_less', whereTheyWork(at, of))
+}
+
+/** Logs an entry about somebody for the organisation and at every venue they work at. */
+const whereTheyWork =
+  (
+    at: Pick<OrganizationTx, 'venues' | 'log' | 'logAt'>,
+    of: (staffMemberId: string) => readonly HeldAssignment[],
+  ): LogOf =>
+  async (staffMemberId, entry) => {
     await at.log(entry)
     for (const venue of at.venues) {
       if (worksAt(of(staffMemberId), venue.id)) await at.logAt(venue, entry)
     }
-  })
+  }
+
+/**
+ * `phone.end_mine`: somebody ends one of their own phones, with what they added from it. Whose phone
+ * it is, is the whole question: one of anybody else's is missing, as one that ended already is.
+ */
+export async function removeMyPhone(
+  otx: OrganizationTx,
+  command: { readonly passkeyId: string },
+): Promise<ServiceResult> {
+  const { tx, tenantId, actor } = otx
+  if (actor.kind !== 'user') return refused(null, 'own_session_required')
+  const phones = await livePhones(
+    tx,
+    tenantId,
+    and(eq(personPhones.passkeyId, command.passkeyId), eq(authPasskey.userId, actor.userId)),
+  )
+  if (phones.length === 0) return refused(null, 'phone_missing')
+  const held = await rolesHeldBy(
+    tx,
+    phones.map(({ staffMemberId }) => staffMemberId),
+  )
+  const ended = await endThem(
+    otx,
+    phones,
+    'removed',
+    whereTheyWork(otx, (staffMemberId) => held.get(staffMemberId) ?? []),
+  )
+  return accepted(null, { details: { ended } })
 }
 
 /** The same, from a venue's command. */
