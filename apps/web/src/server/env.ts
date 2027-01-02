@@ -3,7 +3,7 @@
 import { isLocalHost } from '@restro/core'
 import { z } from 'zod'
 
-import { PAYMENTS_ENVS } from '@/connectors/notice-types'
+import { PAYMENTS_ENVS } from '../connectors/notice-types'
 import type { ClientAddressSource } from './guard/bad-codes'
 
 /**
