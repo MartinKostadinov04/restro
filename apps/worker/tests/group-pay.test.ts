@@ -831,6 +831,16 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
           captured_minor: null,
         })
         expect(everyTableRows()).toEqual(before)
+        // The Log's line of the undo names the removal as its cause, never a check that failed alone.
+        expect(
+          await query(
+            `select reason, details->>'cause' as cause, details->>'why' as why
+               from restro.log_entries
+              where payment_id = $1 and kind = 'payment.state' and reason = 'check_failed'
+                and to_state = 'isolated'`,
+            [id],
+          ),
+        ).toEqual([{ reason: 'check_failed', cause: 'access_removed', why: null }])
       } finally {
         accountRef = await access.reconnect()
       }

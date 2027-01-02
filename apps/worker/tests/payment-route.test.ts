@@ -7298,6 +7298,24 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         ])
       })
 
+      it('the venue’s provider account restricted when the wait is used up: let go as paused', async () => {
+        const id = await unansweredThenBusy()
+        const account = (state: string) =>
+          query('update restro.payment_accounts set state = $2 where venue_id = $1', [
+            demo.venueId,
+            state,
+          ])
+        await account('lost_access')
+        try {
+          await waits(id, -1)
+          await drive(id)
+          expect(calls('moveRows')).toBe(2)
+          await letGo(id, 'paying_paused')
+        } finally {
+          await account('connected')
+        }
+      })
+
       it('the venue’s provider account removed: ended as a removal says', async () => {
         const id = await unansweredThenBusy()
         await access.remove(accountRef)
