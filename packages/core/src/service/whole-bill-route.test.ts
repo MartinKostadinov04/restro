@@ -62,7 +62,10 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     ])
   })
 
-  /** A payment of the one line of the guests' bill, in `state`, its wait ending `endsInMs` from now. */
+  /**
+   * A payment of the one line of the guests' bill, in `state`, its wait ending `endsInMs` from now. Its
+   * service day is its sitting's: after midnight the calendar is a day ahead of it.
+   */
   async function payment(
     state = 'held',
     captured = false,
@@ -75,7 +78,8 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
          (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
           action_id, amount_minor, tip_minor, currency, provider_kind, queue_ends_at,
           captured_minor, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, current_date, 'on_bill', $6, $7, $8, $9, 0, 'EUR', 'sim-pay',
+       values ($1, $2, $3, $4, $5, (select service_date from restro.sittings where id = $5),
+          'on_bill', $6, $7, $8, $9, 0, 'EUR', 'sim-pay',
           now() + ($10 || ' milliseconds')::interval, $11, 'restro', 'system', 'test-seed')`,
       [
         id,
@@ -686,7 +690,10 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
 
     it('the day counts it as a card charged, and not as waiting for an answer', async () => {
       const totals = async () => {
-        const [day] = await sql<{ day: string }>('select current_date::text as day')
+        const [day] = await sql<{ day: string }>(
+          'select service_date::text as day from restro.sittings where id = $1',
+          [sittingId],
+        )
         const read = await withTenant(world.app, world.tenantId, (tx) =>
           serviceDayTotals(tx, world.venueId, day?.day as string),
         )
