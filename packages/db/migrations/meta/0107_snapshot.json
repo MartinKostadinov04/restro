@@ -1,5 +1,5 @@
 {
-  "id": "58c112ef-fff4-4813-b775-8b057f6c7c53",
+  "id": "8ed6eb40-636f-47c9-a561-667c9ce84132",
   "prevId": "a961cbd6-67b0-4dab-9668-1c3ca19648d3",
   "version": "7",
   "dialect": "postgresql",
@@ -6913,6 +6913,34 @@
           ],
           "isUnique": false,
           "where": "\"restro\".\"payment_refunds\".\"storno_at\" is null and \"restro\".\"payment_refunds\".\"failed_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_refunds_held_idx": {
+          "name": "payment_refunds_held_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "pending_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"payment_refunds\".\"pending_at\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}

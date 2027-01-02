@@ -4095,6 +4095,10 @@ export const paymentRefunds = restro.table(
     index('payment_refunds_open_idx')
       .on(t.venueId, t.seenAt)
       .where(sql`${t.stornoAt} is null and ${t.failedAt} is null`),
+    // The refunds the provider holds, longest held first: looked for every minute (#1398).
+    index('payment_refunds_held_idx')
+      .on(t.tenantId, t.pendingAt, t.id)
+      .where(sql`${t.pendingAt} is not null`),
     index('payment_refunds_day_idx').on(t.venueId, t.serviceDate),
     check('payment_refunds_id_format', sql`${t.id} ~ '^rf_[0-9A-Za-z]+$'`),
     check('payment_refunds_amount', sql`${t.amountMinor} > 0`),
