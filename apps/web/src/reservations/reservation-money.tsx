@@ -84,24 +84,28 @@ export function useRecordMoney({
 /**
  * What the line says of money going back. "Given back" only once the provider made the refund: while
  * it holds one (#1398), all of the money or part of it is "being given back". With one refund made
- * and another held, what went back is said.
+ * and another held, both are said, the made one first (#1412). Nothing is said here of a refund whose
+ * end nobody knows: Tonight asks about it.
  */
 function backWords(money: MoneyRead): {
-  readonly part: { readonly key: 'mn_part' | 'mn_part_held'; readonly givenMinor: number } | null
-  /** All of it is on its way back: nothing of what was recorded about it is left to say. */
+  readonly parts: readonly {
+    readonly key: 'mn_part' | 'mn_part_held' | 'mn_being_given_back'
+    readonly givenMinor: number
+  }[]
+  /** None of it is left with the club: nothing of what was recorded about it is left to say. */
   readonly underWay: boolean
 } {
   const madeMinor = money.refundedMinor - money.refundHeldMinor
-  if (money.refundHeldMinor === 0) {
-    const part = madeMinor > 0 && heldMinor(money) > 0
-    return { part: part ? { key: 'mn_part', givenMinor: madeMinor } : null, underWay: false }
+  const onItsWayMinor = money.refundHeldMinor - money.refundNotKnownMinor
+  const parts: ReturnType<typeof backWords>['parts'][number][] = []
+  if (madeMinor > 0 && madeMinor < money.amountMinor) {
+    parts.push({ key: 'mn_part', givenMinor: madeMinor })
   }
-  if (madeMinor > 0) {
-    return { part: { key: 'mn_part', givenMinor: madeMinor }, underWay: heldMinor(money) === 0 }
+  if (onItsWayMinor > 0) {
+    const all = onItsWayMinor >= money.amountMinor
+    parts.push({ key: all ? 'mn_being_given_back' : 'mn_part_held', givenMinor: onItsWayMinor })
   }
-  return heldMinor(money) > 0
-    ? { part: { key: 'mn_part_held', givenMinor: money.refundHeldMinor }, underWay: false }
-    : { part: null, underWay: true }
+  return { parts, underWay: money.refundHeldMinor > 0 && heldMinor(money) === 0 }
 }
 
 /**
@@ -114,18 +118,16 @@ function MoneyLine({ money }: { money: MoneyRead }) {
   const format = useMoney()
   const parts = [format(money.amountMinor, money.currency), t(METHOD_WORDS[money.method])]
   if (money.taking) parts.push(t('mn_taking'))
-  const { part, underWay } = backWords(money)
-  if (part !== null) {
+  const { parts: back, underWay } = backWords(money)
+  for (const { key, givenMinor } of back) {
     parts.push(
-      t(part.key, {
-        given: format(part.givenMinor, money.currency),
+      t(key, {
+        given: format(givenMinor, money.currency),
         amount: format(money.amountMinor, money.currency),
       }),
     )
   }
-  if (underWay) {
-    if (part === null) parts.push(t('mn_being_given_back'))
-  } else {
+  if (!underWay) {
     if (money.returned === 'kept') parts.push(t('mn_kept'))
     if (money.returned === 'given_back') parts.push(t('mn_given_back'))
   }

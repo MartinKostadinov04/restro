@@ -756,6 +756,19 @@ describe('the sentences of refunds, stornos and disputes (#222)', () => {
     )
   })
 
+  it('words a refund nobody knows the end of by why Restro could not follow it (#1412)', () => {
+    const base = { amountMinor: 1200, provider: 'Stripe' } as Partial<LogLineView>
+    expect(en(line('payment.refund_unknown', base))).toBe(
+      'Not known if the refund of €12.00 went through: Restro lost access to the payment account',
+    )
+    expect(en(line('payment.refund_unknown', { ...base, refundNotListed: true }))).toBe(
+      'Not known if the refund of €12.00 went through: Stripe no longer lists it',
+    )
+    expect(bgText(line('payment.refund_unknown', { ...base, refundNotListed: true }))).toBe(
+      'Не е ясно дали връщането на €12.00 е минало: вече го няма в списъка на Stripe',
+    )
+  })
+
   it('words a storno done and taken back', () => {
     expect(en(line('payment.storno'))).toBe('Storno done')
     expect(bgText(line('payment.storno'))).toBe('Сторно направено')

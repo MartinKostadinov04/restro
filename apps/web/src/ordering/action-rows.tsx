@@ -514,6 +514,7 @@ export function ActionRowItem({
               returned: 'none',
               refundedMinor: 0,
               refundHeldMinor: 0,
+              refundNotKnownMinor: 0,
               taking: false,
               dispute: null,
             }}

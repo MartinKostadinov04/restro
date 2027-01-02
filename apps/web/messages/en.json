@@ -3239,6 +3239,7 @@
     "lg_ref_confirmed": "Refund of {amt} confirmed by {provider}",
     "lg_ref_failed": "Refund of {amt} didn't go through at {provider}",
     "lg_ref_unknown": "Not known if the refund of {amt} went through: Restro lost access to the payment account",
+    "lg_ref_unlisted": "Not known if the refund of {amt} went through: {provider} no longer lists it",
     "lg_ref_said_yes": "Refund of {amt}: recorded as refunded",
     "lg_ref_said_no": "Refund of {amt}: recorded as not refunded",
     "lg_ref_said_undone": "Refund of {amt}: the answer was taken back",
