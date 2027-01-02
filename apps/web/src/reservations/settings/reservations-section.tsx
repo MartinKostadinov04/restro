@@ -4,7 +4,7 @@
 // service write path checks again.
 import type { Venue } from '@restro/db'
 
-import { standingToShow, venueToShow } from '@/server/composer/access'
+import { bookingSettingsToShow, standingToShow } from '@/server/composer/access'
 import { heldAt } from '@/server/held-keys'
 import { loadReservationsView } from '@/server/settings/reservations-view'
 import { SectionFailed } from '@/service/section-notices'
@@ -19,7 +19,11 @@ export async function ReservationsSection({
   venue: Venue
   email: string
 }) {
-  const [can, standing] = await Promise.all([venueToShow(venue.id), standingToShow()])
+  const [can, standing] = await Promise.all([
+    bookingSettingsToShow(venue.id),
+    standingToShow(),
+  ])
+  const seesHours = heldAt(standing, venue.id, ['venue.see']).length > 0
   const held = new Set(
     heldAt(standing, venue.id, [
       'booking_settings.rules',
@@ -36,7 +40,7 @@ export async function ReservationsSection({
     prepay: held.has('booking_settings.prepay'),
     plan: held.has('booking_settings.plan'),
   }
-  const view = await loadReservationsView({ can, tenantId, venue, may, email }).catch(() => null)
+  const view = await loadReservationsView({ can, tenantId, venue, may, email, seesHours }).catch(() => null)
   if (view === null) return <SectionFailed what="settings" />
   return <ReservationsPanel view={view} />
 }

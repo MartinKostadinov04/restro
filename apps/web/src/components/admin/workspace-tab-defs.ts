@@ -7,6 +7,7 @@
 // page's row shows that module's sections only.
 import {
   MODULES_BEFORE_THE_SWITCH,
+  type VenueKey,
   type VenueModule,
   type VenueModules,
   type VenuePathQuery,
@@ -257,9 +258,17 @@ export function moduleOfSection(
 export function firstSectionOf(
   module: SettingsModule,
   rights: SettingsRights = NO_SETTINGS_RIGHTS,
+  hasTill = false,
 ): SettingsSectionValue {
-  if (moduleOfSection('hours', rights) !== module) return FIRST_SECTION_OF[module]
-  return module === 'ordering' && rights.hoursOpened === false ? 'ordering' : 'hours'
+  const usual =
+    moduleOfSection('hours', rights) !== module
+      ? FIRST_SECTION_OF[module]
+      : module === 'ordering' && rights.hoursOpened === false
+        ? 'ordering'
+        : 'hours'
+  // Somebody who may not read it opens the first section they are offered.
+  if (rights.unreadable?.has(usual) !== true) return usual
+  return settingsSectionsOf(hasTill, rights, module)[0] ?? usual
 }
 
 /**
@@ -287,8 +296,37 @@ export function hoursQueryOf(
 /** The section shown when `?section=` is absent or unknown (an unoffered one opens its module's first). */
 export const DEFAULT_SETTINGS_SECTION: SettingsSectionValue = 'general'
 
+/**
+ * What the sections that draw a venue's data are read under, any one of them. The other sections are
+ * offered by their own flags in `SettingsRights`. General draws the cards the person may see: the
+ * venue's under `venue.see`, the menus' under `menu.see`, the menu source's (with a till) under
+ * `venue_pos.see`.
+ */
+export const SECTION_READS = {
+  general: ['venue.see', 'menu.see', 'venue_pos.see'],
+  hours: ['venue.see'],
+  ordering: ['venue.see'],
+  reservations: ['booking_settings.see'],
+  songs: ['venue.see'],
+} as const satisfies Partial<Record<SettingsSectionValue, readonly VenueKey[]>>
+
+/** The sections of `SECTION_READS` somebody holding what `holds` answers may not read. */
+export function unreadableSections(
+  holds: (key: VenueKey) => boolean,
+  hasTill: boolean,
+): ReadonlySet<SettingsSectionValue> {
+  return new Set(
+    (Object.keys(SECTION_READS) as (keyof typeof SECTION_READS)[]).filter(
+      (section) =>
+        !SECTION_READS[section].some((key) => (key !== 'venue_pos.see' || hasTill) && holds(key)),
+    ),
+  )
+}
+
 /** Which permission-gated sections the signed-in person's role holds the right for. */
 export interface SettingsRights {
+  /** The sections they may not read (`unreadableSections`); left out, they read every one. */
+  readonly unreadable?: ReadonlySet<SettingsSectionValue>
   /** `people.see`, `roles.see` or `devices.see`: Staff and roles. */
   readonly roles: boolean
   /** `venue.alerts` or `venue.telegram`: Alerts. */
@@ -335,6 +373,7 @@ export function settingsSectionsOf(
     const switched = MODULE_OF_SETTINGS[home]
     if (switched !== null && modules[switched] !== true) return false
     if (module !== undefined && home !== module) return false
+    if (rights.unreadable?.has(value) === true) return false
     if (value === 'publish') return hasTill && rights.versions !== false
     if (value === 'versioning') return rights.versions !== false
     if (value === 'staff') return rights.roles
@@ -360,7 +399,7 @@ export function settingsSectionOf(
   if (offered !== undefined) return offered
   if (!isSettingsSection(requested)) return DEFAULT_SETTINGS_SECTION
   const home = moduleOfSection(requested, rights)
-  const first = home === null ? DEFAULT_SETTINGS_SECTION : firstSectionOf(home, rights)
+  const first = home === null ? DEFAULT_SETTINGS_SECTION : firstSectionOf(home, rights, hasTill)
   return sections.includes(first) ? first : DEFAULT_SETTINGS_SECTION
 }
 
@@ -469,7 +508,7 @@ export function settingsSectionAt(
   requested: unknown,
   offer: SettingsOffer,
 ): SettingsSectionValue {
-  if (!isSettingsSection(requested)) return firstSectionOf(module, offer.rights)
+  if (!isSettingsSection(requested)) return firstSectionOf(module, offer.rights, offer.hasTill)
   return settingsSectionOf(requested, offer.hasTill, offer.rights)
 }
 
@@ -479,10 +518,11 @@ function settingsQueryOf(
   connection: string | undefined,
   rights: SettingsRights = NO_SETTINGS_RIGHTS,
   role?: string,
+  hasTill = false,
 ): VenuePathQuery {
   const home = moduleOfSection(section, rights) ?? 'venue'
   return {
-    section: section === firstSectionOf(home, rights) ? undefined : section,
+    section: section === firstSectionOf(home, rights, hasTill) ? undefined : section,
     // The payment provider's return and refresh addresses (#116) are Paying's alone.
     connection: section === 'paying' ? connection : undefined,
     // The role opened on Staff and roles (#1279): a save, a reload and "back" keep it open.
@@ -512,7 +552,13 @@ export function canonicalScreenAddress(
   const section = settingsSectionAt(module, oneOf(query, 'section'), offer)
   return {
     screen: SETTINGS_SCREEN_OF[moduleOfSection(section, offer.rights) ?? 'venue'],
-    query: settingsQueryOf(section, oneOf(query, 'connection'), offer.rights, oneOf(query, 'role')),
+    query: settingsQueryOf(
+      section,
+      oneOf(query, 'connection'),
+      offer.rights,
+      oneOf(query, 'role'),
+      offer.hasTill,
+    ),
   }
 }
 

@@ -15,8 +15,17 @@ import {
   readSongAccess,
 } from '@restro/core/service'
 
+import {
+  SECTION_READS,
+  type SettingsRights,
+  settingsModuleOfScreen,
+  settingsSectionsOf,
+  unreadableSections,
+} from '@/components/admin/workspace-tab-defs'
+
 import { getPool } from './db'
 import { reservationsOffered } from './reservations/load'
+import { payingOffered } from './settings/paying-offer'
 import { isRestroTeam, signedInActor } from './staff/acting'
 import { factsOfSignIn, tabletOfSignIn } from './staff/facts'
 import {
@@ -30,7 +39,7 @@ import {
   screenFactsOf,
   type VenueViewer,
 } from './venue-screen-rules'
-import { getVenue, listVenues } from './venues'
+import { getVenue, listVenues, venueHasTill } from './venues'
 
 /** The signed-in person, as `requireTenant` gives them. */
 export interface VenuePerson {
@@ -99,20 +108,52 @@ export async function holdsOrIsTeam(
   return (await isRestroTeam(person)) || holdsAtVenue(await factsOfSignIn(person), venueId, key)
 }
 
-/** The Settings screens whose permissions the person holds at the venue. */
+/**
+ * The Settings screens of the venue the person is offered a section of: one who holds a permission
+ * of `SETTINGS_SEES` and may read none of the sections (the menu source's at a venue with no till,
+ * the payment account's where paying is not offered) has no screen to be sent to.
+ */
 async function settingsOf(
   person: VenuePerson,
-  venueId: string,
+  venue: { readonly id: string },
 ): Promise<ReadonlySet<SettingsScreenWithSees>> {
-  const shown = await Promise.all(
-    (Object.keys(SETTINGS_SEES) as SettingsScreenWithSees[]).map(async (screen) => {
-      const held = await Promise.all(
-        SETTINGS_SEES[screen].map((key) => holdsOrIsTeam(person, venueId, key)),
-      )
-      return held.includes(true) ? [screen] : []
+  const keys = [
+    ...new Set<VenueKey>([
+      ...Object.values(SETTINGS_SEES).flat(),
+      ...SECTION_READS.general,
+      'venue.alerts',
+      'venue.telegram',
+    ]),
+  ]
+  const answers = await Promise.all(keys.map((key) => holdsOrIsTeam(person, venue.id, key)))
+  const held = new Set(keys.filter((_, i) => answers[i]))
+  const holding = (Object.keys(SETTINGS_SEES) as SettingsScreenWithSees[]).filter((screen) =>
+    SETTINGS_SEES[screen].some((key) => held.has(key)),
+  )
+  // Both facts about the venue's POS are read only where the answer hangs on them.
+  const [hasTill, paying] = await Promise.all([
+    held.has('venue_pos.see') && !held.has('venue.see')
+      ? venueHasTill(person.tenantId, venue.id)
+      : false,
+    held.has('account.see') && !held.has('venue.see')
+      ? payingOffered(person.tenantId, venue.id)
+      : held.has('account.see'),
+  ])
+  const rights: SettingsRights = {
+    roles: held.has('people.see') || held.has('roles.see') || held.has('devices.see'),
+    alerts: held.has('venue.alerts') || held.has('venue.telegram'),
+    versions: held.has('publish.see'),
+    paying,
+    // Which modules are on is `opensVenueScreen`'s to answer, not this.
+    modules: { ordering: true, reservations: true, song_requests: true },
+    unreadable: unreadableSections((key) => held.has(key), hasTill),
+  }
+  return new Set(
+    holding.filter((screen) => {
+      const module = settingsModuleOfScreen(screen)
+      return module !== null && settingsSectionsOf(hasTill, rights, module).length > 0
     }),
   )
-  return new Set(shown.flat())
 }
 
 /** True when the role of the shared tablet this sign-in is holds `key`, with nobody named. */
@@ -147,7 +188,7 @@ async function viewerReading(
         : deviceVenueId === venue.id && tabletHolds(person, 'tonight.see'),
       read.reservations(),
       songsOf(person, venue.id, read.songs && modules.song_requests),
-      deviceVenueId === null ? settingsOf(person, venue.id) : new Set<SettingsScreenWithSees>(),
+      deviceVenueId === null ? settingsOf(person, venue) : new Set<SettingsScreenWithSees>(),
       deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'songs.see'),
     ])
   return {
@@ -289,7 +330,7 @@ export async function organizationViewerFor(person: VenuePerson): Promise<Organi
         venueRoleOf(person, venue.id, everyVenue),
         holdsOrIsTeam(person, venue.id, 'menu.see'),
         holdsOrIsTeam(person, venue.id, 'tables.see'),
-        settingsOf(person, venue.id),
+        settingsOf(person, venue),
       ])
       return { venueRole, menu, tables, settings }
     }),
