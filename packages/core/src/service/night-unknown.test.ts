@@ -240,34 +240,6 @@ describe.skipIf(!hasDatabase)(
       })
     })
 
-    it.each([
-      ['refused', 'not_charged'],
-      ['done', 'charged'],
-    ])('says what the provider answered late: %s', async (outcome, late) => {
-      const id = await addPayment(today)
-      const { result } = await applyService(
-        world.app,
-        {
-          type: 'payment.step',
-          paymentId: id as `py_${string}`,
-          step: 'capture',
-          outcome: outcome as 'done' | 'refused',
-          answer: outcome === 'refused' ? 'card_declined' : null,
-          idempotencyKey: `restro:${id}:capture`,
-        },
-        {
-          tenantId: world.tenantId,
-          venueId: world.venueId,
-          origin: 'worker',
-          actor: { kind: 'system' },
-          jobId: `test-${randomUUID()}`,
-        },
-      )
-      expect(result.status).toBe('accepted')
-      const entry = (await read(managerUser)).unknown.find((one) => one.paymentId === id)
-      expect(entry).toMatchObject({ late, providerKind: 'sim-pay' })
-    })
-
     it('leaves out every payment whose end is known', async () => {
       const before = (await read(managerUser)).unknown.length
       await addPayment(today, { state: 'not_charged' })

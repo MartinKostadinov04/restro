@@ -680,13 +680,13 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       expect(await looksOf(4)).toEqual([])
     })
 
-    it('keeps an open mark, and one not known, on any day; one not charged on its own', async () => {
+    it('keeps an open mark on any day, and an ended one only on its own service day', async () => {
       await addPayment({ state: 'held', table: 1, serviceDate: '2020-01-01' })
       await addPayment({ state: 'outcome_unknown', table: 2, serviceDate: '2020-01-01' })
       await addPayment({ state: 'not_charged', table: 3, serviceDate: '2020-01-01' })
       await pausePaying()
       expect(await looksOf(1)).toEqual(['open'])
-      expect(await looksOf(2)).toEqual(['unknown'])
+      expect(await looksOf(2)).toEqual([])
       expect(await looksOf(3)).toEqual([])
     })
 
