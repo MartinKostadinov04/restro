@@ -285,7 +285,7 @@ const GUEST_SENTENCES: Readonly<Record<string, string>> = {
 }
 
 /** What each step of setting up a phone or a tablet reads as (#1280). */
-const SET_UP_SENTENCES = {
+export const SET_UP_SENTENCES = {
   phone_code_issued: 'lg_ph_code',
   phone_code_cancelled: 'lg_ph_code_cancelled',
   phone_code_locked: 'lg_ph_code_locked',

@@ -1,7 +1,6 @@
 // The Log's sentences (#86; plan `2026-10-27-tonight-log-plan.md` §5, §8): a test fails when a kind
 // of `LOG_KINDS` has none, `lease.taken_over` never shows, every string a sentence uses exists in
 // both languages with the same parameters, and the plan's sentences read as written.
-import { SET_UP_STEPS } from '@restro/core/service'
 import { createTranslator } from 'next-intl'
 import { describe, expect, it } from 'vitest'
 
@@ -14,6 +13,7 @@ import {
   logSentence,
   type Say,
   SENTENCES,
+  SET_UP_SENTENCES,
   type SentenceContext,
   SONG_GREETING_STATUS_SENTENCES,
   SONG_STATUS_SENTENCES,
@@ -25,6 +25,8 @@ const messages = {
   en: en.tonight as unknown as Record<string, string>,
 }
 
+type SetUpStep = keyof typeof SET_UP_SENTENCES
+const SET_UP_STEPS = Object.keys(SET_UP_SENTENCES) as SetUpStep[]
 const BORIS: LogLineView['by'] = { who: { kind: 'person', name: 'Boris' }, telegram: false }
 
 /** Fills `{name}` and the one plural of `so_items`; enough for the sentences. */
@@ -519,7 +521,7 @@ describe("the Log's sentences", () => {
   it('says what was done with a phone, a tablet and their codes, and who gave them (#1280)', () => {
     const say = (
       locale: 'en' | 'bg',
-      step: (typeof SET_UP_STEPS)[number],
+      step: SetUpStep,
       more: Partial<NonNullable<LogLineView['setUp']>> = {},
     ) => {
       const phone = /phone/.test(step)
@@ -535,7 +537,7 @@ describe("the Log's sentences", () => {
       const kind = phone ? 'staff.changed' : 'device.changed'
       return logSentence(line(kind, { subject, setUp }), context(locale, new Set()))
     }
-    const both = (...args: [(typeof SET_UP_STEPS)[number], Parameters<typeof say>[2]?]) => [
+    const both = (...args: [SetUpStep, Parameters<typeof say>[2]?]) => [
       say('en', ...args),
       say('bg', ...args),
     ]
@@ -570,7 +572,7 @@ describe("the Log's sentences", () => {
     ])
     expect(both('own_phone_ended', { why: 'account_unlinked' })).toEqual([
       'Phone removed: Ana (iPhone) · their account was unlinked',
-      'Премахнат телефон: Ana (iPhone) · акаунтът е махнат',
+      'Премахнат телефон: Ana (iPhone) · акаунтът вече не е свързан',
     ])
     expect(both('own_phone_ended', { why: 'giver_holds_less' })).toEqual([
       'Phone removed: Ana (iPhone) · Boris no longer has every permission they have',

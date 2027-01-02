@@ -63,6 +63,11 @@ _Interface_: "Role" / „Роля“.
 A tablet that belongs to a venue and to nobody in it, paired with a one-time code. Whoever does something that needs a name enters their PIN on it (D153). What it may do with nobody named is a role it holds (D212).
 _Avoid_: bar tablet account, kiosk, terminal
 
+**Passkey**:
+A key a phone or computer makes and keeps behind its own lock (a fingerprint, a face, a PIN), with which its person signs in to Restro without a password (D212). Whoever has an email adds their own; anybody else's is made on their own phone with a one-time code.
+_Avoid_: fingerprint login, biometric, token
+_Interface_: "Passkey" / „Ключ за достъп“.
+
 ## POS and sync
 
 **POS**:

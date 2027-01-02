@@ -2791,7 +2791,7 @@
     "lg_ph_ended": "Премахнат телефон: {who}",
     "lg_ph_from": "код от {giver}",
     "lg_ph_left": "вече не е в персонала",
-    "lg_ph_unlinked": "акаунтът е махнат",
+    "lg_ph_unlinked": "акаунтът вече не е свързан",
     "lg_ph_giver_less": "{giver} вече няма всичките им права",
     "lg_tab_code": "Направен код за таблет: {device}",
     "lg_tab_code_cancelled": "Отменен код за таблет: {device}",
