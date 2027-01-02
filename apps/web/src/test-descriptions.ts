@@ -21,8 +21,13 @@
 // from any other paragraph. There were 137 of those across 44 files when this was written, tracked
 // as #1005, and taking the id is most of the fix for each one.
 //
+// **The one shape it sees without an id** (#1005): a muted paragraph in the same box as a label and
+// that label's control, where the box holds no other field. Such a line is the field's own, so the
+// control must name it, whatever id it has or none. A line further off, in a wrapper of its own or
+// beside a control that has no visible label, is still unseen.
+//
 // So this is the ratchet, not the scanner. **An empty baseline does not mean the app is clean**; it
-// means nothing the rule can see is unnamed. #1005's worklist is the list of files, not this file.
+// means nothing the rule can see is unnamed.
 //
 // `renderWithIntl` runs it after every render (`test-utils.tsx`), so all 100-odd component test
 // files are the detector and no fixture exists for it to rot against. Today's unwired ids are in
@@ -63,6 +68,41 @@ export interface DescribedControl {
   readonly named: boolean
 }
 
+/** What counts as a field of its own when asking whether a box holds only one. */
+const FIELDS = 'input, select, textarea, [role="switch"], [role="checkbox"], [role="combobox"]'
+
+const isNamed = (control: Element, id: string): boolean =>
+  id !== '' && (control.getAttribute('aria-describedby') ?? '').split(/\s+/).includes(id)
+
+/**
+ * The muted lines of a plain field box: a label, its control and a `<p>` side by side. A box with a
+ * second field is left alone, as the line may be about the two together.
+ */
+function fieldBoxLines(root: Document | Element): DescribedControl[] {
+  const owner = root.ownerDocument ?? (root as Document)
+  const found: DescribedControl[] = []
+  for (const label of root.querySelectorAll('label[for]')) {
+    const box = label.parentElement
+    const controlId = label.getAttribute('for') ?? ''
+    const control = owner.getElementById(controlId)
+    if (box === null || control === null || !box.contains(control)) continue
+    // A hidden native twin (Radix draws one beside its switch in a form) is not a second field.
+    const others = [...box.querySelectorAll(FIELDS)].filter(
+      (field) => field !== control && field.getAttribute('aria-hidden') !== 'true',
+    )
+    if (others.length > 0) continue
+    for (const line of box.querySelectorAll(':scope > p.text-muted-foreground')) {
+      found.push({
+        descriptionId: line.id,
+        controlId,
+        key: baselineKey(controlId),
+        named: isNamed(control, line.id),
+      })
+    }
+  }
+  return found
+}
+
 /** Every description in `root` whose control exists, named or not. */
 export function describedControls(root: Document | Element = document): DescribedControl[] {
   const owner = root.ownerDocument ?? (root as Document)
@@ -75,12 +115,10 @@ export function describedControls(root: Document | Element = document): Describe
     // No control with that id: a row showing a saved value, or a description of something other
     // than one control. Nothing to require.
     if (control === null) continue
-    const named = (control.getAttribute('aria-describedby') ?? '')
-      .split(/\s+/)
-      .includes(descriptionId)
+    const named = isNamed(control, descriptionId)
     found.push({ descriptionId, controlId, key: baselineKey(controlId), named })
   }
-  return found
+  return [...found, ...fieldBoxLines(root)]
 }
 
 /** What is wrong in `root`: ids that go unnamed off the baseline, and baselined ids now named. */
@@ -95,7 +133,11 @@ export function descriptionProblems(
       if (allowed.includes(control.key)) fixed.push(control.key)
     } else if (!allowed.includes(control.key)) unnamed.push(control.key)
   }
-  return { unnamed: [...new Set(unnamed)].sort(), fixed: [...new Set(fixed)].sort() }
+  // A key with one line named and another not is not fixed yet.
+  return {
+    unnamed: [...new Set(unnamed)].sort(),
+    fixed: [...new Set(fixed)].filter((key) => !unnamed.includes(key)).sort(),
+  }
 }
 
 /** The words a person who has just hit this gets, so they do not have to find the ticket. */

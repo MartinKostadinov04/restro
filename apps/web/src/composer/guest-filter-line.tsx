@@ -95,6 +95,12 @@ export function GuestFilterLine({ venueId, features, canEdit, onTry }: GuestFilt
             id={`${id}-filters`}
             checked={shown}
             disabled={locked}
+            aria-describedby={[
+              shown ? null : `${id}-filters-description`,
+              `${id}-filters-allergens`,
+            ]
+              .filter((each) => each !== null)
+              .join(' ')}
             onCheckedChange={change}
             data-testid="feature-filters"
           />
@@ -102,8 +108,13 @@ export function GuestFilterLine({ venueId, features, canEdit, onTry }: GuestFilt
             {tv('filterLabel')}
           </Label>
         </div>
-        {shown ? null : <p className="text-sm text-muted-foreground">{tv('filterOff')}</p>}
+        {shown ? null : (
+          <p id={`${id}-filters-description`} className="text-sm text-muted-foreground">
+            {tv('filterOff')}
+          </p>
+        )}
         <p
+          id={`${id}-filters-allergens`}
           className="flex items-center gap-2 text-sm text-muted-foreground"
           data-testid="allergens-always"
         >

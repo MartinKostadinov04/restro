@@ -153,7 +153,13 @@ export function ColourPanel({
         <div className="grid gap-1">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="link" size="sm" className="h-auto w-fit p-0">
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="h-auto w-fit p-0"
+                aria-describedby={`${id}-suggest-hint`}
+              >
                 <SparklesIcon aria-hidden />
                 {t('suggest')}
                 <ChevronDownIcon aria-hidden />
@@ -173,7 +179,9 @@ export function ColourPanel({
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-          <p className="text-xs text-muted-foreground">{t('suggestHelp')}</p>
+          <p id={`${id}-suggest-hint`} className="text-xs text-muted-foreground">
+            {t('suggestHelp')}
+          </p>
         </div>
       ) : null}
 

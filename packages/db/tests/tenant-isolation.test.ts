@@ -3,7 +3,7 @@
 // split holds at the database level.
 import { eq, sql } from 'drizzle-orm'
 import pg from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
   createPool,
@@ -17,7 +17,7 @@ import {
   withTenant,
   workerHeartbeats,
 } from '../src/index'
-import { withTenantWrite } from '../src/write/index'
+import { withTenantsWrite, withTenantWrite } from '../src/write/index'
 import {
   appDatabaseUrl,
   cleanUp,
@@ -326,6 +326,71 @@ describe.skipIf(!hasDatabase)('tenant isolation (row-level security)', () => {
         ),
       ),
     ).toMatch(RLS_VIOLATION)
+  })
+
+  describe('withTenantsWrite: one transaction over several tenants', () => {
+    const both = [tenantA, tenantB].sort()
+
+    it('each step sees and writes its own tenant alone, in one order, and nothing is left outside', async () => {
+      const seen: (readonly [string, string[]])[] = []
+      const outside = await withTenantsWrite(
+        app,
+        [...both, tenantA].toReversed(),
+        async (tx, inEach) => {
+          const before = await tx.select().from(venues)
+          await inEach(async (tenantId) => {
+            const rows = await tx.select({ tenantId: venues.tenantId }).from(venues)
+            seen.push([tenantId, rows.map((row) => row.tenantId)])
+          })
+          return [...before, ...(await tx.select().from(venues))]
+        },
+      )
+      expect(seen).toEqual(both.map((id) => [id, [id]]))
+      expect(outside).toEqual([])
+    })
+
+    it('a step can’t write another tenant’s row', async () => {
+      const intruding = withTenantsWrite(app, [tenantA], (tx, inEach) =>
+        inEach(async () => {
+          await tx.insert(venues).values({
+            id: testId('vn'),
+            tenantId: tenantB,
+            name: 'Intruder',
+            slug: 'intruder',
+            publicId: testPublicId(),
+          })
+        }),
+      )
+      expect(await databaseError(intruding)).toMatch(RLS_VIOLATION)
+    })
+
+    it('what the first wrote is undone when the last fails', async () => {
+      const names = async () =>
+        (
+          await owner.query(
+            'select name from restro.venues where tenant_id = any($1) order by id',
+            [both],
+          )
+        ).rows
+      const before = await names()
+      await expect(
+        withTenantsWrite(app, both, (tx, inEach) =>
+          inEach(async (tenantId) => {
+            await tx.update(venues).set({ name: 'Renamed' })
+            if (tenantId === both[1]) throw new Error('the last one fails')
+          }),
+        ),
+      ).rejects.toThrow('the last one fails')
+      expect(await names()).toEqual(before)
+    })
+
+    it('a malformed tenant id among them is refused before anything runs', async () => {
+      const run = vi.fn()
+      await expect(withTenantsWrite(app, [tenantA, "x' or 1=1"], run)).rejects.toThrow(
+        InvalidTenantIdError,
+      )
+      expect(run).not.toHaveBeenCalled()
+    })
   })
 
   it('withTenant is read-only: Postgres rejects any write in it', async () => {

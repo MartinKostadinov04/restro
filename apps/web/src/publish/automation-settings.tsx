@@ -240,6 +240,11 @@ export function AutomationSettings({
                       setHalfTyped(invalid)
                     }}
                     aria-invalid={!timeValid}
+                    aria-describedby={
+                      view.beforeOpening !== null && (ownTime === undefined || canManage)
+                        ? `${formId}-time-description`
+                        : undefined
+                    }
                     disabled={!canManage}
                     data-testid="automation-time"
                   />
@@ -248,11 +253,19 @@ export function AutomationSettings({
                   </span>
                 </div>
                 {view.beforeOpening === null ? null : ownTime === undefined ? (
-                  <p className="text-xs text-muted-foreground" data-testid="automation-before">
+                  <p
+                    id={`${formId}-time-description`}
+                    className="text-xs text-muted-foreground"
+                    data-testid="automation-before"
+                  >
                     {t('sync.beforeOpening', { time: view.beforeOpening })}
                   </p>
                 ) : canManage ? (
-                  <p className="text-xs text-muted-foreground" data-testid="automation-clear-hint">
+                  <p
+                    id={`${formId}-time-description`}
+                    className="text-xs text-muted-foreground"
+                    data-testid="automation-clear-hint"
+                  >
                     {t('sync.clearHint')}
                   </p>
                 ) : null}

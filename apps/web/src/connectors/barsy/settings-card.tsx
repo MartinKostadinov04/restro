@@ -89,7 +89,11 @@ export function BarsySettingsCard({
         <div className="grid min-w-0 gap-1.5">
           <Label htmlFor={`${formId}-allergen`}>{t('allergen.label')}</Label>
           <Select value={allergenKey} onValueChange={setAllergenKey} disabled={!canManage}>
-            <SelectTrigger id={`${formId}-allergen`} className="w-full">
+            <SelectTrigger
+              id={`${formId}-allergen`}
+              aria-describedby={`${formId}-allergen-description`}
+              className="w-full"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -101,7 +105,7 @@ export function BarsySettingsCard({
               ))}
             </SelectContent>
           </Select>
-          <p className="text-xs text-muted-foreground">
+          <p id={`${formId}-allergen-description`} className="text-xs text-muted-foreground">
             {data.allergenOptions.length === 0 ? t('allergen.noOptions') : t('allergen.help')}
           </p>
         </div>
@@ -109,7 +113,11 @@ export function BarsySettingsCard({
         <div className="grid min-w-0 gap-1.5">
           <Label htmlFor={`${formId}-locale`}>{t('locale.label')}</Label>
           <Select value={defaultLocale} onValueChange={setDefaultLocale} disabled={!canManage}>
-            <SelectTrigger id={`${formId}-locale`} className="w-full">
+            <SelectTrigger
+              id={`${formId}-locale`}
+              aria-describedby={`${formId}-locale-description`}
+              className="w-full"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -120,7 +128,9 @@ export function BarsySettingsCard({
               ))}
             </SelectContent>
           </Select>
-          <p className="text-xs text-muted-foreground">{t('locale.help')}</p>
+          <p id={`${formId}-locale-description`} className="text-xs text-muted-foreground">
+            {t('locale.help')}
+          </p>
         </div>
 
         {canManage ? (

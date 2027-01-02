@@ -114,21 +114,26 @@ export async function runScoped<T>(
   const { db } = internalsOf(handle)
   return db.transaction(
     async (tx) => {
-      const result = await tx.execute<{ role: string; unsafe: boolean }>(sql`
-        select set_config('app.tenant_id', ${tenantId}, true) is not null as scoped,
-               current_user as role,
-               r.rolsuper or r.rolbypassrls or pg_has_role(current_user, c.relowner, 'MEMBER')
-                 as unsafe
-        from pg_catalog.pg_roles r, pg_catalog.pg_class c
-        where r.rolname = current_user and c.oid = 'restro.tenants'::regclass
-      `)
-      // Only an explicit `false` is safe; a missing row or NULL counts as unsafe.
-      const row = result.rows[0]
-      if (row?.unsafe !== false) throw new UnsafeDatabaseRoleError(row?.role ?? 'unknown')
+      await scopeTo(tx, tenantId)
       return fn(tx)
     },
     { accessMode, ...(oneMoment ? { isolationLevel: 'repeatable read' as const } : {}) },
   )
+}
+
+/** Scopes the transaction to one tenant from here on, and checks the role it runs as. */
+async function scopeTo(tx: Transaction, tenantId: string): Promise<void> {
+  const result = await tx.execute<{ role: string; unsafe: boolean }>(sql`
+    select set_config('app.tenant_id', ${tenantId}, true) is not null as scoped,
+           current_user as role,
+           r.rolsuper or r.rolbypassrls or pg_has_role(current_user, c.relowner, 'MEMBER')
+             as unsafe
+    from pg_catalog.pg_roles r, pg_catalog.pg_class c
+    where r.rolname = current_user and c.oid = 'restro.tenants'::regclass
+  `)
+  // Only an explicit `false` is safe; a missing row or NULL counts as unsafe.
+  const row = result.rows[0]
+  if (row?.unsafe !== false) throw new UnsafeDatabaseRoleError(row?.role ?? 'unknown')
 }
 
 /** Validates a tenant id, then runs `fn` scoped to that tenant. */
@@ -141,6 +146,33 @@ export function runForTenant<T>(
 ): Promise<T> {
   if (!isTenantId(tenantId)) return Promise.reject(new InvalidTenantIdError())
   return runScoped(handle, tenantId, accessMode, fn, oneMoment)
+}
+
+/**
+ * Runs `fn` in one READ WRITE transaction over several tenants: all of it commits or none does.
+ * `inEach` runs a step for each of them, one after another and scoped to that one alone, always in
+ * the order of their ids, so that two of these never wait for each other. Outside `inEach` no tenant
+ * is set, as in a transaction with none: tenant tables show no row and take none.
+ */
+export async function runForTenants<T>(
+  handle: DbPool,
+  tenantIds: readonly string[],
+  fn: (
+    tx: Transaction,
+    inEach: (step: (tenantId: string) => Promise<void>) => Promise<void>,
+  ) => Promise<T>,
+): Promise<T> {
+  const ids = [...new Set(tenantIds)].sort()
+  if (!ids.every(isTenantId)) throw new InvalidTenantIdError()
+  return runScoped(handle, '', 'read write', (tx) =>
+    fn(tx, async (step) => {
+      for (const tenantId of ids) {
+        await scopeTo(tx, tenantId)
+        await step(tenantId)
+      }
+      await scopeTo(tx, '')
+    }),
+  )
 }
 
 /** A Postgres session-level advisory lock, held on a connection of its own. */

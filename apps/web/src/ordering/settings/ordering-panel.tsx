@@ -355,6 +355,7 @@ export function OrderingPanel({
               <div className="w-40 max-w-full">
                 <MinutesSelect
                   id="ord-call"
+                  describedBy="ord-call-description"
                   label=""
                   value={settings.callLapseMinutes}
                   choices={CHOICES.callLapseMinutes}
@@ -367,7 +368,11 @@ export function OrderingPanel({
               <MinutesValue minutes={settings.callLapseMinutes} />
             )}
           </Row>
-          <p className="p-3 text-sm text-muted-foreground" data-testid="ord-call-where">
+          <p
+            id="ord-call-description"
+            className="p-3 text-sm text-muted-foreground"
+            data-testid="ord-call-where"
+          >
             {t('st_call_where')}
           </p>
         </CollapsibleContent>

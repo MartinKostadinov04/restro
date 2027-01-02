@@ -45,9 +45,10 @@ export function SystemsPicker({
   useLeaveWarning(canManage && dirty)
   // The systems being left out that still have instances: the server will refuse, and the
   // sentence names them.
+  const isBlocking = (system: (typeof systems)[number]) =>
+    chosen.includes(system.kind) && !isSelected(system.kind) && system.instances > 0
   const blocking = systems
-    .filter((system) => chosen.includes(system.kind) && !isSelected(system.kind))
-    .filter((system) => system.instances > 0)
+    .filter(isBlocking)
     .map((system) => system.label)
     .join(', ')
 
@@ -97,6 +98,7 @@ export function SystemsPicker({
                 id={id}
                 checked={isSelected(system.kind)}
                 onCheckedChange={(value) => toggle(system.kind, value === true)}
+                aria-describedby={isBlocking(system) ? `${groupId}-keep` : undefined}
               />
               <label htmlFor={id} className="grid flex-1 gap-0.5">
                 <span className="font-medium">{system.label}</span>
@@ -109,7 +111,11 @@ export function SystemsPicker({
         })}
       </fieldset>
       {blocking !== '' ? (
-        <p className="text-xs text-muted-foreground" data-testid="systems-blocking">
+        <p
+          id={`${groupId}-keep`}
+          className="text-xs text-muted-foreground"
+          data-testid="systems-blocking"
+        >
           {t('keepHint', { source: blocking })}
         </p>
       ) : null}

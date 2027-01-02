@@ -210,7 +210,7 @@ export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneral
                     spellCheck={false}
                     className="min-w-0 flex-1 font-mono"
                     aria-invalid={!slugValid || undefined}
-                    aria-describedby={`${formId}-slug-help`}
+                    aria-describedby={`${formId}-slug-help ${formId}-slug-example ${formId}-slug-keep`}
                     data-testid="general-slug-input"
                   />
                 </div>
@@ -234,7 +234,10 @@ export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneral
             </p>
           )}
 
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <p
+            id={`${formId}-slug-example`}
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
+          >
             {t('address.example')}
             <code
               className="break-all rounded-md bg-muted px-2 py-1 font-mono text-foreground ring-1 ring-border"
@@ -244,7 +247,11 @@ export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneral
             </code>
           </p>
           {canEdit ? (
-            <p className="text-xs text-muted-foreground" data-testid="general-slug-keep">
+            <p
+              id={`${formId}-slug-keep`}
+              className="text-xs text-muted-foreground"
+              data-testid="general-slug-keep"
+            >
               {t('address.keep')}
             </p>
           ) : (
