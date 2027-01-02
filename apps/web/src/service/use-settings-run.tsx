@@ -43,12 +43,12 @@ export interface RunOptions<R extends Answer> {
   readonly note?: string | ((answer: R) => string)
   /** Puts the change back; the toast then carries "Undo". */
   readonly undo?: () => Promise<R>
-  /** False when putting this one back would only be refused: no "Undo" is offered then. */
-  readonly undoable?: (answer: R) => boolean
   /** Called with the accepted answer. */
   readonly onOk?: (answer: R) => void
   /** Called when the change did not happen (the control returns to its saved value). */
   readonly onFail?: (error: string) => void
+  /** The password was asked for and not given: the change will not be made. */
+  readonly onCancel?: () => void
   /** A sentence for a refusal this screen words itself (it names a person or a role). */
   readonly words?: Words
 }
@@ -105,7 +105,9 @@ export function useSettingsRun(email: string) {
   const t = useTranslations('ownerSettings')
   const [pending, startTransition] = useTransition()
   const [asking, setAsking] = useState(false)
-  const again = useRef<(() => void) | null>(null)
+  // Every change the password is asked for, not only the latest: two can be on their way at once.
+  const waiting = useRef<{ retry: () => void; cancel: (() => void) | undefined }[]>([])
+  const taken = () => waiting.current.splice(0)
 
   const sentence = useCallback(
     (error: string, words?: Words, details?: unknown): string => {
@@ -133,7 +135,7 @@ export function useSettingsRun(email: string) {
         if (!answer.ok) {
           const error = answer.error ?? 'failed'
           if (error === 'sign_in_again') {
-            again.current = () => run(action, options)
+            waiting.current.push({ retry: () => run(action, options), cancel: options.onCancel })
             setAsking(true)
             options.onFail?.(error)
             return
@@ -144,7 +146,7 @@ export function useSettingsRun(email: string) {
         }
         options.onOk?.(answer)
         if (options.done === undefined) return
-        const undo = options.undoable?.(answer) === false ? undefined : options.undo
+        const { undo } = options
         const note =
           typeof options.note === 'function' ? options.note(answer) || undefined : options.note
         toast.success(typeof options.done === 'string' ? options.done : options.done(answer), {
@@ -167,12 +169,13 @@ export function useSettingsRun(email: string) {
     <PasswordAgain
       open={asking}
       email={email}
-      onOpenChange={setAsking}
+      onOpenChange={(open) => {
+        setAsking(open)
+        if (!open) for (const one of taken()) one.cancel?.()
+      }}
       onSignedIn={() => {
         setAsking(false)
-        const retry = again.current
-        again.current = null
-        retry?.()
+        for (const one of taken()) one.retry()
       }}
     />
   )

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // The roles page (#1279): every permission with its words, what can't be changed and why, and what
 // a person can do through which role. Who the reader is comes in as core's answer about each role.
-import { PERMISSION_LIST, type PermissionKey } from '@restro/core'
-import { screen, waitFor, within } from '@testing-library/react'
+import { changedKeys, PERMISSION_LIST, type PermissionKey, withNeeds } from '@restro/core'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
@@ -13,6 +13,7 @@ import {
   endRoleAction,
   giveRoleAction,
   readPersonAction,
+  resetRoleAction,
   saveRoleAction,
 } from '@/server/settings/staff-actions'
 import type { StaffView } from '@/server/settings/staff-view'
@@ -44,7 +45,12 @@ vi.mock('next/navigation', async (original) => ({
     return new URLSearchParams(window.location.search)
   },
 }))
-vi.mock('@/lib/auth-client', () => ({ authClient: {} }))
+vi.mock('@/lib/auth-client', () => ({
+  authClient: {
+    getSession: async () => ({ data: { session: { activeOrganizationId: null } } }),
+    signIn: { email: async () => ({ error: null }) },
+  },
+}))
 vi.mock('@/server/actions', () => ({ returnToOrganization: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
 
@@ -229,7 +235,6 @@ describe('one role', () => {
         version: 4,
         add: [],
         remove: left,
-        exactly: true,
       }),
     )
   })
@@ -343,6 +348,72 @@ describe('one role', () => {
   })
 })
 
+interface Saved {
+  version: number
+  name?: string
+  add: PermissionKey[]
+  remove: PermissionKey[]
+  exactly?: boolean
+}
+
+/**
+ * A stand-in for the command: core's rules over one role, answering when the test says so.
+ */
+function stored(held: PermissionKey[] = ['menu.see']) {
+  const waiting: ((said?: string) => void)[] = []
+  const server = {
+    now: { version: 3, name: 'Bar lead', permissions: [...held] as PermissionKey[] },
+    calls: 0,
+    /** The sign-in is too old: every command asks for the password, as the service does. */
+    old: false,
+    async answer(said?: string) {
+      await waitFor(() => expect(waiting.length).toBeGreaterThan(0))
+      await act(async () => waiting.shift()?.(said))
+    },
+    async answerAll() {
+      for (;;) {
+        await act(async () => new Promise((done) => setTimeout(done, 20)))
+        if (waiting.length === 0) return
+        await act(async () => waiting.shift()?.())
+      }
+    },
+  }
+  const held_ = <T,>(work: () => T, said?: string) =>
+    new Promise<T>((resolve) => {
+      server.calls++
+      waiting.push((said) => {
+        const refusal = server.old ? 'sign_in_again' : said
+        resolve(refusal === undefined ? work() : ({ ok: false, error: refusal } as T))
+      })
+    })
+  vi.mocked(saveRoleAction).mockImplementation((raw) =>
+    held_(() => {
+      const input = raw as Saved
+      if (input.version !== server.now.version) return { ok: false, error: 'role_changed' }
+      const change = changedKeys(server.now.permissions, input, input.exactly)
+      if (change === null) return { ok: false, error: 'invalid_command' }
+      server.now = {
+        version: server.now.version + 1,
+        name: input.name ?? server.now.name,
+        permissions: change.keys,
+      }
+      const listed = Object.fromEntries(
+        (['added', 'removed', 'alsoAdded', 'alsoRemoved'] as const).flatMap((part) =>
+          change[part].length === 0 ? [] : [[part, change[part].join(',')]],
+        ),
+      )
+      return { ok: true, details: { roleId: BAR, version: server.now.version, ...listed } }
+    }),
+  )
+  vi.mocked(resetRoleAction).mockImplementation(() =>
+    held_(() => {
+      server.now = { ...server.now, version: server.now.version + 1, permissions: [] }
+      return { ok: true, details: { roleId: BAR } }
+    }),
+  )
+  return server
+}
+
 describe('saving a role', () => {
   const saved = (version: number, over: Record<string, unknown> = {}) =>
     ({ ok: true, details: { roleId: BAR, version, ...over } }) as const
@@ -354,13 +425,8 @@ describe('saving a role', () => {
       .mocked(toast.success)
       .mock.calls.map(([, options]) => options as unknown as { action?: { onClick: () => void } })
 
-  it('drops no quick tick: each shows at once and all are stored', async () => {
-    let answer: (done: ReturnType<typeof saved>) => void = () => {}
-    vi.mocked(saveRoleAction)
-      .mockImplementationOnce(
-        () => new Promise((resolve) => (answer = resolve as typeof answer)) as never,
-      )
-      .mockResolvedValue(saved(5))
+  it('drops no quick tick: each shows at once and all are stored in turn', async () => {
+    const server = stored()
     const { user } = await open()
     await openGroup(user)
     for (const key of three) {
@@ -368,13 +434,10 @@ describe('saving a role', () => {
       expect(box(key).getAttribute('aria-checked')).toBe('true')
     }
     expect(saveRoleAction).toHaveBeenCalledTimes(1)
-    answer(saved(4))
-    await waitFor(() => expect(saveRoleAction).toHaveBeenCalledTimes(2))
-    const sent = vi
-      .mocked(saveRoleAction)
-      .mock.calls.map(([input]) => input as { add: string[]; version: number })
-    expect(sent.flatMap((input) => input.add).sort()).toEqual([...three].sort())
-    expect(sent[1]?.version).toBe(4)
+    await server.answerAll()
+    expect(saveRoleAction).toHaveBeenCalledTimes(3)
+    expect(server.now.permissions).toEqual(expect.arrayContaining(three))
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('puts back its own tick when the save fails', async () => {
@@ -387,24 +450,143 @@ describe('saving a role', () => {
     await waitFor(() => expect(box(key).getAttribute('aria-checked')).toBe('false'))
   })
 
-  it('undoes only its own change from an older toast, after a later tick of one’s own', async () => {
-    const [one, two] = three as [PermissionKey, PermissionKey]
-    vi.mocked(saveRoleAction)
-      .mockResolvedValueOnce(saved(4, { added: one }))
-      .mockResolvedValueOnce(saved(5, { added: two }))
-      .mockResolvedValue(saved(6))
-    const { user } = await open()
-    await openGroup(user)
-    await user.click(box(one))
-    await waitFor(() => expect(toasts()).toHaveLength(1))
-    await user.click(box(two))
-    await waitFor(() => expect(toasts()).toHaveLength(2))
-    toasts()[0]?.action?.onClick()
-    await waitFor(() =>
-      expect(saveRoleAction).toHaveBeenLastCalledWith(
-        expect.objectContaining({ version: 5, remove: [one], add: [], exactly: true }),
-      ),
+  const tick = (user: ReturnType<typeof userEvent.setup>, key: PermissionKey) =>
+    user.click(box(key))
+  const closed = (keys: readonly string[]) =>
+    expect([...withNeeds(keys as PermissionKey[])].sort()).toEqual([...keys].sort())
+  const bookings = PERMISSION_LIST['bookings.see'].group
+  const noted = () =>
+    vi
+      .mocked(toast.success)
+      .mock.calls.map(
+        ([, options]) => (options as { description?: string } | undefined)?.description ?? '',
+      )
+  async function openBookings(held: PermissionKey[] = [], over: Partial<TeamRoleView> = {}) {
+    const server = stored(held)
+    const drawn = await open(team({ roles: [role({ permissions: held, ...over })] }))
+    await openGroup(drawn.user, bookings)
+    return { server, ...drawn }
+  }
+
+  it.each([
+    ['ticked', [], 'bookings.edit', 'bookings.cancel'],
+    ['unticked', ['bookings.see', 'bookings.edit'], 'bookings.edit', 'bookings.see'],
+  ] as const)(
+    'never leaves a permission without what it needs by an older Undo (%s)',
+    async (_how, held, first, second) => {
+      const { server, user } = await openBookings([...held] as PermissionKey[])
+      await tick(user, first)
+      await server.answerAll()
+      await tick(user, second)
+      await server.answerAll()
+      toasts()[0]?.action?.onClick()
+      await server.answerAll()
+      closed(server.now.permissions)
+    },
+  )
+
+  it('stores a level and an untick that waited together, one by one', async () => {
+    const { server, user } = await openBookings()
+    await tick(user, 'bookings.see')
+    await user.click(screen.getByRole('radio', { name: 'Everything' }))
+    await tick(user, 'bookings.see')
+    await server.answerAll()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(server.now.permissions).toEqual([])
+    expect(server.calls).toBe(3)
+  })
+
+  it('says what a level left out also when a tick followed it', async () => {
+    const cantAdd = { 'bookings.cancel': NOWHERE }
+    const { server, user } = await openBookings([], { viewer: viewer({ cantAdd }) })
+    await tick(user, 'bookings.see')
+    await user.click(screen.getByRole('radio', { name: 'Everything' }))
+    await tick(user, 'bookings.see')
+    await server.answerAll()
+    expect(noted().join(' ')).toContain('left out')
+  })
+
+  it('keeps a saved tick ticked while the next one is saved', async () => {
+    const { server, user } = await openBookings()
+    await tick(user, 'bookings.see')
+    await server.answerAll()
+    await tick(user, 'bookings.edit')
+    expect(box('bookings.see').getAttribute('aria-checked')).toBe('true')
+    await server.answerAll()
+  })
+
+  it('stores a tick made right after a reset', async () => {
+    const server = stored(['menu.see'])
+    const data = team({
+      roles: [role({ kind: 'manager', name: 'Manager', edited: true, permissions: ['menu.see'] })],
+    })
+    const user = userEvent.setup()
+    renderWithIntl(<StaffPanel view={view()} team={data} />)
+    await user.click(
+      within(screen.getByTestId('staff-roles')).getByRole('button', { name: /^Manager/ }),
     )
+    await openGroup(user, bookings)
+    await user.click(screen.getByRole('button', { name: /Reset/ }))
+    await user.click(screen.getByRole('button', { name: /Reset/, hidden: false }))
+    await user.click(box('bookings.see'))
+    await server.answerAll()
+    expect(resetRoleAction).toHaveBeenCalledTimes(1)
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('stores what waits after the person went back to the list, and warns before a reload', async () => {
+    const { server, user } = await openBookings()
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    await tick(user, 'bookings.see')
+    await tick(user, 'bookings.edit')
+    expect(leave()).toBe(true)
+    await user.click(
+      within(screen.getByTestId('role-view')).getByRole('button', { name: 'Staff and roles' }),
+    )
+    await server.answerAll()
+    expect(server.now.permissions).toEqual(['bookings.see', 'bookings.edit'])
+    expect(screen.queryByTestId('role-view')).toBeNull()
+    expect(leave()).toBe(false)
+  })
+
+  describe('with the password asked again while ticks and a name wait', () => {
+    async function wait() {
+      const drawn = await openBookings()
+      const name = screen.getByLabelText('Name')
+      await tick(drawn.user, 'bookings.see')
+      await tick(drawn.user, 'bookings.edit')
+      await drawn.user.clear(name)
+      await drawn.user.type(name, 'Night bar{Enter}')
+      drawn.server.old = true
+      await drawn.server.answerAll()
+      return drawn
+    }
+
+    it('stores all of them after it, the name too, and says "Saved" for no other', async () => {
+      const { server, user } = await wait()
+      expect(toast.success).not.toHaveBeenCalled()
+      const dialog = await screen.findByRole('dialog')
+      await user.type(within(dialog).getByLabelText(/password/i), 'secret')
+      server.old = false
+      await user.click(within(dialog).getByRole('button', { name: /^(?!Cancel|Close)/ }))
+      await server.answerAll()
+      expect(server.now.name).toBe('Night bar')
+      expect(server.now.permissions).toEqual(['bookings.see', 'bookings.edit'])
+    })
+
+    it('takes all of them back when it is not given, and says so', async () => {
+      const { server, user } = await wait()
+      const dialog = await screen.findByRole('dialog')
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(box('bookings.see').getAttribute('aria-checked')).toBe('false'))
+      expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Bar lead')
+      expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe('Nothing was changed.')
+      expect(server.now.permissions).toEqual([])
+    })
   })
 
   it('offers no "Undo" that could only be refused', async () => {

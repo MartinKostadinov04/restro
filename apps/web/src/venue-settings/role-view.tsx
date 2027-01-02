@@ -1,9 +1,9 @@
 'use client'
 
 // One role, opened in place (#1279): every permission of the list in its groups, with a search, and
-// per group "None", "View only" and "Everything". Each tick or choice is one `role.save` with Undo,
-// sent with the version on the screen, so a change somebody else made meanwhile is never written
-// over. What the viewer may not change is locked and says why.
+// per group "None", "View only" and "Everything". Each tick, choice, name or reset is one step of
+// the role's row (`role-queue.ts`), shown at once and saved in turn. What the viewer may not change
+// is locked and says why.
 import {
   PERMISSION_GROUPS,
   PERMISSION_LIST,
@@ -13,8 +13,7 @@ import {
 } from '@restro/core'
 import { ChevronDownIcon, ChevronLeftIcon } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
-import { startTransition, useEffect, useId, useRef, useState } from 'react'
-import { toast } from 'sonner'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -28,7 +27,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { WRAPS_FORM } from '@/lib/wrapping'
-import { archiveRoleAction, resetRoleAction, saveRoleAction } from '@/server/settings/staff-actions'
+import { archiveRoleAction } from '@/server/settings/staff-actions'
 import type { StaffView } from '@/server/settings/staff-view'
 import type { TeamRoleView, TeamVenueView, TeamView } from '@/server/settings/team-view'
 import type { useSettingsRun } from '@/service/use-settings-run'
@@ -48,22 +47,9 @@ import {
   searchKeys,
 } from './role-ticks'
 import { CopyDialog, usedLine } from './roles-list'
+import type { RoleQueue, StepWords } from './use-role-queues'
 
 type Runner = ReturnType<typeof useSettingsRun>
-
-/** What outlives one opened role: the saves go one after another, each from the version before. */
-export interface Saves {
-  /** The version each role has after this person's own last save. */
-  readonly versions: Map<string, number>
-  chain: Promise<unknown>
-}
-
-/** What one save sends: the ticks gathered while the one before it ran, or a new name. */
-interface Batch {
-  readonly name?: string
-  readonly keys: Map<PermissionKey, boolean>
-  leftLine: string | null
-}
 
 const CHOICE_WORDS = { none: 'sf_none', view: 'sf_view_only', all: 'sf_everything' } as const
 const MODULE_WORDS = {
@@ -77,7 +63,7 @@ export function RoleView({
   team,
   role,
   runner,
-  saves,
+  queue,
   onBack,
   onRef,
 }: {
@@ -85,7 +71,7 @@ export function RoleView({
   team: TeamView
   role: TeamRoleView
   runner: Runner
-  saves: Saves
+  queue: RoleQueue
   onBack: () => void
   /** A default role gets its id with its first save. */
   onRef: (ref: string) => void
@@ -97,29 +83,20 @@ export function RoleView({
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<ReadonlySet<PermissionGroup>>(new Set())
   const [draft, setDraft] = useState<string | null>(null)
-  const [nameless, setNameless] = useState(false)
+  /** Why the typed name is not stored. */
+  const [nameError, setNameError] = useState<string | null>(null)
   const [copying, setCopying] = useState(false)
   const [resetting, setResetting] = useState(false)
   useEffect(() => heading.current?.focus(), [])
 
-  // Each press shows at once and none is dropped: what isn't saved yet lies over the role as read.
-  const [unsaved, setUnsaved] = useState<ReadonlyMap<PermissionKey, boolean>>(new Map())
-  const queue = useRef<Batch[]>([])
-  const sending = useRef<Batch | null>(null)
-  const sentName = useRef<string | null>(null)
-  const roleId = useRef(role.ref)
-  const read = useRef(role.version)
-  read.current = role.version
-
-  const name = roleName(t, role.name, role.kind)
+  const { state } = queue
+  const name = roleName(t, state.name, role.kind)
   const here = view.venueId
   const owner = role.kind === 'owner'
   const edits = view.may.includes('roles.edit')
   const editable = !owner && edits && role.viewer.cantEditAt === null
   const limits: Limits = {
-    held: new Set(
-      [...role.permissions, ...unsaved.keys()].filter((key) => unsaved.get(key) ?? true),
-    ),
+    held: new Set(state.permissions),
     cantAdd: role.viewer.cantAdd,
     holderHoldsMore: role.viewer.holderHoldsMore,
   }
@@ -145,7 +122,7 @@ export function RoleView({
   }
 
   /** The toast's second line: what came or went along, and what had to stay. */
-  function also(details: Record<string, unknown>, leftLine: string | null) {
+  function also(details: Record<string, unknown>) {
     const labels = (keys: readonly PermissionKey[]) =>
       keys.map((key) => PERMISSION_LIST[key].label[lang]).join(', ')
     const added = listedKeys(details, 'alsoAdded')
@@ -153,135 +130,43 @@ export function RoleView({
     return [
       added.length === 0 ? null : t('sf_also_added', { list: labels(added) }),
       removed.length === 0 ? null : t('sf_also_removed', { list: labels(removed) }),
-      leftLine,
     ]
       .filter(Boolean)
       .join(' ')
   }
 
-  /** What is sent and not answered yet, and what waits, shown over the role as read. */
-  function show() {
-    const batches = [sending.current, ...queue.current].filter((batch) => batch !== null)
-    setUnsaved(new Map(batches.flatMap((batch) => [...batch.keys])))
-  }
-
-  /** Runs a save after every earlier one, from the version this person's last one left. */
-  function after(
-    id: () => string,
-    from: () => number,
-    send: (on: { roleId: string; version: number }) => ReturnType<typeof saveRoleAction>,
-  ) {
-    const answer = saves.chain.then(async () => {
-      const done = await send({ roleId: id(), version: from() })
-      if (done.ok) saves.versions.set(String(done.details.roleId), Number(done.details.version))
-      return done
-    })
-    saves.chain = answer.catch(() => undefined)
-    return answer
-  }
-
-  function pump() {
-    const batch = sending.current === null ? queue.current.shift() : undefined
-    if (batch === undefined) return
-    sending.current = batch
-    let saved: Record<string, unknown> = {}
-    const settled = () => {
-      sending.current = null
-      sentName.current = null
-      // With the page the answer brings, so a tick never flickers back on the way.
-      startTransition(show)
-      pump()
-    }
-    run(
-      () => {
-        sending.current = batch
-        return after(
-          () => roleId.current,
-          () => Math.max(read.current, saves.versions.get(roleId.current) ?? 0),
-          (on) =>
-            saveRoleAction({
-              venueId: here,
-              ...on,
-              ...(batch.name === undefined ? {} : { name: batch.name }),
-              add: [...batch.keys].filter(([, ticked]) => ticked).map(([key]) => key),
-              remove: [...batch.keys].filter(([, ticked]) => !ticked).map(([key]) => key),
-            }),
-        )
-      },
-      {
-        done: t('st_saved'),
-        note: (answer) => (answer.ok ? also(answer.details, batch.leftLine) : ''),
-        words: (error) =>
-          error === 'role_name_taken' ? t('sf_e_taken', { name: batch.name ?? '' }) : undefined,
-        onOk: (answer) => {
-          if (!answer.ok) return
-          saved = answer.details
-          if (saved.roleId !== roleId.current) {
-            roleId.current = String(saved.roleId)
-            onRef(roleId.current)
-          }
-          if (batch.name !== undefined) setDraft(null)
-          settled()
-        },
-        onFail: (error) => {
-          // The password is asked again and this save runs after it, with what was pressed
-          // meanwhile. A role somebody else changed takes nothing that waited for the old one.
-          if (error === 'sign_in_again') {
-            for (const next of queue.current) {
-              for (const [key, ticked] of next.keys) batch.keys.set(key, ticked)
-            }
-          }
-          if (error === 'sign_in_again' || error === 'role_changed') queue.current = []
-          settled()
-        },
-        ...(batch.name !== undefined
-          ? {}
-          : {
-              undoable: (answer) => answer.ok && answer.details.undoable !== false,
-              // From this person's own last save: "somebody else changed it" is then always true.
-              undo: () =>
-                after(
-                  () => String(saved.roleId),
-                  () => saves.versions.get(String(saved.roleId)) ?? Number(saved.version),
-                  (on) =>
-                    saveRoleAction({
-                      venueId: here,
-                      ...on,
-                      add: listedKeys(saved, 'removed'),
-                      remove: listedKeys(saved, 'added'),
-                      exactly: true,
-                    }),
-                ),
-            }),
-      },
-    )
-  }
+  /** What the role says about one of its steps. */
+  const words = (leftLine: string | null): StepWords => ({
+    note: also,
+    leftLine,
+    stored: (roleId) => {
+      if (roleId !== role.ref) onRef(roleId)
+    },
+  })
 
   function save(
     add: readonly PermissionKey[],
     remove: readonly PermissionKey[],
     leftLine: string | null = null,
   ) {
-    let batch = queue.current.at(-1)
-    if (batch === undefined || batch.name !== undefined) {
-      batch = { keys: new Map(), leftLine }
-      queue.current.push(batch)
-    }
-    for (const key of add) batch.keys.set(key, true)
-    for (const key of remove) batch.keys.set(key, false)
-    batch.leftLine = leftLine
-    show()
-    pump()
+    queue.ticks(add, remove, words(leftLine))
   }
 
   function rename(next: string) {
-    if (next === '') return setNameless(true)
-    if (next === role.name) return setDraft(null)
-    // Enter and then leaving the field send one save.
-    if (next === sentName.current) return
-    sentName.current = next
-    queue.current.push({ name: next, keys: new Map(), leftLine: null })
-    pump()
+    if (next === '') return setNameError('invalid')
+    setNameError(null)
+    setDraft(null)
+    if (next === state.name) return
+    queue.rename(next, {
+      ...words(null),
+      words: (error) => (error === 'role_name_taken' ? t('sf_e_taken', { name: next }) : undefined),
+      // What was typed stays, marked with why it isn't stored.
+      dropped: (error) => {
+        if (error === 'cancelled') return
+        setDraft(next)
+        setNameError(error)
+      },
+    })
   }
 
   const used = usedLine(t, role)
@@ -331,30 +216,35 @@ export function RoleView({
           <form
             onSubmit={(event) => {
               event.preventDefault()
-              rename((draft ?? role.name).trim())
+              rename((draft ?? state.name).trim())
             }}
           >
             <Input
               aria-label={t('sf_name')}
-              value={draft ?? role.name}
+              value={draft ?? state.name}
               maxLength={40}
               onChange={(event) => {
                 setDraft(event.target.value)
-                setNameless(false)
+                setNameError(null)
               }}
-              onBlur={() => rename((draft ?? role.name).trim())}
+              // Only what was typed here: a name the row brought back is not sent again by passing.
+              onBlur={() => {
+                if (draft !== null && nameError === null) rename(draft.trim())
+              }}
               onKeyDown={(event) => {
                 if (event.key !== 'Escape') return
                 setDraft(null)
-                setNameless(false)
+                setNameError(null)
               }}
-              aria-invalid={nameless || undefined}
+              aria-invalid={nameError !== null || undefined}
             />
-            {nameless ? (
+            {nameError === null ? null : (
               <p className="text-sm text-destructive" role="alert">
-                {t('err.invalid')}
+                {runner.sentence(nameError, (error) =>
+                  error === 'role_name_taken' ? t('sf_e_taken', { name: draft ?? '' }) : undefined,
+                )}
               </p>
-            ) : null}
+            )}
           </form>
         ) : null}
         <div className="flex flex-wrap gap-2">
@@ -468,15 +358,12 @@ export function RoleView({
                   {t('sf_reset_keep')}
                 </Button>
                 <Button
-                  disabled={pending}
                   onClick={() => {
                     setResetting(false)
-                    // An older "Undo" would answer to ticks the reset has taken away.
-                    toast.dismiss()
-                    saves.versions.delete(role.ref)
-                    run(() => resetRoleAction({ venueId: here, roleId: role.ref }), {
-                      done: t('st_saved'),
-                    })
+                    queue.reset(
+                      shippedRole(role.kind as Parameters<typeof shippedRole>[0]).permissions,
+                      words(null),
+                    )
                   }}
                 >
                   {t('sf_reset_go')}
