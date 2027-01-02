@@ -546,7 +546,6 @@ export { payingPaused } from './paying-pause'
 export { type CardsStopped, hasPaymentAccount, type PayingProblem } from './paying-problem'
 export type { LogCard, PaymentBecause } from './payment-because'
 export {
-  CONNECT_PERMISSION,
   loadPayingConnection,
   type PayingConnection,
   type PayingOffer,
@@ -655,7 +654,6 @@ export {
   type PendingRefund,
   type PendingRefundEntry,
   pendingRefunds,
-  REFUND_LINE_PERMISSION,
   type RefundBlocked,
   type RefundPlace,
   refundAmountMinor,

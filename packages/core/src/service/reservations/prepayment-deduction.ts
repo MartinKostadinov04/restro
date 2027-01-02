@@ -33,6 +33,7 @@ import type {
   PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND,
   PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
 } from '../alert-rules'
+import { alertPermission } from '../alert-rules'
 import type { ServiceTx } from '../definition'
 import { accepted, type ServiceResult } from '../results'
 import { readVenueCapabilities } from '../table-capabilities'
@@ -168,7 +169,7 @@ export async function alertWhileDeducted(
     kind,
     audience: 'venue',
     subjectId: holder.id,
-    permission: 'money.follow_up',
+    permission: alertPermission(kind, 'venue'),
     // The table and the booking only: no amount, no guest's data.
     details: { paymentId: holder.id, tableId: holder.tableId, reservationId },
     ...stx.provenance,

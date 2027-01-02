@@ -129,14 +129,12 @@ export const PAYMENT_RECOVERY_ALERT_COMMANDS = {
   'payment_recovery.failing': defineCommand({
     schema: FailingSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: paymentRecoveryFailing,
   }),
   'payment_recovery.recovered': defineCommand({
     schema: RecoveredSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: paymentRecoveryRecovered,
   }),

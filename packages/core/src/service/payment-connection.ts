@@ -59,7 +59,11 @@ import {
   storedEarlierAccounts,
 } from '../payment-connection'
 import { AccessFactsSchema } from './access-facts'
-import { PAYMENT_ACCOUNT_LOST_KIND, PAYMENT_RECORD_UNREADABLE_KIND } from './alert-rules'
+import {
+  alertPermission,
+  PAYMENT_ACCOUNT_LOST_KIND,
+  PAYMENT_RECORD_UNREADABLE_KIND,
+} from './alert-rules'
 import { stopLivePayments } from './capture-stop-rule'
 import type { ServiceTx } from './definition'
 import { tableIsNotGone } from './guest-tables'
@@ -68,12 +72,6 @@ import { openVenuePayment } from './open-payments'
 import { endRefusedPause, lockPauseAlerts, payingStopped, TOLD_AT_LIFT } from './pause-alerts'
 import { accepted, refused, type ServiceResult } from './results'
 import { readVenueCapabilities } from './table-capabilities'
-
-/** The permission every account action needs (D125 2.2). */
-export const CONNECT_PERMISSION = 'settings.connect_payments' as const
-
-/** Who is told about a lost account: owners and managers (they hold this, D125 2.4). */
-const ALERT_PERMISSION = 'money.follow_up' as const
 
 const ProviderKindSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
 export const AccountRefSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$/)
@@ -322,7 +320,7 @@ async function raiseLostAlert(
     kind: PAYMENT_ACCOUNT_LOST_KIND,
     audience: 'venue',
     subjectId: stx.venueId,
-    permission: ALERT_PERMISSION,
+    permission: alertPermission(PAYMENT_ACCOUNT_LOST_KIND, 'venue'),
     details: { reason, providerKind },
     ...stx.provenance,
     updatedAt: sql`now()`,

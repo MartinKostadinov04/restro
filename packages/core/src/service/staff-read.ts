@@ -23,8 +23,7 @@ import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
 
 import { PERMISSION_LIST, type PermissionKey, shippedRole, type VenueKey } from '../access'
 import { readOrderingSettings } from '../ordering-settings'
-import { newPermissionsOfRole, standingIn } from './access'
-import { oldPermissionsOfRoles } from './access/convert'
+import { standingIn } from './access'
 import type { ActorFacts } from './access/facts'
 import type { ServiceActor } from './context'
 import { type ReadOnly, resolveGrants } from './grants'
@@ -55,14 +54,12 @@ export interface RoleView {
    * Manager are ticked and unticked in place; a venue's own role always was.
    */
   readonly readOnly: boolean
-  readonly permissions: readonly Permission[]
+  readonly permissions: readonly string[]
   /**
    * A default role the venue has edited: it follows its own ticks, and Reset puts the shipped ones
    * back. False on the owner's and on one the venue has never touched, which follow the code.
    */
   readonly edited: boolean
-  /** Permissions Restro added after the venue's edit: unticked, and marked as new (#366). */
-  readonly newPermissions: readonly Permission[]
 }
 
 /** One person working at the venue. */
@@ -184,27 +181,6 @@ type StoredRole = Pick<
   'id' | 'name' | 'kind' | 'venueId' | 'permissions' | 'editedAt' | 'catalogueSeen'
 >
 
-const roleHolds = ({ kind, permissions }: Pick<StoredRole, 'kind' | 'permissions'>) =>
-  oldPermissionsOfRoles([{ kind, keys: permissions }])
-
-/**
- * The permissions Restro added after the club last edited this role: on the list now and not held.
- * None on a role as Restro ships it, which got them with everything else. `since` says from which
- * version of the list a permission is there.
- */
-export function addedSince(
-  role: Pick<StoredRole, 'kind' | 'permissions' | 'editedAt' | 'catalogueSeen'>,
-  since = (key: PermissionKey): number => PERMISSION_LIST[key].since,
-): Permission[] {
-  if (role.editedAt === null) return []
-  const held = new Set(roleHolds(role))
-  return PERMISSIONS.filter(
-    (permission) =>
-      !held.has(permission) &&
-      newPermissionsOfRole([permission]).some((key) => since(key) > role.catalogueSeen),
-  )
-}
-
 /**
  * The venue's roles, staff and shared devices: for an actor who may see any of them, and only those
  * they may see.
@@ -260,15 +236,14 @@ export async function readStaffSettings(
       const ofKind = stored.filter((role) => role.kind === kind)
       const row = ofKind.find(({ venueId }) => venueId === venue.id) ?? ofKind[0]
       if (row === undefined) {
-        const permissions = roleHolds({ kind, permissions: [...shippedRole(kind).permissions] })
-        return { id: null, ...common, permissions, edited: false, newPermissions: [] }
+        const permissions = [...shippedRole(kind).permissions]
+        return { id: null, ...common, permissions, edited: false }
       }
       return {
         id: row.id,
         ...common,
-        permissions: roleHolds(row),
+        permissions: row.permissions,
         edited: defaultKind !== 'owner' && row.editedAt !== null,
-        newPermissions: defaultKind === 'owner' ? [] : addedSince(row),
       }
     })
     const own: RoleView[] = stored
@@ -286,9 +261,8 @@ export async function readStaffSettings(
         name: role.name,
         defaultKind: null,
         readOnly: false,
-        permissions: roleHolds(role),
+        permissions: role.permissions,
         edited: false,
-        newPermissions: [],
       }))
 
     const people = await tx
@@ -498,7 +472,6 @@ async function rolesForTablet(
 export type VenueAccess =
   | {
       readonly ok: true
-      readonly permissions: readonly Permission[]
       /** True on a shared device, where settings never open (D122 §7). */
       readonly device: boolean
     }
@@ -533,7 +506,6 @@ export async function readVenueAccess(
     if (!grants.ok) return { ok: false, code: grants.code } as const
     return {
       ok: true,
-      permissions: [...grants.permissions],
       device: grants.device === true,
     } as const
   })

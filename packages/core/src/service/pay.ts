@@ -674,7 +674,6 @@ export function shareStart() {
       seenPrepaidDeducts: SeenDeductsSchema,
     }),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     handle: (stx, command) => startPayment(stx, { ...command, tip: { kind: 'none' } }, true),
   })
@@ -707,7 +706,6 @@ export function payStart() {
       receiptEmail: ReceiptEmailSchema.optional(),
     }),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     handle: (stx, command) => startPayment(stx, command, false),
   })
@@ -1060,7 +1058,6 @@ export function payReturned() {
   return defineCommand({
     schema: byHandle('pay.returned'),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     async handle(stx, command) {
       const [payment] = await stx.tx
@@ -1084,7 +1081,6 @@ export function payCancel() {
   return defineCommand({
     schema: byHandle('pay.cancel'),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     async handle(stx, command) {
       const locked = await lockPayment(stx, {
@@ -1150,7 +1146,6 @@ export function paymentPrice() {
       advanceAllowed: z.boolean().default(false),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockPayment(stx, { id: command.paymentId })
@@ -1243,7 +1238,6 @@ export function paymentHoldCreated() {
       formValues: FormValuesSchema,
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockPayment(stx, { id: command.paymentId })
@@ -1328,7 +1322,6 @@ export function paymentCheck() {
       }),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockPayment(stx, { id: command.paymentId })
@@ -1420,7 +1413,6 @@ export function paymentSettle() {
       code: CodeSchema.optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockPayment(stx, { id: command.paymentId }, PAYMENT_RELEASE_REFUSED_KIND)
@@ -1463,7 +1455,6 @@ export function paymentHoldUnknown() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('payment.hold_unknown'), paymentId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockPayment(stx, { id: command.paymentId })
@@ -1656,7 +1647,6 @@ export function paymentStep() {
         { message: 'an account goes only on a hold, before the call' },
       ),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       // Locked: two runs that both try to start a close or an entry are taken one at a time.

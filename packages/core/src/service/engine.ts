@@ -39,7 +39,13 @@ import {
 import { withTenantWrite } from '@restro/db/write'
 import { and, eq, isNull, ne, sql } from 'drizzle-orm'
 
-import type { PermissionKey, Where } from '../access'
+import {
+  ACTION_SIGN_IN,
+  PERMISSION_LIST,
+  type PermissionKey,
+  signInReaches,
+  type Where,
+} from '../access'
 import { type QueueExecutor, queueExecutorOf } from '../apply/queue-executor'
 import { lockLiveVenue } from '../apply/venue-lock'
 import { recordEvents as recordGuestEvents } from '../events'
@@ -57,13 +63,12 @@ import {
   ServiceContextSchema,
   viaOf,
 } from './context'
-import type { CommandRegistry, ServiceTx } from './definition'
+import type { CommandDefinition, CommandRegistry, ServiceTx } from './definition'
 import { resolveGrants } from './grants'
 import { appendLogEntry } from './log'
 import { tripOrderRate } from './order-rate'
 import { lockWholeOrganization } from './owners'
 import { watchPayingState } from './paying-phones'
-import { isSettingsPermission } from './permissions'
 import { rerollClosedNights } from './reservation-counts'
 import { fallOf, pinFallActionAt, readPinActions } from './reservations/pin-fall'
 import { accepted, refused, type ServiceResult } from './results'
@@ -167,6 +172,21 @@ interface Envelope {
 }
 
 /**
+ * True for a command whose permission a PIN never reaches (D122 §7: a guessed PIN never reaches
+ * settings): it needs the person's own sign-in.
+ */
+function needsOwnSignIn(definition: CommandDefinition, command: unknown): boolean {
+  const byPin = (key: PermissionKey) => signInReaches('pin', PERMISSION_LIST[key].signIn)
+  const every = definition.asksOf?.(command as never)
+  if (every !== undefined) return !every.every(byPin)
+  const { asks } = definition
+  if (asks === undefined) return false
+  if (typeof asks === 'string') return !byPin(asks)
+  if ('any' in asks) return !asks.any.some(byPin)
+  return !signInReaches('pin', ACTION_SIGN_IN[asks.action].signIn)
+}
+
+/**
  * Runs one command against a registry. `applyService` passes the real one with each command's
  * module (`COMMAND_MODULES`); tests pass their own definitions to drive the machinery. A context that doesn't parse is the caller's bug and
  * throws; a command that doesn't parse is the phone's and is refused `invalid_command`.
@@ -201,8 +221,7 @@ export async function executeCommand(
   if (!definition.origins.includes(context.origin)) {
     return refused(actionId, 'origin_not_allowed')
   }
-  const needed = definition.permissionOf?.(parsed.data) ?? definition.permission
-  if (needed !== null && isSettingsPermission(needed) && context.actor.kind === 'staff') {
+  if (context.actor.kind === 'staff' && needsOwnSignIn(definition, parsed.data)) {
     return refused(actionId, 'own_sign_in_required')
   }
 
@@ -210,10 +229,6 @@ export async function executeCommand(
   const via = viaOf(context)
   const now = context.now ?? new Date()
   const signInTooOld = definition.freshSignIn === true && !isFreshSignIn(context.signedInAt, now)
-  // A command that names its permission of the new list asks that first, further down: entering a
-  // password again opens nothing for somebody whose roles don't have it.
-  const namesItsOwn = definition.asks !== undefined || definition.asksOf !== undefined
-  if (signInTooOld && !namesItsOwn) return refused(actionId, 'sign_in_again')
 
   try {
     return await withTenantWrite(pool, context.tenantId, async (tx) => {
@@ -294,8 +309,7 @@ export async function executeCommand(
           : definition.quickOnSharedDevice === true
       const grants = await resolveGrants(tx, context.tenantId, venue.id, context.actor, { quick })
       if (!grants.ok) throw new Refusal(refused(actionId, grants.code))
-      // A command that names its permission of the new list (D212) is asked that, here, under the
-      // same locks; the others are asked what they were.
+      // The permission of the command (D212), asked here, under the same locks.
       const every = definition.asksOf?.(parsed.data)
       const asks = definition.asks
       const action = typeof asks === 'object' && 'action' in asks ? asks.action : undefined
@@ -312,11 +326,8 @@ export async function executeCommand(
       /** Their roles have it, and only the sign-in is too old: the one thing they can put right. */
       let signInAgain = false
       if (keys === undefined && action === undefined) {
-        permitted =
-          (needed === null ||
-            grants.permissions.has(needed) ||
-            (definition.alsoPermittedBy ?? []).some((wider) => grants.permissions.has(wider))) &&
-          (definition.alsoNeeds ?? []).every((other) => grants.permissions.has(other))
+        // A command that names none is a guest's or the worker's: no person runs it.
+        permitted = ['guest', 'system', 'integration'].includes(context.actor.kind)
       } else {
         const { access, whyNot } = await standingIn(tx, {
           tenantId: context.tenantId,
@@ -410,7 +421,6 @@ export async function executeCommand(
         via,
         actor: context.actor,
         signedInAt: context.signedInAt,
-        permissions: grants.permissions,
         may,
         inRole,
         proof: (key) =>

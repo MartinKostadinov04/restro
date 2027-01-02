@@ -81,7 +81,6 @@ export const connectionsPausedTogether = () =>
   defineCommand({
     schema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: raisePausedTogether,
   })

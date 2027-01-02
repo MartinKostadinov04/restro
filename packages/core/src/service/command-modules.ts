@@ -201,8 +201,6 @@ export const COMMAND_MODULES = {
   'payment_account.platform': null,
   'payment_account.watched': null,
   'payment_account.refund_route_on': null,
-  'role.copy': null,
-  'role.update': null,
   'role.reset': null,
   'role.archive': null,
   'role.save': null,

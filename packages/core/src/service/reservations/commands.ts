@@ -210,7 +210,6 @@ export const RESERVATION_COMMANDS = {
       scenery: PlanScenerySchema.optional(),
     }),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.plan',
     idempotency: 'by_nature',
     handle: savePlan,
@@ -218,7 +217,6 @@ export const RESERVATION_COMMANDS = {
   'plan.remove': defineCommand({
     schema: z.strictObject({ type: z.literal('plan.remove'), planId }),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.plan',
     idempotency: 'by_nature',
     handle: removePlan,
@@ -240,7 +238,6 @@ export const RESERVATION_COMMANDS = {
       })
       .superRefine(spotPlaceIssues),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.plan',
     idempotency: 'by_nature',
     handle: saveSpot,
@@ -248,7 +245,6 @@ export const RESERVATION_COMMANDS = {
   'spot.remove': defineCommand({
     schema: z.strictObject({ type: z.literal('spot.remove'), spotId }),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.plan',
     idempotency: 'by_nature',
     handle: removeSpot,
@@ -263,7 +259,6 @@ export const RESERVATION_COMMANDS = {
       seats: z.number().int().min(1).max(100).nullable(),
     }),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.plan',
     freshSignIn: true,
     idempotency: 'by_nature',
@@ -278,7 +273,6 @@ export const RESERVATION_COMMANDS = {
       date: ClosedDateSchema,
     }),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.closed',
     freshSignIn: true,
     venueLock: 'update',
@@ -291,7 +285,6 @@ export const RESERVATION_COMMANDS = {
       date: ClosedDateSchema,
     }),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.closed',
     freshSignIn: true,
     venueLock: 'update',
@@ -315,7 +308,6 @@ export const RESERVATION_COMMANDS = {
         .optional(),
     }),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.plan',
     idempotency: 'by_nature',
     handle: saveSpotKind,
@@ -323,7 +315,6 @@ export const RESERVATION_COMMANDS = {
   'spot_kind.remove': defineCommand({
     schema: z.strictObject({ type: z.literal('spot_kind.remove'), key: code }),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.plan',
     idempotency: 'by_nature',
     handle: removeSpotKind,
@@ -343,7 +334,6 @@ export const RESERVATION_COMMANDS = {
       pinActions: PinActionsSchema.optional(),
     }),
     origins: ['staff'],
-    permission: 'settings.reservations',
     // Where the PIN falls has its own permission; every other value of the row is the rules'.
     asksOf: ({ pinActions, ...rules }) => {
       const keys: PermissionKey[] = pinActions === undefined ? [] : ['booking_settings.pin']
@@ -366,7 +356,6 @@ export const RESERVATION_COMMANDS = {
       bookingPage: z.boolean(),
     }),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.online',
     freshSignIn: true,
     venueLock: 'update',
@@ -384,7 +373,6 @@ export const RESERVATION_COMMANDS = {
       })
       .refine((value) => value.guestMay !== undefined || value.autoConfirm !== undefined),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.online',
     freshSignIn: true,
     venueLock: 'update',
@@ -399,7 +387,6 @@ export const RESERVATION_COMMANDS = {
       origin: WebsiteOriginSchema,
     }),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.online',
     freshSignIn: true,
     venueLock: 'update',
@@ -412,7 +399,6 @@ export const RESERVATION_COMMANDS = {
       origin: WebsiteOriginSchema,
     }),
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.online',
     freshSignIn: true,
     venueLock: 'update',
@@ -435,7 +421,6 @@ export const RESERVATION_COMMANDS = {
     // The venue's list is everyone's who works the door (D140, #333): read, added to and edited
     // with "working tonight's reservations". It touches a guest's details, so it is not quick on a
     // shared device: the PIN names who changed the list (D141). Erasing stays `settings.guests`.
-    permission: 'reservations.tonight',
     asks: 'guests.edit',
     idempotency: 'by_nature',
     handle: saveGuest,
@@ -449,7 +434,6 @@ export const RESERVATION_COMMANDS = {
       note,
     }),
     origins: ['staff'],
-    permission: 'settings.guests',
     asks: 'guests.notes_edit',
     idempotency: 'by_nature',
     handle: setGuestPrivateNote,
@@ -460,7 +444,6 @@ export const RESERVATION_COMMANDS = {
   'guest.erase': defineCommand({
     schema: z.strictObject({ type: z.literal('guest.erase'), guestId }),
     origins: ['staff'],
-    permission: 'settings.guests',
     asks: 'guests.erase',
     freshSignIn: true,
     idempotency: 'by_nature',
@@ -489,7 +472,6 @@ export const RESERVATION_COMMANDS = {
     }),
     origins: ['staff'],
     // Taking a booking is the hostess's work (D141, #328): the same key as her floor.
-    permission: 'reservations.tonight',
     // The form's "Save to the regulars" tick writes the venue's guest list as well.
     asksOf: ({ saveAsRegular }) =>
       saveAsRegular === true ? ['bookings.take', 'guests.edit'] : ['bookings.take'],
@@ -517,9 +499,7 @@ export const RESERVATION_COMMANDS = {
     origins: ['staff'],
     // Whoever works tonight edits a booking, whoever took it (D135 13.18), and the booking book's
     // wider key does too; four digits on a shared device (D141, `pin-fall.ts`).
-    permission: 'reservations.tonight',
     asks: 'bookings.edit',
-    alsoPermittedBy: ['reservations.manage'],
     idempotency: 'by_nature',
     handle: editReservation,
   }),
@@ -534,9 +514,7 @@ export const RESERVATION_COMMANDS = {
     origins: ['staff'],
     // The hostess on duty cancels a colleague's booking (D135 13.18), and so does whoever holds the
     // booking book's key; four digits on a shared device.
-    permission: 'reservations.tonight',
     asks: 'bookings.cancel',
-    alsoPermittedBy: ['reservations.manage'],
     idempotency: 'by_nature',
     handle: cancelReservation,
   }),
@@ -553,7 +531,6 @@ export const RESERVATION_COMMANDS = {
     origins: ['staff'],
     // Answering a request is whoever works tonight's reservations (#578); four digits on a shared
     // device (D141). The booking book's key alone does not widen it (S20 pins the widened list).
-    permission: 'reservations.tonight',
     asks: 'bookings.online',
     idempotency: 'by_nature',
     handle: confirmReservation,
@@ -566,7 +543,6 @@ export const RESERVATION_COMMANDS = {
     origins: ['staff'],
     // Answering a request is whoever works tonight's reservations (#578); four digits on a shared
     // device (D141). The booking book's key alone does not widen it (S20 pins the widened list).
-    permission: 'reservations.tonight',
     asks: 'bookings.online',
     idempotency: 'by_nature',
     handle: declineReservation,
@@ -612,7 +588,6 @@ export const RESERVATION_COMMANDS = {
       receiptByEmail: z.boolean().optional(),
     }),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     handle: requestReservation,
   }),
@@ -628,7 +603,6 @@ export const RESERVATION_COMMANDS = {
       tokenHash: z.string().regex(/^[0-9a-f]{64}$/),
     }),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     handle: cancelReservationByGuest,
   }),
@@ -646,7 +620,6 @@ export const RESERVATION_COMMANDS = {
     // The engine lets in whoever works tonight's reservations; the handler then asks for
     // `reservations.manage` unless the line is the actor's own (D135: deleting another's stays the
     // manager's). The check needs the row, so it is made inside the transaction.
-    permission: 'reservations.tonight',
     // Their own line or, asked inside with the row in hand, anybody's.
     asks: { any: ['bookings.take', 'bookings.delete_any'] },
     idempotency: 'by_nature',
@@ -658,9 +631,7 @@ export const RESERVATION_COMMANDS = {
       reservationId,
     }),
     origins: ['staff'],
-    permission: 'reservations.manage',
     asks: 'bookings.delete_any',
-    alsoNeeds: ['reservations.tonight'],
     idempotency: 'by_nature',
     handle: restoreReservation,
   }),
@@ -675,7 +646,6 @@ export const RESERVATION_COMMANDS = {
     }),
     origins: ['staff'],
     // A copy is a booking taken again on another night: the hostess's key, like taking one (#328).
-    permission: 'reservations.tonight',
     asks: 'bookings.take',
     idempotency: 'by_nature',
     handle: copyReservation,
@@ -691,7 +661,6 @@ export const RESERVATION_COMMANDS = {
       reservationId,
     }),
     origins: ['staff'],
-    permission: 'reservations.pay_rule',
     asks: 'booking_money.rule',
     idempotency: 'by_nature',
     handle: setReservationPayRule,
@@ -701,7 +670,6 @@ export const RESERVATION_COMMANDS = {
   'reservation_online_prepayment.set': defineCommand({
     schema: OnlinePrepaymentSchema,
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.prepay',
     freshSignIn: true,
     venueLock: 'update',
@@ -712,7 +680,6 @@ export const RESERVATION_COMMANDS = {
   'reservation_prepayment_off_bill.set': defineCommand({
     schema: PrepaymentOffBillSchema,
     origins: ['staff'],
-    permission: 'settings.reservations',
     asks: 'booking_settings.prepay',
     freshSignIn: true,
     venueLock: 'update',
@@ -724,7 +691,6 @@ export const RESERVATION_COMMANDS = {
   'reservation.prepayment_amount': defineCommand({
     schema: PrepaymentAmountSchema,
     origins: ['staff'],
-    permission: 'reservations.pay_rule',
     asks: 'booking_money.rule',
     idempotency: 'by_nature',
     handle: setPrepaymentAmount,
@@ -735,7 +701,6 @@ export const RESERVATION_COMMANDS = {
   'reservation.record_money': defineCommand({
     schema: RecordMoneySchema,
     origins: ['staff'],
-    permission: 'reservations.pay_rule',
     asks: 'booking_money.record',
     idempotency: 'by_nature',
     handle: recordMoney,
@@ -746,7 +711,6 @@ export const RESERVATION_COMMANDS = {
   'reservation.deducted_at_pos': defineCommand({
     schema: DeductedAtPosSchema,
     origins: ['staff'],
-    permission: 'reservations.tonight',
     asks: 'booking_money.till',
     idempotency: 'by_nature',
     handle: deductedAtPos,
@@ -755,35 +719,30 @@ export const RESERVATION_COMMANDS = {
   'prepayment.hold_created': defineCommand({
     schema: PrepaymentHoldCreatedSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: prepaymentHoldCreated,
   }),
   'prepayment.check': defineCommand({
     schema: PrepaymentCheckSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: prepaymentCheck,
   }),
   'prepayment.cancel': defineCommand({
     schema: PrepaymentCancelSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: prepaymentCancel,
   }),
   'prepayment.hold_unknown': defineCommand({
     schema: PrepaymentHoldUnknownSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: prepaymentHoldUnknown,
   }),
   'prepayment.settle': defineCommand({
     schema: PrepaymentSettleSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: prepaymentSettle,
   }),
@@ -791,14 +750,12 @@ export const RESERVATION_COMMANDS = {
   'prepayment.account_gone': defineCommand({
     schema: PrepaymentAccountGoneSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: prepaymentAccountGone,
   }),
   'prepayment.captured': defineCommand({
     schema: PrepaymentCapturedSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: prepaymentCaptured,
   }),
@@ -807,7 +764,6 @@ export const RESERVATION_COMMANDS = {
   'prepayment.stuck': defineCommand({
     schema: PrepaymentStuckSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: prepaymentStuck,
   }),
@@ -818,7 +774,6 @@ export const RESERVATION_COMMANDS = {
   'reservation.prepayment_close_unresolved': defineCommand({
     schema: PrepaymentCloseUnresolvedSchema,
     origins: ['staff'],
-    permission: 'settings.connect_payments',
     asks: 'booking_money.close',
     freshSignIn: true,
     idempotency: 'by_nature',
@@ -831,7 +786,6 @@ export const RESERVATION_COMMANDS = {
   'reservation.send_payment_link': defineCommand({
     schema: SendPaymentLinkSchema,
     origins: ['staff'],
-    permission: 'reservations.manage',
     asks: 'booking_money.link',
     idempotency: 'by_nature',
     handle: sendPaymentLink,
@@ -839,7 +793,6 @@ export const RESERVATION_COMMANDS = {
   'reservation.paid_in_cash': defineCommand({
     schema: PaidInCashSchema,
     origins: ['staff'],
-    permission: 'reservations.manage',
     asks: 'booking_money.cash',
     idempotency: 'by_nature',
     handle: paidInCash,
@@ -849,7 +802,6 @@ export const RESERVATION_COMMANDS = {
   'reservation.guest_pay': defineCommand({
     schema: GuestPaySchema,
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     handle: payReservationByGuest,
   }),
@@ -857,7 +809,6 @@ export const RESERVATION_COMMANDS = {
   'prepayment.warn': defineCommand({
     schema: PrepaymentWarnSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: warnPrepayment,
   }),
@@ -870,7 +821,6 @@ export const RESERVATION_COMMANDS = {
       reason: code.nullable().optional(),
     }),
     origins: ['staff'],
-    permission: 'reservations.tonight',
     // The one status a screen sends is the no-show; the other moves are the door's or a cancel.
     asksOf: ({ status }) => [
       status === 'no_show'
@@ -897,7 +847,6 @@ export const RESERVATION_COMMANDS = {
       sameGuests: sameGuests.optional(),
     }),
     origins: ['staff'],
-    permission: 'reservations.tonight',
     asks: 'bookings.arrive',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -917,7 +866,6 @@ export const RESERVATION_COMMANDS = {
       ...party,
     }),
     origins: ['staff'],
-    permission: 'reservations.tonight',
     asks: 'bookings.arrive',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -932,7 +880,6 @@ export const RESERVATION_COMMANDS = {
       partySize,
     }),
     origins: ['staff'],
-    permission: 'reservations.tonight',
     asks: 'bookings.arrive',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -946,7 +893,6 @@ export const RESERVATION_COMMANDS = {
     origins: ['staff'],
     // The hostess's own No-show is hers to put back; one the night's end marked asks the handler
     // for the booking book's key (`reservations.manage`), read from the Log (#332).
-    permission: 'reservations.tonight',
     // Their own no-show; one the night's end closed is asked inside, from the Log.
     asks: { any: ['bookings.no_show', 'bookings.put_back'] },
     idempotency: 'by_nature',
@@ -959,9 +905,7 @@ export const RESERVATION_COMMANDS = {
       reservationId,
     }),
     origins: ['staff'],
-    permission: 'reservations.manage',
     asks: 'bookings.put_back',
-    alsoNeeds: ['reservations.tonight'],
     idempotency: 'by_nature',
     handle: undoPutBack,
   }),
@@ -974,7 +918,6 @@ export const RESERVATION_COMMANDS = {
       reservationId,
     }),
     origins: ['staff'],
-    permission: 'reservations.tonight',
     asks: 'bookings.arrive',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -990,7 +933,6 @@ export const RESERVATION_COMMANDS = {
       sameGuests: sameGuests.optional(),
     }),
     origins: ['staff'],
-    permission: 'reservations.tonight',
     asks: 'bookings.tables',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -1005,7 +947,6 @@ export const RESERVATION_COMMANDS = {
       spotIds: spotIds.optional(),
     }),
     origins: ['staff'],
-    permission: 'reservations.tonight',
     asks: 'bookings.tables',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -1024,7 +965,6 @@ export const RESERVATION_COMMANDS = {
       sameGuests: sameGuests.optional(),
     }),
     origins: ['staff'],
-    permission: 'reservations.tonight',
     asks: 'bookings.tables',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -1044,7 +984,6 @@ export const RESERVATION_COMMANDS = {
       ...party,
     }),
     origins: ['staff'],
-    permission: 'reservations.tonight',
     asks: 'bookings.waiting',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -1058,7 +997,6 @@ export const RESERVATION_COMMANDS = {
       beforeId: reservationId.nullable().optional(),
     }),
     origins: ['staff'],
-    permission: 'reservations.tonight',
     asks: 'bookings.waiting',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -1077,7 +1015,6 @@ export const RESERVATION_COMMANDS = {
       note: note.optional(),
     }),
     origins: ['staff'],
-    permission: 'reservations.block',
     asks: 'bookings.block',
     idempotency: 'by_nature',
     handle: saveBlock,
@@ -1089,7 +1026,6 @@ export const RESERVATION_COMMANDS = {
       reason: code.nullable().optional(),
     }),
     origins: ['staff'],
-    permission: 'reservations.block',
     asks: 'bookings.block',
     idempotency: 'by_nature',
     handle: removeBlock,
@@ -1102,7 +1038,6 @@ export const RESERVATION_COMMANDS = {
   'night.end': defineCommand({
     schema: z.strictObject({ type: z.literal('night.end') }),
     origins: ['staff'],
-    permission: 'reservations.end_night',
     asks: 'bookings.end_night',
     idempotency: 'by_nature',
     handle: endTheNightNow,
@@ -1116,7 +1051,6 @@ export const RESERVATION_COMMANDS = {
       serviceDate,
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: sweepPassedNight,
   }),
@@ -1126,7 +1060,6 @@ export const RESERVATION_COMMANDS = {
   'reservation_makers.clear': defineCommand({
     schema: z.strictObject({ type: z.literal('reservation_makers.clear') }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: clearArchivedMakers,
   }),

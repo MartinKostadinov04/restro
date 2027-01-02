@@ -80,6 +80,7 @@ import { DecimalQuantitySchema } from '../quantity'
 import { SERVICE_TIMINGS, type ServiceTimings } from '../timings'
 import { closeAlertRows, openAlertsOf } from './alert-rows'
 import {
+  alertPermission,
   cardFormOverdue,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_CHECK_FAILED_KIND,
@@ -143,7 +144,6 @@ import { settlePayFirstSentOrder } from './pay-first-sent-order'
 import { payingPaused } from './paying-pause'
 import { isTablePaymentKind, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import { lastCallOf, logTeamTold } from './payment-trace'
-import type { Permission } from './permissions'
 import { refundedInFull, refundResultColumns } from './refund-result'
 import { toldStuck } from './refund-steps'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
@@ -474,7 +474,6 @@ export async function raise(
   stx: ServiceTx,
   locked: Locked,
   kind: string,
-  permission: Permission,
   more: Readonly<Record<string, string | number | boolean>> = {},
   again = false,
 ): Promise<void> {
@@ -491,7 +490,7 @@ export async function raise(
     kind,
     audience: 'venue',
     subjectId: payment.id,
-    permission,
+    permission: alertPermission(kind, 'venue'),
     // What staff need at the till: the table and the amounts. Never a POS id or a guest's data.
     // Until when the hold may be captured: a question is reminded again as it runs out (#112).
     details: {
@@ -534,7 +533,6 @@ export async function raiseInstead(
   stx: ServiceTx,
   locked: Locked,
   kind: string,
-  permission: Permission,
   more: Readonly<Record<string, string | number | boolean>> = {},
 ): Promise<void> {
   const earlier = locked.alerts.get(kind)
@@ -542,7 +540,7 @@ export async function raiseInstead(
     await closePaymentAlert(stx, earlier.id, ruleOf(kind, 'venue').resolvedNotice === true)
   }
   const others = new Map([...locked.alerts].filter(([other]) => other !== kind))
-  await raise(stx, { ...locked, alerts: others }, kind, permission, more)
+  await raise(stx, { ...locked, alerts: others }, kind, more)
 }
 
 /** The reference of a payment's sent order (a pay-first sent order), or null. */
@@ -585,7 +583,6 @@ export function paymentClaimTable() {
       freeTables: z.array(tableId).max(100),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -812,7 +809,6 @@ export function paymentTableFreed() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('payment.table_freed'), paymentId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -881,7 +877,6 @@ export function paymentWholeBill() {
       bills: WholeBillReadingsSchema.nullable(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -1037,7 +1032,6 @@ export function paymentTurn() {
       tableId: tableId.optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -1133,7 +1127,6 @@ export function paymentIsolated() {
       code: CodeSchema.nullable(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -1152,14 +1145,14 @@ export function paymentIsolated() {
         const why = command.code ?? 'isolate_refused'
         await move(stx, locked, 'isolated', { reason: 'check_failed' }, { why })
         if (command.code === 'payment_table_busy') {
-          await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
+          await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND)
         }
         return at(payment, 'isolated', true, { reason: 'check_failed', why })
       }
       await move(stx, locked, 'cancelling', { reason: isolateRefusalReason(command.code) })
       // A waiter's bill took the payment table under a move: a manager is told what stopped.
       if (command.code === 'payment_table_busy') {
-        await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
+        await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND)
       }
       return at(payment, 'cancelling', true)
     },
@@ -1280,7 +1273,6 @@ export function paymentHoldUnread() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('payment.hold_unread'), paymentId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId)
@@ -1341,7 +1333,6 @@ export function paymentChecked() {
       heldMinor: MinorSchema.nullable(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -1399,7 +1390,7 @@ export function paymentChecked() {
             })
       const failed = async (why: string) => {
         await move(stx, locked, 'isolated', { reason: 'check_failed' }, { why })
-        await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
+        await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND)
         return at(payment, 'isolated', true, { reason: 'check_failed', why })
       }
       if (!check.ok) return failed(check.why)
@@ -1507,7 +1498,6 @@ async function unproven(
     stx,
     locked,
     PAYMENT_UNCONFIRMED_KIND,
-    'money.follow_up',
     {
       ...(locked.payment.capturedMinor === null ? {} : { question: PAID_NOT_CLOSED }),
       // Where the bill to close is: the guests' own table, or a payment table (D221, #1510).
@@ -1551,7 +1541,6 @@ export function paymentClosed() {
       advanceMinor: MinorSchema.nullable().default(null),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -1583,7 +1572,7 @@ export function paymentClosed() {
         // The closed bill must carry the discount for exactly the advance (D181). It closed and is
         // captured as held either way; a bill that does not prove it is the owners' to check.
         if (payment.advanceMinor > 0 && command.advanceMinor !== payment.advanceMinor) {
-          await raise(stx, locked, PREPAYMENT_DEDUCTION_UNPROVEN_KIND, 'money.follow_up', {
+          await raise(stx, locked, PREPAYMENT_DEDUCTION_UNPROVEN_KIND, {
             ...(payment.advanceReservationId === null
               ? {}
               : { reservationId: payment.advanceReservationId }),
@@ -1641,7 +1630,6 @@ export function paymentCaptured() {
       electronicReceipt: z.boolean().default(false),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -1713,12 +1701,12 @@ export function paymentCaptured() {
           await move(stx, locked, 'isolated', { reason }, { why })
           const said: Record<string, string> =
             reason === ACCESS_REFUSED_REASON ? { reason, providerKind: payment.providerKind } : {}
-          await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer', said)
+          await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, said)
           return at(payment, 'isolated', true, { reason, why })
         }
         await move(stx, locked, 'capture_failed', { reason: providerCode(why) })
         // The order's bill is still open on the POS, and the alert's own words say it is closed.
-        await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, 'money.follow_up', {
+        await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, {
           billClosed: false,
         })
         return at(payment, 'capture_failed', true)
@@ -1745,7 +1733,7 @@ export function paymentCaptured() {
       await move(stx, locked, 'capture_failed', {
         reason: providerCode(command.code ?? 'capture_refused'),
       })
-      await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, 'money.follow_up')
+      await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND)
       return at(payment, 'capture_failed', true)
     },
   })
@@ -1768,7 +1756,6 @@ export function paymentUndone() {
       outcome: z.enum(['returned', 'stranded', 'not_back']),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -1795,7 +1782,7 @@ export function paymentUndone() {
           { reason: 'lines_not_back' },
           { outcome: command.outcome },
         )
-        await raise(stx, locked, PAYMENT_LINES_NOT_BACK_KIND, 'money.follow_up')
+        await raise(stx, locked, PAYMENT_LINES_NOT_BACK_KIND)
         return at(payment, 'unconfirmed', true, { reason: 'lines_not_back' })
       }
       // Asks the manager again, so it is an answer after "No receipt" alone: elsewhere lines not seen
@@ -1806,7 +1793,7 @@ export function paymentUndone() {
         return at(payment, 'cancelling', true)
       }
       await move(stx, locked, 'cancelling', { reason: 'stranded' })
-      await raise(stx, locked, PAYMENT_STRANDED_KIND, 'alerts.answer')
+      await raise(stx, locked, PAYMENT_STRANDED_KIND)
       return at(payment, 'cancelling', true)
     },
   })
@@ -1839,7 +1826,6 @@ export function paymentAnswer() {
       answer: z.enum(PAYMENT_ANSWERS),
     }),
     origins: ['staff'],
-    permission: 'money.follow_up',
     asks: 'payments.answer',
     idempotency: 'by_nature',
     async handle(stx, command) {
@@ -1928,7 +1914,7 @@ export function paymentAnswer() {
         // The manager checked the till again with the items missing: released, the lines stranded.
         state = 'cancelling'
         await move(stx, locked, state, { reason: 'stranded' })
-        await raise(stx, locked, PAYMENT_STRANDED_KIND, 'alerts.answer')
+        await raise(stx, locked, PAYMENT_STRANDED_KIND)
       } else {
         await stx.tx
           .update(payments)
@@ -2120,7 +2106,6 @@ export function paymentReleaseRefused() {
       code: CodeSchema,
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -2141,7 +2126,7 @@ export function paymentReleaseRefused() {
       if (told !== undefined && !replaces) return at(payment, payment.state, closes)
       // The refusal's code picks the words: `already_captured` means the card was charged.
       const more = { code: command.code }
-      await raiseInstead(stx, locked, PAYMENT_RELEASE_REFUSED_KIND, 'money.follow_up', more)
+      await raiseInstead(stx, locked, PAYMENT_RELEASE_REFUSED_KIND, more)
       // One in place of another is in the Log with its code already (`alert.raised`).
       if (!replaces) await logPayment(stx, payment, payment.state, 'release_refused', more)
       return at(payment, payment.state, true)
@@ -2174,7 +2159,6 @@ export function paymentExpired() {
       status: z.enum(['released', 'failed']),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -2228,7 +2212,7 @@ export function paymentExpired() {
         closed.push(kind)
       }
       // Nobody answered before the hold ran out: the owners sort the bill out in the till.
-      if (asking) await raise(stx, locked, PAYMENT_HOLD_EXPIRED_KIND, 'money.follow_up')
+      if (asking) await raise(stx, locked, PAYMENT_HOLD_EXPIRED_KIND)
       // An unconfirmed payment was settled already: its 18 months start again from the release.
       const settled = payment.settledAt !== null
       await move(
@@ -2271,7 +2255,6 @@ export function paymentStuck() {
       unreadForm: z.literal(true).optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, { alertKinds: [PAYMENT_STUCK_KIND] })
@@ -2343,7 +2326,6 @@ export function paymentEraseReceiptEmail() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('payment.erase_receipt_email'), paymentId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {})

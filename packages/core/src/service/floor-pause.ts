@@ -48,7 +48,6 @@ export function tableVanished() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('floor.table_vanished'), tableId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const sitting = await stx.rows.openSitting(command.tableId, 'share')
@@ -84,7 +83,6 @@ export function tableReturned() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('floor.table_returned'), tableId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const pause = await activePause(stx, command.tableId)

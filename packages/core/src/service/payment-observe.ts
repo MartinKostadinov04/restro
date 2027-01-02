@@ -39,6 +39,7 @@ import { idSchema, newId } from '../ids'
 import { addMinor } from '../money'
 import { closeAlertRows, openAlertsOf } from './alert-rows'
 import {
+  alertPermission,
   PAYMENT_DISPUTED_KIND,
   PAYMENT_REFUNDED_KIND,
   PAYMENT_UNCONFIRMED_KIND,
@@ -51,7 +52,6 @@ import { paidTwiceEnded } from './paid-twice'
 import { type Locked, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import {
-  FOLLOW_UP_ALERT_PERMISSION,
   lockRefundRoute,
   mayBeStray,
   REFUND_LIST_CAP,
@@ -123,7 +123,6 @@ export function paymentObserve() {
       check: z.literal('nightly').optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const route = await lockRefundRoute(
@@ -489,7 +488,7 @@ async function observeDispute(
       kind: PAYMENT_DISPUTED_KIND,
       audience: 'venue',
       subjectId: payment.id,
-      permission: FOLLOW_UP_ALERT_PERMISSION,
+      permission: alertPermission(PAYMENT_DISPUTED_KIND, 'venue'),
       details: {
         paymentId: payment.id,
         tableId: payment.tableId,

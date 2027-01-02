@@ -75,7 +75,6 @@ function paymentStopCapture() {
       reason: z.enum(STOPPED_REASONS),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       // Not `lockRoute`: a song request's payment has no table to lock.
@@ -140,7 +139,7 @@ async function endPartlyCharged(
   const parts = subtractMinor(paid.amountMinor, paid.tipMinor)
   const shared = locked.payment.sharedMinor ?? parts
   // Never the words or the amounts of a question left open from before.
-  await raiseInstead(stx, own, PAYMENT_UNCONFIRMED_KIND, 'money.follow_up', {
+  await raiseInstead(stx, own, PAYMENT_UNCONFIRMED_KIND, {
     question: PAID_NOT_CLOSED,
     toCollectMinor: shared > parts ? subtractMinor(shared, parts) : 0,
   })
@@ -166,7 +165,6 @@ function paymentEndStopped() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('payment.end_stopped'), paymentId: idSchema('py') }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -205,7 +203,7 @@ function paymentEndStopped() {
       if (payment.kind === 'pay_first') {
         await move(stx, locked, 'cancelling', { reason: 'no_receipt' }, logged)
         if (payment.paymentTableId !== null) {
-          await raise(stx, locked, PAYMENT_STRANDED_KIND, 'alerts.answer', said)
+          await raise(stx, locked, PAYMENT_STRANDED_KIND, said)
         }
         return at(payment, 'cancelling', true)
       }
@@ -223,7 +221,7 @@ function paymentEndStopped() {
       }
       // Always, a refused access too: whoever serves the table is told what happened to it, and
       // whoever follows up on money hears of the venue's pause (#1290).
-      await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer', said)
+      await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, said)
       return at(payment, 'isolated', true)
     },
   })

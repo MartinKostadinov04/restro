@@ -149,7 +149,6 @@ export const SONG_COMMANDS = {
       handleHash: handleHash.optional(),
     }),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     handle: askSongRequest,
   }),
@@ -170,7 +169,6 @@ export const SONG_COMMANDS = {
       handleHash: handleHash.optional(),
     }),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     handle: supportSongRequest,
   }),
@@ -181,7 +179,6 @@ export const SONG_COMMANDS = {
       songRequestId,
     }),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     handle: withdrawSongRequest,
   }),
@@ -219,7 +216,6 @@ export const SONG_COMMANDS = {
       receiptEmail: receiptEmail.optional(),
     }),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     handle: orderSongGreeting,
   }),
@@ -235,12 +231,11 @@ export const SONG_COMMANDS = {
       reason: z.enum(SONG_REPORT_REASONS),
     }),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     handle: reportSongRequest,
   }),
-  // Staff look at a report, or close it; a close needs the written reply (#530). The key of the
-  // request queue, which the managers and owners who answer such a dispute hold. Not a quick tap on
+  // Staff look at a report, or close it; a close needs the written reply (#530). It asks for
+  // refusing a song, which whoever answers such a dispute holds. Not a quick tap on
   // a shared device: the reply is a person's own words and the Log names him.
   'songs.reply_report': defineCommand({
     schema: z.strictObject({
@@ -254,7 +249,7 @@ export const SONG_COMMANDS = {
         .optional(),
     }),
     origins: ['staff'],
-    permission: 'songs.queue',
+    asks: 'songs.refuse',
     idempotency: 'by_nature',
     handle: replySongReport,
   }),
@@ -265,7 +260,6 @@ export const SONG_COMMANDS = {
   'songs.mark_played': defineCommand({
     schema: z.strictObject({ type: z.literal('songs.mark_played'), songRequestId }),
     origins: ['staff'],
-    permission: 'songs.queue',
     // A greeting has its own permission: which one this row needs is asked with it in hand.
     asks: { any: ['songs.play', 'songs.greeting'] },
     quickOnSharedDevice: true,
@@ -282,7 +276,6 @@ export const SONG_COMMANDS = {
       reason: z.enum(SONG_DJ_REASONS),
     }),
     origins: ['staff'],
-    permission: 'songs.queue',
     // As `songs.mark_played`: a greeting is answered with its own permission.
     asks: { any: ['songs.refuse', 'songs.greeting'] },
     quickOnSharedDevice: true,
@@ -294,7 +287,6 @@ export const SONG_COMMANDS = {
   'songs.undo_mark': defineCommand({
     schema: z.strictObject({ type: z.literal('songs.undo_mark'), songRequestId }),
     origins: ['staff'],
-    permission: 'songs.queue',
     asks: { any: ['songs.play', 'songs.greeting'] },
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -312,7 +304,6 @@ export const SONG_COMMANDS = {
       awaitingSetSize: z.number().int().min(1).max(20),
     }),
     origins: ['staff'],
-    permission: 'songs.queue',
     asks: 'songs.waiting_size',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -325,9 +316,7 @@ export const SONG_COMMANDS = {
   'songs.open_door': defineCommand({
     schema: z.strictObject({ type: z.literal('songs.open_door') }),
     origins: ['staff'],
-    permission: 'ordering.pause',
     asks: 'songs.door',
-    alsoNeeds: ['songs.queue'],
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     handle: (stx) => setSongDoor(stx, { open: true }),
@@ -335,9 +324,7 @@ export const SONG_COMMANDS = {
   'songs.close_door': defineCommand({
     schema: z.strictObject({ type: z.literal('songs.close_door') }),
     origins: ['staff'],
-    permission: 'ordering.pause',
     asks: 'songs.door',
-    alsoNeeds: ['songs.queue'],
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     handle: (stx) => setSongDoor(stx, { open: false }),
@@ -359,7 +346,6 @@ export const SONG_COMMANDS = {
       freeRequestsPerGuest: z.number().int().min(1).max(20).optional(),
     }),
     origins: ['staff'],
-    permission: 'settings.songs',
     asks: 'songs.settings',
     freshSignIn: true,
     idempotency: 'by_nature',
@@ -374,7 +360,6 @@ export const SONG_COMMANDS = {
       greetingMinor: minor.min(1).nullable(),
     }),
     origins: ['staff'],
-    permission: 'settings.songs',
     asks: 'songs.prices',
     freshSignIn: true,
     idempotency: 'by_nature',
@@ -387,7 +372,6 @@ export const SONG_COMMANDS = {
   'song_prices.clear': defineCommand({
     schema: z.strictObject({ type: z.literal('song_prices.clear') }),
     origins: ['staff'],
-    permission: 'settings.songs',
     asks: 'songs.prices',
     freshSignIn: true,
     idempotency: 'by_nature',
@@ -400,7 +384,6 @@ export const SONG_COMMANDS = {
   'songs.auto_stop': defineCommand({
     schema: z.strictObject({ type: z.literal('songs.auto_stop'), serviceDate }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: autoStopSongRequests,
   }),
@@ -408,7 +391,6 @@ export const SONG_COMMANDS = {
   'songs.release_expired': defineCommand({
     schema: z.strictObject({ type: z.literal('songs.release_expired'), serviceDate }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: releaseExpiredSongRequests,
   }),
@@ -416,7 +398,6 @@ export const SONG_COMMANDS = {
   'song_night.sweep': defineCommand({
     schema: z.strictObject({ type: z.literal('song_night.sweep'), serviceDate }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: sweepSongNight,
   }),
@@ -432,7 +413,6 @@ export const SONG_COMMANDS = {
       formValues,
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: songHoldCreated,
   }),
@@ -443,7 +423,6 @@ export const SONG_COMMANDS = {
       reading: holdReading,
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: songHoldChecked,
   }),
@@ -459,7 +438,6 @@ export const SONG_COMMANDS = {
       reason: z.enum(SONG_CANCELLING_ASKS).optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: songHoldUnknown,
   }),
@@ -468,7 +446,6 @@ export const SONG_COMMANDS = {
   'songs.hold_due': defineCommand({
     schema: z.strictObject({ type: z.literal('songs.hold_due'), paymentId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: songHoldDue,
   }),
@@ -483,7 +460,6 @@ export const SONG_COMMANDS = {
       unreadForm: z.literal(true).optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: songHoldStuck,
   }),
@@ -496,7 +472,6 @@ export const SONG_COMMANDS = {
       capturedMinor: minor.min(1),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: captureSongHold,
   }),
@@ -507,7 +482,6 @@ export const SONG_COMMANDS = {
   'songs.hold_email_refused': defineCommand({
     schema: z.strictObject({ type: z.literal('songs.hold_email_refused'), paymentId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: songHoldEmailRefused,
   }),
@@ -521,14 +495,12 @@ export const SONG_COMMANDS = {
       reason: z.enum(SONG_MONEY_REASONS),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: releaseSongHold,
   }),
   'songs.account_gone': defineCommand({
     schema: z.strictObject({ type: z.literal('songs.account_gone'), paymentId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: songAccountGone,
   }),

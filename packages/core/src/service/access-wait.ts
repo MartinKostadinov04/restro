@@ -171,7 +171,6 @@ export function paymentAccessWaiting() {
       requestId: RefusalRequestIdSchema.nullable().default(null),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const steps = () =>
@@ -228,7 +227,6 @@ export function paymentChargeRefused() {
       holdId: idSchema('ph'),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRefundRoute(stx, command.paymentId, [PAYMENT_STUCK_KIND])
@@ -282,7 +280,6 @@ export function paymentRefundUnread() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('payment.refund_unread'), refundId: idSchema('rf') }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const own = and(

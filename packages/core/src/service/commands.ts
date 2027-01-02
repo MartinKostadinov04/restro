@@ -108,7 +108,6 @@ import {
   accountObserved,
   accountStarted,
   accountWatched,
-  CONNECT_PERMISSION,
   ConnectSchema,
   connectAccount,
   DisconnectSchema,
@@ -163,12 +162,10 @@ import {
   archiveRole,
   archiveStaff,
   assignStaff,
-  copyRole,
   DisplayNameSchema,
   linkStaffAccount,
   linkStaffTelegram,
   MAX_REVEALED_PINS,
-  PermissionListSchema,
   RoleNameSchema,
   RoleRefSchema,
   renameStaff,
@@ -178,7 +175,6 @@ import {
   revealPins,
   revokeSharedDevice,
   unassignStaff,
-  updateRole,
 } from './staff'
 import { stockNotice } from './stock'
 import { MAX_REVEALED_CODES, reissueTableCode, revealTableCodes } from './table-codes'
@@ -215,7 +211,6 @@ function orderEdit<T extends string, F extends z.ZodRawShape>(type: T, fields: F
   return defineCommand({
     schema: z.strictObject({ type: z.literal(type), tableId, actionId, ageMs, ...fields }),
     origins: ['guest'],
-    permission: null,
     idempotency: 'order_ring',
     maxAgeMs: ORDER_EDIT_MAX_AGE_MS,
     // The generic shape loses each edit's fields; the schema above is the edit's own.
@@ -226,14 +221,12 @@ function orderEdit<T extends string, F extends z.ZodRawShape>(type: T, fields: F
 /** A staff action on one table. */
 function staffOnTable<T extends string>(
   type: T,
-  permission: 'tables.resume',
   asks: VenueKey,
   handle: CommandHandler<{ readonly type: T; readonly tableId: string }>,
 ) {
   return defineCommand({
     schema: z.strictObject({ type: z.literal(type), tableId }),
     origins: ['staff'],
-    permission,
     asks,
     idempotency: 'by_nature',
     handle,
@@ -273,7 +266,6 @@ function openOrClose(
         type === 'table.open' ? confirmedOutsideHours : z.undefined().optional(),
     }),
     origins: ['staff'],
-    permission: 'tables.open_close',
     asks: 'tonight.table_open',
     idempotency: 'by_nature',
     quickOnSharedDevice: true,
@@ -296,14 +288,12 @@ function openOrClose(
 /** A staff action on the whole venue. */
 function staffOnVenue<T extends string>(
   type: T,
-  permission: 'tables.open_close',
   asks: VenueKey,
   handle: CommandHandler<{ readonly type: T }>,
 ) {
   return defineCommand({
     schema: z.strictObject({ type: z.literal(type) }),
     origins: ['staff'],
-    permission,
     asks,
     idempotency: 'by_nature',
     handle,
@@ -325,7 +315,6 @@ function rolesChange<T extends string, F extends z.ZodRawShape>(
   return defineCommand({
     schema: z.strictObject({ type: z.literal(type), ...fields }),
     origins: ['staff'],
-    permission: 'settings.roles',
     venueLock: 'share',
     organizationLock: 'share',
     ...more,
@@ -377,7 +366,6 @@ export const SERVICE_COMMANDS = {
   'order.tidy': defineCommand({
     schema: z.strictObject({ type: z.literal('order.tidy'), tableId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: tidyTableOrder,
   }),
@@ -408,7 +396,6 @@ export const SERVICE_COMMANDS = {
       })
       .refine((command) => command.lines.length > 0 || command.payFirst !== undefined),
     origins: ['guest'],
-    permission: null,
     idempotency: 'sent_order',
     maxAgeMs: ORDER_EDIT_MAX_AGE_MS,
     handle: sendOrder,
@@ -432,7 +419,6 @@ export const SERVICE_COMMANDS = {
       ageMs,
     }),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     maxAgeMs: ORDER_EDIT_MAX_AGE_MS,
     handle: callWaiter,
@@ -452,7 +438,6 @@ export const SERVICE_COMMANDS = {
       confirmedOutsideHours,
     }),
     origins: ['staff'],
-    permission: 'tables.open_close',
     asks: 'tonight.new_guests',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -462,7 +447,6 @@ export const SERVICE_COMMANDS = {
   'tables.open_all': defineCommand({
     schema: z.strictObject({ type: z.literal('tables.open_all'), confirmedOutsideHours }),
     origins: ['staff'],
-    permission: 'tables.open_close',
     asks: 'tonight.table_all',
     idempotency: 'by_nature',
     undoable: { kinds: ['sitting.opened'] },
@@ -473,17 +457,11 @@ export const SERVICE_COMMANDS = {
   'tables.undo_open_all': defineCommand({
     schema: z.strictObject({ type: z.literal('tables.undo_open_all'), undo: UndoTokenSchema }),
     origins: ['staff'],
-    permission: 'tables.open_close',
     asks: 'tonight.table_all',
     idempotency: 'by_nature',
     handle: undoOpenAll,
   }),
-  'tables.close_all': staffOnVenue(
-    'tables.close_all',
-    'tables.open_close',
-    'tonight.table_all',
-    closeAllTables,
-  ),
+  'tables.close_all': staffOnVenue('tables.close_all', 'tonight.table_all', closeAllTables),
   // #73: a payment table (D122 §7, §8) is a menu-side mark (core/apply hides the table and retires
   // its code), run here for the permission and the `record` Log entry. A settings change: the
   // person's own sign-in of the last 15 minutes.
@@ -494,7 +472,6 @@ export const SERVICE_COMMANDS = {
       isPaymentTable: z.boolean(),
     }),
     origins: ['staff'],
-    permission: 'settings.payment_tables',
     asks: 'tables.payment_table',
     proves: { key: 'tables.payment_table' },
     freshSignIn: true,
@@ -510,7 +487,6 @@ export const SERVICE_COMMANDS = {
       tag: z.enum(TABLE_TAGS),
     }),
     origins: ['staff'],
-    permission: 'settings.payment_tables',
     asks: 'tables.payment_table',
     proves: { key: 'tables.payment_table' },
     freshSignIn: true,
@@ -522,12 +498,7 @@ export const SERVICE_COMMANDS = {
   'tables.remove_gone': removeGoneTables(),
   'table.link': linkPosTable(),
   // #79: staff lift a table's Unconfirmed or guard pause; pause all bars or one; a manager lifts.
-  'table.resume': staffOnTable(
-    'table.resume',
-    'tables.resume',
-    'tonight.table_resume',
-    resumeTable,
-  ),
+  'table.resume': staffOnTable('table.resume', 'tonight.table_resume', resumeTable),
   'ordering.pause': pauseOrdering(),
   'ordering.lift': liftOrdering(),
   'ordering.undo_pause': undoPause(),
@@ -540,7 +511,6 @@ export const SERVICE_COMMANDS = {
   'alert.done': defineCommand({
     schema: z.strictObject({ type: z.literal('alert.done'), alertId: idSchema('al') }),
     origins: ['staff'],
-    permission: 'alerts.answer',
     asks: 'calls.alert_done',
     idempotency: 'by_nature',
     handle: alertDone,
@@ -548,21 +518,18 @@ export const SERVICE_COMMANDS = {
   'alert.delivered': defineCommand({
     schema: AlertDeliveredSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: alertDelivered,
   }),
   'alert.suppressed': defineCommand({
     schema: AlertSuppressedSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: alertSuppressed,
   }),
   'alerts.sync_pauses': defineCommand({
     schema: z.strictObject({ type: z.literal('alerts.sync_pauses') }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: syncPauseAlerts,
   }),
@@ -572,7 +539,6 @@ export const SERVICE_COMMANDS = {
   'push.subscribe': defineCommand({
     schema: PushSubscribeSchema,
     origins: ['staff'],
-    permission: 'alerts.answer',
     asks: 'calls.push',
     idempotency: 'by_nature',
     quickOnSharedDevice: true,
@@ -581,7 +547,6 @@ export const SERVICE_COMMANDS = {
   'push.revoke': defineCommand({
     schema: PushRevokeSchema,
     origins: ['staff'],
-    permission: 'alerts.answer',
     asks: 'calls.push',
     idempotency: 'by_nature',
     handle: pushRevoke,
@@ -590,7 +555,6 @@ export const SERVICE_COMMANDS = {
   'push.expire': defineCommand({
     schema: PushExpireSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: pushExpire,
   }),
@@ -598,7 +562,6 @@ export const SERVICE_COMMANDS = {
     // #81
     schema: z.strictObject({ type: z.literal('waiter_call.done'), waiterCallId: idSchema('wc') }),
     origins: ['staff'],
-    permission: 'alerts.answer',
     asks: 'calls.answer',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -613,7 +576,6 @@ export const SERVICE_COMMANDS = {
       undo: UndoTokenSchema,
     }),
     origins: ['staff'],
-    permission: 'alerts.answer',
     asks: 'calls.answer',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -638,7 +600,6 @@ export const SERVICE_COMMANDS = {
   'table_code.reissue': defineCommand({
     schema: z.strictObject({ type: z.literal('table_code.reissue'), tableId }),
     origins: ['staff'],
-    permission: 'settings.codes',
     asks: 'codes.replace',
     proves: { key: 'codes.replace' },
     freshSignIn: true,
@@ -653,7 +614,6 @@ export const SERVICE_COMMANDS = {
       tableIds: z.array(tableId).min(1).max(MAX_REVEALED_CODES),
     }),
     origins: ['staff'],
-    permission: 'settings.codes',
     asks: 'codes.see',
     idempotency: 'by_nature',
     handle: revealTableCodes,
@@ -667,7 +627,6 @@ export const SERVICE_COMMANDS = {
       changes: OrderingChangesSchema,
     }),
     origins: ['staff'],
-    permission: 'settings.guards',
     // No change only checks the right.
     asksOf: ({ changes }) => atLeast(orderingKeysOf(changes), 'venue.order_rules'),
     proves: { key: 'venue.order_rules', also: ['venue.hours'] },
@@ -683,7 +642,6 @@ export const SERVICE_COMMANDS = {
       changes: AlertChangesSchema,
     }),
     origins: ['staff'],
-    permission: 'settings.alerts',
     asksOf: ({ changes }) => atLeast(orderingKeysOf(changes), 'venue.telegram'),
     proves: { key: 'venue.alerts', also: ['venue.telegram'] },
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
@@ -699,7 +657,6 @@ export const SERVICE_COMMANDS = {
     payingState: true,
     schema: ConnectSchema,
     origins: ['staff'],
-    permission: CONNECT_PERMISSION,
     asks: 'account.connect',
     freshSignIn: true,
     idempotency: 'by_nature',
@@ -709,7 +666,6 @@ export const SERVICE_COMMANDS = {
     payingState: true,
     schema: ReturnSchema,
     origins: ['staff'],
-    permission: CONNECT_PERMISSION,
     asks: { action: 'account.return' },
     idempotency: 'by_nature',
     handle: returnFromProvider,
@@ -718,7 +674,6 @@ export const SERVICE_COMMANDS = {
     payingState: true,
     schema: DisconnectSchema,
     origins: ['staff'],
-    permission: CONNECT_PERMISSION,
     asks: 'account.connect',
     freshSignIn: true,
     idempotency: 'by_nature',
@@ -729,7 +684,6 @@ export const SERVICE_COMMANDS = {
     payingState: true,
     schema: SetPayingSchema,
     origins: ['staff'],
-    permission: CONNECT_PERMISSION,
     asksOf: ({ changes }) => atLeast(payingKeysOf(changes), 'account.minimum'),
     proves: { key: 'account.minimum', also: ['account.legal'] },
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
@@ -745,9 +699,7 @@ export const SERVICE_COMMANDS = {
     payingState: true,
     schema: SetPayFirstSchema,
     origins: ['staff'],
-    permission: CONNECT_PERMISSION,
     asksOf: ({ change }) => [payFirstKeyOf(change)],
-    permissionOf: payFirstPermissionOf,
     proves: { key: 'account.pay_first' },
     provesOf: payFirstProofOf,
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
@@ -761,31 +713,12 @@ export const SERVICE_COMMANDS = {
     payingState: true,
     schema: TickCheckSchema,
     origins: ['staff'],
-    permission: CONNECT_PERMISSION,
     asks: 'account.connect',
     freshSignIn: true,
     idempotency: 'by_nature',
     handle: tickCheck,
   }),
   // #72: roles. A default role is named by its kind (`staff`, `manager`, `owner`).
-  'role.copy': rolesChange(
-    'role.copy',
-    { fromRoleId: RoleRefSchema, name: RoleNameSchema },
-    copyRole,
-    { asks: 'roles.edit' },
-  ),
-  // A default role below the owner's is ticked and unticked here too (#366), named by its kind
-  // when the venue has no row for it yet; its name stays as Restro ships it.
-  'role.update': rolesChange(
-    'role.update',
-    {
-      roleId: RoleRefSchema,
-      name: RoleNameSchema.optional(),
-      permissions: PermissionListSchema.optional(),
-    },
-    updateRole,
-    { asks: 'roles.edit' },
-  ),
   /** Puts a default role back as Restro ships it (#366). */
   'role.reset': rolesChange('role.reset', { roleId: RoleRefSchema }, resetRole, {
     asks: 'roles.edit',
@@ -793,8 +726,8 @@ export const SERVICE_COMMANDS = {
   'role.archive': rolesChange('role.archive', { roleId: idSchema('rl') }, archiveRole, {
     asks: 'roles.edit',
   }),
-  // #1278: a role in single permissions, for the roles page. `role.copy` and `role.update` are the
-  // people page's until that page is there.
+  // #1278: a role in single permissions. A Staff or Manager role is ticked in place (#366), named
+  // by its kind when the venue has no row for it yet.
   'role.save': rolesChange('role.save', ROLE_SAVE_FIELDS, saveRole, { asks: 'roles.edit' }),
   'role.duplicate': rolesChange(
     'role.duplicate',
@@ -956,7 +889,6 @@ export const SERVICE_COMMANDS = {
     payingState: true,
     schema: StartedSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: accountStarted,
   }),
@@ -964,7 +896,6 @@ export const SERVICE_COMMANDS = {
     payingState: true,
     schema: ObservedSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: accountObserved,
   }),
@@ -972,7 +903,6 @@ export const SERVICE_COMMANDS = {
     payingState: true,
     schema: LostSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: accountLost,
   }),
@@ -980,14 +910,12 @@ export const SERVICE_COMMANDS = {
     payingState: true,
     schema: DomainSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: domainRegistered,
   }),
   'payment_account.platform': defineCommand({
     schema: PlatformSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: platformRecorded,
   }),
@@ -995,7 +923,6 @@ export const SERVICE_COMMANDS = {
   'payment_account.watched': defineCommand({
     schema: WatchedSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: accountWatched,
   }),
@@ -1004,7 +931,6 @@ export const SERVICE_COMMANDS = {
   'telegram.link': defineCommand({
     schema: TelegramLinkSchema,
     origins: ['worker'],
-    permission: null,
     // The permission of whoever made the link: they were asked before it was signed.
     proves: { key: 'venue.telegram', reason: 'telegram' },
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
@@ -1016,7 +942,6 @@ export const SERVICE_COMMANDS = {
   'waiter_call.lapse': defineCommand({
     schema: z.strictObject({ type: z.literal('waiter_call.lapse'), waiterCallId: idSchema('wc') }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: lapseWaiterCall,
   }),
@@ -1026,7 +951,6 @@ export const SERVICE_COMMANDS = {
   'hours.close_tables': defineCommand({
     schema: z.strictObject({ type: z.literal('hours.close_tables') }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: closeAtClosingHour,
   }),
@@ -1042,7 +966,6 @@ export const SERVICE_COMMANDS = {
   'service_day.close': defineCommand({
     schema: z.strictObject({ type: z.literal('service_day.close'), serviceDate: z.iso.date() }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: closeServiceDay,
   }),
@@ -1053,7 +976,6 @@ export const SERVICE_COMMANDS = {
       serviceDate: z.iso.date(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: markNightReportSent,
   }),

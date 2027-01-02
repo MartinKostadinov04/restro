@@ -45,6 +45,7 @@ import { idSchema, newId } from '../../ids'
 import type { GuestEmailKind } from '../../jobs'
 import { ACCESS_REMOVED_REASON, accountRemoved, raiseOutcomeUnknown } from '../account-removed'
 import {
+  alertPermission,
   cardFormOverdue,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_OUTCOME_UNKNOWN_KIND,
@@ -713,7 +714,7 @@ async function raiseNotTaken(
     kind: PAYMENT_CAPTURE_FAILED_KIND,
     audience: 'venue',
     subjectId: payment.id,
-    permission: 'money.follow_up',
+    permission: alertPermission(PAYMENT_CAPTURE_FAILED_KIND, 'venue'),
     details: {
       paymentId: payment.id,
       reservationId: reservation.id,

@@ -10,7 +10,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { newId } from '../ids'
-import { PRE_OPENING_KIND } from './alert-rules'
+import { alertPermission, PRE_OPENING_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { accepted, type ServiceResult } from './results'
 
@@ -54,7 +54,7 @@ export async function raisePreOpeningAlert(
     kind: PRE_OPENING_KIND,
     audience: 'venue',
     subjectId: stx.venueId,
-    permission: 'alerts.answer',
+    permission: alertPermission(PRE_OPENING_KIND, 'venue'),
     details: { cause: command.cause, opensAt: command.opensAt },
     ...stx.provenance,
     updatedAt: sql`now()`,
@@ -72,7 +72,6 @@ export const preOpeningAlert = () =>
   defineCommand({
     schema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: raisePreOpeningAlert,
   })

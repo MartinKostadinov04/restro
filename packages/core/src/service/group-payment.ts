@@ -72,7 +72,7 @@ import {
   sumSignedMinor,
 } from '../money'
 import { CARD_FLOOR_MINOR, readPayingSettings, smallestCardMinor } from '../paying-settings'
-import { PAYMENT_CAPTURE_FAILED_KIND } from './alert-rules'
+import { alertPermission, PAYMENT_CAPTURE_FAILED_KIND } from './alert-rules'
 import { parseStoredBills } from './bill'
 import { accessStillRefused, captureAnswers } from './capture-state'
 import { stopHeldWhilePaused, stoppedWhy } from './capture-stop-rule'
@@ -642,7 +642,6 @@ export function shareHold() {
       tip: TipSchema,
     }),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     async handle(stx, command) {
       const refuse = (code: ShareRefusal, details?: Record<string, number>) =>
@@ -761,7 +760,6 @@ export function shareWithdraw() {
   return defineCommand({
     schema: byHandle('share.withdraw'),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     async handle(stx, command) {
       const found = await holdByHandle(stx, command.tableId, command.handleHash)
@@ -806,7 +804,6 @@ export function shareReturned() {
   return defineCommand({
     schema: byHandle('share.returned'),
     origins: ['guest'],
-    permission: null,
     idempotency: 'by_nature',
     async handle(stx, command) {
       const found = await holdByHandle(stx, command.tableId, command.handleHash)
@@ -831,7 +828,6 @@ export function shareCancel() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('share.cancel'), tableId, paymentId }),
     origins: ['staff'],
-    permission: 'tables.open_close',
     asks: 'tonight.share_cancel',
     // As closing a table is: nothing is charged, so the tablet needs no PIN for it (#545, the lead).
     quickOnSharedDevice: true,
@@ -861,7 +857,6 @@ export function shareExpire() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('share.expire'), paymentId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const share = await lockShare(stx, command.paymentId)
@@ -895,7 +890,6 @@ export function shareBillCheck() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('share.bill_check'), paymentId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const share = await lockShare(stx, command.paymentId)
@@ -981,7 +975,6 @@ export function shareHoldCreated() {
       formValues: FormValuesSchema,
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const found = await lockHold(stx, command.paymentId, command.holdId)
@@ -1055,7 +1048,6 @@ export function shareHoldCheck() {
       reading: HoldReadingSchema,
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const found = await lockHold(stx, command.paymentId, command.holdId)
@@ -1135,7 +1127,6 @@ export function shareHoldUnknown() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('share.hold_unknown'), paymentId, holdId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const found = await lockHold(stx, command.paymentId, command.holdId)
@@ -1169,7 +1160,6 @@ export function shareHoldSettle() {
       code: CodeSchema.optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const found = await lockHold(stx, command.paymentId, command.holdId)
@@ -1257,7 +1247,6 @@ export function shareHoldCaptured() {
       providerPaymentRef: ProviderRefTextSchema.optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const found = await lockHold(stx, command.paymentId, command.holdId, [command.holdId])
@@ -1426,7 +1415,7 @@ async function raiseHoldAlert(stx: ServiceTx, locked: Locked, hold: HoldRow): Pr
     kind: PAYMENT_CAPTURE_FAILED_KIND,
     audience: 'venue',
     subjectId: hold.id,
-    permission: 'money.follow_up',
+    permission: alertPermission(PAYMENT_CAPTURE_FAILED_KIND, 'venue'),
     // What staff need: the table and this hold's amounts. Never a POS id or a guest's data.
     details: {
       paymentId: payment.id,
@@ -1463,7 +1452,6 @@ export function shareHoldGone() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('share.hold_gone'), paymentId, holdId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const found = await lockHold(stx, command.paymentId, command.holdId)
@@ -1502,7 +1490,6 @@ export function shareEndBeforeClose() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('share.end_before_close'), paymentId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const share = await lockShare(stx, command.paymentId)

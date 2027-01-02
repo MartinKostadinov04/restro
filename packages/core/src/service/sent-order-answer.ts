@@ -130,7 +130,6 @@ export function sentOrderAnswer() {
       answer: z.enum(SENT_ORDER_ANSWERS),
     }),
     origins: ['staff'],
-    permission: 'alerts.answer',
     asks: 'calls.order_found',
     idempotency: 'by_nature',
     handle: answer,
