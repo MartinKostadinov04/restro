@@ -3995,7 +3995,7 @@ export const paymentRefunds = restro.table(
      * When a reading first found that the provider holds the refund: asked for, not made yet
      * (#1398). Empty again once the provider says it is made or that it failed. The refund still
      * counts in `payments.refunded_minor`, which decides money; what people are told was refunded
-     * leaves it out (`refundsHeldSql`). Null on a row from before migration 0107 too, which says
+     * leaves it out (`refundsHeldSql`). Null on a row from before migration 0108 too, which says
      * only that no reading found it held.
      */
     pendingAt: timestamp('pending_at', { withTimezone: true }),

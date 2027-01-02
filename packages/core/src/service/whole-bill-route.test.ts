@@ -712,10 +712,14 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
       await reading(of, [{ amountMinor: 400 }, { amountMinor: 600, pending: true }])
       await answer(of.id)
       expect(await unconfirmed(of.id)).toMatchObject([{ done_at: true }])
+      // A refund fails days later, mostly: tonight's list takes an earlier night's payment by its open row.
+      await sql(`update restro.payments set service_date = service_date - 3 where id = $1`, [of.id])
+      expect(await listed(of.id)).toBeNull()
       await reading(of, [{ amountMinor: 400 }, { amountMinor: 600, failed: true }])
       expect(await unconfirmed(of.id)).toMatchObject([
         { done_at: false, details: { paidTwice: true } },
       ])
+      expect(await listed(of.id)).toMatchObject({ paidTwice: true, earlier: expect.any(String) })
     })
 
     it('cannot be changed afterwards, and brings no receipt', async () => {
