@@ -41,6 +41,7 @@ import { closeAlertRows, openAlertsOf } from './alert-rows'
 import {
   alertPermission,
   PAYMENT_DISPUTED_KIND,
+  PAYMENT_REFUND_HELD_KIND,
   PAYMENT_REFUNDED_KIND,
   PAYMENT_UNCONFIRMED_KIND,
   PREPAYMENT_DISPUTED_WHILE_DEDUCTED_KIND,
@@ -142,7 +143,12 @@ export function paymentObserve() {
       const route = await lockRefundRoute(
         stx,
         command.paymentId,
-        [PAYMENT_REFUNDED_KIND, PAYMENT_DISPUTED_KIND, PAYMENT_UNCONFIRMED_KIND],
+        [
+          PAYMENT_REFUNDED_KIND,
+          PAYMENT_REFUND_HELD_KIND,
+          PAYMENT_DISPUTED_KIND,
+          PAYMENT_UNCONFIRMED_KIND,
+        ],
         [],
         await mayBeStray(stx, command.paymentId, command.refunds),
       )
@@ -315,10 +321,7 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
           { holdId: hold.id, refundedMinor: hold.refundedMinor },
           command.check,
         )
-  if (
-    hold.refundedMinor === refundedMinor &&
-    nothingMoved(refunds)
-  ) {
+  if (hold.refundedMinor === refundedMinor && nothingMoved(refunds)) {
     return accepted(null, {
       details: {
         changed: false,

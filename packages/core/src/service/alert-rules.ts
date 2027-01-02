@@ -241,9 +241,17 @@ export const PAYMENT_REFUND_KEY_REFUSED_KIND = 'payment_refund_key_refused'
  * and no amount. The storno itself is a to-do read from the refund rows, not this alert; it closes
  * when that to-do is answered or the refund did not go through. A refund with no row of ours (made
  * in the provider's dashboard or anywhere outside Restro, `outsideRestro`) is also pushed to the
- * owners, with its amount and time, at any hour (#503); Restro's own refunds are not.
+ * owners, with its amount and time, at any hour (#503); Restro's own refunds are not. While the
+ * provider holds such a refund (`held`, #1398) only the owners are told, that it was started; the
+ * group hears of it once it is made.
  */
 export const PAYMENT_REFUNDED_KIND = 'payment_refunded'
+/**
+ * The provider has held a refund for a day (#1398): the people who see the refund that failed are told
+ * once, because the usual cause, too little money in the account, is theirs to mend. It closes when
+ * the provider says that the refund was made or failed.
+ */
+export const PAYMENT_REFUND_HELD_KIND = 'payment_refund_held'
 /**
  * A venue's refunds Restro sent in one night passed the alarm (the 11-18 refund decision,
  * 148; `REFUND_ALARM`): owners and managers, and Restro's team, are told. It is a signal to look, never
@@ -397,8 +405,9 @@ export interface KindRule {
    */
   readonly untilDone?: boolean
   /**
-   * Told once, and still only a person's Done closes it: the day's close leaves it open (#1465). It is
-   * never raised a second time, and until it is done a payment table may stay out of use.
+   * Told once, and never raised a second time: the day's close leaves it open. Either only a person's
+   * Done closes it (an empty bill left to staff, #1465: until then a payment table may stay out of
+   * use), or what it is about does (a refund the provider holds, #1398).
    */
   readonly keptPastDay?: boolean
 }
@@ -675,6 +684,16 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     outsideServiceHours: true,
     push: { firstDelayMs: 0, minGapMs: 0, reminder: null, asks: MONEY_PUSH },
     venueTelegram: venueGroup,
+  },
+  // A refund held for a day (#1398): a push to the people who see a failed refund among their to-dos,
+  // once. The group is not told: there is nothing to do at the till. A balance is no matter for the
+  // night, so nothing is sent outside service hours; the alert stays open until the refund is made or
+  // failed.
+  [PAYMENT_REFUND_HELD_KIND]: {
+    ...NOBODY,
+    permission: 'payments.todo_see',
+    push: { firstDelayMs: 0, minGapMs: 0, reminder: null, asks: MONEY_PUSH },
+    keptPastDay: true,
   },
   // The alarm and the stray-refund stop over Restro's own refunds (148). Not money alerts of D122 §7
   // (those seven are about one card payment): they are told as a pause of paying is, to the ticked

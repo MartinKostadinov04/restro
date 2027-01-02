@@ -43,6 +43,7 @@ describe.skipIf(!hasDatabase)('closing a service day clears its open alerts (res
       in?: ServiceWorld
       doneBy?: string
       telegramRef?: string
+      details?: Record<string, unknown>
     } = {},
   ): Promise<string> {
     const target = options.in ?? world
@@ -51,7 +52,7 @@ describe.skipIf(!hasDatabase)('closing a service day clears its open alerts (res
       `insert into restro.alerts
          (id, tenant_id, venue_id, service_date, kind, audience, subject_id, permission, details,
           telegram_message_ref, done_at, done_by, via, next_repeat_at, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, $7, 'alerts.answer', '{"reference":"K7Q"}'::jsonb, $8,
+       values ($1, $2, $3, $4, $5, $6, $7, 'alerts.answer', $12::jsonb, $8,
                $9, $10, $11, now() + interval '10 minutes', 'restro', 'system', 'test-seed')`,
       [
         id,
@@ -65,6 +66,7 @@ describe.skipIf(!hasDatabase)('closing a service day clears its open alerts (res
         options.doneBy === undefined ? null : new Date('2026-02-10T23:00:00Z'),
         options.doneBy ?? null,
         options.doneBy === undefined ? null : 'tonight',
+        JSON.stringify(options.details ?? { reference: 'K7Q' }),
       ],
     )
     return id
@@ -114,6 +116,8 @@ describe.skipIf(!hasDatabase)('closing a service day clears its open alerts (res
   let checkFailed: string
   let paymentUnconfirmed: string
   let linesNotBack: string
+  let refundHeld: string
+  let refundHeldADay: string
   let paused: string
   let restroOwn: string
   let answered: string
@@ -153,6 +157,9 @@ describe.skipIf(!hasDatabase)('closing a service day clears its open alerts (res
     checkFailed = await seed('payment_check_failed', DAY)
     paymentUnconfirmed = await seed('payment_unconfirmed', DAY)
     linesNotBack = await seed('payment_lines_not_back', DAY)
+    // A refund outside Restro that the provider still holds, and the alert after a day (#1398).
+    refundHeld = await seed('payment_refunded', DAY, { details: { held: true } })
+    refundHeldADay = await seed('payment_refund_held', DAY)
     paused = await seed('ordering_paused', DAY)
     restroOwn = await seed('order_rate', DAY, { audience: 'restro' })
     answered = await seed('order_unconfirmed', DAY, { doneBy: `user:${ownerId}` })
@@ -177,7 +184,16 @@ describe.skipIf(!hasDatabase)('closing a service day clears its open alerts (res
     // The delivery state and the other details stay with the alert.
     expect((await alertRow(unconfirmed))?.details).toMatchObject({ reference: 'K7Q' })
 
-    for (const id of [paymentUnconfirmed, linesNotBack, checkFailed, paused, restroOwn, otherDay]) {
+    for (const id of [
+      paymentUnconfirmed,
+      linesNotBack,
+      checkFailed,
+      refundHeld,
+      refundHeldADay,
+      paused,
+      restroOwn,
+      otherDay,
+    ]) {
       expect(await alertRow(id)).toMatchObject({ done_at: null, via: null })
     }
     expect((await alertRow(otherVenue, elsewhere))?.done_at).toBeNull()
@@ -212,7 +228,7 @@ describe.skipIf(!hasDatabase)('closing a service day clears its open alerts (res
       )
     ).rows
     // Every alert row of the day counts: cleared or not, Done by staff, Restro's own.
-    expect(day?.totals.alerts).toBe(8)
+    expect(day?.totals.alerts).toBe(10)
   })
 
   it('leaves a payment question open to be answered the next day, never by Done (#112)', async () => {

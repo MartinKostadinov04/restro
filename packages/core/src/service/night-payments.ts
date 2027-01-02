@@ -101,10 +101,10 @@ import { refundAskers, UNKNOWN_ASKER } from './refund-asker'
 import { ownRefund } from './refund-origins'
 import { receiptNotKnownSql, refundHasNoReceipt } from './refund-receipt'
 import {
+  heldOutsideSql,
   type RefundAnswer,
   type RefundResultRow,
   refundAnswerColumns,
-  heldOutsideSql,
   refundHeld,
   refundMadeInFull,
   refundMadeMinor,

@@ -65,7 +65,18 @@ import {
   withTenantAtOneMoment,
 } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
-import { and, asc, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+} from 'drizzle-orm'
 
 import { itemsOfVenue } from '../apply/unplaced'
 import { type GuestEventInput, recordEvents } from '../events'

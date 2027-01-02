@@ -34,6 +34,7 @@ import {
   PAYMENT_PERMISSION_MISSING_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_REFUND_ALARM_KIND,
+  PAYMENT_REFUND_HELD_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
   PAYMENT_RELEASE_REFUSED_KIND,
@@ -144,6 +145,7 @@ describe('the one permission of a kind (#1275)', () => {
             PAYMENT_RELEASE_REFUSED_KIND,
             PAYING_PAUSED_KIND,
             PAYMENT_REFUNDED_KIND,
+            PAYMENT_REFUND_HELD_KIND,
             PAYMENT_REFUND_ALARM_KIND,
             PAYMENT_REFUND_ROUTE_OFF_KIND,
             PAYMENT_DISPUTED_KIND,
@@ -378,6 +380,14 @@ describe('a refund outside Restro (#503)', () => {
         { ordering: true },
       ),
     ).toEqual(['push'])
+    // The provider holds it (#1398): no storno to make until it is made, so the owners only.
+    expect(
+      quietReceivers(
+        PAYMENT_REFUNDED_KIND,
+        { outsideRestro: true, held: true },
+        { ordering: true },
+      ),
+    ).toEqual(['venueTelegram'])
     // No receipt covers that card's money (#1290): the group's message asks for a storno that
     // nobody owes, so it is not sent; the owners are told of the refund all the same.
     expect(

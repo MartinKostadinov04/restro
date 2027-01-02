@@ -171,7 +171,9 @@ export function refundMadeMinor(row: RefundedRow): number {
  * Everything the card was charged was given back, and nothing of it is held (#1388, #1398): one rule
  * for the night's list and for every line a guest reads.
  */
-export function refundMadeInFull(row: RefundedRow & { readonly capturedMinor: number | null }): boolean {
+export function refundMadeInFull(
+  row: RefundedRow & { readonly capturedMinor: number | null },
+): boolean {
   return refundedInFull({ ...row, refundedMinor: refundMadeMinor(row) })
 }
 

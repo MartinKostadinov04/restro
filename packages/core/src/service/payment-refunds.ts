@@ -35,7 +35,7 @@ import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor } from '../money'
 import { readDelivery } from './alert-delivery'
 import { closeAlertRows, openAlertsOf } from './alert-rows'
-import { alertPermission, PAYMENT_REFUNDED_KIND } from './alert-rules'
+import { alertPermission, PAYMENT_REFUND_HELD_KIND, PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { paidTwice } from './paid-twice'
 import { type Locked, lockAccountRow, lockRoute, refusedLock } from './pay-route'
@@ -449,6 +449,7 @@ async function releaseOutside(
     .update(paymentRefunds)
     .set({ pendingAt: null, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(paymentRefunds.id, row.id))
+  await closeHeldAlert(stx, row)
   await logSeen(stx, locked, row, 'seen')
   const told = await stx.tx
     .select({ id: alerts.id, details: alerts.details, doneAt: alerts.doneAt })
@@ -479,6 +480,17 @@ async function releaseOutside(
     ...(found === undefined ? {} : { found }),
     ...(ownersTold === undefined ? {} : { ownersToldBy: ownersTold.id }),
   })
+}
+
+/** Closes the alert that a refund was held for a day (#1398): it is made, or it failed. */
+async function closeHeldAlert(
+  stx: ServiceTx,
+  row: Pick<RefundRow, 'id' | 'paymentId'>,
+): Promise<void> {
+  await closeAlertRows(
+    stx,
+    await openAlertsOf(stx, row.paymentId, PAYMENT_REFUND_HELD_KIND, row.id),
+  )
 }
 
 /** The Log's line about a refund made outside Restro: held by the provider, made, or failed. */
@@ -619,6 +631,7 @@ async function confirmRefund(stx: ServiceTx, locked: RefundLocked, row: RefundRo
     .update(paymentRefunds)
     .set({ confirmedAt: sql`now()`, pendingAt: null, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(paymentRefunds.id, row.id))
+  await closeHeldAlert(stx, row)
   await stx.log({
     kind: 'payment.refund_sent',
     paymentId: payment.id,
@@ -647,6 +660,7 @@ async function markRefundFailed(
     .update(paymentRefunds)
     .set({ failedAt: sql`now()`, pendingAt: null, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(paymentRefunds.id, row.id))
+  await closeHeldAlert(stx, row)
   await logSeen(stx, locked, row, 'failed')
   await afterRefundFailed(stx, locked, row, refundedMinor)
 }
