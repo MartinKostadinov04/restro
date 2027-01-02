@@ -1,6 +1,6 @@
 // The pay rule a reservation carries (ticket #334; D135, log 1.39, 1.61, 1.62; D122 §5).
 //
-// A pay rule has levels, and a reservation is one of them: someone with `reservations.pay_rule`
+// A pay rule has levels, and a reservation is one of them: someone with `booking_money.rule`
 // says that **this party**, on **this sitting**, pays everything on the bill or pays first — or
 // takes the choice away again, which puts the party back on the club's own rule. The resolution
 // over all the levels is `payFirstRuleAt` in `../../pay-first-settings.ts`, one pure function;
@@ -230,7 +230,7 @@ export async function payRuleBeatenAt(
 
 /**
  * `reservation.set_pay_rule`: this party's rule, for this sitting. The permission is its own
- * (`reservations.pay_rule`, Manager-class and a venue may give it to a hostess, D141), the night
+ * (`booking_money.rule`, Manager-class and a venue may give it to a hostess, D141), the night
  * must be writable like any other change to a booking, and a party whose night is over is not
  * changed. Every change is one Log entry naming the reservation, the rule and what it was — a
  * `record`, kept 18 months like the other levels' changes (D122 §7).

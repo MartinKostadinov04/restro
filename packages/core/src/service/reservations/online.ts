@@ -2,7 +2,7 @@
 // switch that puts the page on or off, and the guest's request for a night that the page sends.
 //
 // **The switch** (`reservation_online.set`) is a settings-class command behind
-// `settings.reservations` and the person's own sign-in, like the rest of Settings › Reservations. It
+// `booking_settings.online` and the person's own sign-in, like the rest of Settings › Reservations. It
 // writes `online.bookingPage` and nothing else of `online`, and its Undo is the screen sending the
 // value back. It needs the settings row, which needs the turn time first (D135, `settings_missing`).
 //

@@ -1,16 +1,13 @@
 // The people side of Tonight (D122 §7; design §5; spec #64, 12; ticket #72): venue roles, staff
-// members, their PINs and shared devices. Every command here needs `settings.roles`, which a PIN
-// never unlocks; each change is a `record` Log entry, kept 18 months.
+// members, their PINs and shared devices. Every command here asks its own permission of the list,
+// none of which a PIN reaches; each change is a `record` Log entry, kept 18 months.
 //
-// - **Roles** belong to the organisation (D212), and each still has the one venue whose settings
-//   page edits it (the permissions plan, step 8, ends that). Every venue has the default roles
-//   Staff, Manager and Owner, created the first time a command needs them. Staff and Manager are a
-//   preselection: the venue ticks and unticks them in place (`role.update`), and `role.reset` puts
-//   back what Restro ships (Martin 11-09, #366). A role's row says what it holds. These commands
-//   still speak of the old permissions: a tick is written as the new ones it stands for
-//   (`newPermissionsOfRole`) and read back the same way. The Owner role is fixed, so nobody takes `settings.roles` off their own role and
-//   locks the venue out. The three names stay as Restro ships them, and no default role is
-//   archived: a venue that wants its own name or its own set copies one.
+// - **Roles** are named sets of permissions of the organisation (D212), and each still has the one
+//   venue whose settings page edits it (the permissions plan, step 8, ends that). A role's row says
+//   what it holds. `role.save` ticks and unticks, and `role.reset` puts a default role back as
+//   Restro ships it (Martin 11-09, #366). The Owner role is fixed, so nobody locks the venue out of
+//   its own settings. The default names stay as Restro ships them, and no default role is archived:
+//   a venue that wants its own name or its own set copies one.
 // - **Staff members** belong to the organisation and need no account; one role per venue
 //   (an assignment; an ended one stays as history). Restro generates each PIN (`pins.ts`): four digits, unique in the
 //   organisation, stored as its HMAC and a copy sealed for the worker. Seeing it again goes through
@@ -50,8 +47,6 @@ import { dropAlertRecipientIn } from '../apply/ordering-settings'
 import { idSchema, newId } from '../ids'
 import { isPhoneAccountEmail } from '../phone-account'
 import { sealStaffPin } from '../seal/staff-pin'
-import { newPermissionsOfRole } from './access'
-import { oldPermissionsOfRoles } from './access/convert'
 import type { ServiceTx } from './definition'
 import { isDeviceAccountEmail } from './device-account'
 import { postgresCode } from './engine'
@@ -75,13 +70,7 @@ import {
 } from './log'
 import { endOwnPhonesAndCodes, renamePhoneAccount } from './own-phones'
 import { watchOwners } from './owners'
-import {
-  DEFAULT_ROLE_KINDS,
-  isDefaultRoleKind,
-  PERMISSIONS,
-  type Permission,
-  PermissionSchema,
-} from './permissions'
+import { DEFAULT_ROLE_KINDS, isDefaultRoleKind } from './permissions'
 import { holdsMore, markShown, shownToLess } from './pin-marks'
 import { generatePin, pinHmac } from './pins'
 import { mayGive, type Place, powerRefusal, refusedBy } from './power'
@@ -113,9 +102,6 @@ export const DisplayNameSchema = z.string().trim().min(1).max(60)
 /** A shared device's name: trimmed, 1–40 characters (the table's check). */
 export const DeviceNameSchema = z.string().trim().min(1).max(40)
 
-/** A permission list as a command carries it. */
-export const PermissionListSchema = z.array(PermissionSchema).max(PERMISSIONS.length)
-
 /** How many times a new PIN is drawn before giving up (the organisation's PINs are nearly all used). */
 const PIN_ATTEMPTS = 20
 
@@ -126,15 +112,6 @@ type Role = typeof roles.$inferSelect
 type Member = typeof staffMembers.$inferSelect
 
 // --- helpers ----------------------------------------------------------------------------------
-
-/** What a role holds, as the permissions these commands still speak of. */
-export function roleHolds(role: Pick<Role, 'kind' | 'permissions'>): Permission[] {
-  return oldPermissionsOfRoles([{ kind: role.kind, keys: role.permissions }])
-}
-
-/** A role the club may tick and untick in place: one it made, or a Staff or Manager role. */
-const isEditable = ({ kind }: Pick<Role, 'kind'>) =>
-  kind === null || kind === 'staff' || kind === 'manager'
 
 /** Nobody gives a role, a tick or a tablet what they don't hold at this venue themselves (D212). */
 async function holdsHere(stx: ServiceTx, keys: readonly string[]): Promise<boolean> {
@@ -440,118 +417,6 @@ export async function assignAt(
 
 // --- roles ------------------------------------------------------------------------------------
 
-/** `role.copy`: a venue's own role, a copy of a default role or of another of its roles. */
-export async function copyRole(
-  stx: ServiceTx,
-  command: { readonly fromRoleId: string; readonly name: string },
-): Promise<ServiceResult> {
-  const fromId = await roleIdOf(stx, command.fromRoleId)
-  const { roles: found } = await lockStaffRows(stx, fromId === null ? [] : [fromId])
-  const source = liveRoleHere(stx, fromId === null ? undefined : found.get(fromId))
-  if (source === null) return refused(null, 'role_missing')
-  const holds = roleHolds(source)
-  const permissions = newPermissionsOfRole(holds)
-  // What the copy holds is written anew, so both are compared: what is copied, and what is stored. One
-  // of a later version stays behind.
-  const copied = source.permissions.filter(isPermissionKey)
-  if (!(await holdsHere(stx, [...new Set([...copied, ...permissions])]))) {
-    return refused(null, 'permission_not_held')
-  }
-  const id = newId('rl')
-  if (await roleNameTaken(stx, command.name, { id, venueId: stx.venueId })) {
-    return refused(null, 'role_name_taken')
-  }
-  await stx.tx.insert(roles).values({
-    id,
-    tenantId: stx.tenantId,
-    venueId: stx.venueId,
-    name: command.name,
-    permissions,
-    catalogueSeen: PERMISSION_LIST_VERSION,
-    madeFrom: source.kind ?? source.madeFrom,
-    ...stx.provenance,
-  })
-  await logRoleChange(stx, new Set([stx.venueId]), {
-    kind: 'role.changed',
-    toState: 'created',
-    details: { roleId: id, fromRoleId: source.id, ...heldBeforeAndAfter([], permissions) },
-  })
-  return accepted(null, { details: { roleId: id } })
-}
-
-/**
- * `role.update`: changes what a role holds, and renames a venue's own role.
- *
- * The venue's Staff and Manager roles are ticked and unticked here like any role it made itself
- * (Martin 11-09, #366): the first such change writes `edited_at`, and one Restro adds later arrives
- * unticked. `role.reset` undoes that. Three things this refuses: the Owner role, which is fixed;
- * renaming a default role, whose three names stay as Restro ships them (a venue that wants its own
- * name copies one); and taking permissions out while somebody who has the role holds more than the
- * actor does (D212).
- */
-export async function updateRole(
-  stx: ServiceTx,
-  command: {
-    readonly roleId: string
-    readonly name?: string | undefined
-    readonly permissions?: readonly Permission[] | undefined
-  },
-): Promise<ServiceResult> {
-  const roleId = await roleIdOf(stx, command.roleId)
-  const { roles: found } = await lockStaffRows(stx, roleId === null ? [] : [roleId])
-  const role = liveRoleHere(stx, roleId === null ? undefined : found.get(roleId))
-  if (role === null) return refused(null, 'role_missing')
-  if (!isEditable(role)) return refused(null, 'role_read_only')
-  const editableDefault = role.kind !== null
-
-  const before = roleHolds(role)
-  // What the ticks come back as: one the new list has no place for is not kept.
-  const keys = command.permissions === undefined ? null : newPermissionsOfRole(command.permissions)
-  const after = keys === null ? before : oldPermissionsOfRoles([{ kind: role.kind, keys }])
-  const added = after.filter((permission) => !before.includes(permission))
-  const removed = before.filter((permission) => !after.includes(permission))
-  const { at, refusal } = await roleWriteRefusal(stx, role, keys ?? role.permissions)
-  if (refusal !== null) return refusedBy(refusal)
-  const renamed = command.name !== undefined && command.name !== role.name
-  // The three default names stay as Restro ships them (#366).
-  if (renamed && editableDefault) return refused(null, 'role_read_only')
-  if (renamed && (await roleNameTaken(stx, command.name ?? '', role))) {
-    return refused(null, 'role_name_taken')
-  }
-  // An unedited default role whose ticks don't change is left as it is: marking it edited would
-  // freeze it, and a permission Restro adds later would stop reaching it.
-  if (!renamed && added.length === 0 && removed.length === 0) {
-    return accepted(null, { details: { roleId: role.id } })
-  }
-
-  await stx.tx
-    .update(roles)
-    .set({
-      name: command.name ?? role.name,
-      permissions: keys ?? role.permissions,
-      ...(keys === null ? {} : { catalogueSeen: PERMISSION_LIST_VERSION }),
-      editedAt: stx.now,
-      version: role.version + 1,
-      updatedAt: stx.now,
-      ...stx.provenance,
-    })
-    .where(eq(roles.id, role.id))
-  await logRoleChange(stx, at, {
-    kind: 'role.changed',
-    toState: 'updated',
-    details: {
-      roleId: role.id,
-      renamed,
-      ...(renamed ? { nameBefore: role.name, nameAfter: command.name } : {}),
-      holdsCount: after.length,
-      ...listDetails('added', added),
-      ...listDetails('removed', removed),
-      ...heldBeforeAndAfter(role.permissions, keys ?? role.permissions),
-    },
-  })
-  return accepted(null, { details: { roleId: role.id } })
-}
-
 /**
  * `role.reset`: puts a default role back as Restro ships it (#366), no longer marked as edited, so
  * a permission shipped later reaches it. The organisation's Owner role is never edited, so there is
@@ -567,11 +432,10 @@ export async function resetRole(
   if (role === null) return refused(null, 'role_missing')
   if (role.kind === null || role.kind === 'owner') return refused(null, 'role_read_only')
 
-  const before = roleHolds(role)
+  const before = role.permissions.filter(isPermissionKey)
   const keys = [...shippedRole(role.kind as ShippedRole).permissions]
-  const after = oldPermissionsOfRoles([{ kind: role.kind, keys }])
-  const added = after.filter((permission) => !before.includes(permission))
-  const removed = before.filter((permission) => !after.includes(permission))
+  const added = keys.filter((key) => !before.includes(key))
+  const removed = before.filter((key) => !keys.includes(key))
   // Nobody hands out what they don't hold, or takes from somebody who holds more, by a reset.
   const { at, refusal } = await roleWriteRefusal(stx, role, keys)
   if (refusal !== null) return refusedBy(refusal)
@@ -592,7 +456,7 @@ export async function resetRole(
     toState: 'reset',
     details: {
       roleId: role.id,
-      holdsCount: after.length,
+      holdsCount: keys.length,
       ...listDetails('added', added),
       ...listDetails('removed', removed),
       ...heldBeforeAndAfter(role.permissions, keys),

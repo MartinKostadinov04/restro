@@ -5,21 +5,20 @@
 // (D212); another organisation keeps its own; a second removal, one later or one at the
 // same moment, ends nothing twice; leaving one venue ends only what belonged to that venue.
 // Skipped without a database. The sign-ins themselves are the web app's (`leaving.test.ts` there).
-import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS, readOrderingSettings } from '../ordering-settings'
+import { DEFAULT_ROLE_PERMISSIONS } from '../testing/old-permissions/list'
 import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { readFacts } from './access/facts'
 import type { ServiceActor } from './context'
 import {
   applyService,
-  DEFAULT_ROLE_PERMISSIONS,
   endpointHashOf,
   readStaffSettings,
   readTonight,
@@ -29,6 +28,7 @@ import {
   signInStandingOf,
 } from './index'
 import { whoOf } from './night-read'
+import { keysHeld } from './testing/old-ticks'
 
 const { publicKey } = generateKeyPairSync('x25519')
 const OPTIONS = {
@@ -156,6 +156,12 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
   const access = (userId: string, venueId = world.venueId) =>
     readVenueAccess(world.app, {
       ...at(venueId),
+      actor: { kind: 'user', userId, sessionId: randomUUID() },
+    })
+  const held = (userId: string) =>
+    keysHeld(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
       actor: { kind: 'user', userId, sessionId: randomUUID() },
     })
   const standing = (userId: string, sessionId = 'none') =>
@@ -294,9 +300,7 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
     const device = await shareAt(world.venueId, await signIn(userId))
     await accepted({ type: 'staff.unassign', staffMemberId: staffId })
     expect(await access(userId)).toMatchObject({ ok: true })
-    expect((await access(userId)).ok && (await access(userId))).toMatchObject({
-      permissions: expect.arrayContaining(['settings.roles']),
-    })
+    expect(await held(userId)).toContain('roles.edit')
     expect(await listOf(world.venueId)).toContain(userId)
     expect(await deviceLive(device)).toBe(true)
     expect(await livePush(world.tenantId, userId)).toBe(1)
@@ -466,7 +470,8 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
     const there = await shareAt(secondVenue, await signIn(userId))
     await accepted({ type: 'staff.unassign', staffMemberId: staffId })
 
-    expect(await access(userId)).toMatchObject({ ok: true, permissions: [] })
+    expect(await access(userId)).toMatchObject({ ok: true })
+    expect(await held(userId)).toEqual([])
     expect((await access(userId, secondVenue)).ok).toBe(true)
     expect(await standing(userId)).toMatchObject({ ended: false })
     expect(await listOf(world.venueId)).toEqual([ownerId])

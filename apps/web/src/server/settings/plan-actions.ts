@@ -2,7 +2,7 @@
 
 // The plan editor's server actions (#397): thin wrappers over the plan commands, one change each.
 // Every write goes through `applyService` (rule 1) as the signed-in person, with
-// `settings.reservations`, so a PIN on a shared device never reaches them (D141).
+// `booking_settings.plan`, so a PIN on a shared device never reaches them (D141).
 //
 // **A plan that refuses to lie.** The geometry of a spot is checked three times, and the person is
 // told which rule met him every time, never a bare failure:

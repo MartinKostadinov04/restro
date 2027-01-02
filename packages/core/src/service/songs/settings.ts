@@ -6,7 +6,7 @@
 //
 // - **The size of the awaiting-play set is the DJ's too**: "adjustable from the DJ's own screen as
 //   well, because the person who knows the number is the DJ." So it has a command of its own under
-//   his key (`songs.queue`), while everything else is settings-class under the owner's.
+//   his key (`songs.waiting_size`), while the rest are settings permissions.
 // - **Who may open and close requests is not a setting** at all: it reuses the roles that already
 //   hold the ordering pause, on the DJ's own screen, so no key and no row stands for it.
 //

@@ -95,7 +95,7 @@ describe.skipIf(!hasDatabase)('a menu that changed a lot (as the restro_app role
     expect(await openAlerts()).toEqual([
       {
         audience: 'venue',
-        permission: 'alerts.answer',
+        permission: 'calls.see',
         subject_id: world.venueId,
         details: { hidden: 8, added: 2, raisedBy: 'read', integrationId: 'in_testbar' },
       },

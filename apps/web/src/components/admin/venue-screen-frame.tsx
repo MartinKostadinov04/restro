@@ -79,7 +79,7 @@ export async function VenueScreenFrame({
   }
   const deviceTabs = sharedDeviceTabsOf(deviceRights, viewer.modules)
   const songsOffer = songsOfferedBy({
-    sharedDevice: sharedDevice && !viewer.songsOnly,
+    sharedDevice,
     deviceTabs,
     screens: venueScreensOf(viewer),
   })
@@ -164,7 +164,7 @@ export async function VenueScreenFrame({
         ) : null}
         {/* A shared device's row, on the song screen too so it has a way back (#717); the booth's
             own DJ-only device has the one screen and no row (#526). */}
-        {sharedDevice && !viewer.songsOnly ? (
+        {sharedDevice ? (
           <DeviceScreenRow
             venueId={venue.id}
             current={screen}

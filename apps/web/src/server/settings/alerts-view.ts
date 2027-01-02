@@ -45,7 +45,7 @@ export interface AlertsView {
   readonly telegram: TelegramGroupView
   /** The accounts ticked now, strangers to this list included (a toggle keeps them). */
   readonly recipientIds: readonly string[]
-  /** What the signed-in person holds that the section needs beyond `settings.alerts`. */
+  /** What the signed-in person holds that the section needs beyond the alert permissions. */
   readonly canUnlinkPerson: boolean
   /** Who gets the alerts (`venue.alerts`). */
   readonly canRecipients: boolean

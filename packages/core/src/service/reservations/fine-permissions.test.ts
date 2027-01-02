@@ -235,7 +235,7 @@ describe.skipIf(!hasDatabase)('one fine permission at a time', () => {
   it('has a row for every command a person sends', () => {
     const asked = new Set(ASKED.map(([command]) => command.type))
     const missing = Object.entries(RESERVATION_COMMANDS)
-      .filter(([, command]) => command.permission !== null)
+      .filter(([, command]) => (command.origins as readonly string[]).includes('staff'))
       .map(([type]) => type)
       .filter((type) => !asked.has(type))
     expect(missing).toEqual([])
@@ -300,10 +300,10 @@ describe.skipIf(!hasDatabase)('one fine permission at a time', () => {
 
   it('names what it asks on every command a person sends', () => {
     const silent = Object.entries({ ...RESERVATION_COMMANDS, ...SONG_COMMANDS })
-      .filter(([, command]) => command.permission !== null)
+      .filter(([, command]) => (command.origins as readonly string[]).includes('staff'))
       .filter(([, command]) => !('asks' in command) && !('asksOf' in command))
       .map(([type]) => type)
     // Answering a guest's report of a song has no permission of its own in the list yet.
-    expect(silent).toEqual(['songs.reply_report'])
+    expect(silent).toEqual([])
   })
 })

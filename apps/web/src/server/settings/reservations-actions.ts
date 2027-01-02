@@ -1,7 +1,7 @@
 'use server'
 
 // The Reservations section's server actions (#325): thin wrappers over the reservation commands,
-// one reversible change each. Each is a person's settings change: `settings.reservations` and a
+// one reversible change each. Each is a person's settings change: a `booking_settings` permission and a
 // sign-in of the last 15 minutes, which the service write path checks (a PIN never reaches it) and
 // the screen words. Nothing here is saved as a whole form. A change the booking page shows (the
 // online booking switch, a closed date, what guests may choose) queues the venue's booking file

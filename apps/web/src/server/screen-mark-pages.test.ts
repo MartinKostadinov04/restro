@@ -69,8 +69,11 @@ const venue = { id: 'vn_1', timezone: 'Europe/Sofia', serviceDayEndsAt: '07:00' 
 const viewer = {
   sharedDevice: false,
   venueRole: true,
-  staffOnly: false,
-  songsOnly: false,
+  menu: true,
+  design: true,
+  tables: true,
+  tonight: true,
+  settings: new Set<never>(),
 } as const
 const who = {
   tenantId: 'tn_1',

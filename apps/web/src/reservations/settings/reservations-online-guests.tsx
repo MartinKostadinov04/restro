@@ -11,7 +11,7 @@
 //     spot itself stops the next booking. The switch is off, with the one line saying why, while
 //     the choice is anything else; changing the choice away from spots turns it off (the command).
 //
-// A role without `settings.reservations` sees both values as text.
+// A role without `booking_settings.online` sees both values as text.
 import type { BookingGuestMay as GuestMay } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'

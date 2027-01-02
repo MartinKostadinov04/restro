@@ -1377,8 +1377,8 @@ const CloseUnresolved = z.strictObject({ venueId, reservationId: idSchema('rv') 
 /**
  * "Close as unresolved" (#661): a prepayment whose payment never settled, 7 days past its capture
  * deadline, is closed in Restro only; nothing is sent to the payment provider, whose dashboard
- * says how it ended. An owner's (`settings.connect_payments`) on a fresh sign-in, as disconnecting
- * the provider is: no PIN is ever taken here, and a shared device is answered
+ * says how it ended. It needs `booking_money.close` on a fresh sign-in, as disconnecting the
+ * provider does: no PIN is ever taken here, and a shared device is answered
  * `own_sign_in_required`.
  */
 export const closeUnresolvedPrepaymentAction = action(
@@ -1517,7 +1517,7 @@ const PrivateNote = z.strictObject({
 
 /**
  * Keeps a guest on the person's own private list with a note, or takes him off it (D140). Only
- * the person's own sign-in reaches it (`settings.guests`): no PIN is ever taken here.
+ * the person's own sign-in reaches it (`guests.notes_edit`): no PIN is ever taken here.
  */
 export const privateNoteAction = action(
   {

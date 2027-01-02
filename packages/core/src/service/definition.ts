@@ -15,7 +15,6 @@ import type { CommandProof } from './access/passed'
 import type { ServiceActor, ServiceOrigin, Via } from './context'
 import type { LeaseTx } from './leases'
 import type { LogEntryInput, LogKind } from './log'
-import type { Permission } from './permissions'
 import type { ServiceResult } from './results'
 import type { SendMenu } from './send-menu'
 
@@ -51,8 +50,6 @@ export interface ServiceTx extends LeaseTx {
   readonly actor: ServiceActor
   /** When the actor last entered their password, when the caller said it. */
   readonly signedInAt: Date | undefined
-  /** What the actor holds at the venue (empty for guests and the worker). */
-  readonly permissions: ReadonlySet<Permission>
   /**
    * Whether the actor holds this permission here, for a check that depends on the row. Only for a
    * command that names what it asks (`asks`, `asksOf`); any other, and the worker, holds none.
@@ -157,19 +154,11 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
   /** A strict object with a literal `type`. */
   readonly schema: S
   readonly origins: readonly ServiceOrigin[]
-  /** What a staff actor must hold; null for guest and worker commands. */
-  readonly permission: Permission | null
   /**
-   * For a command whose parts need different rights (`pay_first.set`: the venue's choices and a
-   * table's): the permission this command needs, which replaces `permission` (kept as the
-   * command's usual one). Left out: `permission`.
-   */
-  permissionOf?(command: z.infer<S>): Permission
-  /**
-   * The permission of the new list (D212) this command checks, in place of `permission`,
-   * `alsoPermittedBy` and `alsoNeeds`: those stay as what it asked before, until #1281. One key, or
-   * any one of several, where which of them is needed depends on the row (the handler asks,
-   * `stx.may`), or an action whose sign-in level is its own (`access/action-sign-in.ts`).
+   * The permission a staff actor must hold (D212): one key, or any one of several, where which of
+   * them is needed depends on the row (the handler asks, `stx.may`), or an action whose sign-in
+   * level is its own (`access/action-sign-in.ts`). Left out: only guest and worker commands, which
+   * a person is refused.
    */
   readonly asks?:
     | PermissionKey
@@ -178,17 +167,6 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
   /** Where its parts need different rights, every key this command needs. */
   asksOf?(command: z.infer<S>): readonly PermissionKey[]
   /**
-   * Wider rights that let a staff actor run the command too: any one of them is enough in place of
-   * the needed permission (`reservation.edit` and `.cancel` are tonight's work, and the booking
-   * book's key covers them, D135 13.18). Never a settings-class permission. Left out: none.
-   */
-  readonly alsoPermittedBy?: readonly Permission[]
-  /**
-   * Permissions a staff actor needs beside the one above, every one of them (`songs.open_door`:
-   * the ordering pause and the DJ's queue). Left out: none.
-   */
-  readonly alsoNeeds?: readonly Permission[]
-  /**
    * The permission of the new list (D212) that this command checks, for a command that calls a writer
    * of `core/apply` which asks for its proof. Whoever its check lets through must hold it. Left out:
    * it calls none.
@@ -196,7 +174,7 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
   readonly proves?: CommandProof
   /**
    * What this command proves where its parts need different rights (`pay_first.set`): it goes with
-   * `permissionOf` and replaces `proves` (kept as the command's usual one). Left out: `proves`.
+   * `asksOf` and replaces `proves` (kept as the command's usual one). Left out: `proves`.
    */
   provesOf?(command: z.infer<S>): CommandProof
   /**

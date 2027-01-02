@@ -82,6 +82,7 @@ import {
 } from './access-wait'
 import { closeAlertRows } from './alert-rows'
 import {
+  alertPermission,
   PAYMENT_ACCESS_WAITING_KIND,
   PAYMENT_REFUND_ALARM_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
@@ -119,15 +120,6 @@ import {
 } from './refund-steps'
 import { refundAlarm } from './refund-tripwire'
 import { accepted, refused } from './results'
-
-/** The Tonight permission of "Not served": whoever may answer a sent order and the alerts. */
-export const REFUND_LINE_PERMISSION = 'alerts.answer' as const
-
-/** What the route's switch asked before the new list (D212): it asks `restro.refunds_on` now. */
-const ROUTE_PERMISSION = 'settings.connect_payments' as const
-
-/** The alerts of the nightly alarm and of a stray refund are for owners and managers. */
-const ALERT_PERMISSION = 'money.follow_up' as const
 
 const refundId = idSchema('rf')
 
@@ -261,7 +253,7 @@ async function raiseAlert(
     kind,
     audience: 'venue',
     subjectId,
-    permission: ALERT_PERMISSION,
+    permission: alertPermission(kind, 'venue'),
     details,
     ...stx.provenance,
     updatedAt: sql`now()`,
@@ -380,7 +372,7 @@ export async function tripStrayRefund(
     kind: PAYMENT_REFUND_ROUTE_OFF_KIND,
     audience: 'venue',
     subjectId: payment.id,
-    permission: ALERT_PERMISSION,
+    permission: alertPermission(PAYMENT_REFUND_ROUTE_OFF_KIND, 'venue'),
     details: {
       reason: 'stray',
       providerKind: payment.providerKind,
@@ -441,7 +433,6 @@ export function paymentRefundLine() {
       quantity: z.string().regex(QUANTITY).optional(),
     }),
     origins: ['staff'],
-    permission: REFUND_LINE_PERMISSION,
     asks: 'payments.refund_line',
     // A second tap on the same line is refused by the line's own once-only rule, whoever taps.
     idempotency: 'by_state',
@@ -1159,7 +1150,6 @@ export function paymentRefundSent() {
       requestId: RefusalRequestIdSchema.nullable().optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const [found] = await stx.tx
@@ -1351,7 +1341,6 @@ export function paymentRefundRouteOn() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('payment_account.refund_route_on') }),
     origins: ['staff'],
-    permission: ROUTE_PERMISSION,
     asks: 'restro.refunds_on',
     idempotency: 'by_nature',
     async handle(stx) {

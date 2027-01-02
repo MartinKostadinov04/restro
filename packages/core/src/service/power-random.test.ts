@@ -59,10 +59,8 @@ const change = fc.record({
   what: fc.constantFrom(
     'save',
     'save',
-    'update',
     'reset',
     'duplicate',
-    'copy',
     'add',
     'assign',
     'unassign',
@@ -205,14 +203,10 @@ describe.skipIf(!hasDatabase)('any change to people and roles (as the restro_app
     switch (one.what) {
       case 'save':
         return { type: 'role.save', roleId, version, add: one.add, remove: one.remove }
-      case 'update':
-        return { type: 'role.update', roleId, permissions: ['settings.roles', 'alerts.answer'] }
       case 'reset':
         return { type: 'role.reset', roleId }
       case 'duplicate':
         return { type: 'role.duplicate', fromRoleId: roleId, name }
-      case 'copy':
-        return { type: 'role.copy', fromRoleId: roleId, name }
       case 'add':
         return { type: 'staff.add', displayName: name, roleId }
       case 'assign':

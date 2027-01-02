@@ -124,7 +124,6 @@ function paymentRefundAnswer() {
       answer: z.enum(REFUND_ANSWERS),
     }),
     origins: ['staff'],
-    permission: 'money.follow_up',
     asks: 'payments.answer',
     idempotency: 'by_nature',
     undoable: { kinds: [ANSWERED] },
@@ -174,7 +173,6 @@ function paymentRefundAnswerUndo() {
       undo: UndoTokenSchema,
     }),
     origins: ['staff'],
-    permission: 'money.follow_up',
     asks: 'payments.answer',
     idempotency: 'by_nature',
     undoStale: (stx, command, entry) =>
@@ -219,7 +217,6 @@ function paymentNoReceipt() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('payment.no_receipt'), refundId }),
     origins: ['staff'],
-    permission: 'money.follow_up',
     asks: 'payments.answer',
     idempotency: 'by_nature',
     undoable: { kinds: [NO_RECEIPT] },
@@ -265,7 +262,6 @@ function paymentNoReceiptUndo() {
       undo: UndoTokenSchema,
     }),
     origins: ['staff'],
-    permission: 'money.follow_up',
     asks: 'payments.answer',
     idempotency: 'by_nature',
     undoStale: (stx, command, entry) =>

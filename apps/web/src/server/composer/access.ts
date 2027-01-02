@@ -90,6 +90,12 @@ export const venueToShow = cache(
     (await accessToShow()).check('venue.see', { venueId }) ?? notFound(),
 )
 
+/** As `menuToShow`, for the venue's reservation settings. */
+export const bookingSettingsToShow = cache(
+  async (venueId: string): Promise<Can<'booking_settings.see'>> =>
+    (await accessToShow()).check('booking_settings.see', { venueId }) ?? notFound(),
+)
+
 /**
  * The first of the organisation's live venues where the person holds `key`: the proof that they see
  * that part of some venue, for a page about the organisation that is open to them too.

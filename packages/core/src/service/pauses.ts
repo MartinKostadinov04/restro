@@ -196,7 +196,6 @@ export function pauseOrdering() {
       undo: UndoTokenSchema.optional(),
     }),
     origins: ['staff'],
-    permission: 'ordering.pause',
     asks: 'tonight.pause',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -258,7 +257,6 @@ export function liftOrdering() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('ordering.lift'), pauseId: idSchema('pa') }),
     origins: ['staff'],
-    permission: 'ordering.lift',
     asks: 'tonight.pause_lift',
     idempotency: 'by_nature',
     undoable: { kinds: ['pause.lifted'] },
@@ -279,7 +277,6 @@ export function undoPause() {
       undo: UndoTokenSchema,
     }),
     origins: ['staff'],
-    permission: 'ordering.pause',
     asks: 'tonight.pause',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
@@ -402,7 +399,6 @@ export function pauseConnection() {
       diagnosis: ConnectionDiagnosisSchema.optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const held = await holdTables(stx, await tablesOf(stx))
@@ -578,7 +574,6 @@ export function transitionPause() {
       diagnosis: ConnectionDiagnosisSchema.optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const [pause] = await stx.tx.select().from(pauses).where(eq(pauses.id, command.pauseId))
@@ -645,7 +640,6 @@ export function sweepPauses() {
   return defineCommand({
     schema: z.strictObject({ type: z.literal('sweep') }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx) {
       const due = await stx.tx

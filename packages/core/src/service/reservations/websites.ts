@@ -2,7 +2,7 @@
 // in a frame, kept in `reservation_settings.online.websites` (`OnlineSettingsSchema`). A list of
 // records on Settings › Reservations: "Add your website" adds one, and removing one is one tap
 // with Undo, which is the screen sending the other command back. Settings-class like the rest of
-// the online settings: `settings.reservations`, the person's own sign-in, the password again after
+// the online settings: `booking_settings.online`, the person's own sign-in, the password again after
 // a stale one; and locked, because `online` is written back whole (C7).
 //
 // The address is checked by the command's schema (`WebsiteOriginSchema`): an `https://` origin with

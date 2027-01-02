@@ -1,5 +1,5 @@
 // The venue's reservation settings (ticket #323; D135, D138, D140, D141). One row per venue,
-// written by this one command. `settings.reservations`, so it needs the person's own sign-in.
+// written by this one command. A `booking_settings` permission, so it needs the person's own sign-in.
 //
 // The turn time is **the** turn time (D135): how long a spot is held, and so the shortest gap
 // before the next booking. There is no second setting beside it, and no default is invented

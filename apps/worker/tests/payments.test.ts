@@ -994,7 +994,7 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
             where kind = 'paying_paused' and subject_id = $1 and done_at is null`,
           [demo.venueId],
         )
-        expect(raised).toEqual([{ kind: 'paying_paused', permission: 'money.follow_up' }])
+        expect(raised).toEqual([{ kind: 'paying_paused', permission: 'payments.todo_see' }])
         // A new Pay is refused; ordering is not paused.
         await expect(pay(1)).rejects.toThrow(/paying_paused/)
         expect(

@@ -30,6 +30,11 @@ vi.mock('@/server/composer/access', () => ({
   menuToShow: async () => ({}),
   menuKeysToShow: async () => listed.held,
 }))
+// The guest filter's switch is drawn for `venue.features`.
+vi.mock('@/server/settings/rights', () => ({
+  venueKeysShown: async (_venueId: string, keys: readonly string[]) =>
+    keys.filter((key) => (listed.held as readonly string[]).includes(key)),
+}))
 vi.mock('@/server/db', () => ({ getPool: () => ({}) }))
 vi.mock('@/server/till-label', () => ({
   loadTillLabels: async () => [],
@@ -80,7 +85,7 @@ const venue = {
 describe('a language guests do not see', () => {
   it('has its name field, and a name typed in it is saved', async () => {
     const user = userEvent.setup()
-    renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue }), { locale: 'en' })
+    renderWithIntl(await TagsSubtab({ tenantId: 'tn', venue }), { locale: 'en' })
     expect(screen.queryByTestId('tag-gap')).toBeNull()
     await user.click(screen.getByTestId('tag-names'))
     const panel = await screen.findByTestId('names-panel')
@@ -100,7 +105,7 @@ describe('a language guests do not see', () => {
   it('is warned of once guests see it', async () => {
     const settings = { menu_languages: { shown: { bg_BG: true, de_DE: true }, from_till: [] } }
     const seen = { ...venue, settings } as typeof venue
-    renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue: seen }), {
+    renderWithIntl(await TagsSubtab({ tenantId: 'tn', venue: seen }), {
       locale: 'en',
     })
     expect(within(screen.getByTestId('tag-row')).getByTestId('tag-gap').textContent).toBe(
@@ -114,7 +119,7 @@ describe('the venue’s attributes', () => {
 
   it('stand under the tags, each list changed by its own permission', async () => {
     listed.attributes = [attribute]
-    const view = renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue }), {
+    const view = renderWithIntl(await TagsSubtab({ tenantId: 'tn', venue }), {
       locale: 'en',
     })
     expect(screen.getByTestId('attribute-row').textContent).toContain('On 0 items')
@@ -122,7 +127,7 @@ describe('the venue’s attributes', () => {
     expect(screen.queryByTestId('attribute-pencil')).toBeNull()
     view.unmount()
     listed.held = ['menu.attributes_edit']
-    renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue }), { locale: 'en' })
+    renderWithIntl(await TagsSubtab({ tenantId: 'tn', venue }), { locale: 'en' })
     expect(screen.queryByTestId('tag-pencil')).toBeNull()
     expect(screen.getByTestId('attribute-pencil')).toBeTruthy()
   })
@@ -130,7 +135,7 @@ describe('the venue’s attributes', () => {
   it('say as the page opens that one waits for the next publish', async () => {
     listed.attributes = [{ ...attribute, guestsSee: false }]
     listed.waiting = [KEY]
-    renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue }), { locale: 'en' })
+    renderWithIntl(await TagsSubtab({ tenantId: 'tn', venue }), { locale: 'en' })
     expect(screen.getByTestId('attribute-after-publish').textContent).toBe(
       'Guests will see the change after you publish.',
     )
@@ -150,7 +155,7 @@ describe('the headings from the POS', () => {
   const show = async (held: string[]) => {
     listed.headings = [heading]
     listed.held = held
-    return renderWithIntl(await TagsSubtab({ tenantId: 'tn', role: 'owner', venue }), {
+    return renderWithIntl(await TagsSubtab({ tenantId: 'tn', venue }), {
       locale: 'en',
     })
   }

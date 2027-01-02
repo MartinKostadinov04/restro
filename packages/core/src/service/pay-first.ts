@@ -451,7 +451,6 @@ export function paymentEntered() {
       code: CodeSchema.nullable(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -488,14 +487,7 @@ export function paymentEntered() {
         return at(payment, 'cancelling', true, busy?.details)
       }
       await move(stx, locked, 'unconfirmed', { reason: 'enter_unknown' }, { code: command.code })
-      await raise(
-        stx,
-        locked,
-        PAYMENT_UNCONFIRMED_KIND,
-        'money.follow_up',
-        { question: 'till' },
-        true,
-      )
+      await raise(stx, locked, PAYMENT_UNCONFIRMED_KIND, { question: 'till' }, true)
       await movePayFirstSentOrder(stx, payment, ['waiting'], 'unconfirmed', {
         reason: 'enter_unknown',
       })
@@ -525,7 +517,6 @@ export function paymentPricesChanged() {
       read: z.enum(['pos', 'menu']).default('pos'),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId)
@@ -737,7 +728,6 @@ export function paymentPayFirstChecked() {
       heldMinor: MinorSchema.nullable(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const locked = await lockRoute(stx, command.paymentId, {
@@ -779,14 +769,7 @@ export function paymentPayFirstChecked() {
           { reason: 'entered_check_failed' },
           { why: check.why },
         )
-        await raise(
-          stx,
-          locked,
-          PAYMENT_UNCONFIRMED_KIND,
-          'money.follow_up',
-          { question: 'till' },
-          true,
-        )
+        await raise(stx, locked, PAYMENT_UNCONFIRMED_KIND, { question: 'till' }, true)
         return at(payment, 'unconfirmed', true, { reason: 'entered_check_failed', why: check.why })
       }
       // What the POS closed, line by line (#197): a dropped line is not paid, a lowered one is

@@ -7,18 +7,17 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
-
 import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { hashTableCode } from '../qr'
+import { newPermissionsOfRole } from '../testing/old-permissions/convert'
+import { PERMISSIONS } from '../testing/old-permissions/list'
 import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
-import { newPermissionsOfRole } from './access'
 import { applyService } from './apply-service'
 import { guestAct, guestPayment, hashPaymentHandle } from './guest'
 import { GUEST_LIMITS, type GuestLimit, GuestLimiter, type GuestLimitName } from './guest-limits'
-import { PERMISSIONS } from './permissions'
 
 const SEED = ['restro', 'system', 'attack-seed'] as const
 const LOOSE = Object.fromEntries(
@@ -93,7 +92,7 @@ const STAFF: readonly [string, (row: Row) => Record<string, unknown>][] = [
   ['ordering.pause a bar', (r) => ({ type: 'ordering.pause', barId: r.bar })],
   ['ordering.lift', (r) => ({ type: 'ordering.lift', pauseId: r.pause })],
   // The people of another venue: a role here must not reach them (staff.ts's other-venue check).
-  ['role.update', (r) => ({ type: 'role.update', roleId: r.role, permissions: [...PERMISSIONS] })],
+  ['role.save', (r) => ({ type: 'role.save', roleId: r.role, version: 1, add: [], remove: [] })],
   ['role.archive', (r) => ({ type: 'role.archive', roleId: r.role })],
   [
     'staff.rename',

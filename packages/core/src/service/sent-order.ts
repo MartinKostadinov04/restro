@@ -29,6 +29,7 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { type LandingBasis, LandingBasisSchema } from '../landing-match'
+import { alertPermission } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import {
   holdsLease,
@@ -270,7 +271,7 @@ async function pauseAndAlert(stx: ServiceTx, sent: SentOrder): Promise<void> {
     kind: ORDER_UNCONFIRMED_ALERT,
     audience: 'venue',
     subjectId: sent.id,
-    permission: 'alerts.answer',
+    permission: alertPermission(ORDER_UNCONFIRMED_ALERT, 'venue'),
     // What a waiter needs at the till (D116): the reference, the items by the POS's names, the
     // time it was sent and the bill before it. Never a note.
     details: {
@@ -490,7 +491,6 @@ export const SENT_ORDER_COMMANDS = {
   'sent_order.start': defineCommand({
     schema: z.strictObject({ type: z.literal('sent_order.start'), tableId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: startSentOrder,
   }),
@@ -510,14 +510,12 @@ export const SENT_ORDER_COMMANDS = {
       landingBasis: LandingBasisSchema.optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: transitionSentOrder,
   }),
   'sent_order.expire': defineCommand({
     schema: z.strictObject({ type: z.literal('sent_order.expire'), tableId }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: expireSentOrder,
   }),

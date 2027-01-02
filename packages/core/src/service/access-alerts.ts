@@ -86,7 +86,6 @@ export function payingCallRefused() {
       requestId: RequestId,
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const { action, providerKind, call, code, requestId } = command
@@ -133,7 +132,6 @@ export function payingRefundKey() {
       requestId: RequestId,
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const { action, providerKind, requestId } = command

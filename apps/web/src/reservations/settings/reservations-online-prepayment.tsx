@@ -18,7 +18,7 @@
 //     prepayment off a close; saved at once with Undo.
 //
 // The rows show only where the platform lets them (`prepaymentsAllowed`: off by default, always off
-// in production). A role without `settings.reservations` sees the values as text.
+// in production). A role without `booking_settings.prepay` sees the values as text.
 import { decimalToMinor, MoneyError, minorToDecimal, venuePath } from '@restro/core'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'

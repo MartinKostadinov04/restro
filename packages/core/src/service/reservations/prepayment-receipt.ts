@@ -247,7 +247,6 @@ export const PREPAYMENT_RECEIPT_COMMANDS = {
   'prepayment.receipt': defineCommand({
     schema: PrepaymentReceiptSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: prepaymentReceipt,
   }),
@@ -256,7 +255,6 @@ export const PREPAYMENT_RECEIPT_COMMANDS = {
   'prepayment.receipt_number': defineCommand({
     schema: PrepaymentReceiptNumberSchema,
     origins: ['staff'],
-    permission: 'alerts.answer',
     asks: 'calls.receipt_number',
     quickOnSharedDevice: true,
     idempotency: 'by_nature',

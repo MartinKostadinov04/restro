@@ -3,41 +3,57 @@
 // actions behind the menu's screens, so all of them answer alike.
 //
 // Everything here answers from the one reading of the sign-in's roles this request made
-// (`factsOfSignIn`): an owner or admin of the organisation opens every venue's screens, and so does
-// Restro's team (D211). Anyone else opens what their roles at the venue hold (`venueRoleIn`), and
-// nothing without one. A write is checked again by its own command.
+// (`factsOfSignIn`): a person opens what their roles at the venue hold, those for the whole
+// organisation counting at every venue, and nothing without one; Restro's team opens every venue's
+// screens (D211). A write is checked again by its own command.
 import { readModules, type VenueKey, type VenueScreen } from '@restro/core'
-import { type ActorFacts, holdsAtVenue, readSongAccess, venueRoleIn } from '@restro/core/service'
+import {
+  type ActorFacts,
+  holdsAtVenue,
+  holdsOfOrganization,
+  holdsRoleIn,
+  readSongAccess,
+} from '@restro/core/service'
+
+import {
+  SECTION_READS,
+  type SettingsRights,
+  settingsModuleOfScreen,
+  settingsSectionsOf,
+  unreadableSections,
+} from '@/components/admin/workspace-tab-defs'
 
 import { getPool } from './db'
 import { reservationsOffered } from './reservations/load'
-import { canManageIntegration } from './roles'
+import { payingOffered } from './settings/paying-offer'
 import { isRestroTeam, signedInActor } from './staff/acting'
 import { factsOfSignIn, tabletOfSignIn } from './staff/facts'
 import {
   mayWatchPublisher,
   type OrganizationViewer,
+  opensBesideTheNight,
   opensVenueScreen,
   SCREEN_MODULE,
+  SETTINGS_SEES,
+  type SettingsScreenWithSees,
   screenFactsOf,
+  TONIGHT_SEES,
   type VenueViewer,
 } from './venue-screen-rules'
-import { getVenue, listVenues } from './venues'
+import { getVenue, listVenues, venueHasTill } from './venues'
 
 /** The signed-in person, as `requireTenant` gives them. */
 export interface VenuePerson {
   readonly tenantId: string
   readonly userId: string
   readonly sessionId: string
-  /** What they are for the whole organisation (`organizationRoleIn`): owner, admin or member. */
-  readonly role: string
   /** What this request read of the sign-in; read here when left out (`factsOfSignIn`). */
   readonly facts?: ActorFacts | undefined
 }
 
 /** The person `requireTenant` answered with. */
 export function venuePersonOf(tenant: {
-  readonly organization: { readonly id: string; readonly role: string }
+  readonly organization: { readonly id: string }
   readonly user: { readonly id: string }
   readonly sessionId: string
   readonly facts?: ActorFacts | undefined
@@ -46,33 +62,27 @@ export function venuePersonOf(tenant: {
     tenantId: tenant.organization.id,
     userId: tenant.user.id,
     sessionId: tenant.sessionId,
-    role: tenant.organization.role,
     facts: tenant.facts,
   }
 }
 
-/** A person with every venue's screens: an owner or admin of the organisation, or Restro's team. */
+/** A person with every venue's screens without a role there: Restro's team (D211). */
 export async function reachesEveryVenue(person: VenuePerson): Promise<boolean> {
-  return canManageIntegration(person.role) || (await isRestroTeam(person))
+  return isRestroTeam(person)
 }
 
-/**
- * A role at the venue, whether it is Staff's rights or fewer there (D157), and whether it is the
- * DJ's own rights and nothing beyond (D171, #526). The last says what the role holds and not what
- * the venue has switched on: with song requests off a DJ still opens no other screen (#1243).
- */
+/** Whether they have a role at the venue which allows something (`VenueViewer.venueRole`). */
 async function venueRoleOf(
   person: VenuePerson,
   venueId: string,
   everyVenue: boolean,
-): Promise<Pick<VenueViewer, 'venueRole' | 'staffOnly' | 'songsOnly'>> {
-  if (everyVenue) return { venueRole: true, staffOnly: false, songsOnly: false }
-  return venueRoleIn(await factsOfSignIn(person), venueId)
+): Promise<boolean> {
+  return everyVenue || holdsRoleIn(await factsOfSignIn(person), venueId)
 }
 
-/** Whether the person has a role at this venue (`VenueViewer.venueRole`), as a person of their own. */
+/** Whether the person has a role at this venue, as a person of their own. */
 export async function holdsRoleAt(person: VenuePerson, venueId: string): Promise<boolean> {
-  return (await venueRoleOf(person, venueId, await reachesEveryVenue(person))).venueRole
+  return venueRoleOf(person, venueId, await reachesEveryVenue(person))
 }
 
 /**
@@ -99,9 +109,62 @@ export async function holdsOrIsTeam(
   return (await isRestroTeam(person)) || holdsAtVenue(await factsOfSignIn(person), venueId, key)
 }
 
+/**
+ * The Settings screens of the venue the person is offered a section of: one who holds a permission
+ * of `SETTINGS_SEES` and may read none of the sections (the menu source's at a venue with no till,
+ * the payment account's where paying is not offered) has no screen to be sent to.
+ */
+async function settingsOf(
+  person: VenuePerson,
+  venue: { readonly id: string },
+): Promise<ReadonlySet<SettingsScreenWithSees>> {
+  const keys = [
+    ...new Set<VenueKey>([
+      ...Object.values(SETTINGS_SEES).flat(),
+      ...SECTION_READS.general,
+      'venue.alerts',
+      'venue.telegram',
+    ]),
+  ]
+  const answers = await Promise.all(keys.map((key) => holdsOrIsTeam(person, venue.id, key)))
+  const held = new Set(keys.filter((_, i) => answers[i]))
+  const holding = (Object.keys(SETTINGS_SEES) as SettingsScreenWithSees[]).filter((screen) =>
+    SETTINGS_SEES[screen].some((key) => held.has(key)),
+  )
+  // Both facts about the venue's POS are read only where the answer hangs on them.
+  const [hasTill, paying] = await Promise.all([
+    held.has('venue_pos.see') && !held.has('venue.see')
+      ? venueHasTill(person.tenantId, venue.id)
+      : false,
+    held.has('account.see') && !held.has('venue.see')
+      ? payingOffered(person.tenantId, venue.id)
+      : held.has('account.see'),
+  ])
+  const rights: SettingsRights = {
+    roles: held.has('people.see') || held.has('roles.see') || held.has('devices.see'),
+    alerts: held.has('venue.alerts') || held.has('venue.telegram'),
+    versions: held.has('publish.see'),
+    paying,
+    // Which modules are on is `opensVenueScreen`'s to answer, not this.
+    modules: { ordering: true, reservations: true, song_requests: true },
+    unreadable: unreadableSections((key) => held.has(key), hasTill),
+  }
+  return new Set(
+    holding.filter((screen) => {
+      const module = settingsModuleOfScreen(screen)
+      return module !== null && settingsSectionsOf(hasTill, rights, module).length > 0
+    }),
+  )
+}
+
 /** True when the role of the shared tablet this sign-in is holds `key`, with nobody named. */
 async function tabletHolds(person: VenuePerson, key: VenueKey): Promise<boolean> {
   return (await factsOfSignIn(person)).tablet?.keys.includes(key) === true
+}
+
+/** Whether `holds` answers yes to any of the permissions that open Tonight. */
+async function opensTonight(holds: (key: VenueKey) => Promise<boolean>): Promise<boolean> {
+  return (await Promise.all(TONIGHT_SEES.map(holds))).includes(true)
 }
 
 /**
@@ -116,30 +179,35 @@ async function viewerReading(
   read: { readonly reservations: () => boolean | Promise<boolean>; readonly songs: boolean },
 ): Promise<VenueViewer> {
   const modules = readModules(venue.settings)
-  const [role, menu, design, tables, tonight, reservations, songs] = await Promise.all([
-    // A shared device is its own venue's and no other's (D122 §7), whoever's account it is. What it
-    // opens there is its own role's, a screen at a time.
-    deviceVenueId !== null
-      ? { venueRole: deviceVenueId === venue.id, staffOnly: false, songsOnly: false }
-      : venueRoleOf(person, venue.id, everyVenue),
-    deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'menu.see'),
-    deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'design.see'),
-    deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'tables.see'),
-    deviceVenueId === null
-      ? holdsOrIsTeam(person, venue.id, 'tonight.see')
-      : deviceVenueId === venue.id && tabletHolds(person, 'tonight.see'),
-    read.reservations(),
-    songsOf(person, venue.id, read.songs && modules.song_requests),
-  ])
+  const [venueRole, menu, design, tables, tonight, reservations, songs, settings, songsHeld] =
+    await Promise.all([
+      // A shared device is its own venue's and no other's (D122 §7), whoever's account it is. What it
+      // opens there is its own role's, a screen at a time.
+      deviceVenueId !== null
+        ? deviceVenueId === venue.id
+        : venueRoleOf(person, venue.id, everyVenue),
+      deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'menu.see'),
+      deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'design.see'),
+      deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'tables.see'),
+      deviceVenueId === null
+        ? opensTonight((key) => holdsOrIsTeam(person, venue.id, key))
+        : deviceVenueId === venue.id && opensTonight((key) => tabletHolds(person, key)),
+      read.reservations(),
+      songsOf(person, venue.id, read.songs && modules.song_requests),
+      deviceVenueId === null ? settingsOf(person, venue) : new Set<SettingsScreenWithSees>(),
+      deviceVenueId === null && holdsOrIsTeam(person, venue.id, 'songs.see'),
+    ])
   return {
     sharedDevice: deviceVenueId !== null,
-    ...role,
+    venueRole,
     menu,
     design: menu && design,
     tables,
     tonight,
     reservations,
     songs,
+    settings,
+    songsHeld,
     modules,
   }
 }
@@ -261,13 +329,24 @@ export async function organizationViewerFor(person: VenuePerson): Promise<Organi
     tabletOfSignIn(person),
     reachesEveryVenue(person),
   ])
-  if (device !== null || everyVenue) {
-    return { sharedDevice: device !== null, everyVenue, serviceOnlyAt: [] }
-  }
-  const roles = await Promise.all(
-    (await listVenues(person.tenantId)).map((venue) => venueRoleOf(person, venue.id, false)),
+  if (device !== null) return { sharedDevice: true, ofOrganization: false, serviceOnlyAt: [] }
+  const atVenues = await Promise.all(
+    (await listVenues(person.tenantId)).map(async (venue) => {
+      const [venueRole, menu, tables, settings] = await Promise.all([
+        venueRoleOf(person, venue.id, everyVenue),
+        holdsOrIsTeam(person, venue.id, 'menu.see'),
+        holdsOrIsTeam(person, venue.id, 'tables.see'),
+        settingsOf(person, venue),
+      ])
+      return { venueRole, menu, tables, settings }
+    }),
   )
-  return organizationViewerOf(false, roles)
+  return organizationViewerOf(await ofOrganization(person), atVenues)
+}
+
+/** Whether the person holds a permission of the organisation, or is of Restro's team. */
+export async function ofOrganization(person: VenuePerson): Promise<boolean> {
+  return (await isRestroTeam(person)) || holdsOfOrganization(await factsOfSignIn(person))
 }
 
 /**
@@ -275,14 +354,14 @@ export async function organizationViewerFor(person: VenuePerson): Promise<Organi
  * which reads every venue for its sidebar anyway.
  */
 export function organizationViewerOf(
-  everyVenue: boolean,
-  atVenues: readonly Pick<VenueViewer, 'venueRole' | 'staffOnly' | 'songsOnly'>[],
+  organizationRights: boolean,
+  atVenues: readonly Pick<VenueViewer, 'venueRole' | 'menu' | 'tables' | 'settings'>[],
 ): OrganizationViewer {
   return {
     sharedDevice: false,
-    everyVenue,
+    ofOrganization: organizationRights,
     serviceOnlyAt: atVenues
-      .filter((role) => role.venueRole)
-      .map((role) => role.staffOnly || role.songsOnly),
+      .filter((venue) => venue.venueRole)
+      .map((venue) => !opensBesideTheNight(venue)),
   }
 }

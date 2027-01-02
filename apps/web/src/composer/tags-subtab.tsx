@@ -4,7 +4,7 @@ import { readGuestFeatures } from '@restro/core'
 import type { Venue } from '@restro/db'
 
 import { menuKeysToShow } from '@/server/composer/access'
-import { canManageIntegration } from '@/server/roles'
+import { venueKeysShown } from '@/server/settings/rights'
 
 import { AttributesSection } from './attributes-section'
 import { HeadingsSection } from './headings-section'
@@ -13,12 +13,10 @@ import { TagsView } from './tags-view'
 
 export async function TagsSubtab({
   tenantId,
-  role,
   venue,
   menu,
 }: {
   tenantId: string
-  role: string | null | undefined
   venue: Venue
   menu?: unknown
 }) {
@@ -28,6 +26,7 @@ export async function TagsSubtab({
     menu,
   )
   const held = await menuKeysToShow(venue.id)
+  const venueHeld = await venueKeysShown(venue.id, ['venue.features'])
   return (
     <div className="grid min-w-0 gap-8">
       <TagsView
@@ -39,7 +38,7 @@ export async function TagsSubtab({
         canEdit={held.includes('menu.tags_edit')}
         canAssign={held.includes('menu.item_tags')}
         features={readGuestFeatures(venue.settings)}
-        canSwitchFilter={canManageIntegration(role)}
+        canSwitchFilter={venueHeld.includes('venue.features')}
       />
       <AttributesSection
         venueId={venue.id}

@@ -32,7 +32,7 @@ export interface OrderingView {
   readonly timezone: string
   /** The venue's currency, for the cap. */
   readonly currency: string
-  /** True when the person holds `settings.guards`: otherwise the values are read-only. */
+  /** True when the person holds the permission to change them: otherwise the values are read-only. */
   readonly canChange: boolean
   /** True for a venue with a POS: only then is there a connection to check before opening. */
   readonly hasPos: boolean
@@ -64,7 +64,7 @@ export interface OrderingView {
    * filled in: the section's form for them, the same one Settings › Paying draws (#288).
    */
   readonly legal: LegalDetails | null
-  /** True when the person holds `settings.connect_payments`, the right that saves the details. */
+  /** True when the person holds `account.legal`, the right that saves the details. */
   readonly canEditLegal: boolean
 }
 
@@ -101,7 +101,7 @@ async function tillLabelOfVenue(tenantId: string, venueId: string): Promise<stri
   return tillLabelOfKind(row.kind)
 }
 
-/** The sections' view of a venue for a person who does or doesn't hold `settings.guards`. */
+/** The sections' view of a venue for a person who does or doesn't hold the permission to change them. */
 export async function loadOrderingView(input: {
   readonly tenantId: string
   readonly can: Can<'venue.see'>

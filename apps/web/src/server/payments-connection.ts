@@ -2,7 +2,7 @@
 // the worker). The provider's keys and its account are the worker's alone: the Paying settings ask
 // it, over the private network (`WORKER_REVEAL_URL`, with `REVEAL_SERVICE_TOKEN` as a bearer), for
 // the provider's hosted onboarding link, and for the account to be read back when the owner returns.
-// The worker checks the signed-in person holds `settings.connect_payments` (with a sign-in of the last
+// The worker checks the signed-in person holds `account.connect` (with a sign-in of the last
 // 15 minutes, to start). Only the onboarding address comes back to the browser. Nothing here stores
 // or logs a link.
 import { z } from 'zod'

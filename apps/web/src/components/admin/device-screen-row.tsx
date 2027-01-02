@@ -1,7 +1,7 @@
 'use client'
 
 // A shared device's row of screens (D122 §7, D161): Tonight, Reservations where the device's
-// account works them (D141, #326), and the song requests where it holds `songs.queue` (#717).
+// account works them (D141, #326), and the song requests where it holds `songs.see` (#717).
 // Each is a page of its own (`/venues/<id>/<screen>`, #460): a tap shows the chosen tab at once
 // while its page comes, and the page draws the screen.
 import { type VenueModules, type VenueScreen, venuePath } from '@restro/core'

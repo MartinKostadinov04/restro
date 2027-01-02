@@ -878,9 +878,9 @@ export async function cancelReservation(
  * hidden rather than cancelled — and the row itself stays, because app code deletes nothing and
  * the Log must still name what was there.
  *
- * Deleting is a different right from working the booking: whoever holds `reservations.tonight`
+ * Deleting is a different right from working the booking: whoever holds `bookings.take`
  * may take out a line **they made themselves** (the mistake they just typed), and deleting
- * someone else's stays with `reservations.manage` (D135: "stays the manager's"). The permission
+ * someone else's stays with `bookings.delete_any` (D135: "stays the manager's"). The permission
  * is checked here, inside the transaction, because it depends on the row.
  */
 export async function deleteReservation(

@@ -45,6 +45,7 @@ import { idSchema, newId } from '../../ids'
 import type { GuestEmailKind } from '../../jobs'
 import { ACCESS_REMOVED_REASON, accountRemoved, raiseOutcomeUnknown } from '../account-removed'
 import {
+  alertPermission,
   cardFormOverdue,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_OUTCOME_UNKNOWN_KIND,
@@ -713,7 +714,7 @@ async function raiseNotTaken(
     kind: PAYMENT_CAPTURE_FAILED_KIND,
     audience: 'venue',
     subjectId: payment.id,
-    permission: 'money.follow_up',
+    permission: alertPermission(PAYMENT_CAPTURE_FAILED_KIND, 'venue'),
     details: {
       paymentId: payment.id,
       reservationId: reservation.id,
@@ -1361,8 +1362,8 @@ export const PrepaymentCloseUnresolvedSchema = z.strictObject({
 })
 
 /**
- * "Close as unresolved" (#661): a person with the permission to connect payments
- * (`settings.connect_payments`) ends a prepayment that never settled, 7 days past its capture
+ * "Close as unresolved" (#661): a person with the permission to close it
+ * (`booking_money.close`) ends a prepayment that never settled, 7 days past its capture
  * deadline, in Restro only. Nothing is sent to the provider: that person checks the payment in the
  * provider's dashboard (the sheet and its confirmation say so). The prepayment settles
  * `unconfirmed`, reason `closed_unresolved`, so it no longer holds the venue's archive or delete

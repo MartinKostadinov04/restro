@@ -370,7 +370,6 @@ export function recordReading() {
         .optional(),
     }),
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
       const key = billIdKey(stx)

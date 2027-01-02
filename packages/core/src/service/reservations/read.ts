@@ -265,7 +265,7 @@ export interface ReservationPrepaymentOffers {
   readonly amountMinor: number | null
   /**
    * "Close as unresolved" (#661): the prepayment never settled and its capture deadline is 7 days
-   * past, and the reader is an owner (`settings.connect_payments`) on their own sign-in.
+   * past, and the reader holds it (`booking_money.close`) on their own sign-in.
    */
   readonly closeUnresolved: boolean
 }

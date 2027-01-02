@@ -181,15 +181,15 @@ describe('where the PIN falls', () => {
     expect(edit({ reservationId: 'rs_1', partySize: 6, note: undefined })).toBe('guest_count')
   })
 
-  it('keeps editing and cancelling on the PIN now that whoever works tonight may (S20)', () => {
-    // D135 13.18: the permission is the floor's, so on a shared device the four digits are what
+  it('keeps editing and cancelling on the PIN now that anybody with the key may (S20)', () => {
+    // D135 13.18: the permission is not the booking owner's, so on a shared device the four digits are what
     // still name the person who changed or called off a colleague's booking.
-    expect(RESERVATION_COMMANDS['reservation.edit'].permission).toBe('reservations.tonight')
-    expect(RESERVATION_COMMANDS['reservation.cancel'].permission).toBe('reservations.tonight')
+    expect(RESERVATION_COMMANDS['reservation.edit'].asks).toBe('bookings.edit')
+    expect(RESERVATION_COMMANDS['reservation.cancel'].asks).toBe('bookings.cancel')
     expect(DEFAULT_PIN_FALL.edit).toBe('pin')
     expect(DEFAULT_PIN_FALL.cancel).toBe('pin')
     // Restoring stays the manager's (deleting another's is checked by the handler: booking.test).
-    expect(RESERVATION_COMMANDS['reservation.restore'].permission).toBe('reservations.manage')
+    expect(RESERVATION_COMMANDS['reservation.restore'].asks).toBe('bookings.delete_any')
     // Calling a party off through the status door is the Cancel button's act, and its line.
     const status = (to: string) =>
       pinFallActionOf('reservation.set_status', { reservationId: 'rv_1', status: to })
@@ -199,11 +199,9 @@ describe('where the PIN falls', () => {
   })
 
   it('gives the payment link and Paid in cash their own line, on the PIN (#699)', () => {
-    // They need `reservations.manage`, not the pay rule's key, so the pay rule's line cannot name them.
-    expect(RESERVATION_COMMANDS['reservation.send_payment_link'].permission).toBe(
-      'reservations.manage',
-    )
-    expect(RESERVATION_COMMANDS['reservation.paid_in_cash'].permission).toBe('reservations.manage')
+    // They need keys of their own, not the pay rule's, so the pay rule's line cannot name them.
+    expect(RESERVATION_COMMANDS['reservation.send_payment_link'].asks).toBe('booking_money.link')
+    expect(RESERVATION_COMMANDS['reservation.paid_in_cash'].asks).toBe('booking_money.cash')
     expect(DEFAULT_PIN_FALL.payment_link).toBe('pin')
     // Moving one line leaves the other where it was.
     const chosen = storedPinActions({ payment_link: 'tap' })

@@ -561,7 +561,7 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
       expect.objectContaining({
         kind: 'payment_access_refused',
         audience: 'venue',
-        permission: 'money.follow_up',
+        permission: 'payments.todo_see',
         details: expect.objectContaining({ providerKind: SIM_PAY_KIND }),
       }),
       expect.objectContaining({

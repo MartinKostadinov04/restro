@@ -9,11 +9,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { seedAuthority } from '../access/seed-authority'
-
 import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { serviceDate } from '../service-day'
+import { DEFAULT_ROLE_PERMISSIONS } from '../testing/old-permissions/list'
 import { prepareVenue } from '../testing/prepare-venue'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
@@ -27,7 +27,6 @@ import {
   type ServiceCommand,
 } from './index'
 import { paymentNumberOf } from './payment-number'
-import { DEFAULT_ROLE_PERMISSIONS } from './permissions'
 
 describe.skipIf(!hasDatabase)('Bring the receipt (as the restro_app role)', () => {
   let world: ServiceWorld

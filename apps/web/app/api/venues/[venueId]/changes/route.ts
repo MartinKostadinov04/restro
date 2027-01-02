@@ -41,9 +41,9 @@ function refused(why: readonly Refusal[]): Response {
 export const GET = route(
   {
     permission: 'tonight.see',
-    // The two that open Reservations, and the one of the Settings: which of them it takes is by the
-    // screen asked about, below.
-    alternative: ['bookings.see', 'guests.see', 'venue.see'],
+    // The other two that open Tonight, the two that open Reservations, and the one of the Settings:
+    // which of them it takes is by the screen asked about, below.
+    alternative: ['records.night', 'records.log', 'bookings.see', 'guests.see', 'venue.see'],
     read: (request, params: { venueId: string }) => ({
       ...Object.fromEntries(new URL(request.url).searchParams),
       venueId: params.venueId,

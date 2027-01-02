@@ -15,7 +15,7 @@
 //     shape folder's codes, the database's last word `plan_refused`, a name taken meanwhile);
 //   • a spot a booking still holds — its sheet says so, and removing it names how many bookings
 //     lose their spot before anything happens;
-//   • read-only — a role without `settings.reservations` sees the plan and the list, nothing moves.
+//   • read-only — a role without `booking_settings.plan` sees the plan and the list, nothing moves.
 import {
   editorRoom,
   freePlace,

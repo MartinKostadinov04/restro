@@ -24,7 +24,6 @@ import { VenueSettings } from './venue-settings'
 
 export async function VenueSettingsGeneral({
   tenantId,
-  role,
   shown,
   email,
   venue,
@@ -32,7 +31,6 @@ export async function VenueSettingsGeneral({
   restroTeam,
 }: {
   tenantId: string
-  role: string
   /** The keys whose controls are drawn for this person. */
   shown: ReadonlySet<PermissionKey>
   /** The signed-in person's email: the Modules card asks for the password again with it. */
@@ -42,18 +40,24 @@ export async function VenueSettingsGeneral({
   /** A sign-in of Restro's team, which gives a venue access to a module (D210). */
   restroTeam: boolean
 }) {
+  // A card of something the person may not see is left out.
+  const seesVenue = shown.has('venue.see')
+  const seesMenus = shown.has('menu.see')
+  const seesSource = shown.has('venue_pos.see')
   const [all, source, modules, languages, menuKeys] = await Promise.all([
-    menuToShow(venue.id).then((see) => listMenus(getPool(), see, { includeDeleted: true })),
+    seesMenus
+      ? menuToShow(venue.id).then((see) => listMenus(getPool(), see, { includeDeleted: true }))
+      : [],
     hasTill ? tillLabelOfVenue(getPool(), tenantId, venue.id) : null,
-    venueToShow(venue.id).then((see) => readModulesView(getPool(), see)),
-    readLanguagesCard(venue),
+    seesVenue ? venueToShow(venue.id).then((see) => readModulesView(getPool(), see)) : null,
+    seesVenue ? readLanguagesCard(venue) : null,
     Promise.all([
       menuKeysToShow(venue.id),
       standingToShow().then((standing) => heldAt(standing, venue.id, ['publish.now'])),
     ]).then(([menu, publish]) => [...menu, ...publish]),
   ])
   // Not awaited: the list of languages shows first and the counts follow in their place (#1374).
-  const untranslated = readUntranslated(venue)
+  const untranslated = seesVenue ? readUntranslated(venue) : null
   const row = (menu: (typeof all)[number]): MenuRow => ({
     id: menu.id,
     name: menu.name,
@@ -68,33 +72,39 @@ export async function VenueSettingsGeneral({
 
   return (
     <div className="grid grid-cols-1 gap-8" data-testid="settings-general">
-      <VenueSettings venue={venue} canRename={shown.has('venue.name')} />
-      <LanguagesCard
-        venueId={venue.id}
-        rows={languages.rows}
-        untranslated={untranslated}
-        till={source ?? ''}
-        canChange={languages.canChange}
-      />
-      <MenusCard
-        venueId={venue.id}
-        venueName={venue.name}
-        hasTill={hasTill}
-        source={source ?? ''}
-        held={menuKeys}
-        menus={inUse}
-        deleted={deleted}
-        binDays={MENU_BIN_DAYS}
-        timeZone={venue.timezone}
-      />
-      <Suspense fallback={<MenuSourceSkeleton />}>
-        <MenuSourceTab
-          tenantId={tenantId}
-          canRules={shown.has('venue_pos.rules')}
-          canSync={shown.has('venue_pos.now')}
-          venue={venue}
+      {seesVenue ? <VenueSettings venue={venue} canRename={shown.has('venue.name')} /> : null}
+      {languages === null || untranslated === null ? null : (
+        <LanguagesCard
+          venueId={venue.id}
+          rows={languages.rows}
+          untranslated={untranslated}
+          till={source ?? ''}
+          canChange={languages.canChange}
         />
-      </Suspense>
+      )}
+      {seesMenus ? (
+        <MenusCard
+          venueId={venue.id}
+          venueName={venue.name}
+          hasTill={hasTill}
+          source={source ?? ''}
+          held={menuKeys}
+          menus={inUse}
+          deleted={deleted}
+          binDays={MENU_BIN_DAYS}
+          timeZone={venue.timezone}
+        />
+      ) : null}
+      {seesSource ? (
+        <Suspense fallback={<MenuSourceSkeleton />}>
+          <MenuSourceTab
+            tenantId={tenantId}
+            canRules={shown.has('venue_pos.rules')}
+            canSync={shown.has('venue_pos.now')}
+            venue={venue}
+          />
+        </Suspense>
+      ) : null}
       {modules === null ? null : (
         <ModulesCard
           venueId={venue.id}

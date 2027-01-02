@@ -786,6 +786,7 @@
         "description": "Create an item with New item, or drag items here from another section or from Unsorted.",
         "descriptionTill": "Use “Move to…” on an item in another section.",
         "descriptionReadOnly": "Drag items here from another section or from Unsorted.",
+        "descriptionCreate": "Create an item with New item.",
         "descriptionMember": "Your role doesn't include putting items in this section. Ask someone whose role does."
       },
       "noUnsorted": {
@@ -1897,7 +1898,7 @@
     "printSheet": "Print sheet",
     "codesUnavailable": "The codes can't be shown right now.",
     "codesRetry": "Try again",
-    "queuedLate": "Saved, but the public page of the code could not be refreshed yet. If a scanned code says it is not active, wait a minute or ask your administrator.",
+    "queuedLate": "Saved, but the public page of the code could not be refreshed yet. If a scanned code says it is not active, wait a minute or tell Restro’s team.",
     "halls": {
       "count": "{count, plural, one {# table} other {# tables}}"
     },
@@ -2029,7 +2030,7 @@
       "title": "Address in the codes",
       "description": "Where a code leads when someone scans it.",
       "leads": "Codes lead to",
-      "none": "This installation has no address configured yet, so no code can be drawn. Ask your administrator.",
+      "none": "This installation has no address configured yet, so no code can be drawn. Tell Restro’s team.",
       "warning": "Stickers you have already printed keep the address they were printed with. Our address keeps working even after you add a domain of your own.",
       "domainLater": "A domain of your own for the codes comes later.",
       "testLink": "Open test link",
@@ -2134,6 +2135,7 @@
   },
   "design": {
     "readOnly": "You can look at the design here. Your role doesn't include changing it.",
+    "readOnlyStyle": "You can work with the saved styles in My styles here. Your role doesn't include changing this venue's design.",
     "saving": "Saving…",
     "saved": "Design saved. Guests see it on the next publish.",
     "status": {
@@ -3894,7 +3896,7 @@
     "st_save": "Save",
     "st_cancel": "Cancel",
     "st_saved": "Saved",
-    "st_readonly": "Your role doesn't include changing these. Ask someone whose role does.",
+    "st_readonly": "You can see this. Your role doesn't include changing it.",
     "st_fail": "Couldn't load the settings. Check the connection; it tries again by itself.",
     "st_password_title": "Enter your password to change settings",
     "st_password_line": "You're signed in as {email}. Settings ask for the password again after 15 minutes.",
@@ -4296,7 +4298,7 @@
     "pa_eik_err": "ЕИК is 9 or 13 digits.",
     "pa_privacy_err": "Enter a full link starting with https://.",
     "pa_unsaved": "Unsaved",
-    "pa_readonly": "Your role doesn't include changing these. Ask someone whose role does.",
+    "pa_readonly": "You can see this. Your role doesn't include changing it.",
     "pf_title": "Pay first",
     "pf_lede": "Guests pay for “Pay first” items by card when they send them, before they reach the bar. Everything else goes on the table's bill.",
     "pf_default_t": "Items without their own choice",

@@ -195,7 +195,7 @@ describe("a song request's capture path", () => {
     const command = SONG_COMMANDS['songs.capture_hold']
     expect(command.origins).toEqual(['worker'])
     // No permission, because no person asks for it: the worker acts on what the DJ already marked.
-    expect(command.permission).toBeNull()
+    expect(command.asks).toBeUndefined()
     for (const name of names) {
       if (name === 'songs.capture_hold') continue
       const handler = SONG_COMMANDS[name as keyof typeof SONG_COMMANDS]

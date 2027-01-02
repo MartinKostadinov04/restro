@@ -10,7 +10,7 @@ GET /api/health | anybody: The host asks whether the app is up, and the answer s
 GET /api/songs | anybody: A guest asks for songs from their phone, without an account. | app/api/songs/route.ts
 GET /api/songs/payment | anybody: A guest asks for songs from their phone, without an account. | app/api/songs/payment/route.ts
 GET /api/tables/[tableId]/qr | codes.see | app/api/tables/[tableId]/qr/route.ts
-GET /api/venues/[venueId]/changes | tonight.see or bookings.see or guests.see or venue.see | app/api/venues/[venueId]/changes/route.ts
+GET /api/venues/[venueId]/changes | tonight.see or records.night or records.log or bookings.see or guests.see or venue.see | app/api/venues/[venueId]/changes/route.ts
 GET /api/venues/[venueId]/export | records.export | app/api/venues/[venueId]/export/route.ts
 GET /api/venues/[venueId]/night | records.download | app/api/venues/[venueId]/night/route.ts
 GET /api/venues/[venueId]/publisher | publish.see or bookings.see | app/api/venues/[venueId]/publisher/route.ts

@@ -79,10 +79,10 @@ describe('the pairing code', () => {
     expect(DEVICE_CODE_MAX_WRONG_TRIES).toBe(5)
   })
 
-  it('is issued and cancelled from Settings by settings.roles, with a fresh sign-in', () => {
+  it('is issued and cancelled from Settings by who may add a device, with a fresh sign-in', () => {
     for (const type of ['device.code_issue', 'device.code_cancel'] as const) {
       const definition = SERVICE_COMMANDS[type]
-      expect(definition.permission, type).toBe('settings.roles')
+      expect(definition.asks, type).toBe('devices.add')
       expect(definition.origins, type).toEqual(['staff'])
       expect(definition.freshSignIn, type).toBe(true)
     }
@@ -576,7 +576,7 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
         await withTenant(world.app, world.tenantId, (tx) =>
           resolveGrants(tx, world.tenantId, world.venueId, account, { quick }),
         ),
-      ).toEqual({ ok: true, permissions: new Set(), reads: false })
+      ).toEqual({ ok: true, reads: false })
     }
     // And the code can't pair it again.
     expect(await pair(await tablet(), deviceId, code)).toMatchObject({ status: 'refused' })

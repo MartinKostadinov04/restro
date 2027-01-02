@@ -7,15 +7,13 @@
 // rather than deciding again. The alerts ask the new list (#1275), which the old one can't answer:
 // the worker reads `rolesHold`, may name no kind of role, and is shown to answer as the permission
 // check does. Only tightens (D67).
-import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { withTenant } from '@restro/db'
 import fc from 'fast-check'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
 import {
   PERMISSION_KEYS,
   PERMISSION_LIST,
@@ -28,15 +26,18 @@ import {
 } from '../access'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
+import { newPermissionsOfRole, oldPermissionsOfRoles } from '../testing/old-permissions/convert'
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  PERMISSIONS,
+  type Permission,
+} from '../testing/old-permissions/list'
 import { prepareVenue } from '../testing/prepare-venue'
 import { roleRows } from '../testing/role-rows'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { readStanding, rolesHold, rolesOfEverybodyAt } from './access'
-import { newPermissionsOfRole, oldPermissionsOfRoles } from './access/convert'
-import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type Permission } from './permissions'
-import { addedSince } from './staff-read'
+import { applyService, readStaffSettings, readTeamRoles } from './index'
 
-const serviceDir = fileURLToPath(new URL('.', import.meta.url))
 const workerDeliver = fileURLToPath(
   new URL('../../../../apps/worker/src/alerts/deliver.ts', import.meta.url),
 )
@@ -97,58 +98,9 @@ describe('what a role holds (#366)', () => {
       'log.view',
     ])
   })
-
-  // The property the next person to add a permission needs to know about. Whatever that key is,
-  // an edited role does not gain it: the venue's own ticks stand, and the editor marks it new.
-  it('marks what Restro added after the last edit as new, and nothing the role holds', () => {
-    fc.assert(
-      fc.property(
-        fc.subarray(PERMISSIONS.filter((key) => key !== 'settings.codes')),
-        fc.constantFrom(...PERMISSIONS),
-        (ticked, added) => {
-          const its = new Set<string>(
-            newPermissionsOfRole([added]).filter(
-              (key) =>
-                !PERMISSIONS.some((p) => p !== added && newPermissionsOfRole([p]).includes(key)),
-            ),
-          )
-          const role = {
-            kind: 'staff',
-            permissions: newPermissionsOfRole(ticked),
-            catalogueSeen: PERMISSION_LIST_VERSION,
-          }
-          const since = (key: string) => PERMISSION_LIST_VERSION + (its.has(key) ? 1 : 0)
-          const holdsIt = holds('staff', role.permissions).includes(added)
-          const edited = addedSince({ ...role, editedAt: new Date() }, since)
-          expect(edited).toEqual(its.size > 0 && !holdsIt ? [added] : [])
-          expect(addedSince({ ...role, editedAt: null }, since)).toEqual([])
-        },
-      ),
-    )
-  })
 })
 
 describe('one authority, read by everything (#366)', () => {
-  /** The readers that answer "what may this role do?", and the write path that hands rights out. */
-  const readers = [
-    join(serviceDir, 'grants.ts'),
-    join(serviceDir, 'staff-read.ts'),
-    join(serviceDir, 'staff.ts'),
-  ]
-
-  it('leaves the decision to `oldPermissionsOfRoles`: nobody answers from a role’s kind', () => {
-    const found = readers.flatMap((file) => {
-      const text = readFileSync(file, 'utf8')
-      expect(text.length).toBeGreaterThan(100)
-      // Indexing the shipped table by a row's kind is the substitution #366 removed: whoever does
-      // it decides for itself, and its answer can drift from the role editor's.
-      const substitutes = /DEFAULT_ROLE_PERMISSIONS\[/.test(text)
-      const reads = /\boldPermissionsOfRoles\b/.test(text)
-      return substitutes || !reads ? [file] : []
-    })
-    expect(found).toEqual([])
-  })
-
   /**
    * What in the text of `deliver.ts` would decide from a role itself. It may say
    * `staff` of who pressed Done, and for a name it can't find: neither is what a role holds.
@@ -182,6 +134,11 @@ describe('one authority, read by everything (#366)', () => {
     expect(decidesItself([text, ...before].join('\n'))).not.toEqual([])
   })
 })
+
+const OPTIONS = {
+  sealPublicKey: generateKeyPairSync('x25519').publicKey,
+  pinPepper: 'a-test-pepper-of-at-least-32-characters',
+}
 
 const VENUE_KEYS = PERMISSION_KEYS.filter(
   (key): key is VenueKey => PERMISSION_LIST[key].place === 'venue',
@@ -322,3 +279,97 @@ describe.skipIf(!hasDatabase)('who may be told, and who may do it (#1275)', () =
     expect(answers.no).toBeGreaterThan(50)
   }, 60_000)
 })
+
+describe.skipIf(!hasDatabase)(
+  'a default role answers from its row, never its shipped list (#1281)',
+  () => {
+    let world: ServiceWorld
+
+    beforeAll(async () => {
+      world = await openServiceWorld('role-stored')
+    })
+    afterAll(async () => {
+      await world?.close()
+    })
+
+    const withNeeds = (key: PermissionKey): PermissionKey[] => [
+      key,
+      ...PERMISSION_LIST[key].needs.flatMap((need) => withNeeds(need as PermissionKey)),
+    ]
+
+    /** A role of the venue, or of the organisation for Admin, holding exactly `keys`. */
+    async function role(
+      kind: 'staff' | 'manager' | 'venue_owner' | 'admin' | null,
+      keys: readonly PermissionKey[],
+    ): Promise<string> {
+      const rows = roleRows(world.owner, world.tenantId)
+      const id =
+        kind === 'admin'
+          ? await rows.organizationRole(kind)
+          : await rows.venueRole({
+              venueId: world.venueId,
+              name: `Role ${newId('rl')}`,
+              kind: kind ?? undefined,
+              permissions: [],
+            })
+      await world.owner.query('update restro.roles set permissions = $1 where id = $2', [keys, id])
+      return id
+    }
+
+    it.each(['staff', 'manager', 'venue_owner', 'admin'] as const)(
+      'reads, shows and hands out only what the stored %s role holds',
+      async (kind) => {
+        const held = [
+          ...new Set(
+            ['people.edit', 'people.give_role', 'roles.see'].flatMap((k) =>
+              withNeeds(k as VenueKey),
+            ),
+          ),
+        ]
+        // Shipped with the role, taken out of the stored one.
+        const gone = 'tonight.see'
+        expect(shippedRole(kind).permissions).toContain(gone)
+        const id = await role(kind, held)
+        const userId = await world.addUser('member')
+        const rows = roleRows(world.owner, world.tenantId)
+        await rows.holdAtVenue(
+          await rows.personOf(userId),
+          kind === 'admin' ? null : world.venueId,
+          id,
+        )
+        const actor = { kind: 'user', userId, sessionId: randomUUID() } as const
+        const at = { tenantId: world.tenantId, venueId: world.venueId, actor }
+
+        const { access } = await readStanding(world.app, { ...at, signedInAt: new Date() })
+        const may = VENUE_KEYS.filter((key) => access.holds(key, { venueId: world.venueId }))
+        expect(may.toSorted()).toEqual(held.toSorted())
+
+        const settings = await readStaffSettings(world.app, at)
+        const team = await readTeamRoles(world.app, at)
+        if (!settings.ok || !team.ok) throw new Error('not read')
+        // Admin is no role of the venue's settings; the team screen lists it.
+        const shown = [
+          ...settings.settings.roles.filter((one) => one.id === id),
+          ...team.team.roles.filter((one) => one.ref === id),
+        ]
+        expect(shown.length).toBeGreaterThan(0)
+        for (const one of shown) expect([...one.permissions].toSorted()).toEqual(held.toSorted())
+
+        const add = async (roleId: string) =>
+          (
+            await applyService(
+              world.app,
+              { type: 'staff.add', displayName: 'Ana', roleId: roleId as `rl_${string}` },
+              { ...at, origin: 'staff', jobId: `req-${randomUUID()}`, signedInAt: new Date() },
+              OPTIONS,
+            )
+          ).result
+        expect(await add(await role(null, [gone]))).toMatchObject({ code: 'permission_not_held' })
+        expect(await add(await role(null, ['roles.see', 'people.see']))).toMatchObject({
+          status: 'accepted',
+        })
+      },
+      30_000,
+    )
+  },
+)

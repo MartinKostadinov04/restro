@@ -1,6 +1,5 @@
 // A role made on the roles page may hold any one group of permissions and nothing else (D212). Each
-// group alone opens the screen it is for, and a role that holds no screen's permission is told there
-// is nothing to open rather than sent to one that refuses it.
+// group alone opens the screen it is for.
 import {
   PERMISSION_KEYS,
   PERMISSION_LIST,
@@ -8,35 +7,33 @@ import {
   type VenueScreen,
   withNeeds,
 } from '@restro/core'
-import { venueRoleIn } from '@restro/core/service'
 import { describe, expect, it } from 'vitest'
 
-import { type VenueViewer, venueScreenAnswer, venueScreensOf } from './venue-screen-rules'
+import {
+  SETTINGS_SEES,
+  type SettingsScreenWithSees,
+  TONIGHT_SEES,
+  type VenueViewer,
+  venueScreenAnswer,
+  venueScreensOf,
+} from './venue-screen-rules'
 
 /** As `venueViewerOf` reads it, every module on. */
 function viewerWith(keys: readonly PermissionKey[]): VenueViewer {
   const has = (key: PermissionKey) => keys.includes(key)
-  const role = { kind: null, venueId: 'vn_1', keys }
   return {
     sharedDevice: false,
-    ...venueRoleIn(
-      {
-        tenantId: 'tn_1',
-        who: { userId: 'us_1', sessionId: 'se_1' },
-        team: false,
-        member: true,
-        ended: false,
-        tablet: null,
-        tabletStopped: false,
-        person: { id: 'sm_1', userId: 'us_1', name: 'Ani' },
-        roles: [role],
-      },
-      'vn_1',
+    venueRole: keys.length > 0,
+    settings: new Set(
+      (Object.keys(SETTINGS_SEES) as SettingsScreenWithSees[]).filter((screen) =>
+        SETTINGS_SEES[screen].some(has),
+      ),
     ),
+    songsHeld: has('songs.see'),
     menu: has('menu.see'),
     design: has('menu.see') && has('design.see'),
     tables: has('tables.see'),
-    tonight: has('tonight.see'),
+    tonight: TONIGHT_SEES.some(has),
     reservations: has('bookings.see') || has('guests.see'),
     songs: has('songs.see'),
     modules: { ordering: true, reservations: true, song_requests: true },
@@ -55,13 +52,15 @@ const OPENS: Partial<Record<PermissionKey, VenueScreen>> = {
   'menu.see': 'studio',
   'tables.see': 'tables',
   'tonight.see': 'tonight',
+  'records.night': 'tonight',
+  'records.log': 'tonight',
   'bookings.see': 'reservations',
   'guests.see': 'reservations',
   'songs.see': 'songs',
 }
 
 describe('a role that holds one group of permissions alone', () => {
-  it.each([...groups])('%s opens the screens it is for', (_group, own) => {
+  it.each([...groups])('%s opens the screens it is for, and no other way in', (group, own) => {
     const keys = withNeeds(own)
     const viewer = viewerWith(keys)
     const screens = venueScreensOf(viewer)
@@ -70,6 +69,7 @@ describe('a role that holds one group of permissions alone', () => {
       expect(screens).toContain(screen)
       expect(venueScreenAnswer(screen, viewer)).toEqual({ kind: 'open' })
     }
-    expect(screens.length).toBeGreaterThan(0)
+    // Every group has a screen of its own.
+    expect(screens).not.toEqual([])
   })
 })

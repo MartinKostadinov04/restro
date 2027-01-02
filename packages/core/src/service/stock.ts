@@ -9,6 +9,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
+import { alertPermission } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { accepted, type ServiceResult } from './results'
 
@@ -71,7 +72,7 @@ async function recordStockNotice(stx: ServiceTx, command: StockNotice): Promise<
       kind: OUT_OF_STOCK_ALERT,
       audience: 'venue',
       subjectId: item.itemId,
-      permission: 'alerts.answer',
+      permission: alertPermission(OUT_OF_STOCK_ALERT, 'venue'),
       details: { itemId: item.itemId, name: item.name, integrationId: command.integrationId },
       ...stx.provenance,
       updatedAt: sql`now()`,
@@ -113,7 +114,6 @@ export function stockNotice() {
   return defineCommand({
     schema: NoticeSchema,
     origins: ['worker'],
-    permission: null,
     idempotency: 'by_state',
     handle: recordStockNotice,
   })

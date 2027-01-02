@@ -20,7 +20,6 @@ export {
 } from '../pin-guard'
 export * from './access'
 export * from './access/authority'
-export { oldPermissionsOfRoles } from './access/convert'
 export type { AccessFacts } from './access-facts'
 export { ACCESS_WAIT_ALERT_MS } from './access-wait'
 export { ACTION_RING_SIZE } from './action-ring'
@@ -548,7 +547,6 @@ export { payingPaused } from './paying-pause'
 export { type CardsStopped, hasPaymentAccount, type PayingProblem } from './paying-problem'
 export type { LogCard, PaymentBecause } from './payment-because'
 export {
-  CONNECT_PERMISSION,
   loadPayingConnection,
   type PayingConnection,
   type PayingOffer,
@@ -602,16 +600,9 @@ export {
 } from './payment-trace'
 export {
   DEFAULT_ROLE_KINDS,
-  DEFAULT_ROLE_PERMISSIONS,
+  DEFAULT_ROLE_NAMES,
   type DefaultRoleKind,
-  holdsSongRightsOnly,
-  holdsStaffRightsOnly,
-  isPermission,
-  isSettingsPermission,
-  OPERATOR_PERMISSIONS,
-  PERMISSIONS,
-  type Permission,
-  PermissionSchema,
+  isDefaultRoleKind,
 } from './permissions'
 export {
   PASSKEY_CHALLENGE_PREFIX,
@@ -665,7 +656,6 @@ export {
   type PendingRefund,
   type PendingRefundEntry,
   pendingRefunds,
-  REFUND_LINE_PERMISSION,
   type RefundBlocked,
   type RefundPlace,
   refundAmountMinor,

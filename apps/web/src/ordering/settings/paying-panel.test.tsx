@@ -539,7 +539,7 @@ describe('Settings › Paying', () => {
       <PayingPanel view={view({ canConnect: false, legal: LEGAL })} connection={undefined} />,
     )
     expect(screen.getByTestId('paying-readonly').textContent).toBe(
-      "Your role doesn't include changing these. Ask someone whose role does.",
+      "You can see this. Your role doesn't include changing it.",
     )
     expect(screen.queryAllByRole('button')).toHaveLength(0)
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0)

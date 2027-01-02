@@ -393,12 +393,12 @@ describe.skipIf(!hasDatabase)('gone tables and the link (as the restro_app role)
       expect(rows).toEqual([
         {
           kind: 'floor_tables_gone',
-          permission: 'settings.payment_tables',
+          permission: 'tables.pos_tables',
           details: { count: 79, integrationId },
         },
         {
           kind: 'floor_tables_new',
-          permission: 'settings.payment_tables',
+          permission: 'tables.payment_table',
           details: { count: 3, integrationId },
         },
       ])

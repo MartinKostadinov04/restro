@@ -33,7 +33,6 @@ export default async function StudioPage({
       <Suspense fallback={<ComposerSkeleton />}>
         <ComposerTab
           tenantId={organization.id}
-          role={organization.role}
           canMarkSoldOut={canMarkSoldOut}
           venue={venue}
           menu={query.menu}

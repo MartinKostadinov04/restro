@@ -7,13 +7,13 @@
 // - "Cancel sharing" is the right to open and close tables and needs no PIN on the shared tablet;
 // - a table closed because a payment made at another table of its group settled its bill says so.
 // Skipped without a database.
+
 import { createHash, randomUUID } from 'node:crypto'
-
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { serviceDate } from '../service-day'
+import { DEFAULT_ROLE_PERMISSIONS } from '../testing/old-permissions/list'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import {
@@ -23,7 +23,6 @@ import {
   readTonight,
   type ServiceCommand,
 } from './index'
-import { DEFAULT_ROLE_PERMISSIONS } from './permissions'
 
 describe.skipIf(!hasDatabase)('A group payment in Tonight (as the restro_app role)', () => {
   let world: ServiceWorld

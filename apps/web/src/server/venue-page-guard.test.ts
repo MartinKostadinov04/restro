@@ -1,6 +1,7 @@
 // The one table of who opens which venue address (#460, plan K1; #463, D157): every screen × every
 // kind of visitor, through the guard every venue page calls. `venue-pages.test.ts` checks that
 // each page calls it with its screen; this checks what the guard answers.
+
 import {
   MODULES_BEFORE_THE_SWITCH,
   type PermissionKey,
@@ -12,13 +13,11 @@ import {
   venuePath,
 } from '@restro/core'
 import {
-  type ActorFacts,
   DEFAULT_ROLE_PERMISSIONS,
-  loadFacts,
   newPermissionsOfRole,
   type Permission,
-  readSongAccess,
-} from '@restro/core/service'
+} from '@restro/core/role-rows-testing'
+import { type ActorFacts, loadFacts, readSongAccess } from '@restro/core/service'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { reservationsOffered } from '@/server/reservations/load'
@@ -35,6 +34,8 @@ import {
   opensNothingAt,
   opensOrganizationSettings,
   opensVenueScreen,
+  SETTINGS_SEES,
+  type SettingsScreenWithSees,
   screenFactsOf,
   type VenueViewer,
   venueScreenAnswer,
@@ -68,6 +69,16 @@ vi.mock('@restro/core/service', async (original) => ({
   readSongAccess: vi.fn(),
 }))
 
+/** Every Settings screen, and what somebody who works the night alone has beside it: nothing. */
+const ALL_SETTINGS: ReadonlySet<SettingsScreenWithSees> = new Set(
+  Object.keys(SETTINGS_SEES) as SettingsScreenWithSees[],
+)
+const SERVICE = {
+  menu: false,
+  design: false,
+  tables: false,
+  settings: new Set<SettingsScreenWithSees>(),
+} as const
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
 /** Another venue of the same organisation. */
 const OTHER_VENUE = 'vn_ZYXWVUTSRQPONMLKJIHGFE'
@@ -439,10 +450,10 @@ describe('venuePageGuard: every venue address × every visitor', () => {
       design: true,
       tables: true,
       tonight: true,
-      staffOnly: false,
       reservations: true,
       songs: false,
-      songsOnly: false,
+      settings: ALL_SETTINGS,
+      songsHeld: true,
       modules: MODULES_BEFORE_THE_SWITCH,
     })
   })
@@ -481,10 +492,10 @@ describe('venueScreenAnswer: an off module (D155)', () => {
     design: true,
     tables: true,
     tonight: true,
-    staffOnly: false,
     reservations: true,
     songs: false,
-    songsOnly: false,
+    settings: ALL_SETTINGS,
+    songsHeld: false,
     modules: MODULES_BEFORE_THE_SWITCH,
   }
 
@@ -554,14 +565,11 @@ describe('venueScreenAnswer: a staff-only sign-in (D157)', () => {
   const staff: VenueViewer = {
     sharedDevice: false,
     venueRole: true,
-    menu: true,
-    design: true,
-    tables: true,
+    ...SERVICE,
     tonight: true,
-    staffOnly: true,
     reservations: true,
     songs: false,
-    songsOnly: false,
+    songsHeld: false,
     modules: MODULES_BEFORE_THE_SWITCH,
   }
   const modules = (ordering: boolean, reservations: boolean) => ({
@@ -602,8 +610,8 @@ describe('venueScreenAnswer: a staff-only sign-in (D157)', () => {
     }
   })
 
-  it('is never staff-only without a role: no role opens nothing at all', () => {
-    const noRole = { ...staff, venueRole: false, staffOnly: false }
+  it('opens nothing at all without a role', () => {
+    const noRole = { ...staff, venueRole: false }
     expect(venueScreensOf(noRole)).toEqual([])
     expect(venueScreenAnswer('tonight', noRole)).toEqual({ kind: 'not-found' })
   })
@@ -618,14 +626,20 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
     design: true,
     tables: true,
     tonight: true,
-    staffOnly: false,
     reservations: true,
     songs: true,
-    songsOnly: false,
+    settings: ALL_SETTINGS,
+    songsHeld: false,
     modules: on,
   }
   // The role a venue gives its DJ: the song queue and the pause its door reuses, nothing else.
-  const dj: VenueViewer = { ...manager, reservations: false, songsOnly: true }
+  const dj: VenueViewer = {
+    ...manager,
+    ...SERVICE,
+    tonight: false,
+    reservations: false,
+    songsHeld: true,
+  }
 
   it('opens for a role holding the song queue, beside every other screen it holds', () => {
     expect(venueScreenAnswer('songs', manager)).toEqual({ kind: 'open' })
@@ -669,8 +683,8 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
     const others: Readonly<Record<string, VenueViewer>> = {
       'the DJ with the module on': dj,
       'a DJ with no role at this venue': { ...off, venueRole: false },
-      'a role that holds more than the DJ’s own rights': { ...off, songsOnly: false },
-      'a staff-only sign-in': { ...off, songsOnly: false, staffOnly: true },
+      'a role that holds more than the DJ’s own rights': { ...off, menu: true },
+      'a staff-only sign-in': { ...off, tonight: true, songsHeld: false },
     }
     for (const [name, viewer] of Object.entries(others)) {
       expect(opensNothingAt(viewer), name).toBe(false)
@@ -713,10 +727,10 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
   })
 
   it('is a DJ-only sign-in with the module off too, and has no songs screen then (#1243)', async () => {
-    const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1', role: 'member' }
+    const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1' }
     visit({ role: 'member', held: ['songs.queue'], reservations: false })
     const viewer = await venueViewerOf(person, { id: VENUE }, null, false)
-    expect(viewer).toMatchObject({ songs: false, songsOnly: true, venueRole: true })
+    expect(viewer).toMatchObject({ songs: false, songsHeld: true, menu: false, venueRole: true })
     expect(venueScreensOf(viewer)).toEqual([])
     expect(readSongAccess).not.toHaveBeenCalled()
   })
@@ -728,11 +742,11 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
       ok: true,
       access: { permissions: ['songs.queue'] },
     } as unknown as Awaited<ReturnType<typeof readSongAccess>>)
-    const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1', role: 'member' }
+    const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1' }
     for (const song_requests of [false, true]) {
       const settings = { modules: { ordering: true, reservations: true, song_requests } }
       const viewer = await venueViewerOf(person, { id: VENUE, settings }, null, true)
-      expect(viewer).toMatchObject({ songs: song_requests, songsOnly: false })
+      expect(viewer).toMatchObject({ songs: song_requests, menu: true })
       expect(opensVenueScreen('tonight', viewer)).toBe(true)
     }
   })
@@ -742,29 +756,31 @@ describe('the venue’s own address, over every mix of what a role sees and of t
   const both = [false, true] as const
   const mixes = both.flatMap((sharedDevice) =>
     both.flatMap((venueRole) =>
-      (['office', 'staff', 'songs'] as const).flatMap((reach) =>
-        both.flatMap((menu) =>
-          both.flatMap((design) =>
-            both.flatMap((tables) =>
-              both.flatMap((tonight) =>
-                both.flatMap((reservations) =>
-                  both.flatMap((songs) =>
-                    both.flatMap((ordering) =>
-                      both.flatMap((reservationsOn) =>
-                        both.map(
-                          (song_requests): VenueViewer => ({
-                            sharedDevice,
-                            venueRole,
-                            staffOnly: reach === 'staff',
-                            songsOnly: reach === 'songs',
-                            menu,
-                            design,
-                            tables,
-                            tonight,
-                            reservations,
-                            songs,
-                            modules: { ordering, reservations: reservationsOn, song_requests },
-                          }),
+      [ALL_SETTINGS, SERVICE.settings].flatMap((settings) =>
+        both.flatMap((songsHeld) =>
+          both.flatMap((menu) =>
+            both.flatMap((design) =>
+              both.flatMap((tables) =>
+                both.flatMap((tonight) =>
+                  both.flatMap((reservations) =>
+                    both.flatMap((songs) =>
+                      both.flatMap((ordering) =>
+                        both.flatMap((reservationsOn) =>
+                          both.map(
+                            (song_requests): VenueViewer => ({
+                              sharedDevice,
+                              venueRole,
+                              settings,
+                              songsHeld,
+                              menu,
+                              design,
+                              tables,
+                              tonight,
+                              reservations,
+                              songs,
+                              modules: { ordering, reservations: reservationsOn, song_requests },
+                            }),
+                          ),
                         ),
                       ),
                     ),
@@ -779,8 +795,10 @@ describe('the venue’s own address, over every mix of what a role sees and of t
   )
 
   it('opens a screen for whoever opens one, and never a 404', () => {
-    expect(mixes).toHaveLength(2 * 2 * 3 * 2 ** 9)
-    for (const viewer of mixes) {
+    // Design is the menu's too (`venueViewerOf`): no viewer has it without the Studio.
+    const possible = mixes.filter((viewer) => viewer.menu || !viewer.design)
+    expect(possible).toHaveLength((2 ** 13 * 3) / 4)
+    for (const viewer of possible) {
       const opened = venueScreensOf(viewer)
       if (opened.length === 0) continue
       const answer = venueScreenAnswer('studio', viewer)
@@ -796,11 +814,11 @@ describe('venueScreensOf: what the sidebar lists is what the guard opens', () =>
     const viewers: VenueViewer[] = []
     for (const sharedDevice of [false, true])
       for (const venueRole of [false, true])
-        for (const staffOnly of [false, true])
+        for (const beside of [false, true])
           for (const reservations of [false, true])
             for (const ordering of [false, true])
               for (const reservationsOn of [false, true])
-                for (const [songs, songsOnly, songsOn] of [
+                for (const [songs, songsHeld, songsOn] of [
                   [false, false, false],
                   [true, false, true],
                   [true, true, true],
@@ -810,14 +828,14 @@ describe('venueScreensOf: what the sidebar lists is what the guard opens', () =>
                   viewers.push({
                     sharedDevice,
                     venueRole,
-                    menu: true,
-                    design: true,
-                    tables: true,
+                    menu: beside,
+                    design: beside,
+                    tables: beside,
+                    settings: beside ? ALL_SETTINGS : SERVICE.settings,
                     tonight: true,
-                    staffOnly,
                     reservations,
                     songs,
-                    songsOnly,
+                    songsHeld,
                     modules: {
                       ...MODULES_BEFORE_THE_SWITCH,
                       ordering,
@@ -983,15 +1001,14 @@ describe('mayOpenVenueScreen: the guard’s rule for the actions behind a screen
   ] as const)('%s: the Studio %s', async (name, opens) => {
     const visitor: Visitor = VISITORS[name]
     visit(visitor)
-    expect(await mayOpenVenueScreen({ ...person, role: visitor.role }, VENUE, 'studio')).toBe(opens)
+    expect(await mayOpenVenueScreen(person, VENUE, 'studio')).toBe(opens)
   })
 
   it('a staff-only sign-in still opens its service screens', async () => {
     visit(VISITORS['staff-only'])
-    const staff = { ...person, role: 'member' }
-    expect(await mayOpenVenueScreen(staff, VENUE, 'tonight')).toBe(true)
-    expect(await mayOpenVenueScreen(staff, VENUE, 'reservations')).toBe(true)
-    expect(await mayOpenVenueScreen(staff, VENUE, 'settings')).toBe(false)
+    expect(await mayOpenVenueScreen(person, VENUE, 'tonight')).toBe(true)
+    expect(await mayOpenVenueScreen(person, VENUE, 'reservations')).toBe(true)
+    expect(await mayOpenVenueScreen(person, VENUE, 'settings')).toBe(false)
   })
 
   it.each([
@@ -1002,9 +1019,7 @@ describe('mayOpenVenueScreen: the guard’s rule for the actions behind a screen
     async (name) => {
       visit(VISITORS[name])
       for (const screen of VENUE_SCREENS)
-        expect(await mayOpenVenueScreen({ ...person, role: 'member' }, VENUE, screen), screen).toBe(
-          false,
-        )
+        expect(await mayOpenVenueScreen(person, VENUE, screen), screen).toBe(false)
     },
   )
 })
@@ -1017,22 +1032,22 @@ describe('opensScreenAt: one screen’s answer reads only that screen’s facts 
     const viewers: VenueViewer[] = []
     for (const sharedDevice of bools)
       for (const venueRole of bools)
-        for (const staffOnly of bools)
-          for (const songsOnly of bools)
+        for (const beside of bools)
+          for (const songsHeld of bools)
             for (const ordering of bools)
               for (const reservationsOn of bools)
                 for (const song_requests of bools)
                   viewers.push({
                     sharedDevice,
                     venueRole,
-                    menu: true,
-                    design: true,
-                    tables: true,
+                    menu: beside,
+                    design: beside,
+                    tables: beside,
+                    settings: beside ? ALL_SETTINGS : SERVICE.settings,
                     tonight: true,
-                    staffOnly,
                     reservations: false,
                     songs: false,
-                    songsOnly,
+                    songsHeld,
                     modules: { ordering, reservations: reservationsOn, song_requests },
                   })
     for (const fact of ['reservations', 'songs'] as const) {
@@ -1058,11 +1073,7 @@ describe('opensScreenAt: one screen’s answer reads only that screen’s facts 
       const visitor: Visitor = VISITORS[name]
       visit(visitor)
       const settings = { modules: { ordering: true, reservations: true, song_requests: true } }
-      const opens = await opensScreenAt(
-        { ...person, role: visitor.role },
-        { id: VENUE, settings },
-        'tonight',
-      )
+      const opens = await opensScreenAt(person, { id: VENUE, settings }, 'tonight')
       expect(opens).toBe(TABLE[name].tonight === 'open')
       expect(reservationsOffered).not.toHaveBeenCalled()
       expect(readSongAccess).not.toHaveBeenCalled()
@@ -1073,14 +1084,14 @@ describe('opensScreenAt: one screen’s answer reads only that screen’s facts 
     visit(VISITORS['staff-only'])
     const settings = { modules: { ordering: false, reservations: true, song_requests: true } }
     const venue = { id: VENUE, settings }
-    expect(await opensScreenAt({ ...person, role: 'member' }, venue, 'tonight')).toBe(false)
+    expect(await opensScreenAt(person, venue, 'tonight')).toBe(false)
     expect(loadFacts).not.toHaveBeenCalled()
   })
 
   it('reads the one fact a screen does use', async () => {
     visit(VISITORS['staff-only without reservations.tonight'])
     const venue = { id: VENUE }
-    expect(await opensScreenAt({ ...person, role: 'member' }, venue, 'reservations')).toBe(false)
+    expect(await opensScreenAt(person, venue, 'reservations')).toBe(false)
     expect(reservationsOffered).toHaveBeenCalledTimes(1)
     expect(readSongAccess).not.toHaveBeenCalled()
   })
@@ -1107,7 +1118,7 @@ describe('mayWatchPublisherAt: who the venue header’s publish read answers (#1
   ] as const)('%s: %s', async (name, watches) => {
     const visitor: Visitor = VISITORS[name]
     visit(visitor)
-    expect(await mayWatchPublisherAt({ ...person, role: visitor.role }, VENUE)).toBe(watches)
+    expect(await mayWatchPublisherAt(person, VENUE)).toBe(watches)
   })
 
   it('the venue frame draws its bar on the screens the watcher is for, and nowhere else', () => {
@@ -1118,10 +1129,10 @@ describe('mayWatchPublisherAt: who the venue header’s publish read answers (#1
       design: true,
       tables: true,
       tonight: true,
-      staffOnly: false,
       reservations: true,
       songs: false,
-      songsOnly: false,
+      settings: ALL_SETTINGS,
+      songsHeld: false,
       modules: MODULES_BEFORE_THE_SWITCH,
     }
     expect(offersPublishBar('studio', owner)).toBe(true)
@@ -1130,7 +1141,7 @@ describe('mayWatchPublisherAt: who the venue header’s publish read answers (#1
     expect(offersPublishBar('songs', owner)).toBe(false)
     expect(offersPublishBar('studio', { ...owner, sharedDevice: true })).toBe(false)
     expect(mayWatchPublisher(owner)).toBe(true)
-    const staff = { ...owner, staffOnly: true }
+    const staff = { ...owner, ...SERVICE }
     expect(mayWatchPublisher(staff)).toBe(true)
     expect(mayWatchPublisher({ ...staff, reservations: false })).toBe(false)
     expect(mayWatchPublisher({ ...owner, sharedDevice: true })).toBe(false)
@@ -1138,14 +1149,16 @@ describe('mayWatchPublisherAt: who the venue header’s publish read answers (#1
 })
 
 describe('opensOrganizationSettings: the organisation’s Settings (D157)', () => {
-  const person = { sharedDevice: false, everyVenue: false }
+  const person = { sharedDevice: false, ofOrganization: false }
 
-  it('opens them to an owner, an admin and Restro’s team, never to a shared device', () => {
-    expect(opensOrganizationSettings({ ...person, everyVenue: true, serviceOnlyAt: [] })).toBe(true)
-    for (const everyVenue of [false, true])
+  it('opens them for a permission of the organisation, never to a shared device', () => {
+    expect(opensOrganizationSettings({ ...person, ofOrganization: true, serviceOnlyAt: [] })).toBe(
+      true,
+    )
+    for (const ofOrganization of [false, true])
       expect(
-        opensOrganizationSettings({ sharedDevice: true, everyVenue, serviceOnlyAt: [] }),
-        `everyVenue ${everyVenue}`,
+        opensOrganizationSettings({ sharedDevice: true, ofOrganization, serviceOnlyAt: [] }),
+        `ofOrganization ${ofOrganization}`,
       ).toBe(false)
   })
 
@@ -1163,9 +1176,9 @@ describe('opensOrganizationSettings: the organisation’s Settings (D157)', () =
 
   // The admin frame draws the sidebar's row from the venues it read, by the same rule (#1254).
   it('counts Staff and a DJ alike, from what each venue’s viewer says', () => {
-    const role = { venueRole: true, staffOnly: false, songsOnly: false }
-    const staff = { ...role, staffOnly: true }
-    const dj = { ...role, songsOnly: true }
+    const role = { venueRole: true, menu: true, tables: true, settings: ALL_SETTINGS }
+    const staff = { ...role, ...SERVICE }
+    const dj = { ...role, ...SERVICE }
     const none = { ...role, venueRole: false }
     const opens = (...atVenues: (typeof role)[]) =>
       opensOrganizationSettings(organizationViewerOf(false, atVenues))
@@ -1282,7 +1295,7 @@ describe('organizationSettingsGuard: every page of the organisation’s Settings
 })
 
 describe('venueViewerOf: the reservations read once for every venue (#467)', () => {
-  const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1', role: 'owner' }
+  const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1' }
 
   it('takes the answer from the set it is given and asks no venue on its own', async () => {
     const offered = new Set([VENUE])
@@ -1307,14 +1320,11 @@ describe('opensNothingAt: a role here and no screen (#1305)', () => {
   const staff: VenueViewer = {
     sharedDevice: false,
     venueRole: true,
-    menu: true,
-    design: true,
-    tables: true,
+    ...SERVICE,
     tonight: true,
-    staffOnly: true,
     reservations: true,
     songs: false,
-    songsOnly: false,
+    songsHeld: false,
     modules: off,
   }
 
@@ -1335,11 +1345,11 @@ describe('opensNothingAt: a role here and no screen (#1305)', () => {
   })
 
   it('is never true for an owner, an admin, Restro’s team or a manager: the menu stays theirs', () => {
-    expect(opensNothingAt({ ...staff, staffOnly: false })).toBe(false)
+    expect(opensNothingAt({ ...staff, menu: true })).toBe(false)
   })
 
   it('says song requests are off to a DJ’s own sign-in alone', () => {
-    const dj = { ...staff, staffOnly: false, songsOnly: true }
+    const dj = { ...staff, tonight: false, reservations: false, songsHeld: true }
     expect(nothingToOpenWords(dj)).toBe('songs-off')
     // A shared tablet belongs to nobody, whoever's account it is.
     expect(nothingToOpenWords({ ...dj, sharedDevice: true })).toBe('nothing')

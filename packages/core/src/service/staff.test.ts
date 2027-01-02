@@ -5,28 +5,22 @@
 // settings change needs a sign-in of the last 15 minutes, Restro's team holds everything at any venue,
 // a shared device asks for a PIN and the fifth wrong one in five minutes trips the guard.
 // Skipped without a database.
-import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { PERMISSION_LIST_VERSION } from '../access'
+import { PERMISSION_KEYS, PERMISSION_LIST } from '../access'
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { PinGuard } from '../pin-guard'
+import { newPermissionsOfRole } from '../testing/old-permissions/convert'
+import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '../testing/old-permissions/list'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import { DEVICE_ACCOUNT_EMAIL_DOMAIN } from './device-pairing'
 import { identifyStaffByPin } from './identify'
-import {
-  applyService,
-  DEFAULT_ROLE_PERMISSIONS,
-  PERMISSIONS,
-  type Permission,
-  readStaffSettings,
-  readVenueAccess,
-  type ServiceCommand,
-} from './index'
+import { applyService, readStaffSettings, type ServiceCommand } from './index'
 import { pinHmac } from './pins'
-import { addedSince } from './staff-read'
+import { keysHeld, saveTicks } from './testing/old-ticks'
 
 const { publicKey } = generateKeyPairSync('x25519')
 const PEPPER = 'a-test-pepper-of-at-least-32-characters'
@@ -154,7 +148,7 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
 
   it('keeps the Owner role fixed; a copy is the venue own role', async () => {
     // Nothing has needed the venue's Owner role yet: naming it makes it.
-    await accepted({ type: 'role.copy', fromRoleId: 'owner', name: 'Partner' })
+    await accepted({ type: 'role.duplicate', fromRoleId: 'owner', name: 'Partner' })
     const settings = await readStaffSettings(world.app, {
       tenantId: world.tenantId,
       venueId: world.venueId,
@@ -165,19 +159,25 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     expect(ownerRole).toMatchObject({ readOnly: true })
     expect(ownerRole?.id).toMatch(/^rl_/)
     // An owner who could take `settings.roles` off their own role would lock the venue out (#366).
-    expect(
-      await run({ type: 'role.update', roleId: rl(ownerRole?.id), permissions: ['sold_out'] }),
-    ).toMatchObject({ code: 'role_read_only' })
+    const { rows: organisations } = await world.owner.query<{ id: string }>(
+      `select id from restro.roles where tenant_id = $1 and kind = 'owner'`,
+      [world.tenantId],
+    )
+    const save = {
+      type: 'role.save' as const,
+      version: 1,
+      add: ['menu.item_sold_out' as const],
+      remove: [],
+    }
+    expect(await run({ ...save, roleId: rl(organisations[0]?.id) })).toMatchObject({
+      code: 'role_read_only',
+    })
     expect(await run({ type: 'role.archive', roleId: rl(ownerRole?.id) })).toMatchObject({
       code: 'role_read_only',
     })
 
-    const { roleId } = await accepted({ type: 'role.copy', fromRoleId: 'staff', name: 'Bar' })
-    await accepted({
-      type: 'role.update',
-      roleId: rl(roleId),
-      permissions: ['tables.open_close', 'sold_out'],
-    })
+    const { roleId } = await accepted({ type: 'role.duplicate', fromRoleId: 'staff', name: 'Bar' })
+    await accepted(await ticks(rl(roleId), ['tables.open_close', 'sold_out']))
     const again = await readStaffSettings(world.app, {
       tenantId: world.tenantId,
       venueId: world.venueId,
@@ -187,12 +187,17 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     expect(again.settings.roles.find((role) => role.id === roleId)).toMatchObject({
       name: 'Bar',
       readOnly: false,
-      permissions: ['tables.open_close', 'sold_out'],
+      permissions: newPermissionsOfRole(['tables.open_close', 'sold_out']),
     })
-    expect(await run({ type: 'role.copy', fromRoleId: 'staff', name: 'bar' })).toMatchObject({
+    expect(await run({ type: 'role.duplicate', fromRoleId: 'staff', name: 'bar' })).toMatchObject({
       code: 'role_name_taken',
     })
   })
+
+  const ticks = (roleId: string, held?: readonly Permission[]) =>
+    saveTicks(world.owner, world.tenantId, roleId, held)
+  /** A role's keys as the editor reads them, in one order. */
+  const inOrder = (held: readonly Permission[]) => newPermissionsOfRole(held).toSorted()
 
   /** The venue's roles as the role editor reads them, by kind. */
   const roleView = async (kind: string) => {
@@ -206,16 +211,9 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     if (role === undefined) throw new Error(`no ${kind} role`)
     return role
   }
-  /** What the permission check says an actor holds at the venue (`resolveGrants`). */
-  const holdsOf = async (actor: ServiceActor) => {
-    const access = await readVenueAccess(world.app, {
-      tenantId: world.tenantId,
-      venueId: world.venueId,
-      actor,
-    })
-    if (!access.ok) throw new Error(access.code)
-    return [...access.permissions].sort()
-  }
+  /** What the permission check says an actor holds at the venue. */
+  const holdsOf = (actor: ServiceActor) =>
+    keysHeld(world.app, { tenantId: world.tenantId, venueId: world.venueId, actor })
   /** Whether the club has edited a default role, straight from the row. */
   const editedInRow = async (kind: string) => {
     const { rows } = await world.owner.query<{ edited: boolean }>(
@@ -242,7 +240,7 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
       userId: waiterId,
       sessionId: `sess-${randomUUID()}`,
     })
-    const shipped = [...DEFAULT_ROLE_PERMISSIONS.staff].sort()
+    const shipped = inOrder(DEFAULT_ROLE_PERMISSIONS.staff)
 
     // As Restro ships it: not edited, and the same answer on both sides.
     expect(await editedInRow('staff')).toBe(false)
@@ -254,16 +252,19 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     const without = DEFAULT_ROLE_PERMISSIONS.staff.filter(
       (permission) => permission !== 'alerts.answer',
     )
-    await accepted({ type: 'role.update', roleId: 'staff', permissions: without })
+    await accepted(await ticks('staff', without))
     const edited = await roleView('staff')
-    expect(edited).toMatchObject({ edited: true, readOnly: false, newPermissions: [] })
-    expect([...edited.permissions].sort()).toEqual([...without].sort())
-    expect(await holdsOf(waiter())).toEqual([...without].sort())
+    expect(edited).toMatchObject({ edited: true, readOnly: false })
+    expect([...edited.permissions].sort()).toEqual(inOrder(without))
+    expect(await holdsOf(waiter())).toEqual(inOrder(without))
     expect(await editedInRow('staff')).toBe(true)
     // The Log names the role and what it holds now, in the entry's own details.
     const entry = (await logOf('role.changed')).at(-1)
     expect(entry).toMatchObject({ retention: 'record' })
-    expect(entry?.details).toMatchObject({ holdsCount: without.length, removed: 'alerts.answer' })
+    expect(entry?.details).toMatchObject({
+      holdsCount: inOrder(without).length,
+      removed: expect.stringContaining('calls.answer'),
+    })
     // A long list goes on in `heldBefore2` and so on.
     const list = (key: string) =>
       Object.entries(entry?.details ?? {}).flatMap(([name, value]) =>
@@ -280,43 +281,12 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     expect([...(await roleView('staff')).permissions].sort()).toEqual(shipped)
     expect(await holdsOf(waiter())).toEqual(shipped)
     expect((await logOf('role.changed')).at(-1)?.details).toMatchObject({
-      holdsCount: DEFAULT_ROLE_PERMISSIONS.staff.length,
+      holdsCount: shipped.length,
     })
   })
 
-  it('leaves a permission Restro adds later unticked on an edited role, and marks it new (#366)', async () => {
-    // The venue edited its Manager role before this permission existed: the row says which version
-    // of the list it had seen. Whatever permission is added next, this is what happens to it.
-    const added = PERMISSIONS.at(-1) ?? 'settings.guests'
-    const knownBefore = PERMISSIONS.filter((permission) => permission !== added)
-    await accepted({ type: 'role.update', roleId: 'manager', permissions: knownBefore })
-    const view = await roleView('manager')
-    expect(view.permissions).not.toContain(added)
-    // The club unticked it with the list as it is now, so nothing is new to it.
-    expect(view.newPermissions).toEqual([])
-    const { rows } = await world.owner.query<{
-      kind: string
-      permissions: string[]
-      editedAt: Date | null
-      catalogueSeen: number
-    }>(
-      `select kind, permissions, edited_at as "editedAt", catalogue_seen as "catalogueSeen"
-         from restro.roles
-        where tenant_id = $1 and venue_id is null and archived_at is null
-          and kind in ('manager', 'staff') order by kind`,
-      [world.tenantId],
-    )
-    const [manager, staff] = rows
-    if (manager === undefined || staff === undefined) throw new Error('a role is missing')
-    const addedNext = (key: string) => (key === 'songs.settings' ? PERMISSION_LIST_VERSION + 1 : 1)
-    expect(addedSince(manager, addedNext)).toEqual([added])
-    // A role the venue never edited has nothing marked new.
-    expect(addedSince(staff, addedNext)).toEqual([])
-    await accepted({ type: 'role.reset', roleId: 'manager' })
-  })
-
   it('keeps the three default names as Restro ships them, and keeps all three (#366)', async () => {
-    expect(await run({ type: 'role.update', roleId: 'staff', name: 'Waiters' })).toMatchObject({
+    expect(await run({ ...(await ticks('staff')), name: 'Waiters' })).toMatchObject({
       code: 'role_read_only',
     })
     const staffRole = await roleView('staff')
@@ -338,7 +308,7 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
       await run({ type: 'staff.add', displayName: 'Vera', roleId: 'owner' }, manager()),
     ).toMatchObject({ code: 'permission_not_held' })
     expect(
-      await run({ type: 'role.copy', fromRoleId: 'manager', name: 'Shift lead' }, manager()),
+      await run({ type: 'role.duplicate', fromRoleId: 'manager', name: 'Shift lead' }, manager()),
     ).toMatchObject({ code: 'permission_not_held' })
 
     const { staffMemberId: boss } = await accepted({
@@ -354,13 +324,10 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
   it('gives Restro’s team everything on the list at any venue, a later permission too (D211)', async () => {
     const operatorId = await world.addUser()
     await world.addOperator(operatorId)
-    const held = await readVenueAccess(world.app, {
-      tenantId: world.tenantId,
-      venueId: world.venueId,
-      actor: { kind: 'operator', userId: operatorId, sessionId: 'sess-operator' },
-    })
-    if (!held.ok) throw new Error(held.code)
-    expect([...held.permissions].sort()).toEqual([...PERMISSIONS].sort())
+    const held = await holdsOf({ kind: 'operator', userId: operatorId, sessionId: 'sess-operator' })
+    // But for the module this venue has not switched on.
+    const on = PERMISSION_KEYS.filter((key) => PERMISSION_LIST[key].module !== 'song_requests')
+    expect(held).toEqual(on.sort())
   })
 
   it('never lets Restro’s team in through a shared device, whoever’s account it is (D211)', async () => {
@@ -418,7 +385,7 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
   })
 
   it('archives a person (no PIN left) and refuses to archive a role in use', async () => {
-    const { roleId } = await accepted({ type: 'role.copy', fromRoleId: 'staff', name: 'Door' })
+    const { roleId } = await accepted({ type: 'role.duplicate', fromRoleId: 'staff', name: 'Door' })
     const { staffMemberId } = await accepted({
       type: 'staff.add',
       displayName: 'Filip',
@@ -586,7 +553,7 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
       const update = async (role: `rl_${string}`, permissions: Permission[], userId = editorId) => {
         const { result } = await applyService(
           own.app,
-          { type: 'role.update', roleId: role, permissions },
+          await saveTicks(own.owner, own.tenantId, role, permissions),
           {
             tenantId: own.tenantId,
             venueId: own.venueId,
