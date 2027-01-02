@@ -4,12 +4,20 @@
 import { randomBytes } from 'node:crypto'
 
 import { JOB_NAMES } from '@restro/core'
-import { DEVICE_PAIRING_POINTER_PREFIX } from '@restro/core/service'
+import {
+  DEVICE_PAIRING_POINTER_PREFIX,
+  PASSKEY_CHALLENGE_PREFIX,
+  PHONE_CODE_POINTER_PREFIX,
+} from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { jobs } from '../src/jobs'
-import { pairingPointerSweep, sweepExpiredPairingPointers } from '../src/jobs/pairing-pointer-sweep'
+import {
+  pairingPointerSweep,
+  SWEPT_PREFIXES,
+  sweepExpiredPairingPointers,
+} from '../src/jobs/pairing-pointer-sweep'
 import type { WorkerContext } from '../src/jobs/types'
 import {
   allowSlowSetup,
@@ -29,9 +37,9 @@ describe('the pairing pointer sweep, without a database (#873)', () => {
     expect(jobs).toContain(pairingPointerSweep)
   })
 
-  it('matches its prefix with LIKE, so the prefix holds no LIKE wildcard', () => {
-    expect(DEVICE_PAIRING_POINTER_PREFIX).toBe('device-pairing:')
-    expect(DEVICE_PAIRING_POINTER_PREFIX).not.toMatch(/[%_\\]/)
+  it('matches its prefixes with LIKE, so none of them holds a LIKE wildcard', () => {
+    expect(SWEPT_PREFIXES).toEqual(['device-pairing:', 'phone-code:', 'passkey-challenge:'])
+    for (const prefix of SWEPT_PREFIXES) expect(prefix).not.toMatch(/[%_\\]/)
   })
 })
 
@@ -83,6 +91,17 @@ describe.skipIf(!hasDatabase)('the pairing pointer sweep on Postgres (#873)', ()
     // A second run finds nothing more to do.
     expect(await sweepExpiredPairingPointers(pool)).toBe(0)
     expect(await ids()).toEqual(left)
+  })
+
+  it('takes the expired codes and challenges of a person’s own phone too (#1280)', async () => {
+    await row(`${PHONE_CODE_POINTER_PREFIX}ABC`, '-1 minute')
+    await row(`${PASSKEY_CHALLENGE_PREFIX}abc`, '-1 minute')
+    const live = [
+      await row(`${PHONE_CODE_POINTER_PREFIX}DEF`, '5 minutes'),
+      await row(`${PASSKEY_CHALLENGE_PREFIX}def`, '5 minutes'),
+    ]
+    expect(await sweepExpiredPairingPointers(pool)).toBe(2)
+    expect(await ids()).toEqual(expect.arrayContaining(live))
   })
 
   it('logs the count and nothing of the rows', async () => {

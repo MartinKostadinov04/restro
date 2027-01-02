@@ -61,6 +61,9 @@ export const PHONE_CODE_LIVE_MAX = 30
 /** The start of a code's pointer (a Better Auth `verification` row's identifier). */
 export const PHONE_CODE_POINTER_PREFIX = 'phone-code:'
 
+/** The start of the identifier of a passkey's challenge, another `verification` row. */
+export const PASSKEY_CHALLENGE_PREFIX = 'passkey-challenge:'
+
 export { PHONE_CODE_MAX_WRONG_TRIES }
 
 const HEX64 = /^[0-9a-f]{64}$/

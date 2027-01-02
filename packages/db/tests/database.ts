@@ -189,6 +189,8 @@ export const ORDERING_TABLES_CHILDREN_FIRST = [
   'staff_assignments',
   'venue_roles',
   'role_assignments',
+  'person_phone_codes',
+  'person_phones',
   'shared_devices',
   'roles',
   'staff_members',

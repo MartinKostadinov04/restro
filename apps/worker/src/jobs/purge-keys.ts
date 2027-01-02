@@ -34,25 +34,32 @@ import { TILL_PURGED_KEY_ANSWERS } from '@restro/core/connectors/purge-keys'
  */
 export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   ...TILL_PURGED_KEY_ANSWERS,
-  // `auth_user`, erased only by two routines: `restro.purge_device_accounts` (migration 0075,
-  // #863), a purged venue's tablet accounts, and `restro.purge_orphan_device_accounts` (migration
-  // 0077, #935), the tablet accounts a refused pairing left behind. Every key into it that is not
-  // CASCADE is one of both routines' checks.
+  // `auth_user`, erased only by three routines: `restro.purge_device_accounts` (migration 0075,
+  // #863), a purged venue's tablet accounts, `restro.purge_orphan_device_accounts` (migration
+  // 0077, #935), the tablet accounts a refused pairing left behind, and
+  // `restro.purge_phone_accounts` (migration 0106, #1280), the accounts of erased people's own
+  // phones. Every key into it that is not CASCADE is one of all three routines' checks.
   'auth_account.auth_account_user_id_auth_user_id_fk':
     "cascade: the account's sign-in rows go with it",
   'auth_invitation.auth_invitation_inviter_id_auth_user_id_fk':
-    'guarded: both routines keep an account that invited anyone (`not exists`)',
+    'guarded: every routine keeps an account that invited anyone (`not exists`)',
   'auth_member.auth_member_user_id_auth_user_id_fk':
-    "cascade: the account's member rows go with it (both routines keep one that is a member of another organisation)",
+    "cascade: the account's member rows go with it (every routine keeps one that is a member of another organisation)",
+  'auth_passkey.auth_passkey_user_id_auth_user_id_fk': "cascade: the account's passkeys go with it",
   'auth_session.auth_session_user_id_auth_user_id_fk': "cascade: the account's sessions go with it",
   'operators.operators_user_id_auth_user_id_fk':
-    'guarded: both routines keep an account that is an operator (`not exists`)',
+    'guarded: every routine keeps an account that is an operator (`not exists`)',
   'push_subscriptions.push_subscriptions_user_id_auth_user_id_fk':
-    'children first: `purge_device_accounts` erases the push subscriptions of exactly the accounts it then erases (#935); guarded too (`not exists`), and `purge_orphan_device_accounts` keeps an account with any',
+    'children first: `purge_device_accounts` erases the push subscriptions of exactly the accounts it then erases (#935); guarded too (`not exists`), and `purge_orphan_device_accounts` keeps an account with any; `purge_phone_accounts` erases those of its own organisation first and keeps an account with any other',
   'shared_devices.shared_devices_account_user_id_auth_user_id_fk':
-    "children first: `purge_device_accounts` erases the venue's devices in the statement before; guarded too, an account another device still names is kept by both routines (`not exists`)",
+    "children first: `purge_device_accounts` erases the venue's devices in the statement before; guarded too, an account another device still names is kept by every routine (`not exists`)",
   'staff_members.staff_members_user_id_auth_user_id_fk':
-    'guarded: both routines keep an account a staff member names (`not exists`)',
+    'guarded: every routine keeps an account a staff member names (`not exists`)',
+  // `auth_passkey`, erased only with its account.
+  'auth_session.auth_session_passkey_id_auth_passkey_id_fk':
+    'cascade: the sessions made with a passkey go with it',
+  'person_phones.person_phones_passkey_id_auth_passkey_id_fk':
+    'children first: `purgeService` erases the phones of the people it erases before it calls `purge_phone_accounts`; guarded too, an account with a passkey that a phone still names is kept (`not exists`)',
   // `areas`, erased by the venue's purge (after its service rows, routes and tables) and `purgeTables` (an area deleted 30 days ago, whose tables were archived with it).
   'menu_routes.menu_routes_area_fk':
     'children first: `purgeVenue` erases the routes of the venue before its areas, `purgeTables` the routes of the areas it erases',
@@ -195,6 +202,10 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
     'children first: the assignments go in the statement before the member',
   'role_assignments.role_assignments_staff_member_fk':
     'children first: the assignments go in a statement before the member',
+  'person_phones.person_phones_person_fk':
+    'children first: their own phones go in a statement before the member',
+  'person_phone_codes.person_phone_codes_person_fk':
+    'children first: the codes for their phone go in a statement before the member',
   // `tables`, erased by the venue purge (after every service row) and `purgeTables` (a table deleted 30 days ago).
   'bill_readings.bill_readings_table_fk':
     'children first: the readings go in the statement before the tables',
@@ -284,6 +295,8 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
     'children first: erased by a step of the venue purge before the venue row',
   'device_pairing_codes.device_pairing_codes_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
+  'person_phone_codes.person_phone_codes_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
   'sittings.sittings_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'snapshots.snapshots_venue_fk':
@@ -334,10 +347,11 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
 /**
  * The tables the purge erases through a routine rather than by a DELETE of its own (#863). The
  * purge role holds no privilege on them, so a query of its grants cannot find them, and every key
- * into them must still be answered above: `purge_device_accounts` and
- * `purge_orphan_device_accounts` (#935) erase `auth_user` rows.
+ * into them must still be answered above: `purge_device_accounts`,
+ * `purge_orphan_device_accounts` (#935) and `purge_phone_accounts` (#1280) erase `auth_user` rows,
+ * and the last one's passkeys go with them.
  */
-export const ROUTINE_ERASED_TABLES: readonly string[] = ['auth_user']
+export const ROUTINE_ERASED_TABLES: readonly string[] = ['auth_user', 'auth_passkey']
 
 /**
  * The keys above that no step of the purge answers for. **Empty, and it stays empty** (#706).
