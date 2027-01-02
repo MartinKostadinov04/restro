@@ -179,8 +179,8 @@ export function refundMadeInFull(
 
 /**
  * Everything the card was charged is refunded or asked to be, by what the provider's reads recorded
- * (#1388): it decides money. What people are told is `refundMadeInFull`. A refund under way, failed or
- * in part is not in `refunded_minor`, or does not reach what was captured.
+ * (#1388): it decides money. What people are told is `refundMadeInFull`. A refund the
+ * provider holds is in `refunded_minor`; one it never had, or that failed, is not.
  */
 export function refundedInFull(row: {
   readonly capturedMinor?: number | null
