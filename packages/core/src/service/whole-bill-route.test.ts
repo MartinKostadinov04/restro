@@ -8,6 +8,7 @@ import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
+import { serviceDate } from '../service-day'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService, readLog, readNightPayments, readPaymentDetail } from './index'
 import { openVenuePayment } from './open-payments'
@@ -21,6 +22,8 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
   let world: ServiceWorld
   let sittingId: string
   let ownerId: string
+  /** The venue's service day now: after midnight it is still the evening before. */
+  let today: string
 
   const guestTable = () => world.tables[3] as string
   const paymentTable = () => world.tables[0] as string
@@ -31,6 +34,11 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
     world = await openServiceWorld('whole-bill')
     sittingId = await world.openSitting(guestTable())
     ownerId = await world.addUser('owner')
+    const [venue] = await sql<{ timezone: string; ends: string }>(
+      'select timezone, service_day_ends_at::text as ends from restro.venues where id = $1',
+      [world.venueId],
+    )
+    today = serviceDate(new Date(), venue?.timezone ?? '', venue?.ends ?? '')
     await sql(
       `insert into restro.payment_accounts
          (tenant_id, venue_id, provider_kind, account_ref, state, source, actor, job_id)
@@ -75,7 +83,7 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
          (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
           action_id, amount_minor, tip_minor, currency, provider_kind, queue_ends_at,
           captured_minor, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, current_date, 'on_bill', $6, $7, $8, $9, 0, 'EUR', 'sim-pay',
+       values ($1, $2, $3, $4, $5, $12::date, 'on_bill', $6, $7, $8, $9, 0, 'EUR', 'sim-pay',
           now() + ($10 || ' milliseconds')::interval, $11, 'restro', 'system', 'test-seed')`,
       [
         id,
@@ -89,6 +97,7 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
         AMOUNT,
         String(endsInMs),
         captured ? AMOUNT : null,
+        today,
       ],
     )
     await sql(
@@ -686,9 +695,8 @@ describe.skipIf(!hasDatabase)('the whole bill on the guests’ own table (restro
 
     it('the day counts it as a card charged, and not as waiting for an answer', async () => {
       const totals = async () => {
-        const [day] = await sql<{ day: string }>('select current_date::text as day')
         const read = await withTenant(world.app, world.tenantId, (tx) =>
-          serviceDayTotals(tx, world.venueId, day?.day as string),
+          serviceDayTotals(tx, world.venueId, today),
         )
         return {
           payments: read.payments,
