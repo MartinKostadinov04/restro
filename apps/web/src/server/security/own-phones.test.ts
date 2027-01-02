@@ -12,7 +12,14 @@ import { createAuth } from '../auth'
 import { getPool } from '../db'
 import { getAccess } from '../session'
 import { runSettingsCommand, type SettingsScope } from '../settings/command'
-import { cancelPhoneCode, deviceNamed, endOwnPhone, issuePhoneCode } from '../staff/own-phones'
+import { codePointers } from '../staff/code-pointers'
+import {
+  cancelPhoneCode,
+  deviceNamed,
+  endOwnPhone,
+  issuePhoneCode,
+  phoneBadCodes,
+} from '../staff/own-phones'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { venuePageGuard } from '../venue-page-guard'
 import { refusingFetch, seen } from './attack-session'
@@ -367,10 +374,10 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
         organization: { id: a.tenantId, role: 'member' },
       })
       expect(await sessionsOf(phoneRow?.user_id ?? '')).toMatchObject([{ made_by: 'passkey' }])
-      // The code is spent, and its pointer is gone.
+      // The code is spent, and says so.
       expect(await new Browser().ask('/phone/code', { code })).toEqual({
         ok: false,
-        error: 'code_wrong',
+        error: 'code_expired',
       })
     })
 
@@ -439,6 +446,10 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
           )
         }
         expect(await browser.ask('/phone/save', { passkey }), meanwhile).toEqual({
+          ok: false,
+          error: 'code_expired',
+        })
+        expect(await new Browser().ask('/phone/code', { code }), meanwhile).toEqual({
           ok: false,
           error: 'code_expired',
         })
@@ -526,7 +537,7 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       ['answers another question', { challenge: 'bm90IHRoZSBxdWVzdGlvbg' }],
       ['answers as if signing in', { type: 'webauthn.get' }],
       ['signs in a way we did not ask for', { algorithm: -8 }],
-      ['adds a statement we did not ask for', { format: 'packed' }],
+      ['adds a statement we did not ask for, a valid one', { statement: true }],
     ])('is not set up when it %s, and the code is still good', async (_what, lies) => {
       const person = await waiter()
       const { code } = await codeFor(person)
@@ -677,15 +688,15 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       expect(asked.options.allowCredentials ?? []).toEqual([])
     })
 
-    it('a whole shift on one network, sixty a minute', async () => {
+    it('a whole shift and its guests on one network, three hundred a minute', async () => {
       const wifi = network()
       const statuses: number[] = []
-      for (let i = 0; i < 61; i++) {
+      for (let i = 0; i < 301; i++) {
         statuses.push((await new Browser(wifi).send('/passkey/options', { for: 'sign_in' })).status)
       }
-      expect(statuses.slice(0, 60).every((status) => status === 200)).toBe(true)
-      expect(statuses[60]).toBe(429)
-    })
+      expect(statuses.slice(0, 300).every((status) => status === 200)).toBe(true)
+      expect(statuses[300]).toBe(429)
+    }, 60_000)
 
     it('an ended passkey and one nobody has get one and the same answer', async () => {
       const ended = await withPhone()
@@ -846,6 +857,24 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       }
     })
 
+    it('takes a phone added from it along, and its sign-ins', async () => {
+      const person = await waiter()
+      const managing = managers.get(a.tenantId) ?? ''
+      await roleRows(owner, a.tenantId).holdAtVenue(person, a.venues[0].id, managing)
+      const first = await withPhone(a, person)
+      const session = (await first.browser.access())?.sessionId ?? ''
+      const { scope } = giverOf(a)
+      const own = { ...scope, userId: first.userId, sessionId: session }
+      const { code } = await codeFor(person, a, own)
+      const next = new Browser()
+      const { passkey } = await readyToSave(next, new SoftwarePhone(), code)
+      expect(await next.ask('/phone/save', { passkey })).toMatchObject({ ok: true })
+      expect(await next.opens(a)).toBe(a.venues[0].id)
+      expect(await endOwnPhone(scope, first.phoneId)).toMatchObject({ ok: true })
+      expect(await next.opens(a)).toBe('/login')
+      expect(await sessionsOf(first.userId)).toEqual([])
+    })
+
     it('a sign-in of such an account with no passkey is none', async () => {
       const { userId } = await withPhone()
       const { internalAdapter } = await auth.$context
@@ -942,6 +971,24 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       await readyToSave(new Browser(), new SoftwarePhone(), code)
     })
 
+    it('not a tablet known only by the organisation its sign-in is in', async () => {
+      // Somebody of Restro's team, no member here: only the organisation they entered says it.
+      const { userId } = await withPassword(b, 'manager')
+      const browser = await signedInWithPassword(userId)
+      const [session] = await sessionsOf(userId)
+      await owner.query(
+        'update restro.auth_session set active_organization_id = $2 where id = $1',
+        [session?.id, a.tenantId],
+      )
+      const asked = { for: 'sign_in' }
+      expect(await browser.ask('/passkey/options', asked)).toMatchObject({ ok: true })
+      await roleRows(owner, a.tenantId).tablet(a.venues[0].id, session?.id ?? '')
+      expect(await browser.ask('/passkey/options', asked)).toEqual({
+        ok: false,
+        error: 'unsupported',
+      })
+    })
+
     it('nobody, where money is real and the passkeys’ name was not chosen', async () => {
       const person = await waiter()
       const { code } = await codeFor(person)
@@ -969,8 +1016,33 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       expect(answers).toEqual([...Array(4).fill('code_wrong'), 'code_locked'])
       expect(await new Browser().ask('/phone/code', { code })).toEqual({
         ok: false,
-        error: 'code_wrong',
+        error: 'code_locked',
       })
+    })
+
+    it('a closed network gets nothing for the right code either', async () => {
+      const wifi = network()
+      const person = await waiter()
+      const { code } = await codeFor(person)
+      for (let i = 0; i < 10; i++) phoneBadCodes.recordWrong(wifi)
+      expect(await new Browser(wifi).ask('/phone/code', { code })).toEqual({
+        ok: false,
+        error: 'too_many',
+      })
+      await readyToSave(new Browser(), new SoftwarePhone(), code)
+    })
+
+    it('a code that ended counts as a wrong one for its network', async () => {
+      const wifi = network()
+      const person = await waiter()
+      const { code } = await codeFor(person)
+      await codeFor(person)
+      for (let i = 0; i < 8; i++) phoneBadCodes.recordWrong(wifi)
+      const errors = []
+      for (let i = 0; i < 2; i++) {
+        errors.push((await new Browser(wifi).ask('/phone/code', { code })).error)
+      }
+      expect(errors).toEqual(['code_expired', 'too_many'])
     })
 
     it('ten wrong codes close a network for a while, the right one included', async () => {
@@ -1000,6 +1072,56 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
         error: 'code_expired',
       })
     })
+
+    it('is known for an hour after its ten minutes, and one that never was is wrong', async () => {
+      const person = await waiter()
+      const { code } = await codeFor(person)
+      const { rows } = await owner.query<{ minutes: number }>(
+        `select round(extract(epoch from expires_at - now()) / 60)::int as minutes
+           from restro.auth_verification where identifier = $1 and value = $2`,
+        [`phone-code:${code.slice(0, 3)}`, `${a.tenantId} ${a.venues[0].id}`],
+      )
+      expect(rows).toEqual([{ minutes: 70 }])
+      const never = `${code.slice(0, 4)}000-000`
+      expect(await new Browser().ask('/phone/code', { code: never })).toEqual({
+        ok: false,
+        error: 'code_wrong',
+      })
+    })
+
+    it('a new code never takes another’s place, not even at the same venue', async () => {
+      const prefix = `clash-${crypto.randomUUID()}:`
+      const place = { tenantId: a.tenantId, venueId: a.venues[0].id }
+      // Every code there can be is taken, by codes of this very venue.
+      await owner.query(
+        `insert into restro.auth_verification (id, identifier, value, expires_at)
+         select $1 || x || y || z, $1 || x || y || z, $2, now() + interval '1 hour'
+           from unnest(string_to_array($3, null)) x, unnest(string_to_array($3, null)) y,
+                unnest(string_to_array($3, null)) z`,
+        [prefix, `${place.tenantId} ${place.venueId}`, '0123456789ABCDEFGHJKMNPQRSTVWXYZ'],
+      )
+      const count = async () =>
+        (
+          await owner.query(
+            'select count(*)::int as n from restro.auth_verification where starts_with(identifier, $1)',
+            [prefix],
+          )
+        ).rows[0].n
+      try {
+        expect(await count()).toBe(32_768)
+        const save = vi.fn()
+        expect((await codePointers(prefix).issue(place, 60, save)).result).toMatchObject({
+          ok: false,
+        })
+        expect(save).not.toHaveBeenCalled()
+        expect(await count()).toBe(32_768)
+      } finally {
+        await owner.query(
+          'delete from restro.auth_verification where starts_with(identifier, $1)',
+          [prefix],
+        )
+      }
+    }, 30_000)
 
     it('a code for a manager here opens nothing at another club', async () => {
       // A person who signs in with an email gets no code at all: theirs may open other clubs.

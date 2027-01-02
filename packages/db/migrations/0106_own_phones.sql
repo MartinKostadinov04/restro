@@ -5,7 +5,8 @@
 -- `auth_passkey`: the public half of a key that a phone keeps behind its own lock. It belongs to the
 -- account, as a password does, and carries no organisation.
 -- `person_phone_codes`: the one-time code somebody is given for their phone; only a keyed hash is kept.
--- `person_phones`: whose phone it is, with which passkey, and who gave the code.
+-- `person_phones`: whose phone it is, with which passkey, and who gave the code. Both say which
+-- passkey the code was made with (`given_from`), so that what was set up from a phone ends with it.
 -- `auth_session.passkey_id`: the passkey a session was made with. Every session from before has none.
 --
 -- Everything runs in one transaction, and a table that stays busy for 2 seconds stops it with nothing
@@ -45,6 +46,7 @@ CREATE TABLE "restro"."person_phone_codes" (
 	"staff_member_id" text NOT NULL,
 	"venue_id" text NOT NULL,
 	"given_by" text NOT NULL,
+	"given_from" text,
 	"selector" text NOT NULL,
 	"code_hash" text NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
@@ -58,6 +60,7 @@ CREATE TABLE "restro"."person_phone_codes" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "person_phone_codes_id_format" CHECK ("restro"."person_phone_codes"."id" ~ '^pc_[0-9A-Za-z]+$'),
 	CONSTRAINT "person_phone_codes_given_by" CHECK ("restro"."person_phone_codes"."given_by" ~ '^(sm_[0-9A-Za-z]+|operator:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'),
+	CONSTRAINT "person_phone_codes_given_from" CHECK (length("restro"."person_phone_codes"."given_from") between 1 and 128),
 	CONSTRAINT "person_phone_codes_selector" CHECK ("restro"."person_phone_codes"."selector" ~ '^[0-9A-HJKMNP-TV-Z]{3}$'),
 	CONSTRAINT "person_phone_codes_code_hash" CHECK ("restro"."person_phone_codes"."code_hash" ~ '^[0-9a-f]{64}$'),
 	CONSTRAINT "person_phone_codes_wrong_tries" CHECK ("restro"."person_phone_codes"."wrong_tries" between 0 and 5),
@@ -72,6 +75,7 @@ CREATE TABLE "restro"."person_phones" (
 	"staff_member_id" text NOT NULL,
 	"passkey_id" text NOT NULL,
 	"given_by" text NOT NULL,
+	"given_from" text,
 	"revoked_at" timestamp with time zone,
 	"source" text NOT NULL,
 	"actor" text NOT NULL,
@@ -81,6 +85,7 @@ CREATE TABLE "restro"."person_phones" (
 	CONSTRAINT "person_phones_passkey_id_unique" UNIQUE("passkey_id"),
 	CONSTRAINT "person_phones_id_format" CHECK ("restro"."person_phones"."id" ~ '^pn_[0-9A-Za-z]+$'),
 	CONSTRAINT "person_phones_given_by" CHECK ("restro"."person_phones"."given_by" ~ '^(sm_[0-9A-Za-z]+|operator:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'),
+	CONSTRAINT "person_phones_given_from" CHECK (length("restro"."person_phones"."given_from") between 1 and 128),
 	CONSTRAINT "person_phones_source" CHECK ("restro"."person_phones"."source" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')),
 	CONSTRAINT "person_phones_actor" CHECK ("restro"."person_phones"."actor" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'),
 	CONSTRAINT "person_phones_job_id" CHECK ("restro"."person_phones"."job_id" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$')

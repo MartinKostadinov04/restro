@@ -3275,6 +3275,11 @@ export const personPhoneCodes = restro.table(
      * foreign key: somebody erased long after they left holds nothing, which is what it is read for.
      */
     givenBy: text('given_by').notNull(),
+    /**
+     * The passkey whoever made it was signed in with; null for a sign-in by password. When that passkey
+     * ends, the code ends. No foreign key, for the same reason.
+     */
+    givenFrom: text('given_from'),
     selector: text('selector').notNull(),
     codeHash: text('code_hash').notNull(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
@@ -3305,6 +3310,7 @@ export const personPhoneCodes = restro.table(
       'person_phone_codes_given_by',
       sql`${t.givenBy} ~ '^(sm_[0-9A-Za-z]+|operator:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'`,
     ),
+    check('person_phone_codes_given_from', sql`length(${t.givenFrom}) between 1 and 128`),
     check('person_phone_codes_selector', sql`${t.selector} ~ '^[0-9A-HJKMNP-TV-Z]{3}$'`),
     check('person_phone_codes_code_hash', sql`${t.codeHash} ~ ${SHA256_PATTERN}`),
     check(
@@ -3342,6 +3348,11 @@ export const personPhones = restro.table(
      * team holds everything a club can, so nobody ever holds more than they do.
      */
     givenBy: text('given_by').notNull(),
+    /**
+     * The passkey the code was made with, as on the code: a phone somebody added for themselves ends
+     * with the one they added it from. No foreign key: the other passkey may be erased long before.
+     */
+    givenFrom: text('given_from'),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     ...serviceProvenance(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -3359,6 +3370,7 @@ export const personPhones = restro.table(
       'person_phones_given_by',
       sql`${t.givenBy} ~ '^(sm_[0-9A-Za-z]+|operator:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'`,
     ),
+    check('person_phones_given_from', sql`length(${t.givenFrom}) between 1 and 128`),
     ...provenanceChecks('person_phones', t),
   ],
 )

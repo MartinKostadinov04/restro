@@ -13,7 +13,8 @@ export interface Lies {
   readonly type?: string
   readonly crossOrigin?: boolean
   readonly counter?: number
-  readonly format?: string
+  /** The phone adds a statement about itself, signed with the new key: valid, and not asked for. */
+  readonly statement?: boolean
   /** The maker may copy the passkey to other devices, and has. */
   readonly copied?: boolean
   /** The account the phone names; null leaves it out. */
@@ -113,10 +114,17 @@ export class SoftwarePhone {
       [-3, Buffer.from(y, 'base64url')],
     ])
     const attested = Buffer.concat([Buffer.alloc(16), Buffer.from([0, id.length]), id, cbor(cose)])
+    const authData = this.authData(asked.rp?.id ?? '', key.counter, lies, attested)
+    const clientDataJSON = this.clientData('webauthn.create', asked, lies)
+    const statement = new Map<string, Cbor>()
+    if (lies.statement === true) {
+      const signed = Buffer.concat([authData, sha256(Buffer.from(clientDataJSON, 'base64url'))])
+      statement.set('alg', -7).set('sig', sign('sha256', signed, privateKey))
+    }
     const attestation = new Map<string, Cbor>([
-      ['fmt', lies.format ?? 'none'],
-      ['attStmt', new Map()],
-      ['authData', this.authData(asked.rp?.id ?? '', key.counter, lies, attested)],
+      ['fmt', lies.statement === true ? 'packed' : 'none'],
+      ['attStmt', statement],
+      ['authData', authData],
     ])
     return {
       id: key.id,
@@ -124,7 +132,7 @@ export class SoftwarePhone {
       type: 'public-key',
       clientExtensionResults: {},
       response: {
-        clientDataJSON: this.clientData('webauthn.create', asked, lies),
+        clientDataJSON,
         attestationObject: b64(cbor(attestation)),
         transports: ['internal', 'hybrid'],
       },

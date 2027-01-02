@@ -20,6 +20,7 @@ import {
 import type { WriteTx } from '@restro/db/write'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
+import type { VenueKey } from '../access'
 import { newId } from '../ids'
 import type { Standing } from './access'
 import type { ActorFacts } from './access/facts'
@@ -189,22 +190,27 @@ export async function peopleWithoutRole(
 
 /** Whether they hold `people.remove` for the whole organisation, not only at each venue. */
 export const removesEverywhere = (standing: Standing): boolean =>
-  standing.holdsAllOf([{ venueId: null, keys: ['people.remove'] }])
+  holdsEverywhere(standing, 'people.remove')
+
+/** Whether they hold a permission for the whole organisation, not only at each venue. */
+export const holdsEverywhere = (standing: Standing, key: VenueKey): boolean =>
+  standing.holdsAllOf([{ venueId: null, keys: [key] }])
 
 /**
  * Whether the actor may remove a person who has no role left: `people.remove` here always; then
  * whoever holds it for the whole organisation, at any venue, and at the venue of the person's last
  * role somebody who holds everything that role held. `staff_missing`: this venue is not where to ask.
+ * Ending such a person's phone asks the same of `people.phone` (#1280).
  */
 export function mayRemoveWithoutRole(
   last: LastRole | null,
   actor: {
     readonly venueId: string
-    /** Whether they hold `people.remove` here. */
+    /** Whether they hold the permission here. */
     readonly may: boolean
     /** Whether what they hold here covers these permissions. */
     readonly holdsAll: (keys: readonly string[]) => boolean
-    /** `removesEverywhere`. */
+    /** Whether they hold it for the whole organisation (`holdsEverywhere`). */
     readonly everywhere: boolean
   },
 ): 'yes' | 'staff_missing' | 'permission_denied' {

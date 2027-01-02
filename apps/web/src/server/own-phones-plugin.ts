@@ -108,7 +108,6 @@ const Question = z.discriminatedUnion('for', [
     challenge: z.string(),
     tenantId: z.string(),
     venueId: z.string(),
-    selector: z.string(),
     codeId: z.string(),
     codeHash: z.string(),
     /** The account the passkey is made for: the person's, or the one the first phone makes. */
@@ -399,9 +398,6 @@ export function ownPhones() {
             const tried = await asThePhone(place, { type: 'phone.code_try', selector, codeHash })
             if (tried.status !== 'accepted') {
               const { code: why } = tried
-              if (why === 'code_locked' || why === 'code_expired') {
-                await phoneCodes.drop(selector, place)
-              }
               return why === 'code_wrong' || why === 'code_locked' || why === 'code_expired'
                 ? wrong(why)
                 : no('failed')
@@ -436,7 +432,6 @@ export function ownPhones() {
               for: 'set_up',
               challenge,
               ...place,
-              selector,
               codeId,
               codeHash,
               userId,
@@ -465,7 +460,7 @@ export function ownPhones() {
             const proven = await provenPasskey(ctx.body.passkey, question.challenge, site)
             if (proven === null) return no('no_lock_or_unsupported')
             const { credential, credentialDeviceType, credentialBackedUp } = proven
-            const { codeId, codeHash, userId, selector, tenantId, venueId } = question
+            const { codeId, codeHash, userId, tenantId, venueId } = question
             const place = { tenantId, venueId }
             const result = await asThePhone(place, {
               type: 'phone.save',
@@ -487,10 +482,8 @@ export function ownPhones() {
             })
             if (result.status !== 'accepted') {
               const { code: why } = result
-              if (why === 'code_expired') await phoneCodes.drop(selector, place)
               return no(why === 'code_expired' || why === 'already_here' ? why : 'failed')
             }
-            await phoneCodes.drop(selector, place)
             saved = { passkeyId: String(result.details?.passkeyId), userId }
           } catch (error) {
             logError('phone_save_failed', error)
@@ -590,7 +583,8 @@ export function ownPhones() {
       ],
     },
     // By network, and a whole club shares one: a code is typed once per phone and its guesses are also
-    // counted on their own, but at the start of a shift everybody signs in within a few minutes.
+    // counted on their own. Signing in has nothing to guess, and guests are on the same Wi-Fi: its limit
+    // is wide, so that nobody among them can keep a whole team from signing in.
     rateLimit: [
       {
         pathMatcher: (path: string) => path === PATHS.code || path === PATHS.save,
@@ -600,7 +594,7 @@ export function ownPhones() {
       {
         pathMatcher: (path: string) => path === PATHS.options || path === PATHS.verify,
         window: 60,
-        max: 60,
+        max: 300,
       },
     ],
   } satisfies BetterAuthPlugin

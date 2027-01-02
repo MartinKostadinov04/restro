@@ -58,6 +58,7 @@ import { postgresCode } from './engine'
 import {
   accountOfStaff,
   endPhonesOf,
+  holdsEverywhere,
   keepAccountEnded,
   markedDevicesOf,
   mayRemoveWithoutRole,
@@ -227,6 +228,7 @@ export async function manageableMember(
     key,
     deviceIds = [],
     forGood = false,
+    evenWithoutRole = false,
     hereOnly = false,
   }: {
     /** The permission of the command, asked at every venue the person works at. */
@@ -235,6 +237,8 @@ export async function manageableMember(
     readonly deviceIds?: readonly string[]
     /** Removing for good: a person with no role left anywhere counts too, by its own rule. */
     readonly forGood?: boolean
+    /** The same for a person with no role left anywhere, where the command isn't removing them. */
+    readonly evenWithoutRole?: boolean
     /** Only somebody with a role at this venue itself, whatever they have everywhere. */
     readonly hereOnly?: boolean
   },
@@ -250,14 +254,15 @@ export async function manageableMember(
   const at = placesOf(held)
   const ofThisVenue = at.has(stx.venueId) || (at.has(null) && !forGood && !hereOnly)
   if (!ofThisVenue) {
-    const refusal = forGood
-      ? await removableWithoutRole(stx, member, held)
-      : refused(null, 'staff_missing')
+    const refusal =
+      forGood || evenWithoutRole
+        ? await reachableWithoutRole(stx, member, held, key)
+        : refused(null, 'staff_missing')
     if (refusal !== null) return { ok: false, result: refusal }
   }
   const refusal = powerRefusal(await standingOf(stx), {
     // Ending a role here leaves what they have for the whole organisation, so that place isn't asked;
-    // for somebody without a role here `removableWithoutRole` has asked it.
+    // for somebody without a role here `reachableWithoutRole` has asked it.
     asks: [{ key, at: ofThisVenue && !hereOnly ? at : venuesOf(held) }],
     people: [held],
   })
@@ -286,19 +291,21 @@ const worksEverywhere = (held: readonly HeldAssignment[]): boolean =>
   held.some(({ venueId }) => venueId === null)
 
 /**
- * Whether a person with no role at this venue may be removed for good from here; or the refusal
- * (`mayRemoveWithoutRole`). Their row is locked, so nobody gives them a role meanwhile. Somebody
- * with a role for the whole organisation works at every venue, so whoever may remove people
- * everywhere may ask from any; their roles are then compared like anybody's.
+ * Whether a person with no role at this venue may be removed for good from here, or have their phone
+ * ended, by somebody who holds `key`; or the refusal (`mayRemoveWithoutRole`). Their row is locked,
+ * so nobody gives them a role meanwhile. Somebody with a role for the whole organisation works at
+ * every venue, so whoever holds `key` everywhere may ask from any; their roles are then compared
+ * like anybody's.
  */
-async function removableWithoutRole(
+async function reachableWithoutRole(
   stx: ServiceTx,
   member: Member,
   held: readonly HeldAssignment[],
+  key: VenueKey,
 ): Promise<ServiceResult | null> {
   const standing = await standingOf(stx)
-  const everywhere = removesEverywhere(standing)
-  const may = standing.access.holds('people.remove', { venueId: stx.venueId })
+  const everywhere = holdsEverywhere(standing, key)
+  const may = standing.access.holds(key, { venueId: stx.venueId })
   const last = (await peopleWithoutRole(stx.tx, member.id)).get(member.id)
   if (last === undefined) {
     if (!worksEverywhere(held)) return refused(null, 'staff_missing')

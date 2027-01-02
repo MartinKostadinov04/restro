@@ -1,5 +1,5 @@
 {
-  "id": "a54d1603-0389-4ec4-8b94-947e614d9ea2",
+  "id": "a961cbd6-67b0-4dab-9668-1c3ca19648d3",
   "prevId": "8a173d1d-fe50-4ea9-9a3a-c650d3e00501",
   "version": "7",
   "dialect": "postgresql",
@@ -8092,6 +8092,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "given_from": {
+          "name": "given_from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "selector": {
           "name": "selector",
           "type": "text",
@@ -8288,6 +8294,10 @@
           "name": "person_phone_codes_given_by",
           "value": "\"restro\".\"person_phone_codes\".\"given_by\" ~ '^(sm_[0-9A-Za-z]+|operator:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
         },
+        "person_phone_codes_given_from": {
+          "name": "person_phone_codes_given_from",
+          "value": "length(\"restro\".\"person_phone_codes\".\"given_from\") between 1 and 128"
+        },
         "person_phone_codes_selector": {
           "name": "person_phone_codes_selector",
           "value": "\"restro\".\"person_phone_codes\".\"selector\" ~ '^[0-9A-HJKMNP-TV-Z]{3}$'"
@@ -8352,6 +8362,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "given_from": {
+          "name": "given_from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "revoked_at": {
           "name": "revoked_at",
@@ -8464,6 +8480,10 @@
         "person_phones_given_by": {
           "name": "person_phones_given_by",
           "value": "\"restro\".\"person_phones\".\"given_by\" ~ '^(sm_[0-9A-Za-z]+|operator:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "person_phones_given_from": {
+          "name": "person_phones_given_from",
+          "value": "length(\"restro\".\"person_phones\".\"given_from\") between 1 and 128"
         },
         "person_phones_source": {
           "name": "person_phones_source",

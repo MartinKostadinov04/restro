@@ -4,8 +4,9 @@
 // first three characters to the organisation and venue. It holds nothing secret: the code's other
 // six characters are its proof, and only their keyed hash is stored, with the code's own row.
 //
-// It lives as long as the code and is deleted once the code is used, taken back or locked; one that
-// ran out is removed by the worker's daily sweep (`pairing-pointer-sweep`, #873).
+// A tablet's lives as long as the code and is deleted once the code is used, taken back or locked. A
+// phone's outlives its code, so whoever types one that ended is told so and not that it is wrong. One
+// that ran out is removed by the worker's daily sweep (`pairing-pointer-sweep`, #873).
 import { randomBytes } from 'node:crypto'
 
 import { deviceCodeSelector, generateDeviceCode } from '@restro/core/service'
@@ -60,33 +61,36 @@ export function codePointers(prefix: string) {
   }
 
   /**
-   * Draws a code and has `issue` save it. The selector must be free among the live codes of every
-   * organisation: the pointer is written first and counted, and a clash (or core's `code_taken`)
-   * drops this pointer and draws another code, never touching the other code.
+   * Draws a code and has `save` keep it. The selector must be free among the pointers of every
+   * organisation: this one is written first and counted, and a clash (or core's `code_taken`) deletes
+   * it, by its own id, and draws another code: the other code may be of the same venue.
    */
   async function issue(
     place: CodePlace,
+    /** How long the pointer leads somewhere. */
     validSeconds: number,
     save: (code: string, selector: string) => Promise<SettingsResult>,
   ): Promise<{ readonly code: string; readonly result: SettingsResult }> {
     for (let attempt = 0; attempt < ISSUE_ATTEMPTS; attempt++) {
       const code = generateDeviceCode()
       const selector = deviceCodeSelector(code)
+      const id = `dp_${randomBytes(16).toString('hex')}`
+      const dropThis = () => getAuthDb().delete(authVerification).where(eq(authVerification.id, id))
       await getAuthDb()
         .insert(authVerification)
         .values({
-          id: `dp_${randomBytes(16).toString('hex')}`,
+          id,
           identifier: `${prefix}${selector}`,
           value: `${place.tenantId} ${place.venueId}`,
           expiresAt: new Date(Date.now() + validSeconds * 1000),
         })
       if ((await placesOf(selector)).length > 1) {
-        await drop(selector, place)
+        await dropThis()
         continue
       }
       const result = await save(code, selector)
       if (!result.ok) {
-        await drop(selector, place)
+        await dropThis()
         if (result.error === 'code_taken') continue
       }
       return { code, result }

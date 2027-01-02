@@ -35,14 +35,14 @@ import {
   personPhones,
   staffMembers,
 } from '@restro/db'
-import { and, eq, gt, isNull, lte, sql } from 'drizzle-orm'
+import { and, eq, gt, isNotNull, isNull, lte, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { AccountIdSchema } from './context'
 import { defineCommand, type ServiceTx } from './definition'
 import { holdsOperatorGrant } from './grants'
-import { asRestroGiver, endOwnPhones, giverInLog, restroGiver } from './own-phones'
+import { asRestroGiver, codeEntry, endOwnPhones, giverInLog, restroGiver } from './own-phones'
 import { isPhoneAccountEmail, phoneAccountEmail } from './phone-account'
 import { holdsMore, powerNextTo } from './pin-marks'
 import { accepted, refused, type ServiceResult } from './results'
@@ -117,6 +117,29 @@ async function endCodes(
     )
 }
 
+/**
+ * How the code somebody typed ended, if it is one that did: `code_locked`, or `code_expired` for one
+ * that ran out, was replaced, taken back or used. Only for the whole code, so a guess learns nothing.
+ */
+async function howItEnded(
+  stx: ServiceTx,
+  typed: { readonly selector: string; readonly codeHash: string },
+): Promise<'code_locked' | 'code_expired' | null> {
+  const ended = await stx.tx
+    .select({ codeHash: personPhoneCodes.codeHash, endReason: personPhoneCodes.endReason })
+    .from(personPhoneCodes)
+    .where(
+      and(
+        eq(personPhoneCodes.venueId, stx.venueId),
+        eq(personPhoneCodes.selector, typed.selector),
+        isNotNull(personPhoneCodes.endedAt),
+      ),
+    )
+  const code = ended.find(({ codeHash }) => sameHash(codeHash, typed.codeHash))
+  if (code === undefined) return null
+  return code.endReason === 'locked' ? 'code_locked' : 'code_expired'
+}
+
 /** The live code made at this venue, locked, or null. */
 async function lockLiveCode(
   stx: ServiceTx,
@@ -158,27 +181,56 @@ async function accountFor(
   return account !== undefined && isPhoneAccountEmail(account.email) ? { userId } : 'own'
 }
 
+/** The passkey this sign-in was made with, and whether it still counts; null for one by password. */
+async function passkeyOf(
+  { tx }: ServiceTx,
+  sessionId: string,
+): Promise<{ readonly id: string; readonly live: boolean } | null> {
+  const [key] = await tx
+    .select({ id: authPasskey.id, revokedAt: authPasskey.revokedAt })
+    .from(authSession)
+    .innerJoin(authPasskey, eq(authPasskey.id, authSession.passkeyId))
+    .where(eq(authSession.id, sessionId))
+  return key === undefined ? null : { id: key.id, live: key.revokedAt === null }
+}
+
+/** Who gave a code, and the passkey they were signed in with. */
+type Giver = Pick<CodeRow, 'givenBy' | 'givenFrom'>
+
 /**
- * Who a code counts as given by. Somebody who adds a phone for themselves passes on nobody's trust
- * but that of whoever gave them the phone they do it from: otherwise a phone set up by the wrong hands
- * could add another one, and that one would outlive the first.
+ * Who a code counts as given by, and from which phone. Somebody who adds a phone for themselves passes
+ * on nobody's trust but that of whoever gave them the phone they do it from: otherwise a phone set up
+ * by the wrong hands could add another one, and that one would outlive the first.
  */
-async function giverOf(stx: ServiceTx, staffMemberId: string): Promise<string | null> {
+async function giverOf(stx: ServiceTx, staffMemberId: string): Promise<Giver | null> {
   const { actor, tx } = stx
-  if (actor.kind === 'operator') return asRestroGiver(actor.userId)
-  if (actor.kind !== 'user') return null
+  if (actor.kind !== 'user' && actor.kind !== 'operator') return null
+  const key = await passkeyOf(stx, actor.sessionId)
+  if (key?.live === false) return null
+  const givenFrom = key?.id ?? null
+  if (actor.kind === 'operator') return { givenBy: asRestroGiver(actor.userId), givenFrom }
   const [giver] = await tx
     .select({ id: staffMembers.id })
     .from(staffMembers)
     .where(and(eq(staffMembers.userId, actor.userId), isNull(staffMembers.archivedAt)))
   if (giver === undefined) return null
-  if (giver.id !== staffMemberId) return giver.id
+  if (giver.id !== staffMemberId) return { givenBy: giver.id, givenFrom }
+  if (givenFrom === null) return null
   const [from] = await tx
     .select({ givenBy: personPhones.givenBy })
     .from(personPhones)
-    .innerJoin(authSession, eq(authSession.passkeyId, personPhones.passkeyId))
-    .where(and(eq(authSession.id, actor.sessionId), isNull(personPhones.revokedAt)))
-  return from?.givenBy ?? null
+    .where(and(eq(personPhones.passkeyId, givenFrom), isNull(personPhones.revokedAt)))
+  return from === undefined ? null : { givenBy: from.givenBy, givenFrom }
+}
+
+/** Whether the phone a code was made from still counts; true for one made without a phone. */
+async function phoneStillThere(stx: ServiceTx, { givenFrom }: Giver): Promise<boolean> {
+  if (givenFrom === null) return true
+  const [key] = await stx.tx
+    .select({ id: authPasskey.id })
+    .from(authPasskey)
+    .where(and(eq(authPasskey.id, givenFrom), isNull(authPasskey.revokedAt)))
+  return key !== undefined
 }
 
 /**
@@ -203,8 +255,8 @@ async function stillGiven(
 
 /**
  * The person a live code is for and the account it signs in to, or null when the code is no longer
- * good: the person has left or no longer works here, signs in with an account of their own by now, or
- * whoever gave it could not give it any more.
+ * good: the person has left or no longer works here, signs in with an account of their own by now,
+ * the phone it was made from has ended, or whoever gave it could not give it any more.
  */
 async function usableFor(
   stx: ServiceTx,
@@ -218,7 +270,7 @@ async function usableFor(
     })
     .from(staffMembers)
     .where(and(eq(staffMembers.id, code.staffMemberId), isNull(staffMembers.archivedAt)))
-  if (person === undefined) return null
+  if (person === undefined || !(await phoneStillThere(stx, code))) return null
   const giver = restroGiver(code.givenBy) === null ? [code.givenBy] : []
   const roles = await rolesHeldBy(stx.tx, [person.id, ...giver])
   const held = roles.get(person.id) ?? []
@@ -245,8 +297,8 @@ export async function issuePhoneCode(
   if (!found.ok) return found.result
   const { member } = found
   if ((await accountFor(stx, member)) === 'own') return refused(null, 'has_own_account')
-  const givenBy = await giverOf(stx, member.id)
-  if (givenBy === null) return refused(null, 'own_session_required')
+  const giver = await giverOf(stx, member.id)
+  if (giver === null) return refused(null, 'own_session_required')
 
   await endCodes(stx, 'expired', 'expired')
   const [earlier] = await stx.tx
@@ -271,7 +323,7 @@ export async function issuePhoneCode(
       tenantId: stx.tenantId,
       staffMemberId: member.id,
       venueId: stx.venueId,
-      givenBy,
+      ...giver,
       selector: command.selector,
       codeHash: command.codeHash,
       expiresAt,
@@ -280,24 +332,9 @@ export async function issuePhoneCode(
     .onConflictDoNothing()
     .returning({ id: personPhoneCodes.id })
   if (row === undefined) return refused(null, 'code_taken')
-  await logCode(stx, { staffMemberId: member.id, givenBy }, 'phone_code_issued', {
-    replaced: earlier !== undefined,
-  })
+  const made = { staffMemberId: member.id, givenBy: giver.givenBy }
+  await stx.log(codeEntry(made, 'phone_code_issued', { replaced: earlier !== undefined }))
   return accepted(null, { details: { codeId, expiresAt: expiresAt.toISOString() } })
-}
-
-/** One line about a code: whose, and who gave it. Never the code. */
-async function logCode(
-  stx: ServiceTx,
-  { staffMemberId, givenBy }: Pick<CodeRow, 'staffMemberId' | 'givenBy'>,
-  toState: 'phone_code_issued' | 'phone_code_cancelled' | 'phone_code_locked',
-  more: Readonly<Record<string, boolean>> = {},
-): Promise<void> {
-  await stx.log({
-    kind: 'staff.changed',
-    toState,
-    details: { staffMemberId, givenBy: giverInLog(givenBy), ...more },
-  })
 }
 
 /** `phone.code_cancel`: takes back a code nobody has used. One that ended already is left as it is. */
@@ -317,26 +354,28 @@ export async function cancelPhoneCode(
     return ended === undefined ? refused(null, 'code_missing') : accepted(null, { details })
   }
   await endCodes(stx, code, 'cancelled')
-  await logCode(stx, code, 'phone_code_cancelled')
+  await stx.log(codeEntry(code, 'phone_code_cancelled'))
   return accepted(null, { details })
 }
 
 /**
  * `phone.code_try`: the code typed on the phone. Right: accepted with whose it is, and nothing is
  * written. Wrong: one more wrong try, kept although the answer is a refusal; the fifth locks the code.
- * Right but of no use any more (`usableFor`): refused now, before the phone makes a passkey.
+ * Right but of no use any more (`usableFor`, `howItEnded`): refused now, before the phone makes a
+ * passkey. Only the whole code is told how it ended; anything else is wrong, as if it never was.
  */
 export async function tryPhoneCode(
   stx: ServiceTx,
   command: { readonly selector: string; readonly codeHash: string },
 ): Promise<ServiceResult> {
   const code = await lockLiveCode(stx, { selector: command.selector })
-  if (code === null) return refused(null, 'code_wrong')
+  if (code === null) return refused(null, (await howItEnded(stx, command)) ?? 'code_wrong')
+  const right = sameHash(code.codeHash, command.codeHash)
   if (await expired(stx, code)) {
     stx.keepOnRefusal(() => endCodes(stx, code, 'expired'))
-    return refused(null, 'code_expired')
+    return refused(null, right ? 'code_expired' : 'code_wrong')
   }
-  if (sameHash(code.codeHash, command.codeHash)) {
+  if (right) {
     const usable = await usableFor(stx, code)
     if (usable === null) return refused(null, 'code_expired')
     return accepted(null, {
@@ -360,7 +399,7 @@ export async function tryPhoneCode(
       })
       .where(and(eq(personPhoneCodes.id, code.id), isNull(personPhoneCodes.endedAt)))
       .returning({ endReason: personPhoneCodes.endReason })
-    if (counted?.endReason === 'locked') await logCode(stx, code, 'phone_code_locked')
+    if (counted?.endReason === 'locked') await stx.log(codeEntry(code, 'phone_code_locked'))
   })
   return refused(null, locked ? 'code_locked' : 'code_wrong')
 }
@@ -438,6 +477,7 @@ export async function savePhone(
     staffMemberId: person.id,
     passkeyId,
     givenBy: code.givenBy,
+    givenFrom: code.givenFrom,
     ...stx.provenance,
   })
   await endCodes(stx, code, 'used')
@@ -454,7 +494,10 @@ export async function savePhone(
   return accepted(null, { details: { phoneId, passkeyId } })
 }
 
-/** `phone.end`: ends one phone of a person, with its passkey. One that ended already stays ended. */
+/**
+ * `phone.end`: ends one phone of a person, with its passkey and what was set up from it. One that
+ * ended already stays ended. Somebody with no role left still has their phones, so they end too.
+ */
 export async function endPhone(
   stx: ServiceTx,
   command: { readonly phoneId: string },
@@ -464,10 +507,13 @@ export async function endPhone(
     .from(personPhones)
     .where(eq(personPhones.id, command.phoneId))
   if (phone === undefined) return refused(null, 'phone_missing')
-  const found = await manageableMember(stx, phone.staffMemberId, { key: 'people.phone' })
+  const found = await manageableMember(stx, phone.staffMemberId, {
+    key: 'people.phone',
+    evenWithoutRole: true,
+  })
   if (!found.ok) return found.result
-  await endOwnPhones(stx, command, 'removed')
-  return accepted(null, { details: { phoneId: command.phoneId } })
+  const ended = await endOwnPhones(stx, command, 'removed')
+  return accepted(null, { details: { phoneId: command.phoneId, ended } })
 }
 
 const byStaff = {

@@ -8,13 +8,7 @@ import {
   PHONE_CODE_VALID_SECONDS,
   phoneCodeHash,
 } from '@restro/core/service'
-import {
-  authPasskey,
-  authSession,
-  type PASSKEY_DEVICES,
-  personPhoneCodes,
-  withTenant,
-} from '@restro/db'
+import { authPasskey, authSession, type PASSKEY_DEVICES } from '@restro/db'
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 
 import { getAuthDb } from '../db'
@@ -26,6 +20,12 @@ import type { Account } from './leaving'
 
 /** From a phone's code to its venue. */
 export const phoneCodes = codePointers(PHONE_CODE_POINTER_PREFIX)
+
+/**
+ * How long after its ten minutes a code is still known: until then whoever types one that ran out, was
+ * replaced, taken back or used hears that it ended, and afterwards that it is wrong.
+ */
+const CODE_KNOWN_AFTER_SECONDS = 60 * 60
 
 /** The wrong codes typed on phones, per network: 10 in 10 minutes close it for 15. */
 export const phoneBadCodes = new BadCodeLimiter({
@@ -64,7 +64,7 @@ export async function issuePhoneCode(
 ): Promise<IssuedPhoneCode> {
   const { code, result } = await phoneCodes.issue(
     { tenantId: scope.tenantId, venueId: scope.venueId },
-    PHONE_CODE_VALID_SECONDS,
+    PHONE_CODE_VALID_SECONDS + CODE_KNOWN_AFTER_SECONDS,
     (code, selector) =>
       runSettingsCommand(scope, {
         type: 'phone.code_issue',
@@ -82,24 +82,11 @@ export async function issuePhoneCode(
   }
 }
 
-/** Takes back a code nobody has used, and its pointer. */
-export async function cancelPhoneCode(
-  scope: SettingsScope,
-  codeId: string,
-): Promise<SettingsResult> {
-  const { tenantId, venueId } = scope
-  const [code] = await withTenant(scope.pool, tenantId, (tx) =>
-    tx
-      .select({ selector: personPhoneCodes.selector })
-      .from(personPhoneCodes)
-      .where(and(eq(personPhoneCodes.id, codeId), eq(personPhoneCodes.venueId, venueId))),
-  )
-  const result = await runSettingsCommand(scope, { type: 'phone.code_cancel', codeId })
-  if (result.ok && code !== undefined) await phoneCodes.drop(code.selector, { tenantId, venueId })
-  return result
-}
+/** Takes back a code nobody has used. */
+export const cancelPhoneCode = (scope: SettingsScope, codeId: string): Promise<SettingsResult> =>
+  runSettingsCommand(scope, { type: 'phone.code_cancel', codeId })
 
-/** Ends one phone of a person, and every sign-in made with its passkey. */
+/** Ends one phone of a person, what was set up from it, and every sign-in made with either. */
 export async function endOwnPhone(scope: SettingsScope, phoneId: string): Promise<SettingsResult> {
   const result = await runSettingsCommand(scope, { type: 'phone.end', phoneId })
   if (result.ok) await dropEndedSignIns()

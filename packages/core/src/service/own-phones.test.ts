@@ -181,6 +181,16 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       passkeyId: String(saved.details?.passkeyId),
     }
   }
+  /** The person, signed in on that phone. */
+  const signedInOn = async (phone: { readonly userId: string; readonly passkeyId: string }) => {
+    const sessionId = `sess-${randomUUID()}`
+    await world.owner.query(
+      `insert into restro.auth_session (id, token, user_id, expires_at, made_by, passkey_id)
+       values ($1, $1, $2, now() + interval '1 day', 'passkey', $3)`,
+      [sessionId, phone.userId, phone.passkeyId],
+    )
+    return { kind: 'user', userId: phone.userId, sessionId } as const
+  }
   const one = async <Row extends object>(text: string, ...values: unknown[]) =>
     (await world.owner.query<Row>(text, values)).rows[0]
   const codeRow = (id: string) =>
@@ -301,7 +311,8 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       }
       expect(await asPhone(trying(wrong))).toMatchObject(refused('code_locked'))
       expect(await codeRow(code.codeId)).toMatchObject({ wrong_tries: 5, end_reason: 'locked' })
-      expect(await asPhone(trying(code))).toMatchObject(refused('code_wrong'))
+      expect(await asPhone(trying(code))).toMatchObject(refused('code_locked'))
+      expect(await asPhone(trying(wrong))).toMatchObject(refused('code_wrong'))
       expect(await asPhone(saving(code, newAccount()))).toMatchObject(refused('code_expired'))
       expect((await logOf(who)).map(({ to_state }) => to_state)).toEqual([
         'phone_code_issued',
@@ -334,6 +345,29 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       )
       expect(await asPhone(trying(other))).toMatchObject(refused('code_expired'))
       expect(await codeRow(other.codeId)).toMatchObject({ end_reason: 'expired' })
+    })
+
+    it('a code that ended says so to whoever has the whole of it, and is wrong to a guess', async () => {
+      const ranOut = await codeFor(await somebody())
+      await world.owner.query(
+        'update restro.person_phone_codes set expires_at = now() where id = $1',
+        [ranOut.codeId],
+      )
+      const who = await somebody()
+      const replaced = await codeFor(who)
+      const cancelled = await codeFor(who)
+      await world.accepted({ type: 'phone.code_cancel', codeId: cancelled.codeId }, owner.as)
+      const used = await codeFor(await somebody())
+      await asPhone(saving(used, newAccount()))
+      for (const [what, code] of Object.entries({ ranOut, replaced, cancelled, used })) {
+        const guess = { selector: code.selector, codeHash: 'a'.repeat(64) }
+        expect(await asPhone(trying(guess)), what).toMatchObject(refused('code_wrong'))
+        expect(await asPhone(trying(code)), what).toMatchObject(refused('code_expired'))
+        expect(await asPhone(trying(code)), what).toMatchObject(refused('code_expired'))
+        expect(await codeRow(code.codeId), what).toMatchObject({ wrong_tries: 0 })
+      }
+      const never = newCode()
+      expect(await asPhone(trying(never))).toMatchObject(refused('code_wrong'))
     })
 
     it('the id of a code is worth nothing without the code', async () => {
@@ -450,7 +484,7 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       expect(await world.run(cancel, unable.as)).toMatchObject(refused('permission_denied'))
       await world.accepted(cancel, owner.as)
       await world.accepted(cancel, owner.as)
-      expect(await asPhone(trying(code))).toMatchObject(refused('code_wrong'))
+      expect(await asPhone(trying(code))).toMatchObject(refused('code_expired'))
       expect(await asPhone(saving(code, newAccount()))).toMatchObject(refused('code_expired'))
     })
   })
@@ -672,6 +706,154 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       expect(await alertsOf(outgrown.userId)).toEqual([{ live: false }])
     })
 
+    describe('what was set up from it goes with it', () => {
+      /** Somebody who may add phones, signed in on a phone the owner gave them. */
+      const onPhone = async () => {
+        const who = await world.withoutAccount([managing, first])
+        const phone = await phoneOf(who)
+        return { who, phone, as: await signedInOn(phone) }
+      }
+      const removing = ({ phoneId }: { readonly phoneId: `pn_${string}` }) =>
+        world.accepted({ type: 'phone.end', phoneId }, owner.as)
+
+      it('the phones its person added for themselves from it, and so on down the line', async () => {
+        const { who, phone, as } = await onPhone()
+        const next = await phoneOf(who, as)
+        const last = await phoneOf(who, await signedInOn(next))
+        const apart = await phoneOf(who)
+        expect(
+          await one(
+            'select given_by, given_from from restro.person_phones where id = $1',
+            last.phoneId,
+          ),
+        ).toEqual({ given_by: owner.id, given_from: next.passkeyId })
+        expect(await removing(phone)).toMatchObject({ ended: 3 })
+        for (const ended of [phone, next, last]) expect(await live(ended)).toBe(false)
+        expect(await live(apart)).toBe(true)
+        const ends = (await logOf(who)).filter(({ to_state }) => to_state === 'own_phone_ended')
+        expect(ends.map(({ details }) => details.phoneId).toSorted()).toEqual(
+          [phone, next, last].map(({ phoneId }) => phoneId).toSorted(),
+        )
+      })
+
+      it('only down the line: the phone it was added from stays', async () => {
+        const { who, phone, as } = await onPhone()
+        const next = await phoneOf(who, as)
+        await removing(next)
+        expect(await live(next)).toBe(false)
+        expect(await live(phone)).toBe(true)
+      })
+
+      it('a code made from it, for whomever it was', async () => {
+        const { who, phone, as } = await onPhone()
+        const colleague = await somebody()
+        const own = await codeFor(who, as)
+        const theirs = await codeFor(colleague, as)
+        const apart = await codeFor(await somebody())
+        await removing(phone)
+        for (const code of [own, theirs]) {
+          expect(await codeRow(code.codeId)).toMatchObject({ end_reason: 'cancelled' })
+          expect(await asPhone(trying(code))).toMatchObject(refused('code_expired'))
+          expect(await asPhone(saving(code, newAccount()))).toMatchObject(refused('code_expired'))
+        }
+        expect(await codeRow(apart.codeId)).toMatchObject({ end_reason: null })
+        expect((await logOf(colleague)).at(-1)).toMatchObject({
+          to_state: 'phone_code_cancelled',
+          details: { givenBy: who.id },
+        })
+      })
+
+      it('a code made from a phone that was added from it', async () => {
+        const { who, phone, as } = await onPhone()
+        const next = await phoneOf(who, as)
+        const code = await codeFor(await somebody(), await signedInOn(next))
+        await removing(phone)
+        expect(await codeRow(code.codeId)).toMatchObject({ end_reason: 'cancelled' })
+      })
+
+      it('a code waiting for the same person, whoever made it', async () => {
+        const { who, phone } = await onPhone()
+        const code = await codeFor(who)
+        await removing(phone)
+        expect(await codeRow(code.codeId)).toMatchObject({ end_reason: 'cancelled' })
+      })
+
+      it('not a phone given from it to somebody else', async () => {
+        const { phone, as } = await onPhone()
+        const theirs = await phoneOf(await somebody(), as)
+        await removing(phone)
+        expect(await live(theirs)).toBe(true)
+      })
+
+      it('the same when whoever gave the first now holds less', async () => {
+        const giver = await world.person([managing, null])
+        const who = await world.withoutAccount([managing, first])
+        const phone = await phoneOf(who, giver.as)
+        const as = await signedInOn(phone)
+        const next = await phoneOf(who, as)
+        const code = await codeFor(await somebody(), as)
+        await world.accepted({ type: 'staff.archive', staffMemberId: giver.id }, owner.as)
+        expect(await live(phone)).toBe(false)
+        expect(await live(next)).toBe(false)
+        expect(await codeRow(code.codeId)).toMatchObject({ end_reason: 'cancelled' })
+      })
+
+      it('a code made as its phone ends is no good either', async () => {
+        const { phone, as } = await onPhone()
+        const code = await codeFor(await somebody(), as)
+        // What a code is that was saved a moment after the phone's end had looked for codes.
+        await world.owner.query('update restro.auth_passkey set revoked_at = now() where id = $1', [
+          phone.passkeyId,
+        ])
+        expect(await asPhone(trying(code))).toMatchObject(refused('code_expired'))
+        expect(await asPhone(saving(code, newAccount()))).toMatchObject(refused('code_expired'))
+        // And nobody makes a new one from a phone that has ended.
+        expect(await world.run(issuing(await somebody()), as)).toMatchObject(
+          refused('own_session_required'),
+        )
+      })
+    })
+
+    describe('the phone of somebody with no role left', () => {
+      const withNoRole = async () => {
+        const who = await world.withoutAccount([small, first])
+        const phone = await phoneOf(who)
+        await world.accepted(
+          {
+            type: 'staff.end_role',
+            staffMemberId: who.id,
+            roleId: small,
+            where: [first as `vn_${string}`],
+          },
+          owner.as,
+        )
+        expect(await live(phone)).toBe(true)
+        return { type: 'phone.end', phoneId: phone.phoneId } as const
+      }
+
+      it('is ended by somebody who adds phones everywhere, from any venue', async () => {
+        const end = await withNoRole()
+        await world.accepted(end, owner.as, { venueId: second })
+        expect(await live(end)).toBe(false)
+      })
+
+      it('is ended by somebody who holds what the last role held, at its venue', async () => {
+        const end = await withNoRole()
+        const manager = await world.person([managing, first])
+        const elsewhereOnly = await world.person([managing, second])
+        expect(await world.run(end, elsewhereOnly.as, { venueId: second })).toMatchObject(
+          refused('staff_missing'),
+        )
+        const less = await world.person([await world.role(['people.phone']), first])
+        expect(await world.run(end, less.as)).toMatchObject(refused('permission_denied'))
+        const without = await world.person([small, first])
+        expect(await world.run(end, without.as)).toMatchObject(refused('permission_denied'))
+        expect(await live(end)).toBe(true)
+        await world.accepted(end, manager.as)
+        expect(await live(end)).toBe(false)
+      })
+    })
+
     it('not a phone of another organisation', async () => {
       const boss = await elsewhere.everywhere('owner')
       const phone = await phoneOf(await somebody())
@@ -799,21 +981,18 @@ describe.skipIf(!hasDatabase)('a person’s own phone (as the restro_app role)',
       expect((await logOf(who)).map(({ details }) => details.givenBy)).toEqual(['restro', 'restro'])
     })
 
-    it('a phone somebody adds for themselves ends with the one they added it from', async () => {
+    it('a phone somebody adds for themselves is given by whoever gave them the first', async () => {
       const giver = await world.person([managing, null])
       const who = await world.withoutAccount([managing, first])
       const phone = await phoneOf(who, giver.as)
-      const sessionId = `sess-${randomUUID()}`
-      await world.owner.query(
-        `insert into restro.auth_session (id, token, user_id, expires_at, made_by, passkey_id)
-         values ($1, $1, $2, now() + interval '1 day', 'passkey', $3)`,
-        [sessionId, phone.userId, phone.passkeyId],
-      )
-      const self = { kind: 'user', userId: phone.userId, sessionId } as const
+      const self = await signedInOn(phone)
       const next = await phoneOf(who, self)
       expect(
-        await one('select given_by from restro.person_phones where id = $1', next.phoneId),
-      ).toEqual({ given_by: giver.id })
+        await one(
+          'select given_by, given_from from restro.person_phones where id = $1',
+          next.phoneId,
+        ),
+      ).toEqual({ given_by: giver.id, given_from: phone.passkeyId })
       // From a session that no live phone made, there is nobody whose word the new one could have.
       const other = { ...self, sessionId: `sess-${randomUUID()}` }
       expect(await world.run(issuing(who), other)).toMatchObject(refused('own_session_required'))
